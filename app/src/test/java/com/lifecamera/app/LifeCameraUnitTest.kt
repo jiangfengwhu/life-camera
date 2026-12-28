@@ -16,9 +16,11 @@ import com.lifecamera.app.shaders.PaperFiberShader
 import com.lifecamera.app.shaders.WalnutDeskShader
 import com.lifecamera.app.ui.components.RiveMechanicalState
 import com.lifecamera.app.ui.components.computeTriggersToFire
+import com.lifecamera.app.ui.motion.LifeCameraMotion
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -227,5 +229,98 @@ class LifeCameraUnitTest {
             val normalName = albedo.name.removeSuffix("_albedo.png") + "_normal.png"
             assertTrue("缺少对应的法线贴图: $normalName", File(badgesDir, normalName).exists())
         }
+    }
+
+    @Test
+    fun lifeCameraMotionPhysicalConstantsMatchFrameMeasuredSpecs() {
+        // 交互 A：快门与拍立得吐片
+        assertEquals(0.58f, LifeCameraMotion.ShutterReleaseSpring.dampingRatio, 0.0001f)
+        assertEquals(700f, LifeCameraMotion.ShutterReleaseSpring.stiffness, 0.0001f)
+        assertEquals(0.78f, LifeCameraMotion.SlotOpenSpring.dampingRatio, 0.0001f)
+        assertEquals(500f, LifeCameraMotion.SlotOpenSpring.stiffness, 0.0001f)
+        assertEquals(0.62f, LifeCameraMotion.PrintDetachSpring.dampingRatio, 0.0001f)
+        assertEquals(360f, LifeCameraMotion.PrintDetachSpring.stiffness, 0.0001f)
+        assertEquals(60, LifeCameraMotion.ShutterBlackoutMs)
+        assertEquals(1750, LifeCameraMotion.PrintFeedMs)
+        assertEquals(0f, LifeCameraMotion.PrintFeedEasing.transform(0f), 0.001f)
+        assertEquals(1f, LifeCameraMotion.PrintFeedEasing.transform(1f), 0.001f)
+        assertTrue(LifeCameraMotion.PrintFeedEasing.transform(0.5f) > 0.5f)
+
+        // 交互 B：首页叠卡与 3D 翻页
+        assertEquals(100L, LifeCameraMotion.CardStaggerMs)
+        assertEquals(0.64f, LifeCameraMotion.CardScaleSpring.dampingRatio, 0.0001f)
+        assertEquals(320f, LifeCameraMotion.CardScaleSpring.stiffness, 0.0001f)
+        assertEquals(0.68f, LifeCameraMotion.CardOffsetSpring.dampingRatio, 0.0001f)
+        assertEquals(300f, LifeCameraMotion.CardOffsetSpring.stiffness, 0.0001f)
+        assertEquals(0.60f, LifeCameraMotion.CardTiltSpring.dampingRatio, 0.0001f)
+        assertEquals(280f, LifeCameraMotion.CardTiltSpring.stiffness, 0.0001f)
+        assertEquals(0.88f, LifeCameraMotion.PageCurlCommitSpring.dampingRatio, 0.0001f)
+        assertEquals(260f, LifeCameraMotion.PageCurlCommitSpring.stiffness, 0.0001f)
+        assertEquals(0.76f, LifeCameraMotion.PageCurlCancelSpring.dampingRatio, 0.0001f)
+        assertEquals(380f, LifeCameraMotion.PageCurlCancelSpring.stiffness, 0.0001f)
+
+        // 交互 C：3D 金属徽章翻转与甩转
+        assertEquals(0.68f, LifeCameraMotion.BadgeRevealSpinSpring.dampingRatio, 0.0001f)
+        assertEquals(135f, LifeCameraMotion.BadgeRevealSpinSpring.stiffness, 0.0001f)
+        assertEquals(0.78f, LifeCameraMotion.BadgeHeroScaleSpring.dampingRatio, 0.0001f)
+        assertEquals(240f, LifeCameraMotion.BadgeHeroScaleSpring.stiffness, 0.0001f)
+        assertEquals(0.64f, LifeCameraMotion.BadgeFlingSnapSpring.dampingRatio, 0.0001f)
+        assertEquals(180f, LifeCameraMotion.BadgeFlingSnapSpring.stiffness, 0.0001f)
+    }
+
+    @Test
+    fun badgeMagneticAngleSnappingAndBackFaceDetectionWorkAcrossFullRotations() {
+        assertEquals(0f, LifeCameraMotion.snapBadgeAngleToNearestFace(18f), 0.001f)
+        assertEquals(0f, LifeCameraMotion.snapBadgeAngleToNearestFace(-42f), 0.001f)
+        assertEquals(180f, LifeCameraMotion.snapBadgeAngleToNearestFace(112f), 0.001f)
+        assertEquals(180f, LifeCameraMotion.snapBadgeAngleToNearestFace(245f), 0.001f)
+        assertEquals(360f, LifeCameraMotion.snapBadgeAngleToNearestFace(355f), 0.001f)
+        assertEquals(360f, LifeCameraMotion.snapBadgeAngleToNearestFace(366f), 0.001f)
+        assertEquals(-180f, LifeCameraMotion.snapBadgeAngleToNearestFace(-135f), 0.001f)
+        assertEquals(540f, LifeCameraMotion.snapBadgeAngleToNearestFace(510f), 0.001f)
+
+        assertFalse(LifeCameraMotion.isBadgeBackFaceVisible(0f))
+        assertFalse(LifeCameraMotion.isBadgeBackFaceVisible(360f))
+        assertFalse(LifeCameraMotion.isBadgeBackFaceVisible(89f))
+        assertTrue(LifeCameraMotion.isBadgeBackFaceVisible(91f))
+        assertTrue(LifeCameraMotion.isBadgeBackFaceVisible(180f))
+        assertTrue(LifeCameraMotion.isBadgeBackFaceVisible(-180f))
+        assertFalse(LifeCameraMotion.isBadgeBackFaceVisible(271f))
+    }
+
+    @Test
+    fun badgeOvershootSweepBoostPeaksAt364DegAndZeroesOutsideWindow() {
+        assertEquals(0f, LifeCameraMotion.computeBadgeSweepBoost(350f), 0.0001f)
+        assertEquals(0f, LifeCameraMotion.computeBadgeSweepBoost(370f), 0.0001f)
+        val peak = LifeCameraMotion.computeBadgeSweepBoost(364f)
+        assertEquals(1.0f, peak, 0.0001f)
+        val edge = LifeCameraMotion.computeBadgeSweepBoost(358.5f)
+        assertTrue("过冲窗口内应具有平滑高斯上升值", edge in 0.30f..0.45f)
+    }
+
+    @Test
+    fun pageCurlCommitThresholdAndDynamicRadiusFollowSpec() {
+        assertFalse(LifeCameraMotion.shouldCommitPageCurl(progress = 0.25f, velocityDpPerSec = 500f))
+        assertTrue(LifeCameraMotion.shouldCommitPageCurl(progress = 0.36f, velocityDpPerSec = 100f))
+        assertTrue(LifeCameraMotion.shouldCommitPageCurl(progress = 0.12f, velocityDpPerSec = 950f))
+
+        // 水平拖拽（originY = 0.5）基准半径 0.11 * width
+        assertEquals(110f, LifeCameraMotion.computeDynamicCurlRadius(1000f, originY = 0.5f, progress = 0.4f), 0.5f)
+        // 对角拖角（originY = 1.0）随进度从 0.13 线性收紧至 0.08
+        assertEquals(130f, LifeCameraMotion.computeDynamicCurlRadius(1000f, originY = 1.0f, progress = 0.0f), 0.5f)
+        assertEquals(80f, LifeCameraMotion.computeDynamicCurlRadius(1000f, originY = 1.0f, progress = 1.0f), 0.5f)
+    }
+
+    @Test
+    fun phase2ShaderUniformContractsAreDeclared() {
+        assertTrue(MedallionShader.SOURCE.contains("uniform float uRotYRad;"))
+        assertTrue(MedallionShader.SOURCE.contains("uniform float uRotXRad;"))
+        assertTrue(MedallionShader.SOURCE.contains("uniform float uSweepBoost;"))
+        assertTrue(MedallionShader.SOURCE.contains("pow(ndoth, 24.0)"))
+        assertTrue(MedallionShader.SOURCE.contains("pow(ndoth, 120.0)"))
+
+        assertTrue(PageCurlShader.SOURCE.contains("uniform float uCurlRadius;"))
+        assertTrue(PageCurlShader.SOURCE.contains("mix(backTex, paperBase, 0.72)"))
+        assertTrue(PageCurlShader.SOURCE.contains("exp(-dist / 0.032) * 0.34"))
     }
 }

@@ -1,8 +1,10 @@
 package com.lifecamera.app.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lifecamera.app.shaders.MetalFinish
 import com.lifecamera.app.shaders.brushedMetalBackground
+import com.lifecamera.app.ui.motion.LifeCameraMotion
 import com.lifecamera.app.ui.theme.LifeColors
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
@@ -222,9 +225,9 @@ enum class ShutterGlyphStyle {
 
 /**
  * TE / Pico Cam 旗舰 3D 电光橙快门总成（SculptedShutterAssembly）：
- * - 外圈厚实哑光银铝内凹嵌环（顶部内暗影 + 底部内高光形成真实凹槽）
- * - 中央高饱和电光橘红（#FF4F17 -> #E03A08）球冠 3D 实体按键
- * - 左上柔和球面高光弧 + 底部厚实橘红立体侧壁 + 锐利居中纯白光圈/快门图标
+ * - 按下 50ms（FastOutLinearInEasing）：scale 1.0f → 0.90f、translationY 0dp → +2.5dp、shadowElevation 8dp → 2dp
+ * - 松手回弹：统一使用 LifeCameraMotion.ShutterReleaseSpring（0.58f, 700f）
+ * - 外圈厚实哑光银铝内凹嵌环 + 中央高饱和电光橘红（#FF4F17 -> #E03A08）球冠 3D 实体按键
  */
 @Composable
 fun SculptedShutterAssembly(
@@ -234,6 +237,7 @@ fun SculptedShutterAssembly(
     modifier: Modifier = Modifier,
     diameter: Dp = 74.dp,
     glyphStyle: ShutterGlyphStyle = ShutterGlyphStyle.APERTURE,
+    onPressChange: ((Boolean) -> Unit)? = null,
 ) {
     val press = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -241,13 +245,21 @@ fun SculptedShutterAssembly(
     val sideWallRest = 4.2f
     val sideWallPressed = 1.0f
     val dropDp = ((sideWallRest - sideWallPressed) * press.value).dp
+    val pressClamped = press.value.coerceIn(0f, 1.15f)
+    val shadowElevDp = (8f - 6f * press.value.coerceIn(0f, 1f)).coerceAtLeast(2f).dp
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(diameter)
+            .graphicsLayer {
+                val scale = 1f - 0.10f * pressClamped
+                scaleX = scale
+                scaleY = scale
+                translationY = (2.5f * pressClamped).dp.toPx()
+            }
             .shadow(
-                elevation = (16f - press.value * 5f).dp,
+                elevation = shadowElevDp,
                 shape = CircleShape,
                 ambientColor = LifeColors.ElectricOrange.copy(alpha = 0.42f),
                 spotColor = LifeColors.WarmShadow.copy(alpha = 0.58f),
@@ -295,15 +307,26 @@ fun SculptedShutterAssembly(
                 )
             }
             .padding(2.6.dp)
-            .pointerInput(onClick) {
+            .pointerInput(onClick, onPressChange) {
                 detectTapGestures(
                     onPress = {
+                        onPressChange?.invoke(true)
                         scope.launch {
-                            press.animateTo(1f, spring(stiffness = Spring.StiffnessHigh, dampingRatio = 0.72f))
+                            press.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(
+                                    durationMillis = LifeCameraMotion.ShutterPressDownMs,
+                                    easing = FastOutLinearInEasing,
+                                ),
+                            )
                         }
                         val released = tryAwaitRelease()
+                        onPressChange?.invoke(false)
                         scope.launch {
-                            press.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.52f))
+                            press.animateTo(
+                                targetValue = 0f,
+                                animationSpec = LifeCameraMotion.ShutterReleaseSpring,
+                            )
                         }
                         if (released) onClick()
                     }
@@ -423,9 +446,8 @@ fun SculptedShutterAssembly(
 
 /**
  * 博物馆级下沉圆形展槽（RecessedCircularWell）：
- * - 在暖灰展板 (#E9EBF0) 中铣削出真实下沉圆坑
- * - 左上内壁暗影 rgba(22, 22, 24, 0.16) + 右下内壁反光亮边 rgba(255, 255, 255, 0.90)
- * - 槽底暖瓷微凹底面，让每枚 1:1 PBR 金属徽章稳稳嵌在陈列盘中
+ * - 使用平滑连续的偏心径向渐变（Brush.radialGradient）+ 柔和完整 360° 内描边
+ *   模拟真实陶瓷下沉槽口的左上内暗影与右下承光边，彻底消除圆弧起止端点截断痕迹
  */
 @Composable
 fun RecessedCircularWell(
@@ -441,41 +463,66 @@ fun RecessedCircularWell(
             .drawBehind {
                 val r = size.minDimension * 0.5f
                 val center = Offset(size.width * 0.5f, size.height * 0.5f)
-                // 槽底暖瓷微凹底面（左上微暗、右下微亮体现下沉凹面）
+                // 1. 槽底暖瓷微凹底面（左上微暗、右下微亮体现下沉凹面）
                 drawCircle(
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color(0xFFDCDFE5),
-                            Color(0xFFEAECE8),
-                            Color(0xFFF6F5F0),
+                            Color(0xFFDADDE3),
+                            Color(0xFFE8EAE6),
+                            Color(0xFFF6F5F1),
                         ),
-                        start = Offset(size.width * 0.12f, size.height * 0.12f),
-                        end = Offset(size.width * 0.88f, size.height * 0.88f),
+                        start = Offset(size.width * 0.10f, size.height * 0.10f),
+                        end = Offset(size.width * 0.90f, size.height * 0.90f),
                     ),
                     radius = r,
                     center = center,
                 )
-                // 左上内壁暗影弧（rgba(22, 22, 24, 0.16)）
-                val shadowStroke = 3.2.dp.toPx()
-                drawArc(
-                    color = Color(0xFF161618).copy(alpha = 0.16f),
-                    startAngle = 140f,
-                    sweepAngle = 165f,
-                    useCenter = false,
-                    topLeft = Offset(shadowStroke * 0.4f, shadowStroke * 0.4f),
-                    size = Size(size.width - shadowStroke * 0.8f, size.height - shadowStroke * 0.8f),
-                    style = Stroke(width = shadowStroke, cap = StrokeCap.Round),
+                // 2. 偏心径向渐变：中心偏向右下方，使左上内缘呈现平滑连续的下沉暗影（无起止端点截断）
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Transparent,
+                            0.64f to Color.Transparent,
+                            0.86f to Color(0xFF161618).copy(alpha = 0.08f),
+                            1.0f to Color(0xFF161618).copy(alpha = 0.20f),
+                        ),
+                        center = Offset(size.width * 0.57f, size.height * 0.57f),
+                        radius = r * 1.12f,
+                    ),
+                    radius = r,
+                    center = center,
                 )
-                // 右下内壁反光亮边弧（rgba(255, 255, 255, 0.90)）
-                val rimStroke = 2.0.dp.toPx()
-                drawArc(
-                    color = Color.White.copy(alpha = 0.90f),
-                    startAngle = 320f,
-                    sweepAngle = 155f,
-                    useCenter = false,
-                    topLeft = Offset(rimStroke * 0.5f, rimStroke * 0.5f),
-                    size = Size(size.width - rimStroke, size.height - rimStroke),
-                    style = Stroke(width = rimStroke, cap = StrokeCap.Round),
+                // 3. 反向偏心暖白承光晕：右下内壁呈现柔和连续反光
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Transparent,
+                            0.68f to Color.Transparent,
+                            0.90f to Color.White.copy(alpha = 0.34f),
+                            1.0f to Color.White.copy(alpha = 0.68f),
+                        ),
+                        center = Offset(size.width * 0.42f, size.height * 0.42f),
+                        radius = r * 1.10f,
+                    ),
+                    radius = r,
+                    center = center,
+                )
+                // 4. 柔和完整 360° 连续内描边（左上暗影 -> 右下承光边，零截断）
+                val rimStroke = 1.6.dp.toPx()
+                drawCircle(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF161618).copy(alpha = 0.18f),
+                            Color(0xFF161618).copy(alpha = 0.06f),
+                            Color.White.copy(alpha = 0.42f),
+                            Color.White.copy(alpha = 0.92f),
+                        ),
+                        start = Offset(size.width * 0.12f, size.height * 0.12f),
+                        end = Offset(size.width * 0.88f, size.height * 0.88f),
+                    ),
+                    radius = r - rimStroke * 0.5f,
+                    center = center,
+                    style = Stroke(width = rimStroke),
                 )
             }
             .padding(wellPadding),
@@ -503,10 +550,10 @@ fun GlossyEnamelPill(
         horizontalArrangement = Arrangement.Center,
         modifier = modifier
             .shadow(
-                elevation = if (isSubtle) 4.dp else 10.dp,
+                elevation = if (isSubtle) 6.dp else 10.dp,
                 shape = pillShape,
-                ambientColor = if (isSubtle) LifeColors.WarmShadow.copy(alpha = 0.25f) else LifeColors.KleinBlue.copy(alpha = 0.48f),
-                spotColor = if (isSubtle) LifeColors.WarmShadow.copy(alpha = 0.25f) else LifeColors.KleinBlueDeep.copy(alpha = 0.56f),
+                ambientColor = if (isSubtle) LifeColors.WarmShadow.copy(alpha = 0.36f) else LifeColors.KleinBlue.copy(alpha = 0.48f),
+                spotColor = if (isSubtle) LifeColors.InkCharcoal.copy(alpha = 0.24f) else LifeColors.KleinBlueDeep.copy(alpha = 0.56f),
             )
             .clip(pillShape)
             .drawBehind {
@@ -514,12 +561,27 @@ fun GlossyEnamelPill(
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFFFFFEFC),
-                                Color(0xFFF4EFE6),
+                                Color(0xFFFFFFFF),
+                                Color(0xFFF6F1E8),
+                                Color(0xFFECE4D6),
                             ),
                             startY = 0f,
                             endY = size.height,
                         )
+                    )
+                    // 顶部细腻瓷釉高光条，与已藏态同样精致
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.72f),
+                                Color.Transparent,
+                            ),
+                            startY = 0f,
+                            endY = size.height * 0.46f,
+                        ),
+                        topLeft = Offset(2.dp.toPx(), 1.dp.toPx()),
+                        size = Size(size.width - 4.dp.toPx(), size.height * 0.42f),
+                        cornerRadius = CornerRadius(size.height * 0.5f),
                     )
                 } else {
                     drawRect(
@@ -550,10 +612,10 @@ fun GlossyEnamelPill(
                 }
             }
             .border(
-                width = 1.dp,
+                width = if (isSubtle) 1.2.dp else 1.dp,
                 brush = Brush.verticalGradient(
                     colors = if (isSubtle) {
-                        listOf(Color.White.copy(alpha = 0.92f), LifeColors.StoneHairline)
+                        listOf(Color.White.copy(alpha = 0.96f), Color(0xFFCBBFA9))
                     } else {
                         listOf(Color.White.copy(alpha = 0.72f), Color.White.copy(alpha = 0.10f))
                     }
@@ -568,11 +630,11 @@ fun GlossyEnamelPill(
         }
         Text(
             text = text,
-            color = if (isSubtle) LifeColors.InkCharcoal.copy(alpha = 0.78f) else Color.White,
+            color = if (isSubtle) LifeColors.InkCharcoal.copy(alpha = 0.94f) else Color.White,
             fontFamily = LifeFonts.TechMono,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 11.sp,
-            letterSpacing = 0.6.sp,
+            fontSize = 11.5.sp,
+            letterSpacing = 0.7.sp,
         )
     }
 }
