@@ -10,6 +10,28 @@ import 'package:vestige/services/api_config_store.dart';
 import 'package:vestige/services/cloud_moment_repository.dart';
 import 'package:vestige/services/decision_engine.dart';
 import 'package:vestige/state/vestige_store.dart';
+import 'package:vestige/widgets/normal_mapped_badge.dart';
+
+void _assertAllBadgesAreStrictSquare(WidgetTester tester) {
+  final badges = find.byType(NormalMappedBadge);
+  expect(badges, findsWidgets);
+  for (final element in badges.evaluate()) {
+    final renderBox = element.renderObject as RenderBox?;
+    expect(renderBox, isNotNull);
+    final size = renderBox!.size;
+    expect(
+      size.width,
+      greaterThan(0),
+      reason: 'PBR badge width must be positive',
+    );
+    expect(
+      (size.width - size.height).abs(),
+      lessThan(0.5),
+      reason:
+          'PBR badge must maintain strict 1:1 circular aspect ratio, got ${size.width}x${size.height}',
+    );
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -168,33 +190,185 @@ void main() {
     );
   });
 
-  group('Full-Screen Tactile Album Experience', () {
+  group('Vestige Redesigned UI (1080x2400 Portrait)', () {
+    Future<VestigeStore> createBootstrappedStore(WidgetTester tester) async {
+      final store = VestigeStore(
+        enableAutoCloudSync: false,
+        decisionModel: const LocalSemanticDecisionModel(
+          simulatedLatency: Duration.zero,
+        ),
+      );
+      await tester.runAsync(() => store.bootstrap());
+      return store;
+    }
+
+    void configure1080x2400(WidgetTester tester) {
+      tester.view.devicePixelRatio = 3.0;
+      tester.view.physicalSize = const Size(1080, 2400);
+      addTearDown(tester.view.reset);
+    }
+
     testWidgets(
-      'opens directly onto single full-screen memory with zero header/nav, swipes pages, and never exposes 100 total',
+      'Chronicle renders masthead, horizontal parallax pages, strict 1:1 PBR badge, and never exposes 100 total',
       (tester) async {
-        final store = VestigeStore(
-          enableAutoCloudSync: false,
-          decisionModel: const LocalSemanticDecisionModel(
-            simulatedLatency: Duration.zero,
-          ),
-        );
-        await tester.runAsync(() => store.bootstrap());
+        configure1080x2400(tester);
+        final store = await createBootstrappedStore(tester);
+
+        await tester.pumpWidget(VestigeApp(store: store));
+        await tester.pump(const Duration(milliseconds: 350));
+
+        // Masthead & page index (user memory pages, NOT catalog total)
+        expect(find.text('岁印'), findsOneWidget);
+        expect(find.text('VESTIGE'), findsOneWidget);
+        expect(find.text('01 / 03'), findsOneWidget);
+        expect(find.text('云端星谱'), findsOneWidget);
+        expect(find.textContaining('橘子色的潮汐'), findsOneWidget);
+
+        // Floating Camera Dock labels
+        expect(find.text('岁印册'), findsOneWidget);
+        expect(find.text('典藏匣'), findsOneWidget);
+
+        // Strict 1:1 PBR badge ratio assertion
+        _assertAllBadgesAreStrictSquare(tester);
+
+        // Horizontal swipe to second memory page
+        await tester.drag(find.byType(PageView), const Offset(-320, 0));
+        await tester.pump(const Duration(milliseconds: 450));
+        await tester.pump(const Duration(milliseconds: 450));
+
+        expect(find.text('02 / 03'), findsOneWidget);
+        expect(find.textContaining('街角咖啡馆变成了孤岛'), findsOneWidget);
+        expect(find.textContaining('/ 100'), findsNothing);
+        expect(find.textContaining('/100'), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        store.dispose();
+      },
+    );
+
+    testWidgets(
+      'Relic Vault displays owned count without total, filters by rarity, enforces 1:1 PBR badges, and opens 3D Loupe',
+      (tester) async {
+        configure1080x2400(tester);
+        final store = await createBootstrappedStore(tester);
 
         await tester.pumpWidget(VestigeApp(store: store));
         await tester.pump(const Duration(milliseconds: 300));
 
-        expect(find.textContaining('橘子色的潮汐'), findsOneWidget);
-        expect(find.text('岁 印'), findsNothing);
-        expect(find.text('画廊'), findsNothing);
-        expect(find.text('印谱'), findsNothing);
-
-        await tester.drag(find.byType(PageView), const Offset(0, -520));
+        // Open Relic Vault from bottom dock
+        await tester.tap(find.byKey(const Key('dock_vault_btn')));
         await tester.pump(const Duration(milliseconds: 500));
-        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 300));
 
-        expect(find.textContaining('街角咖啡馆变成了孤岛'), findsOneWidget);
+        expect(find.text('无界典藏'), findsOneWidget);
+        expect(find.text('已唤醒 2 枚岁印'), findsOneWidget);
         expect(find.textContaining('/ 100'), findsNothing);
         expect(find.textContaining('/100'), findsNothing);
+
+        // Strict 1:1 PBR badge assertion in 2-column grid
+        _assertAllBadgesAreStrictSquare(tester);
+
+        // Filter by 鎏金
+        await tester.tap(find.text('鎏金').first);
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(
+          find.byKey(const Key('vault_card_exp_025_golden_hour_sea')),
+          findsOneWidget,
+        );
+
+        // Open 3D Loupe and flip to engraved backplate
+        await tester
+            .tap(find.byKey(const Key('vault_card_exp_025_golden_hour_sea')));
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.byKey(const Key('loupe_flip_btn')), findsOneWidget);
+        _assertAllBadgesAreStrictSquare(tester);
+
+        await tester.tap(find.byKey(const Key('loupe_flip_btn')));
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(find.text('轻触翻回正面赏光'), findsOneWidget);
+
+        // Close Loupe
+        await tester.tap(find.byKey(const Key('loupe_close_btn')));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        store.dispose();
+      },
+    );
+
+    testWidgets(
+      'Darkroom Capture develops a milestone memory into Awakening Ceremony and seals into Vault',
+      (tester) async {
+        configure1080x2400(tester);
+        final store = await createBootstrappedStore(tester);
+
+        await tester.pumpWidget(VestigeApp(store: store));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // Open Darkroom via mechanical shutter button
+        await tester.tap(find.byKey(const Key('dock_shutter_btn')));
+        await tester.pump(const Duration(milliseconds: 350));
+
+        expect(find.text('退出暗房'), findsOneWidget);
+        expect(find.text('本地决策引擎'), findsOneWidget);
+        expect(find.text('显影入册'), findsOneWidget);
+
+        // Tap quick-tag chip to populate milestone caption
+        await tester.tap(find.text('第一次坐飞机'));
+        await tester.pump(const Duration(milliseconds: 150));
+
+        // Submit memory
+        await tester.tap(find.byKey(const Key('darkroom_develop_btn')));
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump(const Duration(milliseconds: 1500));
+
+        // Awakening Ceremony should appear with strict 1:1 PBR badge & 「封存入匣」 CTA
+        expect(find.text('封存入匣'), findsOneWidget);
+        _assertAllBadgesAreStrictSquare(tester);
+
+        // Seal into vault
+        await tester.tap(find.byKey(const Key('ceremony_seal_btn')));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(store.collectedCount, 3);
+        expect(store.entries.length, 4);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        store.dispose();
+      },
+    );
+
+    testWidgets(
+      'Cloud Manifest Sheet displays version, triggers cloud hot-sync, and exposes Decision 2 controls',
+      (tester) async {
+        configure1080x2400(tester);
+        final store = await createBootstrappedStore(tester);
+
+        await tester.pumpWidget(VestigeApp(store: store));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // Open Cloud Manifest Sheet from masthead status capsule
+        await tester.tap(find.byKey(const Key('masthead_cloud_btn')));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(find.text('云控星谱与引擎'), findsOneWidget);
+        expect(find.byKey(const Key('cloud_manifest_version')), findsOneWidget);
+        expect(find.byKey(const Key('cloud_hot_sync_btn')), findsOneWidget);
+        expect(find.byKey(const Key('cloud_api_key_input')), findsOneWidget);
+        expect(find.byKey(const Key('cloud_endpoint_input')), findsOneWidget);
+        expect(find.byKey(const Key('cloud_test_conn_btn')), findsOneWidget);
+
+        // Trigger Cloud Hot Sync
+        await tester.tap(find.byKey(const Key('cloud_hot_sync_btn')));
+        await tester.pump(const Duration(milliseconds: 600));
+        expect(store.manifest?.moments.length, 101);
+        expect(find.text('2026.12.v101-delta'), findsOneWidget);
+
+        // Close sheet
+        await tester.tap(find.byKey(const Key('cloud_sheet_close_btn')));
+        await tester.pump(const Duration(milliseconds: 300));
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();

@@ -1,18 +1,19 @@
-import 'dart:ui';
+import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
-import '../services/api_config_store.dart';
 import '../services/decision_engine.dart';
 import '../state/vestige_store.dart';
 import '../theme/vestige_tokens.dart';
 
-/// Bespoke obsidian settings & ops drawer tucked behind the quiet spine icon.
-///
-/// Tab 0: Google `gemini-decision-2` API Key on-device configuration & live ping test
-/// Tab 1: 100-experience Cloud-Config catalog inspector & live delta hot-sync
-/// (Note: End-user album & Velvet Folio NEVER reveal total count or locked slots.)
+/// 「云控星谱与引擎面板 · Cloud Manifest Sheet」
+/// Frosted obsidian drawer providing:
+///   - Live manifest version & one-tap 「云端热更新」 (`triggerCloudHotSync`)
+///   - Remote Manifest URL configuration & sync (`syncFromRemoteManifestUrl`)
+///   - Google Gemini Decision 2 API Key & Endpoint configuration
+///   - Connectivity test (`testGeminiDecision2Connection`) with latency feedback
 class CloudManifestSheet extends StatefulWidget {
   const CloudManifestSheet({
     super.key,
@@ -28,636 +29,516 @@ class CloudManifestSheet extends StatefulWidget {
 }
 
 class _CloudManifestSheetState extends State<CloudManifestSheet> {
-  int _section = 0; // 0 = Model & API Key, 1 = Cloud 100-Experience Manifest
-
-  late final TextEditingController _apiKeyCtrl;
-  late final TextEditingController _endpointCtrl;
-  late final TextEditingController _searchCtrl;
+  late final TextEditingController _manifestUrlController;
+  late final TextEditingController _apiKeyController;
+  late final TextEditingController _endpointController;
+  final FocusNode _manifestFocus = FocusNode();
   final FocusNode _apiKeyFocus = FocusNode();
   final FocusNode _endpointFocus = FocusNode();
-  final FocusNode _searchFocus = FocusNode();
 
-  bool _obscureKey = true;
-  bool _isTesting = false;
+  bool _isTestingPing = false;
+  bool _isSavingConfig = false;
   DecisionPingResult? _pingResult;
-  String? _saveNotice;
-  String _searchQuery = '';
+  String? _actionFeedback;
 
   @override
   void initState() {
     super.initState();
-    _apiKeyCtrl = TextEditingController(text: widget.store.apiConfig.apiKey);
-    _endpointCtrl =
-        TextEditingController(text: widget.store.apiConfig.decisionsEndpoint);
-    _searchCtrl = TextEditingController();
-    _searchCtrl.addListener(() {
-      if (mounted) setState(() => _searchQuery = _searchCtrl.text.trim());
-    });
+    _manifestUrlController = TextEditingController(
+      text: widget.store.apiConfig.remoteManifestUrl,
+    );
+    _apiKeyController = TextEditingController(
+      text: widget.store.apiConfig.apiKey,
+    );
+    _endpointController = TextEditingController(
+      text: widget.store.apiConfig.decisionsEndpoint,
+    );
   }
 
   @override
   void dispose() {
-    _apiKeyCtrl.dispose();
-    _endpointCtrl.dispose();
-    _searchCtrl.dispose();
+    _manifestUrlController.dispose();
+    _apiKeyController.dispose();
+    _endpointController.dispose();
+    _manifestFocus.dispose();
     _apiKeyFocus.dispose();
     _endpointFocus.dispose();
-    _searchFocus.dispose();
     super.dispose();
   }
 
-  Future<void> _saveCredentials() async {
+  Future<void> _triggerHotSync() async {
     HapticFeedback.mediumImpact();
-    await widget.store.updateApiKey(_apiKeyCtrl.text);
-    await widget.store.updateDecisionsEndpoint(_endpointCtrl.text);
+    setState(() => _actionFeedback = null);
+    final injected = await widget.store.triggerCloudHotSync();
     if (!mounted) return;
     setState(() {
-      _saveNotice = widget.store.apiConfig.hasApiKey
-          ? 'API Key 已安全保存在本机，下次显影将直连 gemini-decision-2'
-          : '已清空 API Key，当前使用离线语义兜底';
+      _actionFeedback = injected
+          ? '已热更新云端星谱（${widget.store.manifest?.version ?? ""}）'
+          : '当前星谱已是最新版本（${widget.store.manifest?.version ?? ""}）';
     });
   }
 
-  Future<void> _pasteFromClipboard() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text?.trim() ?? '';
-    if (text.isEmpty || !mounted) return;
+  Future<void> _syncFromCustomUrl() async {
+    final url = _manifestUrlController.text.trim();
+    if (url.isEmpty) return;
     HapticFeedback.selectionClick();
+    setState(() => _actionFeedback = null);
+    try {
+      await widget.store.syncFromRemoteManifestUrl(url);
+      if (!mounted) return;
+      setState(() {
+        _actionFeedback = '远端星谱同步成功（${widget.store.manifest?.version ?? ""}）';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _actionFeedback = '远端同步失败：$e');
+    }
+  }
+
+  Future<void> _saveEngineConfig() async {
+    if (_isSavingConfig) return;
+    HapticFeedback.selectionClick();
+    setState(() => _isSavingConfig = true);
+    await widget.store.updateApiKey(_apiKeyController.text);
+    await widget.store.updateDecisionsEndpoint(_endpointController.text);
+    if (!mounted) return;
     setState(() {
-      _apiKeyCtrl.text = text;
+      _isSavingConfig = false;
+      _actionFeedback = 'Decision 2 凭证与端点已保存至本机';
     });
   }
 
   Future<void> _testConnection() async {
-    if (_isTesting) return;
-    HapticFeedback.lightImpact();
-    await widget.store.updateApiKey(_apiKeyCtrl.text);
-    await widget.store.updateDecisionsEndpoint(_endpointCtrl.text);
+    if (_isTestingPing) return;
+    HapticFeedback.selectionClick();
+    await widget.store.updateApiKey(_apiKeyController.text);
+    await widget.store.updateDecisionsEndpoint(_endpointController.text);
+    if (!mounted) return;
+
     setState(() {
-      _isTesting = true;
+      _isTestingPing = true;
       _pingResult = null;
-      _saveNotice = null;
     });
     final res = await widget.store.testGeminiDecision2Connection();
     if (!mounted) return;
     setState(() {
-      _isTesting = false;
+      _isTestingPing = false;
       _pingResult = res;
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    final manifest = widget.store.manifest;
-    final hasDelta = manifest?.moments
-            .any((m) => m.id == 'exp_101_solar_eclipse') ??
-        false;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final version = widget.store.manifest?.version ?? '未加载';
 
-    return GestureDetector(
-      onTap: widget.onClose,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: Container(
-          color: const Color(0xC8080706),
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // Dimmed backdrop tap-to-close
+        GestureDetector(
+          onTap: widget.onClose,
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+            child: const ColoredBox(color: Color(0xA8050507)),
+          ),
+        ),
+
+        // Bottom Frosted Obsidian Drawer
+        Align(
           alignment: Alignment.bottomCenter,
-          child: GestureDetector(
-            onTap: () {},
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.86,
+            ),
             child: Container(
-              width: double.infinity,
-              constraints: const BoxConstraints(maxHeight: 620),
-              padding: const EdgeInsets.fromLTRB(22, 20, 22, 24),
-              decoration: const BoxDecoration(
-                color: Color(0xFF13110F),
-                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                border: Border(
-                  top: BorderSide(color: VestigeTokens.hairlineBrass, width: 0.8),
+              decoration: BoxDecoration(
+                color: VestigeTokens.velvetStage,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(24),
                 ),
+                border: Border.all(
+                  color: VestigeTokens.hairlineGold,
+                  width: 0.9,
+                ),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x99000000),
+                    blurRadius: 36,
+                    offset: Offset(0, -10),
+                  ),
+                ],
               ),
-              child: SafeArea(
-                top: false,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Header row
-                    Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Drawer Grab Handle
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 38,
+                    height: 3.5,
+                    decoration: BoxDecoration(
+                      color: VestigeTokens.hairlineLight,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+
+                  // Header Row
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(22, 14, 22, 12),
+                    child: Row(
                       children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '模型与云控配置',
-                              style: VestigeTokens.titleSerif.copyWith(
-                                fontSize: 16.5,
-                                letterSpacing: 3,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'CLOUD MANIFEST & ENGINE',
+                                style: VestigeTokens.darkArchivalMeta.copyWith(
+                                  fontSize: 9.5,
+                                  color: VestigeTokens.shimmerGold,
+                                  letterSpacing: 2.6,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              'GOOGLE GEMINI DECISION 2 · ${manifest?.version ?? "LOADING"}',
-                              style: VestigeTokens.microMono.copyWith(
-                                fontSize: 9,
-                                color: VestigeTokens.mutedPewter,
+                              const SizedBox(height: 3),
+                              const Text(
+                                '云控星谱与引擎',
+                                style: VestigeTokens.darkSectionTitle,
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                        const Spacer(),
                         GestureDetector(
-                          onTap: widget.onClose,
+                          key: const Key('cloud_sheet_close_btn'),
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            widget.onClose();
+                          },
                           child: Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
+                              horizontal: 13,
+                              vertical: 7,
                             ),
                             decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(16),
+                              color: VestigeTokens.frostedSurface,
+                              borderRadius: BorderRadius.circular(18),
                               border: Border.all(
                                 color: VestigeTokens.hairlineLight,
-                                width: 0.7,
+                                width: 0.8,
                               ),
                             ),
                             child: Text(
-                              '关闭',
-                              style: VestigeTokens.microMono.copyWith(
-                                color: VestigeTokens.softParchment,
+                              '完成',
+                              style: VestigeTokens.darkMicroLabel.copyWith(
+                                color: VestigeTokens.shimmerGold,
                               ),
                             ),
                           ),
                         ),
                       ],
                     ),
+                  ),
 
-                    const SizedBox(height: 16),
+                  Container(
+                    height: 0.75,
+                    color: VestigeTokens.hairlineLight,
+                  ),
 
-                    // Segmented tab switcher
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _SegmentPill(
-                            label: 'Decision 2 密钥',
-                            active: _section == 0,
-                            onTap: () => setState(() => _section = 0),
+                  // Scrollable Settings Body
+                  Flexible(
+                    child: SingleChildScrollView(
+                      physics: const BouncingScrollPhysics(),
+                      padding: EdgeInsets.fromLTRB(
+                        22,
+                        16,
+                        22,
+                        (keyboardInset > 0 ? keyboardInset : bottomInset) + 22,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          // Section 1: Cloud Manifest Version & One-Tap Hot Sync
+                          _SheetSectionCard(
+                            title: '星谱版本',
+                            trailing: Text(
+                              version,
+                              key: const Key('cloud_manifest_version'),
+                              style: VestigeTokens.darkArchivalMeta.copyWith(
+                                color: VestigeTokens.shimmerGold,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text(
+                                  widget.store.cloudStatusBanner ??
+                                      '当前引擎：${widget.store.activeEngineTrace}',
+                                  style: VestigeTokens.darkMicroLabel.copyWith(
+                                    color: VestigeTokens.parchmentMuted,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                _SheetActionButton(
+                                  key: const Key('cloud_hot_sync_btn'),
+                                  label: widget.store.isSyncingCloud
+                                      ? '正在同步云端星谱…'
+                                      : '云端热更新',
+                                  isPrimary: true,
+                                  onTap: widget.store.isSyncingCloud
+                                      ? null
+                                      : () => unawaited(_triggerHotSync()),
+                                ),
+                                const SizedBox(height: 14),
+                                _SheetInputField(
+                                  key: const Key('cloud_manifest_url_input'),
+                                  label: '远端 Manifest URL',
+                                  controller: _manifestUrlController,
+                                  focusNode: _manifestFocus,
+                                  placeholder: 'https://.../api/v1/moments',
+                                ),
+                                const SizedBox(height: 10),
+                                _SheetActionButton(
+                                  key: const Key('cloud_url_sync_btn'),
+                                  label: '从远端 URL 拉取星谱',
+                                  onTap: widget.store.isSyncingCloud
+                                      ? null
+                                      : () => unawaited(_syncFromCustomUrl()),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _SegmentPill(
-                            label: '云控星谱 (${manifest?.moments.length ?? 0})',
-                            active: _section == 1,
-                            onTap: () => setState(() => _section = 1),
+
+                          const SizedBox(height: 14),
+
+                          // Section 2: Google Gemini Decision 2 Configuration
+                          _SheetSectionCard(
+                            title: 'Gemini Decision 2 引擎',
+                            trailing: Text(
+                              widget.store.apiConfig.hasApiKey ? '已配置' : '离线兜底',
+                              style: VestigeTokens.darkArchivalMeta.copyWith(
+                                color: widget.store.apiConfig.hasApiKey
+                                    ? VestigeTokens.emeraldLive
+                                    : VestigeTokens.ashLabel,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _SheetInputField(
+                                  key: const Key('cloud_api_key_input'),
+                                  label: 'API Key（仅存本机）',
+                                  controller: _apiKeyController,
+                                  focusNode: _apiKeyFocus,
+                                  placeholder: '粘贴 Google Gemini API Key',
+                                  obscureText: true,
+                                ),
+                                const SizedBox(height: 12),
+                                _SheetInputField(
+                                  key: const Key('cloud_endpoint_input'),
+                                  label: 'Decisions Endpoint',
+                                  controller: _endpointController,
+                                  focusNode: _endpointFocus,
+                                  placeholder:
+                                      'https://generativelanguage.googleapis.com/v1beta/decisions',
+                                ),
+                                const SizedBox(height: 12),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: _SheetActionButton(
+                                        key: const Key('cloud_save_config_btn'),
+                                        label: _isSavingConfig
+                                            ? '保存中…'
+                                            : '保存配置',
+                                        onTap: () =>
+                                            unawaited(_saveEngineConfig()),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: _SheetActionButton(
+                                        key: const Key('cloud_test_conn_btn'),
+                                        label: _isTestingPing
+                                            ? '检测中…'
+                                            : '测试连接',
+                                        isPrimary: true,
+                                        onTap: _isTestingPing
+                                            ? null
+                                            : () =>
+                                                unawaited(_testConnection()),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+
+                          // Status & Connectivity Feedback Banner
+                          if (_actionFeedback != null ||
+                              _pingResult != null) ...[
+                            const SizedBox(height: 14),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 11,
+                              ),
+                              decoration: BoxDecoration(
+                                color: VestigeTokens.frostedSurface,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: (_pingResult?.ok ?? true)
+                                      ? VestigeTokens.emeraldLive
+                                          .withValues(alpha: 0.55)
+                                      : VestigeTokens.cinnabarSeal
+                                          .withValues(alpha: 0.65),
+                                  width: 0.85,
+                                ),
+                              ),
+                              child: Text(
+                                _pingResult?.message ?? _actionFeedback!,
+                                key: const Key('cloud_status_feedback'),
+                                style: VestigeTokens.darkMicroLabel.copyWith(
+                                  fontSize: 11.5,
+                                  color: VestigeTokens.ivoryText,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
-
-                    const SizedBox(height: 16),
-
-                    if (_section == 0)
-                      Flexible(child: _buildApiKeyPanel())
-                    else
-                      Flexible(child: _buildManifestPanel(manifest, hasDelta)),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
         ),
-      ),
+      ],
     );
   }
+}
 
-  Widget _buildApiKeyPanel() {
-    final hasKey = widget.store.apiConfig.hasApiKey;
-    return SingleChildScrollView(
+class _SheetSectionCard extends StatelessWidget {
+  const _SheetSectionCard({
+    required this.title,
+    required this.child,
+    this.trailing,
+  });
+
+  final String title;
+  final Widget child;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(15),
+      decoration: BoxDecoration(
+        color: VestigeTokens.frostedSurface.withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: VestigeTokens.hairlineLight,
+          width: 0.8,
+        ),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Current live status box
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0x771A1714),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: hasKey
-                    ? VestigeTokens.obsidianGlow.withValues(alpha: 0.45)
-                    : VestigeTokens.hairlineLight,
-                width: 0.75,
-              ),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: hasKey
-                        ? VestigeTokens.obsidianGlow
-                        : VestigeTokens.gildedGlow,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        hasKey
-                            ? '已启用 Google gemini-decision-2 多模态直连'
-                            : '未填写 API Key（当前使用离线语义兜底）',
-                        style: VestigeTokens.poeticBody.copyWith(
-                          fontSize: 12.5,
-                          color: VestigeTokens.archivalPaper,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '密钥状态: ${widget.store.apiConfig.maskedApiKey}',
-                        style: VestigeTokens.microMono.copyWith(
-                          fontSize: 9.5,
-                          color: VestigeTokens.mutedPewter,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 16),
-
           Row(
             children: [
               Text(
-                'GOOGLE GEMINI API KEY',
-                style: VestigeTokens.microMono.copyWith(fontSize: 9.5),
+                title,
+                style: VestigeTokens.darkMicroLabel.copyWith(
+                  fontSize: 12,
+                  letterSpacing: 1.8,
+                  color: VestigeTokens.ivoryText,
+                ),
               ),
               const Spacer(),
-              GestureDetector(
-                onTap: _pasteFromClipboard,
-                child: Text(
-                  '从剪贴板粘贴',
-                  style: VestigeTokens.microMono.copyWith(
-                    fontSize: 9.5,
-                    color: VestigeTokens.gildedGlow,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 14),
-              GestureDetector(
-                onTap: () => setState(() => _obscureKey = !_obscureKey),
-                child: Text(
-                  _obscureKey ? '显示' : '隐藏',
-                  style: VestigeTokens.microMono.copyWith(
-                    fontSize: 9.5,
-                    color: VestigeTokens.softParchment,
-                  ),
-                ),
-              ),
+              ?trailing,
             ],
           ),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              color: const Color(0xFF191614),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: VestigeTokens.hairlineBrass,
-                width: 0.8,
-              ),
-            ),
-            child: EditableText(
-              controller: _apiKeyCtrl,
-              focusNode: _apiKeyFocus,
-              obscureText: _obscureKey,
-              maxLines: 1,
-              style: VestigeTokens.microMono.copyWith(
-                fontSize: 12,
-                letterSpacing: 0.6,
-                color: VestigeTokens.archivalPaper,
-              ),
-              cursorColor: VestigeTokens.gildedGlow,
-              backgroundCursorColor: VestigeTokens.whisperAsh,
-            ),
-          ),
-
-          const SizedBox(height: 14),
-          Text(
-            'DECISIONS 网关 / 端点 (默认已接入 Cloud Run)',
-            style: VestigeTokens.microMono.copyWith(fontSize: 9.5),
-          ),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            decoration: BoxDecoration(
-              color: const Color(0xFF191614),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: VestigeTokens.hairlineLight,
-                width: 0.7,
-              ),
-            ),
-            child: EditableText(
-              controller: _endpointCtrl,
-              focusNode: _endpointFocus,
-              maxLines: 1,
-              style: VestigeTokens.microMono.copyWith(
-                fontSize: 11,
-                letterSpacing: 0.4,
-                color: VestigeTokens.softParchment,
-              ),
-              cursorColor: VestigeTokens.gildedGlow,
-              backgroundCursorColor: VestigeTokens.whisperAsh,
-            ),
-          ),
-
-          const SizedBox(height: 16),
-
-          // Save + Live Ping buttons
-          Row(
-            children: [
-              Expanded(
-                child: GestureDetector(
-                  onTap: _saveCredentials,
-                  child: Container(
-                    height: 44,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(24),
-                      color: const Color(0x28E2BD72),
-                      border: Border.all(
-                        color: VestigeTokens.gildedGlow.withValues(alpha: 0.65),
-                        width: 0.85,
-                      ),
-                    ),
-                    child: Text(
-                      '保存至本机',
-                      style: VestigeTokens.microMono.copyWith(
-                        fontSize: 11,
-                        letterSpacing: 1.8,
-                        color: VestigeTokens.archivalPaper,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: GestureDetector(
-                  onTap: _isTesting ? null : _testConnection,
-                  child: Container(
-                    height: 44,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(24),
-                      color: const Color(0x226DD5C9),
-                      border: Border.all(
-                        color:
-                            VestigeTokens.obsidianGlow.withValues(alpha: 0.6),
-                        width: 0.85,
-                      ),
-                    ),
-                    child: Text(
-                      _isTesting ? '探测中...' : '测试连通性',
-                      style: VestigeTokens.microMono.copyWith(
-                        fontSize: 11,
-                        letterSpacing: 1.6,
-                        color: VestigeTokens.obsidianGlow,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          if (_saveNotice != null) ...[
-            const SizedBox(height: 12),
-            Text(
-              _saveNotice!,
-              style: VestigeTokens.microMono.copyWith(
-                fontSize: 10.5,
-                letterSpacing: 0.6,
-                color: VestigeTokens.gildedGlow,
-              ),
-            ),
-          ],
-
-          if (_pingResult != null) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(11),
-              decoration: BoxDecoration(
-                color: _pingResult!.ok
-                    ? const Color(0x1E6DD5C9)
-                    : const Color(0x24B85A52),
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(
-                  color: _pingResult!.ok
-                      ? VestigeTokens.obsidianGlow.withValues(alpha: 0.5)
-                      : const Color(0x88D4746A),
-                  width: 0.7,
-                ),
-              ),
-              child: Text(
-                _pingResult!.message,
-                style: VestigeTokens.microMono.copyWith(
-                  fontSize: 10.5,
-                  height: 1.5,
-                  letterSpacing: 0.4,
-                  color: _pingResult!.ok
-                      ? VestigeTokens.obsidianGlow
-                      : const Color(0xFFF0ABA4),
-                ),
-              ),
-            ),
-          ],
-
-          const SizedBox(height: 14),
-          Text(
-            '云端与安全说明：已默认连接 Google Cloud Run 云控与决策网关（自动拉取最新云控人生体验，经 HTTPS 转发至 ${ApiConfigStore.defaultModelId}）。API Key 仅加密保存在本机（SharedPreferences），绝不写入代码仓库或明文环境变量。',
-            style: VestigeTokens.poeticBody.copyWith(
-              fontSize: 11.5,
-              height: 1.65,
-              color: VestigeTokens.mutedPewter,
-            ),
-          ),
+          const SizedBox(height: 12),
+          child,
         ],
       ),
     );
   }
+}
 
-  Widget _buildManifestPanel(dynamic manifest, bool hasDelta) {
-    final allMoments = manifest?.moments ?? const [];
-    final q = _searchQuery.toLowerCase();
-    final filtered = q.isEmpty
-        ? allMoments
-        : allMoments
-            .where(
-              (m) =>
-                  m.title.toLowerCase().contains(q) ||
-                  m.semanticPrompt.toLowerCase().contains(q) ||
-                  m.keywords.any((k) => k.toLowerCase().contains(q)),
-            )
-            .toList();
+class _SheetInputField extends StatelessWidget {
+  const _SheetInputField({
+    super.key,
+    required this.label,
+    required this.controller,
+    required this.focusNode,
+    required this.placeholder,
+    this.obscureText = false,
+  });
 
+  final String label;
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final String placeholder;
+  final bool obscureText;
+
+  @override
+  Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Simulate live cloud delta hot-sync (#101)
-        GestureDetector(
-          onTap: widget.store.isSyncingCloud
-              ? null
-              : () async {
-                  HapticFeedback.mediumImpact();
-                  await widget.store.triggerCloudHotSync();
-                },
-          child: Container(
-            height: 42,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(22),
-              color: hasDelta
-                  ? const Color(0x226DD5C9)
-                  : const Color(0x26E2BD72),
-              border: Border.all(
-                color: hasDelta
-                    ? VestigeTokens.obsidianGlow.withValues(alpha: 0.55)
-                    : VestigeTokens.gildedGlow.withValues(alpha: 0.65),
-                width: 0.85,
-              ),
-            ),
-            child: Text(
-              widget.store.isSyncingCloud
-                  ? '正在拉取云端增量配置...'
-                  : hasDelta
-                      ? '已热注入第 101 款稀世天象「环食天幕」'
-                      : '模拟云控热更新 · 注入新体验「环食天幕」',
-              style: VestigeTokens.microMono.copyWith(
-                fontSize: 10.5,
-                letterSpacing: 1.2,
-                color: hasDelta
-                    ? VestigeTokens.obsidianGlow
-                    : VestigeTokens.archivalPaper,
-              ),
-            ),
+        Text(
+          label,
+          style: VestigeTokens.darkArchivalMeta.copyWith(
+            fontSize: 9.5,
+            color: VestigeTokens.ashLabel,
           ),
         ),
-
-        const SizedBox(height: 10),
-
-        // Quick search across the 100 experiences (ops panel only!)
+        const SizedBox(height: 6),
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: const Color(0xFF191614),
+            color: VestigeTokens.obsidianVoid.withValues(alpha: 0.85),
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: VestigeTokens.hairlineLight, width: 0.7),
+            border: Border.all(
+              color: VestigeTokens.hairlineLight,
+              width: 0.8,
+            ),
           ),
-          child: Row(
-            children: [
-              Text(
-                '检索',
-                style: VestigeTokens.microMono.copyWith(
-                  fontSize: 10,
-                  color: VestigeTokens.whisperAsh,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: EditableText(
-                  controller: _searchCtrl,
-                  focusNode: _searchFocus,
-                  maxLines: 1,
-                  style: VestigeTokens.poeticBody.copyWith(
-                    fontSize: 12.5,
-                    color: VestigeTokens.archivalPaper,
+          child: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (context, value, _) {
+              return Stack(
+                children: [
+                  if (value.text.isEmpty)
+                    IgnorePointer(
+                      child: Text(
+                        placeholder,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: VestigeTokens.darkArchivalMeta.copyWith(
+                          fontSize: 11,
+                          letterSpacing: 0.4,
+                          color: VestigeTokens.ashLabel,
+                        ),
+                      ),
+                    ),
+                  EditableText(
+                    controller: controller,
+                    focusNode: focusNode,
+                    obscureText: obscureText,
+                    maxLines: 1,
+                    style: VestigeTokens.darkArchivalMeta.copyWith(
+                      fontSize: 11,
+                      letterSpacing: 0.4,
+                      color: VestigeTokens.ivoryText,
+                    ),
+                    cursorColor: VestigeTokens.shimmerGold,
+                    backgroundCursorColor: VestigeTokens.velvetStage,
                   ),
-                  cursorColor: VestigeTokens.gildedGlow,
-                  backgroundCursorColor: VestigeTokens.whisperAsh,
-                ),
-              ),
-              Text(
-                '${filtered.length} 项',
-                style: VestigeTokens.microMono.copyWith(fontSize: 9.5),
-              ),
-            ],
-          ),
-        ),
-
-        const SizedBox(height: 10),
-
-        Expanded(
-          child: ListView.separated(
-            itemCount: filtered.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 7),
-            itemBuilder: (context, idx) {
-              final m = filtered[idx];
-              final owned = widget.store.findRelicByMomentId(m.id) != null;
-              return Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-                decoration: BoxDecoration(
-                  color: const Color(0x771A1714),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: m.isCloudInjected
-                        ? VestigeTokens.obsidianGlow.withValues(alpha: 0.45)
-                        : VestigeTokens.hairlineLight,
-                    width: 0.65,
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 6.5,
-                      height: 6.5,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: m.rarity.glowColor,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${m.title}  ·  ${m.rarity.shortTag}${m.isCloudInjected ? " [云端热注入]" : ""}',
-                            style: VestigeTokens.poeticBody.copyWith(
-                              fontSize: 12.5,
-                              color: VestigeTokens.archivalPaper,
-                            ),
-                          ),
-                          Text(
-                            m.semanticPrompt,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: VestigeTokens.microMono.copyWith(
-                              fontSize: 9.5,
-                              letterSpacing: 0.4,
-                              color: VestigeTokens.mutedPewter,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      owned ? '已印刻' : '待偶遇',
-                      style: VestigeTokens.microMono.copyWith(
-                        fontSize: 9.5,
-                        color: owned
-                            ? m.rarity.glowColor
-                            : VestigeTokens.whisperAsh,
-                      ),
-                    ),
-                  ],
-                ),
+                ],
               );
             },
           ),
@@ -667,41 +548,46 @@ class _CloudManifestSheetState extends State<CloudManifestSheet> {
   }
 }
 
-class _SegmentPill extends StatelessWidget {
-  const _SegmentPill({
+class _SheetActionButton extends StatelessWidget {
+  const _SheetActionButton({
+    super.key,
     required this.label,
-    required this.active,
     required this.onTap,
+    this.isPrimary = false,
   });
 
   final String label;
-  final bool active;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+  final bool isPrimary;
 
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        height: 36,
-        alignment: Alignment.center,
+        height: 42,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          color: active ? const Color(0x28E2BD72) : const Color(0x66191614),
+          borderRadius: BorderRadius.circular(22),
+          color: isPrimary
+              ? VestigeTokens.shimmerGold
+              : VestigeTokens.velvetStage,
           border: Border.all(
-            color: active
-                ? VestigeTokens.gildedGlow.withValues(alpha: 0.7)
-                : VestigeTokens.hairlineLight,
-            width: 0.75,
+            color: isPrimary
+                ? VestigeTokens.shimmerGold
+                : VestigeTokens.hairlineGold,
+            width: 0.85,
           ),
         ),
-        child: Text(
-          label,
-          style: VestigeTokens.microMono.copyWith(
-            fontSize: 10.5,
-            letterSpacing: 1.2,
-            color:
-                active ? VestigeTokens.archivalPaper : VestigeTokens.mutedPewter,
+        child: Center(
+          child: Text(
+            label,
+            style: VestigeTokens.darkMicroLabel.copyWith(
+              fontSize: 11.5,
+              letterSpacing: 1.6,
+              color: isPrimary
+                  ? VestigeTokens.obsidianVoid
+                  : VestigeTokens.ivoryText,
+            ),
           ),
         ),
       ),

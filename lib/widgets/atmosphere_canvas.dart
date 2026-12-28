@@ -47,26 +47,29 @@ class _AtmosphereCanvasState extends State<AtmosphereCanvas>
   @override
   Widget build(BuildContext context) {
     return RepaintBoundary(
-      child: SingleMotionBuilder(
-        value: widget.isScanning ? 1.0 : 0.0,
-        motion: VestigeTokens.silkSettle,
-        builder: (context, scanIntensity, _) {
-          return ShaderBuilder(
-            assetKey: 'shaders/atmosphere_veil.frag',
-            (context, shader, child) {
-              return CustomPaint(
-                painter: _AtmospherePainter(
-                  shader: shader,
-                  timeListenable: _time,
-                  scanIntensity: scanIntensity,
-                  accentRgb: widget.accentRgb,
-                ),
-                size: Size.infinite,
-              );
-            },
-            child: const ColoredBox(color: VestigeTokens.obsidianVoid),
-          );
-        },
+      child: ColoredBox(
+        color: VestigeTokens.obsidianVoid,
+        child: SingleMotionBuilder(
+          value: widget.isScanning ? 1.0 : 0.0,
+          motion: VestigeTokens.silkSettle,
+          builder: (context, scanIntensity, _) {
+            return ShaderBuilder(
+              assetKey: 'shaders/atmosphere_veil.frag',
+              (context, shader, child) {
+                return CustomPaint(
+                  painter: _AtmospherePainter(
+                    shader: shader,
+                    timeListenable: _time,
+                    scanIntensity: scanIntensity,
+                    accentRgb: widget.accentRgb,
+                  ),
+                  size: Size.infinite,
+                );
+              },
+              child: const ColoredBox(color: VestigeTokens.obsidianVoid),
+            );
+          },
+        ),
       ),
     );
   }

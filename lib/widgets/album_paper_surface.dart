@@ -41,9 +41,9 @@ class AlbumPaperSurface extends StatelessWidget {
                 size: Size.infinite,
               );
             },
-            child: const ColoredBox(color: VestigeTokens.cottonPaper),
+            child: const ColoredBox(color: VestigeTokens.xuanPaper),
           ),
-          // Tactile blind-debossed left spine stitches & subtle linen border rule
+          // Subtle Kyoto artbook blind-debossed left spine stitches
           IgnorePointer(
             child: CustomPaint(
               painter: _BookbindingDetailPainter(),
