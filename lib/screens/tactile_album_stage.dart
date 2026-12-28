@@ -1,16 +1,23 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../models/moment_models.dart';
 import '../state/vestige_store.dart';
 import '../theme/vestige_tokens.dart';
-import '../widgets/album_paper_surface.dart';
+import '../widgets/atelier_desk_surface.dart';
 import '../widgets/gallery_photo_frame.dart';
 
-/// Home screen: 「岁印册 · Chronicle」
-/// Kyoto photography exhibition artbook on warm ivory Xuan paper (`#F7F4EE`)
-/// with minimalist masthead, horizontal parallax page turns, museum-mounted
-/// photography frames, strict 1:1 circular PBR seals, and poetic notes.
+/// Home space: 「人生相机 · 收藏家的胡桃木暗房工作台（The Collector's Atelier Desk）」
+///
+/// Breaks away from traditional top-bar + centered-card + bottom-bar App layouts:
+/// - Full-screen warm dark walnut tabletop with angled top-left desk lamp cone
+/// - Top-left inlaid brushed brass nameplate laser-engraved with 「人生相机」 & `№ 01 / 03`
+/// - Center 「Tactile Print Stack」: naturally tilted silver-halide Passe-Partout prints
+///   (-1.2° top print, +2.4° / -2.8° peeking edges beneath) that slide & rotate aside
+///   with physical damping as the collector browses memories
+/// - Directly printed ivory tabletop memo slip & milestone exhibition tag beneath
 class TactileAlbumStage extends StatefulWidget {
   const TactileAlbumStage({
     super.key,
@@ -68,119 +75,49 @@ class _TactileAlbumStageState extends State<TactileAlbumStage> {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     final totalPages = entries.length;
-    final activeIdx = totalPages == 0
-        ? 0
-        : _currentPage.round().clamp(0, totalPages - 1);
+    final activeIdx =
+        totalPages == 0 ? 0 : _currentPage.round().clamp(0, totalPages - 1);
     final pageFraction = (_currentPage - _currentPage.round()).clamp(-1.0, 1.0);
-
-    final isCloudLive = widget.store.apiConfig.hasApiKey ||
-        widget.store.cloudStatusBanner != null;
 
     return Stack(
       fit: StackFit.expand,
       children: [
-        // Warm ivory Xuan paper shader background
-        AlbumPaperSurface(
-          tilt: Offset(pageFraction * 0.65, 0.0),
-          pageTurn: pageFraction,
-          seed: (activeIdx + 1) * 1.37,
-        ),
+        // Layer 0: Tactile Walnut Tabletop + Warm Angled Desk Lamp
+        AtelierDeskSurface(parallax: pageFraction),
 
-        // Foreground gallery masthead + horizontal exhibition pages
+        // Layer 1: Inlaid Brass Desk Nameplate + Tactile Silver-Halide Print Stack
         Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Minimalist Frameless Gallery Masthead (Xuan paper flows uninterrupted)
+            // Top-left inlaid brushed brass nameplate directly mounted on walnut desk
             Padding(
-              padding: EdgeInsets.fromLTRB(22, topInset + 16, 22, 10),
+              padding: EdgeInsets.fromLTRB(22, topInset + 14, 22, 6),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  // Brand wordmark + user memory page index (e.g. 01 / 03)
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.baseline,
-                          textBaseline: TextBaseline.alphabetic,
-                          children: [
-                            const Text(
-                              '岁印',
-                              style: VestigeTokens.galleryBrand,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              '·',
-                              style: VestigeTokens.galleryLatinSub.copyWith(
-                                color: VestigeTokens.antiqueBrass,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            const Text(
-                              'VESTIGE',
-                              style: VestigeTokens.galleryLatinSub,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 3),
-                        if (totalPages > 0)
-                          Text(
-                            '${(activeIdx + 1).toString().padLeft(2, '0')} / ${totalPages.toString().padLeft(2, '0')}',
-                            key: const Key('chronicle_page_index'),
-                            style: VestigeTokens.archivalMeta.copyWith(
-                              fontSize: 10,
-                              color: VestigeTokens.stoneMuted,
-                              letterSpacing: 2.2,
-                            ),
-                          ),
-                      ],
-                    ),
+                  _InlaidBrassNameplate(
+                    activeIndex: activeIdx,
+                    totalPages: totalPages,
                   ),
-
-                  // Frameless Breathing Star Dot + Fine Serif Label
-                  GestureDetector(
-                    key: const Key('masthead_cloud_btn'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      widget.onOpenCloudInspector();
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _BreathingStarDot(
-                            color: isCloudLive
-                                ? VestigeTokens.emeraldLive
-                                : VestigeTokens.antiqueBrass,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            widget.store.isSyncingCloud ? '星谱同步中' : '云端星谱',
-                            style: VestigeTokens.microLabel.copyWith(
-                              fontSize: 11,
-                              letterSpacing: 1.8,
-                              color: VestigeTokens.pineInk,
-                            ),
-                          ),
-                        ],
+                  const Spacer(),
+                  // Quiet tabletop status whisper when cloud syncing
+                  if (widget.store.isSyncingCloud)
+                    Text(
+                      '星谱同步中…',
+                      style: VestigeTokens.darkMicroLabel.copyWith(
+                        fontSize: 10,
+                        letterSpacing: 1.6,
+                        color: VestigeTokens.lampAmber.withValues(alpha: 0.78),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
 
-            // Horizontal exhibition PageView
+            // Center: Tactile Silver-Halide Print Stack on the Walnut Desk
             Expanded(
               child: entries.isEmpty
-                  ? _buildEmptyGallery()
+                  ? _buildEmptyDesk()
                   : PageView.builder(
                       controller: widget.pageController,
                       scrollDirection: Axis.horizontal,
@@ -192,110 +129,101 @@ class _TactileAlbumStageState extends State<TactileAlbumStage> {
                         final relic = widget.store
                             .findRelicByMomentId(entry.triggeredMomentId);
                         final delta = (index - _currentPage).clamp(-1.0, 1.0);
-                        final scale = (1.0 - delta.abs() * 0.035).clamp(0.95, 1.0);
-                        final opacity = (1.0 - delta.abs() * 0.25).clamp(0.72, 1.0);
+                        // Natural hand-placed silver-halide print angle (-1.2 deg resting)
+                        // that gently rotates & slides away as the user pushes it aside
+                        final restingRad = -1.2 * math.pi / 180.0;
+                        final swipeRotateRad = delta * (5.2 * math.pi / 180.0);
+                        final scale =
+                            (1.0 - delta.abs() * 0.045).clamp(0.94, 1.0);
+                        final opacity =
+                            (1.0 - delta.abs() * 0.22).clamp(0.75, 1.0);
 
                         return Opacity(
                           opacity: opacity,
-                          child: Transform.scale(
-                            scale: scale,
-                            child: SingleChildScrollView(
-                              physics: const BouncingScrollPhysics(),
-                              padding: EdgeInsets.fromLTRB(
-                                22,
-                                18,
-                                22,
-                                bottomInset + 106,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  // Upright museum-mounted photograph + strict 1:1 PBR seal
-                                  GalleryPhotoFrame(
-                                    entry: entry,
-                                    frameIndex: index,
-                                    relic: relic,
-                                    parallax: delta,
-                                    onInspectRelic: widget.onInspectRelic,
-                                  ),
-
-                                  SizedBox(height: relic != null ? 36 : 24),
-
-                                  // Poetic handwritten note typography area
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 4,
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        // Antique brass letterpress debossed decorative hairline
-                                        Row(
-                                          children: [
-                                            Container(
-                                              width: 24,
-                                              height: 1.4,
-                                              decoration: const BoxDecoration(
-                                                color: VestigeTokens.antiqueBrass,
-                                                boxShadow: [
-                                                  BoxShadow(
-                                                    color: Color(0x99FFFDF9),
-                                                    offset: Offset(0, 0.9),
-                                                    blurRadius: 0.4,
-                                                  ),
-                                                ],
-                                              ),
+                          child: SingleChildScrollView(
+                            physics: const BouncingScrollPhysics(),
+                            padding: EdgeInsets.fromLTRB(
+                              22,
+                              12,
+                              22,
+                              bottomInset + 146,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                // Staggered Print Stack: peeking lower prints (+2.4° / -2.8°)
+                                // beneath the active hand-placed silver-halide print (-1.2°)
+                                Stack(
+                                  clipBehavior: Clip.none,
+                                  alignment: Alignment.center,
+                                  children: [
+                                    // Third print peeking edge (-2.8°)
+                                    if (entries.length > 2)
+                                      Positioned.fill(
+                                        child: Transform.translate(
+                                          offset: Offset(
+                                            -6.0 + delta * 10.0,
+                                            9.0,
+                                          ),
+                                          child: Transform.rotate(
+                                            angle: -2.8 * math.pi / 180.0,
+                                            child: const _PeekingPrintEdge(
+                                              key: Key('peeking_print_layer_3'),
+                                              paperTint: Color(0xFFE8DFCE),
+                                              shadowAlpha: 0.42,
                                             ),
-                                            const SizedBox(width: 10),
-                                            Text(
-                                              relic != null
-                                                  ? '岁印手记'
-                                                  : '寻常光阴',
-                                              style: VestigeTokens.microLabel
-                                                  .copyWith(
-                                                fontSize: 10.5,
-                                                letterSpacing: 2.2,
-                                                color: VestigeTokens
-                                                    .antiqueBrassDeep,
-                                                shadows: const [
-                                                  Shadow(
-                                                    color: Color(0xA6FFFDF9),
-                                                    offset: Offset(0, 0.9),
-                                                    blurRadius: 0.5,
-                                                  ),
-                                                  Shadow(
-                                                    color: Color(0x181A1816),
-                                                    offset: Offset(0, -0.4),
-                                                    blurRadius: 0.4,
-                                                  ),
-                                                ],
-                                              ),
+                                          ),
+                                        ),
+                                      ),
+                                    // Second print peeking edge (+2.4°)
+                                    if (entries.length > 1)
+                                      Positioned.fill(
+                                        child: Transform.translate(
+                                          offset: Offset(
+                                            5.0 - delta * 8.0,
+                                            5.0,
+                                          ),
+                                          child: Transform.rotate(
+                                            angle: 2.4 * math.pi / 180.0,
+                                            child: const _PeekingPrintEdge(
+                                              key: Key('peeking_print_layer_2'),
+                                              paperTint: Color(0xFFF2EBDC),
+                                              shadowAlpha: 0.52,
                                             ),
-                                          ],
+                                          ),
                                         ),
-                                        const SizedBox(height: 14),
-                                        Text(
-                                          entry.caption,
-                                          style: VestigeTokens.poeticCaption,
+                                      ),
+                                    // Top active silver-halide Passe-Partout print (-1.2° + swipe tilt)
+                                    Transform.scale(
+                                      scale: scale,
+                                      child: Transform.rotate(
+                                        angle: restingRad + swipeRotateRad,
+                                        child: GalleryPhotoFrame(
+                                          entry: entry,
+                                          frameIndex: index,
+                                          relic: relic,
+                                          parallax: delta,
+                                          onInspectRelic: widget.onInspectRelic,
                                         ),
-                                      ],
-                                    ),
-                                  ),
-
-                                  // Seal inscription card if this memory awakened a relic
-                                  if (relic != null) ...[
-                                    const SizedBox(height: 22),
-                                    _SealInscriptionPlaque(
-                                      relic: relic,
-                                      onTap: () {
-                                        HapticFeedback.lightImpact();
-                                        widget.onInspectRelic(relic);
-                                      },
+                                      ),
                                     ),
                                   ],
-                                ],
-                              ),
+                                ),
+
+                                SizedBox(height: relic != null ? 30 : 22),
+
+                                // Ivory Tabletop Memo Slip: 「人生手记」 & Milestone Tag
+                                _AtelierMemoSlip(
+                                  entry: entry,
+                                  relic: relic,
+                                  onInspectRelic: relic != null
+                                      ? () {
+                                          HapticFeedback.lightImpact();
+                                          widget.onInspectRelic(relic);
+                                        }
+                                      : null,
+                                ),
+                              ],
                             ),
                           ),
                         );
@@ -308,7 +236,7 @@ class _TactileAlbumStageState extends State<TactileAlbumStage> {
     );
   }
 
-  Widget _buildEmptyGallery() {
+  Widget _buildEmptyDesk() {
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 40),
@@ -316,15 +244,15 @@ class _TactileAlbumStageState extends State<TactileAlbumStage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 32,
-              height: 1,
-              color: VestigeTokens.antiqueBrass,
+              width: 34,
+              height: 1.0,
+              color: VestigeTokens.shimmerGold,
             ),
             const SizedBox(height: 16),
             Text(
-              '宣纸犹素，静候第一帧光影',
-              style: VestigeTokens.poeticCaption.copyWith(
-                color: VestigeTokens.pineInk,
+              '胡桃木台面尚空，轻触下方人生相机定格第一帧',
+              style: VestigeTokens.darkPoeticBody.copyWith(
+                color: VestigeTokens.ivoryText.withValues(alpha: 0.85),
               ),
               textAlign: TextAlign.center,
             ),
@@ -335,180 +263,321 @@ class _TactileAlbumStageState extends State<TactileAlbumStage> {
   }
 }
 
-class _BreathingStarDot extends StatefulWidget {
-  const _BreathingStarDot({required this.color});
+/// Micro brushed-brass nameplate inlaid directly into the top-left walnut surface.
+/// Laser-engraved with 「人生相机」 and current print index (`№ 01 / 03`).
+class _InlaidBrassNameplate extends StatelessWidget {
+  const _InlaidBrassNameplate({
+    required this.activeIndex,
+    required this.totalPages,
+  });
 
-  final Color color;
-
-  @override
-  State<_BreathingStarDot> createState() => _BreathingStarDotState();
-}
-
-class _BreathingStarDotState extends State<_BreathingStarDot>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2400),
-    )..repeat(reverse: true);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+  final int activeIndex;
+  final int totalPages;
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        final t = Curves.easeInOutSine.transform(_controller.value);
-        return SizedBox(
-          width: 14,
-          height: 14,
-          child: Center(
-            child: Container(
-              width: 5.5 + t * 1.6,
-              height: 5.5 + t * 1.6,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: widget.color.withValues(alpha: 0.72 + t * 0.28),
-                boxShadow: [
-                  BoxShadow(
-                    color: widget.color.withValues(alpha: 0.22 + t * 0.36),
-                    blurRadius: 4 + t * 5,
-                    spreadRadius: t * 1.4,
-                  ),
-                ],
-              ),
+    final indexLabel = totalPages > 0
+        ? '№ ${(activeIndex + 1).toString().padLeft(2, '0')} / ${totalPages.toString().padLeft(2, '0')}'
+        : '№ 00 / 00';
+
+    return Container(
+      key: const Key('atelier_brass_nameplate'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(3.5),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            VestigeTokens.brassPlaqueLight,
+            VestigeTokens.brassPlaqueMid,
+            Color(0xFF9F7A3A),
+          ],
+          stops: [0.0, 0.54, 1.0],
+        ),
+        border: Border.all(
+          color: const Color(0x88FCE5B0),
+          width: 0.7,
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0xCC090503),
+            blurRadius: 8,
+            offset: Offset(1.5, 2.5),
+          ),
+          BoxShadow(
+            color: Color(0x55FFF0C8),
+            offset: Offset(0, -0.6),
+            blurRadius: 0,
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Left tiny brass mounting rivet
+          const _BrassRivetDot(),
+          const SizedBox(width: 8),
+          Text(
+            '人生相机',
+            style: VestigeTokens.galleryBrand.copyWith(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 2.8,
+              color: VestigeTokens.walnutDeep,
+              shadows: const [
+                Shadow(
+                  color: Color(0x80FBE6B8),
+                  offset: Offset(0, 0.7),
+                  blurRadius: 0.3,
+                ),
+              ],
             ),
           ),
-        );
-      },
+          const SizedBox(width: 9),
+          Container(
+            width: 0.9,
+            height: 11,
+            color: VestigeTokens.walnutDeep.withValues(alpha: 0.36),
+          ),
+          const SizedBox(width: 9),
+          Text(
+            indexLabel,
+            key: const Key('chronicle_page_index'),
+            style: VestigeTokens.archivalMeta.copyWith(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 1.4,
+              color: VestigeTokens.walnutDeep.withValues(alpha: 0.88),
+            ),
+          ),
+          const SizedBox(width: 8),
+          // Right tiny brass mounting rivet
+          const _BrassRivetDot(),
+        ],
+      ),
     );
   }
 }
 
-/// Frameless Letterpress Colophon directly typeset onto the warm ivory Xuan
-/// paper (no white card frame): ultra-thin brass/cinnabar vertical rule +
-/// serif relic title + poetic inscription + fine-type rarity/patina mark.
-class _SealInscriptionPlaque extends StatelessWidget {
-  const _SealInscriptionPlaque({
-    required this.relic,
-    required this.onTap,
-  });
-
-  final CollectedRelic relic;
-  final VoidCallback onTap;
+class _BrassRivetDot extends StatelessWidget {
+  const _BrassRivetDot();
 
   @override
   Widget build(BuildContext context) {
-    final moment = relic.moment;
-    final ruleColor = moment.rarity == RarityTier.vellum
-        ? VestigeTokens.cinnabarSeal
-        : VestigeTokens.antiqueBrass;
+    return Container(
+      width: 4.5,
+      height: 4.5,
+      decoration: const BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          center: Alignment(-0.35, -0.35),
+          colors: [
+            Color(0xFFFFF4D2),
+            VestigeTokens.brassPlaqueDark,
+          ],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x661A110C),
+            blurRadius: 1.5,
+            offset: Offset(0.5, 0.6),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
-    return GestureDetector(
-      key: Key('chronicle_colophon_${moment.id}'),
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+/// Physical edge silhouette of lower silver-halide prints resting beneath
+/// the active print in the tactile desk stack.
+class _PeekingPrintEdge extends StatelessWidget {
+  const _PeekingPrintEdge({
+    super.key,
+    required this.paperTint,
+    required this.shadowAlpha,
+  });
+
+  final Color paperTint;
+  final double shadowAlpha;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: paperTint,
+        borderRadius: BorderRadius.circular(3.5),
+        border: Border.all(
+          color: const Color(0xFFBFAEA0),
+          width: 0.7,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF060302).withValues(alpha: shadowAlpha),
+            blurRadius: 16,
+            offset: const Offset(3, 8),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Ivory archival paper memo slip resting on the walnut tabletop beneath the print,
+/// carrying the collector's 「人生手记」 and milestone exhibition colophon.
+class _AtelierMemoSlip extends StatelessWidget {
+  const _AtelierMemoSlip({
+    required this.entry,
+    required this.relic,
+    required this.onInspectRelic,
+  });
+
+  final LifeMemoryEntry entry;
+  final CollectedRelic? relic;
+  final VoidCallback? onInspectRelic;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: VestigeTokens.kraftMemoPaper,
+        borderRadius: BorderRadius.circular(3),
+        border: Border.all(
+          color: const Color(0xFFD6C7AC),
+          width: 0.85,
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x99070402),
+            blurRadius: 18,
+            offset: Offset(2, 8),
+          ),
+          BoxShadow(
+            color: Color(0xFFCBBBA0),
+            offset: Offset(0, 1.8),
+            blurRadius: 0,
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header rule: 「人生手记」 or 「寻常光阴」
+          Row(
             children: [
-              // Ultra-thin vertical antique brass / cinnabar letterpress debossed rule
               Container(
-                width: 1.8,
-                margin: const EdgeInsets.symmetric(vertical: 2),
-                decoration: BoxDecoration(
-                  color: ruleColor.withValues(alpha: 0.84),
-                  borderRadius: BorderRadius.circular(1),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0xB3FFFDF9),
-                      offset: Offset(0.9, 0.7),
-                      blurRadius: 0.5,
-                    ),
-                    BoxShadow(
-                      color: Color(0x1C1A1816),
-                      offset: Offset(-0.4, -0.3),
-                      blurRadius: 0.4,
-                    ),
-                  ],
+                width: 18,
+                height: 1.4,
+                color: VestigeTokens.antiqueBrass,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                relic != null ? '人生手记' : '寻常光阴',
+                style: VestigeTokens.microLabel.copyWith(
+                  fontSize: 10.5,
+                  letterSpacing: 2.2,
+                  color: VestigeTokens.antiqueBrassDeep,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            moment.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: VestigeTokens.gallerySealTitle.copyWith(
-                              fontSize: 15,
-                              letterSpacing: 2.2,
-                              shadows: const [
-                                Shadow(
-                                  color: Color(0xB8FFFDF9),
-                                  offset: Offset(0, 1.0),
-                                  blurRadius: 0.6,
-                                ),
-                                Shadow(
-                                  color: Color(0x1E1A1816),
-                                  offset: Offset(0, -0.4),
-                                  blurRadius: 0.5,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          '${moment.rarity.shortTag} · ${relic.patina.label}',
-                          style: VestigeTokens.microLabel.copyWith(
-                            fontSize: 10,
-                            letterSpacing: 1.6,
-                            color: VestigeTokens.antiqueBrassDeep,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (moment.poeticInscription.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        moment.poeticInscription,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: VestigeTokens.microLabel.copyWith(
-                          fontSize: 12.2,
-                          height: 1.68,
-                          letterSpacing: 1.0,
-                          color: VestigeTokens.pineInk,
-                        ),
-                      ),
-                    ],
-                  ],
+              const Spacer(),
+              Text(
+                entry.locationLabel.isNotEmpty ? entry.locationLabel : '人生坐标',
+                style: VestigeTokens.archivalMeta.copyWith(
+                  fontSize: 9.5,
+                  color: VestigeTokens.stoneMuted,
                 ),
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 10),
+          Text(
+            entry.caption,
+            style: VestigeTokens.poeticCaption.copyWith(
+              fontSize: 15,
+              height: 1.75,
+              color: VestigeTokens.inkDeep,
+            ),
+          ),
+
+          // Engraved Milestone Exhibition Tag if this memory unlocked a life badge
+          if (relic != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              height: 0.7,
+              color: VestigeTokens.paperBorder,
+            ),
+            const SizedBox(height: 10),
+            GestureDetector(
+              key: Key('chronicle_colophon_${relic!.moment.id}'),
+              behavior: HitTestBehavior.opaque,
+              onTap: onInspectRelic,
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      width: 2.0,
+                      decoration: BoxDecoration(
+                        color: relic!.moment.rarity == RarityTier.vellum
+                            ? VestigeTokens.cinnabarSeal
+                            : VestigeTokens.antiqueBrass,
+                        borderRadius: BorderRadius.circular(1),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  relic!.moment.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: VestigeTokens.gallerySealTitle.copyWith(
+                                    fontSize: 14,
+                                    letterSpacing: 1.8,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '${relic!.moment.rarity.shortTag} · ${relic!.patina.label}',
+                                style: VestigeTokens.microLabel.copyWith(
+                                  fontSize: 10,
+                                  letterSpacing: 1.4,
+                                  color: VestigeTokens.antiqueBrassDeep,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (relic!.moment.poeticInscription.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              relic!.moment.poeticInscription,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: VestigeTokens.microLabel.copyWith(
+                                fontSize: 11.5,
+                                height: 1.55,
+                                color: VestigeTokens.pineInk,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

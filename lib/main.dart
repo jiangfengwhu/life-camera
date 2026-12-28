@@ -14,7 +14,7 @@ import 'screens/relic_folio_view.dart';
 import 'screens/tactile_album_stage.dart';
 import 'state/vestige_store.dart';
 import 'theme/vestige_tokens.dart';
-import 'widgets/floating_camera_dock.dart';
+import 'widgets/atelier_desk_dock.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -34,7 +34,8 @@ void main() {
   runApp(const VestigeApp());
 }
 
-/// Root bespoke 120Hz artbook & darkroom application built directly on [WidgetsApp].
+/// Root bespoke 120Hz Collector's Atelier Desk & Physical Darkroom application
+/// for 「人生相机」, built directly on [WidgetsApp].
 class VestigeApp extends StatelessWidget {
   const VestigeApp({super.key, this.store});
 
@@ -43,8 +44,8 @@ class VestigeApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return WidgetsApp(
-      title: '岁印 · VESTIGE',
-      color: VestigeTokens.xuanPaper,
+      title: '人生相机',
+      color: VestigeTokens.walnutDeep,
       debugShowCheckedModeBanner: false,
       textStyle: VestigeTokens.poeticCaption,
       builder: (context, child) {
@@ -83,6 +84,7 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
   bool _cloudSheetOpen = false;
 
   DecisionResult? _ceremonyResult;
+  LifeMemoryEntry? _ceremonyEntry;
   CollectedRelic? _inspectingRelic;
   String? _quietWhisperToast;
   Timer? _toastTimer;
@@ -152,17 +154,21 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
     });
 
     if (result.triggered && result.moment != null) {
-      setState(() => _ceremonyResult = result);
+      setState(() {
+        _ceremonyResult = result;
+        _ceremonyEntry =
+            _store.entries.isNotEmpty ? _store.entries.first : null;
+      });
     } else {
       setState(() => _folioOpen = false);
       _scrollToNewestPage();
-      _showWhisperToast('已装订入册 · 寻常光阴亦值得珍藏');
+      _showWhisperToast('已印入人生画册 · 寻常光阴亦值得珍藏');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDarkSurface = _folioOpen ||
+    final hasOverlayOpen = _folioOpen ||
         _captureOpen ||
         _ceremonyResult != null ||
         _inspectingRelic != null ||
@@ -172,30 +178,25 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
             .any((m) => m.id == 'exp_101_solar_eclipse') ??
         false;
 
-    final overlayStyle = isDarkSurface
-        ? const SystemUiOverlayStyle(
-            statusBarColor: Color(0x00000000),
-            statusBarIconBrightness: Brightness.light,
-            statusBarBrightness: Brightness.dark,
-            systemNavigationBarColor: Color(0x00000000),
-            systemNavigationBarIconBrightness: Brightness.light,
-          )
-        : const SystemUiOverlayStyle(
-            statusBarColor: Color(0x00000000),
-            statusBarIconBrightness: Brightness.dark,
-            statusBarBrightness: Brightness.light,
-            systemNavigationBarColor: Color(0x00000000),
-            systemNavigationBarIconBrightness: Brightness.dark,
-          );
+    final isCloudLive =
+        _store.apiConfig.hasApiKey || _store.cloudStatusBanner != null;
+
+    const overlayStyle = SystemUiOverlayStyle(
+      statusBarColor: Color(0x00000000),
+      statusBarIconBrightness: Brightness.light,
+      statusBarBrightness: Brightness.dark,
+      systemNavigationBarColor: Color(0x00000000),
+      systemNavigationBarIconBrightness: Brightness.light,
+    );
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: overlayStyle,
       child: ColoredBox(
-        color: VestigeTokens.xuanPaper,
+        color: VestigeTokens.walnutDeep,
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Layer 0: 「岁印册 · Chronicle」 Kyoto Exhibition Artbook
+            // Layer 0: 「人生相机」 Collector's Walnut Atelier Desk & Tactile Print Stack
             TactileAlbumStage(
               store: _store,
               pageController: _albumPageController,
@@ -204,17 +205,16 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
                   setState(() => _cloudSheetOpen = true),
             ),
 
-            // Layer 1: Frameless Sculptural Brass Mechanical Shutter Bar
-            if (!isDarkSurface)
+            // Layer 1: 3 Physically-Rendered 3D Desk Objects (Relic Box / Camera / Astrolabe)
+            if (!hasOverlayOpen)
               Align(
                 alignment: Alignment.bottomCenter,
-                child: FloatingCameraDock(
+                child: AtelierDeskDock(
                   collectedCount: _store.collectedCount,
-                  pageController: _albumPageController,
-                  totalMemoryPages: _store.entries.length,
-                  onChronicleTap: _scrollToNewestPage,
-                  onShutterTap: () => setState(() => _captureOpen = true),
+                  isCloudLive: isCloudLive,
                   onVaultTap: () => setState(() => _folioOpen = true),
+                  onCameraTap: () => setState(() => _captureOpen = true),
+                  onAstrolabeTap: () => setState(() => _cloudSheetOpen = true),
                 ),
               ),
 
@@ -255,7 +255,7 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
                 ),
               ),
 
-            // Layer 3: 「无界典藏匣 · Relic Vault」 with motor 2.0 spring motion
+            // Layer 3: 「人生徽章匣 · Museum Specimen Cabinet」 with motor 2.0 spring motion
             SingleMotionBuilder(
               value: _folioOpen ? 1.0 : 0.0,
               motion: VestigeTokens.silkSettle,
@@ -281,20 +281,21 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
               ),
             ),
 
-            // Layer 4: 「暗房显影 · Darkroom Capture」
+            // Layer 4: 「物理相机机背暗房 · Physical Camera Back」
             if (_captureOpen)
               Positioned.fill(
                 child: DarkroomCaptureOverlay(
                   isScanning: _isScanning,
                   hasApiKey: _store.apiConfig.hasApiKey,
                   hasEclipseDelta: hasEclipseDelta,
+                  capturedCount: _store.entries.length,
                   onCancel: () => setState(() => _captureOpen = false),
                   onOpenApiConfig: () => setState(() => _cloudSheetOpen = true),
                   onDevelop: _handleDevelopMemory,
                 ).animate().fadeIn(duration: 240.ms),
               ),
 
-            // Layer 5: 「岁印唤醒仪式 · Awakening Ceremony」
+            // Layer 5: 「红光显影与亲手落印仪式 · Red-Light Developing & Brass Stamp Ritual」
             if (_ceremonyResult != null)
               Positioned.fill(
                 child: AwakeningCeremonyOverlay(
@@ -303,9 +304,11 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
                           .findRelicByMomentId(_ceremonyResult!.moment?.id)
                           ?.patina ??
                       PatinaStage.firstCast,
+                  memoryEntry: _ceremonyEntry,
                   onSealIntoFolio: () {
                     setState(() {
                       _ceremonyResult = null;
+                      _ceremonyEntry = null;
                       _folioOpen = false;
                     });
                     _scrollToNewestPage();
@@ -313,7 +316,7 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
                 ),
               ),
 
-            // Layer 6: 「3D 赏析镜 · Relic Loupe」
+            // Layer 6: 「3D 赏析镜 · Relic Loupe with Brushed Brass Backplate」
             if (_inspectingRelic != null)
               Positioned.fill(
                 child: RelicLoupeOverlay(
@@ -323,7 +326,7 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
                 ).animate().fadeIn(duration: 220.ms),
               ),
 
-            // Layer 7: 「云控星谱与引擎面板 · Cloud Manifest Sheet」
+            // Layer 7: 「云端星谱与引擎面板 · Cloud Manifest Sheet」
             if (_cloudSheetOpen)
               Positioned.fill(
                 child: CloudManifestSheet(

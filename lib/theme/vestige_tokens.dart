@@ -30,6 +30,20 @@ abstract final class VestigeTokens {
   static const Color ashLabel = Color(0xFF7B756D);
   static const Color emeraldLive = Color(0xFF52B788);
 
+  // ── 2b. Collector's Walnut Atelier Desk & Museum Specimen Cabinet ─────────
+  static const Color walnutDeep = Color(0xFF1A110C);
+  static const Color walnutMid = Color(0xFF2B1C13);
+  static const Color walnutWarm = Color(0xFF3E291B);
+  static const Color lampAmber = Color(0xFFF6C67A);
+  static const Color brassPlaqueLight = Color(0xFFE1C386);
+  static const Color brassPlaqueMid = Color(0xFFB9934F);
+  static const Color brassPlaqueDark = Color(0xFF755726);
+  static const Color museumVelvetGreen = Color(0xFF10201A);
+  static const Color museumVelvetDeep = Color(0xFF09120F);
+  static const Color leatheretteBlack = Color(0xFF131214);
+  static const Color kraftMemoPaper = Color(0xFFF3EAD7);
+  static const Color darkroomSafelightRed = Color(0xFFB3261E);
+
   // ── 3. Rarity Tier Physical Material Glows (consumed by moment_models.dart) ─
   static const Color vellumGlow = Color(0xFFD8D0C2);
   static const Color gildedGlow = Color(0xFFD8B063);
