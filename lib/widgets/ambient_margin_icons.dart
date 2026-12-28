@@ -1,10 +1,11 @@
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_animate/flutter_animate.dart';
 import 'package:motor/motor.dart';
 
 import '../models/moment_models.dart';
+import '../services/tactile_feedback_service.dart';
 import '../theme/vestige_tokens.dart';
 import 'rive_interactive_stage.dart';
 
@@ -35,6 +36,7 @@ class AmbientMarginIcons extends StatefulWidget {
 class _AmbientMarginIconsState extends State<AmbientMarginIcons> {
   bool _shutterDown = false;
   bool _bookmarkDown = false;
+  bool _starDown = false;
 
   @override
   Widget build(BuildContext context) {
@@ -49,10 +51,11 @@ class _AmbientMarginIconsState extends State<AmbientMarginIcons> {
             child: SafeArea(
               bottom: false,
               child: GestureDetector(
+                key: const Key('ambient_ribbon_bookmark'),
                 behavior: HitTestBehavior.opaque,
                 onTapDown: (_) {
                   setState(() => _bookmarkDown = true);
-                  HapticFeedback.selectionClick();
+                  TactileFeedbackService.instance.playSilkRibbonPull();
                 },
                 onTapUp: (_) {
                   setState(() => _bookmarkDown = false);
@@ -60,16 +63,20 @@ class _AmbientMarginIconsState extends State<AmbientMarginIcons> {
                 },
                 onTapCancel: () => setState(() => _bookmarkDown = false),
                 child: SingleMotionBuilder(
-                  value: _bookmarkDown ? 7.0 : 0.0,
-                  motion: VestigeTokens.snappyDetent,
-                  builder: (context, pullY, child) => Transform.translate(
-                    offset: Offset(0, pullY),
-                    child: child,
+                  value: _bookmarkDown ? 1.0 : 0.0,
+                  motion: VestigeTokens.ribbonPull,
+                  builder: (context, pull, child) => Transform.translate(
+                    offset: Offset(0, pull * 8.5),
+                    child: Transform.rotate(
+                      angle: pull * 0.025,
+                      alignment: Alignment.topCenter,
+                      child: child,
+                    ),
                   ),
                   child: Padding(
                     padding: const EdgeInsets.only(top: 2, left: 10, bottom: 10),
                     child: CustomPaint(
-                      size: const Size(28, 46),
+                      size: const Size(28, 48),
                       painter: _SilkBookmarkIconPainter(),
                     ),
                   ),
@@ -85,39 +92,36 @@ class _AmbientMarginIconsState extends State<AmbientMarginIcons> {
             child: SafeArea(
               top: false,
               child: GestureDetector(
+                key: const Key('ambient_shutter_button'),
                 behavior: HitTestBehavior.opaque,
                 onTapDown: (_) {
                   setState(() => _shutterDown = true);
-                  HapticFeedback.lightImpact();
+                  TactileFeedbackService.instance.playShutterPress();
                 },
                 onTapUp: (_) {
                   setState(() => _shutterDown = false);
-                  HapticFeedback.mediumImpact();
+                  TactileFeedbackService.instance.playShutterRelease();
                   widget.onOpenCapture();
                 },
                 onTapCancel: () => setState(() => _shutterDown = false),
                 child: SingleMotionBuilder(
-                  value: _shutterDown ? 0.86 : 1.0,
-                  motion: VestigeTokens.snappyDetent,
+                  value: _shutterDown ? 0.88 : 1.0,
+                  motion: VestigeTokens.tactilePress,
                   builder: (context, scale, child) =>
                       Transform.scale(scale: scale, child: child),
                   child: Container(
-                    width: 48,
-                    height: 48,
+                    width: 50,
+                    height: 50,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: const Color(0xE0251F1A),
+                      color: const Color(0xE6241E19),
                       border: Border.all(
-                        color: const Color(0xAAAE9160),
+                        color: _shutterDown
+                            ? VestigeTokens.goldFoil
+                            : const Color(0xB8AE9160),
                         width: 0.9,
                       ),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x3A241B12),
-                          offset: Offset(0, 6),
-                          blurRadius: 14,
-                        ),
-                      ],
+                      boxShadow: VestigeTokens.hardcoverShadow,
                     ),
                     child: Center(
                       child: RiveInteractiveStage(
@@ -140,20 +144,52 @@ class _AmbientMarginIconsState extends State<AmbientMarginIcons> {
             child: SafeArea(
               top: false,
               child: GestureDetector(
+                key: const Key('ambient_cloud_star'),
                 behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  HapticFeedback.selectionClick();
+                onTapDown: (_) => setState(() => _starDown = true),
+                onTapUp: (_) {
+                  setState(() => _starDown = false);
+                  TactileFeedbackService.instance.playGlassChime();
                   widget.onOpenCloudInspector();
                 },
-                child: SizedBox(
-                  width: 36,
-                  height: 36,
-                  child: Center(
-                    child: CustomPaint(
-                      size: const Size(16, 16),
-                      painter: _DebossedStarGlyphPainter(
-                        active: widget.hasNewCloudPulse,
-                      ),
+                onTapCancel: () => setState(() => _starDown = false),
+                child: SingleMotionBuilder(
+                  value: _starDown ? 0.86 : 1.0,
+                  motion: VestigeTokens.tactilePress,
+                  builder: (context, scale, child) =>
+                      Transform.scale(scale: scale, child: child),
+                  child: SizedBox(
+                    width: 36,
+                    height: 36,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        if (widget.hasNewCloudPulse)
+                          Container(
+                            width: 24,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: const Color(0x523C7872),
+                                width: 0.7,
+                              ),
+                            ),
+                          )
+                              .animate(onPlay: (c) => c.repeat(reverse: true))
+                              .fade(begin: 0.18, end: 0.72, duration: 1800.ms)
+                              .scale(
+                                begin: const Offset(0.88, 0.88),
+                                end: const Offset(1.12, 1.12),
+                                duration: 1800.ms,
+                              ),
+                        CustomPaint(
+                          size: const Size(16, 16),
+                          painter: _DebossedStarGlyphPainter(
+                            active: widget.hasNewCloudPulse,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),

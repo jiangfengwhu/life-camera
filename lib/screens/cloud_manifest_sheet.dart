@@ -2,9 +2,11 @@ import 'dart:ui';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:motor/motor.dart';
 
 import '../services/api_config_store.dart';
 import '../services/decision_engine.dart';
+import '../services/tactile_feedback_service.dart';
 import '../state/vestige_store.dart';
 import '../theme/vestige_tokens.dart';
 
@@ -67,7 +69,7 @@ class _CloudManifestSheetState extends State<CloudManifestSheet> {
   }
 
   Future<void> _saveCredentials() async {
-    HapticFeedback.mediumImpact();
+    TactileFeedbackService.instance.playGlassChime();
     await widget.store.updateApiKey(_apiKeyCtrl.text);
     await widget.store.updateDecisionsEndpoint(_endpointCtrl.text);
     if (!mounted) return;
@@ -82,7 +84,7 @@ class _CloudManifestSheetState extends State<CloudManifestSheet> {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text?.trim() ?? '';
     if (text.isEmpty || !mounted) return;
-    HapticFeedback.selectionClick();
+    TactileFeedbackService.instance.playDetentTick();
     setState(() {
       _apiKeyCtrl.text = text;
     });
@@ -90,7 +92,7 @@ class _CloudManifestSheetState extends State<CloudManifestSheet> {
 
   Future<void> _testConnection() async {
     if (_isTesting) return;
-    HapticFeedback.lightImpact();
+    TactileFeedbackService.instance.playDetentTick();
     await widget.store.updateApiKey(_apiKeyCtrl.text);
     await widget.store.updateDecisionsEndpoint(_endpointCtrl.text);
     setState(() {
@@ -100,6 +102,9 @@ class _CloudManifestSheetState extends State<CloudManifestSheet> {
     });
     final res = await widget.store.testGeminiDecision2Connection();
     if (!mounted) return;
+    if (res.ok) {
+      TactileFeedbackService.instance.playGlassChime(pitch: 1.1);
+    }
     setState(() {
       _isTesting = false;
       _pingResult = res;
@@ -122,24 +127,48 @@ class _CloudManifestSheetState extends State<CloudManifestSheet> {
           alignment: Alignment.bottomCenter,
           child: GestureDetector(
             onTap: () {},
-            child: Container(
-              width: double.infinity,
-              constraints: const BoxConstraints(maxHeight: 620),
-              padding: const EdgeInsets.fromLTRB(22, 20, 22, 24),
-              decoration: const BoxDecoration(
-                color: Color(0xFF13110F),
-                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                border: Border(
-                  top: BorderSide(color: VestigeTokens.hairlineBrass, width: 0.8),
-                ),
+            child: SingleMotionBuilder(
+              value: 0.0,
+              from: 36.0,
+              motion: VestigeTokens.sheetGlide,
+              builder: (context, offsetY, child) => Transform.translate(
+                offset: Offset(0, offsetY),
+                child: child,
               ),
-              child: SafeArea(
-                top: false,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Header row
+              child: Container(
+                width: double.infinity,
+                constraints: const BoxConstraints(maxHeight: 620),
+                padding: const EdgeInsets.fromLTRB(22, 12, 22, 24),
+                decoration: const BoxDecoration(
+                  color: Color(0xFF13110F),
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                  border: Border(
+                    top: BorderSide(
+                      color: VestigeTokens.hairlineBrass,
+                      width: 0.8,
+                    ),
+                  ),
+                  boxShadow: VestigeTokens.obsidianPlateShadow,
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Minimalist brass sheet grabber handle
+                      Center(
+                        child: Container(
+                          width: 34,
+                          height: 3,
+                          margin: const EdgeInsets.only(bottom: 14),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(2),
+                            color: VestigeTokens.goldFoilMuted,
+                          ),
+                        ),
+                      ),
+                      // Header row
                     Row(
                       children: [
                         Column(
@@ -190,34 +219,43 @@ class _CloudManifestSheetState extends State<CloudManifestSheet> {
 
                     const SizedBox(height: 16),
 
-                    // Segmented tab switcher
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _SegmentPill(
-                            label: 'Decision 2 密钥',
-                            active: _section == 0,
-                            onTap: () => setState(() => _section = 0),
+                      // Segmented tab switcher
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _SegmentPill(
+                              label: 'Decision 2 密钥',
+                              active: _section == 0,
+                              onTap: () {
+                                TactileFeedbackService.instance
+                                    .playDetentTick();
+                                setState(() => _section = 0);
+                              },
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: _SegmentPill(
-                            label: '云控星谱 (${manifest?.moments.length ?? 0})',
-                            active: _section == 1,
-                            onTap: () => setState(() => _section = 1),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _SegmentPill(
+                              label: '云控星谱 (${manifest?.moments.length ?? 0})',
+                              active: _section == 1,
+                              onTap: () {
+                                TactileFeedbackService.instance
+                                    .playDetentTick();
+                                setState(() => _section = 1);
+                              },
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
 
-                    const SizedBox(height: 16),
+                      const SizedBox(height: 16),
 
-                    if (_section == 0)
-                      Flexible(child: _buildApiKeyPanel())
-                    else
-                      Flexible(child: _buildManifestPanel(manifest, hasDelta)),
-                  ],
+                      if (_section == 0)
+                        Flexible(child: _buildApiKeyPanel())
+                      else
+                        Flexible(child: _buildManifestPanel(manifest, hasDelta)),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -513,7 +551,7 @@ class _CloudManifestSheetState extends State<CloudManifestSheet> {
           onTap: widget.store.isSyncingCloud
               ? null
               : () async {
-                  HapticFeedback.mediumImpact();
+                  TactileFeedbackService.instance.playGlassChime(pitch: 1.08);
                   await widget.store.triggerCloudHotSync();
                 },
           child: Container(
@@ -667,7 +705,7 @@ class _CloudManifestSheetState extends State<CloudManifestSheet> {
   }
 }
 
-class _SegmentPill extends StatelessWidget {
+class _SegmentPill extends StatefulWidget {
   const _SegmentPill({
     required this.label,
     required this.active,
@@ -679,29 +717,50 @@ class _SegmentPill extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_SegmentPill> createState() => _SegmentPillState();
+}
+
+class _SegmentPillState extends State<_SegmentPill> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        height: 36,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          color: active ? const Color(0x28E2BD72) : const Color(0x66191614),
-          border: Border.all(
-            color: active
-                ? VestigeTokens.gildedGlow.withValues(alpha: 0.7)
-                : VestigeTokens.hairlineLight,
-            width: 0.75,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: SingleMotionBuilder(
+        value: _pressed ? 0.96 : 1.0,
+        motion: VestigeTokens.tactilePress,
+        builder: (context, scale, child) =>
+            Transform.scale(scale: scale, child: child),
+        child: Container(
+          height: 36,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            color: widget.active
+                ? const Color(0x28E2BD72)
+                : const Color(0x66191614),
+            border: Border.all(
+              color: widget.active
+                  ? VestigeTokens.gildedGlow.withValues(alpha: 0.7)
+                  : VestigeTokens.ticketBorderDark,
+              width: VestigeTokens.hairlineWidth,
+            ),
           ),
-        ),
-        child: Text(
-          label,
-          style: VestigeTokens.microMono.copyWith(
-            fontSize: 10.5,
-            letterSpacing: 1.2,
-            color:
-                active ? VestigeTokens.archivalPaper : VestigeTokens.mutedPewter,
+          child: Text(
+            widget.label,
+            style: VestigeTokens.microMono.copyWith(
+              fontSize: 10.5,
+              letterSpacing: 1.2,
+              color: widget.active
+                  ? VestigeTokens.archivalPaper
+                  : VestigeTokens.mutedPewter,
+            ),
           ),
         ),
       ),

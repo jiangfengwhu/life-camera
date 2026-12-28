@@ -1,12 +1,12 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:motor/motor.dart';
 
 import '../models/moment_models.dart';
+import '../services/tactile_feedback_service.dart';
 import '../state/vestige_store.dart';
 import '../theme/vestige_tokens.dart';
 import '../widgets/atmosphere_canvas.dart';
@@ -108,7 +108,7 @@ class _RelicFolioViewState extends State<RelicFolioView>
           onPanUpdate: _handlePanUpdate,
           onPanEnd: _handlePanEnd,
           onDoubleTap: () {
-            HapticFeedback.lightImpact();
+            TactileFeedbackService.instance.playGlassChime(pitch: 1.06);
             _dragAccum = Offset.zero;
             _panController.animateTo(Offset.zero);
           },
@@ -155,11 +155,10 @@ class _RelicFolioViewState extends State<RelicFolioView>
           left: 20,
           child: SafeArea(
             bottom: false,
-            child: GestureDetector(
+            child: _SpringPressButton(
               key: const Key('folio_back_icon'),
-              behavior: HitTestBehavior.opaque,
               onTap: () {
-                HapticFeedback.selectionClick();
+                TactileFeedbackService.instance.playSilkRibbonPull();
                 widget.onBackToAlbum();
               },
               child: Container(
@@ -167,10 +166,10 @@ class _RelicFolioViewState extends State<RelicFolioView>
                 height: 40,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: const Color(0x88161412),
+                  color: const Color(0x94161412),
                   border: Border.all(
                     color: VestigeTokens.hairlineBrass,
-                    width: 0.75,
+                    width: VestigeTokens.hairlineWidth,
                   ),
                 ),
                 child: Center(
@@ -190,10 +189,9 @@ class _RelicFolioViewState extends State<RelicFolioView>
           right: 20,
           child: SafeArea(
             bottom: false,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: _SpringPressButton(
               onTap: () {
-                HapticFeedback.selectionClick();
+                TactileFeedbackService.instance.playGlassChime();
                 widget.onOpenCloudInspector();
               },
               child: Container(
@@ -201,10 +199,10 @@ class _RelicFolioViewState extends State<RelicFolioView>
                 height: 40,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: const Color(0x88161412),
+                  color: const Color(0x94161412),
                   border: Border.all(
                     color: VestigeTokens.hairlineBrass,
-                    width: 0.75,
+                    width: VestigeTokens.hairlineWidth,
                   ),
                 ),
                 child: Center(
@@ -282,7 +280,7 @@ class _RelicFolioViewState extends State<RelicFolioView>
               interactive: true,
               enableGyroscope: true,
               onTap: () {
-                HapticFeedback.lightImpact();
+                TactileFeedbackService.instance.playBadgeTap();
                 widget.onInspectRelic(relic);
               },
             ),
@@ -366,6 +364,46 @@ class _UnboundedVelvetPainter extends CustomPainter {
       canvas.drawCircle(center, r, ringPaint);
     }
 
+    // Vintage celestial map degree ticks on the 2nd astrolabe ring
+    final tickPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.65;
+    const compassRadius = 196.0;
+    for (int i = 0; i < 48; i++) {
+      final a = i * math.pi * 2 / 48;
+      final isCardinal = i % 12 == 0;
+      final isMajor = i % 4 == 0;
+      tickPaint.color = (isCardinal
+              ? VestigeTokens.goldFoil
+              : VestigeTokens.archivalPaper)
+          .withValues(alpha: isCardinal ? 0.24 : (isMajor ? 0.12 : 0.06));
+      final len = isCardinal ? 10.0 : (isMajor ? 5.5 : 3.0);
+      canvas.drawLine(
+        center +
+            Offset(math.cos(a) * (compassRadius - len),
+                math.sin(a) * (compassRadius - len)),
+        center +
+            Offset(math.cos(a) * compassRadius, math.sin(a) * compassRadius),
+        tickPaint,
+      );
+    }
+
+    // Subtle cardinal celestial meridian hairlines
+    final axisPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.5
+      ..color = VestigeTokens.archivalPaper.withValues(alpha: 0.05);
+    canvas.drawLine(
+      center - const Offset(280, 0),
+      center + const Offset(280, 0),
+      axisPaint,
+    );
+    canvas.drawLine(
+      center - const Offset(0, 280),
+      center + const Offset(0, 280),
+      axisPaint,
+    );
+
     if (relicPositions.length >= 2) {
       final linePaint = Paint()
         ..style = PaintingStyle.stroke
@@ -440,8 +478,11 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
                           ),
                         ),
                         const Spacer(),
-                        GestureDetector(
-                          onTap: widget.onClose,
+                        _SpringPressButton(
+                          onTap: () {
+                            TactileFeedbackService.instance.playDetentTick();
+                            widget.onClose();
+                          },
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 12,
@@ -450,8 +491,8 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(18),
                               border: Border.all(
-                                color: VestigeTokens.hairlineLight,
-                                width: 0.7,
+                                color: VestigeTokens.ticketBorderDark,
+                                width: VestigeTokens.hairlineWidth,
                               ),
                             ),
                             child: Text(
@@ -466,36 +507,46 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
                     ),
                     const Spacer(),
                     SingleMotionBuilder(
-                      value: _flipped ? math.pi : 0.0,
-                      motion: VestigeTokens.snappyDetent,
-                      builder: (context, angle, _) {
-                        final isBack = angle > math.pi * 0.5;
-                        final transform = Matrix4.identity()
-                          ..setEntry(3, 2, 0.0014)
-                          ..rotateY(angle);
-                        return Transform(
-                          alignment: Alignment.center,
-                          transform: transform,
-                          child: isBack
-                              ? Transform(
-                                  alignment: Alignment.center,
-                                  transform: Matrix4.identity()..rotateY(math.pi),
-                                  child: _buildEngravedBackplate(),
-                                )
-                              : NormalMappedBadge(
-                                  moment: moment,
-                                  size: 252,
-                                  patina: widget.relic.patina,
-                                  interactive: true,
-                                  enableGyroscope: true,
-                                ),
-                        );
-                      },
+                      value: 1.0,
+                      from: 0.90,
+                      motion: VestigeTokens.ceremonialSettle,
+                      builder: (context, enterScale, child) => Transform.scale(
+                        scale: enterScale,
+                        child: child,
+                      ),
+                      child: SingleMotionBuilder(
+                        value: _flipped ? math.pi : 0.0,
+                        motion: VestigeTokens.snappyDetent,
+                        builder: (context, angle, _) {
+                          final isBack = angle > math.pi * 0.5;
+                          final transform = Matrix4.identity()
+                            ..setEntry(3, 2, 0.0014)
+                            ..rotateY(angle);
+                          return Transform(
+                            alignment: Alignment.center,
+                            transform: transform,
+                            child: isBack
+                                ? Transform(
+                                    alignment: Alignment.center,
+                                    transform: Matrix4.identity()
+                                      ..rotateY(math.pi),
+                                    child: _buildEngravedBackplate(),
+                                  )
+                                : NormalMappedBadge(
+                                    moment: moment,
+                                    size: 252,
+                                    patina: widget.relic.patina,
+                                    interactive: true,
+                                    enableGyroscope: true,
+                                  ),
+                          );
+                        },
+                      ),
                     ),
                     const SizedBox(height: 26),
                     Text(
                       moment.title,
-                      style: VestigeTokens.displaySerif.copyWith(
+                      style: VestigeTokens.folioTitle.copyWith(
                         fontSize: 26,
                         letterSpacing: 6,
                       ),
@@ -503,9 +554,9 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
                     const SizedBox(height: 6),
                     Text(
                       '${moment.subtitle}  ·  ${widget.relic.patina.label}（共鸣 ${widget.relic.resonanceCount} 次）',
-                      style: VestigeTokens.microMono.copyWith(
+                      style: VestigeTokens.exhibitionOverline.copyWith(
                         color: moment.rarity.glowColor,
-                        letterSpacing: 2.0,
+                        letterSpacing: 2.2,
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -515,9 +566,10 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
                       style: VestigeTokens.poeticBody,
                     ),
                     const Spacer(),
-                    GestureDetector(
+                    _SpringPressButton(
+                      key: const Key('loupe_flip_button'),
                       onTap: () {
-                        HapticFeedback.selectionClick();
+                        TactileFeedbackService.instance.playBadgeFlip();
                         setState(() => _flipped = !_flipped);
                       },
                       child: Container(
@@ -526,10 +578,11 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
                           vertical: 12,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xAA191613),
+                          color: const Color(0xB8191613),
                           borderRadius: BorderRadius.circular(28),
                           border: Border.all(
-                            color: moment.rarity.glowColor.withValues(alpha: 0.42),
+                            color: moment.rarity.glowColor
+                                .withValues(alpha: 0.45),
                             width: 0.85,
                           ),
                         ),
@@ -561,67 +614,121 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
     return Container(
       width: 260,
       height: 260,
-      padding: const EdgeInsets.all(22),
+      padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         color: const Color(0xFF161412),
         border: Border.all(
-          color: moment.rarity.glowColor.withValues(alpha: 0.48),
-          width: 1.2,
+          color: moment.rarity.glowColor.withValues(alpha: 0.52),
+          width: 1.15,
         ),
-        boxShadow: [
-          BoxShadow(
-            color: moment.rarity.glowColor.withValues(alpha: 0.16),
-            blurRadius: 32,
-          ),
-        ],
+        boxShadow: VestigeTokens.foilHaloShadow(moment.rarity.glowColor),
       ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            '铭 刻 档 案',
-            style: VestigeTokens.microMono.copyWith(
-              color: moment.rarity.glowColor,
-              letterSpacing: 3.0,
-            ),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: VestigeTokens.ticketBorderDark,
+            width: VestigeTokens.hairlineWidth,
           ),
-          const SizedBox(height: 12),
-          if (latest != null) ...[
-            ClipOval(
-              child: SizedBox(
-                width: 72,
-                height: 72,
-                child: latest.photoBytes != null
-                    ? Image.memory(latest.photoBytes!, fit: BoxFit.cover)
-                    : latest.photoAsset != null
-                        ? Image.asset(latest.photoAsset!, fit: BoxFit.cover)
-                        : const ColoredBox(color: VestigeTokens.velvetTray),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              'ARCHIVE · 铭 刻 档 案',
+              style: VestigeTokens.exhibitionOverline.copyWith(
+                fontSize: 8.8,
+                color: moment.rarity.glowColor,
+                letterSpacing: 2.6,
               ),
             ),
-            const SizedBox(height: 12),
-            Text(
-              latest.caption,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: VestigeTokens.poeticBody.copyWith(
-                fontSize: 12,
-                height: 1.5,
+            const SizedBox(height: 10),
+            if (latest != null) ...[
+              Container(
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: VestigeTokens.goldFoilMuted,
+                    width: VestigeTokens.hairlineWidth,
+                  ),
+                ),
+                child: ClipOval(
+                  child: SizedBox(
+                    width: 68,
+                    height: 68,
+                    child: latest.photoBytes != null
+                        ? Image.memory(latest.photoBytes!, fit: BoxFit.cover)
+                        : latest.photoAsset != null
+                            ? Image.asset(latest.photoAsset!, fit: BoxFit.cover)
+                            : const ColoredBox(color: VestigeTokens.velvetTray),
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              latest.locationLabel,
-              style: VestigeTokens.microMono.copyWith(fontSize: 9.5),
-            ),
-          ] else
-            Text(
-              widget.relic.lastReason,
-              textAlign: TextAlign.center,
-              style: VestigeTokens.poeticBody.copyWith(fontSize: 12.5),
-            ),
-        ],
+              const SizedBox(height: 10),
+              Text(
+                latest.caption,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: VestigeTokens.poeticBody.copyWith(
+                  fontSize: 12,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                latest.locationLabel,
+                style: VestigeTokens.ticketSerial,
+              ),
+            ] else
+              Text(
+                widget.relic.lastReason,
+                textAlign: TextAlign.center,
+                style: VestigeTokens.poeticBody.copyWith(fontSize: 12.5),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SpringPressButton extends StatefulWidget {
+  const _SpringPressButton({
+    super.key,
+    required this.onTap,
+    required this.child,
+  });
+
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  State<_SpringPressButton> createState() => _SpringPressButtonState();
+}
+
+class _SpringPressButtonState extends State<_SpringPressButton> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _down = true),
+      onTapUp: (_) {
+        setState(() => _down = false);
+        widget.onTap();
+      },
+      onTapCancel: () => setState(() => _down = false),
+      child: SingleMotionBuilder(
+        value: _down ? 0.93 : 1.0,
+        motion: VestigeTokens.tactilePress,
+        builder: (context, scale, child) =>
+            Transform.scale(scale: scale, child: child),
+        child: widget.child,
       ),
     );
   }

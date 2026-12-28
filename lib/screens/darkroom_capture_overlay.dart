@@ -1,12 +1,13 @@
+import 'dart:typed_data';
 import 'dart:ui';
 
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:motor/motor.dart';
 
 import '../models/moment_models.dart';
+import '../services/tactile_feedback_service.dart';
 import '../theme/vestige_tokens.dart';
 import '../widgets/rive_interactive_stage.dart';
 
@@ -87,6 +88,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay> {
 
   int _selectedPreset = 0;
   Uint8List? _pickedBytes;
+  bool _developPressed = false;
 
   @override
   void initState() {
@@ -118,7 +120,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay> {
   }
 
   void _selectPreset(int idx) {
-    HapticFeedback.selectionClick();
+    TactileFeedbackService.instance.playDetentTick();
     setState(() {
       _selectedPreset = idx;
       _pickedBytes = null;
@@ -127,7 +129,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay> {
   }
 
   void _applyInspiration(String text, {int? presetIndex}) {
-    HapticFeedback.selectionClick();
+    TactileFeedbackService.instance.playDetentTick();
     setState(() {
       if (presetIndex != null) {
         _selectedPreset = presetIndex;
@@ -142,7 +144,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay> {
     final caption = _captionController.text.trim();
     if (caption.isEmpty) return;
     _focusNode.unfocus();
-    HapticFeedback.mediumImpact();
+    TactileFeedbackService.instance.playShutterRelease();
     final preset = _filmPresets[_selectedPreset];
     await widget.onDevelop(
       caption: caption,
@@ -172,7 +174,13 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay> {
                     Row(
                       children: [
                         GestureDetector(
-                          onTap: widget.isScanning ? null : widget.onCancel,
+                          onTap: widget.isScanning
+                              ? null
+                              : () {
+                                  TactileFeedbackService.instance
+                                      .playDetentTick();
+                                  widget.onCancel();
+                                },
                           child: Text(
                             '返回相册',
                             style: VestigeTokens.microMono.copyWith(
@@ -183,7 +191,10 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay> {
                         ),
                         const Spacer(),
                         GestureDetector(
-                          onTap: widget.onOpenApiConfig,
+                          onTap: () {
+                            TactileFeedbackService.instance.playGlassChime();
+                            widget.onOpenApiConfig();
+                          },
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 10,
@@ -239,20 +250,55 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay> {
                               Image.asset(preset.asset, fit: BoxFit.cover),
                             CustomPaint(painter: _ViewfinderReticlePainter()),
                             Positioned(
+                              left: 12,
+                              bottom: 12,
+                              child: IgnorePointer(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0x990D0B09),
+                                    border: Border.all(
+                                      color: VestigeTokens.ticketBorderDark,
+                                      width: VestigeTokens.hairlineWidth,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    _pickedBytes != null
+                                        ? 'RAW · LIVE PLATE'
+                                        : '35MM · ${preset.sceneTag.toUpperCase()}',
+                                    style: VestigeTokens.ticketSerial.copyWith(
+                                      fontSize: 8.2,
+                                      color: VestigeTokens.archivalPaper
+                                          .withValues(alpha: 0.78),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Positioned(
                               right: 10,
                               bottom: 10,
                               child: Row(
                                 children: [
                                   _MiniGlassChip(
                                     label: '相册选片',
-                                    onTap: () =>
-                                        _pickRealPhoto(ImageSource.gallery),
+                                    onTap: () {
+                                      TactileFeedbackService.instance
+                                          .playDetentTick();
+                                      _pickRealPhoto(ImageSource.gallery);
+                                    },
                                   ),
                                   const SizedBox(width: 8),
                                   _MiniGlassChip(
                                     label: '实时拍摄',
-                                    onTap: () =>
-                                        _pickRealPhoto(ImageSource.camera),
+                                    onTap: () {
+                                      TactileFeedbackService.instance
+                                          .playShutterPress();
+                                      _pickRealPhoto(ImageSource.camera);
+                                    },
                                   ),
                                 ],
                               ),
@@ -406,12 +452,24 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay> {
                     const SizedBox(height: 26),
 
                     SingleMotionBuilder(
-                      value: widget.isScanning ? 0.96 : 1.0,
-                      motion: VestigeTokens.snappyDetent,
+                      value: (widget.isScanning || _developPressed) ? 0.96 : 1.0,
+                      motion: VestigeTokens.tactilePress,
                       builder: (context, scale, child) =>
                           Transform.scale(scale: scale, child: child),
                       child: GestureDetector(
-                        onTap: _submit,
+                        key: const Key('darkroom_develop_cta'),
+                        onTapDown: (_) {
+                          if (!widget.isScanning) {
+                            setState(() => _developPressed = true);
+                            TactileFeedbackService.instance.playShutterPress();
+                          }
+                        },
+                        onTapUp: (_) {
+                          setState(() => _developPressed = false);
+                          _submit();
+                        },
+                        onTapCancel: () =>
+                            setState(() => _developPressed = false),
                         child: Container(
                           height: 54,
                           alignment: Alignment.center,
@@ -428,6 +486,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay> {
                                   .withValues(alpha: 0.65),
                               width: 0.9,
                             ),
+                            boxShadow: VestigeTokens.obsidianPlateShadow,
                           ),
                           child: Text(
                             widget.isScanning
@@ -494,7 +553,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay> {
   }
 }
 
-class _MiniGlassChip extends StatelessWidget {
+class _MiniGlassChip extends StatefulWidget {
   const _MiniGlassChip({
     required this.label,
     required this.onTap,
@@ -506,29 +565,49 @@ class _MiniGlassChip extends StatelessWidget {
   final bool highlight;
 
   @override
+  State<_MiniGlassChip> createState() => _MiniGlassChipState();
+}
+
+class _MiniGlassChipState extends State<_MiniGlassChip> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: highlight ? const Color(0x336DD5C9) : const Color(0xAA12100E),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: highlight
-                ? VestigeTokens.obsidianGlow.withValues(alpha: 0.75)
-                : VestigeTokens.hairlineLight,
-            width: 0.7,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: SingleMotionBuilder(
+        value: _pressed ? 0.94 : 1.0,
+        motion: VestigeTokens.tactilePress,
+        builder: (context, scale, child) =>
+            Transform.scale(scale: scale, child: child),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: widget.highlight
+                ? const Color(0x336DD5C9)
+                : const Color(0xAA12100E),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: widget.highlight
+                  ? VestigeTokens.obsidianGlow.withValues(alpha: 0.75)
+                  : VestigeTokens.ticketBorderDark,
+              width: VestigeTokens.hairlineWidth,
+            ),
           ),
-        ),
-        child: Text(
-          label,
-          style: VestigeTokens.microMono.copyWith(
-            fontSize: 9.5,
-            letterSpacing: 0.9,
-            color: highlight
-                ? VestigeTokens.obsidianGlow
-                : VestigeTokens.softParchment,
+          child: Text(
+            widget.label,
+            style: VestigeTokens.microMono.copyWith(
+              fontSize: 9.5,
+              letterSpacing: 0.9,
+              color: widget.highlight
+                  ? VestigeTokens.obsidianGlow
+                  : VestigeTokens.softParchment,
+            ),
           ),
         ),
       ),

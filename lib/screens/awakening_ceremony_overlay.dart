@@ -1,19 +1,20 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_shaders/flutter_shaders.dart';
 import 'package:motor/motor.dart';
 
 import '../models/moment_models.dart';
+import '../services/tactile_feedback_service.dart';
 import '../theme/vestige_tokens.dart';
 import '../widgets/normal_mapped_badge.dart';
+import '../widgets/rive_interactive_stage.dart';
 
 /// Four-phase Rarity Awakening Ceremony overlay:
-///   1. Anticipation light collapse (GLSL `rarity_ceremony.frag`)
-///   2. Heavy physical stamp slam (`motor` 2.0 `SpringMotion` + haptics + shockwave)
+///   1. Anticipation light collapse + celestial wax-seal reticle (GLSL `rarity_ceremony.frag`)
+///   2. Heavy physical stamp slam (`motor` 2.0 `SpringMotion` + haptics/audio + foil ring)
 ///   3. Real-time Normal-Mapped PBR inspection (drag & gyroscope tilt immediately live!)
 ///   4. Seal into Unbounded Relic Folio (zero catalog index or total count ever displayed)
 class AwakeningCeremonyOverlay extends StatefulWidget {
@@ -41,6 +42,7 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
   final ValueNotifier<double> _clock = ValueNotifier<double>(0.0);
 
   bool _impactFired = false;
+  bool _ctaPressed = false;
 
   @override
   void initState() {
@@ -75,7 +77,8 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
   void _onTimelineTick() {
     if (!_impactFired && _ceremonyTimeline.value >= 0.36) {
       _impactFired = true;
-      HapticFeedback.heavyImpact();
+      final rarity = widget.result.moment?.rarity ?? RarityTier.gilded;
+      TactileFeedbackService.instance.playWaxStampImpact(rarity: rarity);
       _stampScaleController.animateTo(1.0);
       setState(() {});
     }
@@ -136,35 +139,54 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
                           widget.result.isPatinaUpgrade
                               ? '旧印温养 · 光泽加深'
                               : '人生瞬间 · 已苏醒',
-                          style: VestigeTokens.microMono.copyWith(
+                          style: VestigeTokens.exhibitionOverline.copyWith(
                             fontSize: 10.5,
-                            letterSpacing: 3.4,
+                            letterSpacing: 3.6,
                             color: VestigeTokens.softParchment,
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(20),
-                            color: const Color(0x88141210),
-                            border: Border.all(
+                        const SizedBox(height: 10),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Container(
+                              width: 24,
+                              height: VestigeTokens.hairlineWidth,
                               color: moment.rarity.glowColor
-                                  .withValues(alpha: 0.55),
-                              width: 0.75,
+                                  .withValues(alpha: 0.35),
                             ),
-                          ),
-                          child: Text(
-                            moment.rarity.chineseName,
-                            style: VestigeTokens.microMono.copyWith(
-                              fontSize: 10,
-                              letterSpacing: 2.2,
-                              color: moment.rarity.glowColor,
+                            const SizedBox(width: 12),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(20),
+                                color: const Color(0x94141210),
+                                border: Border.all(
+                                  color: moment.rarity.glowColor
+                                      .withValues(alpha: 0.58),
+                                  width: VestigeTokens.hairlineWidth,
+                                ),
+                              ),
+                              child: Text(
+                                moment.rarity.chineseName,
+                                style: VestigeTokens.microMono.copyWith(
+                                  fontSize: 10,
+                                  letterSpacing: 2.4,
+                                  color: moment.rarity.glowColor,
+                                ),
+                              ),
                             ),
-                          ),
+                            const SizedBox(width: 12),
+                            Container(
+                              width: 24,
+                              height: VestigeTokens.hairlineWidth,
+                              color: moment.rarity.glowColor
+                                  .withValues(alpha: 0.35),
+                            ),
+                          ],
                         ),
                       ],
                     )
@@ -174,29 +196,89 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
 
                   const Spacer(),
 
+                  // Phase 1 anticipation reticle before stamp slam
+                  if (!_impactFired)
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        RiveInteractiveStage(
+                          kind: RiveStageKind.waxStampSeal,
+                          size: 132,
+                          isActive: true,
+                          rarity: moment.rarity,
+                        ),
+                        const SizedBox(height: 18),
+                        Text(
+                          '光影凝结 · 铸印中',
+                          style: VestigeTokens.exhibitionOverline.copyWith(
+                            color: moment.rarity.glowColor
+                                .withValues(alpha: 0.78),
+                          ),
+                        ),
+                      ],
+                    ).animate().fadeIn(duration: 240.ms),
+
                   // Slamming & immediately interactive Normal-Mapped PBR Badge
                   if (_impactFired)
-                    AnimatedBuilder(
-                      animation: Listenable.merge(
-                        [_stampScaleController, _ceremonyTimeline],
-                      ),
-                      builder: (context, _) {
-                        final flash = ((1.0 -
-                                    ((_ceremonyTimeline.value - 0.36) / 0.42))
-                                .clamp(0.0, 1.0))
-                            .toDouble();
-                        return Transform.scale(
-                          scale: _stampScaleController.value,
-                          child: NormalMappedBadge(
-                            moment: moment,
-                            size: 246,
-                            patina: widget.patina,
-                            interactive: true,
-                            enableGyroscope: true,
-                            revealFlash: flash,
+                    SizedBox.square(
+                      dimension: 246,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        clipBehavior: Clip.none,
+                        children: [
+                          // Expanding gold-foil shockwave ring synchronized with impact
+                          OverflowBox(
+                            maxWidth: 380,
+                            maxHeight: 380,
+                            child: SingleMotionBuilder(
+                              value: 1.0,
+                              from: 0.0,
+                              motion: VestigeTokens.editorialReveal,
+                              builder: (context, ring, _) {
+                                final opacity =
+                                    (1.0 - ring).clamp(0.0, 1.0) * 0.65;
+                                return IgnorePointer(
+                                  child: Container(
+                                    width: 224 + ring * 116,
+                                    height: 224 + ring * 116,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: moment.rarity.glowColor
+                                            .withValues(alpha: opacity),
+                                        width: 1.15 * (1.0 - ring * 0.6),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
                           ),
-                        );
-                      },
+                          AnimatedBuilder(
+                            animation: Listenable.merge(
+                              [_stampScaleController, _ceremonyTimeline],
+                            ),
+                            builder: (context, _) {
+                              final flash = ((1.0 -
+                                          ((_ceremonyTimeline.value - 0.36) /
+                                              0.42))
+                                      .clamp(0.0, 1.0))
+                                  .toDouble();
+                              return Transform.scale(
+                                scale: _stampScaleController.value,
+                                child: NormalMappedBadge(
+                                  moment: moment,
+                                  size: 246,
+                                  patina: widget.patina,
+                                  interactive: true,
+                                  enableGyroscope: true,
+                                  revealFlash: flash,
+                                ),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
                     ),
 
                   const SizedBox(height: 24),
@@ -217,10 +299,10 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
                         const SizedBox(height: 6),
                         Text(
                           moment.subtitle,
-                          style: VestigeTokens.microMono.copyWith(
+                          style: VestigeTokens.exhibitionOverline.copyWith(
                             color: moment.rarity.glowColor
-                                .withValues(alpha: 0.85),
-                            letterSpacing: 3.0,
+                                .withValues(alpha: 0.88),
+                            letterSpacing: 3.2,
                           ),
                         ).animate(delay: 220.ms).fadeIn(duration: 480.ms),
                         const SizedBox(height: 18),
@@ -232,15 +314,15 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
                         const SizedBox(height: 14),
                         Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 10,
+                            horizontal: 16,
+                            vertical: 11,
                           ),
                           decoration: BoxDecoration(
-                            color: const Color(0x66161412),
+                            color: const Color(0x70161412),
                             borderRadius: BorderRadius.circular(4),
                             border: Border.all(
-                              color: VestigeTokens.hairlineLight,
-                              width: 0.65,
+                              color: VestigeTokens.ticketBorderDark,
+                              width: VestigeTokens.hairlineWidth,
                             ),
                           ),
                           child: Text(
@@ -248,7 +330,7 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
                             textAlign: TextAlign.center,
                             style: VestigeTokens.microMono.copyWith(
                               fontSize: 10.5,
-                              height: 1.55,
+                              height: 1.6,
                               letterSpacing: 0.8,
                               color: VestigeTokens.mutedPewter,
                             ),
@@ -264,36 +346,49 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
                       children: [
                         Text(
                           '滑动指尖或倾斜机身 · 感受浮雕实时折光',
-                          style: VestigeTokens.microMono.copyWith(
-                            fontSize: 9.5,
-                            letterSpacing: 1.8,
+                          style: VestigeTokens.ticketSerial.copyWith(
+                            letterSpacing: 2.0,
                             color: VestigeTokens.whisperAsh,
                           ),
                         ),
                         const SizedBox(height: 14),
                         GestureDetector(
-                          onTap: () {
-                            HapticFeedback.mediumImpact();
+                          key: const Key('ceremony_seal_cta'),
+                          onTapDown: (_) => setState(() => _ctaPressed = true),
+                          onTapUp: (_) {
+                            setState(() => _ctaPressed = false);
+                            TactileFeedbackService.instance.playSealConfirm();
                             widget.onSealIntoFolio();
                           },
-                          child: Container(
-                            width: double.infinity,
-                            height: 52,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(30),
-                              color: const Color(0xCC1B1814),
-                              border: Border.all(
-                                color: moment.rarity.glowColor
-                                    .withValues(alpha: 0.68),
-                                width: 0.9,
+                          onTapCancel: () =>
+                              setState(() => _ctaPressed = false),
+                          child: SingleMotionBuilder(
+                            value: _ctaPressed ? 0.96 : 1.0,
+                            motion: VestigeTokens.tactilePress,
+                            builder: (context, scale, child) =>
+                                Transform.scale(scale: scale, child: child),
+                            child: Container(
+                              width: double.infinity,
+                              height: 52,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(30),
+                                color: const Color(0xD81B1814),
+                                border: Border.all(
+                                  color: moment.rarity.glowColor
+                                      .withValues(alpha: 0.68),
+                                  width: 0.9,
+                                ),
+                                boxShadow: VestigeTokens.foilHaloShadow(
+                                  moment.rarity.glowColor,
+                                ),
                               ),
-                            ),
-                            child: Text(
-                              '压印相纸 · 收入无界印谱',
-                              style: VestigeTokens.titleSerif.copyWith(
-                                fontSize: 14.5,
-                                letterSpacing: 3.6,
+                              child: Text(
+                                '压印相纸 · 收入无界印谱',
+                                style: VestigeTokens.titleSerif.copyWith(
+                                  fontSize: 14.5,
+                                  letterSpacing: 3.8,
+                                ),
                               ),
                             ),
                           ),

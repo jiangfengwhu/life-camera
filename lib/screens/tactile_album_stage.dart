@@ -2,12 +2,12 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:motor/motor.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
 import '../models/moment_models.dart';
+import '../services/tactile_feedback_service.dart';
 import '../state/vestige_store.dart';
 import '../theme/vestige_tokens.dart';
 import '../widgets/album_paper_surface.dart';
@@ -66,7 +66,7 @@ class _TactileAlbumStageState extends State<TactileAlbumStage>
     final rounded = p.round();
     if (rounded != _lastHapticPage) {
       _lastHapticPage = rounded;
-      HapticFeedback.selectionClick();
+      TactileFeedbackService.instance.playPageTurn();
     }
     setState(() => _currentPage = p);
   }
@@ -289,7 +289,8 @@ class _AlbumSpreadPage extends StatelessWidget {
                                   enableGyroscope: true,
                                   externalTilt: combinedTilt,
                                   onTap: () {
-                                    HapticFeedback.lightImpact();
+                                    TactileFeedbackService.instance
+                                        .playBadgeTap();
                                     onInspectRelic?.call();
                                   },
                                 ),
@@ -301,72 +302,66 @@ class _AlbumSpreadPage extends StatelessWidget {
                       SizedBox(height: relic != null ? sealSize * 0.42 : 28),
 
                       // Constrained archival text block aligned to the mounted photo width
-                      SizedBox(
-                        width: photoW,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            // Archival ink date stamp & place
-                            Row(
-                              children: [
-                                Text(
-                                  _formatArchivalDate(entry.createdAt),
-                                  style: VestigeTokens.albumDateStamp,
-                                ),
-                                const SizedBox(width: 10),
-                                Container(
-                                  width: 14,
-                                  height: 0.7,
-                                  color: VestigeTokens.paperRule,
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    entry.locationLabel,
-                                    style: VestigeTokens.albumDateStamp.copyWith(
-                                      letterSpacing: 1.5,
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
+                      // Subtle vertical parallax relative to page-turn tilt enhances physical layering.
+                      Transform.translate(
+                        offset: Offset(0, pageDelta * 14.0),
+                        child: SizedBox(
+                          width: photoW,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              // Archival ink date stamp & place (exhibition ticket header)
+                              Row(
+                                children: [
+                                  Text(
+                                    _formatArchivalDate(entry.createdAt),
+                                    style: VestigeTokens.albumDateStamp,
                                   ),
+                                  const SizedBox(width: 10),
+                                  Container(
+                                    width: 14,
+                                    height: VestigeTokens.hairlineWidth,
+                                    color: VestigeTokens.ticketBorderDaylight,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      entry.locationLabel,
+                                      style:
+                                          VestigeTokens.albumDateStamp.copyWith(
+                                        letterSpacing: 1.6,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+
+                              const SizedBox(height: 14),
+
+                              // Handwritten fountain-pen reflection on cotton paper
+                              Text(
+                                entry.caption,
+                                style: VestigeTokens.albumHandwriting,
+                                maxLines: 4,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+
+                              // Whispered single-line seal title (zero clutter, zero boxes)
+                              if (relic != null) ...[
+                                const SizedBox(height: 14),
+                                _TactileSealCaption(
+                                  label:
+                                      '${relic!.moment.rarity.shortTag} · ${relic!.moment.title}',
+                                  onTap: () {
+                                    TactileFeedbackService.instance
+                                        .playBadgeTap();
+                                    onInspectRelic?.call();
+                                  },
                                 ),
                               ],
-                            ),
-
-                            const SizedBox(height: 14),
-
-                            // Handwritten fountain-pen reflection on cotton paper
-                            Text(
-                              entry.caption,
-                              style: VestigeTokens.albumHandwriting,
-                              maxLines: 4,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-
-                            // Whispered single-line seal title (zero clutter, zero boxes)
-                            if (relic != null) ...[
-                              const SizedBox(height: 14),
-                              GestureDetector(
-                                onTap: onInspectRelic,
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      width: 16,
-                                      height: 0.7,
-                                      color: VestigeTokens.brassEtched
-                                          .withValues(alpha: 0.55),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Text(
-                                      '${relic!.moment.rarity.shortTag} · ${relic!.moment.title}',
-                                      style: VestigeTokens.albumSealNote.copyWith(
-                                        color: VestigeTokens.brassEtched,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
                             ],
-                          ],
+                          ),
                         ),
                       ),
 
@@ -396,6 +391,65 @@ class _AlbumSpreadPage extends StatelessWidget {
   }
 }
 
+class _TactileSealCaption extends StatefulWidget {
+  const _TactileSealCaption({
+    required this.label,
+    required this.onTap,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  State<_TactileSealCaption> createState() => _TactileSealCaptionState();
+}
+
+class _TactileSealCaptionState extends State<_TactileSealCaption> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapUp: (_) {
+        setState(() => _pressed = false);
+        widget.onTap();
+      },
+      onTapCancel: () => setState(() => _pressed = false),
+      child: SingleMotionBuilder(
+        value: _pressed ? 0.96 : 1.0,
+        motion: VestigeTokens.tactilePress,
+        builder: (context, scale, child) => Transform.scale(
+          scale: scale,
+          alignment: Alignment.centerLeft,
+          child: child,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 16,
+                height: VestigeTokens.hairlineWidth,
+                color: VestigeTokens.brassEtched.withValues(alpha: 0.6),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                widget.label,
+                style: VestigeTokens.albumSealNote.copyWith(
+                  color: VestigeTokens.brassEtched,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _PageEdgeNotch extends StatelessWidget {
   const _PageEdgeNotch({required this.active});
 
@@ -405,17 +459,24 @@ class _PageEdgeNotch extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 240),
-        curve: Curves.easeOutCubic,
-        width: active ? 8 : 3.5,
-        height: 1.3,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(1),
-          color: active
-              ? VestigeTokens.fountainInk.withValues(alpha: 0.52)
-              : VestigeTokens.agedUmber.withValues(alpha: 0.25),
-        ),
+      child: SingleMotionBuilder(
+        value: active ? 1.0 : 0.0,
+        motion: VestigeTokens.snappyDetent,
+        builder: (context, t, _) {
+          final clamped = t.clamp(0.0, 1.0);
+          return Container(
+            width: 3.5 + clamped * 5.5,
+            height: 1.3,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(1),
+              color: Color.lerp(
+                VestigeTokens.agedUmber.withValues(alpha: 0.25),
+                VestigeTokens.fountainInk.withValues(alpha: 0.56),
+                clamped,
+              ),
+            ),
+          );
+        },
       ),
     );
   }
