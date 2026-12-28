@@ -21,12 +21,21 @@ void main() {
         final repo = CloudMomentRepository();
         final store = VestigeStore(
           repository: repo,
+          enableAutoCloudSync: false,
           decisionModel: const LocalSemanticDecisionModel(
             simulatedLatency: Duration.zero,
           ),
         );
         await store.bootstrap();
 
+        expect(
+          store.apiConfig.decisionsEndpoint,
+          contains('.a.run.app/api/v1/decisions'),
+        );
+        expect(
+          store.apiConfig.remoteManifestUrl,
+          contains('.a.run.app/api/v1/moments'),
+        );
         expect(store.manifest?.moments.length, 100);
         expect(store.entries.length, 3);
         expect(store.collectedCount, 2);
@@ -164,6 +173,7 @@ void main() {
       'opens directly onto single full-screen memory with zero header/nav, swipes pages, and never exposes 100 total',
       (tester) async {
         final store = VestigeStore(
+          enableAutoCloudSync: false,
           decisionModel: const LocalSemanticDecisionModel(
             simulatedLatency: Duration.zero,
           ),

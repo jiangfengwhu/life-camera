@@ -347,7 +347,7 @@ class _CloudManifestSheetState extends State<CloudManifestSheet> {
 
           const SizedBox(height: 14),
           Text(
-            'DECISIONS API 端点 (v1beta)',
+            'DECISIONS 网关 / 端点 (默认已接入 Cloud Run)',
             style: VestigeTokens.microMono.copyWith(fontSize: 9.5),
           ),
           const SizedBox(height: 8),
@@ -479,7 +479,7 @@ class _CloudManifestSheetState extends State<CloudManifestSheet> {
 
           const SizedBox(height: 14),
           Text(
-            '安全说明：API Key 仅保存在当前手机本地存储（SharedPreferences），绝不会写入代码仓库。每次拍摄配文时，模型在单次前向推理内同步评估全部云控人生体验，零输出 Token 延迟。默认模型：${ApiConfigStore.defaultModelId}。',
+            '云端与安全说明：已默认连接 Google Cloud Run 云控与决策网关（自动拉取最新云控人生体验，经 HTTPS 转发至 ${ApiConfigStore.defaultModelId}）。API Key 仅加密保存在本机（SharedPreferences），绝不写入代码仓库或明文环境变量。',
             style: VestigeTokens.poeticBody.copyWith(
               fontSize: 11.5,
               height: 1.65,

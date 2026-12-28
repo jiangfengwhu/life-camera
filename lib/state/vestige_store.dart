@@ -14,6 +14,7 @@ class VestigeStore extends ChangeNotifier {
     ApiConfigStore? apiConfig,
     CloudMomentRepository? repository,
     MomentDecisionModel? decisionModel,
+    this.enableAutoCloudSync = true,
   })  : apiConfig = apiConfig ?? ApiConfigStore(),
         _repository = repository ?? CloudMomentRepository() {
     if (decisionModel != null) {
@@ -26,6 +27,7 @@ class VestigeStore extends ChangeNotifier {
 
   final ApiConfigStore apiConfig;
   final CloudMomentRepository _repository;
+  final bool enableAutoCloudSync;
   late final MomentDecisionModel _decisionModel;
   HybridDecisionModel? _hybridModel;
 
@@ -35,6 +37,7 @@ class VestigeStore extends ChangeNotifier {
 
   bool _isBootstrapped = false;
   bool _isSyncingCloud = false;
+  bool _disposed = false;
   String? _cloudStatusBanner;
 
   bool get isBootstrapped => _isBootstrapped;
@@ -130,6 +133,25 @@ class VestigeStore extends ChangeNotifier {
 
     _isBootstrapped = true;
     notifyListeners();
+
+    if (enableAutoCloudSync && apiConfig.remoteManifestUrl.isNotEmpty) {
+      // Non-blocking live Cloud Run manifest refresh; keeps local cache if offline
+      _syncCloudManifestSilently();
+    }
+  }
+
+  Future<void> _syncCloudManifestSilently() async {
+    try {
+      final remote = await _repository.syncFromRemoteEndpoint(
+        Uri.parse(apiConfig.remoteManifestUrl),
+      );
+      if (_disposed) return;
+      _manifest = remote;
+      _cloudStatusBanner = '已同步 Google Cloud 云控星谱（${remote.version}）';
+      notifyListeners();
+    } catch (_) {
+      // Remain cleanly on bundled 100-experience manifest when offline
+    }
   }
 
   Future<void> updateApiKey(String key) async {
@@ -227,11 +249,12 @@ class VestigeStore extends ChangeNotifier {
       _cloudStatusBanner = '远端云控已同步（${_manifest!.version}）';
     } finally {
       _isSyncingCloud = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
-  /// Simulates live cloud-config delta injection (#101 "环食天幕").
+  /// Pulls live cloud-config delta (#101 "环食天幕") from Cloud Run, falling
+  /// back seamlessly to local delta simulation when offline.
   Future<bool> triggerCloudHotSync() async {
     if (_isSyncingCloud) return false;
     _isSyncingCloud = true;
@@ -239,7 +262,19 @@ class VestigeStore extends ChangeNotifier {
 
     try {
       final beforeCount = _manifest?.moments.length ?? 0;
-      _manifest = await _repository.simulateCloudHotUpdate();
+      if (enableAutoCloudSync && apiConfig.remoteManifestUrl.isNotEmpty) {
+        try {
+          final baseUri = Uri.parse(apiConfig.remoteManifestUrl);
+          final deltaUri = baseUri.replace(
+            queryParameters: {...baseUri.queryParameters, 'delta': '1'},
+          );
+          _manifest = await _repository.syncFromRemoteEndpoint(deltaUri);
+        } catch (_) {
+          _manifest = await _repository.simulateCloudHotUpdate();
+        }
+      } else {
+        _manifest = await _repository.simulateCloudHotUpdate();
+      }
       final afterCount = _manifest?.moments.length ?? 0;
       final injected = afterCount > beforeCount;
       _cloudStatusBanner = injected
@@ -248,12 +283,13 @@ class VestigeStore extends ChangeNotifier {
       return injected;
     } finally {
       _isSyncingCloud = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _repository.dispose();
     super.dispose();
   }

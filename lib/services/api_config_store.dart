@@ -7,13 +7,19 @@ class ApiConfigStore {
   static const String _kEndpoint = 'vestige_decisions_endpoint';
   static const String _kManifestUrl = 'vestige_cloud_manifest_url';
 
+  static const String defaultCloudRunBaseUrl =
+      'https://life-camera-api-64p47sdnlq-ue.a.run.app';
   static const String defaultDecisionsEndpoint =
+      '$defaultCloudRunBaseUrl/api/v1/decisions';
+  static const String defaultRemoteManifestUrl =
+      '$defaultCloudRunBaseUrl/api/v1/moments';
+  static const String directGoogleDecisionsEndpoint =
       'https://generativelanguage.googleapis.com/v1beta/decisions';
   static const String defaultModelId = 'gemini-decision-2';
 
   String _apiKey = '';
   String _decisionsEndpoint = defaultDecisionsEndpoint;
-  String _remoteManifestUrl = '';
+  String _remoteManifestUrl = defaultRemoteManifestUrl;
 
   String get apiKey => _apiKey;
   String get decisionsEndpoint => _decisionsEndpoint;
@@ -35,7 +41,10 @@ class ApiConfigStore {
       if (ep.isNotEmpty) {
         _decisionsEndpoint = ep;
       }
-      _remoteManifestUrl = (prefs.getString(_kManifestUrl) ?? '').trim();
+      final mf = (prefs.getString(_kManifestUrl) ?? '').trim();
+      if (mf.isNotEmpty) {
+        _remoteManifestUrl = mf;
+      }
     } catch (_) {
       // Safe no-op in headless widget tests without platform channel mocks
     }
