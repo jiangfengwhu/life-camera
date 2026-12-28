@@ -46,10 +46,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -63,11 +63,16 @@ import com.lifecamera.app.shaders.MetalFinish
 import com.lifecamera.app.shaders.brushedMetalBackground
 import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.theme.LifeColors
+import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
 
 /**
- * Walnut Relic Box with 3D hinged lid (rotationX around top axis) and dark velvet specimen tray.
- * Never exposes total catalog count or `/100`. All medallions are strictly 1:1 circles.
+ * 博物馆画廊级极净暖白徽章匣（对标 Apple Fitness + Any Distance）：
+ * - 彻底摒弃刺眼荧光青外框
+ * - #FAF8F4 外框 + #FFFFFF 内展板 + 1dp #EAE6DE 极细边框 + 柔和暖影
+ * - 顶栏左对齐 LXGWWenKai 22sp「徽章匣」+ 右侧深墨胶囊「合匣」
+ * - 网格徽章槽为柔和暖灰微凹圆槽 (#F3F0EA)，全部徽章严格 1:1 正圆 PBR 实时高光
+ * - 绝不暴露 `/100` 或总数文案
  */
 @Composable
 fun RelicBoxOverlay(
@@ -83,10 +88,10 @@ fun RelicBoxOverlay(
     val density = LocalDensity.current.density
     val clamped = openProgress.coerceIn(0f, 1f)
 
-    // Sequenced mechanical choreography driven continuously by openProgress (reversible on close)
+    // 连续可逆 3D 机械开匣动效（零 fadeIn/fadeOut）
     val trayLift = ((clamped - 0.12f) / 0.88f).coerceIn(0f, 1f)
     val lidAngle = ((clamped - 0.15f) / 0.65f).coerceIn(0f, 1f) * -118f
-    val latchOffset = (clamped / 0.28f).coerceIn(0f, 1f) * 18f
+    val latchOffset = (clamped / 0.28f).coerceIn(0f, 1f) * 16f
 
     var inspectingMoment by remember { mutableStateOf<MomentDefinition?>(null) }
     val inspectAnim = remember { Animatable(0f) }
@@ -134,59 +139,59 @@ fun RelicBoxOverlay(
                 translationY = (1f - clamped) * size.height * 0.42f
                 translationX = (1f - clamped) * -size.width * 0.28f
             }
-            .background(Color(0xEBFFF8EE))
+            .background(LifeColors.PorcelainWhite.copy(alpha = 0.94f))
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // 薄荷翡翠绿烤漆外框 + 暖奶油浅绒内衬珍藏展示盒
+        // 博物馆级极净暖白画廊托盘（#FAF8F4 外框 + #FFFFFF 内展板 + 1dp #EAE6DE 极细边框）
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 18.dp, vertical = 14.dp)
                 .graphicsLayer {
-                    translationY = (1f - trayLift) * 60f
+                    translationY = (1f - trayLift) * 56f
                 }
                 .shadow(
-                    elevation = 18.dp,
-                    shape = RoundedCornerShape(20.dp),
-                    ambientColor = LifeColors.MintJade,
-                    spotColor = LifeColors.MintJade,
+                    elevation = 16.dp,
+                    shape = RoundedCornerShape(26.dp),
+                    ambientColor = LifeColors.WarmShadow.copy(alpha = 0.34f),
+                    spotColor = LifeColors.WarmShadow.copy(alpha = 0.34f),
                 )
-                .clip(RoundedCornerShape(20.dp))
-                .brushedMetalBackground(
-                    finish = MetalFinish.MINT_ENAMEL,
-                    lightOffset = 0.16f,
-                    tiltX = tiltX,
-                    tiltY = tiltY,
-                )
-                .border(2.dp, Color.White.copy(alpha = 0.78f), RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(26.dp))
+                .background(LifeColors.PorcelainWhite)
+                .border(1.dp, LifeColors.StoneHairline, RoundedCornerShape(26.dp))
                 .pointerInput(Unit) {
-                    // 消费匣体内部空白点击，防止误触发合匣或穿透底层工作台
+                    // 严格消费匣体内部空白点击，防止误触发合匣或穿透底层工作台
                     detectTapGestures { }
                 }
-                .padding(14.dp),
+                .padding(18.dp),
         ) {
-            // 顶栏：清晰明快的「徽章匣」与「合匣」
+            // 顶栏：左对齐 LXGWWenKai 22sp「徽章匣」+ 右侧极简深墨胶囊「合匣」
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
             ) {
                 Column {
                     Text(
                         text = "徽章匣",
-                        color = Color.White,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 19.sp,
-                        letterSpacing = 1.6.sp,
+                        color = LifeColors.InkCharcoal,
+                        fontFamily = LifeFonts.DisplaySerif,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 22.sp,
+                        letterSpacing = 1.4.sp,
                     )
                     if (collectedMoments.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "已藏 ${collectedMoments.size} 枚",
-                            color = Color(0xFFFFF8DC),
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 12.sp,
+                            color = LifeColors.InkMuted,
+                            fontFamily = LifeFonts.TechMono,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 11.sp,
+                            letterSpacing = 0.4.sp,
                         )
                     }
                 }
@@ -194,72 +199,92 @@ fun RelicBoxOverlay(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFFFFDF8))
-                        .border(1.2.dp, Color.White, RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(LifeColors.InkCharcoal)
                         .pointerInput(Unit) {
                             detectTapGestures {
                                 tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
                                 onClose()
                             }
                         }
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
                 ) {
                     Text(
                         text = "合匣",
-                        color = LifeColors.InkNavy,
-                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        fontFamily = LifeFonts.DisplaySerif,
+                        fontWeight = FontWeight.Normal,
                         fontSize = 13.sp,
                         letterSpacing = 1.sp,
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            // 暖奶油浅绒内衬（#FFFDF8 / #F3EDE2）
+            // 纯净画廊内展板 (#FFFFFF + 1dp #EAE6DE)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(Color(0xFFFFFDF8), Color(0xFFF3EDE2))
-                        )
-                    )
-                    .border(1.5.dp, Color(0xFFE5DAC8), RoundedCornerShape(14.dp)),
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(LifeColors.PureGalleryWhite)
+                    .border(1.dp, LifeColors.StoneHairline, RoundedCornerShape(20.dp)),
             ) {
                 if (collectedMoments.isEmpty()) {
+                    // 空态：精致极简的微凹印槽 + 轻柔提示「拍下你的第一个瞬间」
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
                             Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(76.dp)
+                                    .size(86.dp)
                                     .aspectRatio(1f)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFF6F2EA))
-                                    .border(1.5.dp, LifeColors.MintJade.copy(alpha = 0.45f), CircleShape)
-                            )
-                            Spacer(modifier = Modifier.height(14.dp))
+                                    .background(
+                                        Brush.radialGradient(
+                                            colors = listOf(Color(0xFFECE8DF), LifeColors.TrayRecess)
+                                        )
+                                    )
+                                    .border(1.dp, LifeColors.StoneHairline, CircleShape),
+                            ) {
+                                Canvas(modifier = Modifier.size(34.dp)) {
+                                    val c = LifeColors.InkMuted.copy(alpha = 0.42f)
+                                    drawCircle(
+                                        color = c,
+                                        radius = size.minDimension * 0.44f,
+                                        style = Stroke(width = 1.2.dp.toPx()),
+                                    )
+                                    drawCircle(
+                                        color = LifeColors.ElectricOrange.copy(alpha = 0.55f),
+                                        radius = 2.5.dp.toPx(),
+                                        center = center,
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(18.dp))
                             Text(
-                                text = "尚未落印",
+                                text = "拍下你的第一个瞬间",
                                 color = LifeColors.InkMuted,
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.Medium,
+                                fontFamily = LifeFonts.DisplaySerif,
+                                fontWeight = FontWeight.Normal,
                                 fontSize = 15.sp,
+                                letterSpacing = 1.0.sp,
                             )
                         }
                     }
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        contentPadding = PaddingValues(18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(20.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         items(collectedMoments, key = { it.id }) { moment ->
@@ -281,16 +306,16 @@ fun RelicBoxOverlay(
                                         }
                                     },
                             ) {
-                                // 柔和浅薄荷/暖金细边 1:1 浅绒圆槽
+                                // 柔和暖灰微凹圆槽 (#F3F0EA)
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(1f)
                                         .clip(CircleShape)
-                                        .background(Color(0xFFEDE6D9))
-                                        .border(1.4.dp, LifeColors.MintJade.copy(alpha = 0.42f), CircleShape)
-                                        .padding(5.dp),
+                                        .background(LifeColors.TrayRecess)
+                                        .border(1.dp, LifeColors.StoneHairline, CircleShape)
+                                        .padding(6.dp),
                                 ) {
                                     MedallionCoin(
                                         moment = moment,
@@ -300,12 +325,12 @@ fun RelicBoxOverlay(
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Text(
                                     text = moment.title,
-                                    color = LifeColors.InkNavy,
-                                    fontFamily = FontFamily.Serif,
-                                    fontWeight = FontWeight.Medium,
+                                    color = LifeColors.InkCharcoal,
+                                    fontFamily = LifeFonts.DisplaySerif,
+                                    fontWeight = FontWeight.Normal,
                                     fontSize = 12.sp,
                                     maxLines = 1,
                                     textAlign = TextAlign.Center,
@@ -317,7 +342,7 @@ fun RelicBoxOverlay(
             }
         }
 
-        // 薄荷翡翠绿 3D 铰链盒盖（绕顶部轴旋转 0° -> -118°）
+        // 极净哑光暖瓷 3D 铰链画廊盒盖（绕顶部轴旋转 0° -> -118°）
         if (lidAngle > -92f) {
             Box(
                 modifier = Modifier
@@ -329,35 +354,40 @@ fun RelicBoxOverlay(
                         rotationX = lidAngle
                     }
                     .shadow(
-                        elevation = 16.dp,
-                        shape = RoundedCornerShape(20.dp),
-                        ambientColor = LifeColors.MintJade,
-                        spotColor = LifeColors.MintJade,
+                        elevation = 14.dp,
+                        shape = RoundedCornerShape(26.dp),
+                        ambientColor = LifeColors.WarmShadow.copy(alpha = 0.30f),
+                        spotColor = LifeColors.WarmShadow.copy(alpha = 0.30f),
                     )
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(26.dp))
                     .brushedMetalBackground(
-                        finish = MetalFinish.MINT_ENAMEL,
-                        lightOffset = 0.22f,
+                        finish = MetalFinish.CREAM_ANODIZED,
+                        lightOffset = 0.18f,
                         tiltX = tiltX,
                         tiltY = tiltY,
                     )
-                    .border(2.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(20.dp)),
+                    .border(1.dp, LifeColors.StoneHairline, RoundedCornerShape(26.dp)),
             ) {
-                // 向日葵明黄立体搭扣随掀盖弹开
+                // 极简哑光银搭扣随掀盖弹开
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val claspW = 58.dp.toPx()
-                    val claspH = 24.dp.toPx()
+                    val claspW = 54.dp.toPx()
+                    val claspH = 18.dp.toPx()
                     drawRoundRect(
-                        brush = Brush.verticalGradient(listOf(LifeColors.SunflowerBright, LifeColors.SunflowerYellow)),
-                        topLeft = Offset((size.width - claspW) / 2f, size.height - claspH - 18.dp.toPx() + latchOffset),
+                        color = LifeColors.MatteAluminum,
+                        topLeft = Offset((size.width - claspW) / 2f, size.height - claspH - 20.dp.toPx() + latchOffset),
                         size = Size(claspW, claspH),
-                        cornerRadius = CornerRadius(7.dp.toPx()),
+                        cornerRadius = CornerRadius(9.dp.toPx()),
+                    )
+                    drawCircle(
+                        color = LifeColors.ElectricOrange,
+                        radius = 3.dp.toPx(),
+                        center = Offset(size.width * 0.5f, size.height - claspH * 0.5f - 20.dp.toPx() + latchOffset),
                     )
                 }
             }
         }
 
-        // 3D Medallion Inspector lifted physically from velvet tray
+        // 3D 徽章赏析浮层（对标 Apple Fitness + Any Distance）
         val activeInspect = inspectingMoment
         if (activeInspect != null && inspectAnim.value > 0.01f) {
             MedallionInspectorOverlay(
@@ -373,7 +403,7 @@ fun RelicBoxOverlay(
 }
 
 /**
- * 3D Medallion Inspector: touch drag + gyroscope 3D rotation with live AGSL metallic specular flow.
+ * 3D 金属徽章赏析浮层：支持触摸拖拽 + 陀螺仪 3D 旋转与 AGSL 金属高光流动。
  */
 @Composable
 private fun MedallionInspectorOverlay(
@@ -407,7 +437,7 @@ private fun MedallionInspectorOverlay(
                 scaleX = s
                 scaleY = s
             }
-            .background(Color(0xF2FFF8EE))
+            .background(LifeColors.PorcelainWhite.copy(alpha = 0.96f))
             .pointerInput(Unit) {
                 detectTapGestures(onTap = { onDismiss() })
             }
@@ -443,7 +473,7 @@ private fun MedallionInspectorOverlay(
         ) {
             Box(
                 modifier = Modifier
-                    .size(232.dp)
+                    .size(236.dp)
                     .graphicsLayer {
                         cameraDistance = 12f * density
                         rotationY = combinedTiltX * 26f
@@ -461,32 +491,33 @@ private fun MedallionInspectorOverlay(
 
             Text(
                 text = moment.title,
-                color = LifeColors.InkNavy,
-                fontFamily = FontFamily.Serif,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 22.sp,
+                color = LifeColors.InkCharcoal,
+                fontFamily = LifeFonts.DisplaySerif,
+                fontWeight = FontWeight.Normal,
+                fontSize = 24.sp,
                 letterSpacing = 2.sp,
             )
 
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(LifeColors.KleinBlue)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(LifeColors.InkCharcoal)
                     .pointerInput(Unit) {
                         detectTapGestures {
                             tactile.haptic(HapticCue.CLICK)
                             onDismiss()
                         }
                     }
-                    .padding(horizontal = 24.dp, vertical = 10.dp),
+                    .padding(horizontal = 28.dp, vertical = 11.dp),
             ) {
                 Text(
                     text = "返回",
                     color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    letterSpacing = 1.2.sp,
+                    fontFamily = LifeFonts.DisplaySerif,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 14.sp,
+                    letterSpacing = 1.4.sp,
                 )
             }
         }

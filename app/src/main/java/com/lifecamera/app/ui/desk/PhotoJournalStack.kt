@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -45,7 +46,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +61,7 @@ import com.lifecamera.app.shaders.PageCurlShader
 import com.lifecamera.app.shaders.cottonPaperBackground
 import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.theme.LifeColors
+import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -68,11 +69,11 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 胡桃木工作台中央 3D 银盐相纸叠：
- * - 基于 AGSL `PageCurlShader` 实现真实 3D 圆柱物理卷页 / 掀角翻面（支持点击翻面与手指拖拽实时掀角）
- * - 基于 AGSL `PaperFiberShader` 呈现无酸棉纸纤维质感与边缘轻压痕
- * - 背面采用高定排印（等宽日期钢印、呼吸感衬线手记、1:1 微缩徽章印记）
- * - 零内置样片，空态仅呈现极简无酸棉纸暗房空相框
+ * 中央主角区：对标 Ben Journal 错落拍立得相纸叠 + Retro 真实 3D 圆柱卷页翻面。
+ * - 无照片空态：微斜 -2.2° 的真实棉纸拍立得实体相纸，晴空微光渐层 (#F2F6FC -> #FFF6EC) + 1dp 精密对焦线，
+ *   右上角叠放 58dp 1:1 真实 3D PBR 金属徽章（first_steps_albedo.png），下白边写「轻触快门，留住今天」。
+ * - 有照片态：错落叠放的拍立得相纸叠（底层相纸微斜 +2.5° 露出边缘厚度），支持 AGSL PageCurlShader 3D 卷页翻面，
+ *   背面采用 Bear / Ben Journal 极简棉纸手记排印（顶边 4dp 向日葵黄/电光橙细色条 + JetBrainsMono 日期钢印 + LXGWWenKai 手记 + 1:1 PBR 微缩徽章）。
  */
 @Composable
 fun PhotoJournalStack(
@@ -85,7 +86,7 @@ fun PhotoJournalStack(
     modifier: Modifier = Modifier,
 ) {
     if (memories.isEmpty()) {
-        EmptySilverHalideFrame(
+        EmptyPolaroidCanvas(
             tiltX = tiltX,
             tiltY = tiltY,
             onTap = onOpenCamera,
@@ -137,51 +138,51 @@ fun PhotoJournalStack(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 26.dp),
+            .padding(horizontal = 28.dp),
     ) {
-        // 多张相片时的底层实体棉纸叠层
+        // 多张相片时的错落底层实体棉纸叠层（对标 Ben Journal）
         if (memories.size > 1) {
             Box(
                 modifier = Modifier
-                    .widthIn(max = 314.dp)
+                    .widthIn(max = 308.dp)
                     .fillMaxWidth()
-                    .aspectRatio(0.78f)
+                    .aspectRatio(0.79f)
                     .graphicsLayer {
-                        rotationZ = -3.2f
-                        translationX = -8f
-                        translationY = 10f
+                        rotationZ = 2.5f
+                        translationX = 10f
+                        translationY = 8f
                     }
                     .shadow(
                         elevation = 10.dp,
-                        shape = RoundedCornerShape(8.dp),
-                        ambientColor = LifeColors.WarmShadow,
-                        spotColor = LifeColors.WarmShadow,
+                        shape = RoundedCornerShape(6.dp),
+                        ambientColor = LifeColors.WarmShadow.copy(alpha = 0.42f),
+                        spotColor = LifeColors.WarmShadow.copy(alpha = 0.42f),
                     )
-                    .clip(RoundedCornerShape(8.dp))
-                    .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.72f, deboss = 0.5f)
-                    .border(0.9.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(6.dp))
+                    .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.46f, deboss = 0.45f)
+                    .border(0.9.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(6.dp))
             )
         }
         if (memories.size > 2) {
             Box(
                 modifier = Modifier
-                    .widthIn(max = 314.dp)
+                    .widthIn(max = 308.dp)
                     .fillMaxWidth()
-                    .aspectRatio(0.78f)
+                    .aspectRatio(0.79f)
                     .graphicsLayer {
-                        rotationZ = 2.4f
-                        translationX = 9f
-                        translationY = 6f
+                        rotationZ = -2.8f
+                        translationX = -9f
+                        translationY = 12f
                     }
                     .shadow(
-                        elevation = 12.dp,
-                        shape = RoundedCornerShape(8.dp),
-                        ambientColor = LifeColors.WarmShadow,
-                        spotColor = LifeColors.WarmShadow,
+                        elevation = 8.dp,
+                        shape = RoundedCornerShape(6.dp),
+                        ambientColor = LifeColors.WarmShadow.copy(alpha = 0.35f),
+                        spotColor = LifeColors.WarmShadow.copy(alpha = 0.35f),
                     )
-                    .clip(RoundedCornerShape(8.dp))
-                    .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.62f, deboss = 0.5f)
-                    .border(0.9.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(6.dp))
+                    .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.54f, deboss = 0.4f)
+                    .border(0.9.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(6.dp))
             )
         }
 
@@ -190,25 +191,26 @@ fun PhotoJournalStack(
         // 当前交互银盐相纸卡
         Box(
             modifier = Modifier
-                .widthIn(max = 314.dp)
+                .widthIn(max = 308.dp)
                 .fillMaxWidth()
-                .aspectRatio(0.78f)
+                .aspectRatio(0.79f)
                 .graphicsLayer {
                     cameraDistance = 14f * density
                     val tiltDragY = (dragX.value / 16f).coerceIn(-16f, 16f)
                     val tiltDragX = (-dragY.value / 20f).coerceIn(-12f, 12f)
+                    rotationZ = -1.1f
                     rotationY = tiltDragY + tiltX * 4f
                     rotationX = tiltDragX - tiltY * 3f
                     translationX = dragX.value * 0.48f
                     translationY = dragY.value * 0.14f
                 }
                 .shadow(
-                    elevation = 18.dp,
-                    shape = RoundedCornerShape(8.dp),
-                    ambientColor = LifeColors.WarmShadow,
-                    spotColor = LifeColors.WarmShadow,
+                    elevation = 16.dp,
+                    shape = RoundedCornerShape(6.dp),
+                    ambientColor = LifeColors.WarmShadow.copy(alpha = 0.48f),
+                    spotColor = LifeColors.WarmShadow.copy(alpha = 0.48f),
                 )
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(6.dp))
                 .pointerInput(memories.size, safeIndex, isFlipped) {
                     detectTapGestures(
                         onTap = { tapOffset ->
@@ -289,7 +291,7 @@ fun PhotoJournalStack(
                     )
                 }
         ) {
-            // 底层：相纸背面（高定排印 + 无酸棉纸质感 + 1:1 微缩徽章）
+            // 底层：相纸背面（Ben Journal / Bear 极简棉纸手记排印）
             SilverHalideBack(
                 memory = activeMemory,
                 moment = catalogById[activeMemory.badgeId],
@@ -341,30 +343,28 @@ private fun SilverHalideFront(
     showCornerCue: Boolean,
 ) {
     val dateLabel = remember(memory.timestampMillis) {
-        SimpleDateFormat("yyyy · MM · dd", Locale.getDefault()).format(Date(memory.timestampMillis))
+        SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(memory.timestampMillis))
     }
-    val accentPalette = listOf(LifeColors.KleinBlue, LifeColors.CoralCandy, LifeColors.MintJade)
-    val accentColor = accentPalette[index % accentPalette.size]
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.34f, deboss = 1f)
-            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(8.dp)),
+            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.24f, deboss = 0.9f)
+            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(6.dp)),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 15.dp, end = 15.dp, top = 15.dp, bottom = 18.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 18.dp),
         ) {
-            // 内凹拍立得相片画幅
+            // 拍立得相片画幅
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0xFFF1EAE0))
-                    .border(0.8.dp, Color(0xFFE2D5C3), RoundedCornerShape(4.dp)),
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(LifeColors.WarmLinen)
+                    .border(0.8.dp, LifeColors.StoneHairline, RoundedCornerShape(3.dp)),
             ) {
                 AsyncImage(
                     model = File(memory.photoPath),
@@ -381,68 +381,49 @@ private fun SilverHalideFront(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                Text(
+                    text = memory.note.ifBlank { dateLabel },
+                    color = LifeColors.InkCharcoal,
+                    fontFamily = if (memory.note.isBlank()) LifeFonts.TechMono else LifeFonts.DisplaySerif,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = if (memory.note.isBlank()) 12.sp else 15.sp,
+                    letterSpacing = if (memory.note.isBlank()) 1.0.sp else 0.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
-                ) {
-                    // 灵动多巴胺彩色小标签色点
-                    Box(
-                        modifier = Modifier
-                            .size(width = 6.dp, height = 14.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(accentColor),
-                    )
-                    Text(
-                        text = memory.note.ifBlank { dateLabel },
-                        color = LifeColors.InkNavy,
-                        fontFamily = if (memory.note.isBlank()) FontFamily.Monospace else FontFamily.Serif,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = if (memory.note.isBlank()) 12.sp else 14.sp,
-                        letterSpacing = if (memory.note.isBlank()) 1.2.sp else 0.4.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                )
                 if (total > 1) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(accentColor.copy(alpha = 0.12f))
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = "${index + 1} / $total",
-                            color = accentColor,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.sp,
-                            letterSpacing = 0.5.sp,
-                        )
-                    }
+                    Text(
+                        text = "${index + 1}/$total",
+                        color = LifeColors.InkMuted,
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.4.sp,
+                    )
                 }
             }
         }
 
-        // 右下角极克制的掀角折痕微提示（零多余文案）
+        // 右下角极克制的掀角折痕微提示
         if (showCornerCue) {
             Canvas(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size(20.dp)
+                    .size(18.dp)
             ) {
                 val fold = Path().apply {
-                    moveTo(size.width, size.height * 0.35f)
-                    lineTo(size.width * 0.35f, size.height)
+                    moveTo(size.width, size.height * 0.38f)
+                    lineTo(size.width * 0.38f, size.height)
                     lineTo(size.width, size.height)
                     close()
                 }
-                drawPath(fold, color = Color(0xFFD6C9B4).copy(alpha = 0.55f))
+                drawPath(fold, color = Color(0xFFE2DDD3).copy(alpha = 0.65f))
                 drawLine(
-                    color = Color(0xFF9C8D78).copy(alpha = 0.38f),
-                    start = Offset(size.width, size.height * 0.35f),
-                    end = Offset(size.width * 0.35f, size.height),
-                    strokeWidth = 0.9.dp.toPx(),
+                    color = Color(0xFFB5AEA2).copy(alpha = 0.45f),
+                    start = Offset(size.width, size.height * 0.38f),
+                    end = Offset(size.width * 0.38f, size.height),
+                    strokeWidth = 0.8.dp.toPx(),
                 )
             }
         }
@@ -457,239 +438,279 @@ private fun SilverHalideBack(
     tiltY: Float,
 ) {
     val dateStamp = remember(memory.timestampMillis) {
-        SimpleDateFormat("yyyy · MM · dd", Locale.getDefault()).format(Date(memory.timestampMillis))
+        SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(memory.timestampMillis))
     }
     val timeStamp = remember(memory.timestampMillis) {
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(memory.timestampMillis))
+        SimpleDateFormat("HH:mm", Locale.US).format(Date(memory.timestampMillis))
     }
 
-    val stampAccent = remember(memory.id) {
-        val accents = listOf(LifeColors.KleinBlue, LifeColors.CoralCandy, LifeColors.MintJade)
-        accents[(memory.id.hashCode().and(0x7fffffff)) % accents.size]
+    // 顶部精致 4dp 单色便签色条（向日葵黄或电光爱马仕橙，对标 Ben Journal）
+    val topBarColor = remember(memory.id) {
+        if ((memory.id.hashCode().and(1)) == 0) LifeColors.ElectricOrange else LifeColors.SunflowerYellow
     }
 
     Column(
-        verticalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier
             .fillMaxSize()
-            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.40f, deboss = 1f)
-            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(8.dp))
-            .padding(horizontal = 22.dp, vertical = 22.dp),
+            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.28f, deboss = 0.9f)
+            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(6.dp)),
     ) {
-        // 顶部：多巴胺彩色日期钢印 + 1:1 微缩徽章印记
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth(),
+        // 顶部 4dp 高饱和单色便签色条
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .background(topBarColor),
+        )
+
+        Column(
+            verticalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 22.dp, vertical = 20.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(stampAccent.copy(alpha = 0.12f))
-                        .border(0.8.dp, stampAccent.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                ) {
+            // 顶部：JetBrainsMono 日期钢印 + 1:1 真实 PBR 微缩徽章
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = dateStamp,
-                        color = stampAccent,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 11.sp,
+                        color = LifeColors.InkCharcoal,
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
                         letterSpacing = 1.2.sp,
                     )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (memory.location.isNotBlank()) "$timeStamp · ${memory.location}" else timeStamp,
+                        color = LifeColors.InkMuted,
+                        fontFamily = LifeFonts.TechMono,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.8.sp,
+                    )
                 }
-                Spacer(modifier = Modifier.height(5.dp))
+
+                if (moment != null) {
+                    MedallionCoin(
+                        moment = moment,
+                        tiltX = tiltX,
+                        tiltY = tiltY,
+                        elevationDp = 4f,
+                        modifier = Modifier.size(48.dp),
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+                    .height(0.8.dp)
+                    .background(LifeColors.StoneHairline),
+            )
+
+            // 中部：Bear / Ben Journal 风格极简棉纸手记排印
+            Box(
+                contentAlignment = Alignment.CenterStart,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(vertical = 16.dp),
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val lines = 5
+                    val step = size.height / (lines + 1)
+                    for (i in 1..lines) {
+                        val y = step * i
+                        drawLine(
+                            color = LifeColors.StoneHairline.copy(alpha = 0.85f),
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = 0.8f,
+                        )
+                    }
+                }
                 Text(
-                    text = if (memory.location.isNotBlank()) "$timeStamp  ·  ${memory.location}" else timeStamp,
+                    text = memory.note.ifBlank { "未写手记" },
+                    color = if (memory.note.isBlank()) LifeColors.InkMuted else LifeColors.InkCharcoal,
+                    fontFamily = LifeFonts.DisplaySerif,
+                    fontSize = 16.sp,
+                    lineHeight = 28.sp,
+                    letterSpacing = 0.6.sp,
+                )
+            }
+
+            // 底部：徽章名 + 轻柔翻回提示
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = moment?.title.orEmpty(),
+                    color = LifeColors.InkCharcoal,
+                    fontFamily = LifeFonts.DisplaySerif,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp,
+                    letterSpacing = 1.0.sp,
+                )
+                Text(
+                    text = "掀角翻回",
                     color = LifeColors.InkMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
+                    fontFamily = LifeFonts.DisplaySerif,
+                    fontSize = 11.sp,
                     letterSpacing = 0.8.sp,
                 )
             }
-
-            if (moment != null) {
-                MedallionCoin(
-                    moment = moment,
-                    tiltX = tiltX,
-                    tiltY = tiltY,
-                    elevationDp = 4f,
-                    modifier = Modifier.size(48.dp),
-                )
-            }
-        }
-
-        // 极细暗压分隔线
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 14.dp)
-                .height(0.8.dp)
-                .background(Color(0xFFD5C8B4)),
-        )
-
-        // 中部：高定留白手记区（柔和棉纸细横线 + 呼吸感衬线中文）
-        Box(
-            contentAlignment = Alignment.CenterStart,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(vertical = 18.dp),
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val lines = 5
-                val step = size.height / (lines + 1)
-                for (i in 1..lines) {
-                    val y = step * i
-                    drawLine(
-                        color = Color(0xFFD9CEBC).copy(alpha = 0.65f),
-                        start = Offset(0f, y),
-                        end = Offset(size.width, y),
-                        strokeWidth = 0.9f,
-                    )
-                }
-            }
-            Text(
-                text = memory.note.ifBlank { "未写手记" },
-                color = if (memory.note.isBlank()) LifeColors.InkMuted else LifeColors.InkCharcoal,
-                fontFamily = FontFamily.Serif,
-                fontSize = 16.sp,
-                lineHeight = 28.sp,
-                letterSpacing = 0.6.sp,
-            )
-        }
-
-        // 底部：多巴胺彩色衬线印记名 + 克制翻回提示
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = moment?.title.orEmpty(),
-                color = stampAccent,
-                fontFamily = FontFamily.Serif,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                letterSpacing = 1.2.sp,
-            )
-            Text(
-                text = "掀角翻回",
-                color = LifeColors.InkMuted.copy(alpha = 0.85f),
-                fontFamily = FontFamily.Serif,
-                fontSize = 11.sp,
-                letterSpacing = 0.8.sp,
-            )
         }
     }
 }
 
+/**
+ * 无照片空态（对标 Ben Journal 错落拍立得 + 真实 3D PBR 徽章实图）：
+ * - 微微倾斜 -2.2° 的真实感棉纸拍立得实体相纸（AGSL PaperFiberShader + 柔和暖色弥散投影）
+ * - 取景画幅内采用晴空微光渐层 (#F2F6FC -> #FFF6EC) + 纤细 1dp 精密对焦线
+ * - 相纸右上角叠放 58dp 1:1 真实 3D PBR 金属徽章（直接加载 badges/first_steps_albedo.png + MedallionShader）
+ * - 相纸下白边以 LXGWWenKai 写一句极简安静的「轻触快门，留住今天」
+ */
 @Composable
-private fun EmptySilverHalideFrame(
+private fun EmptyPolaroidCanvas(
     tiltX: Float,
     tiltY: Float,
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current.density
+    val showcaseMedallion = remember {
+        MomentDefinition(
+            id = "showcase_first_steps",
+            title = "初试蹒跚",
+            rarity = "gilded",
+            albedoAsset = "badges/first_steps_albedo.png",
+            normalAsset = "badges/first_steps_normal.png",
+        )
+    }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 30.dp),
+            .padding(horizontal = 32.dp),
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .widthIn(max = 302.dp)
+                .widthIn(max = 296.dp)
                 .fillMaxWidth()
-                .aspectRatio(0.78f)
                 .graphicsLayer {
                     cameraDistance = 14f * density
-                    rotationY = tiltX * 4f
-                    rotationX = -tiltY * 3f
-                }
-                .shadow(
-                    elevation = 18.dp,
-                    shape = RoundedCornerShape(10.dp),
-                    ambientColor = LifeColors.WarmShadow,
-                    spotColor = LifeColors.WarmShadow,
-                )
-                .clip(RoundedCornerShape(10.dp))
-                .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.34f, deboss = 1f)
-                .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(10.dp))
-                .pointerInput(onTap) {
-                    detectTapGestures(onTap = { onTap() })
-                }
-                .padding(start = 15.dp, end = 15.dp, top = 15.dp, bottom = 20.dp),
+                    rotationZ = -2.2f
+                    rotationY = tiltX * 4.5f
+                    rotationX = -tiltY * 3.5f
+                },
         ) {
-            // 明亮清透的晴空薄荷/暖阳微光磨砂窗口（彻底告别大黑块）
-            Box(
-                contentAlignment = Alignment.Center,
+            // 微微倾斜 -2.2° 的真实棉纸拍立得实体相纸
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    .aspectRatio(0.79f)
+                    .shadow(
+                        elevation = 16.dp,
+                        shape = RoundedCornerShape(6.dp),
+                        ambientColor = LifeColors.WarmShadow.copy(alpha = 0.45f),
+                        spotColor = LifeColors.WarmShadow.copy(alpha = 0.45f),
+                    )
                     .clip(RoundedCornerShape(6.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                Color(0xFFE8F4FF),
-                                Color(0xFFF2F9F6),
-                                Color(0xFFFFF2DE),
-                            ),
-                            start = Offset(0f, 0f),
-                            end = Offset(600f, 900f),
-                        )
-                    )
-                    .border(1.dp, Color(0xFFD6E4F0), RoundedCornerShape(6.dp)),
+                    .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.22f, deboss = 0.85f)
+                    .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(6.dp))
+                    .pointerInput(onTap) {
+                        detectTapGestures(onTap = { onTap() })
+                    }
+                    .padding(start = 15.dp, end = 15.dp, top = 15.dp, bottom = 22.dp),
             ) {
-                // 克莱因蓝对焦角标 + 电光橙中心对焦点
-                Canvas(modifier = Modifier.size(72.dp)) {
-                    val stroke = 2.dp.toPx()
-                    val arm = 14.dp.toPx()
-                    val bracketColor = LifeColors.KleinBlue.copy(alpha = 0.85f)
-                    drawLine(bracketColor, Offset(0f, 0f), Offset(arm, 0f), stroke)
-                    drawLine(bracketColor, Offset(0f, 0f), Offset(0f, arm), stroke)
-                    drawLine(bracketColor, Offset(size.width, 0f), Offset(size.width - arm, 0f), stroke)
-                    drawLine(bracketColor, Offset(size.width, 0f), Offset(size.width, arm), stroke)
-                    drawLine(bracketColor, Offset(0f, size.height), Offset(arm, size.height), stroke)
-                    drawLine(bracketColor, Offset(0f, size.height), Offset(0f, size.height - arm), stroke)
-                    drawLine(bracketColor, Offset(size.width, size.height), Offset(size.width - arm, size.height), stroke)
-                    drawLine(bracketColor, Offset(size.width, size.height), Offset(size.width, size.height - arm), stroke)
-                    drawCircle(
-                        color = LifeColors.ElectricOrange.copy(alpha = 0.22f),
-                        radius = 10.dp.toPx(),
-                        center = center,
-                    )
-                    drawCircle(
-                        color = LifeColors.ElectricOrange,
-                        radius = 3.5.dp.toPx(),
-                        center = center,
-                    )
+                // 晴空微光渐层 (#F2F6FC -> #FFF6EC) + 纤细 1dp 精密对焦线
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFFF2F6FC),
+                                    Color(0xFFFAF7F2),
+                                    Color(0xFFFFF6EC),
+                                ),
+                                start = Offset(0f, 0f),
+                                end = Offset(600f, 900f),
+                            )
+                        )
+                        .border(0.8.dp, Color(0xFFE6E3DC), RoundedCornerShape(3.dp)),
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val hairline = 1.dp.toPx()
+                        val lineColor = LifeColors.InkCharcoal.copy(alpha = 0.10f)
+                        val w3 = size.width / 3f
+                        val h3 = size.height / 3f
+                        // 极细三分构图参考线
+                        drawLine(lineColor, Offset(w3, 0f), Offset(w3, size.height), hairline)
+                        drawLine(lineColor, Offset(w3 * 2f, 0f), Offset(w3 * 2f, size.height), hairline)
+                        drawLine(lineColor, Offset(0f, h3), Offset(size.width, h3), hairline)
+                        drawLine(lineColor, Offset(0f, h3 * 2f), Offset(size.width, h3 * 2f), hairline)
+
+                        // 中央 1dp 精密光学对焦框与极细十字中心点
+                        val boxHalf = 28.dp.toPx()
+                        val arm = 9.dp.toPx()
+                        val cx = size.width * 0.5f
+                        val cy = size.height * 0.5f
+                        val focusColor = LifeColors.InkCharcoal.copy(alpha = 0.34f)
+                        drawLine(focusColor, Offset(cx - boxHalf, cy - boxHalf), Offset(cx - boxHalf + arm, cy - boxHalf), hairline)
+                        drawLine(focusColor, Offset(cx - boxHalf, cy - boxHalf), Offset(cx - boxHalf, cy - boxHalf + arm), hairline)
+                        drawLine(focusColor, Offset(cx + boxHalf, cy - boxHalf), Offset(cx + boxHalf - arm, cy - boxHalf), hairline)
+                        drawLine(focusColor, Offset(cx + boxHalf, cy - boxHalf), Offset(cx + boxHalf, cy - boxHalf + arm), hairline)
+                        drawLine(focusColor, Offset(cx - boxHalf, cy + boxHalf), Offset(cx - boxHalf + arm, cy + boxHalf), hairline)
+                        drawLine(focusColor, Offset(cx - boxHalf, cy + boxHalf), Offset(cx - boxHalf, cy + boxHalf - arm), hairline)
+                        drawLine(focusColor, Offset(cx + boxHalf, cy + boxHalf), Offset(cx + boxHalf - arm, cy + boxHalf), hairline)
+                        drawLine(focusColor, Offset(cx + boxHalf, cy + boxHalf), Offset(cx + boxHalf, cy + boxHalf - arm), hairline)
+
+                        // 一枚极克制的电光橙精密对焦微点
+                        drawCircle(
+                            color = LifeColors.ElectricOrange.copy(alpha = 0.82f),
+                            radius = 2.2.dp.toPx(),
+                            center = Offset(cx, cy),
+                        )
+                    }
                 }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                Text(
+                    text = "轻触快门，留住今天",
+                    color = LifeColors.InkCharcoal.copy(alpha = 0.84f),
+                    fontFamily = LifeFonts.DisplaySerif,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 15.sp,
+                    letterSpacing = 1.4.sp,
+                    textAlign = TextAlign.Center,
+                )
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
-
-            Text(
-                text = "暂无相片",
-                color = LifeColors.InkNavy,
-                fontFamily = FontFamily.Serif,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
-                letterSpacing = 1.6.sp,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(5.dp))
-            Text(
-                text = "轻触相机开始记录",
-                color = LifeColors.InkMuted,
-                fontFamily = FontFamily.Serif,
-                fontSize = 12.sp,
-                letterSpacing = 0.8.sp,
-                textAlign = TextAlign.Center,
+            // 相纸右上角叠放真实 1:1 3D PBR 金属徽章（58dp，MedallionShader 实时高光）
+            MedallionCoin(
+                moment = showcaseMedallion,
+                tiltX = tiltX,
+                tiltY = tiltY,
+                elevationDp = 10f,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 12.dp, y = (-14).dp)
+                    .size(58.dp),
             )
         }
     }

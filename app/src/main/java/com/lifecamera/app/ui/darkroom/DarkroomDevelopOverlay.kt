@@ -51,7 +51,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,10 +60,13 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.shaders.DarkroomDevelopShader
+import com.lifecamera.app.shaders.MetalFinish
+import com.lifecamera.app.shaders.brushedMetalBackground
 import com.lifecamera.app.shaders.cottonPaperBackground
 import com.lifecamera.app.ui.components.BrassIngotButton
 import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.theme.LifeColors
+import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.PI
@@ -72,12 +74,11 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Darkroom safelight chemical development & 3D brass stamp reveal ceremony.
- * Stages:
- * 1. AGSL red-light chemical bath immersion (uProgress 0 -> 1)
- * 2. Tap 3D brass stamp to imprint (brass_stamp_thud.wav + heavy haptic)
- * 3. 1:1 circular AGSL MedallionCoin pops out physically from center
- * 4. Tap riveted brass ingot 「收入画册」 to persist locally
+ * 阳光显影与落印仪式浮层（对标 Apple Fitness + Any Distance）：
+ * - 极净暖瓷白画廊 (#FAF8F4) 背景 + 柔和阳光径向微晕
+ * - 显影完成后弹出哑光银铝 + 电光橙圆环立体印章
+ * - 落印瞬间弹出真实 1:1 3D PBR 金属徽章 (MedallionCoin) + 极克制的彩色纸屑微光
+ * - 底部极净深炭墨立体胶囊主钮「收入画册」
  */
 @Composable
 fun DarkroomDevelopOverlay(
@@ -140,7 +141,7 @@ fun DarkroomDevelopOverlay(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(Unit) {
-                // 严格消费暗房全屏触摸事件，防止穿透到底层相机与工作台
+                // 严格消费全屏触摸事件，防止穿透到底层相机与工作台
                 detectTapGestures { }
             }
             .graphicsLayer {
@@ -150,20 +151,25 @@ fun DarkroomDevelopOverlay(
                 rotationX = (1f - p) * 14f
             }
             .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFFFFF7EC), Color(0xFFFFF1E2), Color(0xFFFFEAD8))
+                Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFFFFFBF4),
+                        LifeColors.PorcelainWhite,
+                        LifeColors.WarmLinen,
+                    ),
+                    radius = 1600f,
                 )
             )
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 22.dp, vertical = 14.dp)
+            .padding(horizontal = 24.dp, vertical = 14.dp)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxSize(),
         ) {
-            // Top bar: Return / Retake
+            // 顶栏：清爽白瓷胶囊「重拍」+ 居中状态标题
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -171,19 +177,20 @@ fun DarkroomDevelopOverlay(
             ) {
                 Text(
                     text = "重拍",
-                    color = LifeColors.InkNavy,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 14.sp,
+                    color = LifeColors.InkCharcoal,
+                    fontFamily = LifeFonts.DisplaySerif,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 13.sp,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFFFFDF9))
-                        .border(1.2.dp, Color(0xFFE7D8C5), RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(LifeColors.PureGalleryWhite)
+                        .border(1.dp, LifeColors.HardwareBorder, RoundedCornerShape(999.dp))
                         .pointerInput(Unit) {
                             detectTapGestures {
                                 dismissWithAnimation()
                             }
                         }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 )
 
                 Text(
@@ -192,51 +199,51 @@ fun DarkroomDevelopOverlay(
                         !stamped -> "轻触落印"
                         else -> matchedMoment.title
                     },
-                    color = LifeColors.InkNavy,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp,
-                    letterSpacing = 1.5.sp,
+                    color = LifeColors.InkCharcoal,
+                    fontFamily = LifeFonts.DisplaySerif,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 18.sp,
+                    letterSpacing = 1.6.sp,
                 )
 
-                Spacer(modifier = Modifier.size(56.dp, 1.dp))
+                Spacer(modifier = Modifier.size(62.dp, 1.dp))
             }
 
-            // Center Polaroid print inside sunny develop studio + iridescent emulsion + 3D dual-enamel stamp / medallion
+            // 中央拍立得相纸 + 哑光银铝电光橙圆环立体印章 / 真实 1:1 PBR 金属徽章
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
-                // Cotton paper print card
+                // 棉纸实体拍立得相纸
                 Column(
                     modifier = Modifier
                         .widthIn(max = 304.dp)
                         .fillMaxWidth()
-                        .aspectRatio(0.78f)
+                        .aspectRatio(0.79f)
                         .graphicsLayer {
                             val impact = stampPress.value
                             scaleX = 1f - impact * 0.035f
                             scaleY = 1f - impact * 0.035f
                         }
                         .shadow(
-                            elevation = 18.dp,
-                            shape = RoundedCornerShape(8.dp),
-                            ambientColor = LifeColors.WarmShadow,
-                            spotColor = LifeColors.WarmShadow,
+                            elevation = 16.dp,
+                            shape = RoundedCornerShape(6.dp),
+                            ambientColor = LifeColors.WarmShadow.copy(alpha = 0.42f),
+                            spotColor = LifeColors.WarmShadow.copy(alpha = 0.42f),
                         )
-                        .clip(RoundedCornerShape(8.dp))
-                        .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.34f, deboss = 0.9f)
-                        .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(6.dp))
+                        .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.24f, deboss = 0.85f)
+                        .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(6.dp))
                         .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 18.dp),
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFFFFF4E6)),
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(LifeColors.WarmLinen),
                     ) {
                         AsyncImage(
                             model = photoFile,
@@ -245,7 +252,7 @@ fun DarkroomDevelopOverlay(
                             modifier = Modifier.fillMaxSize(),
                         )
 
-                        // AGSL 阳光拍立得彩色乳剂显影波纹
+                        // AGSL 阳光显影乳剂波纹
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             darkroomShader.setFloatUniform(
                                 "uResolution",
@@ -264,57 +271,48 @@ fun DarkroomDevelopOverlay(
 
                     Text(
                         text = note.ifBlank { "人生相机" },
-                        color = LifeColors.InkNavy,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 14.sp,
+                        color = LifeColors.InkCharcoal,
+                        fontFamily = LifeFonts.DisplaySerif,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 15.sp,
+                        letterSpacing = 0.6.sp,
                         maxLines = 1,
                     )
                 }
 
-                // 电光珊瑚橙 + 向日葵金双色釉面 3D 立体落印印章
+                // 哑光银铝 + 电光橙圆环立体印章
                 if (!stamped && stampPresence.value > 0.02f) {
                     val presence = stampPresence.value
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(118.dp)
+                            .size(112.dp)
                             .graphicsLayer {
                                 cameraDistance = 12f * density
                                 val s = 0.25f + 0.75f * presence - stampPress.value * 0.14f
                                 scaleX = s
                                 scaleY = s
-                                translationY = (1f - presence) * -140f + stampPress.value * 18f
-                                rotationX = (1f - presence) * 32f
+                                translationY = (1f - presence) * -130f + stampPress.value * 16f
+                                rotationX = (1f - presence) * 30f
                             }
                             .shadow(
-                                elevation = 18.dp,
+                                elevation = 16.dp,
                                 shape = CircleShape,
-                                ambientColor = LifeColors.ElectricOrange,
-                                spotColor = LifeColors.ElectricOrange,
+                                ambientColor = LifeColors.WarmShadow.copy(alpha = 0.45f),
+                                spotColor = LifeColors.WarmShadow.copy(alpha = 0.45f),
                             )
                             .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(
-                                        LifeColors.SunflowerBright,
-                                        LifeColors.SunflowerYellow,
-                                        LifeColors.ElectricOrange,
-                                    )
-                                )
+                            .brushedMetalBackground(
+                                finish = MetalFinish.CREAM_ANODIZED,
+                                lightOffset = 0.16f,
+                                tiltX = tiltX,
+                                tiltY = tiltY,
                             )
-                            .border(2.5.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+                            .border(3.dp, LifeColors.ElectricOrange, CircleShape)
                             .padding(8.dp)
                             .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    colors = listOf(
-                                        LifeColors.CoralCandy,
-                                        LifeColors.ElectricOrange,
-                                        LifeColors.ElectricOrangeDeep,
-                                    )
-                                )
-                            )
+                            .background(LifeColors.PureGalleryWhite.copy(alpha = 0.92f))
+                            .border(1.dp, LifeColors.StoneHairline, CircleShape)
                             .pointerInput(Unit) {
                                 detectTapGestures {
                                     if (!stamped) {
@@ -338,51 +336,43 @@ fun DarkroomDevelopOverlay(
                     ) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             drawCircle(
-                                color = LifeColors.SunflowerBright.copy(alpha = 0.85f),
-                                radius = size.minDimension * 0.41f,
-                                style = Stroke(width = 1.6.dp.toPx()),
-                            )
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.55f),
-                                radius = size.minDimension * 0.47f,
+                                color = LifeColors.ElectricOrange.copy(alpha = 0.26f),
+                                radius = size.minDimension * 0.42f,
                                 style = Stroke(width = 1.dp.toPx()),
                             )
                         }
                         Text(
                             text = "落印",
-                            color = Color.White,
-                            fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.Bold,
+                            color = LifeColors.InkCharcoal,
+                            fontFamily = LifeFonts.DisplaySerif,
+                            fontWeight = FontWeight.Medium,
                             fontSize = 18.sp,
-                            letterSpacing = 2.sp,
+                            letterSpacing = 2.5.sp,
                         )
                     }
                 }
 
-                // 1:1 彩色全息徽章弹性弹出 + 多巴胺彩色微粒光晕迸发
+                // 真实 1:1 3D PBR 金属徽章弹性弹出 + 极克制的彩色纸屑微光（对标 Any Distance）
                 if (stamped && medallionPop.value > 0.01f) {
                     val pop = medallionPop.value
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(268.dp),
+                        modifier = Modifier.size(272.dp),
                     ) {
-                        // 多巴胺彩色微粒光晕
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val cx = size.width * 0.5f
                             val cy = size.height * 0.5f
-                            val haloColors = listOf(
+                            val confettiColors = listOf(
                                 LifeColors.ElectricOrange,
-                                LifeColors.KleinBlue,
                                 LifeColors.SunflowerYellow,
-                                LifeColors.MintJade,
-                                LifeColors.CoralCandy,
+                                Color(0xFFD6C3A5),
+                                LifeColors.KleinBlue,
                             )
-                            // 柔和日光光晕底环
+                            // 极克制的暖阳柔光底晕
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        LifeColors.SunflowerBright.copy(alpha = 0.36f * pop),
-                                        LifeColors.CoralCandy.copy(alpha = 0.16f * pop),
+                                        Color(0xFFFFE4C4).copy(alpha = 0.26f * pop),
                                         Color.Transparent,
                                     ),
                                     center = Offset(cx, cy),
@@ -391,16 +381,19 @@ fun DarkroomDevelopOverlay(
                                 radius = size.minDimension * 0.48f * pop.coerceAtLeast(0.1f),
                                 center = Offset(cx, cy),
                             )
-                            val particleCount = 18
+                            // 克制精致的金属微光纸屑粒子
+                            val particleCount = 14
                             for (i in 0 until particleCount) {
-                                val angle = i * (2.0 * PI / particleCount) + waveTime * 0.04
-                                val distFactor = if (i % 2 == 0) 0.43f else 0.36f
+                                val angle = i * (2.0 * PI / particleCount) + waveTime * 0.03
+                                val distFactor = if (i % 2 == 0) 0.44f else 0.37f
                                 val r = size.minDimension * distFactor * pop
                                 val px = cx + (cos(angle) * r).toFloat()
                                 val py = cy + (sin(angle) * r).toFloat()
-                                val dotRadius = (if (i % 3 == 0) 4.5.dp else 3.dp).toPx() * pop
+                                val dotRadius = (if (i % 3 == 0) 3.0.dp else 1.8.dp).toPx() * pop
                                 drawCircle(
-                                    color = haloColors[i % haloColors.size].copy(alpha = (0.88f * pop).coerceIn(0f, 1f)),
+                                    color = confettiColors[i % confettiColors.size].copy(
+                                        alpha = (0.72f * pop).coerceIn(0f, 1f)
+                                    ),
                                     radius = dotRadius,
                                     center = Offset(px, py),
                                 )
@@ -422,14 +415,14 @@ fun DarkroomDevelopOverlay(
                                 tiltX = tiltX,
                                 tiltY = tiltY,
                                 elevationDp = 18f,
-                                modifier = Modifier.size(164.dp),
+                                modifier = Modifier.size(168.dp),
                             )
                         }
                     }
                 }
             }
 
-            // Bottom riveted antique brass ingot CTA once medallion is unveiled
+            // 底部极净深炭墨立体胶囊主钮「收入画册」
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -447,9 +440,9 @@ fun DarkroomDevelopOverlay(
                         },
                         modifier = Modifier.graphicsLayer {
                             val pop = medallionPop.value
-                            scaleX = 0.8f + 0.2f * pop
-                            scaleY = 0.8f + 0.2f * pop
-                            translationY = (1f - pop) * 80f
+                            scaleX = 0.82f + 0.18f * pop
+                            scaleY = 0.82f + 0.18f * pop
+                            translationY = (1f - pop) * 76f
                         },
                     )
                 }

@@ -67,10 +67,10 @@ object BrushedMetalShader {
                 lightCol = float3(1.00, 0.87, 0.42);
                 enamelBoost = 0.25;
             } else if (uMetalMode < 3.5) {
-                // 3: 奶油白/浅雾灰白 (#F5F0E6) 拉丝阳极氧化铝机身
-                darkCol = float3(0.91, 0.88, 0.83);
-                lightCol = float3(0.99, 0.98, 0.95);
-                grainScale = 0.032;
+                // 3: 极净哑光暖白阳极氧化铝 (#F4F2ED)
+                darkCol = float3(0.925, 0.918, 0.898);
+                lightCol = float3(0.980, 0.976, 0.962);
+                grainScale = 0.016;
             } else if (uMetalMode < 4.5) {
                 // 4: 克莱因钴蓝 (#2563EB) 彩色阳极氧化铝
                 darkCol = float3(0.10, 0.31, 0.82);

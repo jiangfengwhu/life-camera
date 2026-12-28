@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.lifecamera.app.shaders.MetalFinish
@@ -26,7 +27,7 @@ import kotlin.math.floor
 import kotlin.math.sin
 
 /**
- * 顶部克莱因钴蓝 (#2563EB) 立体滚花变焦拨轮 + 电光橙刻度指示标。
+ * 顶部精密哑光银灰铝制滚花变焦轮（#E5E2DC 金属脊线 + 仅中心 1 道电光爱马仕橙 #FF4D1A 精密刻度线）。
  * 驱动 CameraX 实时变焦并触发棘轮微触觉反馈。
  */
 @Composable
@@ -47,16 +48,23 @@ fun HorizontalKnurledWheel(
         modifier = modifier
             .clip(shape)
             .brushedMetalBackground(
-                finish = MetalFinish.KLEIN_COBALT,
+                finish = MetalFinish.OBSIDIAN_STEEL,
                 lightOffset = scrollPhase * 0.08f,
                 tiltX = tiltX,
                 tiltY = tiltY,
             )
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFECE9E3).copy(alpha = 0.72f),
+                        Color(0xFFE5E2DC).copy(alpha = 0.65f),
+                        Color(0xFFDAD6CE).copy(alpha = 0.78f),
+                    )
+                )
+            )
             .border(
-                width = 1.2.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFF93C5FD), Color(0xFF1D4ED8)),
-                ),
+                width = 1.dp,
+                color = LifeColors.HardwareBorder,
                 shape = shape,
             )
             .pointerInput(valueRange) {
@@ -76,7 +84,7 @@ fun HorizontalKnurledWheel(
             }
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
-            val ridgeCount = 15
+            val ridgeCount = 19
             val step = size.width / ridgeCount
             val phasePx = (scrollPhase * 12f) % step
 
@@ -84,18 +92,18 @@ fun HorizontalKnurledWheel(
                 val x = i * step + phasePx
                 if (x < -4f || x > size.width + 4f) continue
                 val norm = ((x / size.width) - 0.5f) * 2f
-                val cylindrical = (1f - norm * norm * 0.78f).coerceIn(0.18f, 1f)
+                val cylindrical = (1f - norm * norm * 0.72f).coerceIn(0.22f, 1f)
                 drawLine(
-                    color = Color(0xFF102A70).copy(alpha = 0.52f * cylindrical),
-                    start = Offset(x, 4.dp.toPx()),
-                    end = Offset(x, size.height - 4.dp.toPx()),
-                    strokeWidth = 2.dp.toPx(),
+                    color = Color(0xFF9C978E).copy(alpha = 0.55f * cylindrical),
+                    start = Offset(x, 6.dp.toPx()),
+                    end = Offset(x, size.height - 6.dp.toPx()),
+                    strokeWidth = 1.4.dp.toPx(),
                 )
                 drawLine(
-                    color = Color.White.copy(alpha = 0.36f * cylindrical),
-                    start = Offset(x + 2.dp.toPx(), 4.dp.toPx()),
-                    end = Offset(x + 2.dp.toPx(), size.height - 4.dp.toPx()),
-                    strokeWidth = 1.dp.toPx(),
+                    color = Color.White.copy(alpha = 0.72f * cylindrical),
+                    start = Offset(x + 1.5.dp.toPx(), 6.dp.toPx()),
+                    end = Offset(x + 1.5.dp.toPx(), size.height - 6.dp.toPx()),
+                    strokeWidth = 0.9.dp.toPx(),
                 )
             }
 
@@ -103,31 +111,28 @@ fun HorizontalKnurledWheel(
             drawRect(
                 brush = Brush.horizontalGradient(
                     colors = listOf(
-                        Color(0xFF172554).copy(alpha = 0.48f),
+                        Color(0xFF8E8A82).copy(alpha = 0.24f),
                         Color.Transparent,
                         Color.Transparent,
-                        Color(0xFF172554).copy(alpha = 0.48f),
+                        Color(0xFF8E8A82).copy(alpha = 0.24f),
                     )
                 )
             )
-            // 电光爱马仕橙 (#FF5A1F) 中心刻度指示标
+
+            // 仅中心 1 道电光爱马仕橙 (#FF4D1A) 精密刻度线
             drawLine(
                 color = LifeColors.ElectricOrange,
-                start = Offset(size.width * 0.5f, 0f),
-                end = Offset(size.width * 0.5f, 9.dp.toPx()),
-                strokeWidth = 3.dp.toPx(),
-            )
-            drawCircle(
-                color = Color.White,
-                radius = 1.5.dp.toPx(),
-                center = Offset(size.width * 0.5f, 9.dp.toPx()),
+                start = Offset(size.width * 0.5f, 3.dp.toPx()),
+                end = Offset(size.width * 0.5f, size.height - 3.dp.toPx()),
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round,
             )
         }
     }
 }
 
 /**
- * 右下向日葵明黄 / 蜜橘 (#FF9F1C) 立体滚花曝光拨轮。
+ * 右下暖金琥珀/向日葵黄精密微滚轮（体量克制、金属质感锐利）。
  * 驱动 CameraX 实时曝光补偿并触发棘轮微触觉反馈。
  */
 @Composable
@@ -140,7 +145,7 @@ fun VerticalAmberWheel(
 ) {
     var accumulatedPx by remember { mutableFloatStateOf(0f) }
     var scrollPhase by remember { mutableFloatStateOf(0f) }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(10.dp)
 
     Box(
         modifier = modifier
@@ -148,17 +153,17 @@ fun VerticalAmberWheel(
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        Color(0xFFE07A00),
-                        LifeColors.TangerineWheel,
-                        LifeColors.SunflowerBright,
-                        LifeColors.TangerineWheel,
-                        Color(0xFFE07A00),
+                        Color(0xFFD68D18),
+                        Color(0xFFF3B335),
+                        Color(0xFFFFD670),
+                        Color(0xFFE8A225),
+                        Color(0xFFC87D0E),
                     )
                 )
             )
             .border(
-                width = 1.2.dp,
-                color = Color(0xFFD97706),
+                width = 1.dp,
+                color = Color(0xFFC88618).copy(alpha = 0.72f),
                 shape = shape,
             )
             .pointerInput(indexRange) {
@@ -188,19 +193,19 @@ fun VerticalAmberWheel(
                 val y = i * step + phasePx
                 if (y < -4f || y > size.height + 4f) continue
                 val norm = ((y / size.height) - 0.5f) * 2f
-                val cylindrical = (1f - norm * norm * 0.72f).coerceIn(0.22f, 1f)
+                val cylindrical = (1f - norm * norm * 0.72f).coerceIn(0.24f, 1f)
                 val highlight = (0.5f + 0.5f * sin(norm * 1.57f)).coerceIn(0.25f, 1f)
                 drawLine(
-                    color = Color(0xFFB45309).copy(alpha = 0.52f * cylindrical),
-                    start = Offset(3.dp.toPx(), y),
-                    end = Offset(size.width - 3.dp.toPx(), y),
-                    strokeWidth = 2.dp.toPx(),
+                    color = Color(0xFF9C5D08).copy(alpha = 0.48f * cylindrical),
+                    start = Offset(4.dp.toPx(), y),
+                    end = Offset(size.width - 4.dp.toPx(), y),
+                    strokeWidth = 1.4.dp.toPx(),
                 )
                 drawLine(
-                    color = Color.White.copy(alpha = 0.58f * highlight),
-                    start = Offset(4.dp.toPx(), y + 2.dp.toPx()),
-                    end = Offset(size.width - 4.dp.toPx(), y + 2.dp.toPx()),
-                    strokeWidth = 1.dp.toPx(),
+                    color = Color.White.copy(alpha = 0.62f * highlight),
+                    start = Offset(5.dp.toPx(), y + 1.5.dp.toPx()),
+                    end = Offset(size.width - 5.dp.toPx(), y + 1.5.dp.toPx()),
+                    strokeWidth = 0.9.dp.toPx(),
                 )
             }
 
@@ -208,10 +213,10 @@ fun VerticalAmberWheel(
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF9A3412).copy(alpha = 0.36f),
+                        Color(0xFF7A4404).copy(alpha = 0.28f),
                         Color.Transparent,
                         Color.Transparent,
-                        Color(0xFF9A3412).copy(alpha = 0.36f),
+                        Color(0xFF7A4404).copy(alpha = 0.28f),
                     )
                 )
             )

@@ -133,10 +133,11 @@ fun LifeCameraRoot() {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. Walnut Workbench Home Screen
+        // 1. 极净暖瓷画廊工作台主屏
         WalnutDeskScreen(
             memories = store.memories,
             catalogById = catalogById,
+            unlockedBadgeCount = store.unlockedBadges.size,
             tactile = tactile,
             tiltX = gyroTilt.x,
             tiltY = gyroTilt.y,

@@ -6,127 +6,185 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.lifecamera.app.R
 
 /**
- * 阳光多巴胺设计工作室色板（Teenage Engineering × 彩色拍立得 × 珐琅潮玩）。
+ * 离线高定三套字体家族：
+ * - DisplaySerif: 霞鹜文楷（LXGW WenKai），用于「人生相机」、徽章名、诗意手记与卡片标题
+ * - EditorialSerif: Cormorant Garamond，用于杂志级大号日期与装饰英文细字
+ * - TechMono: JetBrains Mono，用于相机变焦 `1.0×`、曝光 `EV +0.0`、日期钢印 `2026.12.28`
+ */
+object LifeFonts {
+    val DisplaySerif: FontFamily = FontFamily(
+        Font(R.font.lxgw_wenkai, FontWeight.Normal),
+        Font(R.font.lxgw_wenkai, FontWeight.Medium),
+        Font(R.font.lxgw_wenkai, FontWeight.SemiBold),
+        Font(R.font.lxgw_wenkai, FontWeight.Bold),
+    )
+
+    val EditorialSerif: FontFamily = FontFamily(
+        Font(R.font.cormorant_garamond, FontWeight.Normal),
+        Font(R.font.cormorant_garamond, FontWeight.Medium),
+        Font(R.font.cormorant_garamond, FontWeight.SemiBold),
+        Font(R.font.cormorant_garamond, FontWeight.Bold),
+    )
+
+    val TechMono: FontFamily = FontFamily(
+        Font(R.font.jetbrains_mono, FontWeight.Normal),
+        Font(R.font.jetbrains_mono, FontWeight.Medium),
+        Font(R.font.jetbrains_mono, FontWeight.SemiBold),
+        Font(R.font.jetbrains_mono, FontWeight.Bold),
+    )
+}
+
+/**
+ * 高级 75-15-10 多巴胺克制法则色板：
+ * - 75% 极净暖瓷白画布（#FAF8F4 / #F3EFE8 / #FFFFFF）
+ * - 15% 精密哑光银铝与深墨光学硬件（#F4F2ED / #E5E2DC / #141413 / #141517）
+ * - 10% 精准点睛的高饱和电光爱马仕橙（#FF4D1A）及克莱因蓝/向日葵黄微面积点缀
  */
 object LifeColors {
-    // 阳光画室底色
-    val StudioCream = Color(0xFFFFF8EE)
-    val SunlitIvory = Color(0xFFFCEFD9)
-    val AlmondWood = Color(0xFFF4E3C9)
-    val PeachGlow = Color(0xFFFFEAD8)
-    val AnodizedCream = Color(0xFFF5F0E6)
+    // 75% 极净暖瓷画廊画布
+    val PorcelainWhite = Color(0xFFFAF8F4)
+    val WarmLinen = Color(0xFFF3EFE8)
+    val PureGalleryWhite = Color(0xFFFFFFFF)
+    val StoneHairline = Color(0xFFEAE6DE)
+    val DockHairline = Color(0xFFE8E4DC)
+    val TrayRecess = Color(0xFFF3F0EA)
 
-    // 高饱和多巴胺功能色
-    val ElectricOrange = Color(0xFFFF5A1F)
-    val ElectricOrangeDeep = Color(0xFFD93E0A)
-    val ElectricOrangeSoft = Color(0xFFFFE5DA)
+    // 15% 精密哑光银铝与光学深墨硬件
+    val AnodizedSilverLight = Color(0xFFF4F2ED)
+    val MatteAluminum = Color(0xFFE5E2DC)
+    val AluminumRing = Color(0xFFEAE7E0)
+    val HardwareBorder = Color(0xFFE2DED5)
+    val OpticalBlack = Color(0xFF141517)
+    val InkCharcoal = Color(0xFF141413)
+    val InkMuted = Color(0xFF8E8A82)
+    val WarmShadow = Color(0xFF8C8275)
+
+    // 10% 精准点睛多巴胺色
+    val ElectricOrange = Color(0xFFFF4D1A)
+    val ElectricOrangeDeep = Color(0xFFD93B0E)
+    val ElectricOrangeSoft = Color(0xFFFFEFEA)
 
     val KleinBlue = Color(0xFF2563EB)
     val KleinBlueDeep = Color(0xFF1D4ED8)
-    val KleinBlueSoft = Color(0xFFE0ECFF)
+    val KleinBlueSoft = Color(0xFFEDF3FF)
 
     val SunflowerYellow = Color(0xFFFFB703)
     val SunflowerBright = Color(0xFFFFD166)
     val SunflowerDeep = Color(0xFFD98A00)
-    val TangerineWheel = Color(0xFFFF9F1C)
+    val TangerineWheel = Color(0xFFE69517)
+
+    // 棉纸相纸材质
+    val CottonPaper = Color(0xFFFFFEFB)
+    val CottonPaperEdge = Color(0xFFE7E2D8)
+
+    // 兼容语义色槽（统一映射至极净画廊克制体系）
+    val StudioCream = PorcelainWhite
+    val SunlitIvory = WarmLinen
+    val AlmondWood = MatteAluminum
+    val PeachGlow = Color(0xFFFFF2E6)
+    val AnodizedCream = AnodizedSilverLight
+    val InkNavy = InkCharcoal
 
     val MintEmerald = Color(0xFF10B981)
     val MintJade = Color(0xFF2EC4B6)
     val MintLight = Color(0xFF34D399)
-    val MintSoft = Color(0xFFE2F9F4)
-
+    val MintSoft = Color(0xFFE6F7F4)
     val CoralCandy = Color(0xFFFF6B8B)
-    val CoralSoft = Color(0xFFFFE4EC)
+    val CoralSoft = Color(0xFFFFEEF2)
 
-    // 高可读深墨文字与棉纸材质
-    val InkNavy = Color(0xFF1E293B)
-    val InkCharcoal = Color(0xFF262322)
-    val InkMuted = Color(0xFF64748B)
-
-    val CottonPaper = Color(0xFFFFFDF8)
-    val CottonPaperEdge = Color(0xFFE7DAC6)
-    val WarmShadow = Color(0xFFB58C63)
-
-    // 兼容语义色槽（全部映射至明亮多巴胺阳光色阶）
-    val WalnutDeep = StudioCream
-    val WalnutMid = SunlitIvory
-    val WalnutWarm = AlmondWood
+    val WalnutDeep = PorcelainWhite
+    val WalnutMid = WarmLinen
+    val WalnutWarm = MatteAluminum
 
     val BrassBright = SunflowerBright
     val BrassMid = SunflowerYellow
-    val BrassDark = SunflowerDeep
+    val BrassDark = InkCharcoal
 
-    val ObsidianChassis = AnodizedCream
-    val GunmetalSurface = Color(0xFFE9E2D6)
+    val ObsidianChassis = AnodizedSilverLight
+    val GunmetalSurface = MatteAluminum
     val AmberWheel = TangerineWheel
-    val AmberWheelDark = Color(0xFFD97706)
+    val AmberWheelDark = Color(0xFFC2780A)
 
-    val VelvetDeep = Color(0xFFFFFDF8)
-    val VelvetRecess = Color(0xFFF3EDE2)
-    val DarkroomRed = CoralCandy
+    val VelvetDeep = PureGalleryWhite
+    val VelvetRecess = TrayRecess
+    val DarkroomRed = ElectricOrange
 
-    val WarmIvory = InkNavy
+    val WarmIvory = InkCharcoal
     val WarmIvoryMuted = InkMuted
 }
 
-private val LifeDopamineColorScheme = lightColorScheme(
-    primary = LifeColors.KleinBlue,
+private val LifeGalleryColorScheme = lightColorScheme(
+    primary = LifeColors.ElectricOrange,
     onPrimary = Color.White,
-    secondary = LifeColors.ElectricOrange,
+    secondary = LifeColors.InkCharcoal,
     onSecondary = Color.White,
-    tertiary = LifeColors.MintJade,
+    tertiary = LifeColors.KleinBlue,
     onTertiary = Color.White,
-    background = LifeColors.StudioCream,
-    onBackground = LifeColors.InkNavy,
-    surface = LifeColors.CottonPaper,
-    onSurface = LifeColors.InkNavy,
-    surfaceVariant = LifeColors.SunlitIvory,
+    background = LifeColors.PorcelainWhite,
+    onBackground = LifeColors.InkCharcoal,
+    surface = LifeColors.PureGalleryWhite,
+    onSurface = LifeColors.InkCharcoal,
+    surfaceVariant = LifeColors.WarmLinen,
     onSurfaceVariant = LifeColors.InkMuted,
 )
 
-private val LifeTypography = Typography(
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.Serif,
+val LifeCameraTypography = Typography(
+    displaySmall = TextStyle(
+        fontFamily = LifeFonts.EditorialSerif,
         fontWeight = FontWeight.Medium,
-        fontSize = 22.sp,
+        fontSize = 32.sp,
+        letterSpacing = 0.5.sp,
+    ),
+    titleLarge = TextStyle(
+        fontFamily = LifeFonts.DisplaySerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 24.sp,
         letterSpacing = 1.2.sp,
     ),
     titleMedium = TextStyle(
-        fontFamily = FontFamily.Serif,
+        fontFamily = LifeFonts.DisplaySerif,
         fontWeight = FontWeight.Medium,
         fontSize = 17.sp,
-        letterSpacing = 0.8.sp,
+        letterSpacing = 0.6.sp,
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = LifeFonts.DisplaySerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
     ),
     bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = LifeFonts.DisplaySerif,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp,
     ),
     labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = LifeFonts.DisplaySerif,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         letterSpacing = 0.6.sp,
     ),
     labelSmall = TextStyle(
-        fontFamily = FontFamily.Monospace,
+        fontFamily = LifeFonts.TechMono,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        letterSpacing = 0.4.sp,
+        letterSpacing = 0.6.sp,
     ),
 )
 
 @Composable
 fun LifeCameraTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = LifeDopamineColorScheme,
-        typography = LifeTypography,
+        colorScheme = LifeGalleryColorScheme,
+        typography = LifeCameraTypography,
         content = content,
     )
 }

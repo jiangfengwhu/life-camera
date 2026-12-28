@@ -3,7 +3,7 @@ package com.lifecamera.app.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -18,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -26,14 +25,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lifecamera.app.shaders.MetalFinish
-import com.lifecamera.app.shaders.brushedMetalBackground
 import com.lifecamera.app.ui.theme.LifeColors
+import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
 
 /**
- * 高饱和克莱因钴蓝 (#2563EB) 立体铆钉釉面铸锭按钮：
- * AGSL 彩色阳极氧化扫光 + 四角高光铆钉 + 纯白加粗文字 + Z 轴阻尼回弹。
+ * 极净高级深炭墨 (#141413) 立体胶囊主钮（对标 Ben Journal / Canopi / Any Distance）：
+ * 纯白 LXGWWenKai 排印 + 顶部微妙高光边 + 物理按压弹簧回弹。
  */
 @Composable
 fun BrassIngotButton(
@@ -45,7 +43,7 @@ fun BrassIngotButton(
 ) {
     val pressScale = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(999.dp)
 
     Box(
         contentAlignment = Alignment.Center,
@@ -54,27 +52,29 @@ fun BrassIngotButton(
             .graphicsLayer {
                 scaleX = pressScale.value
                 scaleY = pressScale.value
-                translationY = (1f - pressScale.value) * 32f
+                translationY = (1f - pressScale.value) * 28f
             }
             .shadow(
                 elevation = (12f * pressScale.value).dp,
                 shape = shape,
-                ambientColor = LifeColors.KleinBlue,
-                spotColor = LifeColors.KleinBlue,
+                ambientColor = LifeColors.InkCharcoal.copy(alpha = 0.35f),
+                spotColor = LifeColors.InkCharcoal.copy(alpha = 0.35f),
             )
             .clip(shape)
-            .brushedMetalBackground(
-                finish = MetalFinish.KLEIN_COBALT,
-                lightOffset = 0.18f,
-                tiltX = tiltX,
-                tiltY = tiltY,
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF232321),
+                        LifeColors.InkCharcoal,
+                    )
+                )
             )
             .border(
-                width = 1.4.dp,
+                width = 1.dp,
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.78f),
-                        LifeColors.KleinBlueDeep,
+                        Color.White.copy(alpha = 0.22f),
+                        Color.Transparent,
                     )
                 ),
                 shape = shape,
@@ -84,45 +84,30 @@ fun BrassIngotButton(
                     onPress = {
                         scope.launch {
                             pressScale.animateTo(
-                                0.94f,
-                                spring(stiffness = Spring.StiffnessHigh, dampingRatio = 0.7f),
+                                0.95f,
+                                spring(stiffness = Spring.StiffnessHigh, dampingRatio = 0.72f),
                             )
                         }
                         val released = tryAwaitRelease()
                         scope.launch {
                             pressScale.animateTo(
                                 1f,
-                                spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.55f),
+                                spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.58f),
                             )
                         }
                         if (released) onClick()
                     }
                 )
             }
-            .padding(horizontal = 32.dp)
+            .padding(horizontal = 40.dp)
     ) {
-        // 四角高光铆钉
-        Canvas(modifier = Modifier.matchParentSize()) {
-            val inset = 9.dp.toPx()
-            val radius = 2.4.dp.toPx()
-            val corners = listOf(
-                Offset(inset, inset),
-                Offset(size.width - inset, inset),
-                Offset(inset, size.height - inset),
-                Offset(size.width - inset, size.height - inset),
-            )
-            for (c in corners) {
-                drawCircle(color = Color(0xFF102A70).copy(alpha = 0.55f), radius = radius + 0.8f, center = c + Offset(0f, 1f))
-                drawCircle(color = LifeColors.SunflowerBright, radius = radius, center = c)
-            }
-        }
-
         Text(
             text = label,
             color = Color.White,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.6.sp,
+            fontFamily = LifeFonts.DisplaySerif,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Normal,
+            letterSpacing = 1.8.sp,
         )
     }
 }
