@@ -1,0 +1,2244 @@
+{
+  "manifestVersion": "2026.12.v100",
+  "updatedAt": "2026-12-28T04:15:00Z",
+  "note": "100 Cloud-controlled life experiences for Gemini Decision 2. Never expose total count or indices to the end-user UI.",
+  "moments": [
+    {
+      "id": "exp_001_first_steps",
+      "title": "初试蹒跚",
+      "subtitle": "FIRST STEPS",
+      "rarity": "prismatic",
+      "poeticInscription": "摇摇晃晃迈出离开扶手的第一步，整个世界从这一刻开始有了丈量的方向。",
+      "albedoAsset": "assets/badges/first_steps_albedo.png",
+      "normalAsset": "assets/badges/first_steps_normal.png",
+      "semanticPrompt": "婴儿或幼儿第一次学会独立走路、迈出人生第一步的珍贵成长画面。",
+      "keywords": [
+        "学会走路",
+        "第一步",
+        "蹒跚",
+        "迈步",
+        "会走了",
+        "学步",
+        "first steps",
+        "walking"
+      ],
+      "visualCues": [
+        "indoor_cozy"
+      ],
+      "weight": 1.38
+    },
+    {
+      "id": "exp_002_first_icecream",
+      "title": "夏雪初尝",
+      "subtitle": "FIRST ICE CREAM",
+      "rarity": "vellum",
+      "poeticInscription": "冰凉的甜意在舌尖化开的那一秒，夏天有了最难忘的味道与颜色。",
+      "albedoAsset": "assets/badges/sweet_icecream_albedo.png",
+      "normalAsset": "assets/badges/sweet_icecream_normal.png",
+      "semanticPrompt": "第一次吃雪糕、冰淇淋、冰棍或甜筒的惊喜甜美时刻。",
+      "keywords": [
+        "吃雪糕",
+        "雪糕",
+        "冰淇淋",
+        "甜筒",
+        "冰棍",
+        "雪糕第一口",
+        "ice cream",
+        "gelato"
+      ],
+      "visualCues": [
+        "indoor_cozy"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_003_first_tooth",
+      "title": "乳牙别礼",
+      "subtitle": "FIRST LOST TOOTH",
+      "rarity": "vellum",
+      "poeticInscription": "缺了一角的笑脸藏着长大的秘密，小小乳牙是童年寄给未来的第一枚邮票。",
+      "albedoAsset": "assets/badges/first_steps_albedo.png",
+      "normalAsset": "assets/badges/first_steps_normal.png",
+      "semanticPrompt": "小朋友第一次掉乳牙、换牙或记录漏风笑脸的成长瞬间。",
+      "keywords": [
+        "掉乳牙",
+        "换牙",
+        "第一颗牙",
+        "乳牙",
+        "掉牙",
+        "first tooth"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_004_first_bicycle",
+      "title": "双轮御风",
+      "subtitle": "FIRST BICYCLE",
+      "rarity": "gilded",
+      "poeticInscription": "松开身后那双扶着车座的手，风第一次完全属于自己，自由从此有了车轮。",
+      "albedoAsset": "assets/badges/first_steps_albedo.png",
+      "normalAsset": "assets/badges/first_steps_normal.png",
+      "semanticPrompt": "第一次骑稳两轮自行车、学会骑单车不再需要辅助轮。",
+      "keywords": [
+        "骑自行车",
+        "骑车",
+        "学会骑车",
+        "两轮车",
+        "单车",
+        "bicycle",
+        "bike"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_005_first_pet",
+      "title": "毛茸初遇",
+      "subtitle": "FIRST COMPANION",
+      "rarity": "gilded",
+      "poeticInscription": "家里多了一双亮晶晶的眼睛，从此往后每一声呼唤都有了温暖的回响。",
+      "albedoAsset": "assets/badges/heart_bond_albedo.png",
+      "normalAsset": "assets/badges/heart_bond_normal.png",
+      "semanticPrompt": "第一次养小猫、小狗或其他宠物，迎回新生命成为家庭一员。",
+      "keywords": [
+        "养猫",
+        "养狗",
+        "宠物",
+        "小猫",
+        "小狗",
+        "领养",
+        "毛孩子",
+        "first pet",
+        "puppy",
+        "kitten"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_006_first_amusement",
+      "title": "旋转星梦",
+      "subtitle": "FIRST CAROUSEL",
+      "rarity": "vellum",
+      "poeticInscription": "彩色灯光与旋转木马缓缓升起，童话第一次真实地照进了眼前。",
+      "albedoAsset": "assets/badges/sweet_icecream_albedo.png",
+      "normalAsset": "assets/badges/sweet_icecream_normal.png",
+      "semanticPrompt": "第一次去游乐园、迪士尼、坐摩天轮或旋转木马。",
+      "keywords": [
+        "游乐园",
+        "迪士尼",
+        "摩天轮",
+        "旋转木马",
+        "过山车",
+        "乐园",
+        "amusement park",
+        "ferris wheel"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_007_first_touch_sea",
+      "title": "潮汐初吻",
+      "subtitle": "FIRST OCEAN WAVE",
+      "rarity": "gilded",
+      "poeticInscription": "冰凉的白色浪花漫过脚踝，原来书本里写的大海真的会呼吸。",
+      "albedoAsset": "assets/badges/golden_hour_sea_albedo.png",
+      "normalAsset": "assets/badges/golden_hour_sea_normal.png",
+      "semanticPrompt": "第一次光脚踩沙滩、亲手摸到海水或第一次看见真正的大海。",
+      "keywords": [
+        "看见大海",
+        "摸到海浪",
+        "踩沙滩",
+        "赶海",
+        "海浪",
+        "第一次看海",
+        "first ocean",
+        "waves"
+      ],
+      "visualCues": [
+        "sea_sunset"
+      ],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_008_first_shoelace",
+      "title": "蝴蝶初结",
+      "subtitle": "FIRST SHOELACE",
+      "rarity": "vellum",
+      "poeticInscription": "歪歪扭扭系好人生第一个蝴蝶结，迈向远方的准备从脚下悄悄开始。",
+      "albedoAsset": "assets/badges/first_steps_albedo.png",
+      "normalAsset": "assets/badges/first_steps_normal.png",
+      "semanticPrompt": "第一次学会自己系鞋带、独立穿衣整理行装的小小成长。",
+      "keywords": [
+        "系鞋带",
+        "蝴蝶结",
+        "自己穿鞋",
+        "shoelace"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_009_first_kite",
+      "title": "纸鸢扶摇",
+      "subtitle": "FIRST KITE",
+      "rarity": "vellum",
+      "poeticInscription": "逆着春风奔跑，手里的线轴越放越长，小小的梦想第一次被天空托起。",
+      "albedoAsset": "assets/badges/flight_wings_albedo.png",
+      "normalAsset": "assets/badges/flight_wings_normal.png",
+      "semanticPrompt": "第一次放风筝并且成功飞上蓝天。",
+      "keywords": [
+        "放风筝",
+        "风筝",
+        "纸鸢",
+        "kite"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_010_first_snowman",
+      "title": "冬日雪偶",
+      "subtitle": "FIRST SNOWMAN",
+      "rarity": "vellum",
+      "poeticInscription": "冻红的指尖滚出圆滚滚的雪球，胡萝卜与纽扣赋予了冬天一张微笑的脸。",
+      "albedoAsset": "assets/badges/cloud_first_snow_albedo.png",
+      "normalAsset": "assets/badges/cloud_first_snow_normal.png",
+      "semanticPrompt": "第一次堆雪人、打雪仗或在雪地里玩耍。",
+      "keywords": [
+        "堆雪人",
+        "雪人",
+        "打雪仗",
+        "snowman"
+      ],
+      "visualCues": [
+        "mountain_dawn"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_011_first_firefly",
+      "title": "夏夜微灯",
+      "subtitle": "FIRST FIREFLIES",
+      "rarity": "obsidian",
+      "poeticInscription": "草丛间浮起星星点点流动的绿光，夏夜仿佛悄悄落下了银河的碎屑。",
+      "albedoAsset": "assets/badges/aurora_epiphany_albedo.png",
+      "normalAsset": "assets/badges/aurora_epiphany_normal.png",
+      "semanticPrompt": "第一次在夏夜亲眼看见漫天飞舞的萤火虫。",
+      "keywords": [
+        "萤火虫",
+        "荧光",
+        "流萤",
+        "firefly",
+        "fireflies"
+      ],
+      "visualCues": [],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_012_first_school",
+      "title": "启蒙铃声",
+      "subtitle": "FIRST SCHOOL DAY",
+      "rarity": "gilded",
+      "poeticInscription": "背起比肩膀还宽的新书包走进校门，人生的漫长书页就此正式掀开扉页。",
+      "albedoAsset": "assets/badges/milestone_laurel_albedo.png",
+      "normalAsset": "assets/badges/milestone_laurel_normal.png",
+      "semanticPrompt": "第一次背书包上幼儿园、小学或开学第一天校门口留影。",
+      "keywords": [
+        "开学第一天",
+        "上学",
+        "背书包",
+        "幼儿园",
+        "小学",
+        "校门口",
+        "first day of school"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_013_first_flight",
+      "title": "穿云而上",
+      "subtitle": "FIRST FLIGHT",
+      "rarity": "gilded",
+      "poeticInscription": "引擎轰鸣中机身脱离大地，第一次从云层之上俯瞰人间的棋盘与晴空。",
+      "albedoAsset": "assets/badges/flight_wings_albedo.png",
+      "normalAsset": "assets/badges/flight_wings_normal.png",
+      "semanticPrompt": "第一次坐飞机、透过舷窗看见机翼与云层或手持人生第一张登机牌。",
+      "keywords": [
+        "坐飞机",
+        "飞机",
+        "登机牌",
+        "舷窗",
+        "起飞",
+        "机翼",
+        "航班",
+        "first flight",
+        "airplane"
+      ],
+      "visualCues": [
+        "mountain_dawn"
+      ],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_014_first_hsr",
+      "title": "贴地疾风",
+      "subtitle": "FIRST BULLET TRAIN",
+      "rarity": "vellum",
+      "poeticInscription": "时速三百公里将山河折叠成窗外流动的画卷，远方从此不过半日之遥。",
+      "albedoAsset": "assets/badges/highspeed_rail_albedo.png",
+      "normalAsset": "assets/badges/highspeed_rail_normal.png",
+      "semanticPrompt": "第一次坐高铁、动车、复兴号或在高铁站台与车头合影。",
+      "keywords": [
+        "坐高铁",
+        "高铁",
+        "动车",
+        "复兴号",
+        "和谐号",
+        "高铁站",
+        "high speed rail",
+        "bullet train"
+      ],
+      "visualCues": [
+        "night_train"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_015_first_sleeper_train",
+      "title": "绿皮摇篮",
+      "subtitle": "FIRST SLEEPER TRAIN",
+      "rarity": "vellum",
+      "poeticInscription": "铁轨铿锵的节拍摇晃着漫长黑夜，清晨拉开车帘便是千里之外的异乡天光。",
+      "albedoAsset": "assets/badges/midnight_transit_albedo.png",
+      "normalAsset": "assets/badges/midnight_transit_normal.png",
+      "semanticPrompt": "第一次坐绿皮火车卧铺、长途过夜火车。",
+      "keywords": [
+        "绿皮火车",
+        "卧铺",
+        "硬卧",
+        "软卧",
+        "火车过夜",
+        "sleeper train"
+      ],
+      "visualCues": [
+        "night_train"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_016_first_ferry",
+      "title": "渡海听笛",
+      "subtitle": "FIRST FERRY",
+      "rarity": "vellum",
+      "poeticInscription": "汽笛拉响、甲板微微起伏，咸湿的海风吹散了陆地上所有的惯性。",
+      "albedoAsset": "assets/badges/golden_hour_sea_albedo.png",
+      "normalAsset": "assets/badges/golden_hour_sea_normal.png",
+      "semanticPrompt": "第一次坐轮渡、邮轮、渡船出海或横渡海峡江河。",
+      "keywords": [
+        "坐轮渡",
+        "轮渡",
+        "邮轮",
+        "坐船",
+        "甲板",
+        "渡轮",
+        "ferry",
+        "cruise"
+      ],
+      "visualCues": [
+        "sea_sunset"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_017_midnight_transit",
+      "title": "零点归途",
+      "subtitle": "MIDNIGHT TRANSIT",
+      "rarity": "vellum",
+      "poeticInscription": "末班车穿过流动的城市灯影，疲惫与清醒在零点的车窗上短暂停靠。",
+      "albedoAsset": "assets/badges/midnight_transit_albedo.png",
+      "normalAsset": "assets/badges/midnight_transit_normal.png",
+      "semanticPrompt": "深夜或凌晨独自搭乘末班地铁、公交、火车或夜归路上看城市流光。",
+      "keywords": [
+        "深夜",
+        "零点",
+        "凌晨",
+        "末班",
+        "地铁",
+        "夜归",
+        "加班",
+        "路灯",
+        "midnight",
+        "late train"
+      ],
+      "visualCues": [
+        "night_train"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_018_first_roadtrip",
+      "title": "方向盘与风",
+      "subtitle": "FIRST ROAD TRIP",
+      "rarity": "gilded",
+      "poeticInscription": "双手握住方向盘驶上宽阔公路，播放列表与落日一同奔向未知的公里碑。",
+      "albedoAsset": "assets/badges/highspeed_rail_albedo.png",
+      "normalAsset": "assets/badges/highspeed_rail_normal.png",
+      "semanticPrompt": "第一次自驾游、独自开车上高速或沿着海岸/公路自驾远行。",
+      "keywords": [
+        "自驾",
+        "上高速",
+        "开车远行",
+        "公路旅行",
+        "方向盘",
+        "road trip",
+        "highway"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_019_first_abroad",
+      "title": "异国印戳",
+      "subtitle": "FIRST PASSPORT STAMP",
+      "rarity": "obsidian",
+      "poeticInscription": "护照扉页落下第一枚异国入境印章，世界地图上的色块开始拥有真实的温度与气味。",
+      "albedoAsset": "assets/badges/flight_wings_albedo.png",
+      "normalAsset": "assets/badges/flight_wings_normal.png",
+      "semanticPrompt": "第一次出国旅行、拿到护照海关印章或踏上异国街头。",
+      "keywords": [
+        "出国",
+        "护照",
+        "海关",
+        "入境章",
+        "异国",
+        "签证",
+        "abroad",
+        "passport"
+      ],
+      "visualCues": [],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_020_first_cablecar",
+      "title": "悬空越谷",
+      "subtitle": "FIRST CABLE CAR",
+      "rarity": "vellum",
+      "poeticInscription": "透明吊厢缓缓滑过深谷松涛，脚下是雾气缭绕的整片群山。",
+      "albedoAsset": "assets/badges/flight_wings_albedo.png",
+      "normalAsset": "assets/badges/flight_wings_normal.png",
+      "semanticPrompt": "第一次坐高空缆车、索道俯瞰山谷、湖泊或雪道。",
+      "keywords": [
+        "坐缆车",
+        "缆车",
+        "索道",
+        "吊厢",
+        "cable car",
+        "gondola"
+      ],
+      "visualCues": [
+        "mountain_dawn"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_021_first_cloud_sea_wing",
+      "title": "云海舷窗",
+      "subtitle": "ABOVE THE CLOUDS",
+      "rarity": "gilded",
+      "poeticInscription": "机翼切开万米高空的金色云毯，烦恼在平流层稀薄的空气里轻得像羽毛。",
+      "albedoAsset": "assets/badges/flight_wings_albedo.png",
+      "normalAsset": "assets/badges/flight_wings_normal.png",
+      "semanticPrompt": "第一次在飞机舷窗看到云海日出、云层日落或棉花糖云海。",
+      "keywords": [
+        "机翼云海",
+        "云层之上",
+        "飞机日落",
+        "飞机云海",
+        "above clouds"
+      ],
+      "visualCues": [
+        "mountain_dawn"
+      ],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_022_first_solo_travel",
+      "title": "独自远行",
+      "subtitle": "FIRST SOLO JOURNEY",
+      "rarity": "obsidian",
+      "poeticInscription": "没有同伴与既定攻略，第一次只凭直觉与心跳，在陌生城市为自己导航。",
+      "albedoAsset": "assets/badges/arts_compass_albedo.png",
+      "normalAsset": "assets/badges/arts_compass_normal.png",
+      "semanticPrompt": "第一次一个人独自旅行、独自背起行囊探索陌生城市。",
+      "keywords": [
+        "独自旅行",
+        "一个人旅行",
+        "独行",
+        "穷游",
+        "solo travel",
+        "travel alone"
+      ],
+      "visualCues": [],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_023_first_moving_city",
+      "title": "拖箱迁徙",
+      "subtitle": "NEW CITY CHAPTER",
+      "rarity": "gilded",
+      "poeticInscription": "拖着装满过往的行李箱走出陌生车站，人生的下一卷在全新的邮编里开篇。",
+      "albedoAsset": "assets/badges/midnight_transit_albedo.png",
+      "normalAsset": "assets/badges/midnight_transit_normal.png",
+      "semanticPrompt": "第一次拖着行李箱去外地求学、工作或独自搬去一座新城市生活。",
+      "keywords": [
+        "搬家",
+        "行李箱",
+        "新城市",
+        "去外地",
+        "迁徙",
+        "北漂",
+        "沪漂",
+        "moving city"
+      ],
+      "visualCues": [
+        "night_train"
+      ],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_024_first_plateau",
+      "title": "初登雪域",
+      "subtitle": "FIRST PLATEAU",
+      "rarity": "obsidian",
+      "poeticInscription": "海拔四千米的稀薄空气让每一次心跳都无比清晰，经幡与雪峰近得仿佛触手可及。",
+      "albedoAsset": "assets/badges/solo_summit_dawn_albedo.png",
+      "normalAsset": "assets/badges/solo_summit_dawn_normal.png",
+      "semanticPrompt": "第一次踏上青藏高原、川西、拉萨、稻城等高海拔雪域圣地。",
+      "keywords": [
+        "高原",
+        "西藏",
+        "拉萨",
+        "川西",
+        "海拔",
+        "雪域",
+        "经幡",
+        "布达拉宫",
+        "tibet",
+        "plateau"
+      ],
+      "visualCues": [
+        "mountain_dawn"
+      ],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_025_golden_hour_sea",
+      "title": "熔金潮汐",
+      "subtitle": "MOLTEN TIDE",
+      "rarity": "gilded",
+      "poeticInscription": "落日沉入海面之前的十分钟，整片潮汐都被锻打成流动的旧金。",
+      "albedoAsset": "assets/badges/golden_hour_sea_albedo.png",
+      "normalAsset": "assets/badges/golden_hour_sea_normal.png",
+      "semanticPrompt": "第一次在海边看日落、橘子海、海边晚霞或湖畔黄金时刻。",
+      "keywords": [
+        "海",
+        "日落",
+        "落日",
+        "夕阳",
+        "晚霞",
+        "海边",
+        "海风",
+        "潮汐",
+        "橘子海",
+        "sunset",
+        "ocean"
+      ],
+      "visualCues": [
+        "sea_sunset"
+      ],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_026_solo_summit_dawn",
+      "title": "破晓孤峰",
+      "subtitle": "SOLO APEX",
+      "rarity": "obsidian",
+      "poeticInscription": "在众人沉睡前翻过最后一道山脊，第一束天光只为独自抵达的人加冕。",
+      "albedoAsset": "assets/badges/solo_summit_dawn_albedo.png",
+      "normalAsset": "assets/badges/solo_summit_dawn_normal.png",
+      "semanticPrompt": "第一次登顶高山、雪山徒步、看山顶日出或征服一座著名山峰（如泰山/黄山/武功山等）。",
+      "keywords": [
+        "山顶",
+        "登顶",
+        "日出",
+        "破晓",
+        "徒步",
+        "雪山",
+        "云海",
+        "爬山",
+        "泰山",
+        "黄山",
+        "summit",
+        "mountain"
+      ],
+      "visualCues": [
+        "mountain_dawn"
+      ],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_027_first_palace",
+      "title": "红墙千载",
+      "subtitle": "ANCIENT PALACE",
+      "rarity": "gilded",
+      "poeticInscription": "抚过被数百年日光温热的朱红宫墙与汉白玉石阶，历史不再只是书上的铅字。",
+      "albedoAsset": "assets/badges/landmark_pavilion_albedo.png",
+      "normalAsset": "assets/badges/landmark_pavilion_normal.png",
+      "semanticPrompt": "第一次到故宫、天坛、颐和园、兵马俑、长城等著名历史古建地标景点。",
+      "keywords": [
+        "故宫",
+        "长城",
+        "天坛",
+        "兵马俑",
+        "紫禁城",
+        "古建筑",
+        "景点",
+        "颐和园",
+        "forbidden city",
+        "great wall"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_028_first_desert",
+      "title": "大漠孤烟",
+      "subtitle": "FIRST DESERT DUNE",
+      "rarity": "obsidian",
+      "poeticInscription": "赤脚踩进滚烫细腻的金色沙脊，风吹过沙丘的线条，时间在这里静止了千年。",
+      "albedoAsset": "assets/badges/golden_hour_sea_albedo.png",
+      "normalAsset": "assets/badges/golden_hour_sea_normal.png",
+      "semanticPrompt": "第一次来到沙漠、鸣沙山、撒哈拉、敦煌、骑骆驼或看大漠日落。",
+      "keywords": [
+        "沙漠",
+        "沙丘",
+        "敦煌",
+        "鸣沙山",
+        "骆驼",
+        "大漠",
+        "戈壁",
+        "desert",
+        "dune"
+      ],
+      "visualCues": [
+        "sea_sunset"
+      ],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_029_first_grassland",
+      "title": "风吹草低",
+      "subtitle": "ENDLESS STEPPE",
+      "rarity": "gilded",
+      "poeticInscription": "一眼望不到尽头的碧绿地平线与低垂云朵，让人突然懂得什么是胸怀辽阔。",
+      "albedoAsset": "assets/badges/solo_summit_dawn_albedo.png",
+      "normalAsset": "assets/badges/solo_summit_dawn_normal.png",
+      "semanticPrompt": "第一次到呼伦贝尔、伊犁、那拉提等辽阔草原骑马或仰望草原蓝天。",
+      "keywords": [
+        "草原",
+        "呼伦贝尔",
+        "伊犁",
+        "新疆",
+        "骑马",
+        "牛羊",
+        "grassland",
+        "prairie"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_030_first_waterfall",
+      "title": "飞瀑雷鸣",
+      "subtitle": "FIRST WATERFALL",
+      "rarity": "vellum",
+      "poeticInscription": "百米飞瀑砸落深潭激起细密水雾，阳光穿过水帘折射出一道跃动的虹。",
+      "albedoAsset": "assets/badges/golden_hour_sea_albedo.png",
+      "normalAsset": "assets/badges/golden_hour_sea_normal.png",
+      "semanticPrompt": "第一次近距离仰望大瀑布（如黄果树、壶口、尼亚加拉等）感受水雾轰鸣。",
+      "keywords": [
+        "瀑布",
+        "黄果树",
+        "壶口",
+        "飞瀑",
+        "waterfall"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_031_first_rainforest",
+      "title": "秘境绿肺",
+      "subtitle": "FIRST RAINFOREST",
+      "rarity": "vellum",
+      "poeticInscription": "层层叠叠的巨型蕨叶与潮湿泥土气息包裹周身，每一步都踏在古老地球的脉搏上。",
+      "albedoAsset": "assets/badges/first_rain_coffee_albedo.png",
+      "normalAsset": "assets/badges/first_rain_coffee_normal.png",
+      "semanticPrompt": "第一次走进热带雨林、原始森林或西双版纳雨林徒步。",
+      "keywords": [
+        "热带雨林",
+        "原始森林",
+        "雨林",
+        "森林",
+        "西双版纳",
+        "rainforest",
+        "jungle"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_032_first_glacier",
+      "title": "万年蓝冰",
+      "subtitle": "FIRST GLACIER",
+      "rarity": "prismatic",
+      "poeticInscription": "凝视冰川深处幽邃的克莱因蓝，那是一万年前封存至今的古老空气与寂静。",
+      "albedoAsset": "assets/badges/cloud_first_snow_albedo.png",
+      "normalAsset": "assets/badges/cloud_first_snow_normal.png",
+      "semanticPrompt": "第一次亲眼见到冰川、蓝冰湖或雪山冰舌奇观。",
+      "keywords": [
+        "冰川",
+        "蓝冰",
+        "冰湖",
+        "冰岛",
+        "来古冰川",
+        "glacier"
+      ],
+      "visualCues": [
+        "mountain_dawn"
+      ],
+      "weight": 1.38
+    },
+    {
+      "id": "exp_033_first_canyon",
+      "title": "大地裂痕",
+      "subtitle": "FIRST CANYON",
+      "rarity": "obsidian",
+      "poeticInscription": "站在亿万年河水雕凿出的悬崖峡谷之巅，人类渺小得像一粒被风托起的微尘。",
+      "albedoAsset": "assets/badges/solo_summit_dawn_albedo.png",
+      "normalAsset": "assets/badges/solo_summit_dawn_normal.png",
+      "semanticPrompt": "第一次站在大峡谷、悬崖绝壁或壮丽丹霞雅丹地貌前。",
+      "keywords": [
+        "峡谷",
+        "大峡谷",
+        "丹霞",
+        "悬崖",
+        "雅丹",
+        "canyon",
+        "cliff"
+      ],
+      "visualCues": [
+        "mountain_dawn"
+      ],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_034_first_ancient_town",
+      "title": "青石水巷",
+      "subtitle": "ANCIENT WATER TOWN",
+      "rarity": "vellum",
+      "poeticInscription": "摇橹船划破江南清晨的薄雾，青石板与马头墙把旧时光锁进了水影里。",
+      "albedoAsset": "assets/badges/landmark_pavilion_albedo.png",
+      "normalAsset": "assets/badges/landmark_pavilion_normal.png",
+      "semanticPrompt": "第一次到乌镇、西塘、周庄、凤凰、丽江、大理古城等古镇水乡景点。",
+      "keywords": [
+        "古镇",
+        "古城",
+        "乌镇",
+        "丽江",
+        "大理",
+        "凤凰",
+        "西塘",
+        "江南",
+        "石桥",
+        "ancient town"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_035_first_lake",
+      "title": "镜湖秋水",
+      "subtitle": "MIRROR LAKE",
+      "rarity": "vellum",
+      "poeticInscription": "澄澈如镜的高原湖泊或西湖秋水倒映整片天色，连呼吸都不忍心惊动涟漪。",
+      "albedoAsset": "assets/badges/golden_hour_sea_albedo.png",
+      "normalAsset": "assets/badges/golden_hour_sea_normal.png",
+      "semanticPrompt": "第一次到青海湖、赛里木湖、西湖、洱海、泸沽湖、喀纳斯等著名湖泊景点。",
+      "keywords": [
+        "西湖",
+        "洱海",
+        "赛里木湖",
+        "青海湖",
+        "泸沽湖",
+        "喀纳斯",
+        "湖边",
+        "lake"
+      ],
+      "visualCues": [
+        "sea_sunset"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_036_first_bamboo",
+      "title": "竹海听风",
+      "subtitle": "BAMBOO SEA",
+      "rarity": "vellum",
+      "poeticInscription": "万亩翠竹在山风里翻涌如碧浪，沙沙作响的竹叶过滤了尘世全部噪杂。",
+      "albedoAsset": "assets/badges/first_rain_coffee_albedo.png",
+      "normalAsset": "assets/badges/first_rain_coffee_normal.png",
+      "semanticPrompt": "第一次走进竹海、安吉竹林、岚山竹径听风漫步。",
+      "keywords": [
+        "竹海",
+        "竹林",
+        "安吉",
+        "岚山",
+        "bamboo"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_037_first_lighthouse",
+      "title": "海角孤灯",
+      "subtitle": "LAND'S END LIGHTHOUSE",
+      "rarity": "gilded",
+      "poeticInscription": "站在陆地尽头的灯塔下听涛声拍岸，原来每一座孤岛都在替远行者守望归途。",
+      "albedoAsset": "assets/badges/landmark_pavilion_albedo.png",
+      "normalAsset": "assets/badges/landmark_pavilion_normal.png",
+      "semanticPrompt": "第一次到海边灯塔、天涯海角或岛屿最南端/最东端打卡留念。",
+      "keywords": [
+        "灯塔",
+        "海角",
+        "天涯",
+        "岛屿",
+        "环岛",
+        "lighthouse",
+        "island"
+      ],
+      "visualCues": [
+        "sea_sunset"
+      ],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_038_first_skyline",
+      "title": "星河万家",
+      "subtitle": "FIRST CITY SKYLINE",
+      "rarity": "vellum",
+      "poeticInscription": "站在高塔或山顶俯瞰万家灯火铺满夜色，每一扇亮着的窗后都是一段滚烫人间。",
+      "albedoAsset": "assets/badges/midnight_transit_albedo.png",
+      "normalAsset": "assets/badges/midnight_transit_normal.png",
+      "semanticPrompt": "第一次登上城市观景台、摩天大楼、东方明珠、太平山顶俯瞰璀璨城市夜景。",
+      "keywords": [
+        "夜景",
+        "观景台",
+        "东方明珠",
+        "广州塔",
+        "太平山",
+        "外滩",
+        "万家灯火",
+        "skyline",
+        "night view"
+      ],
+      "visualCues": [
+        "night_train"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_039_first_rain_coffee",
+      "title": "雨幕微温",
+      "subtitle": "VESPER RAIN",
+      "rarity": "vellum",
+      "poeticInscription": "窗外落雨成线，掌心尚有余温。世界喧嚣退远的一刻，时间开始缓慢显影。",
+      "albedoAsset": "assets/badges/first_rain_coffee_albedo.png",
+      "normalAsset": "assets/badges/first_rain_coffee_normal.png",
+      "semanticPrompt": "雨天在窗边独处喝咖啡、热茶或听雨发呆的治愈安静时刻。",
+      "keywords": [
+        "雨",
+        "下雨",
+        "雨天",
+        "咖啡",
+        "热茶",
+        "窗边",
+        "咖啡馆",
+        "拿铁",
+        "rain",
+        "coffee",
+        "cafe"
+      ],
+      "visualCues": [
+        "rain_cafe"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_040_first_home_cook",
+      "title": "烟火初掌",
+      "subtitle": "FIRST HOME FEAST",
+      "rarity": "vellum",
+      "poeticInscription": "油烟与香气在小小的厨房升腾，第一次亲手做出一整桌热气腾腾的饭菜。",
+      "albedoAsset": "assets/badges/hearth_cuisine_albedo.png",
+      "normalAsset": "assets/badges/hearth_cuisine_normal.png",
+      "semanticPrompt": "第一次自己下厨做饭、做满一桌菜或第一次给家人朋友做饭。",
+      "keywords": [
+        "自己做饭",
+        "下厨",
+        "一桌菜",
+        "炒菜",
+        "厨房",
+        "拿手菜",
+        "cooking",
+        "home cooked"
+      ],
+      "visualCues": [
+        "rain_cafe"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_041_first_solo_hotpot",
+      "title": "独酌沸腾",
+      "subtitle": "SOLO HOTPOT",
+      "rarity": "vellum",
+      "poeticInscription": "红汤咕嘟翻滚，一个人也能把一顿热辣火锅吃得坦然自在、满怀热气。",
+      "albedoAsset": "assets/badges/hearth_cuisine_albedo.png",
+      "normalAsset": "assets/badges/hearth_cuisine_normal.png",
+      "semanticPrompt": "第一次一个人去吃火锅、烤肉或独自在餐厅享受丰盛大餐。",
+      "keywords": [
+        "一个人吃火锅",
+        "独食",
+        "火锅",
+        "一个人吃饭",
+        "solo hotpot"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_042_first_tipsy",
+      "title": "微醺初夜",
+      "subtitle": "FIRST TIPSY EVENING",
+      "rarity": "vellum",
+      "poeticInscription": "杯中琥珀微光摇曳，恰到好处的微醺让紧绷许久的心轻轻卸下了防备。",
+      "albedoAsset": "assets/badges/hearth_cuisine_albedo.png",
+      "normalAsset": "assets/badges/hearth_cuisine_normal.png",
+      "semanticPrompt": "第一次小酌微醺、去清吧、喝精酿/红酒/鸡尾酒或成年后第一杯酒。",
+      "keywords": [
+        "微醺",
+        "喝酒",
+        "清吧",
+        "鸡尾酒",
+        "精酿",
+        "红酒",
+        "小酌",
+        "wine",
+        "cocktail"
+      ],
+      "visualCues": [
+        "rain_cafe"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_043_first_street_food",
+      "title": "夜市初味",
+      "subtitle": "NIGHT MARKET TASTE",
+      "rarity": "vellum",
+      "poeticInscription": "人声鼎沸的夜市烟火里咬下第一口滚烫小吃，陌生的地域风味瞬间俘获味蕾。",
+      "albedoAsset": "assets/badges/hearth_cuisine_albedo.png",
+      "normalAsset": "assets/badges/hearth_cuisine_normal.png",
+      "semanticPrompt": "第一次逛陌生城市夜市、品尝地道异域或地方特色街头小吃。",
+      "keywords": [
+        "夜市",
+        "小吃",
+        "路边摊",
+        "苍蝇馆子",
+        "特色美食",
+        "street food",
+        "night market"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_044_first_morning_market",
+      "title": "晨露市集",
+      "subtitle": "DAWN MARKET",
+      "rarity": "vellum",
+      "poeticInscription": "清晨七点的菜市场带着露水与吆喝声，鲜活的蔬果花束是最具生命力的生活诗。",
+      "albedoAsset": "assets/badges/hearth_cuisine_albedo.png",
+      "normalAsset": "assets/badges/hearth_cuisine_normal.png",
+      "semanticPrompt": "第一次早起逛本地菜市场、早市或花市感受人间烟火。",
+      "keywords": [
+        "早市",
+        "菜市场",
+        "花市",
+        "买菜",
+        "市集",
+        "morning market"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_045_first_tea_hearth",
+      "title": "围炉清欢",
+      "subtitle": "HEARTHSIDE TEA",
+      "rarity": "vellum",
+      "poeticInscription": "炭火微红，茶壶咕嘟轻响，烤橘子与板栗的甜香把冬日下午拉得很长很暖。",
+      "albedoAsset": "assets/badges/first_rain_coffee_albedo.png",
+      "normalAsset": "assets/badges/first_rain_coffee_normal.png",
+      "semanticPrompt": "第一次围炉煮茶、品功夫茶或在古院落里慢饮一壶清茶。",
+      "keywords": [
+        "围炉煮茶",
+        "煮茶",
+        "茶室",
+        "功夫茶",
+        "喝茶",
+        "tea ceremony"
+      ],
+      "visualCues": [
+        "rain_cafe"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_046_first_midnight_noodle",
+      "title": "深夜热面",
+      "subtitle": "MIDNIGHT NOODLES",
+      "rarity": "vellum",
+      "poeticInscription": "饥肠辘辘的深夜偶遇一盏暖黄小摊，一碗冒着白气的热汤面抚平了所有奔波。",
+      "albedoAsset": "assets/badges/hearth_cuisine_albedo.png",
+      "normalAsset": "assets/badges/hearth_cuisine_normal.png",
+      "semanticPrompt": "深夜加班、赶路后吃上一碗热腾腾的拉面、宵夜、馄饨或关东煮。",
+      "keywords": [
+        "深夜拉面",
+        "宵夜",
+        "夜宵",
+        "一碗面",
+        "关东煮",
+        "馄饨",
+        "midnight noodles"
+      ],
+      "visualCues": [
+        "night_train"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_047_first_baking",
+      "title": "麦香出炉",
+      "subtitle": "FIRST BAKE",
+      "rarity": "vellum",
+      "poeticInscription": "烤箱叮的一声轻响，黄油与小麦的焦香瞬间填满整间屋子。",
+      "albedoAsset": "assets/badges/sweet_icecream_albedo.png",
+      "normalAsset": "assets/badges/sweet_icecream_normal.png",
+      "semanticPrompt": "第一次亲手烘焙蛋糕、面包、曲奇或手工甜点成功出炉。",
+      "keywords": [
+        "烘焙",
+        "烤蛋糕",
+        "做面包",
+        "烤箱",
+        "曲奇",
+        "甜点",
+        "baking",
+        "cake"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_048_first_hometown_taste",
+      "title": "故味难忘",
+      "subtitle": "TASTE OF HOME",
+      "rarity": "gilded",
+      "poeticInscription": "离家万里后咬下熟悉的那一口乡味，原来最深的思念都藏在舌尖记忆里。",
+      "albedoAsset": "assets/badges/hearth_cuisine_albedo.png",
+      "normalAsset": "assets/badges/hearth_cuisine_normal.png",
+      "semanticPrompt": "在外地吃到一口久违的家乡味道，或重温童年记忆里的味道而感动。",
+      "keywords": [
+        "家乡菜",
+        "家乡味",
+        "妈妈的味道",
+        "小时候的味道",
+        "想家",
+        "taste of home"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_049_first_pour_over",
+      "title": "手冲琥珀",
+      "subtitle": "FIRST POUR-OVER",
+      "rarity": "vellum",
+      "poeticInscription": "细细的水柱沿着咖啡粉画圆闷蒸，果酸与烘焙香气在安静的早晨慢慢舒展。",
+      "albedoAsset": "assets/badges/first_rain_coffee_albedo.png",
+      "normalAsset": "assets/badges/first_rain_coffee_normal.png",
+      "semanticPrompt": "第一次亲手冲泡手冲咖啡、拉花或开启咖啡仪式感。",
+      "keywords": [
+        "手冲咖啡",
+        "手冲",
+        "拉花",
+        "咖啡豆",
+        "pour over"
+      ],
+      "visualCues": [
+        "rain_cafe"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_050_first_picnic",
+      "title": "草地野餐",
+      "subtitle": "SUNLIT PICNIC",
+      "rarity": "vellum",
+      "poeticInscription": "格纹野餐垫铺开在树荫斑驳的草坪上，水果、微风与笑声都是免费的珍藏。",
+      "albedoAsset": "assets/badges/sweet_icecream_albedo.png",
+      "normalAsset": "assets/badges/sweet_icecream_normal.png",
+      "semanticPrompt": "第一次在公园草坪、湖边或春光里铺开野餐垫享受户外野餐。",
+      "keywords": [
+        "野餐",
+        "草坪",
+        "野餐垫",
+        "春游",
+        "picnic"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_051_aurora_epiphany",
+      "title": "刹那永恒",
+      "subtitle": "PRISM EPIPHANY",
+      "rarity": "prismatic",
+      "poeticInscription": "人生极少有瞬间让你确信：此刻的光线、呼吸与心跳，值得被宇宙折角珍藏。",
+      "albedoAsset": "assets/badges/aurora_epiphany_albedo.png",
+      "normalAsset": "assets/badges/aurora_epiphany_normal.png",
+      "semanticPrompt": "第一次亲眼看见极光、璀璨银河星空，或经历热泪盈眶的人生重大顿悟。",
+      "keywords": [
+        "极光",
+        "银河",
+        "星空",
+        "顿悟",
+        "永恒",
+        "奇迹",
+        "热泪",
+        "aurora",
+        "milky way",
+        "epiphany"
+      ],
+      "visualCues": [
+        "mountain_dawn"
+      ],
+      "weight": 1.38
+    },
+    {
+      "id": "exp_052_first_snow",
+      "title": "初雪未眠",
+      "subtitle": "FIRST SNOW VIGIL",
+      "rarity": "obsidian",
+      "poeticInscription": "整座城市被第一场静雪轻轻按下了静音键，路灯下唯有落雪与未睡的眼睛发亮。",
+      "albedoAsset": "assets/badges/cloud_first_snow_albedo.png",
+      "normalAsset": "assets/badges/cloud_first_snow_normal.png",
+      "semanticPrompt": "第一次看见下雪、今年的第一场初雪或雪夜推窗赏雪。",
+      "keywords": [
+        "初雪",
+        "下雪",
+        "第一场雪",
+        "雪夜",
+        "飘雪",
+        "雪景",
+        "first snow",
+        "snowfall"
+      ],
+      "visualCues": [
+        "night_train",
+        "mountain_dawn"
+      ],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_053_first_meteor",
+      "title": "星陨许愿",
+      "subtitle": "FIRST METEOR SHOWER",
+      "rarity": "prismatic",
+      "poeticInscription": "深蓝天幕突然划过一道清冽银光，来不及念完心愿，眼中已落满整片星河。",
+      "albedoAsset": "assets/badges/aurora_epiphany_albedo.png",
+      "normalAsset": "assets/badges/aurora_epiphany_normal.png",
+      "semanticPrompt": "第一次熬夜守候并亲眼看见流星或流星雨划过夜空。",
+      "keywords": [
+        "流星",
+        "流星雨",
+        "许愿",
+        "观星",
+        "meteor",
+        "shooting star"
+      ],
+      "visualCues": [],
+      "weight": 1.38
+    },
+    {
+      "id": "exp_054_first_double_rainbow",
+      "title": "双虹挂天",
+      "subtitle": "DOUBLE RAINBOW",
+      "rarity": "obsidian",
+      "poeticInscription": "骤雨初歇的穹顶架起两道清晰彩桥，连空气都变得透明而充满希冀。",
+      "albedoAsset": "assets/badges/aurora_epiphany_albedo.png",
+      "normalAsset": "assets/badges/aurora_epiphany_normal.png",
+      "semanticPrompt": "第一次看见清晰完整的彩虹或罕见双彩虹。",
+      "keywords": [
+        "彩虹",
+        "双彩虹",
+        "雨后彩虹",
+        "rainbow",
+        "double rainbow"
+      ],
+      "visualCues": [],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_055_first_spring_rain",
+      "title": "春雷惊蛰",
+      "subtitle": "SPRING THUNDER",
+      "rarity": "vellum",
+      "poeticInscription": "第一声滚过屋檐的春雷与清冽雨气，宣告漫长冬日的蛰伏终于苏醒。",
+      "albedoAsset": "assets/badges/first_rain_coffee_albedo.png",
+      "normalAsset": "assets/badges/first_rain_coffee_normal.png",
+      "semanticPrompt": "记录春天的第一场雨、骤雨初晴或窗台雨滴。",
+      "keywords": [
+        "春雨",
+        "春雷",
+        "雷雨",
+        "阵雨",
+        "spring rain"
+      ],
+      "visualCues": [
+        "rain_cafe"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_056_first_ginkgo_autumn",
+      "title": "杏叶流金",
+      "subtitle": "GOLDEN GINKGO",
+      "rarity": "gilded",
+      "poeticInscription": "秋风掠过百年银杏树冠，漫天金黄落叶铺成一条舍不得踩碎的绒毯。",
+      "albedoAsset": "assets/badges/milestone_laurel_albedo.png",
+      "normalAsset": "assets/badges/milestone_laurel_normal.png",
+      "semanticPrompt": "第一次在深秋邂逅满街金黄银杏雨或漫山红枫。",
+      "keywords": [
+        "银杏",
+        "枫叶",
+        "红叶",
+        "落叶",
+        "深秋",
+        "秋色",
+        "ginkgo",
+        "autumn leaves"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_057_first_golden_peak",
+      "title": "日照金山",
+      "subtitle": "ALPENGLOW SUMMIT",
+      "rarity": "prismatic",
+      "poeticInscription": "清晨第一道赤金光柱精准点燃雪山主峰，圣洁与震撼让所有人瞬间失语。",
+      "albedoAsset": "assets/badges/solo_summit_dawn_albedo.png",
+      "normalAsset": "assets/badges/solo_summit_dawn_normal.png",
+      "semanticPrompt": "第一次亲眼看见日照金山（如梅里雪山、南迦巴瓦、玉龙雪山、贡嘎等）。",
+      "keywords": [
+        "日照金山",
+        "梅里雪山",
+        "玉龙雪山",
+        "南迦巴瓦",
+        "贡嘎",
+        "雪山金顶",
+        "alpenglow"
+      ],
+      "visualCues": [
+        "mountain_dawn"
+      ],
+      "weight": 1.38
+    },
+    {
+      "id": "exp_058_first_sea_sunrise",
+      "title": "沧海初阳",
+      "subtitle": "OCEAN SUNRISE",
+      "rarity": "gilded",
+      "poeticInscription": "海天交界处先泛起鱼肚青紫，下一刻一轮红日跃出海面，万物骤然苏醒。",
+      "albedoAsset": "assets/badges/golden_hour_sea_albedo.png",
+      "normalAsset": "assets/badges/golden_hour_sea_normal.png",
+      "semanticPrompt": "第一次凌晨早起守候海边日出或湖面日出。",
+      "keywords": [
+        "海上日出",
+        "海边日出",
+        "看日出",
+        "朝阳",
+        "sunrise sea"
+      ],
+      "visualCues": [
+        "sea_sunset"
+      ],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_059_first_pink_sunset",
+      "title": "粉紫暮色",
+      "subtitle": "VELVET DUSK",
+      "rarity": "gilded",
+      "poeticInscription": "天空在黄昏最后五分钟被调色盘染成温柔粉紫，连归家的晚风都带着浪漫。",
+      "albedoAsset": "assets/badges/golden_hour_sea_albedo.png",
+      "normalAsset": "assets/badges/golden_hour_sea_normal.png",
+      "semanticPrompt": "第一次遇见梦幻粉色晚霞、火烧云或紫红色治愈天空。",
+      "keywords": [
+        "火烧云",
+        "粉色晚霞",
+        "紫色天空",
+        "暮色",
+        "蓝调时刻",
+        "pink sky",
+        "afterglow"
+      ],
+      "visualCues": [
+        "sea_sunset"
+      ],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_060_first_sakura",
+      "title": "繁花落雪",
+      "subtitle": "BLOSSOM SHOWER",
+      "rarity": "gilded",
+      "poeticInscription": "微风拂过盛放的花海枝头，瓣瓣粉白如雪纷扬落在肩头与发梢。",
+      "albedoAsset": "assets/badges/heart_bond_albedo.png",
+      "normalAsset": "assets/badges/heart_bond_normal.png",
+      "semanticPrompt": "第一次在樱花季、油菜花海、薰衣草或漫山花海中淋一场花瓣雨。",
+      "keywords": [
+        "樱花",
+        "花海",
+        "花雨",
+        "桃花",
+        "油菜花",
+        "春天赏花",
+        "sakura",
+        "cherry blossom"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_061_first_rime",
+      "title": "琼枝雾凇",
+      "subtitle": "CRYSTAL RIME",
+      "rarity": "obsidian",
+      "poeticInscription": "一夜寒霜把整片江岸树冠雕琢成剔透水晶，仿佛误入银白琉璃幻境。",
+      "albedoAsset": "assets/badges/cloud_first_snow_albedo.png",
+      "normalAsset": "assets/badges/cloud_first_snow_normal.png",
+      "semanticPrompt": "第一次看见雾凇、树挂、冰瀑或结冰的湖面奇景。",
+      "keywords": [
+        "雾凇",
+        "冰挂",
+        "冰瀑",
+        "树挂",
+        "冰封",
+        "rime",
+        "frost"
+      ],
+      "visualCues": [
+        "mountain_dawn"
+      ],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_062_first_supermoon",
+      "title": "玉盘悬夜",
+      "subtitle": "HARVEST SUPERMOON",
+      "rarity": "vellum",
+      "poeticInscription": "一轮硕大清亮的圆月升出城市楼宇或山峦轮廓，清辉温柔照亮所有仰望的人。",
+      "albedoAsset": "assets/badges/midnight_transit_albedo.png",
+      "normalAsset": "assets/badges/midnight_transit_normal.png",
+      "semanticPrompt": "第一次拍下超级月亮、中秋满月、月食或日食天象。",
+      "keywords": [
+        "超级月亮",
+        "满月",
+        "中秋",
+        "月食",
+        "日食",
+        "圆月",
+        "supermoon",
+        "full moon"
+      ],
+      "visualCues": [
+        "night_train"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_063_first_salary",
+      "title": "自立之金",
+      "subtitle": "FIRST PAYCHECK",
+      "rarity": "gilded",
+      "poeticInscription": "手机屏幕亮起第一笔靠自己双手挣来的入账通知，成年人的底气从此有了第一块基石。",
+      "albedoAsset": "assets/badges/milestone_laurel_albedo.png",
+      "normalAsset": "assets/badges/milestone_laurel_normal.png",
+      "semanticPrompt": "第一次拿到正式工资、赚到人生第一桶金或第一笔稿费/兼职收入。",
+      "keywords": [
+        "发工资",
+        "第一笔工资",
+        "薪水",
+        "第一桶金",
+        "入账",
+        "兼职收入",
+        "first salary",
+        "paycheck"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_064_first_apartment",
+      "title": "独居小巢",
+      "subtitle": "FIRST HOME OF OWN",
+      "rarity": "gilded",
+      "poeticInscription": "拧开属于自己的那把钥匙，摆上一盏暖灯与绿植，哪怕房间不大也是完全自由的王国。",
+      "albedoAsset": "assets/badges/landmark_pavilion_albedo.png",
+      "normalAsset": "assets/badges/landmark_pavilion_normal.png",
+      "semanticPrompt": "第一次独自租房、拿到新房钥匙、布置属于自己的第一个小家。",
+      "keywords": [
+        "租房",
+        "独居",
+        "新家",
+        "拿钥匙",
+        "布置房间",
+        "买房",
+        "first apartment",
+        "new home"
+      ],
+      "visualCues": [
+        "rain_cafe"
+      ],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_065_first_stage",
+      "title": "聚光初啼",
+      "subtitle": "FIRST STAGE",
+      "rarity": "obsidian",
+      "poeticInscription": "心跳如鼓走上聚光灯中央，开口讲出第一句话的瞬间，胆怯化作了闪耀的力量。",
+      "albedoAsset": "assets/badges/milestone_laurel_albedo.png",
+      "normalAsset": "assets/badges/milestone_laurel_normal.png",
+      "semanticPrompt": "第一次公开演讲、上台汇报、表演、主持或走上聚光灯舞台。",
+      "keywords": [
+        "演讲",
+        "上台",
+        "舞台",
+        "答辩",
+        "表演",
+        "主持",
+        "聚光灯",
+        "public speaking",
+        "on stage"
+      ],
+      "visualCues": [],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_066_first_marathon",
+      "title": "破风终点",
+      "subtitle": "FIRST ENDURANCE FINISH",
+      "rarity": "obsidian",
+      "poeticInscription": "穿过三十五公里的撞墙期冲过终点线，挂上沉甸甸完赛奖牌那一刻热泪与汗水齐飞。",
+      "albedoAsset": "assets/badges/milestone_laurel_albedo.png",
+      "normalAsset": "assets/badges/milestone_laurel_normal.png",
+      "semanticPrompt": "第一次跑完马拉松、半马、十公里长跑或完成一项高强度体能挑战。",
+      "keywords": [
+        "马拉松",
+        "半马",
+        "完赛",
+        "奖牌",
+        "十公里",
+        "跑步突破",
+        "marathon",
+        "finish line"
+      ],
+      "visualCues": [],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_067_first_license",
+      "title": "御风凭证",
+      "subtitle": "FIRST DRIVER LICENSE",
+      "rarity": "vellum",
+      "poeticInscription": "拿到温热的驾驶证那一刻，人生的地图边界悄悄向外拓宽了一百公里。",
+      "albedoAsset": "assets/badges/highspeed_rail_albedo.png",
+      "normalAsset": "assets/badges/highspeed_rail_normal.png",
+      "semanticPrompt": "第一次考下驾照、拿到证书、通过重要资格考试或考研/考公上岸。",
+      "keywords": [
+        "驾照",
+        "科四",
+        "拿证",
+        "上岸",
+        "通过考试",
+        "证书",
+        "driver license",
+        "passed exam"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_068_first_dream_buy",
+      "title": "如愿以偿",
+      "subtitle": "DREAM ACQUIRED",
+      "rarity": "vellum",
+      "poeticInscription": "攒了很久的期待终于拆开包装握在掌心，这是写给自己努力生活的一封回信。",
+      "albedoAsset": "assets/badges/milestone_laurel_albedo.png",
+      "normalAsset": "assets/badges/milestone_laurel_normal.png",
+      "semanticPrompt": "第一次靠自己买下心仪已久的相机、电脑、乐器、车或其他梦想物件。",
+      "keywords": [
+        "买下",
+        "圆梦",
+        "心仪已久",
+        "第一台相机",
+        "提车",
+        "买给自己",
+        "dream purchase"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_069_first_solo_hospital",
+      "title": "孤勇成长",
+      "subtitle": "BRAVE ALONE",
+      "rarity": "vellum",
+      "poeticInscription": "独自挂号、候诊、取药的那个下午，忽然发现自己比想象中更坚韧也更懂得照顾自己。",
+      "albedoAsset": "assets/badges/first_rain_coffee_albedo.png",
+      "normalAsset": "assets/badges/first_rain_coffee_normal.png",
+      "semanticPrompt": "第一次一个人在外生病独自去医院看病、输液或学会独立面对脆弱。",
+      "keywords": [
+        "独自去医院",
+        "一个人看病",
+        "挂号",
+        "输液",
+        "照顾自己",
+        "hospital alone"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_070_first_graduation",
+      "title": "拨穗礼成",
+      "subtitle": "GRADUATION DAY",
+      "rarity": "prismatic",
+      "poeticInscription": "流苏从右边拨向左边，学士帽抛向盛夏晴空，一段滚烫青春正式定格为永恒勋章。",
+      "albedoAsset": "assets/badges/milestone_laurel_albedo.png",
+      "normalAsset": "assets/badges/milestone_laurel_normal.png",
+      "semanticPrompt": "毕业典礼、穿学士服/硕士服拍照、拨穗、抛学士帽或拿到毕业证书。",
+      "keywords": [
+        "毕业",
+        "学士服",
+        "拨穗",
+        "毕业照",
+        "毕业典礼",
+        "学位证",
+        "graduation"
+      ],
+      "visualCues": [],
+      "weight": 1.38
+    },
+    {
+      "id": "exp_071_first_allnighter_work",
+      "title": "破晓耕耘",
+      "subtitle": "DAWN CREATION",
+      "rarity": "vellum",
+      "poeticInscription": "窗外天色泛青，桌上咖啡已凉，屏幕里终于诞生的作品闪着微弱却骄傲的光。",
+      "albedoAsset": "assets/badges/midnight_transit_albedo.png",
+      "normalAsset": "assets/badges/midnight_transit_normal.png",
+      "semanticPrompt": "第一次为了热爱或重要项目通宵创作、写完论文/代码/作品迎来黎明。",
+      "keywords": [
+        "通宵",
+        "熬夜完成",
+        "写完论文",
+        "上线",
+        "作品完成",
+        "天亮了",
+        "all nighter"
+      ],
+      "visualCues": [
+        "night_train"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_072_first_new_skill",
+      "title": "新艺初成",
+      "subtitle": "FIRST MASTERY",
+      "rarity": "gilded",
+      "poeticInscription": "生涩的指尖第一次流畅弹完一整首曲子，或在水面浮起学会游泳，世界又多了一扇窗。",
+      "albedoAsset": "assets/badges/arts_compass_albedo.png",
+      "normalAsset": "assets/badges/arts_compass_normal.png",
+      "semanticPrompt": "第一次学会游泳、滑冰、滑雪、冲浪、弹吉他/钢琴或掌握一项全新技能。",
+      "keywords": [
+        "学会游泳",
+        "滑雪",
+        "冲浪",
+        "滑板",
+        "吉他",
+        "钢琴",
+        "新技能",
+        "skiing",
+        "surfing",
+        "guitar"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_073_first_solo_cinema",
+      "title": "独享银幕",
+      "subtitle": "SOLO CINEMA",
+      "rarity": "vellum",
+      "poeticInscription": "灯光暗下，一个人坐在剧场后排与光影对话，享受不被打扰的两个小时。",
+      "albedoAsset": "assets/badges/arts_compass_albedo.png",
+      "normalAsset": "assets/badges/arts_compass_normal.png",
+      "semanticPrompt": "第一次一个人买票去电影院看电影、享受独处观影时光。",
+      "keywords": [
+        "一个人看电影",
+        "独自看电影",
+        "电影票",
+        "影院",
+        "solo movie"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_074_first_gift_parents",
+      "title": "反哺心意",
+      "subtitle": "FIRST GIFT TO PARENTS",
+      "rarity": "gilded",
+      "poeticInscription": "把亲手挑选的礼物递到父母手中，看他们嘴上说着乱花钱、眼角却藏不住的笑意。",
+      "albedoAsset": "assets/badges/heart_bond_albedo.png",
+      "normalAsset": "assets/badges/heart_bond_normal.png",
+      "semanticPrompt": "第一次用自己赚的钱给爸爸妈妈买礼物、请父母吃大餐或带父母旅行。",
+      "keywords": [
+        "给父母买",
+        "给妈妈买",
+        "给爸爸买",
+        "带父母旅行",
+        "孝敬",
+        "请爸妈吃饭",
+        "gift for parents"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_075_first_overcome_fear",
+      "title": "跨过深渊",
+      "subtitle": "BEYOND FEAR",
+      "rarity": "obsidian",
+      "poeticInscription": "明知双腿发颤依然选择向前迈出一步，原来恐惧在直面它的那一秒便已崩塌。",
+      "albedoAsset": "assets/badges/flight_wings_albedo.png",
+      "normalAsset": "assets/badges/flight_wings_normal.png",
+      "semanticPrompt": "第一次蹦极、跳伞、潜水、攀岩、坐过山车或勇敢克服某个心理恐惧。",
+      "keywords": [
+        "跳伞",
+        "蹦极",
+        "潜水",
+        "浮潜",
+        "攀岩",
+        "克服恐惧",
+        "skydiving",
+        "bungee",
+        "diving"
+      ],
+      "visualCues": [],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_076_first_restart",
+      "title": "重启序章",
+      "subtitle": "NEW BEGINNING",
+      "rarity": "prismatic",
+      "poeticInscription": "勇敢合上不再适合的旧章节，带着伤痕与清醒转身出发，这本身就是极稀有的勇气。",
+      "albedoAsset": "assets/badges/aurora_epiphany_albedo.png",
+      "normalAsset": "assets/badges/aurora_epiphany_normal.png",
+      "semanticPrompt": "辞职重启、转行、开启创业、搬离旧生活或做出重大人生转向决定。",
+      "keywords": [
+        "辞职",
+        "重启",
+        "创业",
+        "转行",
+        "重新出发",
+        "新的开始",
+        "new chapter",
+        "fresh start"
+      ],
+      "visualCues": [],
+      "weight": 1.38
+    },
+    {
+      "id": "exp_077_old_friend_reunion",
+      "title": "久别重逢",
+      "subtitle": "ORBITS CROSSED",
+      "rarity": "gilded",
+      "poeticInscription": "两条各自奔赴多年的轨迹再度交汇，开口第一句便消解了所有时差。",
+      "albedoAsset": "assets/badges/old_friend_reunion_albedo.png",
+      "normalAsset": "assets/badges/old_friend_reunion_normal.png",
+      "semanticPrompt": "与久未见面的老友、老同学、发小重聚干杯畅谈。",
+      "keywords": [
+        "老友",
+        "重逢",
+        "多年",
+        "好久不见",
+        "聚会",
+        "干杯",
+        "挚友",
+        "发小",
+        "reunion",
+        "old friend"
+      ],
+      "visualCues": [
+        "rain_cafe"
+      ],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_078_first_holding_hands",
+      "title": "指尖共振",
+      "subtitle": "FIRST TOUCH",
+      "rarity": "gilded",
+      "poeticInscription": "夜风里试探着轻轻扣住的十指，掌心传来的温度让整条街道瞬间安静。",
+      "albedoAsset": "assets/badges/heart_bond_albedo.png",
+      "normalAsset": "assets/badges/heart_bond_normal.png",
+      "semanticPrompt": "第一次心动牵手、官宣恋爱、纪念日约会或甜蜜双人留影。",
+      "keywords": [
+        "牵手",
+        "心动",
+        "恋爱",
+        "约会",
+        "纪念日",
+        "在一起",
+        "求婚",
+        "结婚",
+        "holding hands",
+        "love"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_079_first_handwritten_letter",
+      "title": "见字如面",
+      "subtitle": "HANDWRITTEN LETTER",
+      "rarity": "vellum",
+      "poeticInscription": "在消息秒回的时代拆开一封带着纸墨温度的手写长信，一笔一画皆是郑重。",
+      "albedoAsset": "assets/badges/heart_bond_albedo.png",
+      "normalAsset": "assets/badges/heart_bond_normal.png",
+      "semanticPrompt": "第一次收到或寄出手写情书、明信片、感谢信或纸质长信。",
+      "keywords": [
+        "手写信",
+        "情书",
+        "明信片",
+        "信纸",
+        "字迹",
+        "handwritten letter",
+        "postcard"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_080_first_family_portrait",
+      "title": "岁岁团圆",
+      "subtitle": "FAMILY GATHERING",
+      "rarity": "gilded",
+      "poeticInscription": "快门按下定格三代同堂的笑声与烟火，时光会老去，这一帧团圆永远热气腾腾。",
+      "albedoAsset": "assets/badges/heart_bond_albedo.png",
+      "normalAsset": "assets/badges/heart_bond_normal.png",
+      "semanticPrompt": "全家福大合照、春节年夜饭团圆、中秋聚餐等温暖家族团聚瞬间。",
+      "keywords": [
+        "全家福",
+        "年夜饭",
+        "团圆",
+        "过年",
+        "一家人",
+        "团聚",
+        "family portrait",
+        "reunion dinner"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_081_first_birthday_wish",
+      "title": "烛火生辰",
+      "subtitle": "CANDLELIGHT WISH",
+      "rarity": "vellum",
+      "poeticInscription": "关掉大灯只留蛋糕上摇曳的烛光，吹灭火焰的那一刻，又长了一岁也更爱人间。",
+      "albedoAsset": "assets/badges/sweet_icecream_albedo.png",
+      "normalAsset": "assets/badges/sweet_icecream_normal.png",
+      "semanticPrompt": "过生日吹蜡烛、切生日蛋糕、为所爱之人庆生或度过有意义的成人礼/生日。",
+      "keywords": [
+        "生日",
+        "生日快乐",
+        "吹蜡烛",
+        "生日蛋糕",
+        "成人礼",
+        "庆生",
+        "birthday",
+        "candles"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_082_first_newborn",
+      "title": "初抱新生",
+      "subtitle": "NEW LIFE HELD",
+      "rarity": "prismatic",
+      "poeticInscription": "怀里那个柔软滚烫的小生命发出第一声啼哭，宇宙从此有了一个最温柔的中心。",
+      "albedoAsset": "assets/badges/heart_bond_albedo.png",
+      "normalAsset": "assets/badges/heart_bond_normal.png",
+      "semanticPrompt": "迎接新生儿诞生、第一次抱起刚出生的宝宝或记录小手小脚。",
+      "keywords": [
+        "新生儿",
+        "宝宝出生",
+        "小手",
+        "满月",
+        "百天",
+        "当爸爸",
+        "当妈妈",
+        "newborn",
+        "baby"
+      ],
+      "visualCues": [],
+      "weight": 1.38
+    },
+    {
+      "id": "exp_083_first_allnight_talk",
+      "title": "秉烛长谈",
+      "subtitle": "UNTIL DAWN TALK",
+      "rarity": "vellum",
+      "poeticInscription": "从星光聊到天色微明，两个灵魂毫无保留地摊开彼此的困惑、梦想与大笑。",
+      "albedoAsset": "assets/badges/old_friend_reunion_albedo.png",
+      "normalAsset": "assets/badges/old_friend_reunion_normal.png",
+      "semanticPrompt": "和知己、挚友或爱人彻夜长谈、聊到天亮。",
+      "keywords": [
+        "彻夜长谈",
+        "聊到天亮",
+        "促膝长谈",
+        "知己",
+        "谈心",
+        "talked all night"
+      ],
+      "visualCues": [
+        "rain_cafe"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_084_first_farewell",
+      "title": "站台挥别",
+      "subtitle": "PLATFORM FAREWELL",
+      "rarity": "obsidian",
+      "poeticInscription": "转身走进检票口时眼眶发酸，原来真正重要的告别，连背影都会在记忆里发亮。",
+      "albedoAsset": "assets/badges/midnight_transit_albedo.png",
+      "normalAsset": "assets/badges/midnight_transit_normal.png",
+      "semanticPrompt": "在车站、机场、港口送别重要的人或含泪告别一段旧时光。",
+      "keywords": [
+        "送别",
+        "告别",
+        "机场送行",
+        "站台",
+        "离别",
+        "珍重",
+        "farewell",
+        "goodbye"
+      ],
+      "visualCues": [
+        "night_train"
+      ],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_085_first_fireworks",
+      "title": "盛焰跨年",
+      "subtitle": "MIDNIGHT FIREWORKS",
+      "rarity": "obsidian",
+      "poeticInscription": "漫天金红烟花在零点钟声里轰然绽放，映亮身旁那张仰起微笑的脸庞。",
+      "albedoAsset": "assets/badges/aurora_epiphany_albedo.png",
+      "normalAsset": "assets/badges/aurora_epiphany_normal.png",
+      "semanticPrompt": "第一次一起看盛大烟花秀、跨年倒计时烟火或海边放烟花。",
+      "keywords": [
+        "烟花",
+        "跨年",
+        "倒计时",
+        "烟火",
+        "礼花",
+        "fireworks",
+        "new year"
+      ],
+      "visualCues": [],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_086_first_pet_milestone",
+      "title": "绒尾岁礼",
+      "subtitle": "PAW CELEBRATION",
+      "rarity": "vellum",
+      "poeticInscription": "给不会说话的小家伙戴上小寿星帽，谢谢它用短短一生教会什么是毫无保留的爱。",
+      "albedoAsset": "assets/badges/heart_bond_albedo.png",
+      "normalAsset": "assets/badges/heart_bond_normal.png",
+      "semanticPrompt": "给家里的宠物猫狗过生日、拍写真或记录宠物治愈陪伴时刻。",
+      "keywords": [
+        "宠物生日",
+        "狗狗生日",
+        "猫咪生日",
+        "小狗",
+        "小猫",
+        "pet birthday"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_087_first_stranger_kindness",
+      "title": "萍水微光",
+      "subtitle": "STRANGER KINDNESS",
+      "rarity": "gilded",
+      "poeticInscription": "素昧平生的路人在雨中递来的一把伞或一句善意，足以让人相信这世界仍有温度。",
+      "albedoAsset": "assets/badges/old_friend_reunion_albedo.png",
+      "normalAsset": "assets/badges/old_friend_reunion_normal.png",
+      "semanticPrompt": "记录陌生人突如其来的善意帮助、偶遇温暖小事或互相搀扶。",
+      "keywords": [
+        "陌生人",
+        "善意",
+        "好心人",
+        "借伞",
+        "温暖瞬间",
+        "kindness",
+        "stranger"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_088_first_understand_parents",
+      "title": "迟来懂得",
+      "subtitle": "UNDERSTANDING ROOTS",
+      "rarity": "obsidian",
+      "poeticInscription": "某天突然瞥见父母鬓角的新霜，曾经觉得唠叨的叮嘱，此刻全化作了沉甸甸的牵挂。",
+      "albedoAsset": "assets/badges/heart_bond_albedo.png",
+      "normalAsset": "assets/badges/heart_bond_normal.png",
+      "semanticPrompt": "突然理解父母不易、看见父母背影/白发或与家人深谈和解的动容瞬间。",
+      "keywords": [
+        "父母白发",
+        "爸妈背影",
+        "懂事了",
+        "理解父母",
+        "感恩父母",
+        "parents love"
+      ],
+      "visualCues": [],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_089_first_concert",
+      "title": "声浪共振",
+      "subtitle": "FIRST LIVE CONCERT",
+      "rarity": "gilded",
+      "poeticInscription": "万人挥舞的荧光海汇成星河，当最爱的那句副歌全场大合唱时，鸡皮疙瘩爬满全身。",
+      "albedoAsset": "assets/badges/arts_compass_albedo.png",
+      "normalAsset": "assets/badges/arts_compass_normal.png",
+      "semanticPrompt": "第一次看偶像现场演唱会、音乐节、Livehouse 沉浸在音乐声浪里。",
+      "keywords": [
+        "演唱会",
+        "音乐节",
+        "livehouse",
+        "大合唱",
+        "荧光棒",
+        "现场演出",
+        "concert",
+        "music festival"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_090_first_museum",
+      "title": "凝视杰作",
+      "subtitle": "MUSEUM REVERIE",
+      "rarity": "vellum",
+      "poeticInscription": "站在跨越数百年的真迹画作或雕塑前久久驻足，大师的笔触仿佛隔着时空轻轻叩击心门。",
+      "albedoAsset": "assets/badges/arts_compass_albedo.png",
+      "normalAsset": "assets/badges/arts_compass_normal.png",
+      "semanticPrompt": "第一次逛大型美术馆、博物馆、看艺术展并在一件作品前被深深打动。",
+      "keywords": [
+        "美术馆",
+        "博物馆",
+        "看展",
+        "艺术展",
+        "油画",
+        "雕塑",
+        "museum",
+        "gallery",
+        "exhibition"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_091_first_life_book",
+      "title": "掩卷长叹",
+      "subtitle": "BOOK THAT CHANGED ME",
+      "rarity": "vellum",
+      "poeticInscription": "合上最后一页书页时窗外天色已暗，书里的人物离开纸面，从此住进了你的思考里。",
+      "albedoAsset": "assets/badges/arts_compass_albedo.png",
+      "normalAsset": "assets/badges/arts_compass_normal.png",
+      "semanticPrompt": "读完一本深受震撼的书、做满批注笔记或记录让人醍醐灌顶的书摘。",
+      "keywords": [
+        "读完一本书",
+        "书摘",
+        "看书",
+        "笔记",
+        "阅读",
+        "好书",
+        "finished book",
+        "reading"
+      ],
+      "visualCues": [
+        "rain_cafe"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_092_first_theater",
+      "title": "大幕谢落",
+      "subtitle": "FIRST THEATER CURTAIN",
+      "rarity": "gilded",
+      "poeticInscription": "丝绒大幕徐徐合拢、掌声如潮，剧场暗黑中那场悲欢让人久久不愿回到现实。",
+      "albedoAsset": "assets/badges/arts_compass_albedo.png",
+      "normalAsset": "assets/badges/arts_compass_normal.png",
+      "semanticPrompt": "第一次走进剧院看话剧、音乐剧、舞剧或歌剧谢幕。",
+      "keywords": [
+        "话剧",
+        "音乐剧",
+        "舞剧",
+        "歌剧",
+        "剧院",
+        "谢幕",
+        "theater",
+        "musical",
+        "opera"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_093_first_film_roll",
+      "title": "银盐显影",
+      "subtitle": "FIRST FILM ROLL",
+      "rarity": "gilded",
+      "poeticInscription": "等了几天终于拿到冲扫出来的第一卷胶片，颗粒、漏光与轻微失焦都成了时间亲吻过的证据。",
+      "albedoAsset": "assets/badges/arts_compass_albedo.png",
+      "normalAsset": "assets/badges/arts_compass_normal.png",
+      "semanticPrompt": "第一次用胶片相机拍完并冲扫出第一卷胶卷照片，或体验暗房冲洗。",
+      "keywords": [
+        "胶片",
+        "胶卷",
+        "冲扫",
+        "胶片机",
+        "拍立得",
+        "ccd",
+        "film roll",
+        "analog camera"
+      ],
+      "visualCues": [],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_094_first_poem_journal",
+      "title": "落墨成诗",
+      "subtitle": "FIRST WRITTEN PAGE",
+      "rarity": "vellum",
+      "poeticInscription": "把难以启齿的情绪一字一句写进本子，文字像一面安静的镜子接住了真实的自己。",
+      "albedoAsset": "assets/badges/arts_compass_albedo.png",
+      "normalAsset": "assets/badges/arts_compass_normal.png",
+      "semanticPrompt": "第一次认真写日记、写诗、写长文记录内心独白或完成一本手账。",
+      "keywords": [
+        "写日记",
+        "写诗",
+        "手账",
+        "随笔",
+        "笔墨",
+        "journal",
+        "poetry"
+      ],
+      "visualCues": [
+        "rain_cafe"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_095_first_indie_bookstore",
+      "title": "旧书奇遇",
+      "subtitle": "INDIE BOOKSTORE",
+      "rarity": "vellum",
+      "poeticInscription": "推开挂着铜铃的独立书店木门，陈年纸墨香气与一本不期而遇的旧书治愈了整个下午。",
+      "albedoAsset": "assets/badges/landmark_pavilion_albedo.png",
+      "normalAsset": "assets/badges/landmark_pavilion_normal.png",
+      "semanticPrompt": "第一次探访一家宝藏独立书店、二手书店或深夜书房。",
+      "keywords": [
+        "书店",
+        "独立书店",
+        "旧书店",
+        "图书馆",
+        "书架",
+        "bookstore",
+        "library"
+      ],
+      "visualCues": [
+        "rain_cafe"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_096_first_symphony",
+      "title": "弦音入魂",
+      "subtitle": "FIRST SYMPHONY",
+      "rarity": "obsidian",
+      "poeticInscription": "指挥棒落下，大提琴与铜管交织出排山倒海的声波，人类竟能用空气建起如此宏伟的教堂。",
+      "albedoAsset": "assets/badges/arts_compass_albedo.png",
+      "normalAsset": "assets/badges/arts_compass_normal.png",
+      "semanticPrompt": "第一次在音乐厅听现场交响乐、古典音乐会或钢琴独奏会。",
+      "keywords": [
+        "交响乐",
+        "音乐厅",
+        "古典音乐",
+        "音乐会",
+        "钢琴独奏",
+        "symphony",
+        "orchestra"
+      ],
+      "visualCues": [],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_097_first_handmade_craft",
+      "title": "造物微光",
+      "subtitle": "FIRST HANDCRAFT",
+      "rarity": "vellum",
+      "poeticInscription": "泥土在转盘上慢慢成型，或木屑与颜料在指尖听话起来，亲手造出一件器物无比踏实。",
+      "albedoAsset": "assets/badges/hearth_cuisine_albedo.png",
+      "normalAsset": "assets/badges/hearth_cuisine_normal.png",
+      "semanticPrompt": "第一次做陶艺拉坯、油画创作、木工、刺绣、插花或手作银饰完成品。",
+      "keywords": [
+        "陶艺",
+        "手作",
+        "画画",
+        "油画",
+        "插花",
+        "木工",
+        "银饰",
+        "pottery",
+        "handmade",
+        "painting"
+      ],
+      "visualCues": [],
+      "weight": 1.0
+    },
+    {
+      "id": "exp_098_first_temple_bell",
+      "title": "古刹闻钟",
+      "subtitle": "TEMPLE BELL",
+      "rarity": "obsidian",
+      "poeticInscription": "檀香袅袅，山间古寺沉浑的钟声荡开晨雾，焦虑在悠长余韵里一层层剥落。",
+      "albedoAsset": "assets/badges/landmark_pavilion_albedo.png",
+      "normalAsset": "assets/badges/landmark_pavilion_normal.png",
+      "semanticPrompt": "第一次走进静谧古刹、寺院听钟声、祈福、抄经或感受禅意。",
+      "keywords": [
+        "寺庙",
+        "古寺",
+        "钟声",
+        "祈福",
+        "抄经",
+        "灵隐寺",
+        "禅意",
+        "temple",
+        "bell"
+      ],
+      "visualCues": [],
+      "weight": 1.24
+    },
+    {
+      "id": "exp_099_first_camping_rain",
+      "title": "帐中听雨",
+      "subtitle": "TENT IN THE RAIN",
+      "rarity": "gilded",
+      "poeticInscription": "一顶帐篷、一盏营地暖灯，听雨点密密麻麻敲打在头顶帆布上，竟有回归远古洞穴的安心。",
+      "albedoAsset": "assets/badges/solo_summit_dawn_albedo.png",
+      "normalAsset": "assets/badges/solo_summit_dawn_normal.png",
+      "semanticPrompt": "第一次户外露营、搭帐篷过夜、看篝火或在帐篷里听雨看星星。",
+      "keywords": [
+        "露营",
+        "帐篷",
+        "篝火",
+        "野营",
+        "营地",
+        "camping",
+        "tent"
+      ],
+      "visualCues": [
+        "mountain_dawn"
+      ],
+      "weight": 1.12
+    },
+    {
+      "id": "exp_100_first_self_peace",
+      "title": "与己和解",
+      "subtitle": "PEACE WITH SELF",
+      "rarity": "prismatic",
+      "poeticInscription": "某一个极其寻常却无比通透的黄昏，不再苛责过去也不再畏惧将来，真心拥抱了此刻的自己。",
+      "albedoAsset": "assets/badges/aurora_epiphany_albedo.png",
+      "normalAsset": "assets/badges/aurora_epiphany_normal.png",
+      "semanticPrompt": "发自内心与自己和解、放下执念、感到彻底平静自由或告别内耗的心灵瞬间。",
+      "keywords": [
+        "和解",
+        "放下",
+        "平静",
+        "自洽",
+        "热爱生活",
+        "接纳自己",
+        "不再内耗",
+        "peace with myself",
+        "serenity"
+      ],
+      "visualCues": [],
+      "weight": 1.38
+    }
+  ]
+}

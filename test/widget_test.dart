@@ -1,0 +1,195 @@
+import 'dart:convert';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:vestige/main.dart';
+import 'package:vestige/models/moment_models.dart';
+import 'package:vestige/services/api_config_store.dart';
+import 'package:vestige/services/cloud_moment_repository.dart';
+import 'package:vestige/services/decision_engine.dart';
+import 'package:vestige/state/vestige_store.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('100 Life Experiences Cloud Manifest & Decision Engine', () {
+    test(
+      'loads 100 curated life experiences, evaluates first-time milestones, patina growth, and cloud hot-sync',
+      () async {
+        final repo = CloudMomentRepository();
+        final store = VestigeStore(
+          repository: repo,
+          decisionModel: const LocalSemanticDecisionModel(
+            simulatedLatency: Duration.zero,
+          ),
+        );
+        await store.bootstrap();
+
+        expect(store.manifest?.moments.length, 100);
+        expect(store.entries.length, 3);
+        expect(store.collectedCount, 2);
+
+        // Mundane errand should NOT trigger any seal
+        final mundane = await store.submitMemory(
+          caption: '今天去楼下拿了一个快递，顺便把垃圾扔了。',
+        );
+        expect(mundane.triggered, isFalse);
+        expect(store.collectedCount, 2);
+
+        // Core user examples: 第一次学会走路 / 第一次坐飞机 / 第一次坐高铁 / 第一次吃雪糕 / 第一次到故宫
+        final steps = await store.submitMemory(
+          caption: '小家伙今天松开扶手，第一次学会走路迈出了第一步！',
+        );
+        expect(steps.triggered, isTrue);
+        expect(steps.moment?.id, 'exp_001_first_steps');
+        expect(steps.moment?.rarity, RarityTier.prismatic);
+
+        final flight = await store.submitMemory(
+          caption: '人生第一次坐飞机，看着机翼外的云层好震撼。',
+        );
+        expect(flight.triggered, isTrue);
+        expect(flight.moment?.id, 'exp_013_first_flight');
+
+        final hsr = await store.submitMemory(
+          caption: '第一次坐高铁去远方，复兴号真的又快又稳。',
+        );
+        expect(hsr.triggered, isTrue);
+        expect(hsr.moment?.id, 'exp_014_first_hsr');
+
+        final icecream = await store.submitMemory(
+          caption: '夏天第一次吃雪糕，甜筒在嘴里化开了。',
+        );
+        expect(icecream.triggered, isTrue);
+        expect(icecream.moment?.id, 'exp_002_first_icecream');
+
+        final palace = await store.submitMemory(
+          caption: '第一次到故宫红墙打卡，六百年的日光好庄严。',
+        );
+        expect(palace.triggered, isTrue);
+        expect(palace.moment?.id, 'exp_027_first_palace');
+
+        // Re-triggering an existing theme upgrades Patina (firstCast -> tempered)
+        final repeatSea = await store.submitMemory(
+          caption: '又一次站在海边看橘子海日落与金色潮汐。',
+          sceneTag: 'sea_sunset',
+        );
+        expect(repeatSea.triggered, isTrue);
+        expect(repeatSea.isPatinaUpgrade, isTrue);
+        expect(
+          store.findRelicByMomentId('exp_025_golden_hour_sea')?.patina,
+          PatinaStage.tempered,
+        );
+
+        // Cloud Hot-Sync injects #101 dynamically without restart
+        final injected = await store.triggerCloudHotSync();
+        expect(injected, isTrue);
+        expect(store.manifest?.moments.length, 101);
+
+        final eclipse = await store.submitMemory(
+          caption: '亲眼看见罕见日环食金环挂在天穹！',
+        );
+        expect(eclipse.triggered, isTrue);
+        expect(eclipse.moment?.id, 'exp_101_solar_eclipse');
+
+        store.dispose();
+      },
+    );
+
+    test(
+      'GeminiDecision2Model formats official Decisions API v1beta request and parses noul+choice answers',
+      () async {
+        Map<String, dynamic>? capturedRequest;
+        String? capturedHeaderKey;
+
+        final mockClient = MockClient((request) async {
+          capturedHeaderKey = request.headers['x-goog-api-key'];
+          capturedRequest = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode({
+              'answers': {
+                'is_life_moment': {
+                  'type': 'noul',
+                  'noul': 0.96,
+                  'confidence': 0.96,
+                },
+                'matched_moment': {
+                  'type': 'choice',
+                  'choice': 'exp_013_first_flight',
+                  'confidence': 0.91,
+                  'probabilities': {
+                    'exp_013_first_flight': 0.91,
+                    'zzz_no_match': 0.02,
+                  },
+                },
+              },
+            }),
+            200,
+          );
+        });
+
+        final config = ApiConfigStore();
+        await config.saveApiKey('AQ.TEST_KEY_NOT_REAL');
+        final repo = CloudMomentRepository();
+        final manifest = await repo.loadInitialManifest();
+
+        final model = GeminiDecision2Model(
+          config: config,
+          httpClient: mockClient,
+        );
+        final res = await model.evaluate(
+          caption: '第一次坐飞机起飞！',
+          cloudCatalog: manifest.moments,
+          collectedIds: const {},
+        );
+
+        expect(capturedHeaderKey, 'AQ.TEST_KEY_NOT_REAL');
+        expect(capturedRequest?['model'], 'gemini-decision-2');
+        final questions =
+            capturedRequest?['questions'] as Map<String, dynamic>;
+        final criteria = (questions['matched_moment']
+            as Map<String, dynamic>)['criteria'] as Map<String, dynamic>;
+        // 100 experiences + 1 zzz_no_match catch-all = 101 choice options
+        expect(criteria.length, 101);
+        expect(res.triggered, isTrue);
+        expect(res.moment?.id, 'exp_013_first_flight');
+        expect(res.confidence, closeTo(0.91, 0.001));
+      },
+    );
+  });
+
+  group('Full-Screen Tactile Album Experience', () {
+    testWidgets(
+      'opens directly onto single full-screen memory with zero header/nav, swipes pages, and never exposes 100 total',
+      (tester) async {
+        final store = VestigeStore(
+          decisionModel: const LocalSemanticDecisionModel(
+            simulatedLatency: Duration.zero,
+          ),
+        );
+        await tester.runAsync(() => store.bootstrap());
+
+        await tester.pumpWidget(VestigeApp(store: store));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(find.textContaining('橘子色的潮汐'), findsOneWidget);
+        expect(find.text('岁 印'), findsNothing);
+        expect(find.text('画廊'), findsNothing);
+        expect(find.text('印谱'), findsNothing);
+
+        await tester.drag(find.byType(PageView), const Offset(0, -520));
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(find.textContaining('街角咖啡馆变成了孤岛'), findsOneWidget);
+        expect(find.textContaining('/ 100'), findsNothing);
+        expect(find.textContaining('/100'), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        store.dispose();
+      },
+    );
+  });
+}
