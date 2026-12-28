@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:motor/motor.dart';
 
 import '../theme/vestige_tokens.dart';
+import 'mechanical_shutter_button.dart';
 
 /// Frameless artisanal mechanical instrument bar floating directly over the
 /// warm ivory Xuan paper exhibition book:
@@ -34,7 +35,6 @@ class FloatingCameraDock extends StatefulWidget {
 }
 
 class _FloatingCameraDockState extends State<FloatingCameraDock> {
-  bool _shutterPressed = false;
   double _currentPage = 0.0;
   double _verticalDragAccum = 0.0;
 
@@ -132,126 +132,14 @@ class _FloatingCameraDockState extends State<FloatingCameraDock> {
                   ),
                 ),
 
-                // Center: Sculptural Double-Ring Antique Brass Mechanical Shutter
+                // Center: Physically-rendered Machined Knurled Brass Mechanical Shutter
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: GestureDetector(
+                  child: MechanicalShutterButton(
                     key: const Key('dock_shutter_btn'),
-                    behavior: HitTestBehavior.opaque,
-                    onTapDown: (_) {
-                      setState(() => _shutterPressed = true);
-                      HapticFeedback.lightImpact();
-                    },
-                    onTapUp: (_) {
-                      setState(() => _shutterPressed = false);
-                      HapticFeedback.mediumImpact();
-                      widget.onShutterTap();
-                    },
-                    onTapCancel: () => setState(() => _shutterPressed = false),
-                    child: SingleMotionBuilder(
-                      value: _shutterPressed ? 0.88 : 1.0,
-                      motion: VestigeTokens.shutterPress,
-                      builder: (context, scale, child) {
-                        return Transform.scale(scale: scale, child: child);
-                      },
-                      child: SizedBox(
-                        width: 64,
-                        height: 64,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            // Outer machined antique brass optical ring
-                            Container(
-                              width: 64,
-                              height: 64,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: const SweepGradient(
-                                  colors: [
-                                    Color(0xFFD7B574),
-                                    Color(0xFF9C7B42),
-                                    Color(0xFFE7CC93),
-                                    Color(0xFF8B6B36),
-                                    Color(0xFFD7B574),
-                                  ],
-                                ),
-                                boxShadow: const [
-                                  BoxShadow(
-                                    color: Color(0x2A1A1816),
-                                    blurRadius: 16,
-                                    offset: Offset(0, 7),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            // Fine recessed paper-ivory optical gap
-                            Container(
-                              width: 59,
-                              height: 59,
-                              decoration: const BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: VestigeTokens.xuanPaper,
-                              ),
-                            ),
-                            // Inner concentric brushed brass bezel
-                            Container(
-                              width: 52,
-                              height: 52,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: const LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                  colors: [
-                                    Color(0xFFE5C88B),
-                                    Color(0xFFB89352),
-                                    Color(0xFF7D6030),
-                                  ],
-                                ),
-                                border: Border.all(
-                                  color: const Color(0x66FFFFFF),
-                                  width: 0.6,
-                                ),
-                              ),
-                            ),
-                            // Precision knurled obsidian shutter well
-                            Container(
-                              width: 44,
-                              height: 44,
-                              decoration: const BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: RadialGradient(
-                                  center: Alignment(-0.28, -0.32),
-                                  radius: 0.92,
-                                  colors: [
-                                    Color(0xFF2B2825),
-                                    Color(0xFF151312),
-                                  ],
-                                ),
-                              ),
-                              child: Center(
-                                // Central Leica-inspired cinnabar seal dot
-                                child: Container(
-                                  width: 8.5,
-                                  height: 8.5,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: VestigeTokens.cinnabarSeal,
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: VestigeTokens.cinnabarSeal
-                                            .withValues(alpha: 0.55),
-                                        blurRadius: 6,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                    size: 68,
+                    isDarkSurface: false,
+                    onPressed: widget.onShutterTap,
                   ),
                 ),
 

@@ -68,6 +68,7 @@ flutter:
 
   assets:
     - assets/badges/
+    - assets/objects/
     - assets/samples/
     - assets/config/
 
