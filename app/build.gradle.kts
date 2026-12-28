@@ -43,6 +43,11 @@ android {
         compose = true
     }
 
+    lint {
+        // Work around AGP 8.7.x Lint + lifecycle-livedata-core 2.9.x KaCallableMemberCall ABI mismatch
+        disable += "NullSafeMutableLiveData"
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -73,6 +78,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.exifinterface)
+    implementation(libs.rive.android)
+    implementation(libs.androidx.startup.runtime)
 
     debugImplementation(libs.androidx.ui.tooling)
     testImplementation(libs.junit)
