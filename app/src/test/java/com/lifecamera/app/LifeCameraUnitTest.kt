@@ -11,6 +11,8 @@ import com.lifecamera.app.shaders.BrushedMetalShader
 import com.lifecamera.app.shaders.DarkroomDevelopShader
 import com.lifecamera.app.shaders.MedallionShader
 import com.lifecamera.app.shaders.WalnutDeskShader
+import com.lifecamera.app.ui.components.RiveMechanicalState
+import com.lifecamera.app.ui.components.computeTriggersToFire
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -121,5 +123,37 @@ class LifeCameraUnitTest {
             assertTrue("Shader must declare uResolution", src.contains("uniform float2 uResolution;"))
             assertTrue("Shader must define half4 main(float2", src.contains("half4 main(float2"))
         }
+    }
+
+    @Test
+    fun riveMechanicalTriggerDiffFiresOnlyIncrementedTriggers() {
+        val initial = RiveMechanicalState(
+            booleans = mapOf("isOpen" to false),
+            numbers = mapOf("closure" to 0f),
+            triggers = mapOf("stamp" to 1, "click" to 0),
+        )
+        assertEquals(
+            listOf("stamp"),
+            computeTriggersToFire(emptyMap(), initial.triggers),
+        )
+        // Re-evaluating with same counters should not re-fire
+        assertTrue(
+            computeTriggersToFire(initial.triggers, initial.triggers).isEmpty(),
+        )
+        // Incrementing only 'click' fires only 'click'
+        val nextTriggers = mapOf("stamp" to 1, "click" to 1)
+        assertEquals(
+            listOf("click"),
+            computeTriggersToFire(initial.triggers, nextTriggers),
+        )
+    }
+
+    @Test
+    fun proguardRulesProtectRiveAndStartupRuntime() {
+        val proguard = File("proguard-rules.pro")
+        assertTrue("proguard-rules.pro should exist", proguard.exists())
+        val content = proguard.readText()
+        assertTrue(content.contains("app.rive.runtime.kotlin.**"))
+        assertTrue(content.contains("androidx.startup.Initializer"))
     }
 }

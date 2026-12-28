@@ -1,9 +1,12 @@
 # 人生相机 (`life-camera`)
 
-纯原生 Android 应用（Kotlin + Jetpack Compose + CameraX + Android 13+ AGSL `RuntimeShader`）。
+纯原生 Android 应用（Kotlin + Jetpack Compose + CameraX + Android 13+ AGSL `RuntimeShader` + Rive Android）。
 
 ## 架构特点
 - **原生 SDK 要求**：`minSdk = 33`（Android 13+）、`compileSdk = 35`、`targetSdk = 35`，包名 `com.lifecamera.app`。
+- **Rive 状态机运行期与优雅回退 (`LifeCameraApp` / `RiveMechanicalView`)**：
+  - 在 `LifeCameraApp` 中初始化 `Rive.init(applicationContext)` 并配置 `androidx.startup:startup-runtime` 与 R8/ProGuard 规则保护。
+  - `ui/components/RiveMechanicalView.kt` 封装 `AndroidView` + `RiveAnimationView`、生命周期感知与状态机输入（Boolean/Number/Trigger），支持加载 `res/raw/*.riv` 资产并在未提供 `.riv` 时无缝回退至 AGSL/Canvas 物理渲染。
 - **AGSL 实时材质与光影体系 (`shaders/`)**：
   - `WalnutDeskShader`：程序化胡桃木纹理 + 左上角钨丝台灯光晕衰减 + 微颗粒
   - `BrushedMetalShader`：各向异性拉丝枪灰钛金 / 曜石精钢 / 古董黄铜扫光

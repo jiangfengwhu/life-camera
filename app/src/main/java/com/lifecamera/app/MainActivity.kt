@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             LifeCameraTheme {
-                LifeCameraApp()
+                LifeCameraRoot()
             }
         }
     }
@@ -62,7 +62,7 @@ private data class PendingDevelopSession(
 )
 
 @Composable
-fun LifeCameraApp() {
+fun LifeCameraRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
