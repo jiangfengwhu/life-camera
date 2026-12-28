@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:motor/motor.dart';
 
 import '../theme/vestige_tokens.dart';
+import '../widgets/tactile_sound_engine.dart';
 
 class _FilmSample {
   const _FilmSample({
@@ -193,6 +194,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
     final clamped = idx % _kFilmSamples.length;
     final normalized = clamped < 0 ? clamped + _kFilmSamples.length : clamped;
     HapticFeedback.selectionClick();
+    TactileSoundEngine.instance.play(TactileSound.dialTick);
     _triggerIrisSnap();
     setState(() {
       _pickedBytes = null;
@@ -229,6 +231,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
     if (detent != _lastExposureDetent) {
       _lastExposureDetent = detent;
       HapticFeedback.selectionClick();
+      TactileSoundEngine.instance.play(TactileSound.dialTick);
     }
     setState(() {
       _exposureEv = nextEv;
@@ -241,6 +244,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
     if (widget.isScanning) return;
     if (_slideLiveMode == liveMode) return;
     HapticFeedback.mediumImpact();
+    TactileSoundEngine.instance.play(TactileSound.velvetLatch);
     setState(() => _slideLiveMode = liveMode);
     if (liveMode) {
       unawaited(
@@ -258,6 +262,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
   void _handleRockerToggle(bool cameraMode) {
     if (widget.isScanning) return;
     HapticFeedback.mediumImpact();
+    TactileSoundEngine.instance.play(TactileSound.velvetLatch);
     setState(() {
       _rockerCameraMode = cameraMode;
       _slideLiveMode = true;
@@ -302,6 +307,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
   void _toggleMemoDrawer([bool? open]) {
     if (widget.isScanning) return;
     HapticFeedback.selectionClick();
+    TactileSoundEngine.instance.play(TactileSound.paperFlip);
     final next = open ?? !_memoDrawerOpen;
     setState(() => _memoDrawerOpen = next);
     if (!next) {
@@ -321,6 +327,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
     _noteFocus.unfocus();
     setState(() => _memoDrawerOpen = false);
     HapticFeedback.mediumImpact();
+    TactileSoundEngine.instance.play(TactileSound.shutterClack);
     _triggerIrisSnap();
 
     final sample = _kFilmSamples[_selectedSampleIndex];
@@ -1181,7 +1188,8 @@ class _HorizontalCylinderPainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
 
-    // 1. Base cylindrical body gradient (deep royal anodized plum-indigo with warm top specular)
+    // 1. Base cylindrical body gradient: Gunmetal Brushed Titanium × Warm Brass Specular
+    // Harmonizes with the Leica M6 × Teenage Engineering collector's walnut/brass/leather palette
     canvas.drawRect(
       rect,
       Paint()
@@ -1189,16 +1197,32 @@ class _HorizontalCylinderPainter extends CustomPainter {
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
           colors: [
-            Color(0xFF1A0B3B),
-            Color(0xFF421D8A),
-            Color(0xFF6B39D4),
-            Color(0xFF7B48E8),
-            Color(0xFF5327AD),
-            Color(0xFF1A0B3B),
+            Color(0xFF131519),
+            Color(0xFF3A3E45),
+            Color(0xFF7A7D82),
+            Color(0xFFC8C4BA),
+            Color(0xFF83858A),
+            Color(0xFF3A3E45),
+            Color(0xFF131519),
           ],
-          stops: [0.0, 0.16, 0.38, 0.52, 0.80, 1.0],
+          stops: [0.0, 0.14, 0.34, 0.50, 0.68, 0.86, 1.0],
         ).createShader(rect),
     );
+
+    // Subtle horizontal brushed titanium grain lines
+    final brushLight = Paint()
+      ..color = const Color(0x14FFF4DE)
+      ..strokeWidth = 0.55;
+    final brushDark = Paint()
+      ..color = const Color(0x18090A0C)
+      ..strokeWidth = 0.55;
+    for (double y = 4.0; y < h - 4.0; y += 3.2) {
+      canvas.drawLine(
+        Offset(0, y),
+        Offset(w, y),
+        ((y * 10).round().isEven) ? brushLight : brushDark,
+      );
+    }
 
     // 2. True 3D cylindrical foreshortened ribs (-pi/2 .. +pi/2)
     const int ribCount = 16;
@@ -1212,50 +1236,59 @@ class _HorizontalCylinderPainter extends CustomPainter {
       final sinT = math.sin(theta);
       final cosT = math.cos(theta).clamp(0.0, 1.0);
       final x = w * 0.5 + sinT * (w * 0.5);
-      final ribWidth = (w * 0.5) * stepAngle * cosT * 0.42;
+      final ribWidth = (w * 0.5) * stepAngle * cosT * 0.44;
 
       if (ribWidth < 0.8) continue;
 
-      // Deep machined shadow groove on left edge of rib
+      // Deep machined mechanical shadow groove (#0C0D10) on left edge of rib
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromCenter(
             center: Offset(x - ribWidth * 0.62, h * 0.5),
-            width: math.max(1.2, ribWidth * 0.65),
-            height: h * 0.78,
-          ),
-          const Radius.circular(2.5),
-        ),
-        Paint()
-          ..color = Color.fromARGB(
-            (165 * (0.35 + 0.65 * cosT)).round().clamp(0, 210),
-            12,
-            4,
-            28,
-          ),
-      );
-
-      // Raised 3D rib crown catching studio key light
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromCenter(
-            center: Offset(x + ribWidth * 0.18, h * 0.5),
-            width: math.max(1.0, ribWidth * 0.88),
-            height: h * 0.74,
+            width: math.max(1.2, ribWidth * 0.68),
+            height: h * 0.80,
           ),
           const Radius.circular(2.2),
         ),
         Paint()
-          ..color = Color.fromARGB(
-            (110 * (cosT * cosT)).round().clamp(0, 140),
-            190,
-            165,
-            255,
+          ..color = const Color(0xFF0C0D10).withValues(
+            alpha: (0.42 + 0.50 * cosT).clamp(0.0, 0.92),
           ),
+      );
+
+      // Raised 3D gunmetal titanium rib crown catching warm-cool key light
+      final ribRect = Rect.fromCenter(
+        center: Offset(x + ribWidth * 0.16, h * 0.5),
+        width: math.max(1.1, ribWidth * 0.88),
+        height: h * 0.76,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(ribRect, const Radius.circular(2.0)),
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color.lerp(
+                const Color(0xFF3A3E45),
+                const Color(0xFFE0DACB),
+                (cosT * cosT).clamp(0.0, 1.0),
+              )!
+                  .withValues(alpha: (0.35 + 0.58 * cosT * cosT).clamp(0.0, 0.92)),
+              Color.lerp(
+                const Color(0xFF2B2E34),
+                const Color(0xFFC8C4BA),
+                cosT,
+              )!
+                  .withValues(alpha: (0.28 + 0.48 * cosT).clamp(0.0, 0.80)),
+              const Color(0xFF1A1C21).withValues(alpha: 0.45),
+            ],
+            stops: const [0.0, 0.42, 1.0],
+          ).createShader(ribRect),
       );
     }
 
-    // 3. Broad horizontal studio softbox specular reflection band along upper third
+    // 3. Broad horizontal studio softbox specular reflection band with warm brass kiss
     canvas.drawRect(
       rect,
       Paint()
@@ -1263,17 +1296,72 @@ class _HorizontalCylinderPainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            Color(0x52000000),
-            Color(0x36FFFFFF),
-            Color(0x0AFFFFFF),
-            Color(0x55060212),
-            Color(0x8804010A),
+            Color(0x66060709),
+            Color(0x3AF7EDD8),
+            Color(0x0EFFFFFF),
+            Color(0x520C0D10),
+            Color(0x9607080A),
           ],
-          stops: [0.0, 0.18, 0.45, 0.85, 1.0],
+          stops: [0.0, 0.19, 0.44, 0.82, 1.0],
         ).createShader(rect),
     );
 
-    // 4. Deep cylindrical curvature side occlusion & machined metallic bearing rims
+    // 4. Precision Center Alignment Index Line (Leica Crimson #B83B2E × Antique Brass)
+    // Produces a realistic metallic specular sweep modulated by cylinder rotation phase.
+    final centerX = w * 0.5;
+    final sweepPos = (math.sin(phase * 2.4) * 0.5 + 0.5).clamp(0.0, 1.0);
+    final sweepY = h * (0.14 + sweepPos * 0.72);
+
+    // Subtle recessed groove flanking the center index line
+    canvas.drawLine(
+      Offset(centerX - 1.5, h * 0.08),
+      Offset(centerX - 1.5, h * 0.92),
+      Paint()
+        ..color = const Color(0xAA0C0D10)
+        ..strokeWidth = 1.0,
+    );
+    canvas.drawLine(
+      Offset(centerX + 1.5, h * 0.08),
+      Offset(centerX + 1.5, h * 0.92),
+      Paint()
+        ..color = const Color(0x55E1C386)
+        ..strokeWidth = 0.7,
+    );
+
+    // Leica crimson precision index hairline with moving metallic glint
+    final indexRect = Rect.fromLTWH(centerX - 1.1, h * 0.08, 2.2, h * 0.84);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(indexRect, const Radius.circular(1.0)),
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: const [
+            Color(0xFF7D2219),
+            Color(0xFFB83B2E),
+            Color(0xFFE6A47E),
+            Color(0xFFB83B2E),
+            Color(0xFF6B1C14),
+          ],
+          stops: [
+            0.0,
+            (sweepPos - 0.16).clamp(0.05, 0.82),
+            sweepPos.clamp(0.12, 0.88),
+            (sweepPos + 0.16).clamp(0.18, 0.95),
+            1.0,
+          ],
+        ).createShader(indexRect),
+    );
+    // Tiny specular sparkle traveling along the Leica index line during rotation
+    canvas.drawCircle(
+      Offset(centerX, sweepY),
+      2.0,
+      Paint()
+        ..color = const Color(0xCCFFEBD0)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.0),
+    );
+
+    // 5. Deep cylindrical curvature side occlusion
     canvas.drawRect(
       rect,
       Paint()
@@ -1281,24 +1369,37 @@ class _HorizontalCylinderPainter extends CustomPainter {
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
           colors: [
-            Color(0xCC05020A),
+            Color(0xD808090B),
             Color(0x00000000),
             Color(0x00000000),
-            Color(0xCC05020A),
+            Color(0xD808090B),
           ],
           stops: [0.0, 0.15, 0.85, 1.0],
         ).createShader(rect),
     );
 
-    // Subtle brushed brass bearing seat accents on left & right walls
-    final bearingPaint = Paint()
-      ..color = const Color(0x70D4AF6A)
-      ..strokeWidth = 1.6;
-    canvas.drawLine(Offset(1.0, h * 0.2), Offset(1.0, h * 0.8), bearingPaint);
-    canvas.drawLine(
-      Offset(w - 1.0, h * 0.2),
-      Offset(w - 1.0, h * 0.8),
-      bearingPaint,
+    // 6. Machined Antique Brushed Brass bearing seats on left & right walls
+    // Echoes the warm brass exposure wheel at bottom right
+    final leftBearingRect = Rect.fromLTWH(0, h * 0.12, 4.2, h * 0.76);
+    final rightBearingRect = Rect.fromLTWH(w - 4.2, h * 0.12, 4.2, h * 0.76);
+    final bearingShader = const LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        VestigeTokens.brassPlaqueDark,
+        VestigeTokens.brassPlaqueLight,
+        VestigeTokens.brassPlaqueMid,
+        VestigeTokens.brassPlaqueDark,
+      ],
+      stops: [0.0, 0.28, 0.65, 1.0],
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(leftBearingRect, const Radius.circular(1.5)),
+      Paint()..shader = bearingShader.createShader(leftBearingRect),
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rightBearingRect, const Radius.circular(1.5)),
+      Paint()..shader = bearingShader.createShader(rightBearingRect),
     );
   }
 

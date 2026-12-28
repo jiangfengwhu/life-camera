@@ -12,6 +12,7 @@ import 'package:vestige/services/cloud_moment_repository.dart';
 import 'package:vestige/services/decision_engine.dart';
 import 'package:vestige/state/vestige_store.dart';
 import 'package:vestige/widgets/normal_mapped_badge.dart';
+import 'package:vestige/widgets/tactile_sound_engine.dart';
 
 void _assertAllBadgesAreStrictSquare(WidgetTester tester) {
   final badges = find.byType(NormalMappedBadge);
@@ -495,6 +496,105 @@ void main() {
         // Close sheet
         await tester.tap(find.byKey(const Key('cloud_sheet_close_btn')));
         await tester.pump(const Duration(milliseconds: 300));
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        store.dispose();
+      },
+    );
+  });
+
+  group('第六轮 · 物理微音效降级安全与轻 3D 材质细节回归测试', () {
+    test('TactileSoundEngine degrades gracefully without throwing and respects mute', () async {
+      // 1. Throwing backend must be swallowed silently
+      final failingEngine = TactileSoundEngine.forTesting(
+        backend: (_, _) async => throw StateError('audio hardware unavailable'),
+      );
+      for (final s in TactileSound.values) {
+        expect(() => failingEngine.play(s), returnsNormally);
+      }
+
+      // 2. Recording backend verifies dispatch & mute suppression
+      final played = <TactileSound>[];
+      final recordingEngine = TactileSoundEngine.forTesting(
+        backend: (sound, volume) async {
+          expect(volume, inInclusiveRange(0.0, 1.0));
+          played.add(sound);
+        },
+      );
+      recordingEngine.play(TactileSound.dialTick);
+      recordingEngine.play(TactileSound.shutterClack);
+      recordingEngine.setMuted(true);
+      recordingEngine.play(TactileSound.brassStampThud);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(played, [TactileSound.dialTick, TactileSound.shutterClack]);
+      expect(TactileSound.values.length, 5);
+    });
+
+    testWidgets(
+      'renders vintage photo corner mounts, 3D tilt sheen, loupe engraved brass backplate metadata, and dispatches tactile SFX safely across interactions',
+      (tester) async {
+        tester.view.devicePixelRatio = 3.0;
+        tester.view.physicalSize = const Size(1080, 2400);
+        addTearDown(tester.view.reset);
+
+        final triggeredSounds = <TactileSound>[];
+        TactileSoundEngine.instance.setTestBackend((sound, _) async {
+          triggeredSounds.add(sound);
+        });
+        addTearDown(() => TactileSoundEngine.instance.setTestBackend(null));
+
+        final store = VestigeStore(
+          enableAutoCloudSync: false,
+          decisionModel: const LocalSemanticDecisionModel(
+            simulatedLatency: Duration.zero,
+          ),
+        );
+        await tester.runAsync(() => store.bootstrap());
+
+        await tester.pumpWidget(VestigeApp(store: store));
+        await tester.pump(const Duration(milliseconds: 350));
+
+        // Verify vintage museum triangular photo corner mounts & 3D specular sheen layer
+        expect(find.byKey(const Key('photo_corner_mounts')), findsOneWidget);
+        expect(find.byKey(const Key('print_specular_sheen')), findsOneWidget);
+
+        // Simulate interactive finger press & slight drag on print for 3D tilt + spring rebound
+        final printCenter =
+            tester.getCenter(find.byKey(const Key('passe_partout_bevel_window')));
+        final gesture = await tester.startGesture(printCenter);
+        await tester.pump(const Duration(milliseconds: 80));
+        await gesture.moveTo(printCenter + const Offset(24, -18));
+        await tester.pump(const Duration(milliseconds: 80));
+        await gesture.up();
+        await tester.pump(const Duration(milliseconds: 220));
+
+        // Swipe page triggers paperFlip SFX
+        await tester.drag(find.byType(PageView), const Offset(-320, 0));
+        await tester.pump(const Duration(milliseconds: 450));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(triggeredSounds, contains(TactileSound.paperFlip));
+
+        // Tap relic box -> velvetLatch SFX -> open Loupe -> flip 180° -> verify engraved rarity/patina/resonance metadata
+        await tester.tap(find.byKey(const Key('desk_obj_relic_box')));
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(triggeredSounds, contains(TactileSound.velvetLatch));
+
+        await tester.tap(find.byKey(const Key('vault_hero_relic')));
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.tap(find.byKey(const Key('loupe_flip_btn')));
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(find.byKey(const Key('loupe_brass_backplate')), findsOneWidget);
+        expect(
+          find.byKey(const Key('loupe_backplate_rarity_meta')),
+          findsOneWidget,
+        );
+        expect(find.text('人生相机 · 珍藏印记'), findsOneWidget);
+        _assertNoLegacyBrandOrTotalExposed();
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();

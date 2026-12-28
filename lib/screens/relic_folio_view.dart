@@ -9,6 +9,7 @@ import '../state/vestige_store.dart';
 import '../theme/vestige_tokens.dart';
 import '../widgets/atmosphere_canvas.dart';
 import '../widgets/normal_mapped_badge.dart';
+import '../widgets/tactile_sound_engine.dart';
 
 /// 「人生徽章匣 · 胡桃木丝绒博物馆珍奇收藏箱（Museum Specimen Cabinet）」
 ///
@@ -164,6 +165,9 @@ class _RelicFolioViewState extends State<RelicFolioView> {
                       isPrimary: true,
                       onTap: () {
                         HapticFeedback.selectionClick();
+                        TactileSoundEngine.instance.play(
+                          TactileSound.velvetLatch,
+                        );
                         widget.onBackToAlbum();
                       },
                     ),
@@ -221,6 +225,9 @@ class _RelicFolioViewState extends State<RelicFolioView> {
                             activeRelicId: heroRelic.moment.id,
                             onSelectRelic: (relic) {
                               HapticFeedback.selectionClick();
+                              TactileSoundEngine.instance.play(
+                                TactileSound.velvetLatch,
+                              );
                               if (_activeRelicId == relic.moment.id ||
                                   filtered.length == 1) {
                                 widget.onInspectRelic(relic);
@@ -827,6 +834,7 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
 
   void _toggleFlip() {
     HapticFeedback.lightImpact();
+    TactileSoundEngine.instance.play(TactileSound.velvetLatch);
     setState(() => _showBackplate = !_showBackplate);
   }
 
@@ -884,6 +892,9 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
                     isPrimary: true,
                     onTap: () {
                       HapticFeedback.selectionClick();
+                      TactileSoundEngine.instance.play(
+                        TactileSound.velvetLatch,
+                      );
                       widget.onClose();
                     },
                   ),
@@ -908,6 +919,8 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
                           builder: (context, flipProgress, _) {
                             final angle = flipProgress * math.pi;
                             final isBack = flipProgress >= 0.5;
+                            final flipSheen =
+                                math.sin(angle).abs().clamp(0.0, 1.0);
                             final matrix = Matrix4.identity()
                               ..setEntry(3, 2, 0.0014)
                               ..rotateY(angle);
@@ -919,8 +932,11 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
                                   ? Transform(
                                       alignment: Alignment.center,
                                       transform: Matrix4.rotationY(math.pi),
-                                      child:
-                                          _buildBrushedBrassBackplate(moment, glow),
+                                      child: _buildBrushedBrassBackplate(
+                                        moment,
+                                        glow,
+                                        flipSheen: flipSheen,
+                                      ),
                                     )
                                   : _buildFrontSpecimen(moment, glow),
                             );
@@ -1070,8 +1086,13 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
   }
 
   /// Laser-engraved Brushed Brass Backplate displaying unlock date, location,
-  /// original life memory text, patina mark, and 「人生相机 · 珍藏印记」.
-  Widget _buildBrushedBrassBackplate(CloudMomentSpec moment, Color glow) {
+  /// rarity, patina & resonance count, original life memory excerpt, and
+  /// hallmarked 「人生相机」 signature.
+  Widget _buildBrushedBrassBackplate(
+    CloudMomentSpec moment,
+    Color glow, {
+    double flipSheen = 0.0,
+  }) {
     final primaryMemory =
         widget.memories.isNotEmpty ? widget.memories.first : null;
     final dateText = _formatDate(
@@ -1085,6 +1106,8 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
         : (widget.relic.lastReason.isNotEmpty
             ? widget.relic.lastReason
             : moment.poeticInscription);
+    final rarityAndPatina =
+        '${moment.rarity.chineseName} · ${widget.relic.patina.label} · 共鸣 ${widget.relic.resonanceCount} 次';
 
     return GestureDetector(
       key: const Key('loupe_brass_backplate'),
@@ -1102,109 +1125,160 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
                 shape: BoxShape.circle,
                 gradient: RadialGradient(
                   colors: [
-                    glow.withValues(alpha: 0.22),
+                    glow.withValues(alpha: 0.24),
                     glow.withValues(alpha: 0.06),
                     const Color(0x000B0B0D),
                   ],
-                  stops: const [0.0, 0.55, 1.0],
+                  stops: const [0.0, 0.56, 1.0],
                 ),
               ),
             ),
-            // Solid Brushed Antique Brass Coin Backplate
-            Container(
-              width: 214,
-              height: 214,
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    Color(0xFFEDD399),
-                    VestigeTokens.brassPlaqueMid,
-                    Color(0xFF8C692F),
-                    Color(0xFFCFA962),
-                  ],
-                  stops: [0.0, 0.36, 0.72, 1.0],
-                ),
-                border: Border.all(
-                  color: const Color(0xCCFFF2C9),
-                  width: 1.6,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: glow.withValues(alpha: 0.24),
-                    blurRadius: 28,
+            // Strict 1:1 Solid Brushed Antique Brass Coin Backplate with reeded edge
+            SizedBox.square(
+              dimension: 222,
+              child: AspectRatio(
+                aspectRatio: 1.0,
+                child: Container(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Color(0xFFF0D89E),
+                        VestigeTokens.brassPlaqueLight,
+                        VestigeTokens.brassPlaqueMid,
+                        Color(0xFF8C692F),
+                        Color(0xFFD2AE68),
+                      ],
+                      stops: [0.0, 0.24, 0.52, 0.80, 1.0],
+                    ),
+                    border: Border.all(
+                      color: const Color(0xDDFFF4CF),
+                      width: 1.6,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: glow.withValues(alpha: 0.26),
+                        blurRadius: 28,
+                      ),
+                      const BoxShadow(
+                        color: Color(0xD6040302),
+                        blurRadius: 18,
+                        offset: Offset(0, 9),
+                      ),
+                    ],
                   ),
-                  const BoxShadow(
-                    color: Color(0xCC040302),
-                    blurRadius: 16,
-                    offset: Offset(0, 8),
+                  clipBehavior: Clip.antiAlias,
+                  child: CustomPaint(
+                    painter: _BrassBackplateCoinPainter(flipSheen: flipSheen),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: VestigeTokens.walnutDeep
+                                .withValues(alpha: 0.44),
+                            width: 0.9,
+                          ),
+                        ),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: SizedBox(
+                            width: 158,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  dateText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: VestigeTokens.archivalMeta.copyWith(
+                                    fontSize: 9.8,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 1.5,
+                                    color: VestigeTokens.walnutDeep,
+                                    shadows: const [
+                                      Shadow(
+                                        color: Color(0x70FFF6D8),
+                                        offset: Offset(0, 0.6),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  locationText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: VestigeTokens.microLabel.copyWith(
+                                    fontSize: 8.6,
+                                    fontWeight: FontWeight.w500,
+                                    color: VestigeTokens.walnutDeep
+                                        .withValues(alpha: 0.86),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  rarityAndPatina,
+                                  key: const Key('loupe_backplate_rarity_meta'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: VestigeTokens.microLabel.copyWith(
+                                    fontSize: 8.2,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.8,
+                                    color: const Color(0xFF4A2B11),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Container(
+                                  width: 34,
+                                  height: 0.85,
+                                  color: VestigeTokens.walnutDeep
+                                      .withValues(alpha: 0.45),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  storyText,
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: VestigeTokens.microLabel.copyWith(
+                                    fontSize: 9.8,
+                                    height: 1.44,
+                                    fontWeight: FontWeight.w600,
+                                    color: VestigeTokens.walnutDeep,
+                                  ),
+                                ),
+                                const SizedBox(height: 7),
+                                Text(
+                                  '人生相机 · 珍藏印记',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: VestigeTokens.microLabel.copyWith(
+                                    fontSize: 8.2,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 1.5,
+                                    color: VestigeTokens.walnutDeep
+                                        .withValues(alpha: 0.80),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                ],
-              ),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: VestigeTokens.walnutDeep.withValues(alpha: 0.38),
-                    width: 0.9,
-                  ),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      dateText,
-                      style: VestigeTokens.archivalMeta.copyWith(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.5,
-                        color: VestigeTokens.walnutDeep,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      locationText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: VestigeTokens.microLabel.copyWith(
-                        fontSize: 8.5,
-                        color: VestigeTokens.walnutDeep.withValues(alpha: 0.78),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      width: 28,
-                      height: 0.8,
-                      color: VestigeTokens.walnutDeep.withValues(alpha: 0.42),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      storyText,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: VestigeTokens.microLabel.copyWith(
-                        fontSize: 10.2,
-                        height: 1.48,
-                        fontWeight: FontWeight.w500,
-                        color: VestigeTokens.walnutDeep,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '${widget.relic.patina.label} · 人生相机',
-                      style: VestigeTokens.microLabel.copyWith(
-                        fontSize: 8.5,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 1.4,
-                        color: VestigeTokens.walnutDeep.withValues(alpha: 0.76),
-                      ),
-                    ),
-                  ],
                 ),
               ),
             ),
@@ -1212,6 +1286,69 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
         ),
       ),
     );
+  }
+}
+
+class _BrassBackplateCoinPainter extends CustomPainter {
+  const _BrassBackplateCoinPainter({required this.flipSheen});
+
+  final double flipSheen;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.shortestSide / 2;
+
+    // Fine concentric lathe-turned brushed brass grooves
+    final ringPaint = Paint()
+      ..color = const Color(0x164A3412)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.6;
+    for (double r = radius * 0.28; r < radius - 4; r += 5.5) {
+      canvas.drawCircle(center, r, ringPaint);
+    }
+
+    // Perimeter coin reeding micro-notches around the rim
+    final reedPaint = Paint()
+      ..color = const Color(0x523B260F)
+      ..strokeWidth = 0.9;
+    const ticks = 48;
+    for (int i = 0; i < ticks; i++) {
+      final a = (i / ticks) * math.pi * 2;
+      final p1 = Offset(
+        center.dx + math.cos(a) * (radius - 7.5),
+        center.dy + math.sin(a) * (radius - 7.5),
+      );
+      final p2 = Offset(
+        center.dx + math.cos(a) * (radius - 3.0),
+        center.dy + math.sin(a) * (radius - 3.0),
+      );
+      canvas.drawLine(p1, p2, reedPaint);
+    }
+
+    // Dynamic metallic spotlight sheen during 180° Y-axis flip
+    final rect = Offset.zero & size;
+    final sheenAlpha = (0.14 + flipSheen * 0.28).clamp(0.10, 0.42);
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment(-1.0 + flipSheen * 0.6, -0.8),
+          end: Alignment(1.0 - flipSheen * 0.4, 0.8),
+          colors: [
+            const Color(0x00FFF6DC),
+            Color.fromARGB((sheenAlpha * 255).round(), 255, 248, 224),
+            const Color(0x00FFF6DC),
+          ],
+          stops: const [0.18, 0.50, 0.82],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _BrassBackplateCoinPainter oldDelegate) {
+    return (oldDelegate.flipSheen - flipSheen).abs() > 0.005;
   }
 }
 
