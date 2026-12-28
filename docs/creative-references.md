@@ -1,0 +1,56 @@
+# 创意与交互标杆参考索引（Creative References）
+
+本文档收录「人生相机（Life Camera）」在视觉质感、机械交互、银盐相纸手账排版及无渐隐 3D 物理转场设计过程中调研并验证的 iOS 标杆应用与动效视频参考。
+
+> **维护约定**：本仓库**不提交 `.mp4` 二进制**，仅维护精确链接索引，每轮调研持续增量更新。
+
+---
+
+## 1. 相机与实体硬件（Camera）
+
+| 应用 | 核心参考点 | 60fps.design 页面 | 视频直链（MP4） |
+| --- | --- | --- | --- |
+| **(Not Boring) Camera** | 3D 机械相机背板、实体滚轮、对焦环与硬件弹性反馈 | https://60fps.design/apps/not-boring-camera | https://video.gumlet.io/66b49d08225b7b88f78b7b44/68412d36ed94500acc2f08dd/main.mp4 |
+| **Pico Cam** | 下拉实体相机机身 + 物理槽口出片与渐进显影 | https://60fps.design/apps/pico-cam | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6a3622125c94624b7754907f/main.mp4 |
+| **Roll Camera** | 3D 实体盒盖掀开、胶卷罐弹出与装入机制 | https://60fps.design/apps/roll-camera | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6a016437347cfac89d934611/main.mp4 |
+| **Biscuit Camera** | 相机画框形态与动态取景色彩呼应 | https://60fps.design/apps/biscuit-camera | https://video.gumlet.io/66b49d08225b7b88f78b7b44/698750634db88a967f4cba2b/main.mp4 |
+| **Halide Mark II** | 专业光学取景框与克制触感控件 | https://60fps.design/apps/halide-mark-ii | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66be40a0131e88d4acae0b7b/main.mp4 |
+
+---
+
+## 2. 图片、相册与视觉叙事（Photo）
+
+| 应用 | 核心参考点 | 60fps.design 页面 | 视频直链（MP4） |
+| --- | --- | --- | --- |
+| **Retro** | 真实 3D 纸张卷边翻页、柱面折痕高光与圆形徽章物理弹出 | https://60fps.design/apps/retro | 纸张翻页：https://video.gumlet.io/66b49d08225b7b88f78b7b44/66b5f9f7225b7b88f794e061/main.mp4<br>圆形物件弹出：https://video.gumlet.io/66b49d08225b7b88f78b7b44/696c8ceb05ff587e8d288e4d/main.mp4 |
+| **Unfold** | 画册拼贴排版、相纸边框与视觉层次 | https://60fps.design/apps/unfold | https://video.gumlet.io/66b49d08225b7b88f78b7b44/67bdf4784d0a34254a956402/main.mp4 |
+| **Apple Photos** | 原生相册手势与画幅焦点交互 | https://60fps.design/apps/photos | https://video.gumlet.io/66b49d08225b7b88f78b7b44/67601ea84d77f4a9e921b093/main.mp4 |
+
+---
+
+## 3. 文字、手账与极简排版（Text & Journal）
+
+| 应用 | 核心参考点 | 60fps.design 页面 | 视频直链（MP4） |
+| --- | --- | --- | --- |
+| **Ben Journal** | 手写墨迹落字与极简桌面悬浮卡片 | https://60fps.design/apps/ben-journal | https://video.gumlet.io/66b49d08225b7b88f78b7b44/69343a3503bcee22ddd040bf/main.mp4 |
+| **Bear** | 高克制编辑排版、留白呼吸感与下拉交互 | https://60fps.design/apps/bear | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6718ee95f6cc61d7e4facedd/main.mp4 |
+| **Dayrise** | 实体横向日期刻度尺与层叠景深卡片 | https://60fps.design/apps/dayrise | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6b005eb698a74c685f8a4d86/main.mp4 |
+
+---
+
+## 4. 拟物器物、物理阻尼与无渐隐转场（Tactile & Motion）
+
+| 应用 | 核心参考点 | 60fps.design 页面 | 视频直链（MP4） |
+| --- | --- | --- | --- |
+| **District** | 机械光圈快门帘幕与 3D 空间推入转场 | https://60fps.design/apps/district | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6b2a803d0775a9b97bbef0ed/main.mp4 |
+| **Baristro** | 3D 金属旋钮物理弹簧阻尼与刻度吸附 | https://60fps.design/apps/baristro | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6b005eb6c442db95b94578c4/main.mp4 |
+| **(Not Boring) Vibes** | 连续 3D 景深推进沉浸转场 | https://60fps.design/apps/not-boring-vibes | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66b8e62f9672bd0f1452bd5d/main.mp4 |
+| **MD Vinyl** | 拉丝金属唱臂摆动与唱片径向各向异性反光 | https://60fps.design/apps/md-vinyl | https://video.gumlet.io/66b49d08225b7b88f78b7b44/675678ae5222d1a7afd8c4d0/main.mp4 |
+| **Cassette** | 实体磁带盒滑入机械卡槽的连续动效 | https://60fps.design/apps/cassette | https://video.gumlet.io/66b49d08225b7b88f78b7b44/68b82a35b93575e68ecb2562/main.mp4 |
+
+---
+
+## 增量更新说明
+
+- 后续每轮创意与交互调研如新增标杆参考，请直接按上述四个分类追加记录至对应表格中。
+- 严禁向仓库提交 `.mp4` / `.mov` 等大体积视频二进制文件，确保所有条目均保留可溯源的来源页面链接与可直接访问的视频直链。

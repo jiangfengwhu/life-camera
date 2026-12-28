@@ -22,3 +22,8 @@
 ```
 
 构建产物位于 `app/build/outputs/apk/release/app-release.apk`（已配置 debug 签名，可直接安装至真机或模拟器）。
+
+## 创意与交互参考
+
+- 标杆应用与动效视频链接索引见 [`docs/creative-references.md`](docs/creative-references.md)（按相机、图片、文字、物理交互与转场分类维护）。
+
