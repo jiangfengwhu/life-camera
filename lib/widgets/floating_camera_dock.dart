@@ -123,7 +123,7 @@ class _FloatingCameraDockState extends State<FloatingCameraDock> {
                     key: const Key('dock_chronicle_btn'),
                     alignment: CrossAxisAlignment.start,
                     primaryLabel: pageCode,
-                    secondaryLabel: '岁印册',
+                    secondaryLabel: '人生册',
                     accentColor: VestigeTokens.pineInk,
                     onTap: () {
                       HapticFeedback.selectionClick();

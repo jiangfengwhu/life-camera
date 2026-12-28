@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -34,8 +35,23 @@ void _assertAllBadgesAreStrictSquare(WidgetTester tester) {
   }
 }
 
+void _assertNoLegacyBrandOrTotalExposed() {
+  expect(find.textContaining('岁印'), findsNothing);
+  expect(find.textContaining('VESTIGE'), findsNothing);
+  expect(find.textContaining('/ 100'), findsNothing);
+  expect(find.textContaining('/100'), findsNothing);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('dev.fluttercommunity.plus/sensors/accelerometer'),
+      (call) async => null,
+    );
+  });
 
   group('100 Life Experiences Cloud Manifest & Decision Engine', () {
     test(
@@ -182,7 +198,6 @@ void main() {
             capturedRequest?['questions'] as Map<String, dynamic>;
         final criteria = (questions['matched_moment']
             as Map<String, dynamic>)['criteria'] as Map<String, dynamic>;
-        // 100 experiences + 1 zzz_no_match catch-all = 101 choice options
         expect(criteria.length, 101);
         expect(res.triggered, isTrue);
         expect(res.moment?.id, 'exp_013_first_flight');
@@ -191,7 +206,7 @@ void main() {
     );
   });
 
-  group('Vestige Redesigned UI (1080x2400 Portrait)', () {
+  group('人生相机 · Collector Atelier Desk Redesign (1080x2400 Portrait)', () {
     Future<VestigeStore> createBootstrappedStore(WidgetTester tester) async {
       final store = VestigeStore(
         enableAutoCloudSync: false,
@@ -210,7 +225,7 @@ void main() {
     }
 
     testWidgets(
-      'Chronicle renders masthead, horizontal parallax pages, strict 1:1 PBR badge, and never exposes 100 total',
+      'Walnut Atelier Desk renders inlaid brass nameplate, staggered silver-halide print stack, 3 physical 3D objects, strict 1:1 badges, and unified 人生相机 brand',
       (tester) async {
         configure1080x2400(tester);
         final store = await createBootstrappedStore(tester);
@@ -218,44 +233,52 @@ void main() {
         await tester.pumpWidget(VestigeApp(store: store));
         await tester.pump(const Duration(milliseconds: 350));
 
-        // Masthead & page index (user memory pages, NOT catalog total)
-        expect(find.text('岁印'), findsOneWidget);
-        expect(find.text('VESTIGE'), findsOneWidget);
+        // App title & inlaid brass nameplate
+        final widgetsApp = tester.widget<WidgetsApp>(find.byType(WidgetsApp));
+        expect(widgetsApp.title, '人生相机');
+        expect(find.byKey(const Key('atelier_brass_nameplate')), findsOneWidget);
+        expect(find.text('人生相机'), findsWidgets);
         expect(find.byKey(const Key('chronicle_page_index')), findsOneWidget);
-        expect(find.text('云端星谱'), findsOneWidget);
-        expect(find.textContaining('橘子色的潮汐'), findsOneWidget);
+        expect(find.text('№ 01 / 03'), findsOneWidget);
 
-        // Frameless Sculptural Shutter Bar engraved triggers (NO catalog total)
-        expect(find.text('岁印册'), findsOneWidget);
-        expect(find.text('典藏 · 2'), findsOneWidget);
-        expect(find.byKey(const Key('dock_shutter_btn')), findsOneWidget);
-        expect(find.byType(MechanicalShutterButton), findsOneWidget);
+        // Staggered print stack + 45° Passe-Partout bevel + tabletop memo slip
+        expect(find.byKey(const Key('peeking_print_layer_2')), findsOneWidget);
+        expect(find.byKey(const Key('peeking_print_layer_3')), findsOneWidget);
         expect(
           find.byKey(const Key('passe_partout_bevel_window')),
           findsOneWidget,
         );
+        expect(find.text('人生手记'), findsOneWidget);
+        expect(find.textContaining('橘子色的潮汐'), findsOneWidget);
 
-        // Strict 1:1 PBR badge ratio assertion
+        // 3 physical 3D desk objects replace traditional bottom nav bar
+        expect(find.byKey(const Key('desk_obj_relic_box')), findsOneWidget);
+        expect(find.byKey(const Key('desk_obj_camera')), findsOneWidget);
+        expect(find.byKey(const Key('desk_obj_astrolabe')), findsOneWidget);
+        expect(find.text('已藏 2 枚'), findsOneWidget);
+        expect(find.text('徽章匣'), findsOneWidget);
+        expect(find.text('星谱'), findsOneWidget);
+
         _assertAllBadgesAreStrictSquare(tester);
+        _assertNoLegacyBrandOrTotalExposed();
 
-        // Horizontal swipe to second memory page
+        // Horizontal swipe pushes top print aside to reveal second memory print
         await tester.drag(find.byType(PageView), const Offset(-320, 0));
         await tester.pump(const Duration(milliseconds: 450));
         await tester.pump(const Duration(milliseconds: 450));
 
-        expect(find.text('02 / 03'), findsWidgets);
+        expect(find.text('№ 02 / 03'), findsOneWidget);
         expect(find.textContaining('街角咖啡馆变成了孤岛'), findsOneWidget);
-        expect(find.textContaining('/ 100'), findsNothing);
-        expect(find.textContaining('/100'), findsNothing);
+        _assertNoLegacyBrandOrTotalExposed();
 
-        // Upward swipe from bottom sculptural bar lifts open the Relic Vault
+        // Swiping up on bottom desk objects opens the Museum Specimen Cabinet
         await tester.drag(
           find.byKey(const Key('dock_swipe_up_vault_area')),
           const Offset(0, -140),
         );
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 300));
-        expect(find.text('无界典藏'), findsOneWidget);
+        expect(find.text('人生徽章匣'), findsOneWidget);
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
@@ -264,7 +287,7 @@ void main() {
     );
 
     testWidgets(
-      'Relic Vault displays Hero Spotlight Pedestal & Velvet Relic Tray without total, enforces 1:1 PBR badges, and opens 3D Loupe',
+      'Museum Specimen Cabinet renders walnut frame, riveted brass plaque, strict 1:1 badges, and flips to laser-engraved brushed brass backplate in 3D Loupe',
       (tester) async {
         configure1080x2400(tester);
         final store = await createBootstrappedStore(tester);
@@ -272,26 +295,31 @@ void main() {
         await tester.pumpWidget(VestigeApp(store: store));
         await tester.pump(const Duration(milliseconds: 300));
 
-        // Open Relic Vault from engraved right trigger
-        await tester.tap(find.byKey(const Key('dock_vault_btn')));
+        // Tap left 3D walnut relic box to open Museum Specimen Cabinet
+        await tester.tap(find.byKey(const Key('desk_obj_relic_box')));
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 300));
 
-        expect(find.text('无界典藏'), findsOneWidget);
-        expect(find.text('已唤醒 2 枚岁印'), findsOneWidget);
-        expect(find.text('丝绒展盘'), findsOneWidget);
+        expect(
+          find.byKey(const Key('museum_walnut_cabinet_frame')),
+          findsOneWidget,
+        );
+        expect(find.text('人生徽章匣'), findsOneWidget);
+        expect(find.text('已藏 2 枚人生徽章'), findsOneWidget);
+        expect(find.text('丝绒抽屉格'), findsOneWidget);
         expect(find.byKey(const Key('vault_hero_relic')), findsOneWidget);
         expect(
           find.byKey(const Key('vault_recessed_velvet_well')),
           findsOneWidget,
         );
-        expect(find.textContaining('/ 100'), findsNothing);
-        expect(find.textContaining('/100'), findsNothing);
-
-        // Strict 1:1 PBR badge assertion across Hero Pedestal & Velvet Relic Tray
+        expect(
+          find.byKey(const Key('vault_engraved_brass_plaque')),
+          findsOneWidget,
+        );
+        _assertNoLegacyBrandOrTotalExposed();
         _assertAllBadgesAreStrictSquare(tester);
 
-        // Filter by 鎏金 via Tokyo Museum hairline index
+        // Filter by 鎏金
         await tester.tap(find.text('鎏金').first);
         await tester.pump(const Duration(milliseconds: 250));
         expect(
@@ -299,15 +327,21 @@ void main() {
           findsOneWidget,
         );
 
-        // Open 3D Loupe from Hero Spotlight Pedestal and flip to engraved backplate
+        // Pick up medallion into 3D Loupe & flip 180° to brushed brass backplate
         await tester.tap(find.byKey(const Key('vault_hero_relic')));
         await tester.pump(const Duration(milliseconds: 350));
         expect(find.byKey(const Key('loupe_flip_btn')), findsOneWidget);
+        expect(find.text('翻看背面铭文'), findsOneWidget);
         _assertAllBadgesAreStrictSquare(tester);
+        _assertNoLegacyBrandOrTotalExposed();
 
         await tester.tap(find.byKey(const Key('loupe_flip_btn')));
-        await tester.pump(const Duration(milliseconds: 450));
-        expect(find.text('轻触翻回正面赏光'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(const Key('loupe_brass_backplate')), findsOneWidget);
+        expect(find.text('翻回正面赏光'), findsOneWidget);
+        expect(find.textContaining('人生相机'), findsWidgets);
+        _assertNoLegacyBrandOrTotalExposed();
 
         // Close Loupe
         await tester.tap(find.byKey(const Key('loupe_close_btn')));
@@ -320,7 +354,7 @@ void main() {
     );
 
     testWidgets(
-      'Darkroom Capture renders Rangefinder viewfinder & 35mm film strip, develops milestone into Awakening Ceremony',
+      'Physical Camera Back darkroom develops milestone into Red-Light Developing & Interactive 3D Brass Stamp Ceremony',
       (tester) async {
         configure1080x2400(tester);
         final store = await createBootstrappedStore(tester);
@@ -328,42 +362,66 @@ void main() {
         await tester.pumpWidget(VestigeApp(store: store));
         await tester.pump(const Duration(milliseconds: 300));
 
-        // Open Darkroom via sculptural brass mechanical shutter ring
-        await tester.tap(find.byKey(const Key('dock_shutter_btn')));
+        // Tap center 3D vintage rangefinder camera to enter Physical Camera Back
+        await tester.tap(find.byKey(const Key('desk_obj_camera')));
         await tester.pump(const Duration(milliseconds: 350));
 
-        expect(find.text('退出暗房'), findsOneWidget);
-        expect(find.text('本地决策引擎'), findsOneWidget);
-        expect(find.text('35MM · ISO 400'), findsOneWidget);
+        expect(find.byKey(const Key('camera_back_top_plate')), findsOneWidget);
+        expect(find.text('工作台'), findsOneWidget);
+        expect(find.byKey(const Key('camera_exp_counter')), findsOneWidget);
+        expect(find.text('EXP'), findsOneWidget);
+        expect(find.text('03'), findsOneWidget);
         expect(
           find.byKey(const Key('darkroom_anodized_viewfinder')),
           findsOneWidget,
         );
+        expect(
+          find.byKey(const Key('darkroom_haptic_film_dial')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('camera_memo_holder')), findsOneWidget);
         expect(find.byType(MechanicalShutterButton), findsOneWidget);
         expect(find.text('01A'), findsOneWidget);
         expect(find.text('02A'), findsOneWidget);
         expect(find.text('03A'), findsOneWidget);
-        expect(find.text('显影入册'), findsOneWidget);
+        expect(find.text('04A'), findsOneWidget);
+        _assertNoLegacyBrandOrTotalExposed();
 
-        // Switch 35mm film strip sample to trigger 8-blade mechanical iris aperture snap
+        // Switch film dial to 02A
         await tester.tap(find.byKey(const Key('film_strip_02A')));
         await tester.pump(const Duration(milliseconds: 120));
         await tester.pump(const Duration(milliseconds: 220));
 
-        // Tap slash-separated inspiration prompt to populate milestone caption
+        // Tap first-time milestone inspiration tag in Film Box Memo Holder
         await tester.tap(find.text('第一次坐飞机'));
         await tester.pump(const Duration(milliseconds: 150));
 
-        // Submit memory via sculptural brass shutter release
+        // Press mechanical brass shutter release
         await tester.tap(find.byKey(const Key('darkroom_develop_btn')));
         await tester.pump(const Duration(milliseconds: 200));
-        await tester.pump(const Duration(milliseconds: 1500));
 
-        // Awakening Ceremony should appear with strict 1:1 PBR badge & 「封存入匣」 CTA
-        expect(find.text('封存入匣'), findsOneWidget);
+        // Phase 1: Darkroom Red-Light Developing Tray
+        expect(find.text('暗房红光显影中…'), findsOneWidget);
+        _assertNoLegacyBrandOrTotalExposed();
+
+        // Advance past 850ms red-light developing to Phase 2: Interactive 3D Brass Stamp Ritual
+        await tester.pump(const Duration(milliseconds: 950));
+        expect(find.byKey(const Key('ceremony_brass_stamp')), findsOneWidget);
+        expect(
+          find.text('长按压下黄铜印章，铸就人生印记（或轻触落印）'),
+          findsOneWidget,
+        );
+
+        // Press / tap the floating 3D brass stamp to stamp down & reveal 1:1 medallion
+        await tester.tap(find.byKey(const Key('ceremony_brass_stamp')));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(milliseconds: 1200));
+
+        expect(find.text('收入人生画册'), findsOneWidget);
         _assertAllBadgesAreStrictSquare(tester);
+        _assertNoLegacyBrandOrTotalExposed();
 
-        // Seal into vault
+        // Seal into life album
         await tester.tap(find.byKey(const Key('ceremony_seal_btn')));
         await tester.pump(const Duration(milliseconds: 500));
         expect(store.collectedCount, 3);
@@ -376,7 +434,7 @@ void main() {
     );
 
     testWidgets(
-      'Cloud Manifest Sheet displays version, triggers cloud hot-sync, and exposes Decision 2 controls',
+      'Astrolabe Pocket Watch opens Cloud Manifest Sheet, triggers cloud hot-sync, and exposes Decision 2 controls',
       (tester) async {
         configure1080x2400(tester);
         final store = await createBootstrappedStore(tester);
@@ -384,8 +442,8 @@ void main() {
         await tester.pumpWidget(VestigeApp(store: store));
         await tester.pump(const Duration(milliseconds: 300));
 
-        // Open Cloud Manifest Sheet from masthead status capsule
-        await tester.tap(find.byKey(const Key('masthead_cloud_btn')));
+        // Tap right 3D brass astrolabe pocket watch
+        await tester.tap(find.byKey(const Key('desk_obj_astrolabe')));
         await tester.pump(const Duration(milliseconds: 300));
 
         expect(find.text('云控星谱与引擎'), findsOneWidget);
@@ -394,6 +452,7 @@ void main() {
         expect(find.byKey(const Key('cloud_api_key_input')), findsOneWidget);
         expect(find.byKey(const Key('cloud_endpoint_input')), findsOneWidget);
         expect(find.byKey(const Key('cloud_test_conn_btn')), findsOneWidget);
+        _assertNoLegacyBrandOrTotalExposed();
 
         // Trigger Cloud Hot Sync
         await tester.tap(find.byKey(const Key('cloud_hot_sync_btn')));

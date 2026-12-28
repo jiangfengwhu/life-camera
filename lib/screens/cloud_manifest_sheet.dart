@@ -194,11 +194,11 @@ class _CloudManifestSheetState extends State<CloudManifestSheet> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'CLOUD MANIFEST & ENGINE',
+                                '人生相机 · 云端星谱',
                                 style: VestigeTokens.darkArchivalMeta.copyWith(
                                   fontSize: 9.5,
                                   color: VestigeTokens.shimmerGold,
-                                  letterSpacing: 2.6,
+                                  letterSpacing: 2.4,
                                 ),
                               ),
                               const SizedBox(height: 3),
