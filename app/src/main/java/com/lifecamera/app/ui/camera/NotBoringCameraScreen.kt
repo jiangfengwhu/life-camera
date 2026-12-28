@@ -1,47 +1,37 @@
 package com.lifecamera.app.ui.camera
 
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.view.PreviewView
+import android.graphics.Color as AndroidColor
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,52 +39,49 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
-import com.lifecamera.app.data.PhotoStorage
-import com.lifecamera.app.ui.motion.LifeCameraMotion
+import com.lifecamera.app.shaders.FocusGearRingShader
+import com.lifecamera.app.shaders.KnurledCylinderWheelShader
+import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.theme.LifeFonts
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
+import kotlin.math.atan2
+import kotlin.math.roundToInt
 
 /**
- * 形态 B：(Not Boring) Camera 全屏专业机身（9×16 网格 100% 像素级静态还原，纯摄影无文字输入）：
- * - 一体成型哑光黑曜石 CNC 机身（#1F1C20），所有控件嵌入 #020003–#050004 深凹井槽，具备顶缘 1px 受光 + 底部深黑落影 + 外圈暗沟
- * - R01.5–R04.2 顶部操控甲板：
- *   - 左侧双哑光石墨圆键（上：双滑杆/收起返回 Pico Cam；下：粗体几何 M / A）
- *   - 居中横向 3D 电光紫风格/LUT 滚轮（宽 37.8% W，10 道垂直防滑铣槽，切换 CLASSIC / WES / FUJI / B&W）
- *   - 右侧竖向机械闪光灯拨杆（开启态烈焰橙红荧光槽 #FF4916 + 纯白闪电标）
- * - R04.5–R12.5 中央光学黑 3:4 取景器（宽 86.3% W，圆角 16dp，极细 1px 3×3 九宫格 + 底部单行等宽 JetBrainsMono HUD）
- * - R12.8–R15.9 底部触感甲板：
- *   - 左侧竖向镜头焦段滑块槽（0.5× / 1× / 2× / 5×）
- *   - 居中超大陶瓷白微拱实体快门（直径 37.9% W + 居中蚀刻深石墨 +）
- *   - 右侧竖向琥珀橙 3D 曝光/手动滚轮（12 道横向立体棱齿 + 井壁暖橙环境反光）
+ * 形态 B：(Not Boring) Camera 专业机身五大核心硬件控件与 AGSL 渲染组件库：
+ * - 顶部电光紫 10 齿横向滚轮（AGSL KnurledCylinderWheelShader + WheelFlingDecay + WheelDetentSnapSpring）
+ * - 顶部右侧烈焰橙红闪光拨杆（FlashToggleThrowSpring + >=0.12f 点亮 + 103% 机械止动过冲 + 过 0.5f 触觉）
+ * - 底部左侧竖向焦段滑槽（ZoomTrackSlideSpring + 速度挤压形变 + 联动取景玻璃 OpticalLensBounceSpring）
+ * - 底部居中陶瓷白 `+` 快门键（ProShutterPressSpring 0.92×/+3dp + 基坑内光衰减 40% + ProShutterReboundSpring）
+ * - 底部右侧琥珀 12 齿竖向曝光滚轮（AGSL + 惯性滑行 + 磁吸落槽 + uAmbientGlow 0.28f→0.48f）
+ * - M 模式 3D 珊瑚红 24 齿手动对焦环（FocusGearRingShader + 两段式 167ms 实体弹出 + 环形拖拽旋转）
+ *
+ * 注：主容器已统一收拢至 `DualFormCameraHost.kt`，保留此入口用于向后兼容。
  */
 @Composable
 fun NotBoringCameraScreen(
@@ -105,548 +92,83 @@ fun NotBoringCameraScreen(
     onPhotoCaptured: (photoFile: File) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
-    val density = LocalDensity.current.density
-
-    var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
-    var focusPoint by remember { mutableStateOf<Offset?>(null) }
-    var isShutterPressed by remember { mutableStateOf(false) }
-
-    // 风格滚轮瞬态刻度尺控制（物理缩放/位移显隐，无渐隐）
-    var styleHudVisible by remember { mutableStateOf(false) }
-    var styleHudVersion by remember { mutableStateOf(0) }
-    var lutWheelPhase by remember { mutableFloatStateOf(0f) }
-    var expWheelPhase by remember { mutableFloatStateOf(0f) }
-
-    val shutterCurtainAlpha = remember { Animatable(0f) }
-    val viewfinderPulseAlpha = remember { Animatable(0f) }
-
-    val shutterScale by animateFloatAsState(
-        targetValue = if (isShutterPressed) 0.93f else 1f,
-        animationSpec = LifeCameraMotion.ShutterReleaseSpring,
-        label = "pro_shutter_scale",
+    // 委派给统一共享取景器宿主，确保任何路径进入均遵守零黑帧、零渐隐红线
+    val picoAnim = remember { Animatable(1f) }
+    val proAnim = remember { Animatable(openProgress.coerceIn(0f, 1f)) }
+    LaunchedEffect(openProgress) {
+        proAnim.snapTo(openProgress.coerceIn(0f, 1f))
+    }
+    DualFormCameraHost(
+        cameraMode = CameraFormMode.PRO_FULLSCREEN,
+        picoOpenAnim = picoAnim,
+        proExpandAnim = proAnim,
+        session = session,
+        memories = emptyList(),
+        tactile = tactile,
+        onClose = onCollapseToPico,
+        onExpandToPro = {},
+        onCollapseToPico = onCollapseToPico,
+        onPhotoCaptured = onPhotoCaptured,
+        modifier = modifier,
     )
-
-    val styleHudProgress by animateFloatAsState(
-        targetValue = if (styleHudVisible) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
-        label = "pro_style_hud",
-    )
-
-    LaunchedEffect(styleHudVersion) {
-        if (styleHudVersion > 0) {
-            styleHudVisible = true
-            delay(1300L)
-            styleHudVisible = false
-        }
-    }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        session.hasCameraPermission = granted
-    }
-
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null && session.tryBeginCapture()) {
-            scope.launch {
-                val copied = withContext(Dispatchers.IO) { PhotoStorage.copyFromUri(context, uri) }
-                if (copied != null) {
-                    tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK)
-                    playProShutterPulse(shutterCurtainAlpha, viewfinderPulseAlpha)
-                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.85f)
-                    onPhotoCaptured(copied)
-                    delay(120L)
-                }
-                session.finishCapture()
-            }
-        }
-    }
-
-    // 单活 Surface 绑定：仅当 PRO 为唯一活跃持有者时绑定 CameraX
-    DisposableEffect(
-        session.activeSurfaceOwner,
-        session.hasCameraPermission,
-        session.useFrontCamera,
-        previewViewRef,
-    ) {
-        val pv = previewViewRef
-        if (session.activeSurfaceOwner == CameraSurfaceOwner.PRO &&
-            session.hasCameraPermission &&
-            pv != null
-        ) {
-            session.bindSurface(
-                owner = CameraSurfaceOwner.PRO,
-                context = context,
-                lifecycleOwner = lifecycleOwner,
-                previewView = pv,
-            )
-        } else {
-            session.unbindSurface(CameraSurfaceOwner.PRO)
-        }
-        onDispose {
-            session.unbindSurface(CameraSurfaceOwner.PRO)
-        }
-    }
-
-    LaunchedEffect(focusPoint) {
-        if (focusPoint != null) {
-            delay(1000L)
-            focusPoint = null
-        }
-    }
-
-    fun triggerCapture() {
-        if (!session.tryBeginCapture()) return
-        if (session.hasActiveHardwareCapture()) {
-            tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.HEAVY_THUD)
-            val pulseJob = scope.launch {
-                playProShutterPulse(shutterCurtainAlpha, viewfinderPulseAlpha)
-            }
-            session.takePicture(
-                context = context,
-                onSaved = { outFile ->
-                    scope.launch {
-                        pulseJob.join()
-                        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.85f)
-                        onPhotoCaptured(outFile)
-                        delay(120L)
-                        session.finishCapture()
-                    }
-                },
-                onError = {
-                    session.finishCapture()
-                    scope.launch {
-                        pulseJob.cancel()
-                        shutterCurtainAlpha.snapTo(0f)
-                        viewfinderPulseAlpha.snapTo(0f)
-                    }
-                },
-            )
-        } else {
-            session.finishCapture()
-            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
-            photoPickerLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-            )
-        }
-    }
-
-    val clamped = openProgress.coerceIn(0f, 1f)
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                // 严格消费全屏触摸事件，防止穿透到底层便携机身与桌面
-                detectTapGestures { }
-            }
-            .graphicsLayer {
-                cameraDistance = 16f * density
-                val scale = 0.90f + 0.10f * clamped
-                scaleX = scale
-                scaleY = scale
-                translationY = (1f - clamped) * size.height * 0.94f
-            }
-            .background(ProPalette.ObsidianBody)
-            .drawBehind {
-                // 极细喷砂哑光黑曜石微粒质感
-                val step = 14.dp.toPx()
-                val r = 0.55.dp.toPx()
-                var y = step
-                var row = 0
-                while (y < size.height) {
-                    var x = if (row % 2 == 0) step else step * 0.5f
-                    while (x < size.width) {
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.018f),
-                            radius = r,
-                            center = Offset(x, y),
-                        )
-                        x += step
-                    }
-                    y += step
-                    row++
-                }
-            }
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-    ) {
-        val screenW = maxWidth
-        // 按 9×16 网格实测比例计算核心控件几何尺寸
-        val lutWheelWidth = screenW * 0.378f
-        val viewfinderWidth = screenW * 0.863f
-        val shutterDiameter = (screenW * 0.379f).coerceIn(112.dp, 152.dp)
-        val sideColumnWidth = 58.dp
-        val topDeckHeight = 112.dp
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(vertical = 10.dp),
-        ) {
-            // ================= 顶部操控甲板（R01.5–R04.2）=================
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .width(viewfinderWidth)
-                    .height(topDeckHeight),
-            ) {
-                // 左侧双圆键（C1.4..C2.9 × R01.6..R04.2）：上收起键 + 下 M/A 键
-                Column(
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .width(sideColumnWidth)
-                        .fillMaxHeight(),
-                ) {
-                    ProGraphiteCircleButton(
-                        size = 48.dp,
-                        onClick = {
-                            if (!session.isCapturing) {
-                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                onCollapseToPico()
-                            }
-                        },
-                    ) {
-                        // 双滑杆/收起图标（#ECE9ED）
-                        Canvas(modifier = Modifier.size(18.dp)) {
-                            val stroke = 1.6.dp.toPx()
-                            val c = ProPalette.TopIconLight
-                            val y1 = size.height * 0.32f
-                            val y2 = size.height * 0.68f
-                            drawLine(c, Offset(0f, y1), Offset(size.width, y1), stroke, cap = StrokeCap.Round)
-                            drawCircle(c, radius = 2.6.dp.toPx(), center = Offset(size.width * 0.34f, y1))
-                            drawLine(c, Offset(0f, y2), Offset(size.width, y2), stroke, cap = StrokeCap.Round)
-                            drawCircle(c, radius = 2.6.dp.toPx(), center = Offset(size.width * 0.68f, y2))
-                        }
-                    }
-
-                    ProGraphiteCircleButton(
-                        size = 48.dp,
-                        highlighted = session.isManualMode,
-                        onClick = {
-                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
-                            session.toggleManualMode()
-                        },
-                    ) {
-                        Text(
-                            text = if (session.isManualMode) "M" else "A",
-                            color = if (session.isManualMode) ProPalette.AmberGoldHud else ProPalette.ModeLetterLight,
-                            fontFamily = LifeFonts.TechMono,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                        )
-                    }
-                }
-
-                // 居中横向 3D 电光紫风格/LUT 滚轮（C3.1..C6.9 × R02.1..R04.1，宽 37.8% W）
-                ProElectricPurpleLutWheel(
-                    width = lutWheelWidth,
-                    height = 68.dp,
-                    phase = lutWheelPhase,
-                    onDragDelta = { deltaPx ->
-                        lutWheelPhase += deltaPx * 0.045f
-                        if (abs(lutWheelPhase) >= 1f) {
-                            val step = if (lutWheelPhase > 0f) 1 else -1
-                            lutWheelPhase -= step
-                            session.stepStyle(step)
-                            styleHudVersion++
-                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.62f)
-                        }
-                    },
-                    onStepClick = { step ->
-                        session.stepStyle(step)
-                        styleHudVersion++
-                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.62f)
-                    },
-                )
-
-                // 右侧竖向机械闪光灯拨杆（C7.3..C8.9 × R01.6..R04.1）
-                ProMechanicalFlashSwitch(
-                    width = sideColumnWidth,
-                    height = topDeckHeight,
-                    enabled = session.flashEnabled,
-                    onToggle = { next ->
-                        if (next != session.flashEnabled) {
-                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                            session.setFlash(next)
-                        }
-                    },
-                )
-            }
-
-            // ================= 中央光学黑 3:4 取景器与单行等宽 HUD（C1.5..C8.8 × R04.5..R12.5）=================
-            Box(
-                modifier = Modifier
-                    .width(viewfinderWidth)
-                    .weight(1f)
-                    .padding(vertical = 12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .fillMaxWidth()
-                        .aspectRatio(0.75f, matchHeightConstraintsFirst = true)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(ProPalette.CncWellDeep)
-                        .border(
-                            width = 1.dp,
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Black,
-                                    Color(0xFF141116),
-                                    Color.White.copy(alpha = 0.14f),
-                                )
-                            ),
-                            shape = RoundedCornerShape(16.dp),
-                        ),
-                ) {
-                    if (session.hasCameraPermission && session.cameraAvailable) {
-                        AndroidView(
-                            factory = { ctx ->
-                                PreviewView(ctx).apply {
-                                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                                    scaleType = PreviewView.ScaleType.FILL_CENTER
-                                    previewViewRef = this
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .pointerInput(session) {
-                                    detectTapGestures { offset ->
-                                        focusPoint = offset
-                                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.45f)
-                                        previewViewRef?.let { pv ->
-                                            session.focusAt(pv, offset.x, offset.y)
-                                        }
-                                    }
-                                },
-                        )
-                    } else {
-                        ProEmptyViewfinderFallback(
-                            hasPermission = session.hasCameraPermission,
-                            onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                            onOpenGallery = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                        )
-                    }
-
-                    // 胶片风格实时色调 + 极细 1px 3×3 九宫格构图线（#5E5B5F / 28% 白）+ 对焦框
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val style = session.currentStyle
-                        if (style.overlayAlpha > 0.005f) {
-                            drawRect(color = style.overlayTint.copy(alpha = style.overlayAlpha))
-                        }
-
-                        // 极细 1px 3×3 九宫格构图线
-                        val gridColor = ProPalette.GridLine.copy(alpha = 0.45f)
-                        val sw = 1f
-                        val w3 = size.width / 3f
-                        val h3 = size.height / 3f
-                        drawLine(gridColor, Offset(w3, 0f), Offset(w3, size.height), sw)
-                        drawLine(gridColor, Offset(w3 * 2f, 0f), Offset(w3 * 2f, size.height), sw)
-                        drawLine(gridColor, Offset(0f, h3), Offset(size.width, h3), sw)
-                        drawLine(gridColor, Offset(0f, h3 * 2f), Offset(size.width, h3 * 2f), sw)
-
-                        focusPoint?.let { fp ->
-                            val half = 20.dp.toPx()
-                            drawRoundRect(
-                                color = ProPalette.AmberGoldHud,
-                                topLeft = Offset(fp.x - half, fp.y - half),
-                                size = Size(half * 2f, half * 2f),
-                                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                                style = Stroke(width = 1.5.dp.toPx()),
-                            )
-                        }
-                    }
-
-                    // 顶部瞬态风格刻度尺（滑动电光紫滚轮时平滑滑入，无渐隐）
-                    if (styleHudProgress > 0.02f) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 10.dp)
-                                .graphicsLayer {
-                                    scaleX = 0.86f + 0.14f * styleHudProgress
-                                    scaleY = 0.86f + 0.14f * styleHudProgress
-                                    translationY = (1f - styleHudProgress) * -42f
-                                }
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(ProPalette.CncWellDeep.copy(alpha = 0.86f))
-                                .border(0.8.dp, ProPalette.LutRidgeBright.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = "${session.currentStyle.code} · ${session.currentStyle.label}",
-                                color = Color.White,
-                                fontFamily = LifeFonts.TechMono,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.sp,
-                                letterSpacing = 1.sp,
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            // 瞬态微刻度尺
-                            Canvas(modifier = Modifier.size(width = 116.dp, height = 8.dp)) {
-                                val count = 13
-                                val gap = size.width / (count - 1)
-                                val activeIndex = session.styleIndex * 3 + 2
-                                for (i in 0 until count) {
-                                    val x = i * gap
-                                    val isMajor = i == activeIndex
-                                    val h = if (isMajor) size.height else size.height * 0.45f
-                                    drawLine(
-                                        color = if (isMajor) ProPalette.AmberGoldHud else Color.White.copy(alpha = 0.42f),
-                                        start = Offset(x, size.height - h),
-                                        end = Offset(x, size.height),
-                                        strokeWidth = if (isMajor) 2.dp.toPx() else 1.dp.toPx(),
-                                        cap = StrokeCap.Round,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 底部 R12 单行等宽 JetBrainsMono（tnum）参数 HUD
-                    ProViewfinderBottomHud(
-                        exposureIndex = session.exposureIndex,
-                        shutterSpeed = session.currentShutterSpeedLabel(),
-                        iso = session.currentIsoLabel(),
-                        kelvin = session.currentKelvinLabel(),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        ProPalette.CncWellDeep.copy(alpha = 0.82f),
-                                    )
-                                )
-                            )
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                    )
-
-                    // 机械黑幕快门脉冲（0-100ms）
-                    if (shutterCurtainAlpha.value > 0.005f || viewfinderPulseAlpha.value > 0.005f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = shutterCurtainAlpha.value.coerceIn(0f, 1f)))
-                        ) {
-                            if (viewfinderPulseAlpha.value > 0.005f) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Color(0xFFFFF6E8).copy(alpha = viewfinderPulseAlpha.value.coerceIn(0f, 0.25f))
-                                        )
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ================= 底部触感甲板（R12.8–R15.9）=================
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .width(viewfinderWidth)
-                    .height(shutterDiameter + 6.dp),
-            ) {
-                // 左侧竖向镜头焦段滑块槽（C1.4..C2.9 × R13.0..R15.8）
-                ProVerticalZoomSlider(
-                    width = sideColumnWidth,
-                    height = (shutterDiameter - 8.dp).coerceAtLeast(106.dp),
-                    zoomLabel = session.currentZoomLabel(),
-                    onStep = { dir ->
-                        session.cycleZoomPreset(dir)
-                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
-                    },
-                )
-
-                // 居中超大陶瓷白微拱实体快门（C3.1..C6.9 × R12.8..R15.9，直径 37.9% W）
-                ProCeramicWhiteShutterButton(
-                    diameter = shutterDiameter,
-                    scale = shutterScale,
-                    onPressChanged = { pressed -> isShutterPressed = pressed },
-                    onClick = { triggerCapture() },
-                )
-
-                // 右侧竖向琥珀橙 3D 曝光/手动滚轮（C7.4..C9.1 × R12.9..R15.7）
-                ProAmberVerticalExposureWheel(
-                    width = sideColumnWidth,
-                    height = (shutterDiameter - 8.dp).coerceAtLeast(106.dp),
-                    phase = expWheelPhase,
-                    onDragDelta = { deltaPx ->
-                        expWheelPhase += deltaPx * 0.055f
-                        if (abs(expWheelPhase) >= 1f) {
-                            val step = if (expWheelPhase < 0f) 1 else -1
-                            expWheelPhase -= if (expWheelPhase > 0f) 1f else -1f
-                            if (session.stepExposure(step)) {
-                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.65f)
-                            }
-                        }
-                    },
-                )
-            }
-        }
-    }
 }
 
 /**
- * 哑光石墨圆帽按键（嵌入 #020003 CNC 深凹井槽 + 顶缘 1px 受光 + 底部落影）
+ * 哑光石墨圆帽按键（嵌入 #020003 CNC 深凹井槽 + 顶缘 1px 受光 + 底部落影）。
  */
 @Composable
-private fun ProGraphiteCircleButton(
+internal fun ProGraphiteCircleButton(
     size: Dp,
     highlighted: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    val pressAnim = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
+        modifier = modifier
             .size(size)
-            .pointerInput(Unit) {
-                detectTapGestures { onClick() }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures(
+                    onPress = {
+                        scope.launch { pressAnim.animateTo(1f, CameraMotionTokens.ProShutterPressSpring) }
+                        val released = tryAwaitRelease()
+                        scope.launch { pressAnim.animateTo(0f, CameraMotionTokens.ProShutterReboundSpring) }
+                        if (released) onClick()
+                    },
+                )
+            }
+            .graphicsLayer {
+                val p = pressAnim.value
+                val s = 1f - 0.06f * p
+                scaleX = s
+                scaleY = s
+                translationY = p * 1.5.dp.toPx()
             },
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val r = this.size.minDimension * 0.5f
             val center = Offset(this.size.width * 0.5f, this.size.height * 0.5f)
-            // 外圈 CNC 深凹井槽（#020003）
             drawCircle(color = ProPalette.CncWellDeep, radius = r, center = center)
-            // 底部深黑落影
             drawCircle(
                 color = Color.Black.copy(alpha = 0.85f),
                 radius = r * 0.86f,
                 center = Offset(center.x, center.y + 2.5.dp.toPx()),
             )
-            // 哑光石墨圆帽（#4F4C50 → #49464A）
             drawCircle(
                 brush = Brush.verticalGradient(
-                    colors = listOf(ProPalette.GraphiteTop, ProPalette.GraphiteBase)
+                    colors = listOf(ProPalette.GraphiteTop, ProPalette.GraphiteBase),
                 ),
                 radius = r * 0.84f,
                 center = center,
             )
-            // 顶缘 1px 柔和受光
             drawArc(
-                color = if (highlighted) ProPalette.AmberGoldHud.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.24f),
+                color = if (highlighted) ProPalette.AmberGoldHud.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.24f),
                 startAngle = 210f,
                 sweepAngle = 120f,
                 useCenter = false,
@@ -660,33 +182,146 @@ private fun ProGraphiteCircleButton(
 }
 
 /**
- * 居中横向 3D 电光紫风格/LUT 滚轮（10 道垂直防滑铣槽，脊 #4C0FA9 → #6816C4，谷 #1E0084 → #280086，左右曲率压暗 #200084）
+ * 顶部居中横向 3D 电光紫风格/LUT 滚轮（10 齿，AGSL KnurledCylinderWheelShader 实时着色）：
+ * - 水平拖拽 + VelocityTracker 惯性滑行（WheelFlingDecay）+ 磁吸棘轮落槽（WheelDetentSnapSpring）
+ * - 每越过一档触发触觉与棘轮音，并通知外部展开顶部 STYLE 刻度尺与柔隐 3×3 构图线
  */
 @Composable
-private fun ProElectricPurpleLutWheel(
+internal fun ProElectricPurpleLutWheel(
     width: Dp,
     height: Dp,
-    phase: Float,
-    onDragDelta: (Float) -> Unit,
-    onStepClick: (Int) -> Unit,
+    enabled: Boolean,
+    recessDepthProvider: () -> Float,
+    seatSpinOffsetProvider: () -> Float,
+    tactile: TactileEngine,
+    onStepStyle: (Int) -> Unit,
+    onScrollActiveChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val scope = rememberCoroutineScope()
+    val wheelAngleAnim = remember { Animatable(0f) }
+    val activeGlowAnim = remember { Animatable(0.18f) }
+    var lastDetentIndex by remember { mutableIntStateOf(0) }
+
+    val shader = remember { KnurledCylinderWheelShader.createRuntimeShader() }
+    val shaderBrush = remember(shader) { ShaderBrush(shader) }
+
+    fun checkDetentCrossing(angleRad: Float) {
+        val nextIdx = CameraMotionTokens.wheelAngleToDetentIndex(
+            angleRad = angleRad,
+            detentStepRad = CameraMotionTokens.PURPLE_WHEEL_DETENT_RAD,
+        )
+        if (nextIdx != lastDetentIndex) {
+            val delta = nextIdx - lastDetentIndex
+            lastDetentIndex = nextIdx
+            onStepStyle(if (delta > 0) 1 else -1)
+            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.62f)
+        }
+    }
+
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(width = width, height = height)
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures { _, dragAmount ->
-                    onDragDelta(dragAmount)
-                }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                val velocityTracker = VelocityTracker()
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        velocityTracker.resetTracking()
+                        onScrollActiveChanged(true)
+                        scope.launch { activeGlowAnim.animateTo(0.46f, tween(80)) }
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        val deltaRad = dragAmount * 0.018f
+                        scope.launch {
+                            val next = wheelAngleAnim.value + deltaRad
+                            wheelAngleAnim.snapTo(next)
+                            checkDetentCrossing(next)
+                        }
+                    },
+                    onDragEnd = {
+                        val vxPx = velocityTracker.calculateVelocity().x
+                        val initialRadVel = (vxPx * 0.015f).coerceIn(-18f, 18f)
+                        scope.launch {
+                            if (abs(initialRadVel) > 0.35f) {
+                                wheelAngleAnim.animateDecay(
+                                    initialVelocity = initialRadVel,
+                                    animationSpec = CameraMotionTokens.WheelFlingDecay,
+                                ) {
+                                    checkDetentCrossing(value)
+                                }
+                            }
+                            val snapped = CameraMotionTokens.snapWheelAngleToDetent(
+                                angleRad = wheelAngleAnim.value,
+                                detentStepRad = CameraMotionTokens.PURPLE_WHEEL_DETENT_RAD,
+                            )
+                            wheelAngleAnim.animateTo(
+                                targetValue = snapped,
+                                animationSpec = CameraMotionTokens.WheelDetentSnapSpring,
+                            ) {
+                                checkDetentCrossing(value)
+                            }
+                            activeGlowAnim.animateTo(0.18f, tween(180))
+                            onScrollActiveChanged(false)
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            val snapped = CameraMotionTokens.snapWheelAngleToDetent(
+                                angleRad = wheelAngleAnim.value,
+                                detentStepRad = CameraMotionTokens.PURPLE_WHEEL_DETENT_RAD,
+                            )
+                            wheelAngleAnim.animateTo(snapped, CameraMotionTokens.WheelDetentSnapSpring)
+                            activeGlowAnim.animateTo(0.18f, tween(180))
+                            onScrollActiveChanged(false)
+                        }
+                    },
+                )
             }
-            .pointerInput(Unit) {
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
                 detectTapGestures { offset ->
                     val step = if (offset.x >= size.width * 0.5f) 1 else -1
-                    onStepClick(step)
+                    onScrollActiveChanged(true)
+                    scope.launch {
+                        activeGlowAnim.animateTo(0.46f, tween(60))
+                        val target = CameraMotionTokens.snapWheelAngleToDetent(
+                            angleRad = wheelAngleAnim.value + step * CameraMotionTokens.PURPLE_WHEEL_DETENT_RAD,
+                            detentStepRad = CameraMotionTokens.PURPLE_WHEEL_DETENT_RAD,
+                        )
+                        wheelAngleAnim.animateTo(target, CameraMotionTokens.WheelDetentSnapSpring) {
+                            checkDetentCrossing(value)
+                        }
+                        activeGlowAnim.animateTo(0.18f, tween(180))
+                        onScrollActiveChanged(false)
+                    }
                 }
             },
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val outerCorner = 16.dp.toPx()
+            val recess = recessDepthProvider().coerceIn(0f, 1.2f)
+            val glow = activeGlowAnim.value
+
+            // 活跃态电紫微辉光溢出深井外沿
+            if (glow > 0.20f) {
+                drawRoundRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            ProPalette.LutRidgeBright.copy(alpha = (glow * 0.45f).coerceIn(0f, 0.35f)),
+                            Color.Transparent,
+                        ),
+                        center = Offset(size.width * 0.5f, size.height * 0.5f),
+                        radius = size.maxDimension * 0.68f,
+                    ),
+                    topLeft = Offset(-3.dp.toPx(), -3.dp.toPx()),
+                    size = Size(size.width + 6.dp.toPx(), size.height + 6.dp.toPx()),
+                    cornerRadius = CornerRadius(outerCorner + 3.dp.toPx(), outerCorner + 3.dp.toPx()),
+                )
+            }
+
             // CNC 圆角矩形深井（#020005）
             drawRoundRect(
                 color = ProPalette.LutWellDark,
@@ -694,86 +329,23 @@ private fun ProElectricPurpleLutWheel(
             )
 
             val pad = 4.5.dp.toPx()
-            val wheelRectW = size.width - pad * 2f
-            val wheelRectH = size.height - pad * 2f
+            val wheelRectW = (size.width - pad * 2f).coerceAtLeast(1f)
+            val wheelRectH = (size.height - pad * 2f).coerceAtLeast(1f)
             val wheelCorner = 12.dp.toPx()
 
-            // 柱面主体电光紫水平曲率底色
+            // AGSL 实时 3D 圆柱滚花铣槽着色器（渲染期延迟读取 Animatable.value）
+            shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+            shader.setFloatUniform("uWheelAngleRad", wheelAngleAnim.value + seatSpinOffsetProvider())
+            shader.setFloatUniform("uOrientation", 0f)
+            shader.setFloatUniform("uRibCount", 10f)
+            shader.setFloatUniform("uRecessDepth", recess)
+            shader.setFloatUniform("uAmbientGlow", glow)
+            shader.setFloatUniform("uColorRidge", 0.408f, 0.086f, 0.769f)  // #6816C4
+            shader.setFloatUniform("uColorMid", 0.298f, 0.059f, 0.663f)    // #4C0FA9
+            shader.setFloatUniform("uColorValley", 0.118f, 0.000f, 0.518f) // #1E0084
+
             drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        ProPalette.LutEdgeDark,
-                        ProPalette.LutRidgeMid,
-                        ProPalette.LutRidgeBright,
-                        ProPalette.LutRidgeMid,
-                        ProPalette.LutEdgeDark,
-                    )
-                ),
-                topLeft = Offset(pad, pad),
-                size = Size(wheelRectW, wheelRectH),
-                cornerRadius = CornerRadius(wheelCorner, wheelCorner),
-            )
-
-            // 10 道垂直防滑铣槽（随拖拽 phase 平滑偏移并按柱面 cos 曲率衰减）
-            val grooveCount = 10
-            val fracPhase = phase - kotlin.math.floor(phase)
-            val grooveSpan = wheelRectW / grooveCount
-            for (i in 0 until grooveCount) {
-                val rawX = pad + (i + 0.5f + fracPhase * 0.85f) * grooveSpan
-                val x = pad + ((rawX - pad) % wheelRectW + wheelRectW) % wheelRectW
-                val norm = ((x - (pad + wheelRectW * 0.5f)) / (wheelRectW * 0.5f)).coerceIn(-1f, 1f)
-                val curvature = cos(norm * 1.32f).coerceIn(0.18f, 1f)
-
-                val grooveW = (grooveSpan * 0.38f * (0.62f + 0.38f * curvature)).coerceAtLeast(2.dp.toPx())
-                // 槽谷暗线（#1E0084 → #280086）
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            ProPalette.LutValleyDeep.copy(alpha = 0.92f),
-                            ProPalette.LutValleyMid.copy(alpha = 0.82f),
-                            ProPalette.LutValleyDeep.copy(alpha = 0.95f),
-                        )
-                    ),
-                    topLeft = Offset(x - grooveW * 0.5f, pad + 3.dp.toPx()),
-                    size = Size(grooveW, wheelRectH - 6.dp.toPx()),
-                )
-                // 邻侧高光脊线
-                drawLine(
-                    color = Color(0xFFB37BFF).copy(alpha = 0.42f * curvature),
-                    start = Offset(x + grooveW * 0.5f + 1f, pad + 4.dp.toPx()),
-                    end = Offset(x + grooveW * 0.5f + 1f, pad + wheelRectH - 4.dp.toPx()),
-                    strokeWidth = 1.2.dp.toPx(),
-                )
-            }
-
-            // 顶部 1px 受光 + 底部深黑落影遮罩
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.22f),
-                        Color.Transparent,
-                        Color.Black.copy(alpha = 0.45f),
-                    ),
-                    startY = pad,
-                    endY = pad + wheelRectH,
-                ),
-                topLeft = Offset(pad, pad),
-                size = Size(wheelRectW, wheelRectH),
-                cornerRadius = CornerRadius(wheelCorner, wheelCorner),
-            )
-
-            // 左右井壁暗影渐晕（强化圆柱体感）
-            drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.Black.copy(alpha = 0.52f),
-                        Color.Transparent,
-                        Color.Transparent,
-                        Color.Black.copy(alpha = 0.52f),
-                    ),
-                    startX = pad,
-                    endX = pad + wheelRectW,
-                ),
+                brush = shaderBrush,
                 topLeft = Offset(pad, pad),
                 size = Size(wheelRectW, wheelRectH),
                 cornerRadius = CornerRadius(wheelCorner, wheelCorner),
@@ -783,28 +355,202 @@ private fun ProElectricPurpleLutWheel(
 }
 
 /**
- * 右侧竖向机械闪光灯拨杆（关闭态圆钮 #3D3A3E 居顶下露 #0B090D 黑槽；开启态圆钮居底、上方点亮烈焰橙红荧光槽 #FF4916 + 纯白闪电标）
+ * 底部右侧竖向琥珀橙 3D 曝光/手动滚轮（12 齿，复用 AGSL KnurledCylinderWheelShader）：
+ * - 竖向拖拽 + 惯性滑行 + 磁吸落槽至 exposureIndex
+ * - 活跃态 uAmbientGlow 由 0.28f → 0.48f，联动底行 R12 HUD 琥珀金微脉冲与右侧竖向 EV 刻度尺
  */
 @Composable
-private fun ProMechanicalFlashSwitch(
+internal fun ProAmberVerticalExposureWheel(
     width: Dp,
     height: Dp,
     enabled: Boolean,
-    onToggle: (Boolean) -> Unit,
+    recessDepthProvider: () -> Float,
+    seatSpinOffsetProvider: () -> Float,
+    ambientGlowFactorProvider: () -> Float,
+    tactile: TactileEngine,
+    onStepExposure: (Int) -> Boolean,
+    onScrollActiveChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val knobPos by animateFloatAsState(
-        targetValue = if (enabled) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f),
-        label = "pro_flash_knob",
-    )
+    val scope = rememberCoroutineScope()
+    val wheelAngleAnim = remember { Animatable(0f) }
+    val activeGlowAnim = remember { Animatable(0.28f) }
+    var lastDetentIndex by remember { mutableIntStateOf(0) }
+
+    val shader = remember { KnurledCylinderWheelShader.createRuntimeShader() }
+    val shaderBrush = remember(shader) { ShaderBrush(shader) }
+
+    fun checkDetentCrossing(angleRad: Float) {
+        val nextIdx = CameraMotionTokens.wheelAngleToDetentIndex(
+            angleRad = angleRad,
+            detentStepRad = CameraMotionTokens.AMBER_WHEEL_DETENT_RAD,
+        )
+        if (nextIdx != lastDetentIndex) {
+            val delta = nextIdx - lastDetentIndex
+            lastDetentIndex = nextIdx
+            // 向上滑增加曝光，向下滑降低曝光
+            val step = if (delta < 0) 1 else -1
+            if (onStepExposure(step)) {
+                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.65f)
+            }
+        }
+    }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(width = width, height = height)
             .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                val velocityTracker = VelocityTracker()
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        velocityTracker.resetTracking()
+                        onScrollActiveChanged(true)
+                        scope.launch { activeGlowAnim.animateTo(0.48f, tween(50)) }
+                    },
+                    onVerticalDrag = { change, dy ->
+                        change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        val deltaRad = dy * 0.022f
+                        scope.launch {
+                            val next = wheelAngleAnim.value + deltaRad
+                            wheelAngleAnim.snapTo(next)
+                            checkDetentCrossing(next)
+                        }
+                    },
+                    onDragEnd = {
+                        val vyPx = velocityTracker.calculateVelocity().y
+                        val initialRadVel = (vyPx * 0.018f).coerceIn(-20f, 20f)
+                        scope.launch {
+                            if (abs(initialRadVel) > 0.35f) {
+                                wheelAngleAnim.animateDecay(
+                                    initialVelocity = initialRadVel,
+                                    animationSpec = CameraMotionTokens.WheelFlingDecay,
+                                ) {
+                                    checkDetentCrossing(value)
+                                }
+                            }
+                            val snapped = CameraMotionTokens.snapWheelAngleToDetent(
+                                angleRad = wheelAngleAnim.value,
+                                detentStepRad = CameraMotionTokens.AMBER_WHEEL_DETENT_RAD,
+                            )
+                            wheelAngleAnim.animateTo(
+                                targetValue = snapped,
+                                animationSpec = CameraMotionTokens.WheelDetentSnapSpring,
+                            ) {
+                                checkDetentCrossing(value)
+                            }
+                            activeGlowAnim.animateTo(0.28f, tween(180))
+                            onScrollActiveChanged(false)
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch {
+                            val snapped = CameraMotionTokens.snapWheelAngleToDetent(
+                                angleRad = wheelAngleAnim.value,
+                                detentStepRad = CameraMotionTokens.AMBER_WHEEL_DETENT_RAD,
+                            )
+                            wheelAngleAnim.animateTo(snapped, CameraMotionTokens.WheelDetentSnapSpring)
+                            activeGlowAnim.animateTo(0.28f, tween(180))
+                            onScrollActiveChanged(false)
+                        }
+                    },
+                )
+            },
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val outerR = 16.dp.toPx()
+            val glowFactor = ambientGlowFactorProvider().coerceIn(0f, 1f)
+            val ambientGlow = activeGlowAnim.value * glowFactor
+
+            // 向井壁溢出的柔和暖橙环境反光（活跃态由 0.28f → 0.48f）
+            drawRoundRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFFFF8E0A).copy(alpha = ambientGlow.coerceIn(0f, 0.55f)),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.5f, size.height * 0.5f),
+                    radius = size.maxDimension * 0.78f,
+                ),
+                topLeft = Offset(-5.dp.toPx(), -5.dp.toPx()),
+                size = Size(size.width + 10.dp.toPx(), size.height + 10.dp.toPx()),
+                cornerRadius = CornerRadius(outerR + 5.dp.toPx(), outerR + 5.dp.toPx()),
+            )
+
+            // CNC 深槽 #040001
+            drawRoundRect(
+                color = ProPalette.AmberWellDark,
+                cornerRadius = CornerRadius(outerR, outerR),
+            )
+
+            val pad = 4.5.dp.toPx()
+            val wheelW = (size.width - pad * 2f).coerceAtLeast(1f)
+            val wheelH = (size.height - pad * 2f).coerceAtLeast(1f)
+            val wheelCorner = 12.dp.toPx()
+
+            // AGSL 实时 3D 圆柱滚花铣槽着色器（uOrientation = 1.0 竖向，12 齿）
+            shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+            shader.setFloatUniform("uWheelAngleRad", wheelAngleAnim.value + seatSpinOffsetProvider())
+            shader.setFloatUniform("uOrientation", 1f)
+            shader.setFloatUniform("uRibCount", 12f)
+            shader.setFloatUniform("uRecessDepth", recessDepthProvider().coerceIn(0f, 1.2f))
+            shader.setFloatUniform("uAmbientGlow", ambientGlow)
+            shader.setFloatUniform("uColorRidge", 1.000f, 0.729f, 0.012f)  // #FFBA03
+            shader.setFloatUniform("uColorMid", 0.996f, 0.706f, 0.008f)    // #FEB402
+            shader.setFloatUniform("uColorValley", 0.929f, 0.431f, 0.000f) // #ED6E00
+
+            drawRoundRect(
+                brush = shaderBrush,
+                topLeft = Offset(pad, pad),
+                size = Size(wheelW, wheelH),
+                cornerRadius = CornerRadius(wheelCorner, wheelCorner),
+            )
+        }
+    }
+}
+
+/**
+ * 顶部右侧烈焰橙红机械闪光拨杆（167ms 实测轨迹）：
+ * - FlashToggleThrowSpring 驱动滑块行程，带 +133ms 3% 机械止动过冲
+ * - 进度 >= 0.12f 立即亮起 #FF4916 烈焰橙红光弧与纯白闪电
+ * - 过 0.5f 触发机械拨片音与触觉
+ */
+@Composable
+internal fun ProMechanicalFlashSwitch(
+    width: Dp,
+    height: Dp,
+    enabled: Boolean,
+    interactive: Boolean = true,
+    tactile: TactileEngine,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val knobAnim = remember { Animatable(if (enabled) 1f else 0f) }
+    var lastPos by remember { mutableFloatStateOf(if (enabled) 1f else 0f) }
+
+    LaunchedEffect(enabled) {
+        val target = if (enabled) 1f else 0f
+        knobAnim.animateTo(
+            targetValue = target,
+            animationSpec = CameraMotionTokens.FlashToggleThrowSpring,
+        ) {
+            if (CameraMotionTokens.didCrossThreshold(lastPos, value, CameraMotionTokens.FLASH_DETENT_CROSS_THRESHOLD)) {
+                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+            }
+            lastPos = value
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .size(width = width, height = height)
+            .pointerInput(enabled, interactive) {
+                if (!interactive) return@pointerInput
                 detectTapGestures { onToggle(!enabled) }
             }
-            .pointerInput(enabled) {
+            .pointerInput(enabled, interactive) {
+                if (!interactive) return@pointerInput
                 var accum = 0f
                 detectVerticalDragGestures(
                     onDragStart = { accum = 0f },
@@ -822,8 +568,8 @@ private fun ProMechanicalFlashSwitch(
             },
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val knobPos = knobAnim.value
             val radius = size.width * 0.5f
-            // CNC 外深凹暗沟
             drawRoundRect(
                 color = ProPalette.CncWellDeep,
                 cornerRadius = CornerRadius(radius, radius),
@@ -834,21 +580,25 @@ private fun ProMechanicalFlashSwitch(
             val innerH = size.height - pad * 2f
             val innerR = innerW * 0.5f
 
-            // 跑道槽内腔：关闭态 #0B090D 黑槽；开启态烈焰橙红荧光槽 #FF4916 / #FF4603 / #FFD8BA
-            if (knobPos > 0.15f) {
+            // 进度 >= 0.12f 立即亮起 #FF4916 烈焰橙红光弧与纯白闪电
+            if (knobPos >= CameraMotionTokens.FLASH_FLAME_IGNITE_THRESHOLD) {
+                val glowAlpha = CameraMotionTokens.segmentProgress(
+                    knobPos,
+                    CameraMotionTokens.FLASH_FLAME_IGNITE_THRESHOLD,
+                    0.55f,
+                ).coerceIn(0.65f, 1f)
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            ProPalette.FlashFlameHighlight,
-                            ProPalette.FlashFlameGlow,
-                            ProPalette.FlashFlameWall,
-                        )
+                            ProPalette.FlashFlameHighlight.copy(alpha = glowAlpha),
+                            ProPalette.FlashFlameGlow.copy(alpha = glowAlpha),
+                            ProPalette.FlashFlameWall.copy(alpha = glowAlpha),
+                        ),
                     ),
                     topLeft = Offset(pad, pad),
                     size = Size(innerW, innerH),
                     cornerRadius = CornerRadius(innerR, innerR),
                 )
-                // 上方槽腔纯白闪电标（#FFFFFF）
                 val bx = size.width * 0.5f
                 val by = pad + innerH * 0.25f
                 val bolt = Path().apply {
@@ -868,7 +618,6 @@ private fun ProMechanicalFlashSwitch(
                     size = Size(innerW, innerH),
                     cornerRadius = CornerRadius(innerR, innerR),
                 )
-                // 下方微弱闪电刻痕提示
                 val bx = size.width * 0.5f
                 val by = pad + innerH * 0.74f
                 val bolt = Path().apply {
@@ -883,28 +632,25 @@ private fun ProMechanicalFlashSwitch(
                 drawPath(path = bolt, color = Color.White.copy(alpha = 0.22f))
             }
 
-            // 机械圆钮（#3D3A3E），随 knobPos 从顶部平滑拨至底部
+            // 机械圆钮（允许 103% 机械止动过冲，不提前硬截断）
             val knobR = innerW * 0.46f
             val topY = pad + knobR + 2.dp.toPx()
             val bottomY = pad + innerH - knobR - 2.dp.toPx()
-            val knobCenterY = topY + (bottomY - topY) * knobPos
+            val knobCenterY = topY + (bottomY - topY) * knobPos.coerceIn(-0.04f, 1.04f)
             val knobCenter = Offset(size.width * 0.5f, knobCenterY)
 
-            // 底部深黑落影
             drawCircle(
                 color = Color.Black.copy(alpha = 0.72f),
                 radius = knobR,
                 center = Offset(knobCenter.x, knobCenter.y + 3.dp.toPx()),
             )
-            // 圆钮主体
             drawCircle(
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFF4D4A4E), ProPalette.KnobMatteDark, Color(0xFF2B282C))
+                    colors = listOf(Color(0xFF4D4A4E), ProPalette.KnobMatteDark, Color(0xFF2B282C)),
                 ),
                 radius = knobR,
                 center = knobCenter,
             )
-            // 顶缘 1px 柔和受光
             drawArc(
                 color = Color.White.copy(alpha = 0.25f),
                 startAngle = 210f,
@@ -919,123 +665,62 @@ private fun ProMechanicalFlashSwitch(
 }
 
 /**
- * 取景器底部 R12 单行等宽 JetBrainsMono（tnum）参数 HUD：
- * - 左：14 颗微米级测光圆点
- * - 中左：琥珀金高亮胶囊框（#FCAF03，菱形快门图标 + 1/60）
- * - 中右：ISO（如 800）
- * - 右：色温（如 4536K）
+ * 底部左侧竖向焦段滑槽（0.5× / 1× / 2× / 5×，150–167ms）：
+ * - 支持点击循环与槽内上下拖拽
+ * - ZoomTrackSlideSpring 驱动滑帽移动并叠加速度驱动的轻微挤压形变（scaleX = 1 - 0.04*v, scaleY = 1 + 0.04*v）
+ * - 回调方向（+1 放大 / -1 缩小）联动取景玻璃触发 OpticalLensBounceSpring
  */
 @Composable
-private fun ProViewfinderBottomHud(
-    exposureIndex: Int,
-    shutterSpeed: String,
-    iso: String,
-    kelvin: String,
-    modifier: Modifier = Modifier,
-) {
-    val monoStyle = TextStyle(
-        fontFamily = LifeFonts.TechMono,
-        fontFeatureSettings = "tnum",
-        fontSize = 10.sp,
-        fontWeight = FontWeight.SemiBold,
-    )
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = modifier,
-    ) {
-        // 左侧 14 颗微米级测光圆点
-        Canvas(modifier = Modifier.size(width = 74.dp, height = 10.dp)) {
-            val total = 14
-            val activePos = (7 + exposureIndex).coerceIn(0, total - 1)
-            val gap = size.width / (total - 1)
-            val cy = size.height * 0.5f
-            for (i in 0 until total) {
-                val isLit = i == activePos || (i == 7 && exposureIndex == 0)
-                val inRange = if (exposureIndex >= 0) i in 7..activePos else i in activePos..7
-                drawCircle(
-                    color = when {
-                        isLit -> ProPalette.AmberGoldHud
-                        inRange -> ProPalette.AmberGoldHud.copy(alpha = 0.55f)
-                        else -> Color.White.copy(alpha = 0.28f)
-                    },
-                    radius = if (isLit) 2.0.dp.toPx() else 1.25.dp.toPx(),
-                    center = Offset(i * gap, cy),
-                )
-            }
-        }
-
-        // 中左琥珀金高亮胶囊框（#FCAF03，菱形快门图标 + 1/60）
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(ProPalette.AmberGoldHud.copy(alpha = 0.16f))
-                .border(1.dp, ProPalette.AmberGoldHud, RoundedCornerShape(999.dp))
-                .padding(horizontal = 7.dp, vertical = 2.dp),
-        ) {
-            Canvas(modifier = Modifier.size(7.dp)) {
-                val path = Path().apply {
-                    moveTo(size.width * 0.5f, 0f)
-                    lineTo(size.width, size.height * 0.5f)
-                    lineTo(size.width * 0.5f, size.height)
-                    lineTo(0f, size.height * 0.5f)
-                    close()
-                }
-                drawPath(path = path, color = ProPalette.AmberGoldHud)
-            }
-            Text(
-                text = shutterSpeed,
-                color = ProPalette.AmberGoldHud,
-                style = monoStyle,
-            )
-        }
-
-        // 中右 ISO
-        Text(
-            text = iso,
-            color = Color.White.copy(alpha = 0.86f),
-            style = monoStyle,
-        )
-
-        // 右侧色温
-        Text(
-            text = kelvin,
-            color = Color.White.copy(alpha = 0.86f),
-            style = monoStyle,
-        )
-    }
-}
-
-/**
- * 左侧竖向镜头焦段滑块槽（C1.4..C2.9 × R13.0..R15.8）：
- * 跑道形深槽 #1A171B（内影 #050004），上半区浅灰微圆点 #B5B2B6，下半区哑光圆钮 #3D3A3E 居中粗体焦段
- */
-@Composable
-private fun ProVerticalZoomSlider(
+internal fun ProVerticalZoomSlider(
     width: Dp,
     height: Dp,
+    zoomRatio: Float,
     zoomLabel: String,
+    interactive: Boolean = true,
     onStep: (Int) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    // 将当前焦段映射为 4 档归一化槽位（0 = 底部 0.5×，1 = 顶部 5×）
+    val targetSlot = remember(zoomRatio) {
+        val presets = CameraHardwareSession.ZOOM_PRESETS
+        var nearest = 1
+        var best = Float.MAX_VALUE
+        for (i in presets.indices) {
+            val d = abs(presets[i] - zoomRatio)
+            if (d < best) {
+                best = d
+                nearest = i
+            }
+        }
+        nearest.toFloat() / (presets.size - 1).toFloat()
+    }
+
+    val slideAnim = remember { Animatable(targetSlot) }
+    LaunchedEffect(targetSlot) {
+        slideAnim.animateTo(
+            targetValue = targetSlot,
+            animationSpec = CameraMotionTokens.ZoomTrackSlideSpring,
+        )
+    }
+
     Box(
-        modifier = Modifier
+        modifier = modifier
             .size(width = width, height = height)
-            .pointerInput(Unit) {
+            .pointerInput(interactive) {
+                if (!interactive) return@pointerInput
                 detectTapGestures { onStep(1) }
             }
-            .pointerInput(Unit) {
+            .pointerInput(interactive) {
+                if (!interactive) return@pointerInput
                 var accum = 0f
                 detectVerticalDragGestures(
                     onDragStart = { accum = 0f },
                     onVerticalDrag = { _, dy ->
                         accum += dy
-                        if (accum < -26f) {
+                        if (accum < -24f) {
                             onStep(1)
                             accum = 0f
-                        } else if (accum > 26f) {
+                        } else if (accum > 24f) {
                             onStep(-1)
                             accum = 0f
                         }
@@ -1043,9 +728,9 @@ private fun ProVerticalZoomSlider(
                 )
             },
     ) {
+        // 静态跑道槽与 4 档刻度圆点
         Canvas(modifier = Modifier.fillMaxSize()) {
             val r = size.width * 0.5f
-            // 外深凹暗沟
             drawRoundRect(
                 color = ProPalette.CncWellShadow,
                 cornerRadius = CornerRadius(r, r),
@@ -1054,104 +739,111 @@ private fun ProVerticalZoomSlider(
             val innerW = size.width - pad * 2f
             val innerH = size.height - pad * 2f
             val innerR = innerW * 0.5f
-            // 跑道形深槽 #1A171B
             drawRoundRect(
                 color = ProPalette.ZoomSlotBg,
                 topLeft = Offset(pad, pad),
                 size = Size(innerW, innerH),
                 cornerRadius = CornerRadius(innerR, innerR),
             )
-            // 上半区浅灰微圆点（#B5B2B6）
+            // 4 档浅灰微圆点（#B5B2B6）
             val dotX = size.width * 0.5f
-            val startY = pad + innerH * 0.16f
-            val dotStep = innerH * 0.11f
-            for (i in 0 until 3) {
+            val knobR = innerW * 0.46f
+            val topCenterY = pad + knobR + 3.dp.toPx()
+            val bottomCenterY = pad + innerH - knobR - 3.dp.toPx()
+            for (i in 0 until 4) {
+                val frac = i / 3f
+                val y = bottomCenterY - (bottomCenterY - topCenterY) * frac
                 drawCircle(
-                    color = ProPalette.ZoomDotLight.copy(alpha = if (i == 1) 0.9f else 0.5f),
-                    radius = if (i == 1) 2.2.dp.toPx() else 1.5.dp.toPx(),
-                    center = Offset(dotX, startY + i * dotStep),
+                    color = ProPalette.ZoomDotLight.copy(alpha = 0.55f),
+                    radius = 1.6.dp.toPx(),
+                    center = Offset(dotX, y),
                 )
             }
-            // 下半区哑光圆钮（#3D3A3E）
-            val knobR = innerW * 0.46f
-            val knobCenter = Offset(size.width * 0.5f, pad + innerH - knobR - 3.dp.toPx())
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.72f),
-                radius = knobR,
-                center = Offset(knobCenter.x, knobCenter.y + 3.dp.toPx()),
-            )
-            drawCircle(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFF4C494D), ProPalette.KnobMatteDark, Color(0xFF2B282C))
-                ),
-                radius = knobR,
-                center = knobCenter,
-            )
-            drawArc(
-                color = Color.White.copy(alpha = 0.22f),
-                startAngle = 210f,
-                sweepAngle = 120f,
-                useCenter = false,
-                topLeft = Offset(knobCenter.x - knobR + 1.dp.toPx(), knobCenter.y - knobR + 1.dp.toPx()),
-                size = Size((knobR - 1.dp.toPx()) * 2f, (knobR - 1.dp.toPx()) * 2f),
-                style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round),
-            )
         }
 
-        // 下半区圆钮居中粗体焦段文字
+        // 滑帽（独立 graphicsLayer 渲染期读取 slideAnim.value & slideAnim.velocity 叠加挤压形变）
+        val knobDiameter = width - 10.dp
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 7.dp)
-                .size(width - 10.dp),
+                .align(Alignment.TopCenter)
+                .size(knobDiameter)
+                .graphicsLayer {
+                    val padPx = 4.dp.toPx()
+                    val innerH = height.toPx() - padPx * 2f
+                    val knobPx = knobDiameter.toPx()
+                    val topY = padPx + 2.dp.toPx()
+                    val bottomY = padPx + innerH - knobPx - 2.dp.toPx()
+                    val slot = slideAnim.value.coerceIn(-0.04f, 1.04f)
+                    translationY = bottomY - (bottomY - topY) * slot
+
+                    // 速度驱动的轻微挤压形变（scaleX = 1 - 0.04*v, scaleY = 1 + 0.04*v）
+                    val normVel = (slideAnim.velocity / 5.5f).coerceIn(-1.5f, 1.5f)
+                    val (sx, sy) = CameraMotionTokens.computeZoomSquashScale(normVel)
+                    scaleX = sx
+                    scaleY = sy
+                },
         ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val r = size.minDimension * 0.5f
+                val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.72f),
+                    radius = r,
+                    center = Offset(center.x, center.y + 3.dp.toPx()),
+                )
+                drawCircle(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color(0xFF4C494D), ProPalette.KnobMatteDark, Color(0xFF2B282C)),
+                    ),
+                    radius = r,
+                    center = center,
+                )
+                drawArc(
+                    color = Color.White.copy(alpha = 0.24f),
+                    startAngle = 210f,
+                    sweepAngle = 120f,
+                    useCenter = false,
+                    topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
+                    size = Size(size.width - 2.dp.toPx(), size.height - 2.dp.toPx()),
+                    style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round),
+                )
+            }
             Text(
                 text = zoomLabel,
                 color = Color.White,
                 fontFamily = LifeFonts.TechMono,
                 fontWeight = FontWeight.Bold,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
             )
         }
     }
 }
 
 /**
- * 居中超大陶瓷白微拱实体快门（直径 37.9% W）：
- * 外圈深黑同心基坑 #050004 + 陶瓷白微拱键帽（高光 #F9F3F8 / 主色 #E7E4E8 / 底暗 #DAD7DB）+ 居中蚀刻深石墨 #4B484C 极简 +
+ * 底部居中陶瓷白微拱 `+` 快门键帽内容（既可在专业机身单独使用，也可作为 180° Coin-Flip 背面无缝翻出）：
+ * - 按压 0–50ms 下沉至 0.92× + +3dp，基坑内光衰减 40%
  */
 @Composable
-private fun ProCeramicWhiteShutterButton(
-    diameter: Dp,
-    scale: Float,
-    onPressChanged: (Boolean) -> Unit,
-    onClick: () -> Unit,
+internal fun ProCeramicWhiteShutterCap(
+    pressProgressProvider: () -> Float,
+    modifier: Modifier = Modifier,
 ) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(diameter)
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onPress = {
-                        onPressChanged(true)
-                        val released = tryAwaitRelease()
-                        onPressChanged(false)
-                        if (released) onClick()
-                    }
-                )
-            },
+        modifier = modifier,
     ) {
-        // 外圈深黑同心基坑（#050004）
+        // 外圈深黑同心基坑（#050004）+ 按压时内光衰减 40%
         Canvas(modifier = Modifier.fillMaxSize()) {
             val r = size.minDimension * 0.5f
             val center = Offset(size.width * 0.5f, size.height * 0.5f)
+            val press = pressProgressProvider().coerceIn(0f, 1f)
+            val rimAlpha = 0.14f * (1f - 0.40f * press)
+
             drawCircle(color = ProPalette.CncWellShadow, radius = r, center = center)
-            // 外环顶缘 1px 极细受光
             drawCircle(
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color.Black, Color.White.copy(alpha = 0.12f))
+                    colors = listOf(Color.Black, Color.White.copy(alpha = rimAlpha)),
                 ),
                 radius = r - 0.5.dp.toPx(),
                 center = center,
@@ -1159,43 +851,42 @@ private fun ProCeramicWhiteShutterButton(
             )
         }
 
-        // 陶瓷白微拱键帽
+        // 陶瓷白微拱键帽（渲染期读取 pressProgress，0–50ms 下沉 0.92× + +3dp）
         Canvas(
             modifier = Modifier
-                .size(diameter - 14.dp)
+                .fillMaxSize(0.90f)
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
+                    val p = pressProgressProvider()
+                    val s = 1f - 0.08f * p
+                    scaleX = s
+                    scaleY = s
+                    translationY = p * 3.dp.toPx()
                 },
         ) {
             val r = size.minDimension * 0.5f
             val center = Offset(size.width * 0.5f, size.height * 0.5f)
+            val press = pressProgressProvider().coerceIn(0f, 1f)
 
-            // 底部 8dp 深黑落影
             drawCircle(
-                color = Color.Black.copy(alpha = 0.78f),
+                color = Color.Black.copy(alpha = 0.78f * (1f - 0.35f * press)),
                 radius = r,
-                center = Offset(center.x, center.y + 6.dp.toPx()),
+                center = Offset(center.x, center.y + (6f - 3f * press).dp.toPx()),
             )
-
-            // 陶瓷白微拱渐变（#F9F3F8 → #E7E4E8 → #DAD7DB）
             drawCircle(
                 brush = Brush.verticalGradient(
                     colors = listOf(
                         ProPalette.CeramicHighlight,
                         ProPalette.CeramicMain,
                         ProPalette.CeramicBottom,
-                    )
+                    ),
                 ),
                 radius = r,
                 center = center,
             )
-
-            // 柔和球面高光反光
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.65f),
+                        Color.White.copy(alpha = 0.65f * (1f - 0.40f * press)),
                         Color.Transparent,
                     ),
                     center = Offset(center.x, center.y - r * 0.34f),
@@ -1227,180 +918,419 @@ private fun ProCeramicWhiteShutterButton(
 }
 
 /**
- * 右侧竖向琥珀橙 3D 曝光/手动滚轮（C7.4..C9.1 × R12.9..R15.7）：
- * 嵌入 #040001 深槽的竖向柱面滚轮，12 道横向立体棱齿（亮脊 #FFBA03 / 中色 #FEB402 / 谷底 #ED6E00）
- * + 向井壁溢出的柔和暖橙环境反光（rgba(255, 142, 10, 0.28)）
+ * 取景器底部 R12 单行等宽 JetBrainsMono（tnum）参数 HUD：
+ * - 琥珀滚轮活跃时，对应参数胶囊边框与图标切换为琥珀金 #FCAF03 并微脉冲（1.0 → 1.06 → 1.0）
  */
 @Composable
-private fun ProAmberVerticalExposureWheel(
-    width: Dp,
-    height: Dp,
-    phase: Float,
-    onDragDelta: (Float) -> Unit,
+internal fun ProViewfinderBottomHud(
+    exposureIndex: Int,
+    shutterSpeed: String,
+    iso: String,
+    kelvin: String,
+    exposureActive: Boolean,
+    modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = Modifier
-            .size(width = width, height = height)
-            .pointerInput(Unit) {
-                detectVerticalDragGestures { _, dy ->
-                    onDragDelta(dy)
-                }
-            },
+    val pulseAnim = remember { Animatable(1f) }
+    LaunchedEffect(exposureActive, exposureIndex) {
+        if (exposureActive) {
+            pulseAnim.animateTo(1.06f, tween(50, easing = CameraMotionTokens.HudSnapInEasing))
+            pulseAnim.animateTo(1.0f, tween(110, easing = CameraMotionTokens.HudFadeOutEasing))
+        } else {
+            pulseAnim.animateTo(1.0f, tween(100))
+        }
+    }
+
+    val monoStyle = TextStyle(
+        fontFamily = LifeFonts.TechMono,
+        fontFeatureSettings = "tnum",
+        fontSize = 10.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = modifier,
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val outerR = 16.dp.toPx()
-
-            // 向井壁溢出的柔和暖橙环境反光（rgba(255, 142, 10, 0.28)）
-            drawRoundRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        ProPalette.AmberAmbientGlow,
-                        Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.5f, size.height * 0.5f),
-                    radius = size.maxDimension * 0.72f,
-                ),
-                topLeft = Offset(-4.dp.toPx(), -4.dp.toPx()),
-                size = Size(size.width + 8.dp.toPx(), size.height + 8.dp.toPx()),
-                cornerRadius = CornerRadius(outerR + 4.dp.toPx(), outerR + 4.dp.toPx()),
-            )
-
-            // CNC 深槽 #040001
-            drawRoundRect(
-                color = ProPalette.AmberWellDark,
-                cornerRadius = CornerRadius(outerR, outerR),
-            )
-
-            val pad = 4.5.dp.toPx()
-            val wheelW = size.width - pad * 2f
-            val wheelH = size.height - pad * 2f
-            val wheelCorner = 12.dp.toPx()
-
-            // 柱面主体琥珀橙垂直曲率底色
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        ProPalette.AmberValley,
-                        ProPalette.AmberMid,
-                        ProPalette.AmberRidgeBright,
-                        ProPalette.AmberMid,
-                        ProPalette.AmberValley,
-                    )
-                ),
-                topLeft = Offset(pad, pad),
-                size = Size(wheelW, wheelH),
-                cornerRadius = CornerRadius(wheelCorner, wheelCorner),
-            )
-
-            // 12 道横向立体棱齿
-            val toothCount = 12
-            val fracPhase = phase - kotlin.math.floor(phase)
-            val span = wheelH / toothCount
-            for (i in 0 until toothCount) {
-                val rawY = pad + (i + 0.5f + fracPhase * 0.85f) * span
-                val y = pad + ((rawY - pad) % wheelH + wheelH) % wheelH
-                val norm = ((y - (pad + wheelH * 0.5f)) / (wheelH * 0.5f)).coerceIn(-1f, 1f)
-                val curvature = cos(norm * 1.32f).coerceIn(0.20f, 1f)
-
-                val grooveH = (span * 0.36f * (0.6f + 0.4f * curvature)).coerceAtLeast(1.8.dp.toPx())
-                // 谷底深橙（#ED6E00）
-                drawRect(
-                    color = ProPalette.AmberValley.copy(alpha = 0.92f),
-                    topLeft = Offset(pad + 2.5.dp.toPx(), y - grooveH * 0.5f),
-                    size = Size(wheelW - 5.dp.toPx(), grooveH),
-                )
-                // 亮脊高光（#FFBA03 / 浅金）
-                drawLine(
-                    color = Color(0xFFFFE082).copy(alpha = 0.62f * curvature),
-                    start = Offset(pad + 3.dp.toPx(), y - grooveH * 0.5f - 0.8f),
-                    end = Offset(pad + wheelW - 3.dp.toPx(), y - grooveH * 0.5f - 0.8f),
-                    strokeWidth = 1.2.dp.toPx(),
+        // 左侧 14 颗微米级测光圆点
+        Canvas(modifier = Modifier.size(width = 74.dp, height = 10.dp)) {
+            val total = 14
+            val activePos = (7 + exposureIndex).coerceIn(0, total - 1)
+            val gap = size.width / (total - 1)
+            val cy = size.height * 0.5f
+            for (i in 0 until total) {
+                val isLit = i == activePos || (i == 7 && exposureIndex == 0)
+                val inRange = if (exposureIndex >= 0) i in 7..activePos else i in activePos..7
+                drawCircle(
+                    color = when {
+                        isLit -> ProPalette.AmberGoldHud
+                        inRange -> ProPalette.AmberGoldHud.copy(alpha = if (exposureActive) 0.85f else 0.55f)
+                        else -> Color.White.copy(alpha = 0.28f)
+                    },
+                    radius = if (isLit) 2.1.dp.toPx() else 1.25.dp.toPx(),
+                    center = Offset(i * gap, cy),
                 )
             }
+        }
 
-            // 上下柱面曲率暗角
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Black.copy(alpha = 0.55f),
-                        Color.Transparent,
-                        Color.Transparent,
-                        Color.Black.copy(alpha = 0.55f),
-                    ),
-                    startY = pad,
-                    endY = pad + wheelH,
-                ),
-                topLeft = Offset(pad, pad),
-                size = Size(wheelW, wheelH),
-                cornerRadius = CornerRadius(wheelCorner, wheelCorner),
+        // 中左琥珀金高亮胶囊框（#FCAF03，微脉冲 1.0 → 1.06 → 1.0）
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .graphicsLayer {
+                    val s = pulseAnim.value
+                    scaleX = s
+                    scaleY = s
+                }
+                .clip(RoundedCornerShape(999.dp))
+                .background(ProPalette.AmberGoldHud.copy(alpha = if (exposureActive) 0.28f else 0.16f))
+                .border(
+                    width = if (exposureActive) 1.3.dp else 1.dp,
+                    color = ProPalette.AmberGoldHud,
+                    shape = RoundedCornerShape(999.dp),
+                )
+                .padding(horizontal = 7.dp, vertical = 2.dp),
+        ) {
+            Canvas(modifier = Modifier.size(7.dp)) {
+                val path = Path().apply {
+                    moveTo(size.width * 0.5f, 0f)
+                    lineTo(size.width, size.height * 0.5f)
+                    lineTo(size.width * 0.5f, size.height)
+                    lineTo(0f, size.height * 0.5f)
+                    close()
+                }
+                drawPath(path = path, color = ProPalette.AmberGoldHud)
+            }
+            Text(
+                text = shutterSpeed,
+                color = ProPalette.AmberGoldHud,
+                style = monoStyle,
             )
         }
+
+        // 中右 ISO
+        Text(
+            text = iso,
+            color = if (exposureActive) ProPalette.AmberGoldHud else Color.White.copy(alpha = 0.86f),
+            style = monoStyle,
+        )
+
+        // 右侧色温
+        Text(
+            text = kelvin,
+            color = Color.White.copy(alpha = 0.86f),
+            style = monoStyle,
+        )
     }
 }
 
+/**
+ * 顶部 R05 瞬态 STYLE 刻度尺（滚轮滚动时 0–67ms 弹显，停手 200ms 后 180ms 退隐）。
+ */
 @Composable
-private fun ProEmptyViewfinderFallback(
-    hasPermission: Boolean,
-    onRequestPermission: () -> Unit,
-    onOpenGallery: () -> Unit,
+internal fun ProStyleRulerHud(
+    style: FilmStyle,
+    styleIndex: Int,
+    progressProvider: () -> Float,
+    modifier: Modifier = Modifier,
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(20.dp),
+        modifier = modifier
+            .graphicsLayer {
+                val p = progressProvider().coerceIn(0f, 1f)
+                val s = 0.86f + 0.14f * p
+                scaleX = s
+                scaleY = s
+                translationY = (1f - p) * -36f
+                alpha = p
+            }
+            .clip(RoundedCornerShape(10.dp))
+            .background(ProPalette.CncWellDeep.copy(alpha = 0.88f))
+            .border(0.8.dp, ProPalette.LutRidgeBright.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 14.dp, vertical = 6.dp),
     ) {
         Text(
-            text = if (hasPermission) "未检测到相机硬件" else "需要相机权限",
-            color = Color.White.copy(alpha = 0.82f),
-            fontFamily = LifeFonts.DisplaySerif,
-            fontSize = 14.sp,
+            text = "STYLE · ${style.code} · ${style.label}",
+            color = Color.White,
+            fontFamily = LifeFonts.TechMono,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 10.sp,
+            letterSpacing = 1.sp,
         )
-        Spacer(modifier = Modifier.height(12.dp))
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(ProPalette.AmberGoldHud)
-                .pointerInput(hasPermission) {
-                    detectTapGestures {
-                        if (hasPermission) onOpenGallery() else onRequestPermission()
-                    }
-                }
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-        ) {
-            Text(
-                text = if (hasPermission) "从相册选图" else "开启相机",
-                color = ProPalette.CncWellDeep,
-                fontFamily = LifeFonts.DisplaySerif,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 12.sp,
-            )
+        Spacer(modifier = Modifier.height(4.dp))
+        Canvas(modifier = Modifier.size(width = 124.dp, height = 8.dp)) {
+            val count = 13
+            val gap = size.width / (count - 1)
+            val activeIndex = styleIndex * 3 + 2
+            for (i in 0 until count) {
+                val x = i * gap
+                val isMajor = i == activeIndex
+                val h = if (isMajor) size.height else size.height * 0.45f
+                drawLine(
+                    color = if (isMajor) ProPalette.LutRidgeBright else Color.White.copy(alpha = 0.42f),
+                    start = Offset(x, size.height - h),
+                    end = Offset(x, size.height),
+                    strokeWidth = if (isMajor) 2.dp.toPx() else 1.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
         }
     }
 }
 
-private suspend fun playProShutterPulse(
+/**
+ * 右侧竖向瞬态 EV 刻度尺（琥珀曝光滚轮活跃时弹显，停手 200ms 后 180ms 退隐）。
+ */
+@Composable
+internal fun ProVerticalEvRulerHud(
+    exposureIndex: Int,
+    exposureEv: Float,
+    progressProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .graphicsLayer {
+                val p = progressProvider().coerceIn(0f, 1f)
+                val s = 0.88f + 0.12f * p
+                scaleX = s
+                scaleY = s
+                translationX = (1f - p) * 28f
+                alpha = p
+            }
+            .clip(RoundedCornerShape(10.dp))
+            .background(ProPalette.CncWellDeep.copy(alpha = 0.88f))
+            .border(0.8.dp, ProPalette.AmberGoldHud.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 7.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = "EV",
+            color = ProPalette.AmberGoldHud,
+            fontFamily = LifeFonts.TechMono,
+            fontWeight = FontWeight.Bold,
+            fontSize = 9.sp,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Canvas(modifier = Modifier.size(width = 18.dp, height = 84.dp)) {
+            val total = 13
+            val active = (6 - exposureIndex).coerceIn(0, total - 1)
+            val stepY = size.height / (total - 1)
+            for (i in 0 until total) {
+                val y = i * stepY
+                val isCenter = i == 6
+                val isActive = i == active
+                val w = when {
+                    isActive -> size.width
+                    isCenter -> size.width * 0.72f
+                    else -> size.width * 0.42f
+                }
+                drawLine(
+                    color = if (isActive) ProPalette.AmberGoldHud else Color.White.copy(alpha = 0.42f),
+                    start = Offset(size.width - w, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = if (isActive) 2.dp.toPx() else 1.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = String.format(java.util.Locale.US, "%+.1f", exposureEv),
+            color = ProPalette.AmberGoldHud,
+            fontFamily = LifeFonts.TechMono,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 9.sp,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
+    }
+}
+
+/**
+ * 3D 珊瑚红手动对焦环（M 模式下点击取景器对焦区呼出，AGSL FocusGearRingShader 驱动）：
+ * - 两段式 167ms 实体弹出：
+ *   1. 0–67ms：顶弧刻度 `1.4m — ∞` 显现
+ *   2. 67–100ms：珊瑚红 `#F86E75` 圆环外扩至 0.96×（uToothExtrusion = 0.15f）
+ *   3. 100–133ms：外沿 24 颗 3D 齿轮径向挤出（0.15f → 1.0f，FocusRingToothExtrudeSpring）并微过冲 1.02× 定格
+ * - 支持环形拖拽旋转并联动 CameraX 对焦
+ */
+@Composable
+internal fun ProManualFocusGearOverlay(
+    visible: Boolean,
+    initialFocusNormalized: Float,
+    tactile: TactileEngine,
+    onFocusNormalizedChanged: (Float) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val scaleLabelAnim = remember { Animatable(0f) }
+    val ringScaleAnim = remember { Animatable(0f) }
+    val toothExtrudeAnim = remember { Animatable(0f) }
+    val ringAngleAnim = remember { Animatable(initialFocusNormalized * (4.0 * PI / 3.0).toFloat()) }
+    var lastToothIndex by remember { mutableIntStateOf(0) }
+    var distanceLabel by remember {
+        mutableStateOf(CameraMotionTokens.formatFocusDistanceLabel(initialFocusNormalized))
+    }
+
+    val shader = remember { FocusGearRingShader.createRuntimeShader() }
+    val shaderBrush = remember(shader) { ShaderBrush(shader) }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            scaleLabelAnim.snapTo(0f)
+            ringScaleAnim.snapTo(0.2f)
+            toothExtrudeAnim.snapTo(0.15f)
+
+            // 阶段 1（0–67ms）：顶弧刻度 1.4m — ∞ 显现
+            scaleLabelAnim.animateTo(
+                1f,
+                tween(CameraMotionTokens.FOCUS_RING_SCALE_PHASE_MS.toInt(), easing = CameraMotionTokens.HudSnapInEasing),
+            )
+            // 阶段 2（67–100ms）：珊瑚红圆环外扩至 0.96×（uToothExtrusion = 0.15f）
+            ringScaleAnim.animateTo(0.96f, CameraMotionTokens.FocusRingScaleSpring)
+            // 阶段 3（100–133ms）：外沿 24 颗 3D 齿轮径向挤出并微过冲 1.02× → 1.0× 定格
+            launch {
+                toothExtrudeAnim.animateTo(1.0f, CameraMotionTokens.FocusRingToothExtrudeSpring)
+            }
+            ringScaleAnim.animateTo(1.02f, tween(CameraMotionTokens.FOCUS_RING_TOOTH_PHASE_MS.toInt(), easing = LinearEasing))
+            ringScaleAnim.animateTo(1.0f, CameraMotionTokens.FocusRingScaleSpring)
+        } else {
+            launch { toothExtrudeAnim.animateTo(0f, tween(110)) }
+            launch { scaleLabelAnim.animateTo(0f, tween(110)) }
+            ringScaleAnim.animateTo(0f, tween(130, easing = CameraMotionTokens.HudFadeOutEasing))
+        }
+    }
+
+    if (!visible && ringScaleAnim.value < 0.02f) return
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier,
+    ) {
+        // 顶弧刻度 `1.4m — ∞`
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .graphicsLayer {
+                    val p = scaleLabelAnim.value.coerceIn(0f, 1f)
+                    scaleX = 0.85f + 0.15f * p
+                    scaleY = 0.85f + 0.15f * p
+                    translationY = (1f - p) * 8f
+                    alpha = p
+                }
+                .clip(RoundedCornerShape(999.dp))
+                .background(ProPalette.CncWellDeep.copy(alpha = 0.85f))
+                .border(0.8.dp, ProPalette.CoralFocusRing.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
+                .padding(horizontal = 10.dp, vertical = 3.dp),
+        ) {
+            Text(
+                text = "1.4m",
+                color = Color.White.copy(alpha = 0.55f),
+                fontFamily = LifeFonts.TechMono,
+                fontSize = 9.sp,
+            )
+            Text(
+                text = distanceLabel,
+                color = ProPalette.CoralFocusRing,
+                fontFamily = LifeFonts.TechMono,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+            )
+            Text(
+                text = "∞",
+                color = Color.White.copy(alpha = 0.55f),
+                fontFamily = LifeFonts.TechMono,
+                fontSize = 10.sp,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // 3D 珊瑚红 24 齿环形拖拽区域
+        Box(
+            modifier = Modifier
+                .size(132.dp)
+                .pointerInput(visible) {
+                    if (!visible) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val cx = size.width * 0.5f
+                        val cy = size.height * 0.5f
+                        var prevAngle = atan2(down.position.y - cy, down.position.x - cx)
+                        var moved = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            val currAngle = atan2(change.position.y - cy, change.position.x - cx)
+                            var delta = currAngle - prevAngle
+                            if (delta > PI) delta -= (2.0 * PI).toFloat()
+                            if (delta < -PI) delta += (2.0 * PI).toFloat()
+                            if (abs(delta) > 0.004f) {
+                                moved = true
+                                change.consume()
+                                prevAngle = currAngle
+                                val maxSpan = (4.0 * PI / 3.0).toFloat()
+                                val nextAngle = (ringAngleAnim.value + delta).coerceIn(0f, maxSpan)
+                                scope.launch { ringAngleAnim.snapTo(nextAngle) }
+                                val norm = CameraMotionTokens.focusAngleToDistanceNormalized(nextAngle)
+                                distanceLabel = CameraMotionTokens.formatFocusDistanceLabel(norm)
+                                onFocusNormalizedChanged(norm)
+
+                                val toothIdx = (nextAngle / (2.0 * PI / 24.0)).roundToInt()
+                                if (toothIdx != lastToothIndex) {
+                                    lastToothIndex = toothIdx
+                                    tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.42f)
+                                }
+                            }
+                        }
+                        if (!moved) {
+                            onDismiss()
+                        }
+                    }
+                },
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val ringScale = ringScaleAnim.value
+                if (ringScale > 0.01f) {
+                    shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+                    shader.setFloatUniform("uRingAngleRad", ringAngleAnim.value)
+                    shader.setFloatUniform("uToothExtrusion", toothExtrudeAnim.value)
+                    shader.setFloatUniform("uRingScale", ringScale)
+                    drawRect(brush = shaderBrush)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 专业机身机械黑幕快门脉冲（0–25ms 闭合 → 35ms 驻留 → 50ms 开启）。
+ */
+internal suspend fun playProShutterPulse(
     shutterCurtainAlpha: Animatable<Float, *>,
     viewfinderPulseAlpha: Animatable<Float, *>,
 ) {
     shutterCurtainAlpha.snapTo(0f)
     viewfinderPulseAlpha.snapTo(0f)
     shutterCurtainAlpha.animateTo(
-        targetValue = 0.96f,
+        targetValue = 0.98f,
         animationSpec = tween(
-            durationMillis = LifeCameraMotion.ShutterCurtainCloseMs,
+            durationMillis = CameraMotionTokens.PRO_SHUTTER_CURTAIN_CLOSE_MS,
             easing = FastOutLinearInEasing,
         ),
     )
-    viewfinderPulseAlpha.snapTo(0.18f)
-    delay(LifeCameraMotion.ShutterCurtainHoldMs.toLong())
+    viewfinderPulseAlpha.snapTo(0.16f)
+    delay(CameraMotionTokens.PRO_SHUTTER_CURTAIN_HOLD_MS)
     viewfinderPulseAlpha.snapTo(0f)
     shutterCurtainAlpha.animateTo(
         targetValue = 0f,
         animationSpec = tween(
-            durationMillis = LifeCameraMotion.ShutterCurtainOpenMs,
+            durationMillis = CameraMotionTokens.PRO_SHUTTER_CURTAIN_OPEN_MS,
             easing = FastOutSlowInEasing,
         ),
     )
@@ -1409,7 +1339,7 @@ private suspend fun playProShutterPulse(
 /**
  * (Not Boring) Camera 实测像素色板（9×16 规范）。
  */
-private object ProPalette {
+internal object ProPalette {
     val ObsidianBody = Color(0xFF1F1C20)
     val CncWellDeep = Color(0xFF020003)
     val CncWellShadow = Color(0xFF050004)
@@ -1434,6 +1364,7 @@ private object ProPalette {
 
     val GridLine = Color(0xFF5E5B5F)
     val AmberGoldHud = Color(0xFFFCAF03)
+    val CoralFocusRing = Color(0xFFF86E75)
 
     val ZoomSlotBg = Color(0xFF1A171B)
     val ZoomDotLight = Color(0xFFB5B2B6)

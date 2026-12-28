@@ -66,6 +66,7 @@ import com.lifecamera.app.shaders.MetalFinish
 import com.lifecamera.app.shaders.brushedMetalBackground
 import com.lifecamera.app.shaders.cottonPaperBackground
 import com.lifecamera.app.shaders.walnutDeskBackground
+import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.components.BrassIngotButton
 import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.motion.LifeCameraMotion
@@ -164,44 +165,58 @@ fun DarkroomDevelopOverlay(
         }
         delay(LifeCameraMotion.SlotOpenDurationMs)
 
-        // 阶段 2（200–1950ms）：马达 3D 梯形吐片 + 过曝乳白显影同步退去
+        // 阶段 2（0–1750ms）：马达按 PolaroidMotorFeedEasing 匀速带阻尼出纸 + 3D 梯形透视卷曲（16° → 6°）
+        // 每 140ms 触发一次轻触微震，同期 AGSL 乳剂显影 2200ms 完成显影
         val devJob = launch {
             developProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
-                    durationMillis = LifeCameraMotion.PrintFeedMs,
+                    durationMillis = CameraMotionTokens.POLAROID_EMULSION_DEVELOP_MS,
                     easing = LinearEasing,
                 ),
             )
         }
+        val motorHapticJob = launch {
+            var elapsed = 0L
+            while (elapsed + CameraMotionTokens.POLAROID_HAPTIC_TICK_INTERVAL_MS <= CameraMotionTokens.POLAROID_MOTOR_FEED_MS) {
+                delay(CameraMotionTokens.POLAROID_HAPTIC_TICK_INTERVAL_MS)
+                elapsed += CameraMotionTokens.POLAROID_HAPTIC_TICK_INTERVAL_MS
+                tactile.haptic(HapticCue.TICK)
+            }
+        }
         feedProgress.animateTo(
             targetValue = 1f,
             animationSpec = tween(
-                durationMillis = LifeCameraMotion.PrintFeedMs,
-                easing = LifeCameraMotion.PrintFeedEasing,
+                durationMillis = CameraMotionTokens.POLAROID_MOTOR_FEED_MS,
+                easing = CameraMotionTokens.PolaroidMotorFeedEasing,
             ),
         )
-        devJob.join()
+        motorHapticJob.cancel()
 
-        // 阶段 3（1950–2350ms）：脱离黑槽瞬间切至 TransformOrigin.Center，带 +6dp 物理下沉过冲回弹定格，黑槽同步闭合
+        // 阶段 3（末 50ms 脱槽拍平回弹）：脱离黑槽瞬间切至 TransformOrigin.Center，
+        // 按 PolaroidReleaseSnapSpring 拍平（rotationX → 0°）并 +6dp 重力回弹落位，黑槽同步闭合
         isDetached = true
-        tactile.haptic(HapticCue.TICK)
+        tactile.haptic(HapticCue.CLICK)
         launch {
             slotOpen.animateTo(0f, LifeCameraMotion.SlotOpenSpring)
         }
         launch {
-            // 物理下沉过冲 +6dp 后弹性归零
-            detachDropDp.animateTo(6f, tween(durationMillis = 70, easing = LinearEasing))
-            detachDropDp.animateTo(0f, LifeCameraMotion.PrintDetachSpring)
+            detachDropDp.animateTo(
+                6f,
+                tween(
+                    durationMillis = CameraMotionTokens.POLAROID_RELEASE_SNAP_MS.toInt(),
+                    easing = LinearEasing,
+                ),
+            )
+            detachDropDp.animateTo(0f, CameraMotionTokens.PolaroidReleaseSnapSpring)
         }
-        detachProgress.animateTo(1f, LifeCameraMotion.PrintDetachSpring)
+        detachProgress.animateTo(1f, CameraMotionTokens.PolaroidReleaseSnapSpring)
+        devJob.join()
 
         // 显影与定格完成后弹出立体落印章
         stampPresence.animateTo(1f, LifeCameraMotion.BadgeHeroScaleSpring)
     }
 
-    val feed = feedProgress.value.coerceIn(0f, 1f)
-    val detach = detachProgress.value.coerceIn(0f, 1.2f)
     val slotFraction = slotOpen.value.coerceIn(0f, 1.15f)
     val shadowElevDp = if (!isDetached) 4.dp else (4f + 10f * detachProgress.value.coerceIn(0f, 1f)).dp
     val milkyOverexposeAlpha = ((1f - developProgress.value) * 0.62f).coerceIn(0f, 0.62f)
@@ -333,19 +348,21 @@ fun DarkroomDevelopOverlay(
                             .fillMaxWidth()
                             .aspectRatio(0.79f)
                             .graphicsLayer {
-                                cameraDistance = 14f * density
+                                cameraDistance = 12f * density
                                 val impact = stampPress.value
+                                val feed = feedProgress.value.coerceIn(0f, 1f)
+                                val detach = detachProgress.value.coerceIn(0f, 1.2f)
                                 if (!isDetached) {
-                                    // 阶段 2：顶部锚点 3D 梯形透视吐出（rotationX -22° → -16°，translationY -100% → -8%）
+                                    // 阶段 2（0–1750ms）：顶部锚点 3D 梯形透视卷曲吐出（rotationX 16° → 6°，translationY -100% → -8%）
                                     transformOrigin = TransformOrigin(0.5f, 0f)
-                                    rotationX = -22f + 6f * feed
+                                    rotationX = CameraMotionTokens.polaroidFeedRotationX(feed)
                                     translationY = (-1.0f + 0.92f * feed) * size.height
                                     scaleX = 0.96f
                                     scaleY = 0.96f
                                 } else {
-                                    // 阶段 3：脱离瞬间切至 TransformOrigin.Center，rotationX -16° → 0°，scale 0.96 → 1.0，+6dp 下沉回弹
+                                    // 阶段 3（末 50ms 脱槽拍平）：切至 TransformOrigin.Center，rotationX 6° → 0°，+6dp 重力回弹落位
                                     transformOrigin = TransformOrigin.Center
-                                    rotationX = -16f * (1f - detach)
+                                    rotationX = 6f * (1f - detach)
                                     val baseY = -0.08f * size.height * (1f - detach)
                                     translationY = baseY + detachDropDp.value.dp.toPx()
                                     val s = (0.96f + 0.04f * detach) - impact * 0.035f
