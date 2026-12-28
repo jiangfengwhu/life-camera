@@ -44,9 +44,10 @@ class BadgeTextureCache {
 /// Core 2D Badge + Tangent-Space Normal Map + GLSL real-time PBR lighting widget.
 ///
 /// Combines:
-/// - `flutter_shaders` (`badge_pbr.frag`) for GGX specular, Fresnel, patina glow & thin-film iridescence
+/// - `flutter_shaders` (`badge_pbr.frag`) for Cook-Torrance GGX specular, enamel
+///   clearcoat, brushed foil micro-grain, Fresnel rim, patina glow & iridescence
 /// - `motor` 2.0 `MotionController<Offset>` for velocity-preserving 120Hz 3D tilt physics
-/// - Optional gyroscope/accelerometer fusion on mobile devices + drag/hover tilt everywhere
+/// - Optional gyroscope + accelerometer sensor fusion on mobile devices + drag/hover tilt
 class NormalMappedBadge extends StatefulWidget {
   const NormalMappedBadge({
     super.key,
@@ -81,7 +82,10 @@ class _NormalMappedBadgeState extends State<NormalMappedBadge>
 
   ui.Image? _albedo;
   ui.Image? _normal;
-  StreamSubscription<AccelerometerEvent>? _sensorSub;
+  StreamSubscription<AccelerometerEvent>? _accelSub;
+  StreamSubscription<GyroscopeEvent>? _gyroSub;
+  Offset _accelTarget = Offset.zero;
+  Offset _gyroImpulse = Offset.zero;
   bool _isDragging = false;
 
   @override
@@ -97,6 +101,13 @@ class _NormalMappedBadgeState extends State<NormalMappedBadge>
     _ticker = createTicker((elapsed) {
       final t = elapsed.inMicroseconds / 1000000.0;
       _time.value = t;
+      // Gently decay gyroscope angular velocity impulse back toward gravity baseline
+      if (_gyroImpulse != Offset.zero) {
+        _gyroImpulse = Offset(_gyroImpulse.dx * 0.90, _gyroImpulse.dy * 0.90);
+        if (_gyroImpulse.distanceSquared < 0.0001) {
+          _gyroImpulse = Offset.zero;
+        }
+      }
       // Gentle living museum specular drift when user isn't actively tilting
       if (!_isDragging &&
           !widget.enableGyroscope &&
@@ -121,6 +132,13 @@ class _NormalMappedBadgeState extends State<NormalMappedBadge>
         oldWidget.moment.normalAsset != widget.moment.normalAsset) {
       _loadTextures();
     }
+    if (oldWidget.enableGyroscope != widget.enableGyroscope) {
+      if (widget.enableGyroscope) {
+        _bindSensorsIfRequested();
+      } else {
+        _unbindSensors();
+      }
+    }
     if (oldWidget.externalTilt != widget.externalTilt && !_isDragging) {
       _tiltController.animateTo(widget.externalTilt);
     }
@@ -143,30 +161,62 @@ class _NormalMappedBadgeState extends State<NormalMappedBadge>
     }).catchError((_) {});
   }
 
+  void _unbindSensors() {
+    _accelSub?.cancel();
+    _accelSub = null;
+    _gyroSub?.cancel();
+    _gyroSub = null;
+    _accelTarget = Offset.zero;
+    _gyroImpulse = Offset.zero;
+  }
+
+  void _applySensorTilt() {
+    if (_isDragging || !mounted) return;
+    final fused = Offset(
+      (_accelTarget.dx + _gyroImpulse.dx).clamp(-1.0, 1.0),
+      (_accelTarget.dy + _gyroImpulse.dy).clamp(-1.0, 1.0),
+    );
+    _tiltController.animateTo(fused);
+  }
+
   void _bindSensorsIfRequested() {
     if (!widget.enableGyroscope || kIsWeb) return;
     if (defaultTargetPlatform != TargetPlatform.iOS &&
         defaultTargetPlatform != TargetPlatform.android) {
       return;
     }
+    _unbindSensors();
     try {
-      _sensorSub = accelerometerEventStream().listen(
+      _accelSub = accelerometerEventStream().listen(
         (event) {
           if (_isDragging || !mounted) return;
           final tx = (event.x / 6.5).clamp(-1.0, 1.0);
           final ty = ((event.y - 4.0) / 6.5).clamp(-1.0, 1.0);
-          _tiltController.animateTo(Offset(tx, ty));
+          _accelTarget = Offset(tx, ty);
+          _applySensorTilt();
+        },
+        onError: (_) {},
+      );
+      _gyroSub = gyroscopeEventStream().listen(
+        (event) {
+          if (_isDragging || !mounted) return;
+          // Integrate subtle angular velocity impulse for crisp wrist-tilt sheen
+          final gx = (_gyroImpulse.dx + event.y * 0.08).clamp(-0.45, 0.45);
+          final gy = (_gyroImpulse.dy + event.x * 0.08).clamp(-0.45, 0.45);
+          _gyroImpulse = Offset(gx, gy);
+          _applySensorTilt();
         },
         onError: (_) {},
       );
     } catch (_) {
-      // Gracefully ignore sensor unavailability on emulators/desktop
+      // Gracefully ignore sensor unavailability on emulators/desktop/tests
     }
   }
 
   void _handleLocalPointer(Offset localPosition) {
-    final nx = ((localPosition.dx / widget.size) * 2.0 - 1.0).clamp(-1.0, 1.0);
-    final ny = ((localPosition.dy / widget.size) * 2.0 - 1.0).clamp(-1.0, 1.0);
+    final safeSize = widget.size <= 0 ? 1.0 : widget.size;
+    final nx = ((localPosition.dx / safeSize) * 2.0 - 1.0).clamp(-1.0, 1.0);
+    final ny = ((localPosition.dy / safeSize) * 2.0 - 1.0).clamp(-1.0, 1.0);
     _tiltController.animateTo(Offset(nx, ny));
   }
 
@@ -177,11 +227,36 @@ class _NormalMappedBadgeState extends State<NormalMappedBadge>
 
   @override
   void dispose() {
-    _sensorSub?.cancel();
+    _unbindSensors();
     _ticker.dispose();
     _tiltController.dispose();
     _time.dispose();
     super.dispose();
+  }
+
+  Widget _buildFallbackMedallion() {
+    final glow = widget.moment.rarity.glowColor;
+    return Container(
+      width: widget.size * 0.86,
+      height: widget.size * 0.86,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          center: const Alignment(-0.3, -0.35),
+          radius: 0.95,
+          colors: [
+            glow.withValues(alpha: 0.32),
+            VestigeTokens.velvetTray,
+            VestigeTokens.obsidianVoid,
+          ],
+          stops: const [0.0, 0.65, 1.0],
+        ),
+        border: Border.all(
+          color: glow.withValues(alpha: 0.55),
+          width: 1.4,
+        ),
+      ),
+    );
   }
 
   @override
@@ -204,24 +279,34 @@ class _NormalMappedBadgeState extends State<NormalMappedBadge>
             child: Stack(
               alignment: Alignment.center,
               children: [
-                // Subtle physical cast shadow reacting opposite to tilt
+                // Multi-layer physical cast shadow & rarity rim aura reacting opposite to tilt
                 Transform.translate(
-                  offset: Offset(-tilt.dx * 8, -tilt.dy * 8 + 8),
+                  offset: Offset(-tilt.dx * 7.5, -tilt.dy * 7.5 + 7.5),
                   child: Container(
                     width: widget.size * 0.82,
                     height: widget.size * 0.82,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       boxShadow: [
+                        // Tight contact shadow directly beneath wax-seal/enamel edge
+                        BoxShadow(
+                          color: const Color(0x990A0806),
+                          offset: Offset(-tilt.dx * 1.5, -tilt.dy * 1.5 + 2.0),
+                          blurRadius: widget.size * 0.06,
+                          spreadRadius: -widget.size * 0.01,
+                        ),
+                        // Soft elevated cast shadow
                         BoxShadow(
                           color: const Color(0xAA000000),
                           blurRadius: widget.size * 0.16,
                           spreadRadius: widget.size * 0.01,
                         ),
+                        // Subtle rarity/patina ambient rim aura
                         BoxShadow(
-                          color: widget.moment.rarity.glowColor
-                              .withValues(alpha: 0.14 + widget.patina.shaderValue * 0.10),
-                          blurRadius: widget.size * 0.22,
+                          color: widget.moment.rarity.glowColor.withValues(
+                            alpha: 0.16 + widget.patina.shaderValue * 0.12,
+                          ),
+                          blurRadius: widget.size * 0.24,
                         ),
                       ],
                     ),
@@ -250,6 +335,7 @@ class _NormalMappedBadgeState extends State<NormalMappedBadge>
                       widget.moment.albedoAsset,
                       width: widget.size,
                       height: widget.size,
+                      errorBuilder: (_, _, _) => _buildFallbackMedallion(),
                     ),
                   )
                 else
@@ -257,19 +343,7 @@ class _NormalMappedBadgeState extends State<NormalMappedBadge>
                     widget.moment.albedoAsset,
                     width: widget.size,
                     height: widget.size,
-                    errorBuilder: (_, _, _) => Container(
-                      width: widget.size * 0.84,
-                      height: widget.size * 0.84,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: widget.moment.rarity.glowColor
-                              .withValues(alpha: 0.45),
-                          width: 1.2,
-                        ),
-                        color: VestigeTokens.velvetTray,
-                      ),
-                    ),
+                    errorBuilder: (_, _, _) => _buildFallbackMedallion(),
                   ),
               ],
             ),
@@ -359,6 +433,7 @@ class _BadgePbrPainter extends CustomPainter {
         oldDelegate.patina != patina ||
         oldDelegate.revealFlash != revealFlash ||
         oldDelegate.albedo != albedo ||
-        oldDelegate.normal != normal;
+        oldDelegate.normal != normal ||
+        oldDelegate.shader != shader;
   }
 }

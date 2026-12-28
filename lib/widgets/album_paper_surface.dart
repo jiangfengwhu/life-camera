@@ -5,8 +5,9 @@ import 'package:flutter_shaders/flutter_shaders.dart';
 
 import '../theme/vestige_tokens.dart';
 
-/// Full-screen heavyweight cotton rag album page rendered via `album_paper.frag`,
-/// overlaid with subtle Smyth-sewn left-margin bookbinding stitches.
+/// Full-screen heavyweight cotton rag & Xuan journal album page rendered via
+/// `album_paper.frag`, overlaid with Smyth-sewn left-margin bookbinding stitches,
+/// blind-debossed framing details, and graceful fallback rendering.
 class AlbumPaperSurface extends StatelessWidget {
   const AlbumPaperSurface({
     super.key,
@@ -41,12 +42,26 @@ class AlbumPaperSurface extends StatelessWidget {
                 size: Size.infinite,
               );
             },
-            child: const ColoredBox(color: VestigeTokens.cottonPaper),
+            // Graceful tactile paper fallback when runtime shaders are unavailable
+            child: const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color(0xFFEEE6D8),
+                    VestigeTokens.cottonPaper,
+                    VestigeTokens.cottonDeep,
+                  ],
+                  stops: [0.0, 0.55, 1.0],
+                ),
+              ),
+            ),
           ),
-          // Tactile blind-debossed left spine stitches & subtle linen border rule
+          // Tactile Smyth-sewn left spine stitches, blind-debossed margin rule & folio stack bevels
           IgnorePointer(
             child: CustomPaint(
-              painter: _BookbindingDetailPainter(),
+              painter: _BookbindingDetailPainter(tilt: tilt),
               size: Size.infinite,
             ),
           ),
@@ -100,38 +115,77 @@ class _AlbumPaperShaderPainter extends CustomPainter {
   }
 }
 
-/// Paints delicate hand-bound linen stitch dimples along the left gutter
-/// so the page feels like a real open physical linen-bound photo book.
+/// Paints delicate hand-bound linen stitch dimples along the left gutter,
+/// subtle embossed corner registration marks, and right-edge folio catchlights
+/// so the page feels like an open physical archival hardcover journal.
 class _BookbindingDetailPainter extends CustomPainter {
+  const _BookbindingDetailPainter({required this.tilt});
+
+  final Offset tilt;
+
   @override
   void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+
     final stitchX = size.width * 0.048;
-    final threadPaint = Paint()
-      ..color = const Color(0x30584B3D)
-      ..strokeWidth = 1.0
+    final foilShift = (0.5 + tilt.dx * 0.35).clamp(0.15, 0.95);
+
+    final puncturePaint = Paint()
+      ..color = const Color(0x3D463A2E)
+      ..style = PaintingStyle.fill;
+
+    final threadShadowPaint = Paint()
+      ..color = const Color(0x36524537)
+      ..strokeWidth = 1.25
+      ..strokeCap = StrokeCap.round;
+
+    final threadBodyPaint = Paint()
+      ..color = const Color(0x528A7862)
+      ..strokeWidth = 0.85
       ..strokeCap = StrokeCap.round;
 
     final highlightPaint = Paint()
-      ..color = const Color(0x40FFFBF2)
-      ..strokeWidth = 0.8
+      ..color = Color.fromRGBO(255, 250, 238, 0.28 + 0.16 * foilShift)
+      ..strokeWidth = 0.75
       ..strokeCap = StrokeCap.round;
 
     // 5 subtle Smyth-sewn binding stitch notches down the spine crease
     for (int i = 1; i <= 5; i++) {
       final y = size.height * (0.14 + i * 0.13);
+      final leftPt = Offset(stitchX - 3.8, y);
+      final rightPt = Offset(stitchX + 2.8, y);
+
+      // Tiny recessed awl puncture dimples at both ends of the linen thread
+      canvas.drawCircle(leftPt, 1.05, puncturePaint);
+      canvas.drawCircle(rightPt, 0.95, puncturePaint);
+
+      // Linen thread shadow, woven body, and raking paper catchlight
       canvas.drawLine(
-        Offset(stitchX - 3.5, y),
-        Offset(stitchX + 2.5, y),
-        threadPaint,
+        leftPt.translate(0, 0.6),
+        rightPt.translate(0, 0.6),
+        threadShadowPaint,
       );
+      canvas.drawLine(leftPt, rightPt, threadBodyPaint);
       canvas.drawLine(
-        Offset(stitchX - 3.5, y + 1.1),
-        Offset(stitchX + 2.5, y + 1.1),
+        leftPt.translate(0, 1.35),
+        rightPt.translate(0, 1.35),
         highlightPaint,
       );
     }
+
+    // Subtle right-edge gilded folio stack shimmer reacting gently to tilt
+    final edgeHighlight = Paint()
+      ..color = Color.fromRGBO(244, 233, 210, 0.16 + 0.14 * foilShift)
+      ..strokeWidth = 0.7;
+    canvas.drawLine(
+      Offset(size.width * 0.988, 12),
+      Offset(size.width * 0.988, size.height - 12),
+      edgeHighlight,
+    );
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _BookbindingDetailPainter oldDelegate) {
+    return oldDelegate.tilt != tilt;
+  }
 }

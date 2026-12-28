@@ -7,8 +7,10 @@ import 'package:motor/motor.dart';
 
 import '../theme/vestige_tokens.dart';
 
-/// Full-bleed 120Hz darkroom obsidian atmosphere driven by `atmosphere_veil.frag`.
-/// Transitions smoothly into a liquid-light developing bath when [isScanning] is true.
+/// Full-bleed 120Hz darkroom obsidian & celestial velvet atmosphere driven by
+/// `atmosphere_veil.frag`. Transitions smoothly into a liquid-light developing
+/// bath when [isScanning] is true, and degrades gracefully when shaders are
+/// unavailable.
 class AtmosphereCanvas extends StatefulWidget {
   const AtmosphereCanvas({
     super.key,
@@ -44,8 +46,22 @@ class _AtmosphereCanvasState extends State<AtmosphereCanvas>
     super.dispose();
   }
 
+  Color _fallbackAccentColor() {
+    final r = widget.accentRgb.isNotEmpty
+        ? (widget.accentRgb[0].clamp(0.0, 1.0) * 255).round()
+        : 142;
+    final g = widget.accentRgb.length > 1
+        ? (widget.accentRgb[1].clamp(0.0, 1.0) * 255).round()
+        : 168;
+    final b = widget.accentRgb.length > 2
+        ? (widget.accentRgb[2].clamp(0.0, 1.0) * 255).round()
+        : 184;
+    return Color.fromRGBO(r, g, b, widget.isScanning ? 0.16 : 0.08);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final fallbackTint = _fallbackAccentColor();
     return RepaintBoundary(
       child: SingleMotionBuilder(
         value: widget.isScanning ? 1.0 : 0.0,
@@ -64,7 +80,21 @@ class _AtmosphereCanvasState extends State<AtmosphereCanvas>
                 size: Size.infinite,
               );
             },
-            child: const ColoredBox(color: VestigeTokens.obsidianVoid),
+            // Graceful obsidian darkroom vignette fallback when shader is unavailable
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: const Alignment(-0.35, -0.45),
+                  radius: 1.25,
+                  colors: [
+                    fallbackTint,
+                    VestigeTokens.velvetTray,
+                    VestigeTokens.obsidianVoid,
+                  ],
+                  stops: const [0.0, 0.45, 1.0],
+                ),
+              ),
+            ),
           );
         },
       ),
@@ -88,14 +118,18 @@ class _AtmospherePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
+    final r = accentRgb.isNotEmpty ? accentRgb[0] : 0.56;
+    final g = accentRgb.length > 1 ? accentRgb[1] : 0.66;
+    final b = accentRgb.length > 2 ? accentRgb[2] : 0.72;
+
     shader
       ..setFloat(0, size.width)
       ..setFloat(1, size.height)
       ..setFloat(2, timeListenable.value)
       ..setFloat(3, scanIntensity)
-      ..setFloat(4, accentRgb[0])
-      ..setFloat(5, accentRgb[1])
-      ..setFloat(6, accentRgb[2]);
+      ..setFloat(4, r)
+      ..setFloat(5, g)
+      ..setFloat(6, b);
 
     canvas.drawRect(
       Offset.zero & size,
