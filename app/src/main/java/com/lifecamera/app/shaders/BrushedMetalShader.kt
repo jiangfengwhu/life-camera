@@ -12,11 +12,16 @@ enum class MetalFinish(val modeValue: Float) {
     GUNMETAL_TITANIUM(0f),
     OBSIDIAN_STEEL(1f),
     ANTIQUE_BRASS(2f),
+    CREAM_ANODIZED(3f),
+    KLEIN_COBALT(4f),
+    MINT_ENAMEL(5f),
+    SUNFLOWER_GOLD(6f),
+    ELECTRIC_ORANGE(7f),
 }
 
 /**
- * AGSL shader for anisotropic brushed gunmetal titanium, obsidian steel, and antique brass.
- * Responds dynamically to wheel scroll offset and tilt angle.
+ * 彩色阳极氧化铝（Anodized Aluminum）与烤漆釉面（Glossy Enamel）AGSL 实时着色器。
+ * 支持奶油白拉丝铝、克莱因钴蓝、薄荷翡翠绿烤漆、向日葵明黄金与电光爱马仕橙，随滚轮与陀螺仪产生细腻扫光。
  */
 object BrushedMetalShader {
 
@@ -37,44 +42,82 @@ object BrushedMetalShader {
             float2 res = max(uResolution, float2(1.0, 1.0));
             float2 uv = fragCoord / res;
 
-            // Fine anisotropic brushed streaks along horizontal axis
+            // 细腻水平拉丝纹理
             float rowNoise = hash12(float2(floor(fragCoord.y * 0.85), 11.7));
             float fineStreak = hash12(float2(floor(fragCoord.x * 0.08 + uLightOffset * 20.0), floor(fragCoord.y * 0.9)));
             float brushed = mix(rowNoise, fineStreak, 0.35) - 0.5;
 
-            // Base palette by metal mode: 0 = Gunmetal Titanium, 1 = Obsidian Steel, 2 = Antique Brass
-            float3 titaniumDark  = float3(0.14, 0.15, 0.17);
-            float3 titaniumLight = float3(0.32, 0.34, 0.38);
+            // 根据 uMetalMode 选择基础暗阶、亮阶与釉面光泽权重
+            float3 darkCol = float3(0.84, 0.81, 0.76);
+            float3 lightCol = float3(0.98, 0.96, 0.92);
+            float enamelBoost = 0.0;
+            float grainScale = 0.045;
 
-            float3 obsidianDark  = float3(0.075, 0.078, 0.086);
-            float3 obsidianLight = float3(0.18, 0.19, 0.21);
+            if (uMetalMode < 0.5) {
+                // 0: 浅雾钛银（亮色工业金属）
+                darkCol = float3(0.75, 0.78, 0.83);
+                lightCol = float3(0.94, 0.96, 0.99);
+            } else if (uMetalMode < 1.5) {
+                // 1: 浅雾灰白精钢
+                darkCol = float3(0.82, 0.84, 0.87);
+                lightCol = float3(0.96, 0.97, 0.98);
+            } else if (uMetalMode < 2.5) {
+                // 2: 明亮向日葵金黄（替代旧沉暗黄铜）
+                darkCol = float3(0.88, 0.60, 0.02);
+                lightCol = float3(1.00, 0.87, 0.42);
+                enamelBoost = 0.25;
+            } else if (uMetalMode < 3.5) {
+                // 3: 奶油白/浅雾灰白 (#F5F0E6) 拉丝阳极氧化铝机身
+                darkCol = float3(0.91, 0.88, 0.83);
+                lightCol = float3(0.99, 0.98, 0.95);
+                grainScale = 0.032;
+            } else if (uMetalMode < 4.5) {
+                // 4: 克莱因钴蓝 (#2563EB) 彩色阳极氧化铝
+                darkCol = float3(0.10, 0.31, 0.82);
+                lightCol = float3(0.32, 0.58, 1.00);
+                enamelBoost = 0.35;
+                grainScale = 0.038;
+            } else if (uMetalMode < 5.5) {
+                // 5: 薄荷翡翠绿 (#2EC4B6 / #34D399) 烤漆釉面
+                darkCol = float3(0.08, 0.67, 0.60);
+                lightCol = float3(0.36, 0.91, 0.81);
+                enamelBoost = 0.55;
+                grainScale = 0.022;
+            } else if (uMetalMode < 6.5) {
+                // 6: 向日葵明黄 (#FFB703 / #FFD166) 车削阳极氧化金
+                darkCol = float3(0.91, 0.62, 0.01);
+                lightCol = float3(1.00, 0.88, 0.46);
+                enamelBoost = 0.38;
+                grainScale = 0.030;
+            } else {
+                // 7: 电光爱马仕橙 (#FF5A1F) 烤漆釉面
+                darkCol = float3(0.86, 0.24, 0.05);
+                lightCol = float3(1.00, 0.52, 0.30);
+                enamelBoost = 0.55;
+                grainScale = 0.024;
+            }
 
-            float3 brassDark     = float3(0.35, 0.25, 0.11);
-            float3 brassLight    = float3(0.76, 0.59, 0.31);
-
-            float3 darkCol  = mix(titaniumDark, obsidianDark, clamp(uMetalMode, 0.0, 1.0));
-            float3 lightCol = mix(titaniumLight, obsidianLight, clamp(uMetalMode, 0.0, 1.0));
-            float brassWeight = smoothstep(1.2, 1.9, uMetalMode);
-            darkCol  = mix(darkCol, brassDark, brassWeight);
-            lightCol = mix(lightCol, brassLight, brassWeight);
-
-            // Moving anisotropic specular band driven by scroll & tilt
-            float sweepCenter = fract(0.38 + uLightOffset * 0.22 + uTilt.x * 0.25);
+            // 随滚轮与陀螺仪流动的各向异性高光带
+            float sweepCenter = fract(0.35 + uLightOffset * 0.22 + uTilt.x * 0.24);
             float bandDist = abs(uv.x - sweepCenter);
-            float primarySpec = exp(-bandDist * bandDist * 18.0);
-            float secondarySpec = exp(-pow(uv.x - (1.0 - sweepCenter * 0.8), 2.0) * 10.0) * 0.45;
+            float primarySpec = exp(-bandDist * bandDist * 15.0);
+            float secondarySpec = exp(-pow(uv.x - (1.0 - sweepCenter * 0.78), 2.0) * 9.0) * 0.38;
 
-            // Subtle vertical bevel shading
-            float bevel = 0.82 + 0.18 * sin(uv.y * 3.14159);
-            float3 color = mix(darkCol, lightCol, clamp(0.28 + primarySpec * 0.65 + secondarySpec, 0.0, 1.0));
+            // 立体倒角与阳光顶部清漆釉面反光
+            float bevel = 0.90 + 0.10 * sin(uv.y * 3.14159);
+            float3 color = mix(darkCol, lightCol, clamp(0.34 + primarySpec * 0.58 + secondarySpec, 0.0, 1.0));
             color *= bevel;
 
-            // Brushed grain modulation
-            color += float3(brushed * (0.065 + primarySpec * 0.05));
+            // 烤漆釉面通透白光（阳光反射弧）
+            float glossBand = exp(-pow((uv.y - 0.18 + uTilt.y * 0.08) * 6.5, 2.0)) * (0.45 + 0.55 * primarySpec);
+            color += float3(1.0, 0.99, 0.97) * glossBand * enamelBoost * 0.32;
 
-            // Crisp top rim catch-light
-            float topRim = smoothstep(0.06, 0.0, uv.y) * 0.16;
-            color += lightCol * topRim;
+            // 细腻阳极氧化拉丝颗粒
+            color += float3(brushed * (grainScale + primarySpec * 0.025));
+
+            // 顶部边缘清晰阳光高光边
+            float topRim = smoothstep(0.07, 0.0, uv.y) * 0.22;
+            color += float3(1.0, 0.99, 0.96) * topRim;
 
             return half4(half3(clamp(color, 0.0, 1.0)), half(1.0));
         }

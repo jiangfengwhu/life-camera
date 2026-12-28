@@ -58,20 +58,26 @@ fun MedallionCoin(
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .shadow(elevation = elevationDp.dp, shape = CircleShape, clip = false)
+            .shadow(
+                elevation = elevationDp.dp,
+                shape = CircleShape,
+                clip = false,
+                ambientColor = LifeColors.WarmShadow,
+                spotColor = LifeColors.WarmShadow,
+            )
             .clip(CircleShape)
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0xFF3A2F22), Color(0xFF18120C)),
+                    colors = listOf(Color(0xFFFFF5E2), Color(0xFFE7D4B3)),
                 )
             )
             .border(
-                width = 1.5.dp,
+                width = 1.6.dp,
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        LifeColors.BrassBright.copy(alpha = 0.85f),
-                        LifeColors.BrassDark.copy(alpha = 0.7f),
-                        LifeColors.BrassBright.copy(alpha = 0.55f),
+                        Color.White.copy(alpha = 0.92f),
+                        LifeColors.SunflowerYellow.copy(alpha = 0.82f),
+                        LifeColors.SunflowerBright.copy(alpha = 0.72f),
                     )
                 ),
                 shape = CircleShape,

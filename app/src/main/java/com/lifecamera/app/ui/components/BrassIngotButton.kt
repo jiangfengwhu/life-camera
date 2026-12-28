@@ -32,7 +32,8 @@ import com.lifecamera.app.ui.theme.LifeColors
 import kotlinx.coroutines.launch
 
 /**
- * Riveted antique brass ingot button with AGSL brushed brass finish and Z-axis spring depression.
+ * 高饱和克莱因钴蓝 (#2563EB) 立体铆钉釉面铸锭按钮：
+ * AGSL 彩色阳极氧化扫光 + 四角高光铆钉 + 纯白加粗文字 + Z 轴阻尼回弹。
  */
 @Composable
 fun BrassIngotButton(
@@ -44,36 +45,36 @@ fun BrassIngotButton(
 ) {
     val pressScale = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(14.dp)
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .height(50.dp)
+            .height(52.dp)
             .graphicsLayer {
                 scaleX = pressScale.value
                 scaleY = pressScale.value
                 translationY = (1f - pressScale.value) * 32f
             }
             .shadow(
-                elevation = (10f * pressScale.value).dp,
+                elevation = (12f * pressScale.value).dp,
                 shape = shape,
-                ambientColor = Color.Black,
-                spotColor = Color.Black,
+                ambientColor = LifeColors.KleinBlue,
+                spotColor = LifeColors.KleinBlue,
             )
             .clip(shape)
             .brushedMetalBackground(
-                finish = MetalFinish.ANTIQUE_BRASS,
-                lightOffset = 0.15f,
+                finish = MetalFinish.KLEIN_COBALT,
+                lightOffset = 0.18f,
                 tiltX = tiltX,
                 tiltY = tiltY,
             )
             .border(
-                width = 1.2.dp,
+                width = 1.4.dp,
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFFF0D49B),
-                        LifeColors.BrassDark,
+                        Color.White.copy(alpha = 0.78f),
+                        LifeColors.KleinBlueDeep,
                     )
                 ),
                 shape = shape,
@@ -98,11 +99,11 @@ fun BrassIngotButton(
                     }
                 )
             }
-            .padding(horizontal = 28.dp)
+            .padding(horizontal = 32.dp)
     ) {
-        // 4 corner brass rivets
+        // 四角高光铆钉
         Canvas(modifier = Modifier.matchParentSize()) {
-            val inset = 8.dp.toPx()
+            val inset = 9.dp.toPx()
             val radius = 2.4.dp.toPx()
             val corners = listOf(
                 Offset(inset, inset),
@@ -111,17 +112,17 @@ fun BrassIngotButton(
                 Offset(size.width - inset, size.height - inset),
             )
             for (c in corners) {
-                drawCircle(color = Color(0xFF3E2A10), radius = radius + 0.8f, center = c + Offset(0f, 1f))
-                drawCircle(color = Color(0xFFEBD097), radius = radius, center = c)
+                drawCircle(color = Color(0xFF102A70).copy(alpha = 0.55f), radius = radius + 0.8f, center = c + Offset(0f, 1f))
+                drawCircle(color = LifeColors.SunflowerBright, radius = radius, center = c)
             }
         }
 
         Text(
             text = label,
-            color = Color(0xFF1F1408),
+            color = Color.White,
             fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 1.4.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.6.sp,
         )
     }
 }

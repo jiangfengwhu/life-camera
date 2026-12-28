@@ -9,8 +9,8 @@ import androidx.compose.ui.graphics.ShaderBrush
 import org.intellij.lang.annotations.Language
 
 /**
- * AGSL shader for the walnut workbench surface with top-left tungsten desk lamp falloff
- * and subtle organic micro-grain.
+ * 阳光画室工作台 AGSL 着色器：
+ * 暖奶油白 / 阳光象牙 / 浅蜜糖枫木桌面纹理 + 左上方斜射清晨暖阳金桃色柔和光束（sunlight caustic glow）+ 细腻纸尘质感。
  */
 object WalnutDeskShader {
 
@@ -51,39 +51,45 @@ object WalnutDeskShader {
             float2 res = max(uResolution, float2(1.0, 1.0));
             float2 uv = fragCoord / res;
 
-            // Elongated vertical walnut wood fibers with organic cathedral wave
-            float2 grainUv = float2(uv.x * 16.0, uv.y * 2.4);
-            float warp = fbm(grainUv * 0.65 + float2(1.7, 3.1));
-            float rings = sin((uv.x * 28.0 + warp * 5.8) * 3.14159);
-            float fiber = valueNoise(float2(uv.x * 110.0, uv.y * 14.0));
-            float woodPattern = clamp(0.5 + 0.34 * rings + 0.16 * (fiber - 0.5), 0.0, 1.0);
+            // 温润细腻的浅蜜糖枫木 / 奶油画室木纹
+            float2 grainUv = float2(uv.x * 11.0, uv.y * 1.9);
+            float warp = fbm(grainUv * 0.58 + float2(1.4, 2.7));
+            float rings = sin((uv.x * 18.0 + warp * 4.2) * 3.14159);
+            float fiber = valueNoise(float2(uv.x * 84.0, uv.y * 12.0));
+            float woodPattern = clamp(0.5 + 0.28 * rings + 0.14 * (fiber - 0.5), 0.0, 1.0);
 
-            // Deep dark walnut palette
-            float3 darkWalnut = float3(0.082, 0.055, 0.039);
-            float3 midWalnut  = float3(0.165, 0.112, 0.078);
-            float3 warmWalnut = float3(0.245, 0.168, 0.112);
-            float3 baseColor = mix(darkWalnut, midWalnut, woodPattern);
-            baseColor = mix(baseColor, warmWalnut, smoothstep(0.68, 0.98, woodPattern) * 0.45);
+            // 明亮暖奶油白 (#FFF8EE) -> 阳光象牙 (#FCEFD9) -> 浅杏仁木 (#F4E3C9)
+            float3 studioCream = float3(1.000, 0.973, 0.933);
+            float3 sunlitIvory = float3(0.988, 0.937, 0.851);
+            float3 almondWood  = float3(0.957, 0.890, 0.788);
 
-            // Top-left tungsten desk lamp falloff (subtly shifts with device tilt)
-            float2 lampPos = float2(0.14 + uTilt.x * 0.05, 0.08 + uTilt.y * 0.04);
-            float2 delta = (uv - lampPos) * float2(1.0, res.y / res.x);
+            float3 baseColor = mix(almondWood, sunlitIvory, smoothstep(0.08, 0.85, woodPattern));
+            baseColor = mix(baseColor, studioCream, 0.42 + 0.22 * (1.0 - uv.y));
+
+            // 左上方斜射的清晨暖阳金桃色柔和光束（随陀螺仪微微流动）
+            float2 sunPos = float2(0.12 + uTilt.x * 0.07, 0.06 + uTilt.y * 0.05);
+            float2 delta = (uv - sunPos) * float2(1.0, res.y / res.x);
             float dist = length(delta);
-            float lampFalloff = 1.0 / (1.0 + dist * dist * 2.8);
-            float3 tungsten = float3(1.0, 0.78, 0.50);
+            float sunGlow = exp(-dist * dist * 1.45);
 
-            // Soft directional wood sheen under tungsten lamp
-            float sheen = pow(clamp(1.0 - dist * 0.75, 0.0, 1.0), 2.4) * (0.3 + 0.7 * fiber);
-            float3 lit = baseColor * (0.48 + 0.92 * lampFalloff) + tungsten * lampFalloff * 0.13 + tungsten * sheen * 0.035;
+            // 斜向窗棂柔光条纹（sunlight caustic glow）
+            float diagCoord = uv.x * 0.72 + uv.y * 0.48 - uTilt.x * 0.04;
+            float causticBand = 0.5 + 0.5 * sin(diagCoord * 11.0 + warp * 1.6);
+            float caustic = smoothstep(0.35, 0.95, causticBand) * exp(-dist * 1.35);
 
-            // Gentle corner vignette for tabletop depth
-            float2 centered = uv - float2(0.5, 0.5);
-            float vignette = 1.0 - dot(centered, centered) * 0.65;
-            lit *= clamp(vignette, 0.45, 1.0);
+            float3 peachSun = float3(1.000, 0.885, 0.765);
+            float3 warmGold = float3(1.000, 0.945, 0.820);
 
-            // Fine organic micro-grain
-            float microGrain = (hash21(fragCoord * 0.73) - 0.5) * 0.022;
-            lit += float3(microGrain);
+            float3 lit = mix(baseColor, warmGold, sunGlow * 0.34);
+            lit += peachSun * caustic * 0.075;
+
+            // 底部略微沉淀的暖杏仁木质感，轻盈通透无压抑暗角
+            float bottomWarmth = smoothstep(0.45, 1.0, uv.y) * 0.032;
+            lit -= float3(bottomWarmth * 0.4, bottomWarmth * 0.75, bottomWarmth * 1.15);
+
+            // 细腻画室纸尘微颗粒
+            float microDust = (hash21(fragCoord * 0.71) - 0.5) * 0.015;
+            lit += float3(microDust);
 
             return half4(half3(clamp(lit, 0.0, 1.0)), half(1.0));
         }

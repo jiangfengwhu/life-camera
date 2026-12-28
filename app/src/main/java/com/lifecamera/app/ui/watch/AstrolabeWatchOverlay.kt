@@ -99,53 +99,64 @@ fun AstrolabeWatchOverlay(
                 translationY = (1f - clamped) * size.height * 0.42f
                 translationX = (1f - clamped) * size.width * 0.28f
             }
-            .background(Color(0xEE100B08))
+            .background(Color(0xEBFFF8EE))
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 24.dp, vertical = 20.dp),
     ) {
-        // Watch housing + astrolabe dial & minimal settings
+        // 明快暖白表盘 + 向日葵金黄立体表圈 + 钴蓝/薄荷绿彩色开关
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(24.dp, RoundedCornerShape(24.dp))
-                .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xFF141117))
+                .shadow(
+                    elevation = 20.dp,
+                    shape = RoundedCornerShape(26.dp),
+                    ambientColor = LifeColors.SunflowerYellow,
+                    spotColor = LifeColors.SunflowerYellow,
+                )
+                .clip(RoundedCornerShape(26.dp))
+                .background(Color(0xFFFFFDF8))
                 .border(
-                    width = 2.5.dp,
-                    brush = Brush.linearGradient(listOf(LifeColors.BrassBright, LifeColors.BrassDark, LifeColors.BrassMid)),
-                    shape = RoundedCornerShape(24.dp),
+                    width = 3.dp,
+                    brush = Brush.linearGradient(
+                        listOf(LifeColors.SunflowerBright, LifeColors.SunflowerYellow, LifeColors.TangerineWheel)
+                    ),
+                    shape = RoundedCornerShape(26.dp),
                 )
                 .pointerInput(Unit) {
                     // 严格消费表壳内部空白点击，防止误关或穿透至底层工作台
                     detectTapGestures { }
                 },
         ) {
-            // Subtle engraved astrolabe rings behind settings
+            // 明亮星盘刻度线（钴蓝与向日葵金微饰）
             Canvas(modifier = Modifier.matchParentSize()) {
                 val center = Offset(size.width * 0.5f, size.height * 0.36f)
                 val r1 = size.minDimension * 0.34f
                 val r2 = size.minDimension * 0.46f
                 drawCircle(
-                    color = LifeColors.BrassDark.copy(alpha = 0.32f),
+                    color = LifeColors.KleinBlue.copy(alpha = 0.14f),
                     radius = r1,
                     center = center,
-                    style = Stroke(width = 1.dp.toPx()),
+                    style = Stroke(width = 1.2.dp.toPx()),
                 )
                 drawCircle(
-                    color = LifeColors.BrassDark.copy(alpha = 0.22f),
+                    color = LifeColors.SunflowerYellow.copy(alpha = 0.22f),
                     radius = r2,
                     center = center,
-                    style = Stroke(width = 1.dp.toPx()),
+                    style = Stroke(width = 1.2.dp.toPx()),
                 )
                 for (i in 0 until 24) {
                     val angle = i * (2.0 * PI / 24.0)
                     val inner = if (i % 3 == 0) r2 - 12.dp.toPx() else r2 - 6.dp.toPx()
                     drawLine(
-                        color = LifeColors.BrassMid.copy(alpha = if (i % 3 == 0) 0.45f else 0.22f),
+                        color = if (i % 3 == 0) {
+                            LifeColors.KleinBlue.copy(alpha = 0.25f)
+                        } else {
+                            LifeColors.SunflowerYellow.copy(alpha = 0.28f)
+                        },
                         start = Offset(center.x + (cos(angle) * inner).toFloat(), center.y + (sin(angle) * inner).toFloat()),
                         end = Offset(center.x + (cos(angle) * r2).toFloat(), center.y + (sin(angle) * r2).toFloat()),
-                        strokeWidth = 1.dp.toPx(),
+                        strokeWidth = 1.2.dp.toPx(),
                     )
                 }
             }
@@ -163,19 +174,18 @@ fun AstrolabeWatchOverlay(
                 ) {
                     Text(
                         text = "星盘怀表",
-                        color = LifeColors.WarmIvory,
+                        color = LifeColors.InkNavy,
                         fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 19.sp,
                         letterSpacing = 1.6.sp,
                     )
 
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF241B14))
-                            .border(1.dp, LifeColors.BrassDark, RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LifeColors.KleinBlue)
                             .pointerInput(Unit) {
                                 detectTapGestures {
                                     confirmClear = false
@@ -187,7 +197,8 @@ fun AstrolabeWatchOverlay(
                     ) {
                         Text(
                             text = "收起",
-                            color = LifeColors.BrassBright,
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp,
                             letterSpacing = 1.sp,
                         )
@@ -228,17 +239,17 @@ fun AstrolabeWatchOverlay(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Clear local records with safe two-step tap
+                // 清空相册记录（两步安全确认）
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (confirmClear) Color(0xFF471815) else Color(0xFF1D1820))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (confirmClear) LifeColors.ElectricOrange else Color(0xFFFFF3E8))
                         .border(
-                            width = 1.dp,
-                            color = if (confirmClear) Color(0xFFA63B32) else Color(0xFF3A313E),
-                            shape = RoundedCornerShape(10.dp),
+                            width = 1.2.dp,
+                            color = if (confirmClear) LifeColors.ElectricOrangeDeep else Color(0xFFF3D5C0),
+                            shape = RoundedCornerShape(12.dp),
                         )
                         .pointerInput(confirmClear) {
                             detectTapGestures {
@@ -256,14 +267,15 @@ fun AstrolabeWatchOverlay(
                 ) {
                     Text(
                         text = if (confirmClear) "再次轻触确认清空" else "清空相册记录",
-                        color = if (confirmClear) Color(0xFFFFC5BE) else LifeColors.WarmIvoryMuted,
+                        color = if (confirmClear) Color.White else LifeColors.ElectricOrange,
+                        fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
                         letterSpacing = 1.sp,
                     )
                 }
             }
 
-            // Hinged 3D antique brass cover rotating around left axis (rotationY 0° -> -135°)
+            // 向日葵明黄 3D 铰链表盖（绕左侧轴旋转 0° -> -135°）
             if (coverRotationY > -92f) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -274,20 +286,20 @@ fun AstrolabeWatchOverlay(
                             transformOrigin = TransformOrigin(0f, 0.5f)
                             rotationY = coverRotationY
                         }
-                        .clip(RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(26.dp))
                         .brushedMetalBackground(
-                            finish = MetalFinish.ANTIQUE_BRASS,
+                            finish = MetalFinish.SUNFLOWER_GOLD,
                             lightOffset = coverRotationY * 0.01f,
                             tiltX = tiltX,
                             tiltY = tiltY,
                         )
-                        .border(2.dp, Color(0xFFF0D49B), RoundedCornerShape(24.dp)),
+                        .border(2.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(26.dp)),
                 ) {
                     Box(
                         modifier = Modifier
                             .size(92.dp)
                             .clip(CircleShape)
-                            .border(1.5.dp, Color(0xFF4D3411), CircleShape),
+                            .border(2.dp, Color.White.copy(alpha = 0.72f), CircleShape),
                     )
                 }
             }
@@ -306,9 +318,9 @@ private fun WatchSettingRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF1C1720).copy(alpha = 0.85f))
-            .border(1.dp, Color(0xFF342A24), RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFFFFF8EE))
+            .border(1.dp, Color(0xFFEDE0CC), RoundedCornerShape(12.dp))
             .pointerInput(enabled) {
                 detectTapGestures { onToggle() }
             }
@@ -316,7 +328,8 @@ private fun WatchSettingRow(
     ) {
         Text(
             text = label,
-            color = LifeColors.WarmIvory,
+            color = LifeColors.InkNavy,
+            fontWeight = FontWeight.Medium,
             fontSize = 14.sp,
             letterSpacing = 0.8.sp,
         )
@@ -324,15 +337,15 @@ private fun WatchSettingRow(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .background(if (enabled) LifeColors.BrassMid else Color(0xFF28252B))
-                .padding(horizontal = 12.dp, vertical = 4.dp),
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (enabled) LifeColors.MintEmerald else Color(0xFFE2E8F0))
+                .padding(horizontal = 14.dp, vertical = 5.dp),
         ) {
             Text(
                 text = if (enabled) "开" else "关",
-                color = if (enabled) Color(0xFF1E1408) else LifeColors.WarmIvoryMuted,
+                color = if (enabled) Color.White else LifeColors.InkMuted,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }
