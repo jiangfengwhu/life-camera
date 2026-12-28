@@ -36,11 +36,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -68,12 +70,21 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private val ShowcaseFirstStepsMedallion = MomentDefinition(
+    id = "showcase_first_steps",
+    title = "初试蹒跚",
+    rarity = "gilded",
+    albedoAsset = "badges/first_steps_albedo.png",
+    normalAsset = "badges/first_steps_normal.png",
+)
+
 /**
- * 中央主角区：对标 Ben Journal 错落拍立得相纸叠 + Retro 真实 3D 圆柱卷页翻面。
- * - 无照片空态：微斜 -2.2° 的真实棉纸拍立得实体相纸，晴空微光渐层 (#F2F6FC -> #FFF6EC) + 1dp 精密对焦线，
- *   右上角叠放 58dp 1:1 真实 3D PBR 金属徽章（first_steps_albedo.png），下白边写「轻触快门，留住今天」。
- * - 有照片态：错落叠放的拍立得相纸叠（底层相纸微斜 +2.5° 露出边缘厚度），支持 AGSL PageCurlShader 3D 卷页翻面，
- *   背面采用 Bear / Ben Journal 极简棉纸手记排印（顶边 4dp 向日葵黄/电光橙细色条 + JetBrainsMono 日期钢印 + LXGWWenKai 手记 + 1:1 PBR 微缩徽章）。
+ * R04–R12 中央主角区：多层实体拍立得相纸叠 + 60dp 真 PBR 3D 金属徽章 + 3D 圆柱卷页翻面。
+ * - 无论空态还是单张照片，底层始终垫出 2 层微微错开角度（+3.2° 与 -1.4°）的实体厚棉纸卡边与方向投影
+ * - 有照片态：微斜 -2.2° 实体棉纸拍立得，左下 JetBrainsMono 日期钢印、右下 35MM · ISO 400 胶片铭文、
+ *   下方霞鹜文楷手记、右上角物理叠放 60dp 1:1 真 PBR 法线渲染 3D 金属徽章
+ * - 无照片空态：同样多层错落棉纸叠，取景框内为通透的深邃光学玻璃微光空窗（柔和暖阳斜光折射 + 四角对焦框 + 中心电光橙对焦点），
+ *   右上角叠放 60dp 真 PBR 徽章（first_steps），下白边写「轻触快门，留住今天」
  */
 @Composable
 fun PhotoJournalStack(
@@ -98,6 +109,7 @@ fun PhotoJournalStack(
     var currentIndex by remember(memories.size) { mutableIntStateOf(0) }
     val safeIndex = currentIndex.coerceIn(0, memories.lastIndex)
     val activeMemory = memories[safeIndex]
+    val activeMoment = catalogById[activeMemory.badgeId] ?: ShowcaseFirstStepsMedallion
 
     var isFlipped by remember(activeMemory.id) { mutableStateOf(false) }
     val curlAnim = remember { Animatable(0f) }
@@ -140,197 +152,232 @@ fun PhotoJournalStack(
             .fillMaxWidth()
             .padding(horizontal = 28.dp),
     ) {
-        // 多张相片时的错落底层实体棉纸叠层（对标 Ben Journal）
-        if (memories.size > 1) {
-            Box(
-                modifier = Modifier
-                    .widthIn(max = 308.dp)
-                    .fillMaxWidth()
-                    .aspectRatio(0.79f)
-                    .graphicsLayer {
-                        rotationZ = 2.5f
-                        translationX = 10f
-                        translationY = 8f
-                    }
-                    .shadow(
-                        elevation = 10.dp,
-                        shape = RoundedCornerShape(6.dp),
-                        ambientColor = LifeColors.WarmShadow.copy(alpha = 0.42f),
-                        spotColor = LifeColors.WarmShadow.copy(alpha = 0.42f),
-                    )
-                    .clip(RoundedCornerShape(6.dp))
-                    .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.46f, deboss = 0.45f)
-                    .border(0.9.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(6.dp))
-            )
-        }
-        if (memories.size > 2) {
-            Box(
-                modifier = Modifier
-                    .widthIn(max = 308.dp)
-                    .fillMaxWidth()
-                    .aspectRatio(0.79f)
-                    .graphicsLayer {
-                        rotationZ = -2.8f
-                        translationX = -9f
-                        translationY = 12f
-                    }
-                    .shadow(
-                        elevation = 8.dp,
-                        shape = RoundedCornerShape(6.dp),
-                        ambientColor = LifeColors.WarmShadow.copy(alpha = 0.35f),
-                        spotColor = LifeColors.WarmShadow.copy(alpha = 0.35f),
-                    )
-                    .clip(RoundedCornerShape(6.dp))
-                    .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.54f, deboss = 0.4f)
-                    .border(0.9.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(6.dp))
-            )
-        }
+        // 底层实体厚棉纸叠层（始终垫出 2 层：+3.2° 与 -1.4°，赋予真实纸叠厚度与方向投影）
+        UnderlayCottonPaperCards(tiltX = tiltX, tiltY = tiltY)
 
         val curlProgress = curlAnim.value.coerceIn(0f, 1f)
 
-        // 当前交互银盐相纸卡
+        // 当前交互实体拍立得相纸 + 右上角 60dp 1:1 真 PBR 金属徽章
         Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .widthIn(max = 308.dp)
+                .widthIn(max = 304.dp)
                 .fillMaxWidth()
-                .aspectRatio(0.79f)
                 .graphicsLayer {
                     cameraDistance = 14f * density
                     val tiltDragY = (dragX.value / 16f).coerceIn(-16f, 16f)
                     val tiltDragX = (-dragY.value / 20f).coerceIn(-12f, 12f)
-                    rotationZ = -1.1f
+                    rotationZ = -2.2f
                     rotationY = tiltDragY + tiltX * 4f
                     rotationX = tiltDragX - tiltY * 3f
                     translationX = dragX.value * 0.48f
                     translationY = dragY.value * 0.14f
-                }
-                .shadow(
-                    elevation = 16.dp,
-                    shape = RoundedCornerShape(6.dp),
-                    ambientColor = LifeColors.WarmShadow.copy(alpha = 0.48f),
-                    spotColor = LifeColors.WarmShadow.copy(alpha = 0.48f),
-                )
-                .clip(RoundedCornerShape(6.dp))
-                .pointerInput(memories.size, safeIndex, isFlipped) {
-                    detectTapGestures(
-                        onTap = { tapOffset ->
-                            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
-                            curlOriginY = (tapOffset.y / size.height.coerceAtLeast(1)).coerceIn(0.24f, 0.88f)
-                            animateCurlTo(!isFlipped)
-                        }
+                },
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.79f)
+                    .shadow(
+                        elevation = 20.dp,
+                        shape = RoundedCornerShape(7.dp),
+                        ambientColor = LifeColors.WarmShadow.copy(alpha = 0.56f),
+                        spotColor = LifeColors.InkCharcoal.copy(alpha = 0.34f),
                     )
-                }
-                .pointerInput(memories.size, safeIndex, isFlipped) {
-                    detectDragGestures(
-                        onDragStart = { startOffset ->
-                            val w = size.width.coerceAtLeast(1).toFloat()
-                            val h = size.height.coerceAtLeast(1).toFloat()
-                            val nearCurlEdge = if (!isFlipped) {
-                                startOffset.x > w * 0.52f || memories.size <= 1
-                            } else {
-                                startOffset.x < w * 0.48f || memories.size <= 1
+                    .clip(RoundedCornerShape(7.dp))
+                    .pointerInput(memories.size, safeIndex, isFlipped) {
+                        detectTapGestures(
+                            onTap = { tapOffset ->
+                                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                curlOriginY = (tapOffset.y / size.height.coerceAtLeast(1)).coerceIn(0.24f, 0.88f)
+                                animateCurlTo(!isFlipped)
                             }
-                            isCurlDragActive = nearCurlEdge
-                            if (nearCurlEdge) {
-                                curlOriginY = (startOffset.y / h).coerceIn(0.18f, 0.88f)
-                                tactile.haptic(HapticCue.TICK)
-                            }
-                        },
-                        onDragEnd = {
-                            if (isCurlDragActive) {
-                                isCurlDragActive = false
-                                val targetFlip = if (!isFlipped) curlAnim.value > 0.34f else curlAnim.value > 0.66f
-                                if (targetFlip != isFlipped) {
-                                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
-                                }
-                                animateCurlTo(targetFlip)
-                            } else {
-                                val threshold = 110f
-                                val dx = dragX.value
-                                if (memories.size > 1 && dx < -threshold) {
-                                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.7f)
-                                    currentIndex = (safeIndex + 1) % memories.size
-                                } else if (memories.size > 1 && dx > threshold) {
-                                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.7f)
-                                    currentIndex = (safeIndex - 1 + memories.size) % memories.size
-                                }
-                                scope.launch {
-                                    dragX.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium))
-                                }
-                                scope.launch {
-                                    dragY.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium))
-                                }
-                            }
-                        },
-                        onDragCancel = {
-                            if (isCurlDragActive) {
-                                isCurlDragActive = false
-                                animateCurlTo(isFlipped)
-                            } else {
-                                scope.launch { dragX.animateTo(0f, spring()) }
-                                scope.launch { dragY.animateTo(0f, spring()) }
-                            }
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            if (isCurlDragActive) {
+                        )
+                    }
+                    .pointerInput(memories.size, safeIndex, isFlipped) {
+                        detectDragGestures(
+                            onDragStart = { startOffset ->
                                 val w = size.width.coerceAtLeast(1).toFloat()
                                 val h = size.height.coerceAtLeast(1).toFloat()
-                                val deltaProgress = -dragAmount.x / (w * 0.82f)
-                                curlOriginY = (change.position.y / h).coerceIn(0.18f, 0.88f)
-                                scope.launch {
-                                    curlAnim.snapTo((curlAnim.value + deltaProgress).coerceIn(0f, 1f))
+                                val nearCurlEdge = if (!isFlipped) {
+                                    startOffset.x > w * 0.52f || memories.size <= 1
+                                } else {
+                                    startOffset.x < w * 0.48f || memories.size <= 1
                                 }
-                            } else {
-                                scope.launch {
-                                    dragX.snapTo((dragX.value + dragAmount.x).coerceIn(-220f, 220f))
-                                    dragY.snapTo((dragY.value + dragAmount.y).coerceIn(-120f, 120f))
+                                isCurlDragActive = nearCurlEdge
+                                if (nearCurlEdge) {
+                                    curlOriginY = (startOffset.y / h).coerceIn(0.18f, 0.88f)
+                                    tactile.haptic(HapticCue.TICK)
+                                }
+                            },
+                            onDragEnd = {
+                                if (isCurlDragActive) {
+                                    isCurlDragActive = false
+                                    val targetFlip = if (!isFlipped) curlAnim.value > 0.34f else curlAnim.value > 0.66f
+                                    if (targetFlip != isFlipped) {
+                                        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                    }
+                                    animateCurlTo(targetFlip)
+                                } else {
+                                    val threshold = 110f
+                                    val dx = dragX.value
+                                    if (memories.size > 1 && dx < -threshold) {
+                                        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.7f)
+                                        currentIndex = (safeIndex + 1) % memories.size
+                                    } else if (memories.size > 1 && dx > threshold) {
+                                        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.7f)
+                                        currentIndex = (safeIndex - 1 + memories.size) % memories.size
+                                    }
+                                    scope.launch {
+                                        dragX.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium))
+                                    }
+                                    scope.launch {
+                                        dragY.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium))
+                                    }
+                                }
+                            },
+                            onDragCancel = {
+                                if (isCurlDragActive) {
+                                    isCurlDragActive = false
+                                    animateCurlTo(isFlipped)
+                                } else {
+                                    scope.launch { dragX.animateTo(0f, spring()) }
+                                    scope.launch { dragY.animateTo(0f, spring()) }
+                                }
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                if (isCurlDragActive) {
+                                    val w = size.width.coerceAtLeast(1).toFloat()
+                                    val h = size.height.coerceAtLeast(1).toFloat()
+                                    val deltaProgress = -dragAmount.x / (w * 0.82f)
+                                    curlOriginY = (change.position.y / h).coerceIn(0.18f, 0.88f)
+                                    scope.launch {
+                                        curlAnim.snapTo((curlAnim.value + deltaProgress).coerceIn(0f, 1f))
+                                    }
+                                } else {
+                                    scope.launch {
+                                        dragX.snapTo((dragX.value + dragAmount.x).coerceIn(-220f, 220f))
+                                        dragY.snapTo((dragY.value + dragAmount.y).coerceIn(-120f, 120f))
+                                    }
                                 }
                             }
-                        }
-                    )
-                }
-        ) {
-            // 底层：相纸背面（Ben Journal / Bear 极简棉纸手记排印）
-            SilverHalideBack(
-                memory = activeMemory,
-                moment = catalogById[activeMemory.badgeId],
-                tiltX = tiltX,
-                tiltY = tiltY,
-            )
+                        )
+                    }
+            ) {
+                // 底层：相纸背面（棉纸手记排印）
+                SilverHalideBack(
+                    memory = activeMemory,
+                    moment = activeMoment,
+                    tiltX = tiltX,
+                    tiltY = tiltY,
+                )
 
-            // 顶层：相纸正面，通过 AGSL PageCurlShader 实时进行 3D 圆柱卷页变形
-            if (curlProgress < 0.995f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            if (curlProgress > 0.001f && size.width > 1f && size.height > 1f) {
-                                renderEffect = PageCurlShader.createRenderEffect(
-                                    shader = pageCurlShader,
-                                    width = size.width,
-                                    height = size.height,
-                                    progress = curlProgress,
-                                    originX = 1f,
-                                    originY = curlOriginY,
-                                    tiltX = tiltX,
-                                    tiltY = tiltY,
-                                ).asComposeRenderEffect()
+                // 顶层：相纸正面，通过 AGSL PageCurlShader 实时进行 3D 圆柱卷页变形
+                if (curlProgress < 0.995f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                if (curlProgress > 0.001f && size.width > 1f && size.height > 1f) {
+                                    renderEffect = PageCurlShader.createRenderEffect(
+                                        shader = pageCurlShader,
+                                        width = size.width,
+                                        height = size.height,
+                                        progress = curlProgress,
+                                        originX = 1f,
+                                        originY = curlOriginY,
+                                        tiltX = tiltX,
+                                        tiltY = tiltY,
+                                    ).asComposeRenderEffect()
+                                }
                             }
-                        }
-                ) {
-                    SilverHalideFront(
-                        memory = activeMemory,
-                        index = safeIndex,
-                        total = memories.size,
-                        tiltX = tiltX,
-                        tiltY = tiltY,
-                        showCornerCue = curlProgress < 0.02f,
-                    )
+                    ) {
+                        SilverHalideFront(
+                            memory = activeMemory,
+                            index = safeIndex,
+                            total = memories.size,
+                            tiltX = tiltX,
+                            tiltY = tiltY,
+                            showCornerCue = curlProgress < 0.02f,
+                        )
+                    }
                 }
+            }
+
+            // 相纸右上角物理叠放 60dp 1:1 真 PBR 法线渲染 3D 金属徽章（随卷页机械缩放收起，零淡入淡出）
+            val badgeScale = (1f - curlProgress * 1.8f).coerceIn(0f, 1f)
+            if (badgeScale > 0.02f) {
+                MedallionCoin(
+                    moment = activeMoment,
+                    tiltX = tiltX,
+                    tiltY = tiltY,
+                    elevationDp = 12f,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 14.dp, y = (-14).dp)
+                        .size(60.dp)
+                        .graphicsLayer {
+                            scaleX = badgeScale
+                            scaleY = badgeScale
+                        },
+                )
             }
         }
     }
+}
+
+/**
+ * 始终垫在主相纸下方的 2 层错开角度（+3.2° 与 -1.4°）实体厚棉纸卡边与方向性桌面投影。
+ */
+@Composable
+private fun UnderlayCottonPaperCards(
+    tiltX: Float,
+    tiltY: Float,
+) {
+    // 最底层：+3.2° 微微右旋厚棉纸
+    Box(
+        modifier = Modifier
+            .widthIn(max = 304.dp)
+            .fillMaxWidth()
+            .aspectRatio(0.79f)
+            .graphicsLayer {
+                rotationZ = 3.2f
+                translationX = 12f
+                translationY = 12f
+            }
+            .shadow(
+                elevation = 12.dp,
+                shape = RoundedCornerShape(7.dp),
+                ambientColor = LifeColors.WarmShadow.copy(alpha = 0.44f),
+                spotColor = LifeColors.WarmShadow.copy(alpha = 0.44f),
+            )
+            .clip(RoundedCornerShape(7.dp))
+            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.56f, deboss = 0.45f)
+            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(7.dp))
+    )
+
+    // 中间垫层：-1.4° 微微左旋厚棉纸
+    Box(
+        modifier = Modifier
+            .widthIn(max = 304.dp)
+            .fillMaxWidth()
+            .aspectRatio(0.79f)
+            .graphicsLayer {
+                rotationZ = -1.4f
+                translationX = -8f
+                translationY = 6f
+            }
+            .shadow(
+                elevation = 14.dp,
+                shape = RoundedCornerShape(7.dp),
+                ambientColor = LifeColors.WarmShadow.copy(alpha = 0.48f),
+                spotColor = LifeColors.WarmShadow.copy(alpha = 0.48f),
+            )
+            .clip(RoundedCornerShape(7.dp))
+            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.40f, deboss = 0.55f)
+            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(7.dp))
+    )
 }
 
 @Composable
@@ -350,21 +397,21 @@ private fun SilverHalideFront(
         modifier = Modifier
             .fillMaxSize()
             .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.24f, deboss = 0.9f)
-            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(6.dp)),
+            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(7.dp)),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 18.dp),
+                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 16.dp),
         ) {
             // 拍立得相片画幅
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(LifeColors.WarmLinen)
-                    .border(0.8.dp, LifeColors.StoneHairline, RoundedCornerShape(3.dp)),
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(LifeColors.OpticalBlack)
+                    .border(0.8.dp, LifeColors.StoneHairline, RoundedCornerShape(4.dp)),
             ) {
                 AsyncImage(
                     model = File(memory.photoPath),
@@ -374,35 +421,46 @@ private fun SilverHalideFront(
                 )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
+            // 左下 JetBrainsMono 日期钢印 + 右下极细 35MM · ISO 400 胶片铭文
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
-                    text = memory.note.ifBlank { dateLabel },
-                    color = LifeColors.InkCharcoal,
-                    fontFamily = if (memory.note.isBlank()) LifeFonts.TechMono else LifeFonts.DisplaySerif,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = if (memory.note.isBlank()) 12.sp else 15.sp,
-                    letterSpacing = if (memory.note.isBlank()) 1.0.sp else 0.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    text = dateLabel,
+                    color = LifeColors.InkMuted,
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.8.sp,
                 )
-                if (total > 1) {
-                    Text(
-                        text = "${index + 1}/$total",
-                        color = LifeColors.InkMuted,
-                        fontFamily = LifeFonts.TechMono,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp,
-                        letterSpacing = 0.4.sp,
-                    )
-                }
+                Text(
+                    text = if (total > 1) "35MM · ISO 400 · ${index + 1}/$total" else "35MM · ISO 400",
+                    color = LifeColors.InkMuted.copy(alpha = 0.78f),
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 9.5.sp,
+                    letterSpacing = 0.7.sp,
+                )
             }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // 下方霞鹜文楷手记文字
+            Text(
+                text = memory.note.ifBlank { "留住今天的光影" },
+                color = LifeColors.InkCharcoal,
+                fontFamily = LifeFonts.DisplaySerif,
+                fontWeight = FontWeight.Medium,
+                fontSize = 15.sp,
+                letterSpacing = 0.6.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
         // 右下角极克制的掀角折痕微提示
@@ -418,9 +476,9 @@ private fun SilverHalideFront(
                     lineTo(size.width, size.height)
                     close()
                 }
-                drawPath(fold, color = Color(0xFFE2DDD3).copy(alpha = 0.65f))
+                drawPath(fold, color = Color(0xFFE2DDD3).copy(alpha = 0.72f))
                 drawLine(
-                    color = Color(0xFFB5AEA2).copy(alpha = 0.45f),
+                    color = Color(0xFFB5AEA2).copy(alpha = 0.52f),
                     start = Offset(size.width, size.height * 0.38f),
                     end = Offset(size.width * 0.38f, size.height),
                     strokeWidth = 0.8.dp.toPx(),
@@ -444,7 +502,6 @@ private fun SilverHalideBack(
         SimpleDateFormat("HH:mm", Locale.US).format(Date(memory.timestampMillis))
     }
 
-    // 顶部精致 4dp 单色便签色条（向日葵黄或电光爱马仕橙，对标 Ben Journal）
     val topBarColor = remember(memory.id) {
         if ((memory.id.hashCode().and(1)) == 0) LifeColors.ElectricOrange else LifeColors.SunflowerYellow
     }
@@ -453,9 +510,8 @@ private fun SilverHalideBack(
         modifier = Modifier
             .fillMaxSize()
             .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.28f, deboss = 0.9f)
-            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(6.dp)),
+            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(7.dp)),
     ) {
-        // 顶部 4dp 高饱和单色便签色条
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -469,7 +525,6 @@ private fun SilverHalideBack(
                 .fillMaxSize()
                 .padding(horizontal = 22.dp, vertical = 20.dp),
         ) {
-            // 顶部：JetBrainsMono 日期钢印 + 1:1 真实 PBR 微缩徽章
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -499,8 +554,8 @@ private fun SilverHalideBack(
                         moment = moment,
                         tiltX = tiltX,
                         tiltY = tiltY,
-                        elevationDp = 4f,
-                        modifier = Modifier.size(48.dp),
+                        elevationDp = 6f,
+                        modifier = Modifier.size(50.dp),
                     )
                 }
             }
@@ -513,7 +568,6 @@ private fun SilverHalideBack(
                     .background(LifeColors.StoneHairline),
             )
 
-            // 中部：Bear / Ben Journal 风格极简棉纸手记排印
             Box(
                 contentAlignment = Alignment.CenterStart,
                 modifier = Modifier
@@ -544,7 +598,6 @@ private fun SilverHalideBack(
                 )
             }
 
-            // 底部：徽章名 + 轻柔翻回提示
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -571,11 +624,12 @@ private fun SilverHalideBack(
 }
 
 /**
- * 无照片空态（对标 Ben Journal 错落拍立得 + 真实 3D PBR 徽章实图）：
- * - 微微倾斜 -2.2° 的真实感棉纸拍立得实体相纸（AGSL PaperFiberShader + 柔和暖色弥散投影）
- * - 取景画幅内采用晴空微光渐层 (#F2F6FC -> #FFF6EC) + 纤细 1dp 精密对焦线
- * - 相纸右上角叠放 58dp 1:1 真实 3D PBR 金属徽章（直接加载 badges/first_steps_albedo.png + MedallionShader）
- * - 相纸下白边以 LXGWWenKai 写一句极简安静的「轻触快门，留住今天」
+ * 无照片空态（零内置样片）：
+ * - 底层同样垫出 2 层错开角度（+3.2° 与 -1.4°）的厚棉纸卡边与方向投影
+ * - 顶层微斜 -2.2° 实体棉纸拍立得，取景框内为通透的深邃光学玻璃微光空窗
+ *   （柔和暖阳斜光折射 + 精致四角对焦框 + 中心微小电光橙对焦点，而非惨白九宫格线框）
+ * - 右上角物理叠放 60dp 1:1 真 PBR 金属徽章（first_steps）
+ * - 下白边用霞鹜文楷写「轻触快门，留住今天」
  */
 @Composable
 private fun EmptyPolaroidCanvas(
@@ -585,26 +639,20 @@ private fun EmptyPolaroidCanvas(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current.density
-    val showcaseMedallion = remember {
-        MomentDefinition(
-            id = "showcase_first_steps",
-            title = "初试蹒跚",
-            rarity = "gilded",
-            albedoAsset = "badges/first_steps_albedo.png",
-            normalAsset = "badges/first_steps_normal.png",
-        )
-    }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 32.dp),
+            .padding(horizontal = 28.dp),
     ) {
+        // 底层 2 层错落厚棉纸实体卡边（+3.2° 与 -1.4°）
+        UnderlayCottonPaperCards(tiltX = tiltX, tiltY = tiltY)
+
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .widthIn(max = 296.dp)
+                .widthIn(max = 304.dp)
                 .fillMaxWidth()
                 .graphicsLayer {
                     cameraDistance = 14f * density
@@ -613,104 +661,166 @@ private fun EmptyPolaroidCanvas(
                     rotationX = -tiltY * 3.5f
                 },
         ) {
-            // 微微倾斜 -2.2° 的真实棉纸拍立得实体相纸
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.79f)
                     .shadow(
-                        elevation = 16.dp,
-                        shape = RoundedCornerShape(6.dp),
-                        ambientColor = LifeColors.WarmShadow.copy(alpha = 0.45f),
-                        spotColor = LifeColors.WarmShadow.copy(alpha = 0.45f),
+                        elevation = 20.dp,
+                        shape = RoundedCornerShape(7.dp),
+                        ambientColor = LifeColors.WarmShadow.copy(alpha = 0.56f),
+                        spotColor = LifeColors.InkCharcoal.copy(alpha = 0.34f),
                     )
-                    .clip(RoundedCornerShape(6.dp))
-                    .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.22f, deboss = 0.85f)
-                    .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(7.dp))
+                    .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.22f, deboss = 0.88f)
+                    .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(7.dp))
                     .pointerInput(onTap) {
                         detectTapGestures(onTap = { onTap() })
                     }
-                    .padding(start = 15.dp, end = 15.dp, top = 15.dp, bottom = 22.dp),
+                    .padding(start = 15.dp, end = 15.dp, top = 15.dp, bottom = 20.dp),
             ) {
-                // 晴空微光渐层 (#F2F6FC -> #FFF6EC) + 纤细 1dp 精密对焦线
+                // 通透的深邃光学玻璃微光空窗（全部基于 size 相对比例绘制，杜绝裸像素渐变）
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    Color(0xFFF2F6FC),
-                                    Color(0xFFFAF7F2),
-                                    Color(0xFFFFF6EC),
-                                ),
-                                start = Offset(0f, 0f),
-                                end = Offset(600f, 900f),
+                        .clip(RoundedCornerShape(4.dp))
+                        .drawBehind {
+                            // 深邃光学玻璃底色（由左上微亮光学镀膜向右下深墨过渡）
+                            drawRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(0xFF282F3D),
+                                        Color(0xFF1A1E28),
+                                        Color(0xFF12141A),
+                                    ),
+                                    start = Offset(0f, 0f),
+                                    end = Offset(size.width, size.height),
+                                )
                             )
-                        )
-                        .border(0.8.dp, Color(0xFFE6E3DC), RoundedCornerShape(3.dp)),
+                            // 左上 40° 柔和暖阳斜光折射镀膜
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color(0xFFFFD8A8).copy(alpha = 0.28f),
+                                        Color(0xFFFFC078).copy(alpha = 0.08f),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(size.width * (0.20f + tiltX * 0.06f), size.height * (0.16f + tiltY * 0.05f)),
+                                    radius = size.maxDimension * 0.72f,
+                                ),
+                                radius = size.maxDimension * 0.72f,
+                                center = Offset(size.width * (0.20f + tiltX * 0.06f), size.height * (0.16f + tiltY * 0.05f)),
+                            )
+                            // 细长光学玻璃对角反光带
+                            val sheenPath = Path().apply {
+                                moveTo(size.width * 0.08f, 0f)
+                                lineTo(size.width * 0.34f, 0f)
+                                lineTo(0f, size.height * 0.42f)
+                                lineTo(0f, size.height * 0.16f)
+                                close()
+                            }
+                            drawPath(
+                                path = sheenPath,
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.14f),
+                                        Color.Transparent,
+                                    ),
+                                    start = Offset(0f, 0f),
+                                    end = Offset(size.width * 0.35f, size.height * 0.42f),
+                                ),
+                            )
+                            // 右下冷蓝镜片镀膜微晕
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color(0xFF3B82F6).copy(alpha = 0.14f),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(size.width * 0.82f, size.height * 0.84f),
+                                    radius = size.maxDimension * 0.55f,
+                                ),
+                                radius = size.maxDimension * 0.55f,
+                                center = Offset(size.width * 0.82f, size.height * 0.84f),
+                            )
+                        }
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(4.dp)),
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val hairline = 1.dp.toPx()
-                        val lineColor = LifeColors.InkCharcoal.copy(alpha = 0.10f)
-                        val w3 = size.width / 3f
-                        val h3 = size.height / 3f
-                        // 极细三分构图参考线
-                        drawLine(lineColor, Offset(w3, 0f), Offset(w3, size.height), hairline)
-                        drawLine(lineColor, Offset(w3 * 2f, 0f), Offset(w3 * 2f, size.height), hairline)
-                        drawLine(lineColor, Offset(0f, h3), Offset(size.width, h3), hairline)
-                        drawLine(lineColor, Offset(0f, h3 * 2f), Offset(size.width, h3 * 2f), hairline)
+                        val stroke = 1.4.dp.toPx()
+                        val margin = size.minDimension * 0.11f
+                        val cornerArm = size.minDimension * 0.09f
+                        val bracketColor = Color.White.copy(alpha = 0.52f)
 
-                        // 中央 1dp 精密光学对焦框与极细十字中心点
-                        val boxHalf = 28.dp.toPx()
-                        val arm = 9.dp.toPx()
+                        // 四角精致光学对焦括号
+                        // 左上
+                        drawLine(bracketColor, Offset(margin, margin), Offset(margin + cornerArm, margin), stroke, cap = StrokeCap.Round)
+                        drawLine(bracketColor, Offset(margin, margin), Offset(margin, margin + cornerArm), stroke, cap = StrokeCap.Round)
+                        // 右上
+                        drawLine(bracketColor, Offset(size.width - margin, margin), Offset(size.width - margin - cornerArm, margin), stroke, cap = StrokeCap.Round)
+                        drawLine(bracketColor, Offset(size.width - margin, margin), Offset(size.width - margin, margin + cornerArm), stroke, cap = StrokeCap.Round)
+                        // 左下
+                        drawLine(bracketColor, Offset(margin, size.height - margin), Offset(margin + cornerArm, size.height - margin), stroke, cap = StrokeCap.Round)
+                        drawLine(bracketColor, Offset(margin, size.height - margin), Offset(margin, size.height - margin - cornerArm), stroke, cap = StrokeCap.Round)
+                        // 右下
+                        drawLine(bracketColor, Offset(size.width - margin, size.height - margin), Offset(size.width - margin - cornerArm, size.height - margin), stroke, cap = StrokeCap.Round)
+                        drawLine(bracketColor, Offset(size.width - margin, size.height - margin), Offset(size.width - margin, size.height - margin - cornerArm), stroke, cap = StrokeCap.Round)
+
+                        // 中心光学对焦微框 + 中心微小电光橙对焦点
                         val cx = size.width * 0.5f
                         val cy = size.height * 0.5f
-                        val focusColor = LifeColors.InkCharcoal.copy(alpha = 0.34f)
-                        drawLine(focusColor, Offset(cx - boxHalf, cy - boxHalf), Offset(cx - boxHalf + arm, cy - boxHalf), hairline)
-                        drawLine(focusColor, Offset(cx - boxHalf, cy - boxHalf), Offset(cx - boxHalf, cy - boxHalf + arm), hairline)
-                        drawLine(focusColor, Offset(cx + boxHalf, cy - boxHalf), Offset(cx + boxHalf - arm, cy - boxHalf), hairline)
-                        drawLine(focusColor, Offset(cx + boxHalf, cy - boxHalf), Offset(cx + boxHalf, cy - boxHalf + arm), hairline)
-                        drawLine(focusColor, Offset(cx - boxHalf, cy + boxHalf), Offset(cx - boxHalf + arm, cy + boxHalf), hairline)
-                        drawLine(focusColor, Offset(cx - boxHalf, cy + boxHalf), Offset(cx - boxHalf, cy + boxHalf - arm), hairline)
-                        drawLine(focusColor, Offset(cx + boxHalf, cy + boxHalf), Offset(cx + boxHalf - arm, cy + boxHalf), hairline)
-                        drawLine(focusColor, Offset(cx + boxHalf, cy + boxHalf), Offset(cx + boxHalf, cy + boxHalf - arm), hairline)
+                        val boxHalf = 22.dp.toPx()
+                        val arm = 7.dp.toPx()
+                        val centerColor = Color.White.copy(alpha = 0.44f)
+                        drawLine(centerColor, Offset(cx - boxHalf, cy - boxHalf), Offset(cx - boxHalf + arm, cy - boxHalf), 1.1.dp.toPx())
+                        drawLine(centerColor, Offset(cx - boxHalf, cy - boxHalf), Offset(cx - boxHalf, cy - boxHalf + arm), 1.1.dp.toPx())
+                        drawLine(centerColor, Offset(cx + boxHalf, cy - boxHalf), Offset(cx + boxHalf - arm, cy - boxHalf), 1.1.dp.toPx())
+                        drawLine(centerColor, Offset(cx + boxHalf, cy - boxHalf), Offset(cx + boxHalf, cy - boxHalf + arm), 1.1.dp.toPx())
+                        drawLine(centerColor, Offset(cx - boxHalf, cy + boxHalf), Offset(cx - boxHalf + arm, cy + boxHalf), 1.1.dp.toPx())
+                        drawLine(centerColor, Offset(cx - boxHalf, cy + boxHalf), Offset(cx - boxHalf, cy + boxHalf - arm), 1.1.dp.toPx())
+                        drawLine(centerColor, Offset(cx + boxHalf, cy + boxHalf), Offset(cx + boxHalf - arm, cy + boxHalf), 1.1.dp.toPx())
+                        drawLine(centerColor, Offset(cx + boxHalf, cy + boxHalf), Offset(cx + boxHalf, cy + boxHalf - arm), 1.1.dp.toPx())
 
-                        // 一枚极克制的电光橙精密对焦微点
+                        // 中心微小电光橙对焦点 + 柔光微晕
                         drawCircle(
-                            color = LifeColors.ElectricOrange.copy(alpha = 0.82f),
-                            radius = 2.2.dp.toPx(),
+                            color = LifeColors.ElectricOrange.copy(alpha = 0.30f),
+                            radius = 6.dp.toPx(),
+                            center = Offset(cx, cy),
+                        )
+                        drawCircle(
+                            color = LifeColors.ElectricOrange,
+                            radius = 2.6.dp.toPx(),
                             center = Offset(cx, cy),
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 Text(
                     text = "轻触快门，留住今天",
-                    color = LifeColors.InkCharcoal.copy(alpha = 0.84f),
+                    color = LifeColors.InkCharcoal.copy(alpha = 0.88f),
                     fontFamily = LifeFonts.DisplaySerif,
-                    fontWeight = FontWeight.Normal,
+                    fontWeight = FontWeight.Medium,
                     fontSize = 15.sp,
                     letterSpacing = 1.4.sp,
                     textAlign = TextAlign.Center,
                 )
             }
 
-            // 相纸右上角叠放真实 1:1 3D PBR 金属徽章（58dp，MedallionShader 实时高光）
+            // 相纸右上角物理叠放 60dp 1:1 真 PBR 金属徽章（first_steps）
             MedallionCoin(
-                moment = showcaseMedallion,
+                moment = ShowcaseFirstStepsMedallion,
                 tiltX = tiltX,
                 tiltY = tiltY,
-                elevationDp = 10f,
+                elevationDp = 12f,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset(x = 12.dp, y = (-14).dp)
-                    .size(58.dp),
+                    .offset(x = 14.dp, y = (-14).dp)
+                    .size(60.dp),
             )
         }
     }

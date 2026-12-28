@@ -185,4 +185,47 @@ class LifeCameraUnitTest {
         assertTrue(allFinishes.contains(MetalFinish.SUNFLOWER_GOLD))
         assertTrue(allFinishes.contains(MetalFinish.ELECTRIC_ORANGE))
     }
+
+    @Test
+    fun medallionShaderDeclaresPbrAlbedoAndNormalInputShaders() {
+        assertTrue(
+            "MedallionShader 必须声明 uniform shader uAlbedo;",
+            MedallionShader.SOURCE.contains("uniform shader uAlbedo;"),
+        )
+        assertTrue(
+            "MedallionShader 必须声明 uniform shader uNormal;",
+            MedallionShader.SOURCE.contains("uniform shader uNormal;"),
+        )
+        assertTrue(
+            "MedallionShader 必须解压切线空间法线",
+            MedallionShader.SOURCE.contains("* 2.0 - 1.0"),
+        )
+    }
+
+    @Test
+    fun momentNormalAssetResolvesAndAllSixteenBadgePairsExist() {
+        val explicit = MomentDefinition(
+            id = "m_explicit",
+            title = "初试蹒跚",
+            albedoAsset = "assets/badges/first_steps_albedo.png",
+            normalAsset = "assets/badges/first_steps_normal.png",
+        )
+        assertEquals("badges/first_steps_normal.png", explicit.normalizedNormalAsset())
+
+        val derived = MomentDefinition(
+            id = "m_derived",
+            title = "夏雪初尝",
+            albedoAsset = "assets/badges/sweet_icecream_albedo.png",
+        )
+        assertEquals("badges/sweet_icecream_normal.png", derived.normalizedNormalAsset())
+
+        val badgesDir = File("src/main/assets/badges")
+        assertTrue("badges 资产目录应存在", badgesDir.exists())
+        val albedoFiles = badgesDir.listFiles { f -> f.name.endsWith("_albedo.png") }?.toList().orEmpty()
+        assertEquals("应包含 16 套徽章 Albedo 贴图", 16, albedoFiles.size)
+        for (albedo in albedoFiles) {
+            val normalName = albedo.name.removeSuffix("_albedo.png") + "_normal.png"
+            assertTrue("缺少对应的法线贴图: $normalName", File(badgesDir, normalName).exists())
+        }
+    }
 }

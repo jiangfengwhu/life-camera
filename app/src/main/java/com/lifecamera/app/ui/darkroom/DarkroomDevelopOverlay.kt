@@ -63,6 +63,7 @@ import com.lifecamera.app.shaders.DarkroomDevelopShader
 import com.lifecamera.app.shaders.MetalFinish
 import com.lifecamera.app.shaders.brushedMetalBackground
 import com.lifecamera.app.shaders.cottonPaperBackground
+import com.lifecamera.app.shaders.walnutDeskBackground
 import com.lifecamera.app.ui.components.BrassIngotButton
 import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.theme.LifeColors
@@ -150,16 +151,7 @@ fun DarkroomDevelopOverlay(
                 translationY = (1f - p) * size.height
                 rotationX = (1f - p) * 14f
             }
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFFFFFBF4),
-                        LifeColors.PorcelainWhite,
-                        LifeColors.WarmLinen,
-                    ),
-                    radius = 1600f,
-                )
-            )
+            .walnutDeskBackground(tiltX = tiltX, tiltY = tiltY)
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 24.dp, vertical = 14.dp)

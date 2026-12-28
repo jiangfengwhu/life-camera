@@ -48,27 +48,36 @@ object LifeFonts {
  * - 10% 精准点睛的高饱和电光爱马仕橙（#FF4D1A）及克莱因蓝/向日葵黄微面积点缀
  */
 object LifeColors {
-    // 75% 极净暖瓷画廊画布
+    // 暖阳画室桌面与暖白陶瓷陈列画布
+    val StudioSunCream = Color(0xFFFFF5E6)
+    val StudioWarmApricot = Color(0xFFFBEAD2)
+    val StudioWarmHoney = Color(0xFFF2D8B5)
+    val CeramicShell = Color(0xFFFCFBF8)
+    val MuseumTrayStone = Color(0xFFECEEF2)
+    val MuseumWellBoard = Color(0xFFE9EBF0)
     val PorcelainWhite = Color(0xFFFAF8F4)
     val WarmLinen = Color(0xFFF3EFE8)
     val PureGalleryWhite = Color(0xFFFFFFFF)
-    val StoneHairline = Color(0xFFEAE6DE)
-    val DockHairline = Color(0xFFE8E4DC)
-    val TrayRecess = Color(0xFFF3F0EA)
+    val StoneHairline = Color(0xFFE5DFD4)
+    val DockHairline = Color(0xFFE4DDD1)
+    val TrayRecess = Color(0xFFE9EBF0)
 
-    // 15% 精密哑光银铝与光学深墨硬件
+    // 精密 CNC 暖象牙铝与光学深墨硬件
+    val IvoryChassis = Color(0xFFF6F4EE)
     val AnodizedSilverLight = Color(0xFFF4F2ED)
-    val MatteAluminum = Color(0xFFE5E2DC)
-    val AluminumRing = Color(0xFFEAE7E0)
-    val HardwareBorder = Color(0xFFE2DED5)
+    val MatteAluminum = Color(0xFFE2DFD8)
+    val AluminumRing = Color(0xFFE8E5DE)
+    val HardwareBorder = Color(0xFFDCD6CB)
     val OpticalBlack = Color(0xFF141517)
-    val InkCharcoal = Color(0xFF141413)
-    val InkMuted = Color(0xFF8E8A82)
-    val WarmShadow = Color(0xFF8C8275)
+    val InkCharcoal = Color(0xFF161618)
+    val DarkKeycap = Color(0xFF1E1F22)
+    val InkMuted = Color(0xFF6E6A63)
+    val WarmShadow = Color(0xFF6D5840)
 
-    // 10% 精准点睛多巴胺色
-    val ElectricOrange = Color(0xFFFF4D1A)
-    val ElectricOrangeDeep = Color(0xFFD93B0E)
+    // 多巴胺高定实体器物色
+    val ElectricOrange = Color(0xFFFF4F17)
+    val ElectricOrangeDeep = Color(0xFFE03A08)
+    val ElectricOrangeWall = Color(0xFFB62D04)
     val ElectricOrangeSoft = Color(0xFFFFEFEA)
 
     val KleinBlue = Color(0xFF2563EB)
@@ -78,7 +87,13 @@ object LifeColors {
     val SunflowerYellow = Color(0xFFFFB703)
     val SunflowerBright = Color(0xFFFFD166)
     val SunflowerDeep = Color(0xFFD98A00)
+    val SunflowerWall = Color(0xFFC67A00)
     val TangerineWheel = Color(0xFFE69517)
+
+    // 薄荷绿陶瓷键帽色
+    val MintKeycapTop = Color(0xFF10B981)
+    val MintKeycapHighlight = Color(0xFF34D399)
+    val MintKeycapWall = Color(0xFF067A54)
 
     // 棉纸相纸材质
     val CottonPaper = Color(0xFFFFFEFB)

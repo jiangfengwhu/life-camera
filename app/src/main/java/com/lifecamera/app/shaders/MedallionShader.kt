@@ -4,14 +4,17 @@ import android.graphics.RuntimeShader
 import org.intellij.lang.annotations.Language
 
 /**
- * AGSL shader for 1:1 circular holographic metallic medallions.
- * Renders real-time PBR relief specular, Fresnel rim reflection, and holographic foil
- * micro-refraction driven by touch drag and gyroscope tilt.
+ * 真 PBR 法线贴图 1:1 圆形金属浮雕徽章 AGSL 着色器：
+ * - 通过 RuntimeShader.setInputShader 接入对应徽章的 uAlbedo 与 uNormal 切线空间法线贴图
+ * - 解压法线 N = normalize(normalTex.rgb * 2.0 - 1.0)，叠加 3D 立体金属外环倒角与车削滚花
+ * - 结合全局左上 40° 主光 + 陀螺仪倾斜向量计算真实漫反射、Blinn-Phong 双层高光、菲涅尔边缘金属反光与微箔折射
  */
 object MedallionShader {
 
     @Language("AGSL")
     const val SOURCE: String = """
+        uniform shader uAlbedo;
+        uniform shader uNormal;
         uniform float2 uResolution;
         uniform float2 uTilt;
         uniform float uTime;
@@ -26,67 +29,96 @@ object MedallionShader {
             float2 p = (fragCoord / res) * 2.0 - 1.0;
             float r = length(p);
 
-            // Strictly 1:1 circular mask with anti-aliased edge
-            float mask = 1.0 - smoothstep(0.965, 1.0, r);
+            // 严格 1:1 圆形抗锯齿裁切
+            float mask = 1.0 - smoothstep(0.972, 1.0, r);
             if (mask <= 0.001) {
                 return half4(0.0, 0.0, 0.0, 0.0);
             }
 
-            // Procedural coin relief height: outer beveled rim + recessed inner field
-            float outerBevel = smoothstep(0.78, 0.92, r) * (1.0 - smoothstep(0.92, 0.98, r));
-            float innerRing = exp(-pow((r - 0.78) * 28.0, 2.0)) * 0.6;
+            // 采样真实 Albedo 与切线空间 Normal 贴图
+            half4 albedoSample = uAlbedo.eval(fragCoord);
+            half4 normalSample = uNormal.eval(fragCoord);
+            float3 albedo = float3(albedoSample.rgb);
+            float3 texNormal = normalize(float3(normalSample.rgb) * 2.0 - 1.0);
+
+            // 3D 立体金属外环倒角 + 内嵌沟槽 + 精密车削齿纹法线
+            float outerRimMask = smoothstep(0.82, 0.90, r);
+            float outerBevelSlope = smoothstep(0.80, 0.90, r) - 1.65 * smoothstep(0.91, 0.99, r);
+            float innerGroove = exp(-pow((r - 0.80) * 32.0, 2.0)) * 0.55;
             float angle = atan(p.y, p.x);
-            float knurling = sin(angle * 48.0) * smoothstep(0.86, 0.95, r) * 0.08;
+            float knurl = sin(angle * 64.0) * smoothstep(0.86, 0.96, r) * 0.14;
 
-            // Approximate relief normal
             float2 radial = (r > 0.001) ? (p / r) : float2(0.0, 0.0);
-            float slope = (outerBevel * 0.55 - innerRing * 0.45 + knurling);
-            float3 normal = normalize(float3(
-                radial.x * slope + p.x * 0.22,
-                radial.y * slope + p.y * 0.22,
-                1.0
+            float3 rimNormal = normalize(float3(
+                radial.x * (outerBevelSlope * 0.72 - innerGroove * 0.48 + knurl) + p.x * 0.18,
+                radial.y * (outerBevelSlope * 0.72 - innerGroove * 0.48 + knurl) + p.y * 0.18,
+                0.92
             ));
 
-            // Dynamic light direction driven by touch drag & gyroscope
-            float3 lightDir = normalize(float3(
-                -0.45 + uTilt.x * 0.95,
-                -0.55 + uTilt.y * 0.95,
-                0.82
+            // 内部区域使用真实切线空间法线，外环区域融合 3D 立体金属倒角法线
+            float3 N = normalize(mix(
+                normalize(float3(texNormal.xy * 1.35 + radial * (-innerGroove * 0.35), max(texNormal.z, 0.25))),
+                rimNormal,
+                outerRimMask * 0.85
             ));
+
+            // 全局左上 40° 主光源 + 陀螺仪动态倾斜向量
+            float3 lightDir = normalize(float3(
+                -0.62 + uTilt.x * 0.88,
+                -0.54 + uTilt.y * 0.88,
+                0.76
+            ));
+            // 右下柔和暖环境反射补光
+            float3 fillDir = normalize(float3(0.55 - uTilt.x * 0.3, 0.62 - uTilt.y * 0.3, 0.56));
             float3 viewDir = float3(0.0, 0.0, 1.0);
             float3 halfVec = normalize(lightDir + viewDir);
 
-            float ndotl = max(dot(normal, lightDir), 0.0);
-            float ndoth = max(dot(normal, halfVec), 0.0);
-            float ndotv = max(dot(normal, viewDir), 0.0);
+            float ndotl = max(dot(N, lightDir), 0.0);
+            float ndotFill = max(dot(N, fillDir), 0.0);
+            float ndoth = max(dot(N, halfVec), 0.0);
+            float ndotv = max(dot(N, viewDir), 0.0);
 
-            // PBR specular + Fresnel rim reflection
-            float specTight = pow(ndoth, 42.0);
-            float specBroad = pow(ndoth, 9.0);
-            float fresnel = pow(1.0 - ndotv, 3.2) * smoothstep(0.55, 0.96, r);
+            // Blinn-Phong 双层金属高光 + 边缘菲涅尔金属反光
+            float specTight = pow(ndoth, 52.0);
+            float specBroad = pow(ndoth, 12.0);
+            float fresnel = pow(1.0 - ndotv, 3.0) * smoothstep(0.42, 0.97, r);
 
-            // Base metallic tint by rarity: 0 = satin silver/vellum, 1 = antique gold, 2 = prismatic brass
-            float3 silverTone = float3(0.72, 0.70, 0.66);
-            float3 goldTone   = float3(0.84, 0.67, 0.35);
-            float3 baseMetal  = mix(silverTone, goldTone, clamp(uRarity, 0.0, 1.0));
+            // 按稀有度区分金属外环与反射色温：0 = 缎银、1 = 铸金、2 = 棱镜鎏金
+            float3 silverRim = float3(0.84, 0.82, 0.78);
+            float3 goldRim   = float3(0.93, 0.75, 0.38);
+            float3 metalTint = mix(silverRim, goldRim, clamp(uRarity * 0.65 + 0.35, 0.0, 1.0));
 
-            // Holographic micro-foil iridescence
-            float foilPhase = dot(p, float2(1.4, 0.9)) + uTilt.x * 1.1 + uTilt.y * 0.8 + uTime * 0.08;
+            // 外环与内盘基色融合（保留浮雕原画色彩饱和度，杜绝泛白蒙层）
+            float3 surfaceBase = mix(albedo, mix(albedo, metalTint, 0.58), outerRimMask);
+
+            // 真实 PBR 漫反射 + 环境光 + 暖色补光
+            float ambient = 0.42;
+            float3 litColor = surfaceBase * (ambient + 0.68 * ndotl)
+                + surfaceBase * float3(1.00, 0.94, 0.84) * ndotFill * 0.20;
+
+            // 内嵌暗沟槽微弱环境遮蔽（Contact AO）
+            litColor *= (1.0 - innerGroove * 0.24);
+
+            // 金属镜面高光与菲涅尔反光
+            float3 specColor = mix(float3(1.0, 0.98, 0.92), metalTint, 0.35);
+            litColor += specColor * specBroad * (0.24 + outerRimMask * 0.22);
+            litColor += float3(1.0, 0.98, 0.93) * specTight * (0.68 + outerRimMask * 0.35);
+
+            // 稀有度驱动的微妙全息微箔折射（集中于高光与边缘菲涅尔）
+            float foilPhase = dot(p, float2(1.3, 0.95)) + uTilt.x * 1.15 + uTilt.y * 0.85 + uTime * 0.06;
             float3 holo = thinFilmPalette(foilPhase);
-            float holoStrength = mix(0.14, 0.42, clamp(uRarity * 0.5, 0.0, 1.0));
+            float holoWeight = mix(0.08, 0.34, clamp(uRarity * 0.5, 0.0, 1.0));
+            litColor += mix(metalTint, holo, 0.45) * fresnel * (0.42 + holoWeight * 0.55);
+            litColor += holo * specBroad * holoWeight * 0.26;
 
-            // Combine specular sheen and rim glint as translucent overlay for badge surface
-            float3 sheenColor = baseMetal * (0.18 + 0.38 * ndotl)
-                + baseMetal * specBroad * 0.35
-                + float3(1.0, 0.96, 0.88) * specTight * 0.72
-                + mix(baseMetal, holo, 0.65) * fresnel * (0.45 + holoStrength)
-                + holo * specBroad * holoStrength * 0.6;
+            // 左上 40° 金属外缘锐利高光与右下暗边立体厚度
+            float edgeBevel = smoothstep(0.89, 0.98, r);
+            float rimLight = clamp(dot(normalize(p + float2(0.0001)), float2(-0.64, -0.76)), 0.0, 1.0);
+            float rimDark  = clamp(dot(normalize(p + float2(0.0001)), float2(0.64, 0.76)), 0.0, 1.0);
+            litColor += float3(1.0, 0.97, 0.90) * edgeBevel * rimLight * 0.28;
+            litColor *= (1.0 - edgeBevel * rimDark * 0.22);
 
-            // Keep center clearer so the underlying badge engraving shines through
-            float rimBoost = smoothstep(0.68, 0.95, r);
-            float alpha = clamp(0.16 + specTight * 0.68 + fresnel * 0.52 + rimBoost * 0.35, 0.0, 0.88) * mask;
-
-            return half4(half3(clamp(sheenColor, 0.0, 1.0)), half(alpha));
+            return half4(half3(clamp(litColor, 0.0, 1.0)), half(mask));
         }
     """
 

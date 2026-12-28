@@ -30,6 +30,20 @@ data class MomentDefinition(
      */
     fun normalizedAlbedoAsset(): String = albedoAsset.removePrefix("assets/")
 
+    /**
+     * 规范化切线空间法线贴图资产路径（优先使用 normalAsset，缺失时由 albedo 路径推导）。
+     */
+    fun normalizedNormalAsset(): String {
+        val explicit = normalAsset.removePrefix("assets/").trim()
+        if (explicit.isNotEmpty()) return explicit
+        val albedo = normalizedAlbedoAsset()
+        return if (albedo.endsWith("_albedo.png")) {
+            albedo.removeSuffix("_albedo.png") + "_normal.png"
+        } else {
+            "badges/first_steps_normal.png"
+        }
+    }
+
     fun coilAssetUri(): String = "file:///android_asset/${normalizedAlbedoAsset()}"
 
     fun rarityLevel(): Float = when (rarity.lowercase()) {
