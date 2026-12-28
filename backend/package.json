@@ -1,0 +1,13 @@
+{
+  "name": "vestige-life-camera-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloud Run backend for Vestige (岁印) — dynamic 100+ cloud-controlled life experiences catalog and Google Gemini Decision 2 (v1beta/decisions) gateway.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}
