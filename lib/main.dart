@@ -204,12 +204,14 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
                   setState(() => _cloudSheetOpen = true),
             ),
 
-            // Layer 1: Sculptural Bottom Floating Camera Dock
+            // Layer 1: Frameless Sculptural Brass Mechanical Shutter Bar
             if (!isDarkSurface)
               Align(
                 alignment: Alignment.bottomCenter,
                 child: FloatingCameraDock(
                   collectedCount: _store.collectedCount,
+                  pageController: _albumPageController,
+                  totalMemoryPages: _store.entries.length,
                   onChronicleTap: _scrollToNewestPage,
                   onShutterTap: () => setState(() => _captureOpen = true),
                   onVaultTap: () => setState(() => _folioOpen = true),

@@ -89,9 +89,9 @@ class _TactileAlbumStageState extends State<TactileAlbumStage> {
         // Foreground gallery masthead + horizontal exhibition pages
         Column(
           children: [
-            // Minimalist Gallery Masthead
+            // Minimalist Frameless Gallery Masthead (Xuan paper flows uninterrupted)
             Padding(
-              padding: EdgeInsets.fromLTRB(22, topInset + 14, 22, 10),
+              padding: EdgeInsets.fromLTRB(22, topInset + 16, 22, 10),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
@@ -139,62 +139,34 @@ class _TactileAlbumStageState extends State<TactileAlbumStage> {
                     ),
                   ),
 
-                  // Cloud Manifest Status Capsule Button
+                  // Frameless Breathing Star Dot + Fine Serif Label
                   GestureDetector(
                     key: const Key('masthead_cloud_btn'),
+                    behavior: HitTestBehavior.opaque,
                     onTap: () {
                       HapticFeedback.selectionClick();
                       widget.onOpenCloudInspector();
                     },
-                    child: Container(
+                    child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: VestigeTokens.galleryCard.withValues(alpha: 0.88),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: VestigeTokens.paperBorder,
-                          width: 0.9,
-                        ),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x0A1A1816),
-                            blurRadius: 8,
-                            offset: Offset(0, 2),
-                          ),
-                        ],
+                        horizontal: 4,
+                        vertical: 8,
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Container(
-                            width: 6.5,
-                            height: 6.5,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: isCloudLive
-                                  ? VestigeTokens.emeraldLive
-                                  : VestigeTokens.antiqueBrass,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: (isCloudLive
-                                          ? VestigeTokens.emeraldLive
-                                          : VestigeTokens.antiqueBrass)
-                                      .withValues(alpha: 0.55),
-                                  blurRadius: 6,
-                                ),
-                              ],
-                            ),
+                          _BreathingStarDot(
+                            color: isCloudLive
+                                ? VestigeTokens.emeraldLive
+                                : VestigeTokens.antiqueBrass,
                           ),
-                          const SizedBox(width: 7),
+                          const SizedBox(width: 8),
                           Text(
                             widget.store.isSyncingCloud ? '星谱同步中' : '云端星谱',
                             style: VestigeTokens.microLabel.copyWith(
                               fontSize: 11,
-                              letterSpacing: 1.4,
-                              color: VestigeTokens.inkDeep,
+                              letterSpacing: 1.8,
+                              color: VestigeTokens.pineInk,
                             ),
                           ),
                         ],
@@ -202,15 +174,6 @@ class _TactileAlbumStageState extends State<TactileAlbumStage> {
                     ),
                   ),
                 ],
-              ),
-            ),
-
-            // Subtle antique brass hairline below masthead
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 22),
-              child: Container(
-                height: 0.75,
-                color: VestigeTokens.paperRule,
               ),
             ),
 
@@ -351,6 +314,69 @@ class _TactileAlbumStageState extends State<TactileAlbumStage> {
   }
 }
 
+class _BreathingStarDot extends StatefulWidget {
+  const _BreathingStarDot({required this.color});
+
+  final Color color;
+
+  @override
+  State<_BreathingStarDot> createState() => _BreathingStarDotState();
+}
+
+class _BreathingStarDotState extends State<_BreathingStarDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2400),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final t = Curves.easeInOutSine.transform(_controller.value);
+        return SizedBox(
+          width: 14,
+          height: 14,
+          child: Center(
+            child: Container(
+              width: 5.5 + t * 1.6,
+              height: 5.5 + t * 1.6,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: widget.color.withValues(alpha: 0.72 + t * 0.28),
+                boxShadow: [
+                  BoxShadow(
+                    color: widget.color.withValues(alpha: 0.22 + t * 0.36),
+                    blurRadius: 4 + t * 5,
+                    spreadRadius: t * 1.4,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Frameless Letterpress Colophon directly typeset onto the warm ivory Xuan
+/// paper (no white card frame): ultra-thin brass/cinnabar vertical rule +
+/// serif relic title + poetic inscription + fine-type rarity/patina mark.
 class _SealInscriptionPlaque extends StatelessWidget {
   const _SealInscriptionPlaque({
     required this.relic,
@@ -363,82 +389,80 @@ class _SealInscriptionPlaque extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final moment = relic.moment;
+    final ruleColor = moment.rarity == RarityTier.vellum
+        ? VestigeTokens.cinnabarSeal
+        : VestigeTokens.antiqueBrass;
+
     return GestureDetector(
+      key: Key('chronicle_colophon_${moment.id}'),
+      behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-        decoration: BoxDecoration(
-          color: VestigeTokens.galleryCard.withValues(alpha: 0.92),
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(
-            color: VestigeTokens.antiqueBrass.withValues(alpha: 0.34),
-            width: 0.85,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                // Cinnabar or rarity accent dot
-                Container(
-                  width: 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: moment.rarity == RarityTier.vellum
-                        ? VestigeTokens.cinnabarSeal
-                        : VestigeTokens.antiqueBrassDeep,
-                  ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 6),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Ultra-thin vertical antique brass / cinnabar letterpress rule
+              Container(
+                width: 1.5,
+                margin: const EdgeInsets.symmetric(vertical: 2),
+                decoration: BoxDecoration(
+                  color: ruleColor.withValues(alpha: 0.78),
+                  borderRadius: BorderRadius.circular(1),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    moment.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: VestigeTokens.gallerySealTitle,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2.5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: VestigeTokens.xuanPaper,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: VestigeTokens.paperBorder,
-                      width: 0.8,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            moment.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: VestigeTokens.gallerySealTitle.copyWith(
+                              fontSize: 15,
+                              letterSpacing: 2.2,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          '${moment.rarity.shortTag} · ${relic.patina.label}',
+                          style: VestigeTokens.microLabel.copyWith(
+                            fontSize: 10,
+                            letterSpacing: 1.6,
+                            color: VestigeTokens.antiqueBrassDeep,
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  child: Text(
-                    '${moment.rarity.shortTag} · ${relic.patina.label}',
-                    style: VestigeTokens.microLabel.copyWith(
-                      fontSize: 10,
-                      letterSpacing: 1.2,
-                      color: VestigeTokens.antiqueBrassDeep,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            if (moment.poeticInscription.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                moment.poeticInscription,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: VestigeTokens.microLabel.copyWith(
-                  fontSize: 12,
-                  height: 1.65,
-                  color: VestigeTokens.pineInk,
+                    if (moment.poeticInscription.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        moment.poeticInscription,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: VestigeTokens.microLabel.copyWith(
+                          fontSize: 12.2,
+                          height: 1.68,
+                          letterSpacing: 1.0,
+                          color: VestigeTokens.pineInk,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ],
-          ],
+          ),
         ),
       ),
     );

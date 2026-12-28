@@ -220,13 +220,14 @@ void main() {
         // Masthead & page index (user memory pages, NOT catalog total)
         expect(find.text('岁印'), findsOneWidget);
         expect(find.text('VESTIGE'), findsOneWidget);
-        expect(find.text('01 / 03'), findsOneWidget);
+        expect(find.byKey(const Key('chronicle_page_index')), findsOneWidget);
         expect(find.text('云端星谱'), findsOneWidget);
         expect(find.textContaining('橘子色的潮汐'), findsOneWidget);
 
-        // Floating Camera Dock labels
+        // Frameless Sculptural Shutter Bar engraved triggers (NO catalog total)
         expect(find.text('岁印册'), findsOneWidget);
-        expect(find.text('典藏匣'), findsOneWidget);
+        expect(find.text('典藏 · 2'), findsOneWidget);
+        expect(find.byKey(const Key('dock_shutter_btn')), findsOneWidget);
 
         // Strict 1:1 PBR badge ratio assertion
         _assertAllBadgesAreStrictSquare(tester);
@@ -236,10 +237,19 @@ void main() {
         await tester.pump(const Duration(milliseconds: 450));
         await tester.pump(const Duration(milliseconds: 450));
 
-        expect(find.text('02 / 03'), findsOneWidget);
+        expect(find.text('02 / 03'), findsWidgets);
         expect(find.textContaining('街角咖啡馆变成了孤岛'), findsOneWidget);
         expect(find.textContaining('/ 100'), findsNothing);
         expect(find.textContaining('/100'), findsNothing);
+
+        // Upward swipe from bottom sculptural bar lifts open the Relic Vault
+        await tester.drag(
+          find.byKey(const Key('dock_swipe_up_vault_area')),
+          const Offset(0, -140),
+        );
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('无界典藏'), findsOneWidget);
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
@@ -248,7 +258,7 @@ void main() {
     );
 
     testWidgets(
-      'Relic Vault displays owned count without total, filters by rarity, enforces 1:1 PBR badges, and opens 3D Loupe',
+      'Relic Vault displays Hero Spotlight Pedestal & Velvet Relic Tray without total, enforces 1:1 PBR badges, and opens 3D Loupe',
       (tester) async {
         configure1080x2400(tester);
         final store = await createBootstrappedStore(tester);
@@ -256,20 +266,22 @@ void main() {
         await tester.pumpWidget(VestigeApp(store: store));
         await tester.pump(const Duration(milliseconds: 300));
 
-        // Open Relic Vault from bottom dock
+        // Open Relic Vault from engraved right trigger
         await tester.tap(find.byKey(const Key('dock_vault_btn')));
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 300));
 
         expect(find.text('无界典藏'), findsOneWidget);
         expect(find.text('已唤醒 2 枚岁印'), findsOneWidget);
+        expect(find.text('丝绒展盘'), findsOneWidget);
+        expect(find.byKey(const Key('vault_hero_relic')), findsOneWidget);
         expect(find.textContaining('/ 100'), findsNothing);
         expect(find.textContaining('/100'), findsNothing);
 
-        // Strict 1:1 PBR badge assertion in 2-column grid
+        // Strict 1:1 PBR badge assertion across Hero Pedestal & Velvet Relic Tray
         _assertAllBadgesAreStrictSquare(tester);
 
-        // Filter by 鎏金
+        // Filter by 鎏金 via Tokyo Museum hairline index
         await tester.tap(find.text('鎏金').first);
         await tester.pump(const Duration(milliseconds: 250));
         expect(
@@ -277,9 +289,8 @@ void main() {
           findsOneWidget,
         );
 
-        // Open 3D Loupe and flip to engraved backplate
-        await tester
-            .tap(find.byKey(const Key('vault_card_exp_025_golden_hour_sea')));
+        // Open 3D Loupe from Hero Spotlight Pedestal and flip to engraved backplate
+        await tester.tap(find.byKey(const Key('vault_hero_relic')));
         await tester.pump(const Duration(milliseconds: 350));
         expect(find.byKey(const Key('loupe_flip_btn')), findsOneWidget);
         _assertAllBadgesAreStrictSquare(tester);
@@ -299,7 +310,7 @@ void main() {
     );
 
     testWidgets(
-      'Darkroom Capture develops a milestone memory into Awakening Ceremony and seals into Vault',
+      'Darkroom Capture renders Rangefinder viewfinder & 35mm film strip, develops milestone into Awakening Ceremony',
       (tester) async {
         configure1080x2400(tester);
         final store = await createBootstrappedStore(tester);
@@ -307,19 +318,23 @@ void main() {
         await tester.pumpWidget(VestigeApp(store: store));
         await tester.pump(const Duration(milliseconds: 300));
 
-        // Open Darkroom via mechanical shutter button
+        // Open Darkroom via sculptural brass mechanical shutter ring
         await tester.tap(find.byKey(const Key('dock_shutter_btn')));
         await tester.pump(const Duration(milliseconds: 350));
 
         expect(find.text('退出暗房'), findsOneWidget);
         expect(find.text('本地决策引擎'), findsOneWidget);
+        expect(find.text('35MM · ISO 400'), findsOneWidget);
+        expect(find.text('01A'), findsOneWidget);
+        expect(find.text('02A'), findsOneWidget);
+        expect(find.text('03A'), findsOneWidget);
         expect(find.text('显影入册'), findsOneWidget);
 
-        // Tap quick-tag chip to populate milestone caption
+        // Tap slash-separated inspiration prompt to populate milestone caption
         await tester.tap(find.text('第一次坐飞机'));
         await tester.pump(const Duration(milliseconds: 150));
 
-        // Submit memory
+        // Submit memory via sculptural brass shutter release
         await tester.tap(find.byKey(const Key('darkroom_develop_btn')));
         await tester.pump(const Duration(milliseconds: 200));
         await tester.pump(const Duration(milliseconds: 1500));

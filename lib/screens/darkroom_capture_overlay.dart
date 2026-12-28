@@ -10,12 +10,14 @@ import '../widgets/atmosphere_canvas.dart';
 
 class _FilmSample {
   const _FilmSample({
+    required this.frameCode,
     required this.title,
     required this.asset,
     required this.sceneTag,
     required this.defaultLocation,
   });
 
+  final String frameCode;
   final String title;
   final String asset;
   final String sceneTag;
@@ -24,24 +26,28 @@ class _FilmSample {
 
 const List<_FilmSample> _kFilmSamples = [
   _FilmSample(
+    frameCode: '01A',
     title: '山巅破晓',
     asset: 'assets/samples/sample_mountain_dawn.png',
     sceneTag: 'mountain_dawn',
     defaultLocation: '云海东麓',
   ),
   _FilmSample(
+    frameCode: '02A',
     title: '橘子海岸',
     asset: 'assets/samples/sample_sea_sunset.png',
     sceneTag: 'sea_sunset',
     defaultLocation: '东岸灯塔',
   ),
   _FilmSample(
+    frameCode: '03A',
     title: '雨窗咖啡',
     asset: 'assets/samples/sample_rain_cafe.png',
     sceneTag: 'rain_cafe',
     defaultLocation: '旧街南窗',
   ),
   _FilmSample(
+    frameCode: '04A',
     title: '夜行列车',
     asset: 'assets/samples/sample_night_train.png',
     sceneTag: 'night_train',
@@ -50,9 +56,16 @@ const List<_FilmSample> _kFilmSamples = [
 ];
 
 /// 「暗房显影 · Darkroom Capture」
-/// Leica / Halide inspired obsidian darkroom overlay for selecting real photos
-/// (gallery / camera) or curated film samples, composing a poetic note, and
-/// developing the memory through Gemini Decision 2 / local engine.
+/// Leica Rangefinder optical viewfinder & 35mm film darkroom bench:
+///   - Frameless top bar
+///   - Enlarged de-framed optical viewfinder with brass rangefinder framelines,
+///     luminous center crosshair, amber safelight vignette & integrated
+///     `35MM · ISO 400 · 相册 / 拍摄` parameter bar
+///   - 35mm perforated film negative contact strip (`01A / 02A / 03A / 04A`)
+///   - Frameless darkroom light-table handwritten note area & slash-separated
+///     inspiration prompts
+///   - Sculptural brass mechanical shutter release bar + silver-halide liquid
+///     developing wave synchronized with `atmosphere_veil.frag` (`uScanIntensity`)
 class DarkroomCaptureOverlay extends StatefulWidget {
   const DarkroomCaptureOverlay({
     super.key,
@@ -196,37 +209,31 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
 
         Column(
           children: [
-            // Top Darkroom Bar: Close + Engine Status Capsule
+            // Frameless Top Darkroom Bar
             Padding(
-              padding: EdgeInsets.fromLTRB(20, topInset + 14, 20, 10),
+              padding: EdgeInsets.fromLTRB(22, topInset + 14, 22, 10),
               child: Row(
                 children: [
                   GestureDetector(
                     key: const Key('darkroom_close_btn'),
+                    behavior: HitTestBehavior.opaque,
                     onTap: widget.isScanning
                         ? null
                         : () {
                             HapticFeedback.selectionClick();
                             widget.onCancel();
                           },
-                    child: Container(
+                    child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 13,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: VestigeTokens.velvetStage,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
-                          color: VestigeTokens.hairlineLight,
-                          width: 0.85,
-                        ),
+                        horizontal: 2,
+                        vertical: 6,
                       ),
                       child: Text(
                         '退出暗房',
                         style: VestigeTokens.darkMicroLabel.copyWith(
-                          fontSize: 11,
-                          color: VestigeTokens.ivoryText,
+                          fontSize: 11.5,
+                          letterSpacing: 2.0,
+                          color: VestigeTokens.ivoryText.withValues(alpha: 0.85),
                         ),
                       ),
                     ),
@@ -234,47 +241,47 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                   const Spacer(),
                   GestureDetector(
                     key: const Key('darkroom_engine_capsule'),
+                    behavior: HitTestBehavior.opaque,
                     onTap: widget.isScanning
                         ? null
                         : () {
                             HapticFeedback.selectionClick();
                             widget.onOpenApiConfig();
                           },
-                    child: Container(
+                    child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: VestigeTokens.velvetStage.withValues(alpha: 0.9),
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
-                          color: widget.hasApiKey
-                              ? VestigeTokens.emeraldLive.withValues(alpha: 0.5)
-                              : VestigeTokens.hairlineGold,
-                          width: 0.85,
-                        ),
+                        horizontal: 2,
+                        vertical: 6,
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Container(
-                            width: 6.5,
-                            height: 6.5,
+                            width: 6,
+                            height: 6,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               color: widget.hasApiKey
                                   ? VestigeTokens.emeraldLive
                                   : VestigeTokens.shimmerGold,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: (widget.hasApiKey
+                                          ? VestigeTokens.emeraldLive
+                                          : VestigeTokens.shimmerGold)
+                                      .withValues(alpha: 0.55),
+                                  blurRadius: 6,
+                                ),
+                              ],
                             ),
                           ),
-                          const SizedBox(width: 7),
+                          const SizedBox(width: 8),
                           Text(
                             widget.hasApiKey ? 'Gemini Decision 2' : '本地决策引擎',
                             style: VestigeTokens.darkArchivalMeta.copyWith(
                               fontSize: 10,
-                              letterSpacing: 1.0,
-                              color: VestigeTokens.ivoryText,
+                              letterSpacing: 1.2,
+                              color: VestigeTokens.parchmentMuted,
                             ),
                           ),
                         ],
@@ -285,237 +292,237 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
               ),
             ),
 
-            // Main Scrollable Darkroom Bench
+            // Main Scrollable Darkroom Optical Bench
             Expanded(
               child: SingleChildScrollView(
                 physics: const BouncingScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(
-                  20,
-                  6,
-                  20,
+                  0,
+                  4,
+                  0,
                   keyboardInset > 0 ? 16 : 20,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Leica Rangefinder Viewfinder Frame
-                    Container(
-                      decoration: BoxDecoration(
-                        color: VestigeTokens.velvetStage,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: VestigeTokens.hairlineGold,
-                          width: 0.9,
-                        ),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x66000000),
-                            blurRadius: 24,
-                            offset: Offset(0, 12),
-                          ),
-                        ],
-                      ),
-                      padding: const EdgeInsets.all(10),
-                      child: Column(
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(4),
-                            child: AspectRatio(
-                              aspectRatio: 4 / 3,
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  _pickedBytes != null
-                                      ? Image.memory(
-                                          _pickedBytes!,
-                                          fit: BoxFit.cover,
-                                        )
-                                      : Image.asset(
-                                          sample.asset,
-                                          fit: BoxFit.cover,
-                                        ),
-
-                                  // Rangefinder subtle corner brackets
-                                  IgnorePointer(
-                                    child: CustomPaint(
-                                      painter: _ViewfinderReticlePainter(),
-                                    ),
+                    // Immersive De-framed Leica Rangefinder Optical Viewfinder
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: AspectRatio(
+                        aspectRatio: 4 / 3,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            // Optical photograph aperture
+                            _pickedBytes != null
+                                ? Image.memory(
+                                    _pickedBytes!,
+                                    fit: BoxFit.cover,
+                                  )
+                                : Image.asset(
+                                    sample.asset,
+                                    fit: BoxFit.cover,
                                   ),
 
-                                  // Silver-halide developing light-wave animation while scanning
-                                  if (widget.isScanning)
-                                    AnimatedBuilder(
-                                      animation: _scanWaveController,
-                                      builder: (context, _) {
-                                        final v = _scanWaveController.value;
-                                        return Container(
-                                          decoration: BoxDecoration(
-                                            gradient: LinearGradient(
-                                              begin: Alignment(0, -1.5 + v * 3.0),
-                                              end: Alignment(0, -0.7 + v * 3.0),
-                                              colors: [
-                                                const Color(0x00D4AF6A),
-                                                VestigeTokens.shimmerGold
-                                                    .withValues(alpha: 0.34),
-                                                const Color(0x00D4AF6A),
-                                              ],
-                                            ),
-                                          ),
-                                          child: Center(
-                                            child: Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                horizontal: 16,
-                                                vertical: 8,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xCC0B0B0D),
-                                                borderRadius:
-                                                    BorderRadius.circular(20),
-                                                border: Border.all(
-                                                  color: VestigeTokens
-                                                      .hairlineGold,
-                                                  width: 0.85,
-                                                ),
-                                              ),
-                                              child: Text(
-                                                '银盐显影中 · 正在感应人生印记…',
-                                                style: VestigeTokens
-                                                    .darkMicroLabel
-                                                    .copyWith(
-                                                  color:
-                                                      VestigeTokens.shimmerGold,
-                                                  letterSpacing: 1.6,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                ],
+                            // Subtle amber darkroom safelight vignette + grain wash
+                            IgnorePointer(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: RadialGradient(
+                                    center: Alignment.center,
+                                    radius: 0.92,
+                                    colors: [
+                                      const Color(0x00000000),
+                                      const Color(0x18B87D3B),
+                                      const Color(0x8A0B0B0D),
+                                    ],
+                                    stops: const [0.45, 0.80, 1.0],
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 10),
-                          // Exposure telemetry + Gallery / Camera triggers
-                          Row(
-                            children: [
-                              const Expanded(
-                                child: Text(
-                                  '35MM · ISO 400 · f/2.0',
-                                  style: VestigeTokens.darkArchivalMeta,
-                                ),
-                              ),
-                              _DarkroomMiniAction(
-                                label: '相册',
-                                onTap: () => _pickPhoto(ImageSource.gallery),
-                              ),
-                              const SizedBox(width: 8),
-                              _DarkroomMiniAction(
-                                label: '拍摄',
-                                onTap: () => _pickPhoto(ImageSource.camera),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
 
-                    const SizedBox(height: 14),
-
-                    // Curated Film Sample Strip
-                    SizedBox(
-                      height: 54,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: _kFilmSamples.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 10),
-                        itemBuilder: (context, idx) {
-                          final item = _kFilmSamples[idx];
-                          final isSelected = _pickedBytes == null &&
-                              _selectedSampleIndex == idx;
-                          return GestureDetector(
-                            onTap: widget.isScanning
-                                ? null
-                                : () {
-                                    HapticFeedback.selectionClick();
-                                    setState(() {
-                                      _pickedBytes = null;
-                                      _selectedSampleIndex = idx;
-                                      _selectedLocation = item.defaultLocation;
-                                    });
-                                  },
-                            child: Container(
-                              padding: const EdgeInsets.all(4),
-                              decoration: BoxDecoration(
-                                color: VestigeTokens.velvetStage,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: isSelected
-                                      ? VestigeTokens.shimmerGold
-                                      : VestigeTokens.hairlineLight,
-                                  width: isSelected ? 1.1 : 0.75,
-                                ),
+                            // Brass Leica Rangefinder Framelines + Center Focus Crosshair
+                            IgnorePointer(
+                              child: CustomPaint(
+                                painter: _RangefinderOpticsPainter(),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(4),
-                                    child: Image.asset(
-                                      item.asset,
-                                      width: 44,
-                                      height: 44,
-                                      fit: BoxFit.cover,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Padding(
-                                    padding: const EdgeInsets.only(right: 6),
-                                    child: Text(
-                                      item.title,
-                                      style:
-                                          VestigeTokens.darkMicroLabel.copyWith(
-                                        fontSize: 11,
-                                        color: isSelected
-                                            ? VestigeTokens.shimmerGold
-                                            : VestigeTokens.parchmentMuted,
+                            ),
+
+                            // Full-screen silver-halide liquid developing light-wave
+                            if (widget.isScanning)
+                              AnimatedBuilder(
+                                animation: _scanWaveController,
+                                builder: (context, _) {
+                                  final v = _scanWaveController.value;
+                                  return Container(
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment(0, -1.6 + v * 3.2),
+                                        end: Alignment(0, -0.5 + v * 3.2),
+                                        colors: [
+                                          const Color(0x00D4AF6A),
+                                          VestigeTokens.shimmerGold
+                                              .withValues(alpha: 0.42),
+                                          const Color(0x22F2EDE4),
+                                          const Color(0x00D4AF6A),
+                                        ],
                                       ),
                                     ),
+                                    child: Center(
+                                      child: Text(
+                                        '银盐显影中 · 正在感应人生印记…',
+                                        style: VestigeTokens.darkMicroLabel
+                                            .copyWith(
+                                          fontSize: 11.5,
+                                          color: VestigeTokens.shimmerGold,
+                                          letterSpacing: 2.2,
+                                          shadows: const [
+                                            Shadow(
+                                              color: Color(0xCC0B0B0D),
+                                              blurRadius: 12,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+
+                            // Integrated Bottom Optical Parameter Dial Strip
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              child: Container(
+                                decoration: const BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Color(0x000B0B0D),
+                                      Color(0xC80B0B0D),
+                                    ],
                                   ),
-                                ],
+                                ),
+                                padding: const EdgeInsets.fromLTRB(
+                                  14,
+                                  18,
+                                  14,
+                                  10,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Text(
+                                      '35MM · ISO 400',
+                                      style: VestigeTokens.darkArchivalMeta
+                                          .copyWith(
+                                        fontSize: 9.5,
+                                        letterSpacing: 1.8,
+                                        color: VestigeTokens.parchmentMuted
+                                            .withValues(alpha: 0.82),
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: () =>
+                                          _pickPhoto(ImageSource.gallery),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        child: Text(
+                                          '相册',
+                                          style: VestigeTokens.darkMicroLabel
+                                              .copyWith(
+                                            fontSize: 11,
+                                            letterSpacing: 1.8,
+                                            color: VestigeTokens.shimmerGold,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      ' / ',
+                                      style: VestigeTokens.darkArchivalMeta
+                                          .copyWith(
+                                        fontSize: 10,
+                                        color: VestigeTokens.ashLabel,
+                                      ),
+                                    ),
+                                    GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: () =>
+                                          _pickPhoto(ImageSource.camera),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        child: Text(
+                                          '拍摄',
+                                          style: VestigeTokens.darkMicroLabel
+                                              .copyWith(
+                                            fontSize: 11,
+                                            letterSpacing: 1.8,
+                                            color: VestigeTokens.shimmerGold,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                          );
-                        },
+                          ],
+                        ),
                       ),
                     ),
 
                     const SizedBox(height: 16),
 
-                    // Darkroom Handwritten Note Input Card
-                    Container(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-                      decoration: BoxDecoration(
-                        color: VestigeTokens.frostedSurface
-                            .withValues(alpha: 0.92),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: VestigeTokens.hairlineLight,
-                          width: 0.85,
-                        ),
-                      ),
+                    // 35mm Perforated Film Negative Contact Strip (01A / 02A / 03A / 04A)
+                    _FilmContactStrip(
+                      samples: _kFilmSamples,
+                      selectedIndex:
+                          _pickedBytes == null ? _selectedSampleIndex : -1,
+                      isScanning: widget.isScanning,
+                      onSelect: (idx) {
+                        HapticFeedback.selectionClick();
+                        setState(() {
+                          _pickedBytes = null;
+                          _selectedSampleIndex = idx;
+                          _selectedLocation =
+                              _kFilmSamples[idx].defaultLocation;
+                        });
+                      },
+                    ),
+
+                    const SizedBox(height: 22),
+
+                    // Frameless Darkroom Light-Table Handwritten Note Area
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
                             children: [
+                              Container(
+                                width: 14,
+                                height: 0.85,
+                                color: VestigeTokens.shimmerGold,
+                              ),
+                              const SizedBox(width: 8),
                               Text(
                                 '暗房手记',
                                 style: VestigeTokens.darkMicroLabel.copyWith(
+                                  fontSize: 11,
                                   color: VestigeTokens.shimmerGold,
-                                  letterSpacing: 2.0,
+                                  letterSpacing: 2.2,
                                 ),
                               ),
                               const Spacer(),
@@ -525,11 +532,13 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                                     : '此刻坐标',
                                 style: VestigeTokens.darkArchivalMeta.copyWith(
                                   fontSize: 9.5,
+                                  letterSpacing: 1.6,
+                                  color: VestigeTokens.ashLabel,
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 12),
                           Stack(
                             children: [
                               if (_noteController.text.isEmpty)
@@ -551,72 +560,88 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                                 ),
                                 cursorColor: VestigeTokens.shimmerGold,
                                 backgroundCursorColor:
-                                    VestigeTokens.velvetStage,
+                                    VestigeTokens.obsidianVoid,
                                 maxLines: 4,
-                                minLines: 3,
+                                minLines: 2,
                                 readOnly: widget.isScanning,
                                 onChanged: (_) => setState(() {}),
                               ),
                             ],
                           ),
+                          const SizedBox(height: 10),
+                          // Ultra-thin hairline bottom rule
+                          Container(
+                            height: 0.75,
+                            color: _noteFocus.hasFocus
+                                ? VestigeTokens.shimmerGold
+                                    .withValues(alpha: 0.75)
+                                : VestigeTokens.hairlineLight,
+                          ),
+                          const SizedBox(height: 14),
+
+                          // Minimalist Slash-Separated Atmosphere Inspiration Words
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              for (int i = 0; i < quickTags.length; i++) ...[
+                                GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: widget.isScanning
+                                      ? null
+                                      : () => _applyPromptChip(
+                                            quickTags[i].$2,
+                                            location: quickTags[i].$3,
+                                          ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 3,
+                                    ),
+                                    child: Text(
+                                      quickTags[i].$1,
+                                      style: VestigeTokens.darkMicroLabel
+                                          .copyWith(
+                                        fontSize: 11,
+                                        letterSpacing: 1.2,
+                                        color: VestigeTokens.parchmentMuted
+                                            .withValues(alpha: 0.86),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                if (i < quickTags.length - 1)
+                                  Text(
+                                    '/',
+                                    style: VestigeTokens.darkArchivalMeta
+                                        .copyWith(
+                                      fontSize: 10,
+                                      color: VestigeTokens.ashLabel
+                                          .withValues(alpha: 0.55),
+                                    ),
+                                  ),
+                              ],
+                            ],
+                          ),
                         ],
                       ),
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    // Location / Atmosphere Quick-Tag Chips
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final tag in quickTags)
-                          GestureDetector(
-                            onTap: widget.isScanning
-                                ? null
-                                : () => _applyPromptChip(
-                                      tag.$2,
-                                      location: tag.$3,
-                                    ),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 11,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: VestigeTokens.velvetStage,
-                                borderRadius: BorderRadius.circular(16),
-                                border: Border.all(
-                                  color: VestigeTokens.hairlineLight,
-                                  width: 0.75,
-                                ),
-                              ),
-                              child: Text(
-                                tag.$1,
-                                style: VestigeTokens.darkMicroLabel.copyWith(
-                                  fontSize: 10.5,
-                                  color: VestigeTokens.parchmentMuted,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
                     ),
                   ],
                 ),
               ),
             ),
 
-            // Bottom Prominent Shutter Trigger Bar: 「显影入册」
+            // Bottom Sculptural Brass Shutter Release Bar / Dial
             Padding(
               padding: EdgeInsets.fromLTRB(
-                20,
-                10,
-                20,
+                24,
+                8,
+                24,
                 (keyboardInset > 0 ? keyboardInset : bottomInset) + 16,
               ),
               child: GestureDetector(
                 key: const Key('darkroom_develop_btn'),
+                behavior: HitTestBehavior.opaque,
                 onTapDown: (_) {
                   if (!widget.isScanning) {
                     setState(() => _shutterPressed = true);
@@ -628,41 +653,137 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                 },
                 onTapCancel: () => setState(() => _shutterPressed = false),
                 child: SingleMotionBuilder(
-                  value: _shutterPressed ? 0.96 : 1.0,
+                  value: _shutterPressed ? 0.94 : 1.0,
                   motion: VestigeTokens.shutterPress,
                   builder: (context, scale, child) =>
                       Transform.scale(scale: scale, child: child),
-                  child: Container(
-                    height: 54,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(28),
-                      gradient: LinearGradient(
-                        colors: widget.isScanning
-                            ? const [Color(0xFF3A352C), Color(0xFF282520)]
-                            : const [Color(0xFFD9B875), Color(0xFFB89352)],
-                      ),
-                      boxShadow: [
-                        if (!widget.isScanning)
-                          BoxShadow(
-                            color: VestigeTokens.shimmerGold
-                                .withValues(alpha: 0.28),
-                            blurRadius: 18,
-                            offset: const Offset(0, 6),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Hairline optical rail flanking the sculptural shutter dial
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              height: 0.75,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    const Color(0x00D4AF6A),
+                                    VestigeTokens.shimmerGold
+                                        .withValues(alpha: 0.55),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ),
-                      ],
-                    ),
-                    child: Center(
-                      child: Text(
+                          const SizedBox(width: 18),
+                          // Machined Brass Optical Release Dial
+                          SizedBox(
+                            width: 56,
+                            height: 56,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                Container(
+                                  width: 56,
+                                  height: 56,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topLeft,
+                                      end: Alignment.bottomRight,
+                                      colors: widget.isScanning
+                                          ? const [
+                                              Color(0xFF5A4E38),
+                                              Color(0xFF2D271E),
+                                            ]
+                                          : const [
+                                              Color(0xFFE7CA8D),
+                                              Color(0xFFB89352),
+                                              Color(0xFF7B5D2D),
+                                            ],
+                                    ),
+                                    boxShadow: [
+                                      if (!widget.isScanning)
+                                        BoxShadow(
+                                          color: VestigeTokens.shimmerGold
+                                              .withValues(alpha: 0.28),
+                                          blurRadius: 18,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                Container(
+                                  width: 48,
+                                  height: 48,
+                                  decoration: const BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: VestigeTokens.obsidianVoid,
+                                  ),
+                                ),
+                                Container(
+                                  width: 40,
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    gradient: const RadialGradient(
+                                      center: Alignment(-0.25, -0.3),
+                                      radius: 0.9,
+                                      colors: [
+                                        Color(0xFF33302C),
+                                        Color(0xFF171614),
+                                      ],
+                                    ),
+                                    border: Border.all(
+                                      color: VestigeTokens.shimmerGold
+                                          .withValues(alpha: 0.55),
+                                      width: 0.8,
+                                    ),
+                                  ),
+                                  child: Center(
+                                    child: Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: widget.isScanning
+                                            ? VestigeTokens.shimmerGold
+                                            : VestigeTokens.cinnabarSeal,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 18),
+                          Expanded(
+                            child: Container(
+                              height: 0.75,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [
+                                    VestigeTokens.shimmerGold
+                                        .withValues(alpha: 0.55),
+                                    const Color(0x00D4AF6A),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
                         widget.isScanning ? '正在银盐显影…' : '显影入册',
-                        style: VestigeTokens.galleryBrand.copyWith(
-                          fontSize: 15,
-                          letterSpacing: 4.0,
-                          color: widget.isScanning
-                              ? VestigeTokens.shimmerGold
-                              : VestigeTokens.obsidianVoid,
+                        style: VestigeTokens.darkMicroLabel.copyWith(
+                          fontSize: 11.5,
+                          letterSpacing: 3.6,
+                          color: VestigeTokens.shimmerGold,
                         ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
               ),
@@ -674,87 +795,216 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
   }
 }
 
-class _DarkroomMiniAction extends StatelessWidget {
-  const _DarkroomMiniAction({
-    required this.label,
-    required this.onTap,
+/// 35mm Perforated Film Negative Contact Strip with sprocket holes and
+/// negative frame numbers (`01A / 02A / 03A / 04A`).
+class _FilmContactStrip extends StatelessWidget {
+  const _FilmContactStrip({
+    required this.samples,
+    required this.selectedIndex,
+    required this.isScanning,
+    required this.onSelect,
   });
 
-  final String label;
-  final VoidCallback onTap;
+  final List<_FilmSample> samples;
+  final int selectedIndex;
+  final bool isScanning;
+  final ValueChanged<int> onSelect;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-        decoration: BoxDecoration(
-          color: VestigeTokens.frostedSurface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: VestigeTokens.hairlineGold,
-            width: 0.75,
+    return Container(
+      color: const Color(0xFF0E0D0C),
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Top 35mm sprocket perforation track
+          const SizedBox(
+            height: 7,
+            width: double.infinity,
+            child: CustomPaint(painter: _SprocketTrackPainter()),
           ),
-        ),
-        child: Text(
-          label,
-          style: VestigeTokens.darkMicroLabel.copyWith(
-            fontSize: 10.5,
-            color: VestigeTokens.shimmerGold,
+          const SizedBox(height: 5),
+          SizedBox(
+            height: 74,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              itemCount: samples.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (context, idx) {
+                final item = samples[idx];
+                final isSelected = selectedIndex == idx;
+                return GestureDetector(
+                  key: Key('film_strip_${item.frameCode}'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: isScanning ? null : () => onSelect(idx),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Negative frame number + title
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            item.frameCode,
+                            style: VestigeTokens.darkArchivalMeta.copyWith(
+                              fontSize: 8.5,
+                              letterSpacing: 1.2,
+                              color: isSelected
+                                  ? VestigeTokens.shimmerGold
+                                  : VestigeTokens.ashLabel,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            item.title,
+                            style: VestigeTokens.darkMicroLabel.copyWith(
+                              fontSize: 9.5,
+                              letterSpacing: 1.0,
+                              color: isSelected
+                                  ? VestigeTokens.ivoryText
+                                  : VestigeTokens.ashLabel,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      // 4:3 film frame cell
+                      Container(
+                        width: 78,
+                        height: 54,
+                        decoration: BoxDecoration(
+                          border: Border.all(
+                            color: isSelected
+                                ? VestigeTokens.shimmerGold
+                                : const Color(0x33F2EDE4),
+                            width: isSelected ? 1.2 : 0.65,
+                          ),
+                        ),
+                        child: Opacity(
+                          opacity: isSelected ? 1.0 : 0.62,
+                          child: Image.asset(
+                            item.asset,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
           ),
-        ),
+          const SizedBox(height: 5),
+          // Bottom 35mm sprocket perforation track
+          const SizedBox(
+            height: 7,
+            width: double.infinity,
+            child: CustomPaint(painter: _SprocketTrackPainter()),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _ViewfinderReticlePainter extends CustomPainter {
+class _SprocketTrackPainter extends CustomPainter {
+  const _SprocketTrackPainter();
+
   @override
   void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = const Color(0x66F2EDE4)
-      ..strokeWidth = 1.1
+    final holePaint = Paint()
+      ..color = const Color(0xFF1F1D1A)
+      ..style = PaintingStyle.fill;
+    final rimPaint = Paint()
+      ..color = const Color(0x28D4AF6A)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.5;
+
+    const holeW = 8.0;
+    const holeH = 5.0;
+    const step = 18.0;
+    final y = (size.height - holeH) / 2;
+
+    for (double x = 8.0; x < size.width - holeW; x += step) {
+      final rrect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(x, y, holeW, holeH),
+        const Radius.circular(1.2),
+      );
+      canvas.drawRRect(rrect, holePaint);
+      canvas.drawRRect(rrect, rimPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _RangefinderOpticsPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final brass = Paint()
+      ..color = const Color(0x88D4AF6A)
+      ..strokeWidth = 0.9
       ..style = PaintingStyle.stroke;
 
-    const m = 12.0;
-    const len = 14.0;
-    // Top-left
-    canvas.drawLine(const Offset(m, m), const Offset(m + len, m), p);
-    canvas.drawLine(const Offset(m, m), const Offset(m, m + len), p);
-    // Top-right
+    const m = 16.0;
+    const len = 18.0;
+
+    // Leica-style brightline corner framelines
+    canvas.drawLine(const Offset(m, m), const Offset(m + len, m), brass);
+    canvas.drawLine(const Offset(m, m), const Offset(m, m + len), brass);
+
     canvas.drawLine(
       Offset(size.width - m, m),
       Offset(size.width - m - len, m),
-      p,
+      brass,
     );
     canvas.drawLine(
       Offset(size.width - m, m),
       Offset(size.width - m, m + len),
-      p,
+      brass,
     );
-    // Bottom-left
+
     canvas.drawLine(
-      Offset(m, size.height - m),
-      Offset(m + len, size.height - m),
-      p,
-    );
-    canvas.drawLine(
-      Offset(m, size.height - m),
-      Offset(m, size.height - m - len),
-      p,
-    );
-    // Bottom-right
-    canvas.drawLine(
-      Offset(size.width - m, size.height - m),
-      Offset(size.width - m - len, size.height - m),
-      p,
+      Offset(m, size.height - m - 22),
+      Offset(m + len, size.height - m - 22),
+      brass,
     );
     canvas.drawLine(
-      Offset(size.width - m, size.height - m),
-      Offset(size.width - m, size.height - m - len),
-      p,
+      Offset(m, size.height - m - 22),
+      Offset(m, size.height - m - 22 - len),
+      brass,
     );
+
+    canvas.drawLine(
+      Offset(size.width - m, size.height - m - 22),
+      Offset(size.width - m - len, size.height - m - 22),
+      brass,
+    );
+    canvas.drawLine(
+      Offset(size.width - m, size.height - m - 22),
+      Offset(size.width - m, size.height - m - 22 - len),
+      brass,
+    );
+
+    // Subtle luminous center rangefinder focus patch & crosshair
+    final cx = size.width / 2;
+    final cy = (size.height - 14) / 2;
+    final focusPaint = Paint()
+      ..color = const Color(0x66F2EDE4)
+      ..strokeWidth = 0.75
+      ..style = PaintingStyle.stroke;
+
+    canvas.drawRect(
+      Rect.fromCenter(center: Offset(cx, cy), width: 22, height: 16),
+      focusPaint,
+    );
+    canvas.drawLine(Offset(cx - 5, cy), Offset(cx + 5, cy), brass);
+    canvas.drawLine(Offset(cx, cy - 5), Offset(cx, cy + 5), brass);
   }
 
   @override
