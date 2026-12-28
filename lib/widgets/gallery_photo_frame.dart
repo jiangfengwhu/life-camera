@@ -358,19 +358,19 @@ class _GalleryPhotoFrameState extends State<GalleryPhotoFrame>
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    widget.entry.locationLabel.isNotEmpty
-                                        ? widget.entry.locationLabel
-                                        : '此刻坐标',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: VestigeTokens.archivalMeta.copyWith(
-                                      fontSize: 9.5,
-                                      color: VestigeTokens.stoneMuted,
-                                      letterSpacing: 1.3,
+                                  if (widget.entry.locationLabel.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      widget.entry.locationLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: VestigeTokens.archivalMeta.copyWith(
+                                        fontSize: 9.5,
+                                        color: VestigeTokens.stoneMuted,
+                                        letterSpacing: 1.3,
+                                      ),
                                     ),
-                                  ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -450,8 +450,8 @@ class _GalleryPhotoFrameState extends State<GalleryPhotoFrame>
   }
 
   Widget _buildFallbackPrint() {
-    return Container(
-      decoration: const BoxDecoration(
+    return const DecoratedBox(
+      decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
@@ -460,15 +460,6 @@ class _GalleryPhotoFrameState extends State<GalleryPhotoFrame>
             Color(0xFF332D27),
             Color(0xFF1A1816),
           ],
-        ),
-      ),
-      child: Center(
-        child: Text(
-          'SILVER HALIDE PRINT',
-          style: VestigeTokens.archivalMeta.copyWith(
-            color: VestigeTokens.parchmentMuted.withValues(alpha: 0.55),
-            letterSpacing: 3.0,
-          ),
         ),
       ),
     );

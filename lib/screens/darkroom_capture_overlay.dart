@@ -179,7 +179,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
   Timer? _exposureHudTimer;
 
   Uint8List? _pickedBytes;
-  String _selectedLocation = '此刻坐标';
+  String _selectedLocation = '';
 
   @override
   void initState() {
@@ -773,9 +773,9 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                                     widget.onCancel();
                                   },
                             child: Text(
-                              '工作台',
+                              '返回',
                               style: VestigeTokens.darkMicroLabel.copyWith(
-                                fontSize: 8.5,
+                                fontSize: 9.0,
                                 letterSpacing: 0.4,
                                 color: VestigeTokens.ivoryText,
                               ),
@@ -800,27 +800,15 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                                 ),
                               ],
                             ),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  'EXP',
-                                  style: VestigeTokens.darkArchivalMeta.copyWith(
-                                    fontSize: 7.0,
-                                    letterSpacing: 0.8,
-                                    color: VestigeTokens.shimmerGold,
-                                  ),
-                                ),
-                                Text(
-                                  expDigits,
-                                  style: VestigeTokens.darkArchivalMeta.copyWith(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                    letterSpacing: 0.8,
-                                    color: const Color(0xFFF7E5C0),
-                                  ),
-                                ),
-                              ],
+                            alignment: Alignment.center,
+                            child: Text(
+                              expDigits,
+                              style: VestigeTokens.darkArchivalMeta.copyWith(
+                                fontSize: 12.0,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.8,
+                                color: const Color(0xFFF7E5C0),
+                              ),
                             ),
                           ),
                         ],
@@ -1041,15 +1029,29 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                           ),
                         ),
 
-                        // Ephemeral Top Film Stock HUD (like (Not Boring) Camera Style HUD)
+                        // Ephemeral Top Film Stock HUD (physical slide & clip, zero Opacity)
                         Positioned(
                           top: 14,
                           left: 20,
                           right: 20,
                           child: IgnorePointer(
-                            child: AnimatedOpacity(
-                              duration: const Duration(milliseconds: 220),
-                              opacity: _showFilmHud ? 1.0 : 0.0,
+                            child: SingleMotionBuilder(
+                              value: _showFilmHud ? 1.0 : 0.0,
+                              motion: VestigeTokens.snappyDetent,
+                              builder: (context, progress, child) {
+                                final p = progress.clamp(0.0, 1.0);
+                                if (p <= 0.01) return const SizedBox.shrink();
+                                return ClipRect(
+                                  child: Align(
+                                    alignment: Alignment.topCenter,
+                                    heightFactor: p,
+                                    child: Transform.translate(
+                                      offset: Offset(0, (1.0 - p) * -14.0),
+                                      child: child,
+                                    ),
+                                  ),
+                                );
+                              },
                               child: Column(
                                 key: const Key('viewfinder_film_hud'),
                                 mainAxisSize: MainAxisSize.min,
@@ -1073,7 +1075,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                                   ),
                                   const SizedBox(height: 6),
                                   Text(
-                                    'FILM STOCK · ${stock.frameCode}',
+                                    stock.frameCode,
                                     style:
                                         VestigeTokens.darkArchivalMeta.copyWith(
                                       fontSize: 8.5,
@@ -1104,16 +1106,30 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                           ),
                         ),
 
-                        // Ephemeral Right Vertical Exposure Tick HUD (like (Not Boring) Camera Shutter Speed HUD)
+                        // Ephemeral Right Vertical Exposure Tick HUD (physical slide & clip, zero Opacity)
                         Positioned(
                           right: 12,
                           top: 0,
                           bottom: 42,
                           child: IgnorePointer(
                             child: Center(
-                              child: AnimatedOpacity(
-                                duration: const Duration(milliseconds: 200),
-                                opacity: _showExposureHud ? 1.0 : 0.0,
+                              child: SingleMotionBuilder(
+                                value: _showExposureHud ? 1.0 : 0.0,
+                                motion: VestigeTokens.snappyDetent,
+                                builder: (context, progress, child) {
+                                  final p = progress.clamp(0.0, 1.0);
+                                  if (p <= 0.01) return const SizedBox.shrink();
+                                  return ClipRect(
+                                    child: Align(
+                                      alignment: Alignment.centerRight,
+                                      widthFactor: p,
+                                      child: Transform.translate(
+                                        offset: Offset((1.0 - p) * 14.0, 0),
+                                        child: child,
+                                      ),
+                                    ),
+                                  );
+                                },
                                 child: Row(
                                   key: const Key('viewfinder_exposure_hud'),
                                   mainAxisSize: MainAxisSize.min,
@@ -1124,10 +1140,10 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                                           CrossAxisAlignment.end,
                                       children: [
                                         Text(
-                                          'EXPOSURE',
+                                          '曝光',
                                           style: VestigeTokens.darkArchivalMeta
                                               .copyWith(
-                                            fontSize: 8.0,
+                                            fontSize: 8.5,
                                             letterSpacing: 1.5,
                                             color: VestigeTokens.parchmentMuted,
                                           ),
@@ -1199,7 +1215,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                                 ),
                                 child: Center(
                                   child: Text(
-                                    '银盐显影中 · 正在感应人生第一次…',
+                                    '显影中…',
                                     style:
                                         VestigeTokens.darkMicroLabel.copyWith(
                                       fontSize: 11.5,
@@ -1254,9 +1270,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                                     child: Text(
                                       _pickedBytes != null
                                           ? '${stock.frameCode} · 相册'
-                                          : isLiveCameraReady
-                                              ? '${stock.frameCode} · LIVE'
-                                              : '${stock.frameCode} · ${stock.title}',
+                                          : '${stock.frameCode} · ${stock.title}',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: VestigeTokens.darkArchivalMeta
@@ -1341,7 +1355,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                           ),
                         ),
 
-                        // Collapsible Handwritten Cotton Memo Slip sliding up out of the brass film-box hatch
+                        // Collapsible Handwritten Cotton Memo Slip physically unfolding from brass hatch (zero Opacity)
                         Positioned(
                           left: 8,
                           right: 8,
@@ -1352,13 +1366,21 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                             builder: (context, openProgress, child) {
                               final p = openProgress.clamp(0.0, 1.0);
                               if (p <= 0.01) return const SizedBox.shrink();
+                              final inv = 1.0 - p;
+                              final unfoldMatrix = Matrix4.identity()
+                                ..setEntry(3, 2, 0.0014)
+                                ..rotateX(inv * -0.42);
                               return IgnorePointer(
                                 ignoring: !_memoDrawerOpen,
-                                child: Opacity(
-                                  opacity: p,
-                                  child: Transform.translate(
-                                    offset: Offset(0, (1.0 - p) * 32.0),
-                                    child: child,
+                                child: ClipRect(
+                                  child: Align(
+                                    alignment: Alignment.bottomCenter,
+                                    heightFactor: p,
+                                    child: Transform(
+                                      alignment: Alignment.bottomCenter,
+                                      transform: unfoldMatrix,
+                                      child: child,
+                                    ),
                                   ),
                                 ),
                               );
@@ -2050,7 +2072,7 @@ class _BrassFilmBoxMemoWindow extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Text(
-                '胶卷手记',
+                '手记',
                 style: VestigeTokens.microLabel.copyWith(
                   fontSize: 9.5,
                   fontWeight: FontWeight.w600,
@@ -2071,7 +2093,7 @@ class _BrassFilmBoxMemoWindow extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  hasNote ? noteText : '轻触抽出手记纸 · 写下这一刻的「第一次」',
+                  hasNote ? noteText : '添加手记',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: VestigeTokens.microLabel.copyWith(
@@ -2151,7 +2173,7 @@ class _ExpandedFilmMemoSlip extends StatelessWidget {
           Row(
             children: [
               Text(
-                '胶卷便签纸 · 人生手记',
+                '手记',
                 style: VestigeTokens.microLabel.copyWith(
                   fontSize: 10,
                   fontWeight: FontWeight.w600,
@@ -2160,14 +2182,16 @@ class _ExpandedFilmMemoSlip extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              Text(
-                locationLabel.isNotEmpty ? locationLabel : '此刻坐标',
-                style: VestigeTokens.archivalMeta.copyWith(
-                  fontSize: 9,
-                  color: VestigeTokens.stoneMuted,
+              if (locationLabel.isNotEmpty) ...[
+                Text(
+                  locationLabel,
+                  style: VestigeTokens.archivalMeta.copyWith(
+                    fontSize: 9,
+                    color: VestigeTokens.stoneMuted,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
+                const SizedBox(width: 10),
+              ],
               GestureDetector(
                 key: const Key('camera_memo_collapse_btn'),
                 behavior: HitTestBehavior.opaque,
@@ -2191,7 +2215,7 @@ class _ExpandedFilmMemoSlip extends StatelessWidget {
               if (controller.text.isEmpty)
                 IgnorePointer(
                   child: Text(
-                    '记下这一刻的「第一次」——第一次看海、第一次坐飞机、第一次吃雪糕…',
+                    '写下这一刻…',
                     style: VestigeTokens.poeticCaption.copyWith(
                       fontSize: 13.0,
                       height: 1.6,
@@ -3053,12 +3077,12 @@ class _FrostedEmptyLensFallback extends StatelessWidget {
     final String statusLabel;
     switch (status) {
       case _CameraViewfinderStatus.initializing:
-        statusLabel = '光学取景器唤醒中';
+        statusLabel = '取景中…';
       case _CameraViewfinderStatus.permissionDenied:
-        statusLabel = '未开启相机权限';
+        statusLabel = '无相机权限';
       case _CameraViewfinderStatus.unavailable:
       case _CameraViewfinderStatus.ready:
-        statusLabel = '暗房空镜待命';
+        statusLabel = '无镜头';
     }
 
     return Container(
@@ -3148,7 +3172,7 @@ class _FrostedEmptyLensFallback extends StatelessWidget {
                             ],
                           ),
                           child: Text(
-                            '从相册选图',
+                            '相册',
                             style: VestigeTokens.darkMicroLabel.copyWith(
                               fontSize: 10.0,
                               letterSpacing: 1.4,

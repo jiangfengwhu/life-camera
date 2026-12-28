@@ -109,7 +109,7 @@ class _AtelierDeskDockState extends State<AtelierDeskDock> {
                     ],
                   ),
                   child: Text(
-                    '已藏 ${widget.collectedCount} 枚',
+                    '${widget.collectedCount} 枚',
                     key: const Key('desk_relic_count_plaque'),
                     style: VestigeTokens.microLabel.copyWith(
                       fontSize: 8.5,

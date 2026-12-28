@@ -258,14 +258,13 @@ void main() {
           findsOneWidget,
         );
         expect(find.byKey(const Key('atelier_brass_paperclip')), findsOneWidget);
-        expect(find.text('人生手记'), findsOneWidget);
         expect(find.textContaining('橘子色的潮汐'), findsOneWidget);
 
         // 3 physical 3D desk objects replace traditional bottom nav bar
         expect(find.byKey(const Key('desk_obj_relic_box')), findsOneWidget);
         expect(find.byKey(const Key('desk_obj_camera')), findsOneWidget);
         expect(find.byKey(const Key('desk_obj_astrolabe')), findsOneWidget);
-        expect(find.text('已藏 2 枚'), findsOneWidget);
+        expect(find.text('2 枚'), findsOneWidget);
         expect(find.text('徽章匣'), findsOneWidget);
         expect(find.text('星谱'), findsOneWidget);
 
@@ -288,7 +287,11 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 300));
-        expect(find.text('人生徽章匣'), findsOneWidget);
+        expect(
+          find.byKey(const Key('museum_walnut_cabinet_frame')),
+          findsOneWidget,
+        );
+        expect(find.text('徽章匣'), findsWidgets);
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
@@ -314,9 +317,8 @@ void main() {
           find.byKey(const Key('museum_walnut_cabinet_frame')),
           findsOneWidget,
         );
-        expect(find.text('人生徽章匣'), findsOneWidget);
-        expect(find.text('已藏 2 枚人生徽章'), findsOneWidget);
-        expect(find.text('丝绒抽屉格'), findsOneWidget);
+        expect(find.text('徽章匣'), findsWidgets);
+        expect(find.text('2 枚'), findsWidgets);
         expect(find.byKey(const Key('vault_hero_relic')), findsOneWidget);
         expect(
           find.byKey(const Key('vault_recessed_velvet_well')),
@@ -329,8 +331,15 @@ void main() {
         _assertNoLegacyBrandOrTotalExposed();
         _assertAllBadgesAreStrictSquare(tester);
 
-        // Filter by 鎏金
-        await tester.tap(find.text('鎏金').first);
+        // Filter by 鎏金 inside the Museum Specimen Cabinet
+        await tester.tap(
+          find
+              .descendant(
+                of: find.byKey(const Key('museum_walnut_cabinet_frame')),
+                matching: find.textContaining('鎏金'),
+              )
+              .first,
+        );
         await tester.pump(const Duration(milliseconds: 250));
         expect(
           find.byKey(const Key('vault_card_exp_025_golden_hour_sea')),
@@ -339,9 +348,11 @@ void main() {
 
         // Pick up medallion into 3D Loupe & flip 180° to brushed brass backplate
         await tester.tap(find.byKey(const Key('vault_hero_relic')));
-        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byKey(const Key('loupe_3d_lift_transform')), findsOneWidget);
         expect(find.byKey(const Key('loupe_flip_btn')), findsOneWidget);
-        expect(find.text('翻看背面铭文'), findsOneWidget);
+        expect(find.text('背面'), findsOneWidget);
         _assertAllBadgesAreStrictSquare(tester);
         _assertNoLegacyBrandOrTotalExposed();
 
@@ -349,12 +360,13 @@ void main() {
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byKey(const Key('loupe_brass_backplate')), findsOneWidget);
-        expect(find.text('翻回正面赏光'), findsOneWidget);
+        expect(find.text('正面'), findsOneWidget);
         expect(find.textContaining('人生相机'), findsWidgets);
         _assertNoLegacyBrandOrTotalExposed();
 
-        // Close Loupe
+        // Close Loupe (reversible return to velvet well)
         await tester.tap(find.byKey(const Key('loupe_close_btn')));
+        await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 300));
 
         await tester.pumpWidget(const SizedBox.shrink());
@@ -382,23 +394,32 @@ void main() {
           findsOneWidget,
         );
         expect(find.byKey(const Key('camera_back_top_plate')), findsOneWidget);
-        expect(find.text('工作台'), findsOneWidget);
+        expect(find.text('返回'), findsOneWidget);
         expect(find.byKey(const Key('camera_exp_counter')), findsOneWidget);
-        expect(find.text('EXP'), findsOneWidget);
         expect(find.text('03'), findsOneWidget);
         expect(
           find.byKey(const Key('darkroom_anodized_viewfinder')),
           findsOneWidget,
         );
-        // Top giant 3D ribbed cylinder film wheel & physical slide toggle
+        // Embedded live camera graceful empty-lens fallback in headless test environment
         expect(
-          find.byKey(const Key('darkroom_haptic_film_dial')),
+          find.byKey(const Key('viewfinder_empty_lens_fallback')),
           findsOneWidget,
         );
-        expect(find.byKey(const Key('darkroom_slide_toggle')), findsOneWidget);
+        // Zero built-in sample photo presets remain
+        expect(find.text('山巅破晓'), findsNothing);
+        expect(find.text('海边日落'), findsNothing);
+        expect(find.text('初雪清晨'), findsNothing);
+        expect(find.text('初次远行'), findsNothing);
+        // Top giant 3D ribbed analog film stock wheel & physical slide toggle
+        expect(find.byKey(const Key('darkroom_haptic_film_dial')), findsOneWidget);
+        expect(
+          find.byKey(const Key('darkroom_slide_toggle')),
+          findsOneWidget,
+        );
         // Collapsible inlaid brass film box memo window
         expect(find.byKey(const Key('camera_memo_holder')), findsOneWidget);
-        // Bottom tri-hardware control deck: rocker + oversized crosshair shutter + vertical exposure cylinder wheel
+        // Bottom tri-hardware control deck: mode rocker + oversized crosshair shutter + vertical exposure cylinder wheel
         expect(
           find.byKey(const Key('camera_bottom_control_deck')),
           findsOneWidget,
@@ -408,20 +429,22 @@ void main() {
         expect(find.byKey(const Key('darkroom_exposure_wheel')), findsOneWidget);
         _assertNoLegacyBrandOrTotalExposed();
 
-        // Drag top giant 3D horizontal ribbed cylinder wheel to switch film stock (01A -> 02A)
+        // Drag top giant 3D horizontal ribbed cylinder wheel to cycle analog film stock
         await tester.drag(
           find.byKey(const Key('darkroom_haptic_film_dial')),
           const Offset(-64, 0),
         );
-        await tester.pump(const Duration(milliseconds: 220));
-        expect(find.textContaining('02A'), findsWidgets);
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.byKey(const Key('viewfinder_film_hud')), findsOneWidget);
 
         // Drag right vertical 3D ribbed exposure cylinder wheel to modulate EV
         await tester.drag(
           find.byKey(const Key('darkroom_exposure_wheel')),
           const Offset(0, -48),
         );
-        await tester.pump(const Duration(milliseconds: 220));
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.pump(const Duration(milliseconds: 200));
         expect(find.byKey(const Key('viewfinder_exposure_hud')), findsOneWidget);
 
         // Open collapsible inlaid brushed-brass film box memo drawer
@@ -436,26 +459,24 @@ void main() {
 
         // Press oversized mechanical crosshair shutter release
         await tester.tap(find.byKey(const Key('darkroom_develop_btn')));
-        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.pump(const Duration(milliseconds: 250));
 
         // Phase 1: Darkroom Red-Light Developing Tray
-        expect(find.text('暗房红光显影中…'), findsOneWidget);
+        expect(find.text('显影中…'), findsOneWidget);
         _assertNoLegacyBrandOrTotalExposed();
 
         // Advance past 850ms red-light developing to Phase 2: Interactive 3D Brass Stamp Ritual
         await tester.pump(const Duration(milliseconds: 950));
         expect(find.byKey(const Key('ceremony_brass_stamp')), findsOneWidget);
-        expect(
-          find.text('长按压下黄铜印章，铸就人生印记（或轻触落印）'),
-          findsOneWidget,
-        );
+        expect(find.text('轻触落印'), findsOneWidget);
 
         // Press / tap the floating 3D brass stamp to stamp down & reveal 1:1 medallion
         await tester.tap(find.byKey(const Key('ceremony_brass_stamp')));
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pump(const Duration(milliseconds: 1200));
 
-        expect(find.text('收入人生画册'), findsOneWidget);
+        expect(find.text('收入画册'), findsOneWidget);
         _assertAllBadgesAreStrictSquare(tester);
         _assertNoLegacyBrandOrTotalExposed();
 
@@ -482,9 +503,10 @@ void main() {
 
         // Tap right 3D brass astrolabe pocket watch
         await tester.tap(find.byKey(const Key('desk_obj_astrolabe')));
+        await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 300));
 
-        expect(find.text('云控星谱与引擎'), findsOneWidget);
+        expect(find.text('星谱'), findsWidgets);
         expect(find.byKey(const Key('cloud_manifest_version')), findsOneWidget);
         expect(find.byKey(const Key('cloud_hot_sync_btn')), findsOneWidget);
         expect(find.byKey(const Key('cloud_api_key_input')), findsOneWidget);
@@ -498,8 +520,9 @@ void main() {
         expect(store.manifest?.moments.length, 101);
         expect(find.text('2026.12.v101-delta'), findsOneWidget);
 
-        // Close sheet
+        // Close sheet (reversible pocket watch lid close)
         await tester.tap(find.byKey(const Key('cloud_sheet_close_btn')));
+        await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 300));
 
         await tester.pumpWidget(const SizedBox.shrink());
@@ -588,7 +611,8 @@ void main() {
         expect(triggeredSounds, contains(TactileSound.velvetLatch));
 
         await tester.tap(find.byKey(const Key('vault_hero_relic')));
-        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.tap(find.byKey(const Key('loupe_flip_btn')));
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 300));
@@ -598,7 +622,80 @@ void main() {
           find.byKey(const Key('loupe_backplate_rarity_meta')),
           findsOneWidget,
         );
-        expect(find.text('人生相机 · 珍藏印记'), findsOneWidget);
+        expect(find.text('人生相机'), findsWidgets);
+        _assertNoLegacyBrandOrTotalExposed();
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        store.dispose();
+      },
+    );
+  });
+
+  group('第七轮 · 无渐隐 3D 物理转场、内嵌相机取景与极简文案回归测试', () {
+    testWidgets(
+      'all 4 desk overlays use zero Opacity/AnimatedOpacity fades, support reversible open/close, and keep lens switch & gallery controls safe',
+      (tester) async {
+        tester.view.devicePixelRatio = 3.0;
+        tester.view.physicalSize = const Size(1080, 2400);
+        addTearDown(tester.view.reset);
+
+        final store = VestigeStore(
+          enableAutoCloudSync: false,
+          decisionModel: const LocalSemanticDecisionModel(
+            simulatedLatency: Duration.zero,
+          ),
+        );
+        await tester.runAsync(() => store.bootstrap());
+
+        await tester.pumpWidget(VestigeApp(store: store));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(Opacity), findsNothing);
+        expect(find.byType(AnimatedOpacity), findsNothing);
+
+        // 1. Open & reversibly close Relic Cabinet (徽章匣)
+        await tester.tap(find.byKey(const Key('desk_obj_relic_box')));
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(find.byType(Opacity), findsNothing);
+        expect(find.byType(AnimatedOpacity), findsNothing);
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(find.byKey(const Key('relic_cabinet_3d_container')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('vault_close_btn')));
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(find.byType(Opacity), findsNothing);
+        await tester.pump(const Duration(milliseconds: 600));
+
+        // 2. Open & reversibly close Astrolabe Pocket Watch (星盘怀表)
+        await tester.tap(find.byKey(const Key('desk_obj_astrolabe')));
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(find.byType(Opacity), findsNothing);
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(find.byKey(const Key('cloud_sheet_close_btn')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('cloud_sheet_close_btn')));
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(find.byType(Opacity), findsNothing);
+        await tester.pump(const Duration(milliseconds: 600));
+
+        // 3. Open Embedded Camera, verify zero Opacity, empty-lens fallback, gallery control & close reversibly
+        await tester.tap(find.byKey(const Key('desk_obj_camera')));
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(find.byType(Opacity), findsNothing);
+        expect(find.byType(AnimatedOpacity), findsNothing);
+        await tester.pump(const Duration(milliseconds: 450));
+        expect(
+          find.byKey(const Key('viewfinder_empty_lens_fallback')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('viewfinder_empty_gallery_btn')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('darkroom_mode_rocker')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('darkroom_close_btn')));
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(find.byType(Opacity), findsNothing);
+        await tester.pump(const Duration(milliseconds: 600));
+
         _assertNoLegacyBrandOrTotalExposed();
 
         await tester.pumpWidget(const SizedBox.shrink());
@@ -645,12 +742,14 @@ void main() {
           find.byKey(const Key('viewfinder_empty_lens_fallback')),
           findsOneWidget,
         );
-        expect(find.text('暗房空镜待命'), findsOneWidget);
+        expect(find.text('无镜头'), findsOneWidget);
+        expect(find.text('暗房空镜待命'), findsNothing);
         expect(
           find.byKey(const Key('viewfinder_empty_gallery_btn')),
           findsOneWidget,
         );
-        expect(find.text('从相册选图'), findsOneWidget);
+        expect(find.text('相册'), findsWidgets);
+        expect(find.text('从相册选图'), findsNothing);
 
         // No hardcoded _kFilmSamples titles should appear in the camera viewfinder
         expect(find.text('山巅破晓'), findsNothing);

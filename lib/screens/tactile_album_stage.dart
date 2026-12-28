@@ -104,7 +104,7 @@ class _TactileAlbumStageState extends State<TactileAlbumStage> {
                   // Quiet tabletop status whisper when cloud syncing
                   if (widget.store.isSyncingCloud)
                     Text(
-                      '星谱同步中…',
+                      '同步中',
                       style: VestigeTokens.darkMicroLabel.copyWith(
                         fontSize: 10,
                         letterSpacing: 1.6,
@@ -141,96 +141,91 @@ class _TactileAlbumStageState extends State<TactileAlbumStage> {
                         final swipeRotateRad = delta * (5.2 * math.pi / 180.0);
                         final scale =
                             (1.0 - delta.abs() * 0.045).clamp(0.94, 1.0);
-                        final opacity =
-                            (1.0 - delta.abs() * 0.22).clamp(0.75, 1.0);
 
-                        return Opacity(
-                          opacity: opacity,
-                          child: SingleChildScrollView(
-                            physics: const BouncingScrollPhysics(),
-                            padding: EdgeInsets.fromLTRB(
-                              22,
-                              12,
-                              22,
-                              bottomInset + 146,
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                // Staggered Print Stack: peeking lower prints (+2.4° / -2.8°)
-                                // beneath the active hand-placed silver-halide print (-1.2°)
-                                Stack(
-                                  clipBehavior: Clip.none,
-                                  alignment: Alignment.center,
-                                  children: [
-                                    // Third print peeking edge (-2.8°)
-                                    if (entries.length > 2)
-                                      Positioned.fill(
-                                        child: Transform.translate(
-                                          offset: Offset(
-                                            -6.0 + delta * 10.0,
-                                            9.0,
-                                          ),
-                                          child: Transform.rotate(
-                                            angle: -2.8 * math.pi / 180.0,
-                                            child: const _PeekingPrintEdge(
-                                              key: Key('peeking_print_layer_3'),
-                                              paperTint: Color(0xFFE8DFCE),
-                                              shadowAlpha: 0.42,
-                                            ),
-                                          ),
+                        return SingleChildScrollView(
+                          physics: const BouncingScrollPhysics(),
+                          padding: EdgeInsets.fromLTRB(
+                            22,
+                            12,
+                            22,
+                            bottomInset + 146,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              // Staggered Print Stack: peeking lower prints (+2.4° / -2.8°)
+                              // beneath the active hand-placed silver-halide print (-1.2°)
+                              Stack(
+                                clipBehavior: Clip.none,
+                                alignment: Alignment.center,
+                                children: [
+                                  // Third print peeking edge (-2.8°)
+                                  if (entries.length > 2)
+                                    Positioned.fill(
+                                      child: Transform.translate(
+                                        offset: Offset(
+                                          -6.0 + delta * 10.0,
+                                          9.0,
                                         ),
-                                      ),
-                                    // Second print peeking edge (+2.4°)
-                                    if (entries.length > 1)
-                                      Positioned.fill(
-                                        child: Transform.translate(
-                                          offset: Offset(
-                                            5.0 - delta * 8.0,
-                                            5.0,
+                                        child: Transform.rotate(
+                                          angle: -2.8 * math.pi / 180.0,
+                                          child: const _PeekingPrintEdge(
+                                            key: Key('peeking_print_layer_3'),
+                                            paperTint: Color(0xFFE8DFCE),
+                                            shadowAlpha: 0.42,
                                           ),
-                                          child: Transform.rotate(
-                                            angle: 2.4 * math.pi / 180.0,
-                                            child: const _PeekingPrintEdge(
-                                              key: Key('peeking_print_layer_2'),
-                                              paperTint: Color(0xFFF2EBDC),
-                                              shadowAlpha: 0.52,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    // Top active silver-halide Passe-Partout print (-1.2° + swipe tilt)
-                                    Transform.scale(
-                                      scale: scale,
-                                      child: Transform.rotate(
-                                        angle: restingRad + swipeRotateRad,
-                                        child: GalleryPhotoFrame(
-                                          entry: entry,
-                                          frameIndex: index,
-                                          relic: relic,
-                                          parallax: delta,
-                                          onInspectRelic: widget.onInspectRelic,
                                         ),
                                       ),
                                     ),
-                                  ],
-                                ),
+                                  // Second print peeking edge (+2.4°)
+                                  if (entries.length > 1)
+                                    Positioned.fill(
+                                      child: Transform.translate(
+                                        offset: Offset(
+                                          5.0 - delta * 8.0,
+                                          5.0,
+                                        ),
+                                        child: Transform.rotate(
+                                          angle: 2.4 * math.pi / 180.0,
+                                          child: const _PeekingPrintEdge(
+                                            key: Key('peeking_print_layer_2'),
+                                            paperTint: Color(0xFFF2EBDC),
+                                            shadowAlpha: 0.52,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  // Top active silver-halide Passe-Partout print (-1.2° + swipe tilt)
+                                  Transform.scale(
+                                    scale: scale,
+                                    child: Transform.rotate(
+                                      angle: restingRad + swipeRotateRad,
+                                      child: GalleryPhotoFrame(
+                                        entry: entry,
+                                        frameIndex: index,
+                                        relic: relic,
+                                        parallax: delta,
+                                        onInspectRelic: widget.onInspectRelic,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
 
-                                SizedBox(height: relic != null ? 30 : 22),
+                              SizedBox(height: relic != null ? 30 : 22),
 
-                                // Ivory Tabletop Memo Slip: 「人生手记」 & Milestone Tag
-                                _AtelierMemoSlip(
-                                  entry: entry,
-                                  relic: relic,
-                                  onInspectRelic: relic != null
-                                      ? () {
-                                          HapticFeedback.lightImpact();
-                                          widget.onInspectRelic(relic);
-                                        }
-                                      : null,
-                                ),
-                              ],
-                            ),
+                              // Ivory Tabletop Memo Slip
+                              _AtelierMemoSlip(
+                                entry: entry,
+                                relic: relic,
+                                onInspectRelic: relic != null
+                                    ? () {
+                                        HapticFeedback.lightImpact();
+                                        widget.onInspectRelic(relic);
+                                      }
+                                    : null,
+                              ),
+                            ],
                           ),
                         );
                       },
@@ -256,7 +251,7 @@ class _TactileAlbumStageState extends State<TactileAlbumStage> {
             ),
             const SizedBox(height: 16),
             Text(
-              '胡桃木台面尚空，轻触下方人生相机定格第一帧',
+              '轻触相机拍照',
               style: VestigeTokens.darkPoeticBody.copyWith(
                 color: VestigeTokens.ivoryText.withValues(alpha: 0.85),
               ),
@@ -461,40 +456,19 @@ class _AtelierMemoSlip extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Header rule: 「人生手记」 or 「寻常光阴」
-                    Row(
-                      children: [
-                        Container(
-                          width: 18,
-                          height: 1.3,
-                          color: VestigeTokens.antiqueBrass,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          relic != null ? '人生手记' : '寻常光阴',
-                          style: VestigeTokens.microLabel.copyWith(
-                            fontSize: 10.5,
-                            letterSpacing: 2.2,
-                            color: VestigeTokens.antiqueBrassDeep,
-                            fontWeight: FontWeight.w600,
+                    if (entry.locationLabel.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(right: 18),
+                        child: Text(
+                          entry.locationLabel,
+                          style: VestigeTokens.archivalMeta.copyWith(
+                            fontSize: 9.5,
+                            color: VestigeTokens.stoneMuted,
                           ),
                         ),
-                        const Spacer(),
-                        Padding(
-                          padding: const EdgeInsets.only(right: 18),
-                          child: Text(
-                            entry.locationLabel.isNotEmpty
-                                ? entry.locationLabel
-                                : '人生坐标',
-                            style: VestigeTokens.archivalMeta.copyWith(
-                              fontSize: 9.5,
-                              color: VestigeTokens.stoneMuted,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     Text(
                       entry.caption,
                       style: VestigeTokens.poeticCaption.copyWith(
@@ -504,7 +478,7 @@ class _AtelierMemoSlip extends StatelessWidget {
                       ),
                     ),
 
-                    // Engraved Milestone Exhibition Tag if this memory unlocked a life badge
+                    // Milestone badge tag if this memory unlocked a life badge
                     if (relic != null) ...[
                       const SizedBox(height: 12),
                       Container(
@@ -516,73 +490,40 @@ class _AtelierMemoSlip extends StatelessWidget {
                         key: Key('chronicle_colophon_${relic!.moment.id}'),
                         behavior: HitTestBehavior.opaque,
                         onTap: onInspectRelic,
-                        child: IntrinsicHeight(
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Container(
-                                width: 2.0,
-                                decoration: BoxDecoration(
-                                  color: relic!.moment.rarity == RarityTier.vellum
-                                      ? VestigeTokens.cinnabarSeal
-                                      : VestigeTokens.antiqueBrass,
-                                  borderRadius: BorderRadius.circular(1),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 2.0,
+                              height: 16,
+                              decoration: BoxDecoration(
+                                color: relic!.moment.rarity == RarityTier.vellum
+                                    ? VestigeTokens.cinnabarSeal
+                                    : VestigeTokens.antiqueBrass,
+                                borderRadius: BorderRadius.circular(1),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                relic!.moment.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: VestigeTokens.gallerySealTitle.copyWith(
+                                  fontSize: 14,
+                                  letterSpacing: 1.8,
                                 ),
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            relic!.moment.title,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: VestigeTokens
-                                                .gallerySealTitle
-                                                .copyWith(
-                                              fontSize: 14,
-                                              letterSpacing: 1.8,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          '${relic!.moment.rarity.shortTag} · ${relic!.patina.label}',
-                                          style:
-                                              VestigeTokens.microLabel.copyWith(
-                                            fontSize: 10,
-                                            letterSpacing: 1.4,
-                                            color:
-                                                VestigeTokens.antiqueBrassDeep,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    if (relic!.moment.poeticInscription
-                                        .isNotEmpty) ...[
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        relic!.moment.poeticInscription,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style:
-                                            VestigeTokens.microLabel.copyWith(
-                                          fontSize: 11.5,
-                                          height: 1.55,
-                                          color: VestigeTokens.pineInk,
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              relic!.moment.rarity.shortTag,
+                              style: VestigeTokens.microLabel.copyWith(
+                                fontSize: 10,
+                                letterSpacing: 1.4,
+                                color: VestigeTokens.antiqueBrassDeep,
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
                     ],

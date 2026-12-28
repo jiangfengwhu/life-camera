@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_shaders/flutter_shaders.dart';
 import 'package:motor/motor.dart';
 
@@ -86,9 +85,14 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
   bool _cloudSheetOpen = false;
 
   DecisionResult? _ceremonyResult;
-  LifeMemoryEntry? _ceremonyEntry;
+  DecisionResult? _renderedCeremonyResult;
+  LifeMemoryEntry? _renderedCeremonyEntry;
+
   CollectedRelic? _inspectingRelic;
+  CollectedRelic? _renderedRelic;
+
   String? _quietWhisperToast;
+  String? _renderedToast;
   Timer? _toastTimer;
 
   @override
@@ -117,9 +121,19 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
 
   void _showWhisperToast(String message) {
     _toastTimer?.cancel();
-    setState(() => _quietWhisperToast = message);
-    _toastTimer = Timer(const Duration(milliseconds: 2800), () {
+    setState(() {
+      _quietWhisperToast = message;
+      _renderedToast = message;
+    });
+    _toastTimer = Timer(const Duration(milliseconds: 2400), () {
       if (mounted) setState(() => _quietWhisperToast = null);
+    });
+  }
+
+  void _openLoupe(CollectedRelic relic) {
+    setState(() {
+      _inspectingRelic = relic;
+      _renderedRelic = relic;
     });
   }
 
@@ -156,15 +170,16 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
     });
 
     if (result.triggered && result.moment != null) {
+      final entry = _store.entries.isNotEmpty ? _store.entries.first : null;
       setState(() {
         _ceremonyResult = result;
-        _ceremonyEntry =
-            _store.entries.isNotEmpty ? _store.entries.first : null;
+        _renderedCeremonyResult = result;
+        _renderedCeremonyEntry = entry;
       });
     } else {
       setState(() => _folioOpen = false);
       _scrollToNewestPage();
-      _showWhisperToast('已印入人生画册 · 寻常光阴亦值得珍藏');
+      _showWhisperToast('已存入画册');
     }
   }
 
@@ -202,7 +217,7 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
             TactileAlbumStage(
               store: _store,
               pageController: _albumPageController,
-              onInspectRelic: (r) => setState(() => _inspectingRelic = r),
+              onInspectRelic: _openLoupe,
               onOpenCloudInspector: () =>
                   setState(() => _cloudSheetOpen = true),
             ),
@@ -220,101 +235,101 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
                 ),
               ),
 
-            // Layer 2: Quiet Archival Ink Whisper Toast
-            if (_quietWhisperToast != null)
-              Positioned(
-                top: MediaQuery.paddingOf(context).top + 68,
-                left: 28,
-                right: 28,
-                child: IgnorePointer(
-                  child: Center(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 9,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xEB151519),
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(
-                          color: VestigeTokens.hairlineGold,
-                          width: 0.85,
+            // Layer 2: Physical Slide-Down Archival Pill Toast (zero Opacity fade)
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + 64,
+              left: 28,
+              right: 28,
+              child: IgnorePointer(
+                child: ClipRect(
+                  child: SingleMotionBuilder(
+                    value: _quietWhisperToast != null ? 1.0 : 0.0,
+                    motion: VestigeTokens.snappyDetent,
+                    builder: (context, progress, _) {
+                      final p = progress.clamp(0.0, 1.0);
+                      if (p <= 0.01 || _renderedToast == null) {
+                        return const SizedBox.shrink();
+                      }
+                      return Transform.translate(
+                        offset: Offset(0, (1.0 - p) * -48.0),
+                        child: Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 9,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xEB151519),
+                              borderRadius: BorderRadius.circular(24),
+                              border: Border.all(
+                                color: VestigeTokens.hairlineGold,
+                                width: 0.85,
+                              ),
+                            ),
+                            child: Text(
+                              _renderedToast!,
+                              style: VestigeTokens.darkMicroLabel.copyWith(
+                                fontSize: 11,
+                                letterSpacing: 1.6,
+                                color: VestigeTokens.ivoryText,
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                      child: Text(
-                        _quietWhisperToast!,
-                        style: VestigeTokens.darkMicroLabel.copyWith(
-                          fontSize: 11,
-                          letterSpacing: 1.6,
-                          color: VestigeTokens.ivoryText,
-                        ),
-                      ),
-                    )
-                        .animate()
-                        .fadeIn(duration: 280.ms)
-                        .slideY(begin: -0.18, end: 0, duration: 280.ms),
+                      );
+                    },
                   ),
                 ),
               ),
+            ),
 
-            // Layer 3: 「人生徽章匣 · Museum Specimen Cabinet」 with motor 2.0 spring motion
+            // Layer 3: 「徽章匣」 — Brass clasp unlatch -> 3D walnut lid hinge open -> velvet tray lift (reversible, zero Opacity)
             SingleMotionBuilder(
               value: _folioOpen ? 1.0 : 0.0,
               motion: VestigeTokens.silkSettle,
-              builder: (context, progress, child) {
-                if (progress <= 0.005) return const SizedBox.shrink();
-                return IgnorePointer(
-                  ignoring: !_folioOpen,
-                  child: Opacity(
-                    opacity: progress.clamp(0.0, 1.0),
-                    child: Transform.translate(
-                      offset: Offset(0, (1.0 - progress) * 20.0),
-                      child: child,
+              builder: (context, progress, _) {
+                final p = progress.clamp(0.0, 1.0);
+                if (p <= 0.005) return const SizedBox.shrink();
+                return Positioned.fill(
+                  child: IgnorePointer(
+                    ignoring: !_folioOpen,
+                    child: RelicFolioView(
+                      store: _store,
+                      openProgress: p,
+                      onBackToAlbum: () => setState(() => _folioOpen = false),
+                      onInspectRelic: _openLoupe,
+                      onOpenCloudInspector: () =>
+                          setState(() => _cloudSheetOpen = true),
                     ),
                   ),
                 );
               },
-              child: RelicFolioView(
-                store: _store,
-                onBackToAlbum: () => setState(() => _folioOpen = false),
-                onInspectRelic: (r) => setState(() => _inspectingRelic = r),
-                onOpenCloudInspector: () =>
-                    setState(() => _cloudSheetOpen = true),
-              ),
             ),
 
-            // Layer 4: 「物理相机机背暗房 · Physical 3D Mechanical Camera Back」
-            // 3D perspective push & flip transition inspired by (Not Boring) Camera
+            // Layer 4: 「人生相机」 — Desk rangefinder lifts, scales & flips in 3D space into fullscreen camera back (reversible, zero Opacity)
             SingleMotionBuilder(
               value: _captureOpen ? 1.0 : 0.0,
               motion: VestigeTokens.silkSettle,
               builder: (context, progress, child) {
-                if (progress <= 0.005) return const SizedBox.shrink();
                 final p = progress.clamp(0.0, 1.0);
+                if (p <= 0.005) return const SizedBox.shrink();
                 final inv = 1.0 - p;
+                final scale = 0.34 + p * 0.66;
                 final matrix = Matrix4.identity()
                   ..setEntry(3, 2, 0.0014)
-                  ..translateByDouble(0.0, inv * 110.0, 0.0, 1.0)
-                  ..rotateY(inv * -0.62)
-                  ..rotateX(inv * 0.24)
-                  ..scaleByDouble(
-                    0.74 + p * 0.26,
-                    0.74 + p * 0.26,
-                    1.0,
-                    1.0,
-                  );
+                  ..translateByDouble(0.0, inv * 240.0, 0.0, 1.0)
+                  ..rotateY(inv * -0.78)
+                  ..rotateX(inv * 0.34)
+                  ..scaleByDouble(scale, scale, 1.0, 1.0);
 
                 return Positioned.fill(
                   child: IgnorePointer(
                     ignoring: !_captureOpen,
-                    child: Opacity(
-                      opacity: (p * 1.4).clamp(0.0, 1.0),
-                      child: Transform(
-                        key: const Key('camera_3d_flip_transition'),
-                        alignment: Alignment.center,
-                        transform: matrix,
-                        child: child,
-                      ),
+                    child: Transform(
+                      key: const Key('camera_3d_flip_transition'),
+                      alignment: Alignment.center,
+                      transform: matrix,
+                      child: child,
                     ),
                   ),
                 );
@@ -330,45 +345,83 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
               ),
             ),
 
-            // Layer 5: 「红光显影与亲手落印仪式 · Red-Light Developing & Brass Stamp Ritual」
-            if (_ceremonyResult != null)
-              Positioned.fill(
-                child: AwakeningCeremonyOverlay(
-                  result: _ceremonyResult!,
-                  patina: _store
-                          .findRelicByMomentId(_ceremonyResult!.moment?.id)
-                          ?.patina ??
-                      PatinaStage.firstCast,
-                  memoryEntry: _ceremonyEntry,
-                  onSealIntoFolio: () {
-                    setState(() {
-                      _ceremonyResult = null;
-                      _ceremonyEntry = null;
-                      _folioOpen = false;
-                    });
-                    _scrollToNewestPage();
-                  },
-                ),
-              ),
+            // Layer 5: 「红光显影与亲手落印仪式」 — Dual mechanical shutter curtain + darkroom tray immersion (reversible, zero Opacity)
+            SingleMotionBuilder(
+              value: _ceremonyResult != null ? 1.0 : 0.0,
+              motion: VestigeTokens.silkSettle,
+              builder: (context, progress, _) {
+                final p = progress.clamp(0.0, 1.0);
+                if (p <= 0.005 || _renderedCeremonyResult == null) {
+                  return const SizedBox.shrink();
+                }
+                return Positioned.fill(
+                  child: IgnorePointer(
+                    ignoring: _ceremonyResult == null,
+                    child: AwakeningCeremonyOverlay(
+                      result: _renderedCeremonyResult!,
+                      patina: _store
+                              .findRelicByMomentId(
+                                _renderedCeremonyResult!.moment?.id,
+                              )
+                              ?.patina ??
+                          PatinaStage.firstCast,
+                      memoryEntry: _renderedCeremonyEntry,
+                      openProgress: p,
+                      onSealIntoFolio: () {
+                        setState(() {
+                          _ceremonyResult = null;
+                          _folioOpen = false;
+                        });
+                        _scrollToNewestPage();
+                      },
+                    ),
+                  ),
+                );
+              },
+            ),
 
-            // Layer 6: 「3D 赏析镜 · Relic Loupe with Brushed Brass Backplate」
-            if (_inspectingRelic != null)
-              Positioned.fill(
-                child: RelicLoupeOverlay(
-                  relic: _inspectingRelic!,
-                  memories: _store.memoriesForRelic(_inspectingRelic!),
-                  onClose: () => setState(() => _inspectingRelic = null),
-                ).animate().fadeIn(duration: 220.ms),
-              ),
+            // Layer 6: 「3D 赏析镜」 — Medallion physically lifts from velvet well & returns on close (reversible, zero Opacity)
+            SingleMotionBuilder(
+              value: _inspectingRelic != null ? 1.0 : 0.0,
+              motion: VestigeTokens.silkSettle,
+              builder: (context, progress, _) {
+                final p = progress.clamp(0.0, 1.0);
+                if (p <= 0.005 || _renderedRelic == null) {
+                  return const SizedBox.shrink();
+                }
+                return Positioned.fill(
+                  child: IgnorePointer(
+                    ignoring: _inspectingRelic == null,
+                    child: RelicLoupeOverlay(
+                      relic: _renderedRelic!,
+                      memories: _store.memoriesForRelic(_renderedRelic!),
+                      openProgress: p,
+                      onClose: () => setState(() => _inspectingRelic = null),
+                    ),
+                  ),
+                );
+              },
+            ),
 
-            // Layer 7: 「云端星谱与引擎面板 · Cloud Manifest Sheet」
-            if (_cloudSheetOpen)
-              Positioned.fill(
-                child: CloudManifestSheet(
-                  store: _store,
-                  onClose: () => setState(() => _cloudSheetOpen = false),
-                ).animate().fadeIn(duration: 200.ms),
-              ),
+            // Layer 7: 「星盘怀表」 — Crown press + left-hinge 3D brass lid swing + damped astrolabe dial (reversible, zero Opacity)
+            SingleMotionBuilder(
+              value: _cloudSheetOpen ? 1.0 : 0.0,
+              motion: VestigeTokens.silkSettle,
+              builder: (context, progress, _) {
+                final p = progress.clamp(0.0, 1.0);
+                if (p <= 0.005) return const SizedBox.shrink();
+                return Positioned.fill(
+                  child: IgnorePointer(
+                    ignoring: !_cloudSheetOpen,
+                    child: CloudManifestSheet(
+                      store: _store,
+                      openProgress: p,
+                      onClose: () => setState(() => _cloudSheetOpen = false),
+                    ),
+                  ),
+                );
+              },
+            ),
           ],
         ),
       ),
