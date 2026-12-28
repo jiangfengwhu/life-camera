@@ -30,7 +30,12 @@ import com.lifecamera.app.data.MemoryRepository
 import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.data.MomentManifestLoader
 import com.lifecamera.app.data.MomentMatcher
-import com.lifecamera.app.ui.camera.CameraBackOverlay
+import com.lifecamera.app.ui.camera.CameraFormMode
+import com.lifecamera.app.ui.camera.CameraHardwareSession
+import com.lifecamera.app.ui.camera.CameraSurfaceOwner
+import com.lifecamera.app.ui.camera.NotBoringCameraScreen
+import com.lifecamera.app.ui.camera.PicoCamPortableOverlay
+import com.lifecamera.app.ui.camera.rememberCameraHardwareSession
 import com.lifecamera.app.ui.darkroom.DarkroomDevelopOverlay
 import com.lifecamera.app.ui.desk.WalnutDeskScreen
 import com.lifecamera.app.ui.relicbox.RelicBoxOverlay
@@ -63,7 +68,7 @@ class MainActivity : ComponentActivity() {
 
 private data class PendingDevelopSession(
     val photoFile: File,
-    val note: String,
+    val stampText: String,
     val matchedMoment: MomentDefinition,
 )
 
@@ -78,9 +83,13 @@ fun LifeCameraRoot() {
 
     var store by remember { mutableStateOf(repository.load()) }
     val tactile = remember { TactileEngine(context) }
+    val cameraSession = rememberCameraHardwareSession(context)
 
     DisposableEffect(tactile) {
-        onDispose { tactile.release() }
+        onDispose {
+            cameraSession.releaseCurrentBinding()
+            tactile.release()
+        }
     }
 
     LaunchedEffect(store.settings) {
@@ -90,15 +99,27 @@ fun LifeCameraRoot() {
 
     val gyroTilt by rememberGyroTilt(enabled = store.settings.gyroEnabled)
 
-    // Continuous reversible 3D spring Animatables (zero fadeIn/fadeOut/Crossfade)
-    val cameraAnim = remember { Animatable(0f) }
+    // 连续可逆 3D 物理弹簧转场状态（零渐隐转场）
+    val picoAnim = remember { Animatable(0f) }
+    val proAnim = remember { Animatable(0f) }
     val relicBoxAnim = remember { Animatable(0f) }
     val watchAnim = remember { Animatable(0f) }
 
-    var cameraOpen by remember { mutableStateOf(false) }
+    var cameraMode by remember { mutableStateOf(CameraFormMode.CLOSED) }
     var relicBoxOpen by remember { mutableStateOf(false) }
     var watchOpen by remember { mutableStateOf(false) }
     var pendingDevelop by remember { mutableStateOf<PendingDevelopSession?>(null) }
+
+    // 单活 Surface 绑定门控：根据当前双形态状态安全交接 CameraX，避免双 PreviewView 抢占黑屏
+    LaunchedEffect(cameraMode, pendingDevelop != null) {
+        val nextOwner = when {
+            pendingDevelop != null -> CameraSurfaceOwner.NONE
+            cameraMode == CameraFormMode.PRO_FULLSCREEN -> CameraSurfaceOwner.PRO
+            cameraMode == CameraFormMode.PICO_PORTABLE -> CameraSurfaceOwner.PICO
+            else -> CameraSurfaceOwner.NONE
+        }
+        cameraSession.updateActiveOwner(nextOwner)
+    }
 
     fun animateOverlay(anim: Animatable<Float, *>, target: Float) {
         scope.launch {
@@ -112,7 +133,49 @@ fun LifeCameraRoot() {
         }
     }
 
-    BackHandler(enabled = cameraOpen || relicBoxOpen || watchOpen) {
+    fun openPicoCamera() {
+        tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK, volume = 0.75f)
+        cameraMode = CameraFormMode.PICO_PORTABLE
+        animateOverlay(picoAnim, 1f)
+    }
+
+    fun expandToProCamera() {
+        cameraMode = CameraFormMode.PRO_FULLSCREEN
+        animateOverlay(proAnim, 1f)
+    }
+
+    fun collapseToPicoCamera() {
+        cameraMode = CameraFormMode.PICO_PORTABLE
+        animateOverlay(proAnim, 0f)
+    }
+
+    fun closeAllCameraForms() {
+        cameraMode = CameraFormMode.CLOSED
+        animateOverlay(proAnim, 0f)
+        animateOverlay(picoAnim, 0f)
+    }
+
+    fun handlePhotoCaptured(photoFile: File) {
+        val unlockedIds = store.unlockedBadges.map { it.badgeId }.toSet()
+        val matched = MomentMatcher.match(
+            note = "",
+            location = "",
+            catalog = catalog,
+            alreadyUnlockedIds = unlockedIds,
+        ) ?: MomentDefinition(
+            id = "moment_default",
+            title = "初遇瞬间",
+            albedoAsset = "badges/first_steps_albedo.png",
+        )
+        pendingDevelop = PendingDevelopSession(
+            photoFile = photoFile,
+            stampText = cameraSession.formatPhotoStamp(System.currentTimeMillis()),
+            matchedMoment = matched,
+        )
+    }
+
+    // 系统返回键逐级回退：PRO_FULLSCREEN → PICO_PORTABLE → CLOSED
+    BackHandler(enabled = cameraMode != CameraFormMode.CLOSED || relicBoxOpen || watchOpen) {
         when {
             watchOpen -> {
                 tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
@@ -124,10 +187,13 @@ fun LifeCameraRoot() {
                 relicBoxOpen = false
                 animateOverlay(relicBoxAnim, 0f)
             }
-            cameraOpen -> {
+            cameraMode == CameraFormMode.PRO_FULLSCREEN && !cameraSession.isCapturing -> {
                 tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                cameraOpen = false
-                animateOverlay(cameraAnim, 0f)
+                collapseToPicoCamera()
+            }
+            cameraMode == CameraFormMode.PICO_PORTABLE && !cameraSession.isCapturing -> {
+                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                closeAllCameraForms()
             }
         }
     }
@@ -146,11 +212,7 @@ fun LifeCameraRoot() {
                 relicBoxOpen = true
                 animateOverlay(relicBoxAnim, 1f)
             },
-            onOpenCamera = {
-                tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK, volume = 0.75f)
-                cameraOpen = true
-                animateOverlay(cameraAnim, 1f)
-            },
+            onOpenCamera = { openPicoCamera() },
             onOpenWatch = {
                 tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
                 watchOpen = true
@@ -158,44 +220,36 @@ fun LifeCameraRoot() {
             },
         )
 
-        // 2. 3D Mechanical Camera Backplate (CameraX embedded viewfinder)
-        if (cameraOpen || cameraAnim.value > 0.01f) {
-            CameraBackOverlay(
-                openProgress = cameraAnim.value,
+        // 2A. 形态 A：Pico Cam 便携入口（朱红注塑机身 + 双重 1:1 光学黑取景器 + 底部暗梅黑即影托盘）
+        if (cameraMode != CameraFormMode.CLOSED || picoAnim.value > 0.01f) {
+            PicoCamPortableOverlay(
+                openProgress = picoAnim.value,
+                session = cameraSession,
+                memories = store.memories,
                 tactile = tactile,
-                tiltX = gyroTilt.x,
-                tiltY = gyroTilt.y,
-                onClose = {
-                    cameraOpen = false
-                    animateOverlay(cameraAnim, 0f)
-                },
-                onPhotoReady = { photoFile, note ->
-                    val unlockedIds = store.unlockedBadges.map { it.badgeId }.toSet()
-                    val matched = MomentMatcher.match(
-                        note = note,
-                        location = "",
-                        catalog = catalog,
-                        alreadyUnlockedIds = unlockedIds,
-                    ) ?: MomentDefinition(
-                        id = "moment_default",
-                        title = "初遇瞬间",
-                        albedoAsset = "badges/first_steps_albedo.png",
-                    )
-                    pendingDevelop = PendingDevelopSession(
-                        photoFile = photoFile,
-                        note = note,
-                        matchedMoment = matched,
-                    )
-                },
+                onClose = { closeAllCameraForms() },
+                onExpandToPro = { expandToProCamera() },
+                onPhotoCaptured = { photoFile -> handlePhotoCaptured(photoFile) },
             )
         }
 
-        // 3. Darkroom Chemical Development & 3D Brass Stamp Reveal
+        // 2B. 形态 B：(Not Boring) Camera 全屏专业机身（哑光黑曜石 CNC + 3D 电光紫/琥珀橙滚轮 + 3:4 取景器）
+        if (cameraMode == CameraFormMode.PRO_FULLSCREEN || proAnim.value > 0.01f) {
+            NotBoringCameraScreen(
+                openProgress = proAnim.value,
+                session = cameraSession,
+                tactile = tactile,
+                onCollapseToPico = { collapseToPicoCamera() },
+                onPhotoCaptured = { photoFile -> handlePhotoCaptured(photoFile) },
+            )
+        }
+
+        // 3. 阳光显影与拍立得吐片落印浮层（纯摄影钢印，零文字输入）
         val session = pendingDevelop
         if (session != null) {
             DarkroomDevelopOverlay(
                 photoFile = session.photoFile,
-                note = session.note,
+                stampText = session.stampText,
                 matchedMoment = session.matchedMoment,
                 tactile = tactile,
                 tiltX = gyroTilt.x,
@@ -208,15 +262,14 @@ fun LifeCameraRoot() {
                     val record = MemoryRecord(
                         id = UUID.randomUUID().toString(),
                         photoPath = session.photoFile.absolutePath,
-                        note = session.note,
+                        note = "",
                         location = "",
                         timestampMillis = System.currentTimeMillis(),
                         badgeId = session.matchedMoment.id,
                     )
                     store = repository.addMemory(record)
                     pendingDevelop = null
-                    cameraOpen = false
-                    animateOverlay(cameraAnim, 0f)
+                    closeAllCameraForms()
                 },
             )
         }
