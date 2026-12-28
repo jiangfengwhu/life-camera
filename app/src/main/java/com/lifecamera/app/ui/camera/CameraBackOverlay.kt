@@ -61,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -93,9 +94,12 @@ import com.lifecamera.app.shaders.DarkroomDevelopShader
 import com.lifecamera.app.shaders.MetalFinish
 import com.lifecamera.app.shaders.brushedMetalBackground
 import com.lifecamera.app.shaders.cottonPaperBackground
+import com.lifecamera.app.ui.components.CircularExposureDial
+import com.lifecamera.app.ui.components.DomedCeramicKeycap
 import com.lifecamera.app.ui.components.HorizontalKnurledWheel
 import com.lifecamera.app.ui.components.IrisShutterOverlay
-import com.lifecamera.app.ui.components.VerticalAmberWheel
+import com.lifecamera.app.ui.components.SculptedShutterAssembly
+import com.lifecamera.app.ui.components.ShutterGlyphStyle
 import com.lifecamera.app.ui.theme.LifeColors
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.Dispatchers
@@ -107,11 +111,16 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * 3D 机械相机机背浮层（对标 Pico Cam + Teenage Engineering 75-15-10 工业设计法则）：
- * - 75% 极净哑光暖白阳极氧化铝机身 (#F4F2ED)
- * - 20% 深邃光学黑边框 (#141517, 22.dp 圆角内倒角) 包裹实时 CameraX PreviewView
- * - 10% 唯一视觉高潮：78dp 电光爱马仕橙 (#FF4D1A) 立体实体快门键 + 瓷白精密外环
- * - 保留 8 叶片机械光圈与拍后 PhysicalPrintEjectionSlot 物理出片动画
+ * 3D 机械相机机背浮层（Teenage Engineering / Pico Cam 旗舰工业设计 9×16 网格还原）：
+ * - CNC 倒角暖象牙铝机身 (#F6F4EE + AGSL CREAM_ANODIZED)，微细腻工业点阵纹理与四角微雕对准线
+ * - R01-R02 顶部精密工业控制台：
+ *   - 顶行左：微雕小字「人生相机」+ 紧凑实体白瓷圆键「返回」「翻转」；右：白瓷圆键「手记」
+ *   - 第二行：左 JetBrainsMono `1.0×` + 发光暖琥珀 LED 微点、中下沉嵌入银铝滚花变焦轮、右 `EV +0.0`
+ * - R03-R11.5 中央深邃光学黑下沉取景框 (#141517, 22dp 圆角) + 四角白色光学对焦括号 + 三分线 + 8 叶片光圈 + 物理出片槽
+ * - R13-R15.5 底部多巴胺 3D 实体操控台：
+ *   - 左：薄荷绿 DomedCeramicKeycap「相册」
+ *   - 中：82dp 旗舰 3D 电光橘红球冠机械快门 SculptedShutterAssembly
+ *   - 右：3D 立体向日葵金黄圆形滚花曝光旋钮 CircularExposureDial
  */
 @Composable
 fun CameraBackOverlay(
@@ -155,10 +164,9 @@ fun CameraBackOverlay(
 
     val irisClosure = remember { Animatable(0f) }
     val noteFold = remember { Animatable(0f) }
-    val shutterPress = remember { Animatable(0f) }
     val printEjectAnim = remember { Animatable(0f) }
 
-    // 拍后物理出片仪式（对标 Pico Cam）：相纸从机身下方出片槽阻尼弹簧滑出，随后自然衔接显影
+    // 拍后物理出片仪式：相纸从机身下方出片槽阻尼弹簧滑出，随后自然衔接显影
     fun triggerPhysicalPrintEjection(photoFile: File) {
         scope.launch {
             ejectingPhotoFile = photoFile
@@ -203,6 +211,44 @@ fun CameraBackOverlay(
                     triggerPhysicalPrintEjection(copied)
                 }
             }
+        }
+    }
+
+    fun triggerCaptureOrGallery() {
+        if (isCapturing) return
+        val capture = imageCapture
+        if (capture != null && hasCameraPermission && cameraAvailable) {
+            isCapturing = true
+            tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.HEAVY_THUD)
+            scope.launch {
+                irisClosure.animateTo(
+                    1f,
+                    spring(stiffness = Spring.StiffnessHigh, dampingRatio = 0.85f),
+                )
+            }
+            val outFile = PhotoStorage.createCaptureFile(context)
+            val outputOptions = ImageCapture.OutputFileOptions.Builder(outFile).build()
+            capture.takePicture(
+                outputOptions,
+                ContextCompat.getMainExecutor(context),
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                        triggerPhysicalPrintEjection(outFile)
+                    }
+
+                    override fun onError(exception: ImageCaptureException) {
+                        isCapturing = false
+                        scope.launch {
+                            irisClosure.animateTo(0f, spring())
+                        }
+                    }
+                },
+            )
+        } else {
+            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
         }
     }
 
@@ -341,6 +387,35 @@ fun CameraBackOverlay(
                 tiltX = tiltX,
                 tiltY = tiltY,
             )
+            .drawBehind {
+                // 细腻工业点阵纹理 + 四角微雕对准线
+                val dotColor = LifeColors.InkCharcoal.copy(alpha = 0.035f)
+                val step = 18.dp.toPx()
+                val dotR = 0.75.dp.toPx()
+                var y = step
+                while (y < size.height) {
+                    var x = step
+                    while (x < size.width) {
+                        drawCircle(color = dotColor, radius = dotR, center = Offset(x, y))
+                        x += step
+                    }
+                    y += step
+                }
+
+                // 四角 CNC 微雕对准线
+                val markColor = LifeColors.InkCharcoal.copy(alpha = 0.16f)
+                val inset = 12.dp.toPx()
+                val arm = 10.dp.toPx()
+                val sw = 1.dp.toPx()
+                drawLine(markColor, Offset(inset, inset), Offset(inset + arm, inset), sw)
+                drawLine(markColor, Offset(inset, inset), Offset(inset, inset + arm), sw)
+                drawLine(markColor, Offset(size.width - inset, inset), Offset(size.width - inset - arm, inset), sw)
+                drawLine(markColor, Offset(size.width - inset, inset), Offset(size.width - inset, inset + arm), sw)
+                drawLine(markColor, Offset(inset, size.height - inset), Offset(inset + arm, size.height - inset), sw)
+                drawLine(markColor, Offset(inset, size.height - inset), Offset(inset, size.height - inset - arm), sw)
+                drawLine(markColor, Offset(size.width - inset, size.height - inset), Offset(size.width - inset - arm, size.height - inset), sw)
+                drawLine(markColor, Offset(size.width - inset, size.height - inset), Offset(size.width - inset, size.height - inset - arm), sw)
+            }
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -349,13 +424,25 @@ fun CameraBackOverlay(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
         ) {
-            // 顶部精密机械条：纯白圆形机械键 + 哑光银灰铝制滚花变焦轮 + 手记键
+            // R01 顶部精密工业控制台 - 第一行：微雕「人生相机」+ 白瓷圆键「返回」「翻转」 / 右侧白瓷圆键「手记」
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "人生相机",
+                        color = LifeColors.InkCharcoal.copy(alpha = 0.72f),
+                        fontFamily = LifeFonts.DisplaySerif,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        letterSpacing = 1.4.sp,
+                        modifier = Modifier.padding(end = 4.dp),
+                    )
                     MechanicalCircleButton(
                         label = "返回",
                         onClick = {
@@ -372,6 +459,60 @@ fun CameraBackOverlay(
                     )
                 }
 
+                MechanicalCircleButton(
+                    label = "手记",
+                    highlighted = noteCardOpen || noteText.isNotBlank(),
+                    onClick = {
+                        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.7f)
+                        noteCardOpen = !noteCardOpen
+                    },
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // R02 顶部精密工业控制台 - 第二行（核心光学拨盘条）：1.0× + 暖琥珀 LED / 下沉银铝滚花变焦轮 / EV +0.0
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                // 左侧 1.0× + 发光暖琥珀 LED 微点
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFE7E3DA))
+                        .border(0.8.dp, LifeColors.HardwareBorder, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                ) {
+                    // 真实发光暖琥珀 LED 微点
+                    Canvas(modifier = Modifier.size(8.dp)) {
+                        drawCircle(
+                            color = Color(0xFFFFA726).copy(alpha = 0.42f),
+                            radius = size.minDimension * 0.5f,
+                        )
+                        drawCircle(
+                            color = Color(0xFFFF8F00),
+                            radius = size.minDimension * 0.28f,
+                        )
+                        drawCircle(
+                            color = Color(0xFFFFF3E0),
+                            radius = size.minDimension * 0.11f,
+                            center = Offset(size.width * 0.42f, size.height * 0.40f),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = String.format(Locale.US, "%.1f×", zoomRatio),
+                        color = LifeColors.InkCharcoal,
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                    )
+                }
+
+                // 中央真正下沉嵌入机身的内凹银铝滚花变焦轮
                 HorizontalKnurledWheel(
                     value = zoomRatio,
                     valueRange = zoomRange,
@@ -386,39 +527,52 @@ fun CameraBackOverlay(
                     tiltY = tiltY,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 12.dp)
-                        .height(42.dp),
+                        .padding(horizontal = 10.dp)
+                        .height(38.dp),
                 )
 
-                MechanicalCircleButton(
-                    label = "手记",
-                    highlighted = noteCardOpen || noteText.isNotBlank(),
-                    onClick = {
-                        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.7f)
-                        noteCardOpen = !noteCardOpen
-                    },
-                )
+                // 右侧 EV 精密等宽读数
+                val evVal = exposureIndex * exposureStep
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (exposureIndex != 0) LifeColors.ElectricOrangeSoft else Color(0xFFE7E3DA))
+                        .border(
+                            width = 0.8.dp,
+                            color = if (exposureIndex != 0) LifeColors.ElectricOrange.copy(alpha = 0.42f) else LifeColors.HardwareBorder,
+                            shape = RoundedCornerShape(8.dp),
+                        )
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "EV %+.1f", evVal),
+                        color = if (exposureIndex != 0) LifeColors.ElectricOrange else LifeColors.InkCharcoal,
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // 中央取景框（20%）：深邃光学黑边框 (#141517, 22.dp 圆角 + 精细内倒角) 包裹实时 CameraX PreviewView
+            // R03–R11.5 中央深邃光学黑下沉取景框（#141517，圆角 22dp + 真实内凹倒角阴影）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .shadow(
-                        elevation = 10.dp,
+                        elevation = 12.dp,
                         shape = RoundedCornerShape(22.dp),
-                        ambientColor = LifeColors.OpticalBlack.copy(alpha = 0.25f),
-                        spotColor = LifeColors.OpticalBlack.copy(alpha = 0.25f),
+                        ambientColor = LifeColors.OpticalBlack.copy(alpha = 0.30f),
+                        spotColor = LifeColors.OpticalBlack.copy(alpha = 0.30f),
                     )
                     .clip(RoundedCornerShape(22.dp))
                     .background(LifeColors.OpticalBlack)
                     .border(
-                        width = 1.2.dp,
+                        width = 1.6.dp,
                         brush = Brush.verticalGradient(
-                            colors = listOf(Color(0xFF333539), Color(0xFF0A0B0C))
+                            colors = listOf(Color(0xFF060708), Color(0xFF2E3136), Color.White.copy(alpha = 0.42f))
                         ),
                         shape = RoundedCornerShape(22.dp),
                     )
@@ -430,8 +584,8 @@ fun CameraBackOverlay(
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color(0xFF0E0F11))
                         .border(
-                            width = 0.8.dp,
-                            color = Color.White.copy(alpha = 0.08f),
+                            width = 0.9.dp,
+                            color = Color.White.copy(alpha = 0.10f),
                             shape = RoundedCornerShape(16.dp),
                         )
                 ) {
@@ -460,7 +614,6 @@ fun CameraBackOverlay(
                                 },
                         )
                     } else {
-                        // 无镜头或未授权时的深邃光学磨砂空镜回退
                         OpticalEmptyLensFallback(
                             hasPermission = hasCameraPermission,
                             onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
@@ -472,7 +625,7 @@ fun CameraBackOverlay(
                         )
                     }
 
-                    // AGSL 胶片微颗粒 + 光学暗角 + 三分构图线 + 对焦准星
+                    // AGSL 胶片微颗粒 + 光学暗角 + 四角白色光学对焦括号 + 极细三分线 + 对焦准星
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         viewfinderShader.setFloatUniform(
                             "uResolution",
@@ -485,13 +638,28 @@ fun CameraBackOverlay(
                         viewfinderShader.setFloatUniform("uMode", 0f)
                         drawRect(brush = viewfinderBrush)
 
+                        // 极细三分构图线
                         val gridColor = Color.White.copy(alpha = 0.14f)
                         val w3 = size.width / 3f
                         val h3 = size.height / 3f
-                        drawLine(gridColor, Offset(w3, 0f), Offset(w3, size.height), 0.9f)
-                        drawLine(gridColor, Offset(w3 * 2f, 0f), Offset(w3 * 2f, size.height), 0.9f)
-                        drawLine(gridColor, Offset(0f, h3), Offset(size.width, h3), 0.9f)
-                        drawLine(gridColor, Offset(0f, h3 * 2f), Offset(size.width, h3 * 2f), 0.9f)
+                        drawLine(gridColor, Offset(w3, 0f), Offset(w3, size.height), 0.85f)
+                        drawLine(gridColor, Offset(w3 * 2f, 0f), Offset(w3 * 2f, size.height), 0.85f)
+                        drawLine(gridColor, Offset(0f, h3), Offset(size.width, h3), 0.85f)
+                        drawLine(gridColor, Offset(0f, h3 * 2f), Offset(size.width, h3 * 2f), 0.85f)
+
+                        // 四角白色光学对焦括号
+                        val bracketColor = Color.White.copy(alpha = 0.68f)
+                        val m = 18.dp.toPx()
+                        val arm = 16.dp.toPx()
+                        val sw = 1.6.dp.toPx()
+                        drawLine(bracketColor, Offset(m, m), Offset(m + arm, m), sw, cap = StrokeCap.Round)
+                        drawLine(bracketColor, Offset(m, m), Offset(m, m + arm), sw, cap = StrokeCap.Round)
+                        drawLine(bracketColor, Offset(size.width - m, m), Offset(size.width - m - arm, m), sw, cap = StrokeCap.Round)
+                        drawLine(bracketColor, Offset(size.width - m, m), Offset(size.width - m, m + arm), sw, cap = StrokeCap.Round)
+                        drawLine(bracketColor, Offset(m, size.height - m), Offset(m + arm, size.height - m), sw, cap = StrokeCap.Round)
+                        drawLine(bracketColor, Offset(m, size.height - m), Offset(m, size.height - m - arm), sw, cap = StrokeCap.Round)
+                        drawLine(bracketColor, Offset(size.width - m, size.height - m), Offset(size.width - m - arm, size.height - m), sw, cap = StrokeCap.Round)
+                        drawLine(bracketColor, Offset(size.width - m, size.height - m), Offset(size.width - m, size.height - m - arm), sw, cap = StrokeCap.Round)
 
                         focusPoint?.let { fp ->
                             val r = 24.dp.toPx()
@@ -591,7 +759,7 @@ fun CameraBackOverlay(
                         modifier = Modifier.fillMaxSize(),
                     )
 
-                    // 拍后拍立得物理出片槽（对标 Pico Cam）
+                    // 拍后拍立得物理出片槽
                     val ejectFile = ejectingPhotoFile
                     if (ejectFile != null) {
                         PhysicalPrintEjectionSlot(
@@ -608,233 +776,51 @@ fun CameraBackOverlay(
                 }
             }
 
-            // 精密等宽参数读数条（变焦倍率 & 曝光补偿）
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 10.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(LifeColors.AluminumRing)
-                        .border(0.8.dp, LifeColors.HardwareBorder, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 9.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = String.format(Locale.US, "%.1f×", zoomRatio),
-                        color = LifeColors.InkCharcoal,
-                        fontFamily = LifeFonts.TechMono,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp,
-                    )
-                }
+            Spacer(modifier = Modifier.height(14.dp))
 
-                val evVal = exposureIndex * exposureStep
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (exposureIndex != 0) LifeColors.ElectricOrangeSoft else LifeColors.AluminumRing)
-                        .border(
-                            width = 0.8.dp,
-                            color = if (exposureIndex != 0) LifeColors.ElectricOrange.copy(alpha = 0.35f) else LifeColors.HardwareBorder,
-                            shape = RoundedCornerShape(6.dp),
-                        )
-                        .padding(horizontal = 9.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = String.format(Locale.US, "EV %+.1f", evVal),
-                        color = if (exposureIndex != 0) LifeColors.ElectricOrange else LifeColors.InkMuted,
-                        fontFamily = LifeFonts.TechMono,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp,
-                    )
-                }
-            }
-
-            // 下方操控台：左极简白瓷「相册」 + 中 78dp 电光爱马仕橙立体快门键 + 右精密暖金琥珀曝光滚轮
+            // R13–R15.5 底部多巴胺 3D 实体操控台：左薄荷绿陶瓷「相册」 + 中 82dp 旗舰电光橙快门 + 右向日葵金黄圆形滚花曝光旋钮
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
-                // 左侧「相册」：极简哑光白瓷方圆按钮（#FFFFFF + 1dp #E2DED5 + 深墨细图标与文字）
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .size(width = 62.dp, height = 68.dp)
-                        .shadow(
-                            elevation = 4.dp,
-                            shape = RoundedCornerShape(16.dp),
-                            ambientColor = LifeColors.WarmShadow.copy(alpha = 0.28f),
-                            spotColor = LifeColors.WarmShadow.copy(alpha = 0.28f),
+                // 左侧 C1-C3：薄荷绿 (#10B981) 3D 立体陶瓷「相册」键帽
+                DomedCeramicKeycap(
+                    topColor = LifeColors.MintKeycapTop,
+                    topHighlightColor = LifeColors.MintKeycapHighlight,
+                    sideWallColor = LifeColors.MintKeycapWall,
+                    contentColor = Color.White,
+                    label = "相册",
+                    onClick = {
+                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                         )
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(LifeColors.PureGalleryWhite)
-                        .border(1.dp, LifeColors.HardwareBorder, RoundedCornerShape(16.dp))
-                        .pointerInput(Unit) {
-                            detectTapGestures {
-                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            }
-                        }
+                    },
+                    width = 72.dp,
+                    height = 56.dp,
+                    cornerRadius = 18.dp,
                 ) {
-                    Canvas(modifier = Modifier.size(18.dp)) {
-                        val s = 1.6.dp.toPx()
-                        val ink = LifeColors.InkCharcoal
-                        drawRoundRect(
-                            color = ink,
-                            topLeft = Offset(1.dp.toPx(), 2.dp.toPx()),
-                            size = Size(size.width - 2.dp.toPx(), size.height - 4.dp.toPx()),
-                            cornerRadius = CornerRadius(3.dp.toPx()),
-                            style = Stroke(width = s),
-                        )
-                        drawCircle(
-                            color = ink,
-                            radius = 1.6.dp.toPx(),
-                            center = Offset(size.width * 0.34f, size.height * 0.38f),
-                        )
-                        drawLine(
-                            color = ink,
-                            start = Offset(3.5.dp.toPx(), size.height - 4.5.dp.toPx()),
-                            end = Offset(size.width * 0.62f, size.height * 0.50f),
-                            strokeWidth = s,
-                            cap = StrokeCap.Round,
-                        )
-                        drawLine(
-                            color = ink,
-                            start = Offset(size.width * 0.62f, size.height * 0.50f),
-                            end = Offset(size.width - 3.5.dp.toPx(), size.height - 4.5.dp.toPx()),
-                            strokeWidth = s,
-                            cap = StrokeCap.Round,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(5.dp))
-                    Text(
-                        text = "相册",
-                        color = LifeColors.InkCharcoal,
-                        fontFamily = LifeFonts.DisplaySerif,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 11.sp,
-                        letterSpacing = 0.8.sp,
-                    )
+                    GalleryGlyphIcon(color = Color.White)
                 }
 
-                // 中央快门（10% 唯一视觉高潮）：78dp 电光爱马仕橙 (#FF4D1A) 立体实体快门键 + 瓷白精密外环
+                // 中央 C4-C6：82dp 旗舰 3D 电光橘红球冠机械快门
+                SculptedShutterAssembly(
+                    tiltX = tiltX,
+                    tiltY = tiltY,
+                    onClick = { triggerCaptureOrGallery() },
+                    diameter = 82.dp,
+                    glyphStyle = ShutterGlyphStyle.VIEWFINDER_RING,
+                )
+
+                // 右侧 C7-C9：3D 立体向日葵金黄 (#FFB703) 圆形滚花曝光旋钮
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(78.dp)
-                        .graphicsLayer {
-                            val s = 1f - shutterPress.value * 0.08f
-                            scaleX = s
-                            scaleY = s
-                            translationY = shutterPress.value * 4f
-                        }
-                        .shadow(
-                            elevation = (14f - shutterPress.value * 4f).dp,
-                            shape = CircleShape,
-                            ambientColor = LifeColors.ElectricOrange.copy(alpha = 0.58f),
-                            spotColor = LifeColors.ElectricOrange.copy(alpha = 0.58f),
-                        )
-                        .clip(CircleShape)
-                        .background(LifeColors.PureGalleryWhite)
-                        .border(1.2.dp, LifeColors.HardwareBorder, CircleShape)
-                        .padding(6.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    Color(0xFFFF6E42),
-                                    LifeColors.ElectricOrange,
-                                    LifeColors.ElectricOrangeDeep,
-                                )
-                            )
-                        )
-                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                        .pointerInput(imageCapture, isCapturing) {
-                            detectTapGestures(
-                                onPress = {
-                                    scope.launch {
-                                        shutterPress.animateTo(1f, spring(stiffness = Spring.StiffnessHigh))
-                                    }
-                                    val released = tryAwaitRelease()
-                                    scope.launch {
-                                        shutterPress.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
-                                    }
-                                    if (released && !isCapturing) {
-                                        val capture = imageCapture
-                                        if (capture != null && hasCameraPermission && cameraAvailable) {
-                                            isCapturing = true
-                                            tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.HEAVY_THUD)
-                                            scope.launch {
-                                                irisClosure.animateTo(
-                                                    1f,
-                                                    spring(stiffness = Spring.StiffnessHigh, dampingRatio = 0.85f),
-                                                )
-                                            }
-                                            val outFile = PhotoStorage.createCaptureFile(context)
-                                            val outputOptions = ImageCapture.OutputFileOptions.Builder(outFile).build()
-                                            capture.takePicture(
-                                                outputOptions,
-                                                ContextCompat.getMainExecutor(context),
-                                                object : ImageCapture.OnImageSavedCallback {
-                                                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                                        triggerPhysicalPrintEjection(outFile)
-                                                    }
-
-                                                    override fun onError(exception: ImageCaptureException) {
-                                                        isCapturing = false
-                                                        scope.launch {
-                                                            irisClosure.animateTo(0f, spring())
-                                                        }
-                                                    }
-                                                },
-                                            )
-                                        } else {
-                                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
-                                            photoPickerLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        }
-                                    }
-                                }
-                            )
-                        }
+                    modifier = Modifier.width(72.dp),
                 ) {
-                    Canvas(modifier = Modifier.matchParentSize()) {
-                        drawArc(
-                            color = Color.White.copy(alpha = 0.42f),
-                            startAngle = 220f,
-                            sweepAngle = 100f,
-                            useCenter = false,
-                            topLeft = Offset(5.dp.toPx(), 5.dp.toPx()),
-                            size = Size(size.width - 10.dp.toPx(), size.height - 10.dp.toPx()),
-                            style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
-                        )
-                        // 极简纯白中心圆点准星
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.92f),
-                            radius = 7.dp.toPx(),
-                            center = center,
-                            style = Stroke(width = 1.6.dp.toPx()),
-                        )
-                    }
-                }
-
-                // 右侧曝光滚轮：克制修长的暖金琥珀精密微滚轮
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.width(62.dp),
-                ) {
-                    VerticalAmberWheel(
+                    CircularExposureDial(
                         index = exposureIndex,
                         indexRange = exposureRange,
                         onIndexChange = { nextEv ->
@@ -847,13 +833,44 @@ fun CameraBackOverlay(
                         onDetentTick = {
                             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.58f, rate = 1.12f)
                         },
-                        modifier = Modifier
-                            .width(36.dp)
-                            .height(74.dp),
+                        modifier = Modifier.size(64.dp),
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GalleryGlyphIcon(color: Color) {
+    Canvas(modifier = Modifier.size(19.dp)) {
+        val s = 1.65.dp.toPx()
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(1.dp.toPx(), 2.dp.toPx()),
+            size = Size(size.width - 2.dp.toPx(), size.height - 4.dp.toPx()),
+            cornerRadius = CornerRadius(3.dp.toPx()),
+            style = Stroke(width = s),
+        )
+        drawCircle(
+            color = color,
+            radius = 1.6.dp.toPx(),
+            center = Offset(size.width * 0.34f, size.height * 0.38f),
+        )
+        drawLine(
+            color = color,
+            start = Offset(3.5.dp.toPx(), size.height - 4.5.dp.toPx()),
+            end = Offset(size.width * 0.62f, size.height * 0.50f),
+            strokeWidth = s,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.62f, size.height * 0.50f),
+            end = Offset(size.width - 3.5.dp.toPx(), size.height - 4.5.dp.toPx()),
+            strokeWidth = s,
+            cap = StrokeCap.Round,
+        )
     }
 }
 
@@ -866,18 +883,36 @@ private fun MechanicalCircleButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(42.dp)
+            .size(40.dp)
             .shadow(
-                elevation = 3.dp,
+                elevation = 4.dp,
                 shape = CircleShape,
-                ambientColor = LifeColors.WarmShadow.copy(alpha = 0.22f),
-                spotColor = LifeColors.WarmShadow.copy(alpha = 0.22f),
+                ambientColor = LifeColors.WarmShadow.copy(alpha = 0.32f),
+                spotColor = LifeColors.InkCharcoal.copy(alpha = 0.22f),
             )
             .clip(CircleShape)
-            .background(if (highlighted) LifeColors.ElectricOrangeSoft else LifeColors.PureGalleryWhite)
+            .drawBehind {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = if (highlighted) {
+                            listOf(Color(0xFFFFF4EE), LifeColors.ElectricOrangeSoft)
+                        } else {
+                            listOf(Color(0xFFFFFFFF), Color(0xFFF0ECE4))
+                        },
+                        startY = 0f,
+                        endY = size.height,
+                    )
+                )
+            }
             .border(
                 width = 1.dp,
-                color = if (highlighted) LifeColors.ElectricOrange.copy(alpha = 0.55f) else LifeColors.HardwareBorder,
+                brush = Brush.verticalGradient(
+                    colors = if (highlighted) {
+                        listOf(LifeColors.ElectricOrange.copy(alpha = 0.72f), LifeColors.ElectricOrange.copy(alpha = 0.35f))
+                    } else {
+                        listOf(Color.White.copy(alpha = 0.95f), LifeColors.HardwareBorder)
+                    }
+                ),
                 shape = CircleShape,
             )
             .pointerInput(onClick) {
@@ -889,7 +924,7 @@ private fun MechanicalCircleButton(
             color = if (highlighted) LifeColors.ElectricOrange else LifeColors.InkCharcoal,
             fontFamily = LifeFonts.DisplaySerif,
             fontSize = 11.sp,
-            fontWeight = FontWeight.Normal,
+            fontWeight = FontWeight.Medium,
         )
     }
 }

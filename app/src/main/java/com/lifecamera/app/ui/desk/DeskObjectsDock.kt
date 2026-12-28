@@ -1,15 +1,9 @@
 package com.lifecamera.app.ui.desk
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,46 +12,35 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.lifecamera.app.shaders.MetalFinish
-import com.lifecamera.app.shaders.brushedMetalBackground
+import com.lifecamera.app.ui.components.DomedCeramicKeycap
+import com.lifecamera.app.ui.components.SculptedShutterAssembly
+import com.lifecamera.app.ui.components.ShutterGlyphStyle
 import com.lifecamera.app.ui.theme.LifeColors
-import com.lifecamera.app.ui.theme.LifeFonts
-import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * 悬浮极简精密硬件胶囊坞（Floating Tactile Studio Dock）：
- * - 彻底摒弃廉价 Canvas 卡通简笔画器物
- * - 白瓷质感悬浮底座（#FFFFFF 92% 不透明 + 1dp #E8E4DC 精致描边 + 柔和暖灰弥散影，圆角 36.dp）
- * - 左「徽章」：2dp 精密几何圆环星芒矢量图标 + 11sp 小字
- * - 中「快门」：高出胶囊一截的 68dp 立体 Teenage Engineering / Pico Cam 电光爱马仕橙 (#FF4D1A) 实体机械快门键
- *   （外圈 AGSL 哑光银铝车削环 #EAE7E0 + 内芯高饱和电光橙立体凸面按键 + 顶部微妙高光弧 + 居中纯白精密光圈符号）
- * - 右「设置」：2dp 精密机械旋钮/星盘矢量图标 + 11sp 小字
+ * R14–R16 底部雕塑感 3D 实体硬件坞（DeskObjectsDock）：
+ * - 底座：宽幅圆角哑光白瓷/银铝硬件底盘（占屏宽约 88%，圆角 28.dp，顶部 1.5dp 亮白斜切高光 + 底部实体厚度影）
+ * - 左（C1-C3）：DomedCeramicKeycap 薄荷绿 (#10B981) 3D 立体陶瓷键帽，纯白星芒图标 + 「徽章」
+ * - 中（C4-C6）：SculptedShutterAssembly 高出底座一截的 74dp 车削银环 + 电光橘红 (#FF4F17) 3D 球冠机械快门
+ * - 右（C7-C9）：DomedCeramicKeycap 向日葵黄 (#FFB703) 3D 立体陶瓷键帽，深炭墨调节滑杆图标 + 「设置」
  */
 @Composable
 fun DeskObjectsDock(
@@ -68,134 +51,137 @@ fun DeskObjectsDock(
     onOpenWatch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val chassisShape = RoundedCornerShape(28.dp)
+
     Box(
         contentAlignment = Alignment.BottomCenter,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 14.dp)
-            .height(78.dp),
+            .padding(top = 6.dp, bottom = 14.dp)
+            .height(92.dp),
     ) {
-        // 白瓷质感悬浮胶囊底座
+        // 宽幅哑光白瓷/银铝硬件底盘（约 88% 屏宽，28dp 圆角 + 顶部 1.5dp 亮白斜切高光 + 实体厚度影）
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .width(284.dp)
-                .height(62.dp)
+                .fillMaxWidth(0.88f)
+                .height(74.dp)
                 .shadow(
-                    elevation = 14.dp,
-                    shape = RoundedCornerShape(36.dp),
-                    ambientColor = LifeColors.WarmShadow.copy(alpha = 0.36f),
-                    spotColor = LifeColors.WarmShadow.copy(alpha = 0.36f),
+                    elevation = 18.dp,
+                    shape = chassisShape,
+                    ambientColor = LifeColors.WarmShadow.copy(alpha = 0.44f),
+                    spotColor = LifeColors.InkCharcoal.copy(alpha = 0.28f),
                 )
-                .clip(RoundedCornerShape(36.dp))
-                .background(LifeColors.PureGalleryWhite.copy(alpha = 0.92f))
-                .border(1.dp, LifeColors.DockHairline, RoundedCornerShape(36.dp))
-                .padding(horizontal = 26.dp),
+                .clip(chassisShape)
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFFFCFBF8),
+                                Color(0xFFF3F0E9),
+                                Color(0xFFE7E2D7),
+                            ),
+                            startY = 0f,
+                            endY = size.height,
+                        )
+                    )
+                    // 底部 3dp 实体微暗倒角厚度边
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                LifeColors.WarmShadow.copy(alpha = 0.20f),
+                            ),
+                            startY = size.height - 6.dp.toPx(),
+                            endY = size.height,
+                        ),
+                        topLeft = Offset(0f, size.height - 6.dp.toPx()),
+                        size = size.copy(height = 6.dp.toPx()),
+                    )
+                }
+                .border(
+                    width = 1.5.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.96f),
+                            LifeColors.DockHairline,
+                            Color(0xFFD0C8BC),
+                        )
+                    ),
+                    shape = chassisShape,
+                )
+                .padding(horizontal = 14.dp),
         ) {
-            // 左侧入口：「徽章」
-            DockPrecisionAction(
+            // 左侧 C1-C3：薄荷绿 (#10B981) 3D 立体陶瓷键帽「徽章」
+            DomedCeramicKeycap(
+                topColor = LifeColors.MintKeycapTop,
+                topHighlightColor = LifeColors.MintKeycapHighlight,
+                sideWallColor = LifeColors.MintKeycapWall,
+                contentColor = Color.White,
                 label = "徽章",
                 onClick = onOpenRelicBox,
+                width = 76.dp,
+                height = 50.dp,
+                cornerRadius = 18.dp,
             ) {
-                BadgeStarRingIcon()
+                BadgeStarRingIcon(color = Color.White)
             }
 
-            // 中央为 68dp 悬浮立体快门键预留空间
-            Spacer(modifier = Modifier.width(76.dp))
+            // 中央为高出底座的 74dp 球冠快门总成预留居中空间
+            Spacer(modifier = Modifier.width(82.dp))
 
-            // 右侧入口：「设置」
-            DockPrecisionAction(
+            // 右侧 C7-C9：向日葵黄 (#FFB703) 3D 立体陶瓷键帽「设置」
+            DomedCeramicKeycap(
+                topColor = LifeColors.SunflowerYellow,
+                topHighlightColor = LifeColors.SunflowerBright,
+                sideWallColor = LifeColors.SunflowerWall,
+                contentColor = LifeColors.InkCharcoal,
                 label = "设置",
                 onClick = onOpenWatch,
+                width = 76.dp,
+                height = 50.dp,
+                cornerRadius = 18.dp,
             ) {
-                AstrolabeDialIcon()
+                SliderSettingsIcon(color = LifeColors.InkCharcoal)
             }
         }
 
-        // 中央绝对主角：高出胶囊一截的 68dp TE / Pico Cam 电光爱马仕橙立体机械快门键
-        StudioShutterButton(
+        // 中央 C4-C6 绝对视觉重心：高出底座一截的 74dp 车削银环 + 电光橘红球冠机械快门
+        SculptedShutterAssembly(
             tiltX = tiltX,
             tiltY = tiltY,
             onClick = onOpenCamera,
+            diameter = 74.dp,
+            glyphStyle = ShutterGlyphStyle.APERTURE,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .offset(y = (-8).dp),
-        )
-    }
-}
-
-@Composable
-private fun DockPrecisionAction(
-    label: String,
-    onClick: () -> Unit,
-    icon: @Composable () -> Unit,
-) {
-    val press = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = Modifier
-            .size(width = 58.dp, height = 52.dp)
-            .graphicsLayer {
-                val s = 1f - press.value * 0.08f
-                scaleX = s
-                scaleY = s
-            }
-            .pointerInput(onClick) {
-                detectTapGestures(
-                    onPress = {
-                        scope.launch {
-                            press.animateTo(1f, spring(stiffness = Spring.StiffnessHigh, dampingRatio = 0.72f))
-                        }
-                        val released = tryAwaitRelease()
-                        scope.launch {
-                            press.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.58f))
-                        }
-                        if (released) onClick()
-                    }
-                )
-            },
-    ) {
-        icon()
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = label,
-            color = LifeColors.InkCharcoal.copy(alpha = 0.86f),
-            fontFamily = LifeFonts.DisplaySerif,
-            fontWeight = FontWeight.Normal,
-            fontSize = 11.sp,
-            letterSpacing = 0.8.sp,
+                .offset(y = (-12).dp),
         )
     }
 }
 
 /**
- * 干净精密的 2dp 几何圆环星芒矢量图标（徽章入口）。
+ * 徽章键帽顶部纯白星芒矢量图标。
  */
 @Composable
-private fun BadgeStarRingIcon() {
-    Canvas(modifier = Modifier.size(22.dp)) {
-        val strokePx = 1.8.dp.toPx()
-        val ink = LifeColors.InkCharcoal
+private fun BadgeStarRingIcon(color: Color) {
+    Canvas(modifier = Modifier.size(19.dp)) {
+        val strokePx = 1.65.dp.toPx()
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f
         val outerR = size.minDimension * 0.44f
 
-        // 外几何圆环
         drawCircle(
-            color = ink,
+            color = color,
             radius = outerR,
             center = Offset(cx, cy),
             style = Stroke(width = strokePx),
         )
 
-        // 中央精密四角星芒
-        val starOuter = outerR * 0.58f
-        val starInner = outerR * 0.20f
+        val starOuter = outerR * 0.62f
+        val starInner = outerR * 0.22f
         val starPath = Path().apply {
             for (i in 0 until 8) {
                 val angle = -PI / 2.0 + i * (PI / 4.0)
@@ -208,177 +194,49 @@ private fun BadgeStarRingIcon() {
         }
         drawPath(
             path = starPath,
-            color = ink,
-            style = Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round),
+            color = color,
+            style = Stroke(width = 1.4.dp.toPx(), join = StrokeJoin.Round),
         )
     }
 }
 
 /**
- * 干净精密的 2dp 机械旋钮/星盘矢量图标（设置入口）。
+ * 设置键帽深炭墨调节滑杆矢量图标。
  */
 @Composable
-private fun AstrolabeDialIcon() {
-    Canvas(modifier = Modifier.size(22.dp)) {
-        val strokePx = 1.8.dp.toPx()
-        val ink = LifeColors.InkCharcoal
-        val cx = size.width * 0.5f
-        val cy = size.height * 0.5f
-        val outerR = size.minDimension * 0.43f
+private fun SliderSettingsIcon(color: Color) {
+    Canvas(modifier = Modifier.size(19.dp)) {
+        val strokePx = 1.7.dp.toPx()
+        val knobR = 2.4.dp.toPx()
+        val left = size.width * 0.12f
+        val right = size.width * 0.88f
 
-        // 外精密旋钮环
-        drawCircle(
-            color = ink,
-            radius = outerR,
-            center = Offset(cx, cy),
-            style = Stroke(width = strokePx),
+        val rows = listOf(
+            0.26f to 0.36f,
+            0.52f to 0.68f,
+            0.78f to 0.42f,
         )
-        // 四向精密刻度短线
-        val tickInner = outerR * 0.66f
-        for (i in 0 until 4) {
-            val angle = i * (PI / 2.0)
+        rows.forEach { (yFrac, knobFrac) ->
+            val y = size.height * yFrac
+            val kx = left + (right - left) * knobFrac
             drawLine(
-                color = ink,
-                start = Offset(cx + (cos(angle) * tickInner).toFloat(), cy + (sin(angle) * tickInner).toFloat()),
-                end = Offset(cx + (cos(angle) * outerR).toFloat(), cy + (sin(angle) * outerR).toFloat()),
-                strokeWidth = 1.5.dp.toPx(),
+                color = color,
+                start = Offset(left, y),
+                end = Offset(right, y),
+                strokeWidth = strokePx,
                 cap = StrokeCap.Round,
             )
-        }
-        // 中央星盘指针对角针与轴心
-        drawCircle(
-            color = ink,
-            radius = 2.2.dp.toPx(),
-            center = Offset(cx, cy),
-        )
-        drawLine(
-            color = ink,
-            start = Offset(cx, cy),
-            end = Offset(cx + outerR * 0.44f, cy - outerR * 0.44f),
-            strokeWidth = 1.6.dp.toPx(),
-            cap = StrokeCap.Round,
-        )
-    }
-}
-
-/**
- * 68dp 立体 Teenage Engineering / Pico Cam 电光爱马仕橙 (#FF4D1A) 实体机械快门键：
- * - 外圈：AGSL 哑光银铝车削环 (#EAE7E0)
- * - 内芯：高饱和电光橙立体凸面按键 + 顶部微妙高光弧 + 底部暖橙弥散投影 + 居中纯白精密光圈符号
- * - 按压时真实物理下沉回弹
- */
-@Composable
-private fun StudioShutterButton(
-    tiltX: Float,
-    tiltY: Float,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val press = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .size(68.dp)
-            .graphicsLayer {
-                val s = 1f - press.value * 0.075f
-                scaleX = s
-                scaleY = s
-                translationY = press.value * 4.5f
-            }
-            .shadow(
-                elevation = (14f - press.value * 5f).dp,
-                shape = CircleShape,
-                ambientColor = LifeColors.ElectricOrange.copy(alpha = 0.62f),
-                spotColor = LifeColors.ElectricOrange.copy(alpha = 0.62f),
-            )
-            .clip(CircleShape)
-            .brushedMetalBackground(
-                finish = MetalFinish.CREAM_ANODIZED,
-                lightOffset = 0.14f,
-                tiltX = tiltX,
-                tiltY = tiltY,
-            )
-            .border(1.2.dp, Color.White.copy(alpha = 0.92f), CircleShape)
-            .padding(5.5.dp)
-            .clip(CircleShape)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFFFF6E42),
-                        LifeColors.ElectricOrange,
-                        LifeColors.ElectricOrangeDeep,
-                    ),
-                    center = Offset(34f, 24f),
-                    radius = 120f,
-                )
-            )
-            .border(1.dp, Color.White.copy(alpha = 0.32f), CircleShape)
-            .pointerInput(onClick) {
-                detectTapGestures(
-                    onPress = {
-                        scope.launch {
-                            press.animateTo(1f, spring(stiffness = Spring.StiffnessHigh, dampingRatio = 0.72f))
-                        }
-                        val released = tryAwaitRelease()
-                        scope.launch {
-                            press.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.54f))
-                        }
-                        if (released) onClick()
-                    }
-                )
-            },
-    ) {
-        Canvas(modifier = Modifier.matchParentSize()) {
-            // 顶部微妙物理凸面高光弧
-            drawArc(
-                color = Color.White.copy(alpha = 0.42f),
-                startAngle = 218f,
-                sweepAngle = 104f,
-                useCenter = false,
-                topLeft = Offset(4.dp.toPx(), 4.dp.toPx()),
-                size = Size(size.width - 8.dp.toPx(), size.height - 8.dp.toPx()),
-                style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
-            )
-
-            // 居中纯白精密光圈符号
-            val cx = size.width * 0.5f
-            val cy = size.height * 0.5f
-            val outerR = 10.5.dp.toPx()
-            val innerR = 4.6.dp.toPx()
-            val white = Color.White.copy(alpha = 0.95f)
-            val stroke = 1.6.dp.toPx()
-
             drawCircle(
-                color = white,
-                radius = outerR,
-                center = Offset(cx, cy),
-                style = Stroke(width = stroke),
+                color = LifeColors.SunflowerBright,
+                radius = knobR,
+                center = Offset(kx, y),
             )
             drawCircle(
-                color = white,
-                radius = innerR,
-                center = Offset(cx, cy),
-                style = Stroke(width = 1.3.dp.toPx()),
+                color = color,
+                radius = knobR,
+                center = Offset(kx, y),
+                style = Stroke(width = strokePx),
             )
-            // 6 片精密光圈切线
-            for (i in 0 until 6) {
-                val a = i * (PI / 3.0) - PI / 6.0
-                val p1 = Offset(cx + (cos(a) * innerR).toFloat(), cy + (sin(a) * innerR).toFloat())
-                val tangent = a + PI / 2.2
-                val p2 = Offset(
-                    p1.x + (cos(tangent) * (outerR * 0.78f)).toFloat(),
-                    p1.y + (sin(tangent) * (outerR * 0.78f)).toFloat(),
-                )
-                drawLine(
-                    color = white.copy(alpha = 0.9f),
-                    start = p1,
-                    end = p2,
-                    strokeWidth = 1.25.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
-            }
         }
     }
 }

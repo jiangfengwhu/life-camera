@@ -32,7 +32,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -45,15 +47,15 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.AppSettings
+import com.lifecamera.app.ui.components.TactileDarkPillButton
 import com.lifecamera.app.ui.theme.LifeColors
 import com.lifecamera.app.ui.theme.LifeFonts
 
 /**
- * 极净纯白悬浮设置卡片（对标 Craft + Amie）：
- * - 彻底移除笨重的黄色大圆环外框与多余线条
- * - 纯白悬浮卡片 (#FFFFFF, 圆角 28.dp, 极柔暖影, 内边距 24.dp)
- * - 3 项简洁开关采用干脆利落的 iOS 级滑动胶囊开关（开启为电光橙 #FF4D1A，关闭为 #E5E2DC）
- * - 底部清爽的「清空相册记录」次级文字按钮（两步安全确认）
+ * 暖阳柔焦遮罩上的厚实暖白瓷悬浮设置卡片：
+ * - 暖阳柔焦半透明遮罩 + 暖白陶瓷悬浮卡片（#FCFBF8，圆角 28.dp，顶部 1.5dp 瓷釉高光 + 深厚桌面投影）
+ * - 3 项清爽开关保留 iOS 级电光橙滑动胶囊开关
+ * - 底部「清空相册记录」两步安全确认
  */
 @Composable
 fun AstrolabeWatchOverlay(
@@ -77,6 +79,8 @@ fun AstrolabeWatchOverlay(
         onClose()
     }
 
+    val cardShape = RoundedCornerShape(28.dp)
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -97,24 +101,59 @@ fun AstrolabeWatchOverlay(
                 translationX = (1f - clamped) * size.width * 0.24f
                 transformOrigin = TransformOrigin(0.5f, 0.5f)
             }
-            .background(LifeColors.PorcelainWhite.copy(alpha = 0.90f))
+            .drawBehind {
+                // 暖阳柔焦遮罩（与首页暖阳画室色温一致）
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            LifeColors.StudioSunCream.copy(alpha = 0.88f),
+                            LifeColors.StudioWarmApricot.copy(alpha = 0.90f),
+                            LifeColors.StudioWarmHoney.copy(alpha = 0.90f),
+                        ),
+                        startY = 0f,
+                        endY = size.height,
+                    )
+                )
+            }
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 24.dp, vertical = 20.dp),
     ) {
-        // Craft / Amie 极净纯白悬浮卡片
+        // 厚实暖白瓷悬浮卡片（增强实体倒角与桌面投影深度）
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .shadow(
-                    elevation = 18.dp,
-                    shape = RoundedCornerShape(28.dp),
-                    ambientColor = LifeColors.WarmShadow.copy(alpha = 0.30f),
-                    spotColor = LifeColors.WarmShadow.copy(alpha = 0.30f),
+                    elevation = 24.dp,
+                    shape = cardShape,
+                    ambientColor = LifeColors.WarmShadow.copy(alpha = 0.54f),
+                    spotColor = LifeColors.InkCharcoal.copy(alpha = 0.30f),
                 )
-                .clip(RoundedCornerShape(28.dp))
-                .background(LifeColors.PureGalleryWhite)
-                .border(1.dp, LifeColors.StoneHairline, RoundedCornerShape(28.dp))
+                .clip(cardShape)
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                LifeColors.CeramicShell,
+                                Color(0xFFF7F4EE),
+                                Color(0xFFF0EAE0),
+                            ),
+                            startY = 0f,
+                            endY = size.height,
+                        )
+                    )
+                }
+                .border(
+                    width = 1.5.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.96f),
+                            LifeColors.StoneHairline,
+                            Color(0xFFD2C9BC),
+                        )
+                    ),
+                    shape = cardShape,
+                )
                 .pointerInput(Unit) {
                     // 严格消费卡片内部空白点击，防止误关或穿透底层工作台
                     detectTapGestures { }
@@ -130,34 +169,19 @@ fun AstrolabeWatchOverlay(
                     text = "设置",
                     color = LifeColors.InkCharcoal,
                     fontFamily = LifeFonts.DisplaySerif,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 24.sp,
                     letterSpacing = 1.2.sp,
                 )
 
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(LifeColors.InkCharcoal)
-                        .pointerInput(Unit) {
-                            detectTapGestures {
-                                confirmClear = false
-                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                onClose()
-                            }
-                        }
-                        .padding(horizontal = 16.dp, vertical = 7.dp),
-                ) {
-                    Text(
-                        text = "收起",
-                        color = Color.White,
-                        fontFamily = LifeFonts.DisplaySerif,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 13.sp,
-                        letterSpacing = 1.sp,
-                    )
-                }
+                TactileDarkPillButton(
+                    label = "收起",
+                    onClick = {
+                        confirmClear = false
+                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                        onClose()
+                    },
+                )
             }
 
             Spacer(modifier = Modifier.height(20.dp))
@@ -262,7 +286,7 @@ private fun SettingsToggleRow(
             text = label,
             color = LifeColors.InkCharcoal,
             fontFamily = LifeFonts.DisplaySerif,
-            fontWeight = FontWeight.Normal,
+            fontWeight = FontWeight.Medium,
             fontSize = 15.sp,
             letterSpacing = 0.6.sp,
         )
@@ -272,7 +296,7 @@ private fun SettingsToggleRow(
 }
 
 /**
- * 干脆利落的 iOS 级滑动胶囊开关（开启为电光橙 #FF4D1A，关闭为 #E5E2DC）。
+ * 干脆利落的 iOS 级滑动胶囊开关（开启为电光橘红 #FF4F17，关闭为 #E2DFD8）。
  */
 @Composable
 private fun IosCapsuleSwitch(
@@ -302,10 +326,10 @@ private fun IosCapsuleSwitch(
                 .offset(x = thumbOffset)
                 .size(22.dp)
                 .shadow(
-                    elevation = 2.dp,
+                    elevation = 2.5.dp,
                     shape = CircleShape,
-                    ambientColor = LifeColors.InkCharcoal.copy(alpha = 0.25f),
-                    spotColor = LifeColors.InkCharcoal.copy(alpha = 0.25f),
+                    ambientColor = LifeColors.InkCharcoal.copy(alpha = 0.28f),
+                    spotColor = LifeColors.InkCharcoal.copy(alpha = 0.28f),
                 )
                 .clip(CircleShape)
                 .background(Color.White),

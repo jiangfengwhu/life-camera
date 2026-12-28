@@ -5,7 +5,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,9 +21,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -39,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -61,18 +61,22 @@ import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.data.UnlockedBadge
 import com.lifecamera.app.shaders.MetalFinish
 import com.lifecamera.app.shaders.brushedMetalBackground
+import com.lifecamera.app.shaders.walnutDeskBackground
+import com.lifecamera.app.ui.components.GlossyEnamelPill
 import com.lifecamera.app.ui.components.MedallionCoin
+import com.lifecamera.app.ui.components.RecessedCircularWell
+import com.lifecamera.app.ui.components.TactileDarkPillButton
 import com.lifecamera.app.ui.theme.LifeColors
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
 
 /**
- * 博物馆画廊级极净暖白徽章匣（对标 Apple Fitness + Any Distance）：
- * - 彻底摒弃刺眼荧光青外框
- * - #FAF8F4 外框 + #FFFFFF 内展板 + 1dp #EAE6DE 极细边框 + 柔和暖影
- * - 顶栏左对齐 LXGWWenKai 22sp「徽章匣」+ 右侧深墨胶囊「合匣」
- * - 网格徽章槽为柔和暖灰微凹圆槽 (#F3F0EA)，全部徽章严格 1:1 正圆 PBR 实时高光
- * - 绝不暴露 `/100` 或总数文案
+ * 博物馆级雕塑感暖白陶瓷徽章匣（9×16 网格像素级还原）：
+ * - 置于暖阳画室桌面上的暖白陶瓷陈列匣（#FCFBF8 厚实体外框，30dp 圆角，1.5dp 瓷釉高光 + 厚重接触影）
+ * - 顶栏：左上微标「人生相机」+ 主标题「徽章匣」(26sp) + 3D 亮面钴蓝珐琅胶囊「已藏 N 枚」（绝无 /100）+ 右侧 3D 炭黑「合匣」
+ * - 内部下沉展盘（#ECEEF2，22dp 圆角）：始终渲染完整 3×3（至少 9 个展位）RecessedCircularWell 下沉圆形展槽矩阵
+ *   - 已解锁槽：中央 1:1 正圆真 PBR 法线贴图 3D 金属浮雕徽章 + 霞鹜文楷徽章名
+ *   - 未解锁槽：柔和暖米白绒面下沉空槽 + 中心极细微凹定位圆点 + 「待发掘」
  */
 @Composable
 fun RelicBoxOverlay(
@@ -101,6 +105,17 @@ fun RelicBoxOverlay(
         unlockedBadges.mapNotNull { catalogById[it.badgeId] }
     }
 
+    // 始终补齐至至少 9 个展位（3×3 完整矩阵），超过 9 枚时按 3 列整行补齐，绝不暴露总库上限
+    val displaySlots = remember(collectedMoments) {
+        val minSlots = 9
+        val targetCount = if (collectedMoments.size <= minSlots) {
+            minSlots
+        } else {
+            ((collectedMoments.size + 2) / 3) * 3
+        }
+        List<MomentDefinition?>(targetCount) { idx -> collectedMoments.getOrNull(idx) }
+    }
+
     fun dismissInspector() {
         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK)
         scope.launch {
@@ -122,6 +137,9 @@ fun RelicBoxOverlay(
         }
     }
 
+    val caseShape = RoundedCornerShape(30.dp)
+    val trayShape = RoundedCornerShape(22.dp)
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -139,34 +157,56 @@ fun RelicBoxOverlay(
                 translationY = (1f - clamped) * size.height * 0.42f
                 translationX = (1f - clamped) * -size.width * 0.28f
             }
-            .background(LifeColors.PorcelainWhite.copy(alpha = 0.94f))
+            .walnutDeskBackground(tiltX = tiltX, tiltY = tiltY)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // 博物馆级极净暖白画廊托盘（#FAF8F4 外框 + #FFFFFF 内展板 + 1dp #EAE6DE 极细边框）
+        // 雕塑感暖白陶瓷收藏陈列匣（#FCFBF8 厚实体外框 + 顶部 1.5dp 瓷釉高光 + 厚重桌面接触影）
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 18.dp, vertical = 14.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
                 .graphicsLayer {
                     translationY = (1f - trayLift) * 56f
                 }
                 .shadow(
-                    elevation = 16.dp,
-                    shape = RoundedCornerShape(26.dp),
-                    ambientColor = LifeColors.WarmShadow.copy(alpha = 0.34f),
-                    spotColor = LifeColors.WarmShadow.copy(alpha = 0.34f),
+                    elevation = 24.dp,
+                    shape = caseShape,
+                    ambientColor = LifeColors.WarmShadow.copy(alpha = 0.56f),
+                    spotColor = LifeColors.InkCharcoal.copy(alpha = 0.30f),
                 )
-                .clip(RoundedCornerShape(26.dp))
-                .background(LifeColors.PorcelainWhite)
-                .border(1.dp, LifeColors.StoneHairline, RoundedCornerShape(26.dp))
+                .clip(caseShape)
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                LifeColors.CeramicShell,
+                                Color(0xFFF6F3EC),
+                                Color(0xFFEDE8DE),
+                            ),
+                            startY = 0f,
+                            endY = size.height,
+                        )
+                    )
+                }
+                .border(
+                    width = 1.5.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.96f),
+                            LifeColors.StoneHairline,
+                            Color(0xFFD2C9BC),
+                        )
+                    ),
+                    shape = caseShape,
+                )
                 .pointerInput(Unit) {
                     // 严格消费匣体内部空白点击，防止误触发合匣或穿透底层工作台
                     detectTapGestures { }
                 }
-                .padding(18.dp),
+                .padding(horizontal = 18.dp, vertical = 18.dp),
         ) {
-            // 顶栏：左对齐 LXGWWenKai 22sp「徽章匣」+ 右侧极简深墨胶囊「合匣」
+            // R02.5-R03.5 顶栏：左上微标「人生相机」+ 主标题「徽章匣」+ 钴蓝珐琅胶囊「已藏 N 枚」+ 右侧炭黑「合匣」
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -176,118 +216,99 @@ fun RelicBoxOverlay(
             ) {
                 Column {
                     Text(
-                        text = "徽章匣",
-                        color = LifeColors.InkCharcoal,
+                        text = "人生相机",
+                        color = LifeColors.InkMuted,
                         fontFamily = LifeFonts.DisplaySerif,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 22.sp,
-                        letterSpacing = 1.4.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp,
+                        letterSpacing = 1.6.sp,
                     )
-                    if (collectedMoments.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
+                            text = "徽章匣",
+                            color = LifeColors.InkCharcoal,
+                            fontFamily = LifeFonts.DisplaySerif,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 26.sp,
+                            letterSpacing = 1.2.sp,
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        GlossyEnamelPill(
                             text = "已藏 ${collectedMoments.size} 枚",
-                            color = LifeColors.InkMuted,
-                            fontFamily = LifeFonts.TechMono,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 11.sp,
-                            letterSpacing = 0.4.sp,
+                            isSubtle = false,
                         )
                     }
                 }
 
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(LifeColors.InkCharcoal)
-                        .pointerInput(Unit) {
-                            detectTapGestures {
-                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                onClose()
-                            }
-                        }
-                        .padding(horizontal = 18.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        text = "合匣",
-                        color = Color.White,
-                        fontFamily = LifeFonts.DisplaySerif,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 13.sp,
-                        letterSpacing = 1.sp,
-                    )
-                }
+                TactileDarkPillButton(
+                    label = "合匣",
+                    onClick = {
+                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                        onClose()
+                    },
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 纯净画廊内展板 (#FFFFFF + 1dp #EAE6DE)
+            // R04-R14.5 浅冷灰石质感下沉内托盘（#ECEEF2，22dp 圆角，内凹阴影边）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(LifeColors.PureGalleryWhite)
-                    .border(1.dp, LifeColors.StoneHairline, RoundedCornerShape(20.dp)),
-            ) {
-                if (collectedMoments.isEmpty()) {
-                    // 空态：精致极简的微凹印槽 + 轻柔提示「拍下你的第一个瞬间」
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(86.dp)
-                                    .aspectRatio(1f)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.radialGradient(
-                                            colors = listOf(Color(0xFFECE8DF), LifeColors.TrayRecess)
-                                        )
-                                    )
-                                    .border(1.dp, LifeColors.StoneHairline, CircleShape),
-                            ) {
-                                Canvas(modifier = Modifier.size(34.dp)) {
-                                    val c = LifeColors.InkMuted.copy(alpha = 0.42f)
-                                    drawCircle(
-                                        color = c,
-                                        radius = size.minDimension * 0.44f,
-                                        style = Stroke(width = 1.2.dp.toPx()),
-                                    )
-                                    drawCircle(
-                                        color = LifeColors.ElectricOrange.copy(alpha = 0.55f),
-                                        radius = 2.5.dp.toPx(),
-                                        center = center,
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(18.dp))
-                            Text(
-                                text = "拍下你的第一个瞬间",
-                                color = LifeColors.InkMuted,
-                                fontFamily = LifeFonts.DisplaySerif,
-                                fontWeight = FontWeight.Normal,
-                                fontSize = 15.sp,
-                                letterSpacing = 1.0.sp,
+                    .clip(trayShape)
+                    .drawBehind {
+                        // 冷灰石质感内托盘底色
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFFE5E8EE),
+                                    LifeColors.MuseumTrayStone,
+                                    Color(0xFFF2F3F6),
+                                ),
+                                startY = 0f,
+                                endY = size.height,
                             )
-                        }
+                        )
+                        // 顶部与左侧内凹阴影，体现下沉展盘深度
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    LifeColors.InkCharcoal.copy(alpha = 0.10f),
+                                    Color.Transparent,
+                                ),
+                                startY = 0f,
+                                endY = 18.dp.toPx(),
+                            ),
+                            size = Size(size.width, 18.dp.toPx()),
+                        )
                     }
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(collectedMoments, key = { it.id }) { moment ->
+                    .border(
+                        width = 1.2.dp,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                LifeColors.InkCharcoal.copy(alpha = 0.14f),
+                                Color.White.copy(alpha = 0.88f),
+                            )
+                        ),
+                        shape = trayShape,
+                    ),
+            ) {
+                // 始终渲染完整 3×3 下沉圆形展槽矩阵（永不出现大片惨白空白）
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    itemsIndexed(
+                        items = displaySlots,
+                        key = { index, moment -> moment?.id ?: "empty_well_$index" },
+                    ) { _, moment ->
+                        if (moment != null) {
+                            // 已解锁徽章槽：下沉圆形展槽 + 1:1 真 PBR 法线贴图 3D 金属浮雕徽章 + 霞鹜文楷徽章名
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
@@ -306,22 +327,15 @@ fun RelicBoxOverlay(
                                         }
                                     },
                             ) {
-                                // 柔和暖灰微凹圆槽 (#F3F0EA)
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(1f)
-                                        .clip(CircleShape)
-                                        .background(LifeColors.TrayRecess)
-                                        .border(1.dp, LifeColors.StoneHairline, CircleShape)
-                                        .padding(6.dp),
+                                RecessedCircularWell(
+                                    wellPadding = 7.dp,
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     MedallionCoin(
                                         moment = moment,
                                         tiltX = tiltX,
                                         tiltY = tiltY,
-                                        elevationDp = 6f,
+                                        elevationDp = 8f,
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }
@@ -330,8 +344,60 @@ fun RelicBoxOverlay(
                                     text = moment.title,
                                     color = LifeColors.InkCharcoal,
                                     fontFamily = LifeFonts.DisplaySerif,
-                                    fontWeight = FontWeight.Normal,
+                                    fontWeight = FontWeight.Medium,
                                     fontSize = 12.sp,
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        } else {
+                            // 未解锁空槽：暖米白绒面下沉空槽 + 中心极细微凹定位圆点 + 「待发掘」
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                RecessedCircularWell(
+                                    wellPadding = 10.dp,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                            .drawBehind {
+                                                // 温暖米白绒面凹底
+                                                drawCircle(
+                                                    brush = Brush.radialGradient(
+                                                        colors = listOf(
+                                                            Color(0xFFF6F2EA),
+                                                            Color(0xFFECE6DC),
+                                                        ),
+                                                        center = Offset(size.width * 0.54f, size.height * 0.54f),
+                                                        radius = size.minDimension * 0.62f,
+                                                    )
+                                                )
+                                                // 中心极细微凹定位环与圆点
+                                                val r = size.minDimension * 0.24f
+                                                drawCircle(
+                                                    color = LifeColors.InkMuted.copy(alpha = 0.20f),
+                                                    radius = r,
+                                                    style = Stroke(width = 1.dp.toPx()),
+                                                )
+                                                drawCircle(
+                                                    color = LifeColors.InkMuted.copy(alpha = 0.34f),
+                                                    radius = 2.4.dp.toPx(),
+                                                    center = center,
+                                                )
+                                            },
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "待发掘",
+                                    color = LifeColors.InkMuted.copy(alpha = 0.76f),
+                                    fontFamily = LifeFonts.DisplaySerif,
+                                    fontWeight = FontWeight.Normal,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     textAlign = TextAlign.Center,
                                 )
@@ -342,52 +408,51 @@ fun RelicBoxOverlay(
             }
         }
 
-        // 极净哑光暖瓷 3D 铰链画廊盒盖（绕顶部轴旋转 0° -> -118°）
+        // 暖白陶瓷 3D 铰链盒盖（绕顶部轴旋转 0° -> -118°）
         if (lidAngle > -92f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
                     .graphicsLayer {
                         cameraDistance = 16f * density
                         transformOrigin = TransformOrigin(0.5f, 0f)
                         rotationX = lidAngle
                     }
                     .shadow(
-                        elevation = 14.dp,
-                        shape = RoundedCornerShape(26.dp),
-                        ambientColor = LifeColors.WarmShadow.copy(alpha = 0.30f),
-                        spotColor = LifeColors.WarmShadow.copy(alpha = 0.30f),
+                        elevation = 16.dp,
+                        shape = caseShape,
+                        ambientColor = LifeColors.WarmShadow.copy(alpha = 0.36f),
+                        spotColor = LifeColors.WarmShadow.copy(alpha = 0.36f),
                     )
-                    .clip(RoundedCornerShape(26.dp))
+                    .clip(caseShape)
                     .brushedMetalBackground(
                         finish = MetalFinish.CREAM_ANODIZED,
                         lightOffset = 0.18f,
                         tiltX = tiltX,
                         tiltY = tiltY,
                     )
-                    .border(1.dp, LifeColors.StoneHairline, RoundedCornerShape(26.dp)),
+                    .border(1.2.dp, LifeColors.StoneHairline, caseShape),
             ) {
-                // 极简哑光银搭扣随掀盖弹开
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val claspW = 54.dp.toPx()
+                    val claspW = 56.dp.toPx()
                     val claspH = 18.dp.toPx()
                     drawRoundRect(
                         color = LifeColors.MatteAluminum,
-                        topLeft = Offset((size.width - claspW) / 2f, size.height - claspH - 20.dp.toPx() + latchOffset),
+                        topLeft = Offset((size.width - claspW) / 2f, size.height - claspH - 22.dp.toPx() + latchOffset),
                         size = Size(claspW, claspH),
                         cornerRadius = CornerRadius(9.dp.toPx()),
                     )
                     drawCircle(
                         color = LifeColors.ElectricOrange,
                         radius = 3.dp.toPx(),
-                        center = Offset(size.width * 0.5f, size.height - claspH * 0.5f - 20.dp.toPx() + latchOffset),
+                        center = Offset(size.width * 0.5f, size.height - claspH * 0.5f - 22.dp.toPx() + latchOffset),
                     )
                 }
             }
         }
 
-        // 3D 徽章赏析浮层（对标 Apple Fitness + Any Distance）
+        // 3D 徽章赏析浮层
         val activeInspect = inspectingMoment
         if (activeInspect != null && inspectAnim.value > 0.01f) {
             MedallionInspectorOverlay(
@@ -403,7 +468,7 @@ fun RelicBoxOverlay(
 }
 
 /**
- * 3D 金属徽章赏析浮层：支持触摸拖拽 + 陀螺仪 3D 旋转与 AGSL 金属高光流动。
+ * 3D 金属徽章赏析浮层：支持触摸拖拽 + 陀螺仪 3D 旋转与真 PBR 法线金属高光流动。
  */
 @Composable
 private fun MedallionInspectorOverlay(
@@ -437,7 +502,7 @@ private fun MedallionInspectorOverlay(
                 scaleX = s
                 scaleY = s
             }
-            .background(LifeColors.PorcelainWhite.copy(alpha = 0.96f))
+            .walnutDeskBackground(tiltX = combinedTiltX, tiltY = combinedTiltY)
             .pointerInput(Unit) {
                 detectTapGestures(onTap = { onDismiss() })
             }
@@ -484,7 +549,7 @@ private fun MedallionInspectorOverlay(
                     moment = moment,
                     tiltX = combinedTiltX,
                     tiltY = combinedTiltY,
-                    elevationDp = 22f,
+                    elevationDp = 24f,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -493,33 +558,18 @@ private fun MedallionInspectorOverlay(
                 text = moment.title,
                 color = LifeColors.InkCharcoal,
                 fontFamily = LifeFonts.DisplaySerif,
-                fontWeight = FontWeight.Normal,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 24.sp,
                 letterSpacing = 2.sp,
             )
 
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(LifeColors.InkCharcoal)
-                    .pointerInput(Unit) {
-                        detectTapGestures {
-                            tactile.haptic(HapticCue.CLICK)
-                            onDismiss()
-                        }
-                    }
-                    .padding(horizontal = 28.dp, vertical = 11.dp),
-            ) {
-                Text(
-                    text = "返回",
-                    color = Color.White,
-                    fontFamily = LifeFonts.DisplaySerif,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 14.sp,
-                    letterSpacing = 1.4.sp,
-                )
-            }
+            TactileDarkPillButton(
+                label = "返回",
+                onClick = {
+                    tactile.haptic(HapticCue.CLICK)
+                    onDismiss()
+                },
+            )
         }
     }
 }
