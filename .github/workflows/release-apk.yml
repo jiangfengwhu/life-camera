@@ -1,0 +1,80 @@
+name: Build and Release Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release:
+    name: Build & Release Universal APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Print Flutter version
+        run: flutter --version
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build universal Release APK
+        run: flutter build apk --release
+
+      - name: Prepare APK and print checksum
+        run: |
+          set -euo pipefail
+          cp build/app/outputs/flutter-apk/app-release.apk life-camera-release.apk
+          ls -lh life-camera-release.apk
+          sha256sum life-camera-release.apk
+
+      - name: Upload Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: life-camera-release-apk
+          path: life-camera-release.apk
+          retention-days: 30
+
+      - name: Publish rolling latest GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          NOTES="自动构建自 main 分支提交 ${COMMIT_SHA}（通用架构：arm64-v8a / armeabi-v7a / x86_64）。"
+          TITLE="人生相机 · 最新 Release 安装包"
+
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest life-camera-release.apk --clobber
+            gh release edit latest \
+              --title "${TITLE}" \
+              --target "${COMMIT_SHA}" \
+              --notes "${NOTES}"
+          else
+            gh release create latest life-camera-release.apk \
+              --target "${COMMIT_SHA}" \
+              --title "${TITLE}" \
+              --notes "${NOTES}"
+          fi
