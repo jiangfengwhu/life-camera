@@ -79,12 +79,12 @@ fun IrisShutterOverlay(
                     close()
                 }
 
-                val shade = if (i % 2 == 0) Color(0xFF15161A) else Color(0xFF1D1F25)
+                val shade = if (i % 2 == 0) Color(0xFFE6E1D8) else Color(0xFFF3EFE8)
                 drawPath(path = path, color = shade)
                 drawPath(
                     path = path,
-                    color = Color(0xFF474B54).copy(alpha = 0.65f),
-                    style = Stroke(width = 1.2f),
+                    color = Color(0xFF94A3B8).copy(alpha = 0.55f),
+                    style = Stroke(width = 1.4f),
                 )
             }
         }

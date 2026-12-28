@@ -330,7 +330,7 @@ fun CameraBackOverlay(
                 rotationX = (1f - clamped) * 26f
             }
             .brushedMetalBackground(
-                finish = MetalFinish.OBSIDIAN_STEEL,
+                finish = MetalFinish.CREAM_ANODIZED,
                 lightOffset = zoomRatio * 0.12f,
                 tiltX = tiltX,
                 tiltY = tiltY,
@@ -401,15 +401,20 @@ fun CameraBackOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .shadow(4.dp, RoundedCornerShape(14.dp))
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF0A0A0C))
+                    .shadow(
+                        elevation = 8.dp,
+                        shape = RoundedCornerShape(18.dp),
+                        ambientColor = LifeColors.WarmShadow,
+                        spotColor = LifeColors.WarmShadow,
+                    )
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xFFE8F4FF))
                     .border(
-                        width = 2.dp,
+                        width = 2.5.dp,
                         brush = Brush.verticalGradient(
-                            colors = listOf(Color(0xFF050507), Color(0xFF393D46))
+                            colors = listOf(Color.White, Color(0xFFD9CFC1))
                         ),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(18.dp),
                     )
             ) {
                 if (hasCameraPermission && cameraAvailable) {
@@ -471,18 +476,18 @@ fun CameraBackOverlay(
                     drawLine(gridColor, Offset(0f, h3), Offset(size.width, h3), 1f)
                     drawLine(gridColor, Offset(0f, h3 * 2f), Offset(size.width, h3 * 2f), 1f)
 
-                    // Tap-to-focus brass reticle
+                    // Tap-to-focus electric orange reticle
                     focusPoint?.let { fp ->
                         val r = 24.dp.toPx()
                         drawCircle(
-                            color = LifeColors.BrassBright,
+                            color = LifeColors.ElectricOrange,
                             radius = r,
                             center = fp,
-                            style = Stroke(width = 1.5.dp.toPx()),
+                            style = Stroke(width = 2.dp.toPx()),
                         )
                         drawCircle(
-                            color = LifeColors.BrassBright,
-                            radius = 2.5.dp.toPx(),
+                            color = LifeColors.SunflowerBright,
+                            radius = 3.dp.toPx(),
                             center = fp,
                         )
                     }
@@ -592,22 +597,38 @@ fun CameraBackOverlay(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 8.dp),
             ) {
-                Text(
-                    text = String.format(Locale.US, "%.1f×", zoomRatio),
-                    color = LifeColors.WarmIvoryMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(LifeColors.KleinBlueSoft)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%.1f×", zoomRatio),
+                        color = LifeColors.KleinBlue,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                    )
+                }
                 val evVal = exposureIndex * exposureStep
-                Text(
-                    text = String.format(Locale.US, "EV %+.1f", evVal),
-                    color = if (exposureIndex != 0) LifeColors.AmberWheel else LifeColors.WarmIvoryMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (exposureIndex != 0) Color(0xFFFFF3D6) else Color(0xFFECE5DA))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "EV %+.1f", evVal),
+                        color = if (exposureIndex != 0) LifeColors.ElectricOrange else LifeColors.InkMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                    )
+                }
             }
 
-            // Bottom mechanical control deck: Gallery + Physical Shutter + Amber EV Wheel
+            // Bottom mechanical control deck: Mint Gallery + Electric Orange Shutter + Sunflower EV Wheel
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -615,18 +636,28 @@ fun CameraBackOverlay(
                     .fillMaxWidth()
                     .padding(horizontal = 6.dp, vertical = 6.dp),
             ) {
-                // Bottom-left: System Photo Picker button
+                // Bottom-left: 薄荷绿 (#2EC4B6) 磨砂亚克力质感「相册」按钮
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(width = 64.dp, height = 74.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .brushedMetalBackground(
-                            finish = MetalFinish.GUNMETAL_TITANIUM,
-                            tiltX = tiltX,
-                            tiltY = tiltY,
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = RoundedCornerShape(16.dp),
+                            ambientColor = LifeColors.MintJade,
+                            spotColor = LifeColors.MintJade,
                         )
-                        .border(1.dp, Color(0xFF474C57), RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF4BE0D0),
+                                    LifeColors.MintJade,
+                                    Color(0xFF1AA89A),
+                                )
+                            )
+                        )
+                        .border(1.5.dp, Color.White.copy(alpha = 0.72f), RoundedCornerShape(16.dp))
                         .pointerInput(Unit) {
                             detectTapGestures {
                                 tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
@@ -638,37 +669,44 @@ fun CameraBackOverlay(
                 ) {
                     Text(
                         text = "相册",
-                        color = LifeColors.WarmIvory,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
                         letterSpacing = 1.sp,
                     )
                 }
 
-                // Center: Machined physical shutter button
+                // Center: 高饱和电光爱马仕橙 (#FF5A1F) 立体凸起快门钮 + 奶油瓷白外环
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(84.dp)
+                        .size(86.dp)
                         .graphicsLayer {
                             val s = 1f - shutterPress.value * 0.08f
                             scaleX = s
                             scaleY = s
                         }
-                        .shadow(12.dp, CircleShape)
+                        .shadow(
+                            elevation = 14.dp,
+                            shape = CircleShape,
+                            ambientColor = LifeColors.ElectricOrange,
+                            spotColor = LifeColors.ElectricOrange,
+                        )
                         .clip(CircleShape)
                         .background(
                             Brush.linearGradient(
-                                colors = listOf(Color(0xFF9EA4B0), Color(0xFF343840), Color(0xFF6B707B))
+                                colors = listOf(Color(0xFFFFFDF9), Color(0xFFE7DFD3), Color(0xFFFFFFFF))
                             )
                         )
-                        .padding(6.dp)
+                        .border(1.5.dp, Color.White, CircleShape)
+                        .padding(7.dp)
                         .clip(CircleShape)
                         .background(
                             Brush.radialGradient(
-                                colors = listOf(Color(0xFFF3EFE7), Color(0xFFC8C2B8))
+                                colors = listOf(Color(0xFFFF7A45), LifeColors.ElectricOrange, LifeColors.ElectricOrangeDeep)
                             )
                         )
-                        .border(1.5.dp, Color(0xFF22252A), CircleShape)
+                        .border(1.5.dp, Color.White.copy(alpha = 0.55f), CircleShape)
                         .pointerInput(imageCapture, isCapturing) {
                             detectTapGestures(
                                 onPress = {
@@ -720,11 +758,11 @@ fun CameraBackOverlay(
                             )
                         }
                 ) {
-                    // Precision engraved shutter crosshair
+                    // 白色精密微刻十字准星
                     Canvas(modifier = Modifier.size(22.dp)) {
-                        val c = Color(0xFF47433D)
-                        drawLine(c, Offset(size.width * 0.5f, 0f), Offset(size.width * 0.5f, size.height), 1.5.dp.toPx())
-                        drawLine(c, Offset(0f, size.height * 0.5f), Offset(size.width, size.height * 0.5f), 1.5.dp.toPx())
+                        val c = Color.White.copy(alpha = 0.92f)
+                        drawLine(c, Offset(size.width * 0.5f, 0f), Offset(size.width * 0.5f, size.height), 1.8.dp.toPx())
+                        drawLine(c, Offset(0f, size.height * 0.5f), Offset(size.width, size.height * 0.5f), 1.8.dp.toPx())
                     }
                 }
 
@@ -761,18 +799,23 @@ private fun MechanicalCircleButton(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(44.dp)
-            .shadow(4.dp, CircleShape)
+            .shadow(
+                elevation = 5.dp,
+                shape = CircleShape,
+                ambientColor = if (highlighted) LifeColors.ElectricOrange else LifeColors.WarmShadow,
+                spotColor = if (highlighted) LifeColors.ElectricOrange else LifeColors.WarmShadow,
+            )
             .clip(CircleShape)
             .background(
                 if (highlighted) {
-                    Brush.verticalGradient(listOf(LifeColors.BrassBright, LifeColors.BrassDark))
+                    Brush.verticalGradient(listOf(LifeColors.SunflowerBright, LifeColors.SunflowerYellow))
                 } else {
-                    Brush.verticalGradient(listOf(Color(0xFF2D3038), Color(0xFF17191D)))
+                    Brush.verticalGradient(listOf(Color(0xFFFFFDF9), Color(0xFFEAF2FF)))
                 }
             )
             .border(
-                width = 1.dp,
-                color = if (highlighted) Color(0xFFF3D99E) else Color(0xFF454954),
+                width = 1.2.dp,
+                color = if (highlighted) Color.White else Color(0xFFD6DFED),
                 shape = CircleShape,
             )
             .pointerInput(onClick) {
@@ -781,9 +824,9 @@ private fun MechanicalCircleButton(
     ) {
         Text(
             text = label,
-            color = if (highlighted) Color(0xFF1D1307) else LifeColors.WarmIvory,
+            color = LifeColors.InkNavy,
             fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }
@@ -799,8 +842,8 @@ private fun FrostedEmptyLensFallback(
         modifier = Modifier
             .fillMaxSize()
             .background(
-                Brush.radialGradient(
-                    colors = listOf(Color(0xFF2A1816), Color(0xFF110C0B))
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFFE8F4FF), Color(0xFFF3FBF8), Color(0xFFFFF2DE))
                 )
             )
             .padding(24.dp),
@@ -811,13 +854,14 @@ private fun FrostedEmptyLensFallback(
         ) {
             Text(
                 text = if (!hasPermission) "未授予相机权限" else "当前设备无可用镜头",
-                color = LifeColors.WarmIvory,
+                color = LifeColors.InkNavy,
                 fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 16.sp,
             )
             Text(
-                text = "可从相册选取照片进入暗房",
-                color = LifeColors.WarmIvoryMuted,
+                text = "可从相册选取照片进入显影工坊",
+                color = LifeColors.InkMuted,
                 fontSize = 13.sp,
             )
             Spacer(modifier = Modifier.height(4.dp))
@@ -826,25 +870,23 @@ private fun FrostedEmptyLensFallback(
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF2E221A))
-                            .border(1.dp, LifeColors.BrassMid, RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LifeColors.KleinBlue)
                             .pointerInput(Unit) { detectTapGestures { onRequestPermission() } }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                     ) {
-                        Text(text = "开启相机", color = LifeColors.BrassBright, fontSize = 13.sp)
+                        Text(text = "开启相机", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     }
                 }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF25282E))
-                        .border(1.dp, Color(0xFF4B505C), RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(LifeColors.MintJade)
                         .pointerInput(Unit) { detectTapGestures { onOpenGallery() } }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
-                    Text(text = "相册", color = LifeColors.WarmIvory, fontSize = 13.sp)
+                    Text(text = "相册", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 }
             }
         }
@@ -853,7 +895,7 @@ private fun FrostedEmptyLensFallback(
 
 /**
  * 拍后物理出片槽（对标 iOS Pico Cam）：
- * 顶部深邃钛金槽口 + 压暗接触影，银盐棉纸相片沿纵向阻尼弹簧曲线顺滑推出。
+ * 顶部精致出片槽口 + 柔和接触影，暖白拍立得棉纸沿纵向阻尼弹簧曲线顺滑推出。
  */
 @Composable
 private fun PhysicalPrintEjectionSlot(
@@ -869,15 +911,15 @@ private fun PhysicalPrintEjectionSlot(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.padding(bottom = 10.dp),
     ) {
-        // 机身下沿实体出片槽口
+        // 机身下沿实体出片槽口（在奶油白机身上层次分明）
         Box(
             modifier = Modifier
                 .widthIn(max = 264.dp)
                 .fillMaxWidth(0.76f)
                 .height(10.dp)
                 .clip(RoundedCornerShape(5.dp))
-                .background(Color(0xFF050507))
-                .border(1.dp, Color(0xFF3E424C), RoundedCornerShape(5.dp)),
+                .background(LifeColors.InkNavy)
+                .border(1.2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(5.dp)),
         )
 
         // 槽口下方裁切视窗：相纸从上方槽口内连续滑出
@@ -897,18 +939,23 @@ private fun PhysicalPrintEjectionSlot(
                         // 从槽口隐藏位置（-size.height * 0.96f）平滑推出至底部展示位
                         translationY = (-0.96f + clamped * 0.98f) * size.height
                     }
-                    .shadow(16.dp, RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
-                    .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
-                    .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.44f, deboss = 0.9f)
-                    .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
+                    .shadow(
+                        elevation = 14.dp,
+                        shape = RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp),
+                        ambientColor = LifeColors.WarmShadow,
+                        spotColor = LifeColors.WarmShadow,
+                    )
+                    .clip(RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp))
+                    .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.36f, deboss = 0.9f)
+                    .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp))
                     .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 12.dp),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(Color(0xFF1A0A09)),
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xFFFFF4E6)),
                 ) {
                     AsyncImage(
                         model = photoFile,
@@ -916,16 +963,16 @@ private fun PhysicalPrintEjectionSlot(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    // 刚出片时的未完全显影暗红雾面
+                    // 刚出片时的柔暖奶油蜜桃潜影雾面
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xFF280B09).copy(alpha = 0.58f)),
+                            .background(Color(0xFFFFEFE0).copy(alpha = 0.56f)),
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = note.ifBlank { "暗房出片" },
+                    text = note.ifBlank { "拍立得出片" },
                     color = LifeColors.InkMuted,
                     fontFamily = FontFamily.Serif,
                     fontSize = 11.sp,
@@ -933,14 +980,14 @@ private fun PhysicalPrintEjectionSlot(
                 )
             }
 
-            // 槽口正下方的压暗接触阴影，强化纸张从机壳缝隙穿出的立体感
+            // 槽口正下方的柔和接触阴影
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(16.dp)
+                    .height(14.dp)
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent),
+                            colors = listOf(LifeColors.InkNavy.copy(alpha = 0.38f), Color.Transparent),
                         )
                     ),
             )

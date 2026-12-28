@@ -151,10 +151,15 @@ fun PhotoJournalStack(
                         translationX = -8f
                         translationY = 10f
                     }
-                    .shadow(12.dp, RoundedCornerShape(4.dp))
-                    .clip(RoundedCornerShape(4.dp))
+                    .shadow(
+                        elevation = 10.dp,
+                        shape = RoundedCornerShape(8.dp),
+                        ambientColor = LifeColors.WarmShadow,
+                        spotColor = LifeColors.WarmShadow,
+                    )
+                    .clip(RoundedCornerShape(8.dp))
                     .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.72f, deboss = 0.5f)
-                    .border(0.8.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(4.dp))
+                    .border(0.9.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(8.dp))
             )
         }
         if (memories.size > 2) {
@@ -168,10 +173,15 @@ fun PhotoJournalStack(
                         translationX = 9f
                         translationY = 6f
                     }
-                    .shadow(14.dp, RoundedCornerShape(4.dp))
-                    .clip(RoundedCornerShape(4.dp))
+                    .shadow(
+                        elevation = 12.dp,
+                        shape = RoundedCornerShape(8.dp),
+                        ambientColor = LifeColors.WarmShadow,
+                        spotColor = LifeColors.WarmShadow,
+                    )
+                    .clip(RoundedCornerShape(8.dp))
                     .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.62f, deboss = 0.5f)
-                    .border(0.8.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(4.dp))
+                    .border(0.9.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(8.dp))
             )
         }
 
@@ -192,8 +202,13 @@ fun PhotoJournalStack(
                     translationX = dragX.value * 0.48f
                     translationY = dragY.value * 0.14f
                 }
-                .shadow(24.dp, RoundedCornerShape(4.dp), ambientColor = Color.Black, spotColor = Color.Black)
-                .clip(RoundedCornerShape(4.dp))
+                .shadow(
+                    elevation = 18.dp,
+                    shape = RoundedCornerShape(8.dp),
+                    ambientColor = LifeColors.WarmShadow,
+                    spotColor = LifeColors.WarmShadow,
+                )
+                .clip(RoundedCornerShape(8.dp))
                 .pointerInput(memories.size, safeIndex, isFlipped) {
                     detectTapGestures(
                         onTap = { tapOffset ->
@@ -328,26 +343,28 @@ private fun SilverHalideFront(
     val dateLabel = remember(memory.timestampMillis) {
         SimpleDateFormat("yyyy · MM · dd", Locale.getDefault()).format(Date(memory.timestampMillis))
     }
+    val accentPalette = listOf(LifeColors.KleinBlue, LifeColors.CoralCandy, LifeColors.MintJade)
+    val accentColor = accentPalette[index % accentPalette.size]
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.44f, deboss = 1f)
-            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(4.dp)),
+            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.34f, deboss = 1f)
+            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(8.dp)),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(start = 15.dp, end = 15.dp, top = 15.dp, bottom = 18.dp),
         ) {
-            // 内凹银盐相片画幅
+            // 内凹拍立得相片画幅
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color(0xFF141210))
-                    .border(0.8.dp, Color(0xFFCBBFA9), RoundedCornerShape(2.dp)),
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color(0xFFF1EAE0))
+                    .border(0.8.dp, Color(0xFFE2D5C3), RoundedCornerShape(4.dp)),
             ) {
                 AsyncImage(
                     model = File(memory.photoPath),
@@ -357,32 +374,52 @@ private fun SilverHalideFront(
                 )
             }
 
-            Spacer(modifier = Modifier.height(15.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    text = memory.note.ifBlank { dateLabel },
-                    color = LifeColors.InkCharcoal,
-                    fontFamily = if (memory.note.isBlank()) FontFamily.Monospace else FontFamily.Serif,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = if (memory.note.isBlank()) 12.sp else 14.sp,
-                    letterSpacing = if (memory.note.isBlank()) 1.2.sp else 0.4.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                     modifier = Modifier.weight(1f),
-                )
-                if (total > 1) {
-                    Text(
-                        text = "${index + 1} / $total",
-                        color = LifeColors.InkMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        letterSpacing = 0.6.sp,
+                ) {
+                    // 灵动多巴胺彩色小标签色点
+                    Box(
+                        modifier = Modifier
+                            .size(width = 6.dp, height = 14.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(accentColor),
                     )
+                    Text(
+                        text = memory.note.ifBlank { dateLabel },
+                        color = LifeColors.InkNavy,
+                        fontFamily = if (memory.note.isBlank()) FontFamily.Monospace else FontFamily.Serif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = if (memory.note.isBlank()) 12.sp else 14.sp,
+                        letterSpacing = if (memory.note.isBlank()) 1.2.sp else 0.4.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (total > 1) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(accentColor.copy(alpha = 0.12f))
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = "${index + 1} / $total",
+                            color = accentColor,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.5.sp,
+                        )
+                    }
                 }
             }
         }
@@ -426,30 +463,43 @@ private fun SilverHalideBack(
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(memory.timestampMillis))
     }
 
+    val stampAccent = remember(memory.id) {
+        val accents = listOf(LifeColors.KleinBlue, LifeColors.CoralCandy, LifeColors.MintJade)
+        accents[(memory.id.hashCode().and(0x7fffffff)) % accents.size]
+    }
+
     Column(
         verticalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier
             .fillMaxSize()
-            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.56f, deboss = 1f)
-            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(4.dp))
+            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.40f, deboss = 1f)
+            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(8.dp))
             .padding(horizontal = 22.dp, vertical = 22.dp),
     ) {
-        // 顶部：日期钢印 + 1:1 微缩徽章印记（参考 Bear + Ben Journal 留白与层级）
+        // 顶部：多巴胺彩色日期钢印 + 1:1 微缩徽章印记
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = dateStamp,
-                    color = LifeColors.InkCharcoal.copy(alpha = 0.86f),
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp,
-                    letterSpacing = 1.4.sp,
-                )
-                Spacer(modifier = Modifier.height(3.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(stampAccent.copy(alpha = 0.12f))
+                        .border(0.8.dp, stampAccent.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = dateStamp,
+                        color = stampAccent,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                        letterSpacing = 1.2.sp,
+                    )
+                }
+                Spacer(modifier = Modifier.height(5.dp))
                 Text(
                     text = if (memory.location.isNotBlank()) "$timeStamp  ·  ${memory.location}" else timeStamp,
                     color = LifeColors.InkMuted,
@@ -510,7 +560,7 @@ private fun SilverHalideBack(
             )
         }
 
-        // 底部：古董黄铜衬线印记名 + 克制翻回提示
+        // 底部：多巴胺彩色衬线印记名 + 克制翻回提示
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -518,15 +568,15 @@ private fun SilverHalideBack(
         ) {
             Text(
                 text = moment?.title.orEmpty(),
-                color = LifeColors.BrassDark,
+                color = stampAccent,
                 fontFamily = FontFamily.Serif,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp,
                 letterSpacing = 1.2.sp,
             )
             Text(
                 text = "掀角翻回",
-                color = LifeColors.InkMuted.copy(alpha = 0.8f),
+                color = LifeColors.InkMuted.copy(alpha = 0.85f),
                 fontFamily = FontFamily.Serif,
                 fontSize = 11.sp,
                 letterSpacing = 0.8.sp,
@@ -561,42 +611,63 @@ private fun EmptySilverHalideFrame(
                     rotationY = tiltX * 4f
                     rotationX = -tiltY * 3f
                 }
-                .shadow(22.dp, RoundedCornerShape(4.dp), ambientColor = Color.Black, spotColor = Color.Black)
-                .clip(RoundedCornerShape(4.dp))
-                .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.46f, deboss = 1f)
-                .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(4.dp))
+                .shadow(
+                    elevation = 18.dp,
+                    shape = RoundedCornerShape(10.dp),
+                    ambientColor = LifeColors.WarmShadow,
+                    spotColor = LifeColors.WarmShadow,
+                )
+                .clip(RoundedCornerShape(10.dp))
+                .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.34f, deboss = 1f)
+                .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(10.dp))
                 .pointerInput(onTap) {
                     detectTapGestures(onTap = { onTap() })
                 }
                 .padding(start = 15.dp, end = 15.dp, top = 15.dp, bottom = 20.dp),
         ) {
+            // 明亮清透的晴空薄荷/暖阳微光磨砂窗口（彻底告别大黑块）
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(RoundedCornerShape(6.dp))
                     .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xFF1A1512), Color(0xFF100C0A))
+                        Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFFE8F4FF),
+                                Color(0xFFF2F9F6),
+                                Color(0xFFFFF2DE),
+                            ),
+                            start = Offset(0f, 0f),
+                            end = Offset(600f, 900f),
                         )
                     )
-                    .border(0.8.dp, Color(0xFFCBBFA9), RoundedCornerShape(2.dp)),
+                    .border(1.dp, Color(0xFFD6E4F0), RoundedCornerShape(6.dp)),
             ) {
-                // 极简光学取景框线
-                Canvas(modifier = Modifier.size(68.dp)) {
-                    val stroke = 1.4.dp.toPx()
-                    val arm = 12.dp.toPx()
-                    val c = LifeColors.BrassMid.copy(alpha = 0.62f)
-                    drawLine(c, Offset(0f, 0f), Offset(arm, 0f), stroke)
-                    drawLine(c, Offset(0f, 0f), Offset(0f, arm), stroke)
-                    drawLine(c, Offset(size.width, 0f), Offset(size.width - arm, 0f), stroke)
-                    drawLine(c, Offset(size.width, 0f), Offset(size.width, arm), stroke)
-                    drawLine(c, Offset(0f, size.height), Offset(arm, size.height), stroke)
-                    drawLine(c, Offset(0f, size.height), Offset(0f, size.height - arm), stroke)
-                    drawLine(c, Offset(size.width, size.height), Offset(size.width - arm, size.height), stroke)
-                    drawLine(c, Offset(size.width, size.height), Offset(size.width, size.height - arm), stroke)
-                    drawCircle(c, radius = 2.6.dp.toPx(), center = center)
+                // 克莱因蓝对焦角标 + 电光橙中心对焦点
+                Canvas(modifier = Modifier.size(72.dp)) {
+                    val stroke = 2.dp.toPx()
+                    val arm = 14.dp.toPx()
+                    val bracketColor = LifeColors.KleinBlue.copy(alpha = 0.85f)
+                    drawLine(bracketColor, Offset(0f, 0f), Offset(arm, 0f), stroke)
+                    drawLine(bracketColor, Offset(0f, 0f), Offset(0f, arm), stroke)
+                    drawLine(bracketColor, Offset(size.width, 0f), Offset(size.width - arm, 0f), stroke)
+                    drawLine(bracketColor, Offset(size.width, 0f), Offset(size.width, arm), stroke)
+                    drawLine(bracketColor, Offset(0f, size.height), Offset(arm, size.height), stroke)
+                    drawLine(bracketColor, Offset(0f, size.height), Offset(0f, size.height - arm), stroke)
+                    drawLine(bracketColor, Offset(size.width, size.height), Offset(size.width - arm, size.height), stroke)
+                    drawLine(bracketColor, Offset(size.width, size.height), Offset(size.width, size.height - arm), stroke)
+                    drawCircle(
+                        color = LifeColors.ElectricOrange.copy(alpha = 0.22f),
+                        radius = 10.dp.toPx(),
+                        center = center,
+                    )
+                    drawCircle(
+                        color = LifeColors.ElectricOrange,
+                        radius = 3.5.dp.toPx(),
+                        center = center,
+                    )
                 }
             }
 
@@ -604,9 +675,9 @@ private fun EmptySilverHalideFrame(
 
             Text(
                 text = "暂无相片",
-                color = LifeColors.InkCharcoal,
+                color = LifeColors.InkNavy,
                 fontFamily = FontFamily.Serif,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp,
                 letterSpacing = 1.6.sp,
                 textAlign = TextAlign.Center,

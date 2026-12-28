@@ -67,6 +67,9 @@ import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.theme.LifeColors
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Darkroom safelight chemical development & 3D brass stamp reveal ceremony.
@@ -148,7 +151,7 @@ fun DarkroomDevelopOverlay(
             }
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF1A0908), Color(0xFF0E0605), Color(0xFF140B08))
+                    colors = listOf(Color(0xFFFFF7EC), Color(0xFFFFF1E2), Color(0xFFFFEAD8))
                 )
             )
             .statusBarsPadding()
@@ -168,12 +171,13 @@ fun DarkroomDevelopOverlay(
             ) {
                 Text(
                     text = "重拍",
-                    color = LifeColors.WarmIvoryMuted,
+                    color = LifeColors.InkNavy,
+                    fontWeight = FontWeight.Medium,
                     fontSize = 14.sp,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF231311))
-                        .border(1.dp, Color(0xFF472521), RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFFFFFDF9))
+                        .border(1.2.dp, Color(0xFFE7D8C5), RoundedCornerShape(10.dp))
                         .pointerInput(Unit) {
                             detectTapGestures {
                                 dismissWithAnimation()
@@ -188,8 +192,9 @@ fun DarkroomDevelopOverlay(
                         !stamped -> "轻触落印"
                         else -> matchedMoment.title
                     },
-                    color = LifeColors.WarmIvory,
+                    color = LifeColors.InkNavy,
                     fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.SemiBold,
                     fontSize = 16.sp,
                     letterSpacing = 1.5.sp,
                 )
@@ -197,7 +202,7 @@ fun DarkroomDevelopOverlay(
                 Spacer(modifier = Modifier.size(56.dp, 1.dp))
             }
 
-            // Center silver-halide photo print inside darkroom tray + AGSL chemical immersion + 3D stamp / medallion
+            // Center Polaroid print inside sunny develop studio + iridescent emulsion + 3D dual-enamel stamp / medallion
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -215,18 +220,23 @@ fun DarkroomDevelopOverlay(
                             scaleX = 1f - impact * 0.035f
                             scaleY = 1f - impact * 0.035f
                         }
-                        .shadow(24.dp, RoundedCornerShape(4.dp))
-                        .clip(RoundedCornerShape(4.dp))
-                        .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.42f, deboss = 0.9f)
-                        .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(4.dp))
+                        .shadow(
+                            elevation = 18.dp,
+                            shape = RoundedCornerShape(8.dp),
+                            ambientColor = LifeColors.WarmShadow,
+                            spotColor = LifeColors.WarmShadow,
+                        )
+                        .clip(RoundedCornerShape(8.dp))
+                        .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.34f, deboss = 0.9f)
+                        .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(8.dp))
                         .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 18.dp),
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color(0xFF140807)),
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFFFFF4E6)),
                     ) {
                         AsyncImage(
                             model = photoFile,
@@ -235,7 +245,7 @@ fun DarkroomDevelopOverlay(
                             modifier = Modifier.fillMaxSize(),
                         )
 
-                        // AGSL Darkroom safelight chemical immersion wave
+                        // AGSL 阳光拍立得彩色乳剂显影波纹
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             darkroomShader.setFloatUniform(
                                 "uResolution",
@@ -254,20 +264,21 @@ fun DarkroomDevelopOverlay(
 
                     Text(
                         text = note.ifBlank { "人生相机" },
-                        color = LifeColors.InkCharcoal,
+                        color = LifeColors.InkNavy,
                         fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Medium,
                         fontSize = 14.sp,
                         maxLines = 1,
                     )
                 }
 
-                // 3D Brass Stamp awaiting user tap after development completes
+                // 电光珊瑚橙 + 向日葵金双色釉面 3D 立体落印印章
                 if (!stamped && stampPresence.value > 0.02f) {
                     val presence = stampPresence.value
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(116.dp)
+                            .size(118.dp)
                             .graphicsLayer {
                                 cameraDistance = 12f * density
                                 val s = 0.25f + 0.75f * presence - stampPress.value * 0.14f
@@ -276,14 +287,34 @@ fun DarkroomDevelopOverlay(
                                 translationY = (1f - presence) * -140f + stampPress.value * 18f
                                 rotationX = (1f - presence) * 32f
                             }
-                            .shadow(18.dp, CircleShape)
+                            .shadow(
+                                elevation = 18.dp,
+                                shape = CircleShape,
+                                ambientColor = LifeColors.ElectricOrange,
+                                spotColor = LifeColors.ElectricOrange,
+                            )
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        LifeColors.SunflowerBright,
+                                        LifeColors.SunflowerYellow,
+                                        LifeColors.ElectricOrange,
+                                    )
+                                )
+                            )
+                            .border(2.5.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+                            .padding(8.dp)
                             .clip(CircleShape)
                             .background(
                                 Brush.radialGradient(
-                                    colors = listOf(Color(0xFFF0D497), LifeColors.BrassMid, LifeColors.BrassDark)
+                                    colors = listOf(
+                                        LifeColors.CoralCandy,
+                                        LifeColors.ElectricOrange,
+                                        LifeColors.ElectricOrangeDeep,
+                                    )
                                 )
                             )
-                            .border(2.dp, Color(0xFFF7E4B6), CircleShape)
                             .pointerInput(Unit) {
                                 detectTapGestures {
                                     if (!stamped) {
@@ -307,47 +338,93 @@ fun DarkroomDevelopOverlay(
                     ) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             drawCircle(
-                                color = Color(0xFF4B3312),
-                                radius = size.minDimension * 0.39f,
+                                color = LifeColors.SunflowerBright.copy(alpha = 0.85f),
+                                radius = size.minDimension * 0.41f,
                                 style = Stroke(width = 1.6.dp.toPx()),
                             )
                             drawCircle(
-                                color = Color(0xFFF7E4B6).copy(alpha = 0.55f),
-                                radius = size.minDimension * 0.45f,
+                                color = Color.White.copy(alpha = 0.55f),
+                                radius = size.minDimension * 0.47f,
                                 style = Stroke(width = 1.dp.toPx()),
                             )
                         }
                         Text(
                             text = "落印",
-                            color = Color(0xFF281907),
+                            color = Color.White,
                             fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
                             letterSpacing = 2.sp,
                         )
                     }
                 }
 
-                // 1:1 Circular AGSL Medallion popping out from center after stamping
+                // 1:1 彩色全息徽章弹性弹出 + 多巴胺彩色微粒光晕迸发
                 if (stamped && medallionPop.value > 0.01f) {
                     val pop = medallionPop.value
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.graphicsLayer {
-                            cameraDistance = 12f * density
-                            scaleX = pop
-                            scaleY = pop
-                            translationY = (1f - pop) * 90f
-                            rotationY = (1f - pop) * 55f
-                        },
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(268.dp),
                     ) {
-                        MedallionCoin(
-                            moment = matchedMoment,
-                            tiltX = tiltX,
-                            tiltY = tiltY,
-                            elevationDp = 22f,
-                            modifier = Modifier.size(164.dp),
-                        )
+                        // 多巴胺彩色微粒光晕
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val cx = size.width * 0.5f
+                            val cy = size.height * 0.5f
+                            val haloColors = listOf(
+                                LifeColors.ElectricOrange,
+                                LifeColors.KleinBlue,
+                                LifeColors.SunflowerYellow,
+                                LifeColors.MintJade,
+                                LifeColors.CoralCandy,
+                            )
+                            // 柔和日光光晕底环
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        LifeColors.SunflowerBright.copy(alpha = 0.36f * pop),
+                                        LifeColors.CoralCandy.copy(alpha = 0.16f * pop),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(cx, cy),
+                                    radius = size.minDimension * 0.48f * pop.coerceAtLeast(0.1f),
+                                ),
+                                radius = size.minDimension * 0.48f * pop.coerceAtLeast(0.1f),
+                                center = Offset(cx, cy),
+                            )
+                            val particleCount = 18
+                            for (i in 0 until particleCount) {
+                                val angle = i * (2.0 * PI / particleCount) + waveTime * 0.04
+                                val distFactor = if (i % 2 == 0) 0.43f else 0.36f
+                                val r = size.minDimension * distFactor * pop
+                                val px = cx + (cos(angle) * r).toFloat()
+                                val py = cy + (sin(angle) * r).toFloat()
+                                val dotRadius = (if (i % 3 == 0) 4.5.dp else 3.dp).toPx() * pop
+                                drawCircle(
+                                    color = haloColors[i % haloColors.size].copy(alpha = (0.88f * pop).coerceIn(0f, 1f)),
+                                    radius = dotRadius,
+                                    center = Offset(px, py),
+                                )
+                            }
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.graphicsLayer {
+                                cameraDistance = 12f * density
+                                scaleX = pop
+                                scaleY = pop
+                                translationY = (1f - pop) * 90f
+                                rotationY = (1f - pop) * 55f
+                            },
+                        ) {
+                            MedallionCoin(
+                                moment = matchedMoment,
+                                tiltX = tiltX,
+                                tiltY = tiltY,
+                                elevationDp = 18f,
+                                modifier = Modifier.size(164.dp),
+                            )
+                        }
                     }
                 }
             }

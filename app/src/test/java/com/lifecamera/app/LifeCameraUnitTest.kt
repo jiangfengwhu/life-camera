@@ -10,6 +10,7 @@ import com.lifecamera.app.data.UnlockedBadge
 import com.lifecamera.app.shaders.BrushedMetalShader
 import com.lifecamera.app.shaders.DarkroomDevelopShader
 import com.lifecamera.app.shaders.MedallionShader
+import com.lifecamera.app.shaders.MetalFinish
 import com.lifecamera.app.shaders.PageCurlShader
 import com.lifecamera.app.shaders.PaperFiberShader
 import com.lifecamera.app.shaders.WalnutDeskShader
@@ -171,5 +172,17 @@ class LifeCameraUnitTest {
         val content = proguard.readText()
         assertTrue(content.contains("app.rive.runtime.kotlin.**"))
         assertTrue(content.contains("androidx.startup.Initializer"))
+    }
+
+    @Test
+    fun dopamineMetalFinishesHaveDistinctShaderModeValues() {
+        val allFinishes = MetalFinish.entries
+        val distinctModes = allFinishes.map { it.modeValue }.toSet()
+        assertEquals(allFinishes.size, distinctModes.size)
+        assertTrue(allFinishes.contains(MetalFinish.CREAM_ANODIZED))
+        assertTrue(allFinishes.contains(MetalFinish.KLEIN_COBALT))
+        assertTrue(allFinishes.contains(MetalFinish.MINT_ENAMEL))
+        assertTrue(allFinishes.contains(MetalFinish.SUNFLOWER_GOLD))
+        assertTrue(allFinishes.contains(MetalFinish.ELECTRIC_ORANGE))
     }
 }

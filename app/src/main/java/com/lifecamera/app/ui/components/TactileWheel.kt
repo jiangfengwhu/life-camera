@@ -26,8 +26,8 @@ import kotlin.math.floor
 import kotlin.math.sin
 
 /**
- * Horizontal 3D knurled gunmetal titanium scroll wheel (inspired by (Not Boring) Camera).
- * Drives real CameraX zoom ratio with detent ticks.
+ * 顶部克莱因钴蓝 (#2563EB) 立体滚花变焦拨轮 + 电光橙刻度指示标。
+ * 驱动 CameraX 实时变焦并触发棘轮微触觉反馈。
  */
 @Composable
 fun HorizontalKnurledWheel(
@@ -41,21 +41,21 @@ fun HorizontalKnurledWheel(
 ) {
     var scrollPhase by remember { mutableFloatStateOf(0f) }
     var lastDetent by remember { mutableFloatStateOf(0f) }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(12.dp)
 
     Box(
         modifier = modifier
             .clip(shape)
             .brushedMetalBackground(
-                finish = MetalFinish.GUNMETAL_TITANIUM,
+                finish = MetalFinish.KLEIN_COBALT,
                 lightOffset = scrollPhase * 0.08f,
                 tiltX = tiltX,
                 tiltY = tiltY,
             )
             .border(
-                width = 1.dp,
+                width = 1.2.dp,
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFF565B66), Color(0xFF101215)),
+                    colors = listOf(Color(0xFF93C5FD), Color(0xFF1D4ED8)),
                 ),
                 shape = shape,
             )
@@ -84,46 +84,51 @@ fun HorizontalKnurledWheel(
                 val x = i * step + phasePx
                 if (x < -4f || x > size.width + 4f) continue
                 val norm = ((x / size.width) - 0.5f) * 2f
-                val cylindrical = (1f - norm * norm * 0.78f).coerceIn(0.15f, 1f)
+                val cylindrical = (1f - norm * norm * 0.78f).coerceIn(0.18f, 1f)
                 drawLine(
-                    color = Color.Black.copy(alpha = 0.62f * cylindrical),
-                    start = Offset(x, 3.dp.toPx()),
-                    end = Offset(x, size.height - 3.dp.toPx()),
+                    color = Color(0xFF102A70).copy(alpha = 0.52f * cylindrical),
+                    start = Offset(x, 4.dp.toPx()),
+                    end = Offset(x, size.height - 4.dp.toPx()),
                     strokeWidth = 2.dp.toPx(),
                 )
                 drawLine(
-                    color = Color(0xFFB5BDCB).copy(alpha = 0.28f * cylindrical),
+                    color = Color.White.copy(alpha = 0.36f * cylindrical),
                     start = Offset(x + 2.dp.toPx(), 4.dp.toPx()),
                     end = Offset(x + 2.dp.toPx(), size.height - 4.dp.toPx()),
                     strokeWidth = 1.dp.toPx(),
                 )
             }
 
-            // Cylindrical edge falloff shadows
+            // 圆柱两侧柔和立体明暗
             drawRect(
                 brush = Brush.horizontalGradient(
                     colors = listOf(
-                        Color.Black.copy(alpha = 0.72f),
+                        Color(0xFF172554).copy(alpha = 0.48f),
                         Color.Transparent,
                         Color.Transparent,
-                        Color.Black.copy(alpha = 0.72f),
+                        Color(0xFF172554).copy(alpha = 0.48f),
                     )
                 )
             )
-            // Center brass alignment notch
+            // 电光爱马仕橙 (#FF5A1F) 中心刻度指示标
             drawLine(
-                color = LifeColors.BrassBright.copy(alpha = 0.9f),
+                color = LifeColors.ElectricOrange,
                 start = Offset(size.width * 0.5f, 0f),
-                end = Offset(size.width * 0.5f, 7.dp.toPx()),
-                strokeWidth = 2.dp.toPx(),
+                end = Offset(size.width * 0.5f, 9.dp.toPx()),
+                strokeWidth = 3.dp.toPx(),
+            )
+            drawCircle(
+                color = Color.White,
+                radius = 1.5.dp.toPx(),
+                center = Offset(size.width * 0.5f, 9.dp.toPx()),
             )
         }
     }
 }
 
 /**
- * Vertical 3D amber knurled scroll wheel (inspired by (Not Boring) Camera's amber exposure drum).
- * Drives real CameraX exposure compensation index with tactile detent ticks.
+ * 右下向日葵明黄 / 蜜橘 (#FF9F1C) 立体滚花曝光拨轮。
+ * 驱动 CameraX 实时曝光补偿并触发棘轮微触觉反馈。
  */
 @Composable
 fun VerticalAmberWheel(
@@ -135,7 +140,7 @@ fun VerticalAmberWheel(
 ) {
     var accumulatedPx by remember { mutableFloatStateOf(0f) }
     var scrollPhase by remember { mutableFloatStateOf(0f) }
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(12.dp)
 
     Box(
         modifier = modifier
@@ -143,17 +148,17 @@ fun VerticalAmberWheel(
             .background(
                 Brush.horizontalGradient(
                     colors = listOf(
-                        LifeColors.AmberWheelDark,
-                        LifeColors.AmberWheel,
-                        Color(0xFFF3B353),
-                        LifeColors.AmberWheel,
-                        LifeColors.AmberWheelDark,
+                        Color(0xFFE07A00),
+                        LifeColors.TangerineWheel,
+                        LifeColors.SunflowerBright,
+                        LifeColors.TangerineWheel,
+                        Color(0xFFE07A00),
                     )
                 )
             )
             .border(
-                width = 1.dp,
-                color = Color(0xFF472705),
+                width = 1.2.dp,
+                color = Color(0xFFD97706),
                 shape = shape,
             )
             .pointerInput(indexRange) {
@@ -183,30 +188,30 @@ fun VerticalAmberWheel(
                 val y = i * step + phasePx
                 if (y < -4f || y > size.height + 4f) continue
                 val norm = ((y / size.height) - 0.5f) * 2f
-                val cylindrical = (1f - norm * norm * 0.72f).coerceIn(0.2f, 1f)
-                val highlight = (0.5f + 0.5f * sin(norm * 1.57f)).coerceIn(0.2f, 1f)
+                val cylindrical = (1f - norm * norm * 0.72f).coerceIn(0.22f, 1f)
+                val highlight = (0.5f + 0.5f * sin(norm * 1.57f)).coerceIn(0.25f, 1f)
                 drawLine(
-                    color = Color(0xFF5A3005).copy(alpha = 0.65f * cylindrical),
-                    start = Offset(2.dp.toPx(), y),
-                    end = Offset(size.width - 2.dp.toPx(), y),
+                    color = Color(0xFFB45309).copy(alpha = 0.52f * cylindrical),
+                    start = Offset(3.dp.toPx(), y),
+                    end = Offset(size.width - 3.dp.toPx(), y),
                     strokeWidth = 2.dp.toPx(),
                 )
                 drawLine(
-                    color = Color(0xFFFFE1A8).copy(alpha = 0.45f * highlight),
-                    start = Offset(3.dp.toPx(), y + 2.dp.toPx()),
-                    end = Offset(size.width - 3.dp.toPx(), y + 2.dp.toPx()),
+                    color = Color.White.copy(alpha = 0.58f * highlight),
+                    start = Offset(4.dp.toPx(), y + 2.dp.toPx()),
+                    end = Offset(size.width - 4.dp.toPx(), y + 2.dp.toPx()),
                     strokeWidth = 1.dp.toPx(),
                 )
             }
 
-            // Vertical drum top/bottom shadow
+            // 垂直滚轮上下柔和立体收影
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color.Black.copy(alpha = 0.68f),
+                        Color(0xFF9A3412).copy(alpha = 0.36f),
                         Color.Transparent,
                         Color.Transparent,
-                        Color.Black.copy(alpha = 0.68f),
+                        Color(0xFF9A3412).copy(alpha = 0.36f),
                     )
                 )
             )
