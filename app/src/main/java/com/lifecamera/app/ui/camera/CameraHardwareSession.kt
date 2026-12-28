@@ -49,6 +49,7 @@ enum class CameraSurfaceOwner {
     NONE,
     PICO,
     PRO,
+    SHARED,
 }
 
 /**
@@ -124,6 +125,9 @@ class CameraHardwareSession(
         private set
 
     var styleIndex by mutableIntStateOf(0)
+        private set
+
+    var manualFocusNormalized by mutableFloatStateOf(0.5f)
         private set
 
     var hasCameraPermission by mutableStateOf(initialHasPermission)
@@ -296,6 +300,26 @@ class CameraHardwareSession(
         val point = previewView.meteringPointFactory.createPoint(x, y)
         val action = FocusMeteringAction.Builder(point)
             .setAutoCancelDuration(3, TimeUnit.SECONDS)
+            .build()
+        runCatching { cam.cameraControl.startFocusAndMetering(action) }
+    }
+
+    /**
+     * 更新 M 模式下 3D 珊瑚红手动对焦环的归一化物距（0f = 1.4m，1f = ∞），并联动 CameraX 对焦。
+     */
+    fun updateManualFocus(normalized: Float, previewView: PreviewView? = null) {
+        val clamped = normalized.coerceIn(0f, 1f)
+        manualFocusNormalized = clamped
+        val pv = previewView ?: return
+        val cam = boundCamera ?: return
+        val w = pv.width.coerceAtLeast(1).toFloat()
+        val h = pv.height.coerceAtLeast(1).toFloat()
+        // 根据对焦环旋角微调测光对焦采样点，保持 CameraX 实时响应
+        val sampleX = w * (0.35f + 0.30f * clamped)
+        val sampleY = h * 0.50f
+        val point = pv.meteringPointFactory.createPoint(sampleX, sampleY)
+        val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF)
+            .setAutoCancelDuration(4, TimeUnit.SECONDS)
             .build()
         runCatching { cam.cameraControl.startFocusAndMetering(action) }
     }

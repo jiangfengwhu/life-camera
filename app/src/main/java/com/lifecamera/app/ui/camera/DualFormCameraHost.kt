@@ -1,0 +1,1367 @@
+package com.lifecamera.app.ui.camera
+
+import android.Manifest
+import android.graphics.RenderEffect as AndroidRenderEffect
+import android.graphics.Shader as AndroidShader
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.lifecamera.app.audio.HapticCue
+import com.lifecamera.app.audio.MechanicalSound
+import com.lifecamera.app.audio.TactileEngine
+import com.lifecamera.app.data.MemoryRecord
+import com.lifecamera.app.data.PhotoStorage
+import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
+import com.lifecamera.app.ui.theme.LifeFonts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.PI
+
+/**
+ * 双形态纯摄影相机单一共享取景器与连续实体形变容器：
+ * - 零 fadeIn / fadeOut / Crossfade，全程共享同一个活的 `CameraLiveViewfinder`（PreviewView）实例，形态切换零黑帧
+ * - 通过单一可逆物理弹簧 `proExpandAnim (0f ↔ 1f)` 驱动：
+ *   1. 取景器 offset / size（1:1 → 3:4）/ cornerRadius（外框 48.5dp / 内玻璃 21dp → CNC 齐平 9dp）/ 黑框厚度（77px → 0dp）
+ *   2. 朱红壳体上下对开剥离（p ∈ [0, 0.72]），下片携暗梅托盘 rotationX = -12° 翻折滑出，露出 #1F1C20 CNC 黑曜石甲板
+ *   3. 共享快门 180° 3D 翻转变形（p ∈ [0.05, 0.85]，过 p = 0.45f 背面翻出陶瓷白 `+` 键帽并触发卡扣触觉与音效）
+ *   4. 专业机身 CNC 控件错峰入槽（+60ms / +95ms / +110ms / +130ms / +160ms）
+ *   5. 支持点击「专业机身 ⤢」/ 左上收起键、系统返回键平滑折返及双指捏合/外扩连续交互，支持中途打断折返
+ */
+@Composable
+fun DualFormCameraHost(
+    cameraMode: CameraFormMode,
+    picoOpenAnim: Animatable<Float, AnimationVector1D>,
+    proExpandAnim: Animatable<Float, AnimationVector1D>,
+    session: CameraHardwareSession,
+    memories: List<MemoryRecord>,
+    tactile: TactileEngine,
+    onClose: () -> Unit,
+    onExpandToPro: () -> Unit,
+    onCollapseToPico: () -> Unit,
+    onPhotoCaptured: (photoFile: File) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current.density
+
+    var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
+    var focusPoint by remember { mutableStateOf<Offset?>(null) }
+    var manualFocusRingVisible by remember { mutableStateOf(false) }
+    var swipeDragY by remember { mutableFloatStateOf(0f) }
+
+    // 瞬态 HUD 活跃状态（紫色风格滚轮 / 琥珀曝光滚轮）
+    var styleScrollActive by remember { mutableStateOf(false) }
+    var exposureScrollActive by remember { mutableStateOf(false) }
+    val styleHudAnim = remember { Animatable(0f) }
+    val evHudAnim = remember { Animatable(0f) }
+    val gridDimAnim = remember { Animatable(1f) }
+    var styleHideJob by remember { mutableStateOf<Job?>(null) }
+    var evHideJob by remember { mutableStateOf<Job?>(null) }
+
+    // 取景器机械黑幕、频闪、镜头光学微弹与橄榄闪光灯放电状态
+    val shutterCurtainAlpha = remember { Animatable(0f) }
+    val viewfinderPulseAlpha = remember { Animatable(0f) }
+    val lensBounceScale = remember { Animatable(1f) }
+    val shutterPressAnim = remember { Animatable(0f) }
+    val picoStrobeAnim = remember { Animatable(0f) }
+    val oliveFlashDischargeAnim = remember { Animatable(0f) }
+
+    // Pico 三键错峰弹升（快门先出 → 左右键与拨片 +40ms 跟进）
+    val picoShutterPopAnim = remember { Animatable(0f) }
+    val picoSideButtonsPopAnim = remember { Animatable(0f) }
+    val picoTraySeatAnim = remember { Animatable(0f) }
+
+    // 专业机身 CNC 控件错峰入槽（+60ms 紫轮 / +95ms 闪光 / +110ms 左上双键 / +130ms 底左焦段&底右琥珀 / +160ms R12 HUD）
+    val seatPurpleWheelAnim = remember { Animatable(0f) }
+    val seatPurpleSpinAnim = remember { Animatable(0f) }
+    val seatFlashToggleAnim = remember { Animatable(0f) }
+    val seatTopLeftBtn1Anim = remember { Animatable(0f) }
+    val seatTopLeftBtn2Anim = remember { Animatable(0f) }
+    val seatBottomSideAnim = remember { Animatable(0f) }
+    val seatAmberSpinAnim = remember { Animatable(0f) }
+    val seatAmberGlowAnim = remember { Animatable(0f) }
+    val seatBottomHudAnim = remember { Animatable(0f) }
+
+    val isProInteractive = cameraMode == CameraFormMode.PRO_FULLSCREEN
+    val isPicoInteractive = cameraMode == CameraFormMode.PICO_PORTABLE
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        session.hasCameraPermission = granted
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null && session.tryBeginCapture()) {
+            scope.launch {
+                val copied = withContext(Dispatchers.IO) { PhotoStorage.copyFromUri(context, uri) }
+                if (copied != null) {
+                    tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK)
+                    if (isProInteractive) {
+                        playProShutterPulse(shutterCurtainAlpha, viewfinderPulseAlpha)
+                    } else {
+                        playPicoShutterPulse(shutterCurtainAlpha, viewfinderPulseAlpha)
+                    }
+                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.85f)
+                    onPhotoCaptured(copied)
+                    delay(120L)
+                }
+                session.finishCapture()
+            }
+        }
+    }
+
+    // 监听快门 180° 翻转越过 p = 0.45f 中点（双向触发机械卡扣触觉与音效）
+    LaunchedEffect(proExpandAnim) {
+        var prev = proExpandAnim.value
+        snapshotFlow { proExpandAnim.value }.collectLatest { current ->
+            if (CameraMotionTokens.didCrossThreshold(prev, current, CameraMotionTokens.SHUTTER_LATCH_THRESHOLD)) {
+                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.9f)
+            }
+            prev = current
+        }
+    }
+
+    // Pico 弹出 / 收起三键错峰与托盘回位编排
+    LaunchedEffect(cameraMode) {
+        if (cameraMode == CameraFormMode.PICO_PORTABLE) {
+            manualFocusRingVisible = false
+            launch {
+                picoTraySeatAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
+            }
+            launch {
+                delay(CameraMotionTokens.PICO_CONTROLS_BASE_DELAY_MS)
+                picoShutterPopAnim.animateTo(1f, CameraMotionTokens.PicoControlsPopSpring)
+            }
+            launch {
+                delay(CameraMotionTokens.PICO_CONTROLS_BASE_DELAY_MS + CameraMotionTokens.PICO_CONTROLS_STAGGER_MS)
+                picoSideButtonsPopAnim.animateTo(1f, CameraMotionTokens.PicoControlsPopSpring)
+            }
+        } else if (cameraMode == CameraFormMode.CLOSED) {
+            manualFocusRingVisible = false
+            // 收起时三键 120ms 干脆收回红壳，暗梅托盘上弹回位
+            launch { picoSideButtonsPopAnim.animateTo(0f, tween(120)) }
+            launch { picoShutterPopAnim.animateTo(0f, tween(120)) }
+            launch { picoTraySeatAnim.animateTo(0f, CameraMotionTokens.PicoRetractSpring) }
+        }
+    }
+
+    // 专业机身 CNC 控件错峰入槽编排（支持中途打断平滑折返）
+    LaunchedEffect(cameraMode == CameraFormMode.PRO_FULLSCREEN) {
+        if (cameraMode == CameraFormMode.PRO_FULLSCREEN) {
+            // +60ms：顶部紫色 3D 滚轮（附带 +1.5 齿距入位自转惯性）
+            launch {
+                delay(CameraMotionTokens.PRO_SEAT_PURPLE_WHEEL_DELAY_MS)
+                launch { seatPurpleWheelAnim.animateTo(1f, CameraMotionTokens.ProDeckSeatSpring) }
+                seatPurpleSpinAnim.snapTo(-1.5f * CameraMotionTokens.PURPLE_WHEEL_DETENT_RAD)
+                seatPurpleSpinAnim.animateTo(0f, CameraMotionTokens.ProDeckSeatSpring)
+            }
+            // +95ms：右上烈焰橙红闪光拨杆
+            launch {
+                delay(CameraMotionTokens.PRO_SEAT_FLASH_TOGGLE_DELAY_MS)
+                seatFlashToggleAnim.animateTo(1f, CameraMotionTokens.ProDeckSeatSpring)
+            }
+            // +110ms：顶左双石墨圆键（错峰 25ms 垂直顶出）
+            launch {
+                delay(CameraMotionTokens.PRO_SEAT_GRAPHITE_BUTTONS_DELAY_MS)
+                seatTopLeftBtn1Anim.animateTo(1f, CameraMotionTokens.ProDeckSeatSpring)
+            }
+            launch {
+                delay(CameraMotionTokens.PRO_SEAT_GRAPHITE_BUTTONS_DELAY_MS + CameraMotionTokens.PRO_SEAT_GRAPHITE_SECOND_STAGGER_MS)
+                seatTopLeftBtn2Anim.animateTo(1f, CameraMotionTokens.ProDeckSeatSpring)
+            }
+            // +130ms：底左焦段滑槽 & 底右琥珀 3D 滚轮（+2.0 齿距自转 + 暖橙环境光 0f → 1f）
+            launch {
+                delay(CameraMotionTokens.PRO_SEAT_BOTTOM_SIDE_DELAY_MS)
+                launch { seatBottomSideAnim.animateTo(1f, CameraMotionTokens.ProDeckSeatSpring) }
+                launch { seatAmberGlowAnim.animateTo(1f, tween(260)) }
+                seatAmberSpinAnim.snapTo(-2.0f * CameraMotionTokens.AMBER_WHEEL_DETENT_RAD)
+                seatAmberSpinAnim.animateTo(0f, CameraMotionTokens.ProDeckSeatSpring)
+            }
+            // +160ms：取景器底行 R12 等宽 HUD 上浮点亮
+            launch {
+                delay(CameraMotionTokens.PRO_SEAT_BOTTOM_HUD_DELAY_MS)
+                seatBottomHudAnim.animateTo(1f, CameraMotionTokens.ProDeckSeatSpring)
+            }
+        } else {
+            manualFocusRingVisible = false
+            launch { seatBottomHudAnim.animateTo(0f, tween(140)) }
+            launch { seatBottomSideAnim.animateTo(0f, tween(160)) }
+            launch { seatAmberGlowAnim.animateTo(0f, tween(160)) }
+            launch { seatTopLeftBtn2Anim.animateTo(0f, tween(140)) }
+            launch { seatTopLeftBtn1Anim.animateTo(0f, tween(140)) }
+            launch { seatFlashToggleAnim.animateTo(0f, tween(140)) }
+            launch { seatPurpleWheelAnim.animateTo(0f, tween(140)) }
+        }
+    }
+
+    // 展开到位后平滑请求相机权限
+    LaunchedEffect(cameraMode, session.activeSurfaceOwner) {
+        if (cameraMode != CameraFormMode.CLOSED &&
+            session.activeSurfaceOwner == CameraSurfaceOwner.SHARED &&
+            !session.hasCameraPermission
+        ) {
+            delay(260L)
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    // 单一共享活 Surface 绑定：在 PICO 与 PRO 形态之间全程保持 SHARED 零解绑、零黑帧
+    DisposableEffect(
+        session.activeSurfaceOwner,
+        session.hasCameraPermission,
+        session.useFrontCamera,
+        previewViewRef,
+    ) {
+        val pv = previewViewRef
+        if (session.activeSurfaceOwner == CameraSurfaceOwner.SHARED &&
+            session.hasCameraPermission &&
+            pv != null
+        ) {
+            session.bindSurface(
+                owner = CameraSurfaceOwner.SHARED,
+                context = context,
+                lifecycleOwner = lifecycleOwner,
+                previewView = pv,
+            )
+        } else if (session.activeSurfaceOwner == CameraSurfaceOwner.NONE) {
+            session.unbindSurface(CameraSurfaceOwner.SHARED)
+        }
+        onDispose {
+            session.unbindSurface(CameraSurfaceOwner.SHARED)
+        }
+    }
+
+    // 自动对焦准星收起
+    LaunchedEffect(focusPoint) {
+        if (focusPoint != null) {
+            delay(1000L)
+            focusPoint = null
+        }
+    }
+
+    // 紫色风格滚轮 HUD 显隐 + 3×3 构图线 67ms 柔隐 / 停手 200ms 后 180ms 恢复
+    fun handleStyleScrollActive(active: Boolean) {
+        styleScrollActive = active
+        styleHideJob?.cancel()
+        if (active) {
+            scope.launch {
+                launch {
+                    styleHudAnim.animateTo(1f, tween(CameraMotionTokens.HUD_GRID_DIM_MS, easing = CameraMotionTokens.HudSnapInEasing))
+                }
+                launch {
+                    gridDimAnim.animateTo(0.18f, tween(CameraMotionTokens.HUD_GRID_DIM_MS, easing = CameraMotionTokens.HudSnapInEasing))
+                }
+            }
+        } else {
+            styleHideJob = scope.launch {
+                delay(CameraMotionTokens.HUD_HOLD_AFTER_STOP_MS)
+                launch {
+                    styleHudAnim.animateTo(0f, tween(CameraMotionTokens.HUD_FADE_OUT_MS, easing = CameraMotionTokens.HudFadeOutEasing))
+                }
+                launch {
+                    gridDimAnim.animateTo(1f, tween(CameraMotionTokens.HUD_FADE_OUT_MS, easing = CameraMotionTokens.HudFadeOutEasing))
+                }
+            }
+        }
+    }
+
+    // 琥珀曝光滚轮 EV 刻度尺显隐
+    fun handleExposureScrollActive(active: Boolean) {
+        exposureScrollActive = active
+        evHideJob?.cancel()
+        if (active) {
+            scope.launch {
+                evHudAnim.animateTo(1f, tween(50, easing = CameraMotionTokens.HudSnapInEasing))
+            }
+        } else {
+            evHideJob = scope.launch {
+                delay(CameraMotionTokens.HUD_HOLD_AFTER_STOP_MS)
+                evHudAnim.animateTo(0f, tween(CameraMotionTokens.HUD_FADE_OUT_MS, easing = CameraMotionTokens.HudFadeOutEasing))
+            }
+        }
+    }
+
+    // 焦段切换触发取景玻璃光学微弹（放大 1.0→1.035→1.0 / 缩小 1.0→0.97→1.0）
+    fun triggerOpticalLensBounce(direction: Int) {
+        scope.launch {
+            val peak = if (direction >= 0) 1.035f else 0.97f
+            lensBounceScale.animateTo(peak, tween(55, easing = CameraMotionTokens.HudSnapInEasing))
+            lensBounceScale.animateTo(1f, CameraMotionTokens.OpticalLensBounceSpring)
+        }
+    }
+
+    // 触发拍照（分别执行 Pico 暖白频闪/橄榄闪光灯放电 或 Pro 机械黑幕脉冲）
+    fun triggerCapture() {
+        if (!session.tryBeginCapture()) return
+        val inPro = proExpandAnim.value >= 0.5f
+
+        if (!inPro) {
+            // Pico 橘橙快门 +33ms 暖白频闪核心 + 左橄榄闪光灯放电冷却联动
+            scope.launch {
+                delay(CameraMotionTokens.PICO_SHUTTER_STROBE_DELAY_MS)
+                launch {
+                    picoStrobeAnim.animateTo(0.85f, tween(CameraMotionTokens.PICO_SHUTTER_STROBE_RAMP_MS, easing = LinearEasing))
+                    picoStrobeAnim.animateTo(0f, tween(CameraMotionTokens.PICO_SHUTTER_STROBE_DECAY_MS, easing = CameraMotionTokens.HudFadeOutEasing))
+                }
+                if (session.flashEnabled) {
+                    launch {
+                        oliveFlashDischargeAnim.snapTo(1f)
+                        oliveFlashDischargeAnim.animateTo(0.5f, tween(90, easing = LinearEasing))
+                        oliveFlashDischargeAnim.animateTo(0f, tween(280, easing = CameraMotionTokens.HudFadeOutEasing))
+                    }
+                }
+            }
+        }
+
+        if (session.hasActiveHardwareCapture()) {
+            tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.HEAVY_THUD)
+            val pulseJob = scope.launch {
+                if (inPro) {
+                    playProShutterPulse(shutterCurtainAlpha, viewfinderPulseAlpha)
+                } else {
+                    playPicoShutterPulse(shutterCurtainAlpha, viewfinderPulseAlpha)
+                }
+            }
+            session.takePicture(
+                context = context,
+                onSaved = { outFile ->
+                    scope.launch {
+                        pulseJob.join()
+                        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.85f)
+                        onPhotoCaptured(outFile)
+                        delay(120L)
+                        session.finishCapture()
+                    }
+                },
+                onError = {
+                    session.finishCapture()
+                    scope.launch {
+                        pulseJob.cancel()
+                        shutterCurtainAlpha.snapTo(0f)
+                        viewfinderPulseAlpha.snapTo(0f)
+                    }
+                },
+            )
+        } else {
+            session.finishCapture()
+            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                // 严格消费全屏触摸事件，防止穿透至桌面工作台
+                detectTapGestures { }
+            }
+            .pointerInput(cameraMode) {
+                // 双指捏合/外扩连续驱动 proExpandAnim（仅在 2 指以上按下时消费，不干扰单指交互）
+                awaitEachGesture {
+                    var pinching = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressedCount = event.changes.count { it.pressed }
+                        if (pressedCount >= 2) {
+                            pinching = true
+                            val zoomChange = event.calculateZoom()
+                            if (zoomChange != 1f) {
+                                event.changes.forEach { it.consume() }
+                                val delta = (zoomChange - 1f) * 1.15f
+                                scope.launch {
+                                    proExpandAnim.snapTo((proExpandAnim.value + delta).coerceIn(0f, 1f))
+                                }
+                            }
+                        } else if (pinching && pressedCount == 0) {
+                            pinching = false
+                            if (!session.isCapturing) {
+                                if (proExpandAnim.value >= 0.45f) {
+                                    onExpandToPro()
+                                } else {
+                                    onCollapseToPico()
+                                }
+                            }
+                            break
+                        } else if (pressedCount == 0) {
+                            break
+                        }
+                    }
+                }
+            }
+            .graphicsLayer {
+                cameraDistance = 16f * density
+                val openP = picoOpenAnim.value.coerceIn(0f, 1.05f)
+                val s = 0.90f + 0.10f * openP
+                scaleX = s
+                scaleY = s
+                translationY = (1f - openP) * size.height * 0.92f
+            },
+    ) {
+        val screenW = maxWidth
+        val screenH = maxHeight
+
+        // ================= 精确几何坐标计算（Pico 1:1 与 Pro 3:4 连续插值基准） =================
+        val picoOuterBezelDp = screenW * 0.653f
+        val picoInnerGlassDp = screenW * 0.481f
+        val proViewfinderWidthDp = screenW * 0.863f
+        val proShutterDiameterDp = (screenW * 0.379f).coerceIn(112.dp, 148.dp)
+        val proTopDeckHeightDp = 112.dp
+        val proSideColWidthDp = 58.dp
+        val proViewfinderMaxHeightDp = (screenH - proTopDeckHeightDp - proShutterDiameterDp - 110.dp).coerceAtLeast(240.dp)
+        val proViewfinderHeightDp = (proViewfinderWidthDp / 0.75f).coerceAtMost(proViewfinderMaxHeightDp)
+        val proViewfinderActualWidthDp = (proViewfinderHeightDp * 0.75f).coerceAtMost(proViewfinderWidthDp)
+
+        val picoTopPaddingDp = 56.dp
+        val proViewfinderTopDp = proTopDeckHeightDp + 52.dp
+
+        // Pico 橘橙快门中心 Y 与 Pro 陶瓷白快门中心 Y
+        val picoShutterCenterYDp = picoTopPaddingDp + picoOuterBezelDp + 22.dp + 45.dp
+        val proShutterCenterYDp = screenH - 42.dp - proShutterDiameterDp * 0.5f
+
+        // =========================================================================
+        // 层 1（底层）：(Not Boring) Camera CNC 黑曜石甲板（#1F1C20，scale 0.96 → 1.0 抬升）
+        // =========================================================================
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val p = proExpandAnim.value.coerceIn(0f, 1.05f)
+                    val s = 0.96f + 0.04f * p
+                    scaleX = s
+                    scaleY = s
+                }
+                .background(ProPalette.ObsidianBody)
+                .drawBehind {
+                    val step = 14.dp.toPx()
+                    val r = 0.55.dp.toPx()
+                    var y = step
+                    var row = 0
+                    while (y < size.height) {
+                        var x = if (row % 2 == 0) step else step * 0.5f
+                        while (x < size.width) {
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.018f),
+                                radius = r,
+                                center = Offset(x, y),
+                            )
+                            x += step
+                        }
+                        y += step
+                        row++
+                    }
+                }
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(vertical = 10.dp),
+            ) {
+                // 顶部操控甲板（错峰入槽：+60ms 紫轮 / +95ms 闪光 / +110ms 顶左双键）
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .width(proViewfinderWidthDp)
+                        .height(proTopDeckHeightDp),
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .width(proSideColWidthDp)
+                            .fillMaxHeight(),
+                    ) {
+                        ProGraphiteCircleButton(
+                            size = 48.dp,
+                            enabled = isProInteractive,
+                            onClick = {
+                                if (!session.isCapturing) {
+                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                    onCollapseToPico()
+                                }
+                            },
+                            modifier = Modifier.graphicsLayer {
+                                val p = seatTopLeftBtn1Anim.value.coerceIn(0f, 1.15f)
+                                val s = 0.72f + 0.28f * p
+                                scaleX = s
+                                scaleY = s
+                                translationY = (1f - p) * -22.dp.toPx()
+                            },
+                        ) {
+                            Canvas(modifier = Modifier.size(18.dp)) {
+                                val stroke = 1.6.dp.toPx()
+                                val c = ProPalette.TopIconLight
+                                val y1 = size.height * 0.32f
+                                val y2 = size.height * 0.68f
+                                drawLine(c, Offset(0f, y1), Offset(size.width, y1), stroke, cap = StrokeCap.Round)
+                                drawCircle(c, radius = 2.6.dp.toPx(), center = Offset(size.width * 0.34f, y1))
+                                drawLine(c, Offset(0f, y2), Offset(size.width, y2), stroke, cap = StrokeCap.Round)
+                                drawCircle(c, radius = 2.6.dp.toPx(), center = Offset(size.width * 0.68f, y2))
+                            }
+                        }
+
+                        ProGraphiteCircleButton(
+                            size = 48.dp,
+                            highlighted = session.isManualMode,
+                            enabled = isProInteractive,
+                            onClick = {
+                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
+                                session.toggleManualMode()
+                                if (!session.isManualMode) {
+                                    manualFocusRingVisible = false
+                                }
+                            },
+                            modifier = Modifier.graphicsLayer {
+                                val p = seatTopLeftBtn2Anim.value.coerceIn(0f, 1.15f)
+                                val s = 0.72f + 0.28f * p
+                                scaleX = s
+                                scaleY = s
+                                translationY = (1f - p) * -18.dp.toPx()
+                            },
+                        ) {
+                            Text(
+                                text = if (session.isManualMode) "M" else "A",
+                                color = if (session.isManualMode) ProPalette.AmberGoldHud else ProPalette.ModeLetterLight,
+                                fontFamily = LifeFonts.TechMono,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                            )
+                        }
+                    }
+
+                    // 顶部电光紫 10 齿横向滚轮（+60ms 入槽 + 1.5 齿距自转）
+                    ProElectricPurpleLutWheel(
+                        width = screenW * 0.378f,
+                        height = 68.dp,
+                        enabled = isProInteractive,
+                        recessDepthProvider = { proExpandAnim.value.coerceIn(0f, 1f) },
+                        seatSpinOffsetProvider = { seatPurpleSpinAnim.value },
+                        tactile = tactile,
+                        onStepStyle = { delta -> session.stepStyle(delta) },
+                        onScrollActiveChanged = { active -> handleStyleScrollActive(active) },
+                        modifier = Modifier.graphicsLayer {
+                            val p = seatPurpleWheelAnim.value.coerceIn(0f, 1.15f)
+                            val s = 0.80f + 0.20f * p
+                            scaleX = s
+                            scaleY = s
+                            translationY = (1f - p) * -28.dp.toPx()
+                        },
+                    )
+
+                    // 顶部右侧烈焰橙红闪光拨杆（+95ms 入槽）
+                    ProMechanicalFlashSwitch(
+                        width = proSideColWidthDp,
+                        height = proTopDeckHeightDp,
+                        enabled = session.flashEnabled,
+                        interactive = isProInteractive,
+                        tactile = tactile,
+                        onToggle = { next ->
+                            if (next != session.flashEnabled) {
+                                session.setFlash(next)
+                            }
+                        },
+                        modifier = Modifier.graphicsLayer {
+                            val p = seatFlashToggleAnim.value.coerceIn(0f, 1.15f)
+                            val s = 0.78f + 0.22f * p
+                            scaleX = s
+                            scaleY = s
+                            translationY = (1f - p) * -24.dp.toPx()
+                        },
+                    )
+                }
+
+                // 中央占位（真实取景器由层 3 单一活 `CameraLiveViewfinder` 承载）
+                Spacer(modifier = Modifier.weight(1f))
+
+                // 底部触感甲板（左焦段滑槽 & 右琥珀滚轮 +130ms 入槽，居中快门由层 4 共享 180° 翻转快门承载）
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .width(proViewfinderWidthDp)
+                        .height(proShutterDiameterDp + 6.dp),
+                ) {
+                    ProVerticalZoomSlider(
+                        width = proSideColWidthDp,
+                        height = (proShutterDiameterDp - 8.dp).coerceAtLeast(106.dp),
+                        zoomRatio = session.zoomRatio,
+                        zoomLabel = session.currentZoomLabel(),
+                        interactive = isProInteractive,
+                        onStep = { dir ->
+                            val prevZoom = session.zoomRatio
+                            val nextZoom = session.cycleZoomPreset(dir)
+                            val actualDir = if (nextZoom >= prevZoom) 1 else -1
+                            triggerOpticalLensBounce(actualDir)
+                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
+                        },
+                        modifier = Modifier.graphicsLayer {
+                            val p = seatBottomSideAnim.value.coerceIn(0f, 1.15f)
+                            val s = 0.76f + 0.24f * p
+                            scaleX = s
+                            scaleY = s
+                            translationX = (1f - p) * -26.dp.toPx()
+                            translationY = (1f - p) * 20.dp.toPx()
+                        },
+                    )
+
+                    Spacer(modifier = Modifier.size(proShutterDiameterDp))
+
+                    ProAmberVerticalExposureWheel(
+                        width = proSideColWidthDp,
+                        height = (proShutterDiameterDp - 8.dp).coerceAtLeast(106.dp),
+                        enabled = isProInteractive,
+                        recessDepthProvider = { proExpandAnim.value.coerceIn(0f, 1f) },
+                        seatSpinOffsetProvider = { seatAmberSpinAnim.value },
+                        ambientGlowFactorProvider = { seatAmberGlowAnim.value },
+                        tactile = tactile,
+                        onStepExposure = { step -> session.stepExposure(step) },
+                        onScrollActiveChanged = { active -> handleExposureScrollActive(active) },
+                        modifier = Modifier.graphicsLayer {
+                            val p = seatBottomSideAnim.value.coerceIn(0f, 1.15f)
+                            val s = 0.76f + 0.24f * p
+                            scaleX = s
+                            scaleY = s
+                            translationX = (1f - p) * 26.dp.toPx()
+                            translationY = (1f - p) * 20.dp.toPx()
+                        },
+                    )
+                }
+            }
+        }
+
+        // =========================================================================
+        // 层 2（中层）：朱红壳体上下对开剥离（Mechanical Clamshell Split，p ∈ [0, 0.72]）
+        // =========================================================================
+        // 2A. 上片朱红外壳（向上物理滑离）
+        val splitYRatio = 0.56f
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(splitYRatio)
+                .align(Alignment.TopCenter)
+                .graphicsLayer {
+                    val splitP = CameraMotionTokens.clamshellSplitProgress(proExpandAnim.value)
+                    translationY = -splitP * size.height * 1.18f
+                }
+                .background(PicoPalette.BodyVermilion)
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                PicoPalette.HighlightRed.copy(alpha = 0.42f),
+                                Color.Transparent,
+                            ),
+                            startY = 0f,
+                            endY = 26.dp.toPx(),
+                        ),
+                    )
+                }
+                .statusBarsPadding()
+                .pointerInput(isPicoInteractive, onClose) {
+                    if (!isPicoInteractive) return@pointerInput
+                    detectVerticalDragGestures(
+                        onDragStart = { swipeDragY = 0f },
+                        onVerticalDrag = { _, dragAmount ->
+                            if (dragAmount > 0f) swipeDragY += dragAmount
+                        },
+                        onDragEnd = {
+                            if (swipeDragY > 140f && !session.isCapturing) {
+                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                onClose()
+                            }
+                            swipeDragY = 0f
+                        },
+                        onDragCancel = { swipeDragY = 0f },
+                    )
+                },
+        ) {
+            // 左上角深栗红凹印返回微标
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .pointerInput(isPicoInteractive) {
+                        if (!isPicoInteractive) return@pointerInput
+                        detectTapGestures {
+                            if (!session.isCapturing) {
+                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                onClose()
+                            }
+                        }
+                    },
+            ) {
+                Canvas(modifier = Modifier.size(16.dp)) {
+                    val sw = 1.8.dp.toPx()
+                    val path = Path().apply {
+                        moveTo(size.width * 0.2f, size.height * 0.35f)
+                        lineTo(size.width * 0.5f, size.height * 0.68f)
+                        lineTo(size.width * 0.8f, size.height * 0.35f)
+                    }
+                    drawPath(
+                        path = path,
+                        color = PicoPalette.DebossMaroon.copy(alpha = 0.72f),
+                        style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    )
+                }
+            }
+        }
+
+        // 2B. 下片朱红外壳（携暗梅托盘 #2D1C27 与左右键、专业机身拨片向下翻折滑出 rotationX = -12°）
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(1f - splitYRatio + 0.02f)
+                .align(Alignment.BottomCenter)
+                .graphicsLayer {
+                    cameraDistance = 14f * density
+                    transformOrigin = TransformOrigin(0.5f, 0f)
+                    val splitP = CameraMotionTokens.clamshellSplitProgress(proExpandAnim.value)
+                    translationY = splitP * size.height * 1.18f
+                    rotationX = -12f * splitP
+                }
+                .background(PicoPalette.BodyVermilion)
+                .navigationBarsPadding(),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 6.dp),
+            ) {
+                // R09.16 三键控制排左右键（居中快门由层 4 共享 180° 翻转快门承载）
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .height(90.dp),
+                ) {
+                    PicoOliveFlashButton(
+                        enabled = session.flashEnabled,
+                        interactive = isPicoInteractive,
+                        dischargePhaseProvider = { oliveFlashDischargeAnim.value },
+                        onClick = {
+                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
+                            session.toggleFlash()
+                        },
+                        modifier = Modifier.graphicsLayer {
+                            val pop = picoSideButtonsPopAnim.value.coerceIn(0f, 1.15f)
+                            val s = 0.72f + 0.28f * pop
+                            scaleX = s
+                            scaleY = s
+                            translationY = (1f - pop) * 18.dp.toPx()
+                        },
+                    )
+
+                    Spacer(modifier = Modifier.size(90.dp))
+
+                    PicoSilkscreenFlipButton(
+                        interactive = isPicoInteractive,
+                        onClick = {
+                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK)
+                            session.toggleLens()
+                        },
+                        modifier = Modifier.graphicsLayer {
+                            val pop = picoSideButtonsPopAnim.value.coerceIn(0f, 1.15f)
+                            val s = 0.72f + 0.28f * pop
+                            scaleX = s
+                            scaleY = s
+                            translationY = (1f - pop) * 18.dp.toPx()
+                        },
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // R11–R12 中央纯白衬线微标 + 右侧凹印机械展开拨片「专业机身 ⤢」
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 15.dp)
+                        .height(34.dp),
+                ) {
+                    Text(
+                        text = "人生相机",
+                        color = Color.White.copy(alpha = 0.94f),
+                        fontFamily = LifeFonts.DisplaySerif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp,
+                        letterSpacing = 1.6.sp,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+
+                    PicoProExpandPill(
+                        interactive = isPicoInteractive,
+                        onClick = {
+                            if (!session.isCapturing) {
+                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                onExpandToPro()
+                            }
+                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .graphicsLayer {
+                                val pop = picoSideButtonsPopAnim.value.coerceIn(0f, 1.15f)
+                                val s = 0.72f + 0.28f * pop
+                                scaleX = s
+                                scaleY = s
+                                translationY = (1f - pop) * 18.dp.toPx()
+                            },
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // 底部暗梅黑即影托盘（#2D1C27）
+                PicoPolaroidTrayPanel(
+                    memories = memories,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 15.dp)
+                        .graphicsLayer {
+                            val seat = picoTraySeatAnim.value.coerceIn(0f, 1.1f)
+                            translationY = (1f - seat) * 28.dp.toPx()
+                        },
+                )
+            }
+        }
+
+        // =========================================================================
+        // 层 3（核心共享层）：单一活的 `CameraLiveViewfinder` 实例（全程零重绑、零黑帧）
+        // =========================================================================
+        val viewfinderCenterYStartPx = with(LocalDensity.current) { (picoTopPaddingDp + picoOuterBezelDp * 0.5f).toPx() }
+        val viewfinderCenterYEndPx = with(LocalDensity.current) { (proViewfinderTopDp + proViewfinderHeightDp * 0.5f).toPx() }
+        val picoOuterBezelPx = with(LocalDensity.current) { picoOuterBezelDp.toPx() }
+        val picoInnerGlassPx = with(LocalDensity.current) { picoInnerGlassDp.toPx() }
+        val proVfW = with(LocalDensity.current) { proViewfinderActualWidthDp.toPx() }
+        val proVfH = with(LocalDensity.current) { proViewfinderHeightDp.toPx() }
+        val capsuleW = with(LocalDensity.current) { 122.dp.toPx() }
+        val capsuleH = with(LocalDensity.current) { 34.dp.toPx() }
+
+        // 动态圆角裁剪 Shape：仅在 graphicsLayer / Draw 阶段读取 Animatable.value，零 Composition 重组
+        val morphViewfinderClipShape = remember(picoInnerGlassPx, proVfW, proVfH, capsuleW, capsuleH) {
+            object : Shape {
+                override fun createOutline(
+                    size: Size,
+                    layoutDirection: LayoutDirection,
+                    density: Density,
+                ): Outline {
+                    val openP = picoOpenAnim.value.coerceIn(0f, 1f)
+                    val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+
+                    // 弹出期由顶部灵动岛胶囊撑开至 1:1 内玻璃，形变期由 1:1 内玻璃平滑延展至 3:4 CNC 满幅
+                    val picoW = CameraMotionTokens.lerp(capsuleW, picoInnerGlassPx, openP)
+                    val picoH = CameraMotionTokens.lerp(capsuleH, picoInnerGlassPx, openP)
+                    val targetW = CameraMotionTokens.lerp(picoW, size.width, morphP)
+                    val targetH = CameraMotionTokens.lerp(picoH, size.height, morphP)
+
+                    val cornerDp = CameraMotionTokens.lerp(
+                        CameraMotionTokens.lerp(17f, 21f, openP),
+                        9f,
+                        morphP,
+                    )
+                    val cr = with(density) { cornerDp.dp.toPx() }
+                    val left = (size.width - targetW) * 0.5f
+                    val top = (size.height - targetH) * 0.5f
+                    return Outline.Rounded(
+                        RoundRect(
+                            rect = Rect(left, top, left + targetW, top + targetH),
+                            cornerRadius = CornerRadius(cr, cr),
+                        ),
+                    )
+                }
+            }
+        }
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .size(width = proViewfinderActualWidthDp, height = proViewfinderHeightDp)
+                .graphicsLayer {
+                    val openP = picoOpenAnim.value.coerceIn(0f, 1f)
+                    val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+                    val startCenter = CameraMotionTokens.lerp(36.dp.toPx(), viewfinderCenterYStartPx, openP)
+                    val centerY = CameraMotionTokens.lerp(startCenter, viewfinderCenterYEndPx, morphP)
+                    translationY = centerY - size.height * 0.5f
+                },
+        ) {
+            // 3A. 外光学黑壳与同色深红柔影（Pico 外框 48.5dp / 黑框 77px → Pro CNC 齐平 9dp / 0dp）
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val openP = picoOpenAnim.value.coerceIn(0f, 1f)
+                val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+
+                val picoOuterW = CameraMotionTokens.lerp(capsuleW, picoOuterBezelPx, openP)
+                val picoOuterH = CameraMotionTokens.lerp(capsuleH, picoOuterBezelPx, openP)
+                val outerW = CameraMotionTokens.lerp(picoOuterW, size.width, morphP)
+                val outerH = CameraMotionTokens.lerp(picoOuterH, size.height, morphP)
+                val outerCorner = CameraMotionTokens.lerp(
+                    CameraMotionTokens.lerp(17f, 48.5f, openP),
+                    9f,
+                    morphP,
+                ).dp.toPx()
+
+                val left = (size.width - outerW) * 0.5f
+                val top = (size.height - outerH) * 0.5f
+
+                // Pico 形态下施加同色相深红柔影（形变期间平滑退去）
+                val redShadowAlpha = (1f - CameraMotionTokens.clamshellSplitProgress(morphP)).coerceIn(0f, 1f)
+                if (redShadowAlpha > 0.01f) {
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                PicoPalette.SoftShadowRed.copy(alpha = 0.55f * redShadowAlpha),
+                                PicoPalette.DeepShadowRed.copy(alpha = 0.72f * redShadowAlpha),
+                            ),
+                            startY = top + outerH * 0.45f,
+                            endY = top + outerH + 16.dp.toPx(),
+                        ),
+                        topLeft = Offset(left + 2.dp.toPx(), top + 10.dp.toPx()),
+                        size = Size(outerW - 4.dp.toPx(), outerH + 4.dp.toPx()),
+                        cornerRadius = CornerRadius(outerCorner, outerCorner),
+                    )
+                }
+
+                // 外光学黑壳体（#000000）
+                drawRoundRect(
+                    color = PicoPalette.OpticalBlack,
+                    topLeft = Offset(left, top),
+                    size = Size(outerW, outerH),
+                    cornerRadius = CornerRadius(outerCorner, outerCorner),
+                )
+
+                // Pico 1.8dp 微凸红塑料唇边 → Pro 1dp CNC 齐平倒角边线
+                if (redShadowAlpha > 0.01f) {
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                PicoPalette.HighlightRed.copy(alpha = redShadowAlpha),
+                                PicoPalette.BodyVermilion.copy(alpha = redShadowAlpha),
+                                PicoPalette.LipBottomRed.copy(alpha = redShadowAlpha),
+                            ),
+                        ),
+                        topLeft = Offset(left, top),
+                        size = Size(outerW, outerH),
+                        cornerRadius = CornerRadius(outerCorner, outerCorner),
+                        style = Stroke(width = 1.8.dp.toPx()),
+                    )
+                }
+                if (morphP > 0.2f) {
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black,
+                                Color(0xFF141116),
+                                Color.White.copy(alpha = 0.14f * morphP),
+                            ),
+                        ),
+                        topLeft = Offset(left, top),
+                        size = Size(outerW, outerH),
+                        cornerRadius = CornerRadius(outerCorner, outerCorner),
+                        style = Stroke(width = 1.dp.toPx()),
+                    )
+                }
+            }
+
+            // 3B. 单一活的 CameraLiveViewfinder 玻璃腔体（零重绑、支持焦段光学微弹与 Pico 弹出 18dp→0dp 去模糊）
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        clip = true
+                        shape = morphViewfinderClipShape
+                        val bounce = lensBounceScale.value
+                        scaleX = bounce
+                        scaleY = bounce
+                        // Pico 弹出期内玻璃 18dp → 0dp 光学去模糊（minSdk = 33 原生 RenderEffect）
+                        val blurDp = ((1f - picoOpenAnim.value.coerceIn(0f, 1f)) * 18f)
+                        renderEffect = if (blurDp > 0.5f) {
+                            val blurPx = blurDp.dp.toPx()
+                            AndroidRenderEffect.createBlurEffect(
+                                blurPx,
+                                blurPx,
+                                AndroidShader.TileMode.CLAMP,
+                            ).asComposeRenderEffect()
+                        } else {
+                            null
+                        }
+                    }
+                    .background(Color(0xFF0A0A0B)),
+            ) {
+                if (session.hasCameraPermission && session.cameraAvailable) {
+                    AndroidView(
+                        factory = { ctx ->
+                            PreviewView(ctx).apply {
+                                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                scaleType = PreviewView.ScaleType.FILL_CENTER
+                                previewViewRef = this
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(session, isProInteractive) {
+                                detectTapGestures { offset ->
+                                    if (isProInteractive && session.isManualMode) {
+                                        // M 模式下点击取景器对焦区呼出/收起 3D 珊瑚红手动对焦环
+                                        manualFocusRingVisible = !manualFocusRingVisible
+                                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.55f)
+                                    } else {
+                                        focusPoint = offset
+                                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.45f)
+                                        previewViewRef?.let { pv ->
+                                            session.focusAt(pv, offset.x, offset.y)
+                                        }
+                                    }
+                                }
+                            },
+                    )
+                } else {
+                    SharedViewfinderFallback(
+                        hasPermission = session.hasCameraPermission,
+                        onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                        onOpenGallery = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                    )
+                }
+
+                // 实时胶片色调 + Pro 3×3 九宫格构图线（紫轮滚动柔隐、快门黑幕瞬灭）+ 自动对焦准星
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val style = session.currentStyle
+                    if (style.overlayAlpha > 0.005f) {
+                        drawRect(color = style.overlayTint.copy(alpha = style.overlayAlpha))
+                    }
+
+                    val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+                    val curtainAlpha = shutterCurtainAlpha.value
+                    // 仅在 Pro 态展开后显现 3×3 构图线；快门黑幕闭合瞬间瞬灭
+                    val gridAlpha = (CameraMotionTokens.segmentProgress(morphP, 0.55f, 1f) *
+                        gridDimAnim.value *
+                        (if (curtainAlpha > 0.15f) 0f else 1f) * 0.45f).coerceIn(0f, 0.45f)
+                    if (gridAlpha > 0.01f) {
+                        val gridColor = ProPalette.GridLine.copy(alpha = gridAlpha)
+                        val sw = 1f
+                        val w3 = size.width / 3f
+                        val h3 = size.height / 3f
+                        drawLine(gridColor, Offset(w3, 0f), Offset(w3, size.height), sw)
+                        drawLine(gridColor, Offset(w3 * 2f, 0f), Offset(w3 * 2f, size.height), sw)
+                        drawLine(gridColor, Offset(0f, h3), Offset(size.width, h3), sw)
+                        drawLine(gridColor, Offset(0f, h3 * 2f), Offset(size.width, h3 * 2f), sw)
+                    }
+
+                    focusPoint?.let { fp ->
+                        if (morphP < 0.5f) {
+                            drawCircle(
+                                color = PicoPalette.ShutterOrange,
+                                radius = 18.dp.toPx(),
+                                center = fp,
+                                style = Stroke(width = 1.6.dp.toPx()),
+                            )
+                            drawCircle(color = Color.White, radius = 2.dp.toPx(), center = fp)
+                        } else {
+                            val half = 20.dp.toPx()
+                            drawRoundRect(
+                                color = ProPalette.AmberGoldHud,
+                                topLeft = Offset(fp.x - half, fp.y - half),
+                                size = Size(half * 2f, half * 2f),
+                                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                                style = Stroke(width = 1.5.dp.toPx()),
+                            )
+                        }
+                    }
+
+                    // 机械黑幕快门脉冲（含 Pico 弹出期黑幕光圈开启）
+                    val entryCurtain = (1f - picoOpenAnim.value.coerceIn(0f, 1f)) * 0.85f
+                    val totalBlack = maxOf(curtainAlpha, entryCurtain).coerceIn(0f, 1f)
+                    if (totalBlack > 0.005f) {
+                        drawRect(color = Color.Black.copy(alpha = totalBlack))
+                    }
+                    val pulse = viewfinderPulseAlpha.value.coerceIn(0f, 0.25f)
+                    if (pulse > 0.005f) {
+                        drawRect(color = Color(0xFFFFF6E8).copy(alpha = pulse))
+                    }
+                }
+
+                // 顶部 R05 瞬态 STYLE 刻度尺（紫色滚轮滚动时 0–67ms 弹显）
+                if (styleScrollActive || styleHudAnim.value > 0.01f) {
+                    ProStyleRulerHud(
+                        style = session.currentStyle,
+                        styleIndex = session.styleIndex,
+                        progressProvider = { styleHudAnim.value },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 10.dp),
+                    )
+                }
+
+                // 右侧竖向瞬态 EV 刻度尺（琥珀曝光滚轮活跃时弹显）
+                if (exposureScrollActive || evHudAnim.value > 0.01f) {
+                    ProVerticalEvRulerHud(
+                        exposureIndex = session.exposureIndex,
+                        exposureEv = session.exposureEv,
+                        progressProvider = { evHudAnim.value },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 10.dp),
+                    )
+                }
+
+                // M 模式 3D 珊瑚红 24 齿手动对焦环（FocusGearRingShader 两段式 167ms 弹出）
+                if (isProInteractive && session.isManualMode) {
+                    ProManualFocusGearOverlay(
+                        visible = manualFocusRingVisible,
+                        initialFocusNormalized = session.manualFocusNormalized,
+                        tactile = tactile,
+                        onFocusNormalizedChanged = { norm ->
+                            session.updateManualFocus(norm, previewViewRef)
+                        },
+                        onDismiss = { manualFocusRingVisible = false },
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+
+                // 底部 R12 等宽 JetBrainsMono 参数 HUD（+160ms 上浮点亮）
+                if (proExpandAnim.value > 0.35f || seatBottomHudAnim.value > 0.02f) {
+                    ProViewfinderBottomHud(
+                        exposureIndex = session.exposureIndex,
+                        shutterSpeed = session.currentShutterSpeedLabel(),
+                        iso = session.currentIsoLabel(),
+                        kelvin = session.currentKelvinLabel(),
+                        exposureActive = exposureScrollActive,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                val p = seatBottomHudAnim.value.coerceIn(0f, 1.1f)
+                                translationY = (1f - p) * 24.dp.toPx()
+                                alpha = p.coerceIn(0f, 1f)
+                            }
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        ProPalette.CncWellDeep.copy(alpha = 0.82f),
+                                    ),
+                                ),
+                            )
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                    )
+                }
+            }
+        }
+
+        // =========================================================================
+        // 层 4（最顶实体层）：共享快门 180° 3D 翻转变形（Coin-Flip Hardware Morph，p ∈ [0.05, 0.85]）
+        // 橘橙球面快门（Ø 77dp / 底座 90dp）沿中轴下移并放大至陶瓷白 `+` 快门（Ø 148dp），
+        // 在 p ∈ [0.15, 0.75] 绕 X 轴翻转 0° → 180°，过 90° 无缝翻出背面陶瓷白 `+` 键帽落入 #050004 深凹基坑
+        // =========================================================================
+        val picoShutterCenterYPx = with(LocalDensity.current) { picoShutterCenterYDp.toPx() }
+        val proShutterCenterYPx = with(LocalDensity.current) { proShutterCenterYDp.toPx() }
+        val picoBaseScale = 90.dp / proShutterDiameterDp
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .size(proShutterDiameterDp)
+                .graphicsLayer {
+                    cameraDistance = 14f * density
+                    val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+                    val moveP = CameraMotionTokens.shutterMorphProgress(morphP)
+                    val pop = if (morphP < 0.05f) picoShutterPopAnim.value.coerceIn(0f, 1.15f) else 1f
+
+                    val centerY = CameraMotionTokens.lerp(picoShutterCenterYPx, proShutterCenterYPx, moveP)
+                    translationY = centerY - size.height * 0.5f + (1f - pop) * 18.dp.toPx()
+
+                    val targetScale = CameraMotionTokens.lerp(picoBaseScale, 1f, moveP) * (0.72f + 0.28f * pop)
+                    scaleX = targetScale
+                    scaleY = targetScale
+
+                    rotationX = CameraMotionTokens.shutterFlipAngleDeg(morphP)
+                }
+                .pointerInput(isProInteractive, isPicoInteractive) {
+                    detectTapGestures(
+                        onPress = {
+                            val pressSpring = if (proExpandAnim.value >= 0.5f) {
+                                CameraMotionTokens.ProShutterPressSpring
+                            } else {
+                                CameraMotionTokens.PicoShutterPressSpring
+                            }
+                            val reboundSpring = if (proExpandAnim.value >= 0.5f) {
+                                CameraMotionTokens.ProShutterReboundSpring
+                            } else {
+                                CameraMotionTokens.PicoShutterReboundSpring
+                            }
+                            scope.launch { shutterPressAnim.animateTo(1f, pressSpring) }
+                            val released = tryAwaitRelease()
+                            scope.launch { shutterPressAnim.animateTo(0f, reboundSpring) }
+                            if (released) triggerCapture()
+                        },
+                    )
+                },
+        ) {
+            // 正面：Pico 橘橙球面快门（rotationX < 90° 可见）
+            PicoOrangeShutterCap(
+                pressProgressProvider = { shutterPressAnim.value },
+                strobeIntensityProvider = { picoStrobeAnim.value },
+                baseRingScaleProvider = { 1f - CameraMotionTokens.segmentProgress(proExpandAnim.value, 0.05f, 0.45f) },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val isBack = CameraMotionTokens.isProShutterBackVisible(proExpandAnim.value)
+                        alpha = if (isBack) 0f else 1f
+                    },
+            )
+
+            // 背面：陶瓷白 `+` 实体快门（rotationX >= 90° 瞬间无缝翻出，内部反旋 180° 保证正向落入基坑）
+            ProCeramicWhiteShutterCap(
+                pressProgressProvider = { shutterPressAnim.value },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        rotationX = 180f
+                        val isBack = CameraMotionTokens.isProShutterBackVisible(proExpandAnim.value)
+                        alpha = if (isBack) 1f else 0f
+                    },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SharedViewfinderFallback(
+    hasPermission: Boolean,
+    onRequestPermission: () -> Unit,
+    onOpenGallery: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(14.dp),
+    ) {
+        Text(
+            text = if (hasPermission) "未检测到相机硬件" else "需要相机权限",
+            color = Color.White.copy(alpha = 0.84f),
+            fontFamily = LifeFonts.DisplaySerif,
+            fontSize = 12.sp,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(PicoPalette.ShutterOrange)
+                .pointerInput(hasPermission) {
+                    detectTapGestures {
+                        if (hasPermission) onOpenGallery() else onRequestPermission()
+                    }
+                }
+                .padding(horizontal = 14.dp, vertical = 7.dp),
+        ) {
+            Text(
+                text = if (hasPermission) "从相册选图" else "开启相机",
+                color = Color.White,
+                fontFamily = LifeFonts.DisplaySerif,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}

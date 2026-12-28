@@ -9,11 +9,14 @@ import com.lifecamera.app.data.PersistedStore
 import com.lifecamera.app.data.UnlockedBadge
 import com.lifecamera.app.shaders.BrushedMetalShader
 import com.lifecamera.app.shaders.DarkroomDevelopShader
+import com.lifecamera.app.shaders.FocusGearRingShader
+import com.lifecamera.app.shaders.KnurledCylinderWheelShader
 import com.lifecamera.app.shaders.MedallionShader
 import com.lifecamera.app.shaders.MetalFinish
 import com.lifecamera.app.shaders.PageCurlShader
 import com.lifecamera.app.shaders.PaperFiberShader
 import com.lifecamera.app.shaders.WalnutDeskShader
+import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.components.RiveMechanicalState
 import com.lifecamera.app.ui.components.computeTriggersToFire
 import com.lifecamera.app.ui.motion.LifeCameraMotion
@@ -396,5 +399,150 @@ class LifeCameraUnitTest {
         session.finishCapture()
         assertTrue(session.tryBeginCapture())
         session.finishCapture()
+
+        // 第二阶段：单活 SHARED 共享取景器与手动对焦归一化钳位
+        session.updateActiveOwner(com.lifecamera.app.ui.camera.CameraSurfaceOwner.SHARED)
+        assertEquals(com.lifecamera.app.ui.camera.CameraSurfaceOwner.SHARED, session.activeSurfaceOwner)
+        session.updateManualFocus(-0.4f)
+        assertEquals(0f, session.manualFocusNormalized, 0.0001f)
+        session.updateManualFocus(1.6f)
+        assertEquals(1f, session.manualFocusNormalized, 0.0001f)
+        session.updateManualFocus(0.42f)
+        assertEquals(0.42f, session.manualFocusNormalized, 0.0001f)
+    }
+
+    @Test
+    fun cameraMotionTokensMatchMeasuredPhase2SpringSpecs() {
+        // Pico 进出场
+        assertEquals(0.78f, CameraMotionTokens.PicoEntrySpring.dampingRatio, 0.0001f)
+        assertEquals(340f, CameraMotionTokens.PicoEntrySpring.stiffness, 0.0001f)
+        assertEquals(0.88f, CameraMotionTokens.PicoRetractSpring.dampingRatio, 0.0001f)
+        assertEquals(780f, CameraMotionTokens.PicoRetractSpring.stiffness, 0.0001f)
+        assertEquals(0.66f, CameraMotionTokens.PicoControlsPopSpring.dampingRatio, 0.0001f)
+        assertEquals(560f, CameraMotionTokens.PicoControlsPopSpring.stiffness, 0.0001f)
+        assertEquals(0.90f, CameraMotionTokens.PicoShutterPressSpring.dampingRatio, 0.0001f)
+        assertEquals(1800f, CameraMotionTokens.PicoShutterPressSpring.stiffness, 0.0001f)
+        assertEquals(0.58f, CameraMotionTokens.PicoShutterReboundSpring.dampingRatio, 0.0001f)
+        assertEquals(900f, CameraMotionTokens.PicoShutterReboundSpring.stiffness, 0.0001f)
+        assertEquals(0.62f, CameraMotionTokens.PolaroidReleaseSnapSpring.dampingRatio, 0.0001f)
+        assertEquals(520f, CameraMotionTokens.PolaroidReleaseSnapSpring.stiffness, 0.0001f)
+
+        // Pico ↔ (Not Boring) 连续实体形变
+        assertEquals(0.78f, CameraMotionTokens.DualMorphExpandSpring.dampingRatio, 0.0001f)
+        assertEquals(360f, CameraMotionTokens.DualMorphExpandSpring.stiffness, 0.0001f)
+        assertEquals(0.82f, CameraMotionTokens.DualMorphCollapseSpring.dampingRatio, 0.0001f)
+        assertEquals(440f, CameraMotionTokens.DualMorphCollapseSpring.stiffness, 0.0001f)
+        assertEquals(0.72f, CameraMotionTokens.ProDeckSeatSpring.dampingRatio, 0.0001f)
+        assertEquals(540f, CameraMotionTokens.ProDeckSeatSpring.stiffness, 0.0001f)
+
+        // (Not Boring) Camera 逐控件弹簧
+        assertEquals(0.72f, CameraMotionTokens.WheelDetentSnapSpring.dampingRatio, 0.0001f)
+        assertEquals(700f, CameraMotionTokens.WheelDetentSnapSpring.stiffness, 0.0001f)
+        assertEquals(0.68f, CameraMotionTokens.FlashToggleThrowSpring.dampingRatio, 0.0001f)
+        assertEquals(950f, CameraMotionTokens.FlashToggleThrowSpring.stiffness, 0.0001f)
+        assertEquals(0.70f, CameraMotionTokens.ZoomTrackSlideSpring.dampingRatio, 0.0001f)
+        assertEquals(850f, CameraMotionTokens.ZoomTrackSlideSpring.stiffness, 0.0001f)
+        assertEquals(0.62f, CameraMotionTokens.OpticalLensBounceSpring.dampingRatio, 0.0001f)
+        assertEquals(600f, CameraMotionTokens.OpticalLensBounceSpring.stiffness, 0.0001f)
+        assertEquals(0.92f, CameraMotionTokens.ProShutterPressSpring.dampingRatio, 0.0001f)
+        assertEquals(1600f, CameraMotionTokens.ProShutterPressSpring.stiffness, 0.0001f)
+        assertEquals(0.56f, CameraMotionTokens.ProShutterReboundSpring.dampingRatio, 0.0001f)
+        assertEquals(880f, CameraMotionTokens.ProShutterReboundSpring.stiffness, 0.0001f)
+        assertEquals(0.65f, CameraMotionTokens.FocusRingScaleSpring.dampingRatio, 0.0001f)
+        assertEquals(800f, CameraMotionTokens.FocusRingScaleSpring.stiffness, 0.0001f)
+        assertEquals(0.75f, CameraMotionTokens.FocusRingToothExtrudeSpring.dampingRatio, 0.0001f)
+        assertEquals(900f, CameraMotionTokens.FocusRingToothExtrudeSpring.stiffness, 0.0001f)
+
+        // 缓动边界值
+        assertEquals(0f, CameraMotionTokens.PolaroidMotorFeedEasing.transform(0f), 0.001f)
+        assertEquals(1f, CameraMotionTokens.PolaroidMotorFeedEasing.transform(1f), 0.001f)
+        assertEquals(0f, CameraMotionTokens.HudSnapInEasing.transform(0f), 0.001f)
+        assertEquals(1f, CameraMotionTokens.HudSnapInEasing.transform(1f), 0.001f)
+        assertEquals(0f, CameraMotionTokens.HudFadeOutEasing.transform(0f), 0.001f)
+        assertEquals(1f, CameraMotionTokens.HudFadeOutEasing.transform(1f), 0.001f)
+    }
+
+    @Test
+    fun dualMorphSegmentAndShutterFlipMathAreContinuousAndReversible() {
+        // 朱红壳体上下对开 [0, 0.72]
+        assertEquals(0f, CameraMotionTokens.clamshellSplitProgress(0f), 0.0001f)
+        assertEquals(0.5f, CameraMotionTokens.clamshellSplitProgress(0.36f), 0.001f)
+        assertEquals(1f, CameraMotionTokens.clamshellSplitProgress(0.72f), 0.0001f)
+        assertEquals(1f, CameraMotionTokens.clamshellSplitProgress(1f), 0.0001f)
+
+        // 快门位移 [0.05, 0.85]
+        assertEquals(0f, CameraMotionTokens.shutterMorphProgress(0.02f), 0.0001f)
+        assertEquals(0.5f, CameraMotionTokens.shutterMorphProgress(0.45f), 0.001f)
+        assertEquals(1f, CameraMotionTokens.shutterMorphProgress(0.85f), 0.0001f)
+
+        // 快门 180° 翻转 [0.15, 0.75]，过 0.45f（90°）翻出陶瓷白背面
+        assertEquals(0f, CameraMotionTokens.shutterFlipAngleDeg(0.15f), 0.001f)
+        assertEquals(90f, CameraMotionTokens.shutterFlipAngleDeg(0.45f), 0.001f)
+        assertEquals(180f, CameraMotionTokens.shutterFlipAngleDeg(0.75f), 0.001f)
+        assertFalse(CameraMotionTokens.isProShutterBackVisible(0.44f))
+        assertTrue(CameraMotionTokens.isProShutterBackVisible(0.45f))
+        assertTrue(CameraMotionTokens.isProShutterBackVisible(0.90f))
+
+        // 机械卡扣双向越界检测
+        assertTrue(CameraMotionTokens.didCrossThreshold(0.42f, 0.46f, 0.45f))
+        assertTrue(CameraMotionTokens.didCrossThreshold(0.48f, 0.43f, 0.45f))
+        assertFalse(CameraMotionTokens.didCrossThreshold(0.20f, 0.40f, 0.45f))
+        assertFalse(CameraMotionTokens.didCrossThreshold(0.50f, 0.80f, 0.45f))
+    }
+
+    @Test
+    fun wheelDetentSnapZoomSquashFocusRingAndPolaroidMathFollowSpec() {
+        // 滚轮棘轮吸附与档位索引
+        val step = CameraMotionTokens.PURPLE_WHEEL_DETENT_RAD
+        assertEquals(0, CameraMotionTokens.wheelAngleToDetentIndex(step * 0.3f, step))
+        assertEquals(1, CameraMotionTokens.wheelAngleToDetentIndex(step * 0.6f, step))
+        assertEquals(-2, CameraMotionTokens.wheelAngleToDetentIndex(-step * 1.8f, step))
+        assertEquals(step * 2f, CameraMotionTokens.snapWheelAngleToDetent(step * 2.35f, step), 0.0001f)
+        assertEquals(-step, CameraMotionTokens.snapWheelAngleToDetent(-step * 0.7f, step), 0.0001f)
+
+        // 焦段滑帽速度挤压形变（scaleX = 1 - 0.04*v, scaleY = 1 + 0.04*v）
+        val (sxIdle, syIdle) = CameraMotionTokens.computeZoomSquashScale(0f)
+        assertEquals(1f, sxIdle, 0.0001f)
+        assertEquals(1f, syIdle, 0.0001f)
+        val (sxFast, syFast) = CameraMotionTokens.computeZoomSquashScale(1.0f)
+        assertEquals(0.96f, sxFast, 0.0001f)
+        assertEquals(1.04f, syFast, 0.0001f)
+
+        // 3D 珊瑚红对焦环弧度 → 1.4m — ∞ 映射
+        assertEquals(0f, CameraMotionTokens.focusAngleToDistanceNormalized(-0.5f), 0.0001f)
+        assertEquals(0.5f, CameraMotionTokens.focusAngleToDistanceNormalized((2.0 * Math.PI / 3.0).toFloat()), 0.001f)
+        assertEquals(1f, CameraMotionTokens.focusAngleToDistanceNormalized((4.0 * Math.PI / 3.0).toFloat()), 0.001f)
+        assertEquals("1.4m", CameraMotionTokens.formatFocusDistanceLabel(0f))
+        assertEquals("∞", CameraMotionTokens.formatFocusDistanceLabel(1f))
+
+        // 拍立得 3D 梯形透视卷曲角：16° → 6°
+        assertEquals(16f, CameraMotionTokens.polaroidFeedRotationX(0f), 0.001f)
+        assertEquals(11f, CameraMotionTokens.polaroidFeedRotationX(0.5f), 0.001f)
+        assertEquals(6f, CameraMotionTokens.polaroidFeedRotationX(1f), 0.001f)
+    }
+
+    @Test
+    fun phase2CameraAgslShadersFollowUniformAndGeometryContracts() {
+        val wheelSrc = KnurledCylinderWheelShader.SOURCE
+        assertTrue(wheelSrc.contains("uniform float2 uResolution;"))
+        assertTrue(wheelSrc.contains("uniform float uWheelAngleRad;"))
+        assertTrue(wheelSrc.contains("uniform float uOrientation;"))
+        assertTrue(wheelSrc.contains("uniform float uRibCount;"))
+        assertTrue(wheelSrc.contains("uniform float uRecessDepth;"))
+        assertTrue(wheelSrc.contains("uniform float uAmbientGlow;"))
+        assertTrue(wheelSrc.contains("uniform float3 uColorRidge;"))
+        assertTrue(wheelSrc.contains("uniform float3 uColorMid;"))
+        assertTrue(wheelSrc.contains("uniform float3 uColorValley;"))
+        assertTrue(wheelSrc.contains("asin(clampedAxis)"))
+        assertTrue(wheelSrc.contains("cos(theta)"))
+        assertTrue(wheelSrc.contains("half4 main(float2"))
+
+        val ringSrc = FocusGearRingShader.SOURCE
+        assertTrue(ringSrc.contains("uniform float2 uResolution;"))
+        assertTrue(ringSrc.contains("uniform float uRingAngleRad;"))
+        assertTrue(ringSrc.contains("uniform float uToothExtrusion;"))
+        assertTrue(ringSrc.contains("uniform float uRingScale;"))
+        assertTrue(ringSrc.contains("* 24.0"))
+        assertTrue(ringSrc.contains("half4 main(float2"))
     }
 }
