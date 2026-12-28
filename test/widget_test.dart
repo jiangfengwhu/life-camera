@@ -51,6 +51,11 @@ void main() {
       const MethodChannel('dev.fluttercommunity.plus/sensors/accelerometer'),
       (call) async => null,
     );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('dev.fluttercommunity.plus/sensors/method'),
+      (call) async => null,
+    );
   });
 
   group('100 Life Experiences Cloud Manifest & Decision Engine', () {
@@ -595,6 +600,96 @@ void main() {
         );
         expect(find.text('人生相机 · 珍藏印记'), findsOneWidget);
         _assertNoLegacyBrandOrTotalExposed();
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        store.dispose();
+      },
+    );
+  });
+
+  group('核心任务四 · 内嵌实时相机取景框与无硬件优雅降级回归测试', () {
+    testWidgets(
+      'embeds viewfinder directly, removes hardcoded sample photos, degrades to frosted empty-lens state cleanly, and handles lifecycle + gallery actions safely',
+      (tester) async {
+        tester.view.devicePixelRatio = 3.0;
+        tester.view.physicalSize = const Size(1080, 2400);
+        addTearDown(tester.view.reset);
+
+        final store = VestigeStore(
+          enableAutoCloudSync: false,
+          decisionModel: const LocalSemanticDecisionModel(
+            simulatedLatency: Duration.zero,
+          ),
+        );
+        await tester.runAsync(() => store.bootstrap());
+
+        await tester.pumpWidget(VestigeApp(store: store));
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // Open 3D Mechanical Camera Back
+        await tester.tap(find.byKey(const Key('desk_obj_camera')));
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+
+        // Viewfinder degrades cleanly to frosted-glass darkroom empty-lens fallback
+        expect(
+          find.byKey(const Key('darkroom_anodized_viewfinder')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('viewfinder_empty_lens_fallback')),
+          findsOneWidget,
+        );
+        expect(find.text('暗房空镜待命'), findsOneWidget);
+        expect(
+          find.byKey(const Key('viewfinder_empty_gallery_btn')),
+          findsOneWidget,
+        );
+        expect(find.text('从相册选图'), findsOneWidget);
+
+        // No hardcoded _kFilmSamples titles should appear in the camera viewfinder
+        expect(find.text('山巅破晓'), findsNothing);
+        expect(find.text('海边日落'), findsNothing);
+        expect(find.text('初雪清晨'), findsNothing);
+        expect(find.text('初次远行'), findsNothing);
+
+        // Tapping gallery CTA, rocker switch, and slide toggle must not crash in test env
+        await tester.tap(find.byKey(const Key('viewfinder_empty_gallery_btn')));
+        await tester.pump(const Duration(milliseconds: 120));
+        await tester.tap(find.byKey(const Key('darkroom_mode_rocker')));
+        await tester.pump(const Duration(milliseconds: 120));
+        await tester.tap(find.byKey(const Key('darkroom_slide_toggle')));
+        await tester.pump(const Duration(milliseconds: 120));
+
+        // Film stock wheel cycles analog emulsion presets (01A -> 02A -> 03A)
+        expect(find.textContaining('01A'), findsWidgets);
+        await tester.drag(
+          find.byKey(const Key('darkroom_haptic_film_dial')),
+          const Offset(-64, 0),
+        );
+        await tester.pump(const Duration(milliseconds: 220));
+        expect(find.textContaining('02A'), findsWidgets);
+        expect(find.textContaining('鎏金暖卷'), findsWidgets);
+
+        // Simulate app lifecycle pause & resume cleanly
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump(const Duration(milliseconds: 100));
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(
+          find.byKey(const Key('viewfinder_empty_lens_fallback')),
+          findsOneWidget,
+        );
+
+        // Close camera back cleanly
+        await tester.tap(find.byKey(const Key('darkroom_close_btn')));
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 300));
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();

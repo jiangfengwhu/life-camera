@@ -438,9 +438,28 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
     if (entry?.photoAsset != null && entry!.photoAsset!.isNotEmpty) {
       return Image.asset(entry.photoAsset!, fit: BoxFit.cover);
     }
-    return Image.asset(
-      'assets/samples/sample_sea_sunset.png',
-      fit: BoxFit.cover,
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFF231C1A),
+            Color(0xFF332622),
+            Color(0xFF161312),
+          ],
+        ),
+      ),
+      child: Center(
+        child: Text(
+          'SILVER HALIDE',
+          style: VestigeTokens.darkArchivalMeta.copyWith(
+            fontSize: 10,
+            letterSpacing: 3.0,
+            color: VestigeTokens.shimmerGold.withValues(alpha: 0.48),
+          ),
+        ),
+      ),
     );
   }
 
