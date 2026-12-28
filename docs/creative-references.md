@@ -11,10 +11,11 @@
 | 应用 | 核心参考点 | 60fps.design 页面 | 视频直链（MP4） |
 | --- | --- | --- | --- |
 | **(Not Boring) Camera** | 3D 机械相机背板、实体滚轮、对焦环与硬件弹性反馈 | https://60fps.design/apps/not-boring-camera | https://video.gumlet.io/66b49d08225b7b88f78b7b44/68412d36ed94500acc2f08dd/main.mp4 |
-| **Pico Cam** | 下拉实体相机机身 + 物理槽口出片与渐进显影 | https://60fps.design/apps/pico-cam | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6a3622125c94624b7754907f/main.mp4 |
+| **Pico Cam** | 单一高纯度标志色 + 深邃光学黑取景框 + 物理槽口出片与渐进显影 | https://60fps.design/apps/pico-cam | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6a3622125c94624b7754907f/main.mp4 |
 | **Roll Camera** | 3D 实体盒盖掀开、胶卷罐弹出与装入机制 | https://60fps.design/apps/roll-camera | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6a016437347cfac89d934611/main.mp4 |
 | **Biscuit Camera** | 相机画框形态与动态取景色彩呼应 | https://60fps.design/apps/biscuit-camera | https://video.gumlet.io/66b49d08225b7b88f78b7b44/698750634db88a967f4cba2b/main.mp4 |
 | **Halide Mark II** | 专业光学取景框与克制触感控件 | https://60fps.design/apps/halide-mark-ii | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66be40a0131e88d4acae0b7b/main.mp4 |
+| **Binsoo** | 极简相纸质感与轻量滤镜操控面板 | https://60fps.design/apps/binsoo | 参见 60fps.design 页面 |
 
 ---
 
@@ -22,7 +23,7 @@
 
 | 应用 | 核心参考点 | 60fps.design 页面 | 视频直链（MP4） |
 | --- | --- | --- | --- |
-| **Retro** | 真实 3D 纸张卷边翻页、柱面折痕高光与圆形徽章物理弹出 | https://60fps.design/apps/retro | 纸张翻页：https://video.gumlet.io/66b49d08225b7b88f78b7b44/66b5f9f7225b7b88f794e061/main.mp4<br>圆形物件弹出：https://video.gumlet.io/66b49d08225b7b88f78b7b44/696c8ceb05ff587e8d288e4d/main.mp4 |
+| **Retro** | 真实 3D 纸张卷边翻页、极净暖白排版、柱面折痕高光与圆形徽章物理弹出 | https://60fps.design/apps/retro | 纸张翻页：https://video.gumlet.io/66b49d08225b7b88f78b7b44/66b5f9f7225b7b88f794e061/main.mp4<br>圆形物件弹出：https://video.gumlet.io/66b49d08225b7b88f78b7b44/696c8ceb05ff587e8d288e4d/main.mp4 |
 | **Unfold** | 画册拼贴排版、相纸边框与视觉层次 | https://60fps.design/apps/unfold | https://video.gumlet.io/66b49d08225b7b88f78b7b44/67bdf4784d0a34254a956402/main.mp4 |
 | **Apple Photos** | 原生相册手势与画幅焦点交互 | https://60fps.design/apps/photos | https://video.gumlet.io/66b49d08225b7b88f78b7b44/67601ea84d77f4a9e921b093/main.mp4 |
 
@@ -32,16 +33,21 @@
 
 | 应用 | 核心参考点 | 60fps.design 页面 | 视频直链（MP4） |
 | --- | --- | --- | --- |
-| **Ben Journal** | 手写墨迹落字与极简桌面悬浮卡片 | https://60fps.design/apps/ben-journal | https://video.gumlet.io/66b49d08225b7b88f78b7b44/69343a3503bcee22ddd040bf/main.mp4 |
+| **Ben Journal** | 错落拍立得相片、顶部高饱和单色便签色条、手写墨迹落字与极净桌面悬浮卡片 | https://60fps.design/apps/ben-journal | 桌面手账：https://video.gumlet.io/66b49d08225b7b88f78b7b44/69343a3503bcee22ddd040bf/main.mp4<br>错落拍立得与便签（Splash/Weather）：https://video.gumlet.io/66b49d08225b7b88f78b7b44/69343a35491e9c48bfb15b4e/main.mp4 |
+| **Canopi** | 极净纯白画布、大胆杂志级日期排印、灵动多巴胺彩色贴纸/印章与克制单色主胶囊按钮 | https://60fps.design/apps/canopi | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66e3c93c98a6ede244acd8a3/main.mp4 |
 | **Bear** | 高克制编辑排版、留白呼吸感与下拉交互 | https://60fps.design/apps/bear | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6718ee95f6cc61d7e4facedd/main.mp4 |
+| **Craft** | 极净纯白悬浮卡片、细线层级与克制留白设置表单 | https://60fps.design/apps/craft | 参见 60fps.design 页面 |
+| **Amie** | 高呼吸感极简日程卡片、克制色彩点睛与干脆利落的微动效开关 | https://60fps.design/apps/amie | 参见 60fps.design 页面 |
 | **Dayrise** | 实体横向日期刻度尺与层叠景深卡片 | https://60fps.design/apps/dayrise | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6b005eb698a74c685f8a4d86/main.mp4 |
 
 ---
 
-## 4. 拟物器物、物理阻尼与无渐隐转场（Tactile & Motion）
+## 4. 拟物器物、3D 金属徽章与无渐隐转场（Tactile & Motion）
 
 | 应用 | 核心参考点 | 60fps.design 页面 | 视频直链（MP4） |
 | --- | --- | --- | --- |
+| **Apple Fitness** | 博物馆级 3D 金属珐琅徽章高定展示与立体倒角高光 | https://60fps.design/apps/fitness | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66b59c9b371d29849d81d155/main.mp4 |
+| **Any Distance** | 3D 金属徽章高光翻转、极克制纸屑微光与极简信息层次 | https://60fps.design/apps/any-distance | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66b4d20e61d73e2622b3e554/main.mp4 |
 | **District** | 机械光圈快门帘幕与 3D 空间推入转场 | https://60fps.design/apps/district | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6b2a803d0775a9b97bbef0ed/main.mp4 |
 | **Baristro** | 3D 金属旋钮物理弹簧阻尼与刻度吸附 | https://60fps.design/apps/baristro | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6b005eb6c442db95b94578c4/main.mp4 |
 | **(Not Boring) Vibes** | 连续 3D 景深推进沉浸转场 | https://60fps.design/apps/not-boring-vibes | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66b8e62f9672bd0f1452bd5d/main.mp4 |
