@@ -43,47 +43,47 @@ void main() {
   vec2 frag = FlutterFragCoord().xy;
   vec2 uv = frag / max(uSize, vec2(1.0));
 
-  // Warm museum cotton rag paper base tone (#EAE1D2)
-  vec3 warmIvory = vec3(0.922, 0.888, 0.832);
-  vec3 agedCream = vec3(0.878, 0.834, 0.768);
-  vec3 paper = mix(warmIvory, agedCream, smoothstep(0.0, 1.0, uv.y * 0.75 + uv.x * 0.25));
+  // Warm ivory Xuan paper gallery base tone (#F7F4EE -> #F1ECE2)
+  vec3 warmIvory = vec3(0.969, 0.957, 0.933);
+  vec3 softXuan = vec3(0.945, 0.925, 0.890);
+  vec3 paper = mix(warmIvory, softXuan, smoothstep(0.0, 1.0, uv.y * 0.72 + uv.x * 0.28));
 
-  // Multi-scale cold-pressed cotton paper tooth & delicate horizontal/vertical linen fibers
-  vec2 texCoord = frag * 0.34 + vec2(uSeed * 37.0, uSeed * 19.0);
-  float coarseTooth = valueNoise(texCoord * 0.16);
-  float fineGrain = valueNoise(texCoord * 1.15);
-  float hFiber = valueNoise(vec2(frag.x * 0.045, frag.y * 0.62) + uSeed * 11.0);
-  float vFiber = valueNoise(vec2(frag.x * 0.58, frag.y * 0.04) + uSeed * 23.0);
-  float tooth = (coarseTooth - 0.5) * 0.036 + (fineGrain - 0.5) * 0.026 + (hFiber + vFiber - 1.0) * 0.015;
+  // Delicate cold-pressed Xuan paper fibers (refined, never muddy)
+  vec2 texCoord = frag * 0.36 + vec2(uSeed * 37.0, uSeed * 19.0);
+  float coarseTooth = valueNoise(texCoord * 0.14);
+  float fineGrain = valueNoise(texCoord * 1.20);
+  float hFiber = valueNoise(vec2(frag.x * 0.04, frag.y * 0.65) + uSeed * 11.0);
+  float vFiber = valueNoise(vec2(frag.x * 0.60, frag.y * 0.04) + uSeed * 23.0);
+  float tooth = (coarseTooth - 0.5) * 0.018 + (fineGrain - 0.5) * 0.014 + (hFiber + vFiber - 1.0) * 0.009;
 
-  // Directional raking sunlight across paper fibers (shifts with gyroscope / page curl)
-  vec2 lightPos = vec2(0.28 + uTilt.x * 0.25, 0.18 + uTilt.y * 0.22 - uPageTurn * 0.18);
+  // Soft gallery window raking light reacting subtly to tilt/page-turn
+  vec2 lightPos = vec2(0.30 + uTilt.x * 0.24, 0.16 + uTilt.y * 0.20 - uPageTurn * 0.15);
   float distToLight = length((uv - lightPos) * vec2(1.0, uSize.y / max(uSize.x, 1.0)));
-  float sunWash = exp(-distToLight * 1.35);
-  paper += vec3(0.048, 0.040, 0.026) * sunWash;
-  paper += vec3(tooth) * (0.95 + 0.35 * sunWash);
+  float sunWash = exp(-distToLight * 1.45);
+  paper += vec3(0.024, 0.021, 0.015) * sunWash;
+  paper += vec3(tooth) * (0.90 + 0.25 * sunWash);
 
-  // Authentic Smyth-sewn left bookbinding spine gutter shadow + subtle fold crease highlight
-  float spineCurve = exp(-uv.x * 26.0);
-  float spineDeep = exp(-uv.x * 78.0);
-  float creaseLine = exp(-pow((uv.x - 0.048) * 260.0, 2.0));
-  float creaseHighlight = exp(-pow((uv.x - 0.052) * 240.0, 2.0));
-  paper *= (1.0 - spineCurve * 0.16 - spineDeep * 0.18);
-  paper -= vec3(0.045, 0.040, 0.035) * creaseLine;
-  paper += vec3(0.028, 0.024, 0.020) * creaseHighlight;
+  // Subtle Kyoto artbook left binding margin crease
+  float spineCurve = exp(-uv.x * 34.0);
+  float spineDeep = exp(-uv.x * 92.0);
+  float creaseLine = exp(-pow((uv.x - 0.036) * 280.0, 2.0));
+  float creaseHighlight = exp(-pow((uv.x - 0.040) * 260.0, 2.0));
+  paper *= (1.0 - spineCurve * 0.065 - spineDeep * 0.08);
+  paper -= vec3(0.022, 0.020, 0.018) * creaseLine;
+  paper += vec3(0.018, 0.016, 0.014) * creaseHighlight;
 
-  // Right edge subtle deckle shadow & stacked archival page thickness lines
-  float rightEdge = smoothstep(0.955, 1.0, uv.x);
-  float stack1 = exp(-pow((uv.x - 0.986) * 520.0, 2.0));
-  float stack2 = exp(-pow((uv.x - 0.993) * 520.0, 2.0));
-  paper *= (1.0 - rightEdge * 0.085);
-  paper -= vec3(0.075, 0.068, 0.060) * (stack1 * 0.7 + stack2 * 0.9);
+  // Crisp right edge page thickness shadow
+  float rightEdge = smoothstep(0.965, 1.0, uv.x);
+  float stack1 = exp(-pow((uv.x - 0.988) * 540.0, 2.0));
+  float stack2 = exp(-pow((uv.x - 0.994) * 540.0, 2.0));
+  paper *= (1.0 - rightEdge * 0.042);
+  paper -= vec3(0.038, 0.035, 0.030) * (stack1 * 0.6 + stack2 * 0.8);
 
-  // Top & bottom ultra-soft physical page turn shadow when swiping
-  float turnShadow = abs(uPageTurn) * 0.16;
+  // Subtle horizontal page-turn shadow during swipe
+  float turnShadow = abs(uPageTurn) * 0.09;
   float edgeShadow = (uPageTurn > 0.0)
-      ? smoothstep(0.55, 1.0, uv.y) * turnShadow
-      : smoothstep(0.45, 0.0, uv.y) * turnShadow;
+      ? smoothstep(0.55, 1.0, uv.x) * turnShadow
+      : smoothstep(0.45, 0.0, uv.x) * turnShadow;
   paper *= (1.0 - edgeShadow);
 
   // Optional debossed circular indentation on cotton paper beneath an embossed seal

@@ -195,83 +195,94 @@ class _NormalMappedBadgeState extends State<NormalMappedBadge>
           ..rotateX(-tilt.dy * 0.34)
           ..rotateY(tilt.dx * 0.34);
 
-        return Transform(
-          alignment: Alignment.center,
-          transform: matrix,
-          child: SizedBox(
-            width: widget.size,
-            height: widget.size,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                // Subtle physical cast shadow reacting opposite to tilt
-                Transform.translate(
-                  offset: Offset(-tilt.dx * 8, -tilt.dy * 8 + 8),
-                  child: Container(
-                    width: widget.size * 0.82,
-                    height: widget.size * 0.82,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xAA000000),
-                          blurRadius: widget.size * 0.16,
-                          spreadRadius: widget.size * 0.01,
+        return Center(
+          child: SizedBox.square(
+            dimension: widget.size,
+            child: AspectRatio(
+              aspectRatio: 1.0,
+              child: Transform(
+                alignment: Alignment.center,
+                transform: matrix,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    // Subtle physical cast shadow reacting opposite to tilt
+                    Transform.translate(
+                      offset: Offset(-tilt.dx * 7, -tilt.dy * 7 + 6),
+                      child: Container(
+                        width: widget.size * 0.80,
+                        height: widget.size * 0.80,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0x88000000),
+                              blurRadius: widget.size * 0.16,
+                              spreadRadius: widget.size * 0.01,
+                            ),
+                            BoxShadow(
+                              color: widget.moment.rarity.glowColor.withValues(
+                                alpha: 0.14 + widget.patina.shaderValue * 0.10,
+                              ),
+                              blurRadius: widget.size * 0.22,
+                            ),
+                          ],
                         ),
-                        BoxShadow(
-                          color: widget.moment.rarity.glowColor
-                              .withValues(alpha: 0.14 + widget.patina.shaderValue * 0.10),
-                          blurRadius: widget.size * 0.22,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                // Real-time GLSL Normal Map PBR surface
-                if (_albedo != null && _normal != null)
-                  ShaderBuilder(
-                    assetKey: 'shaders/badge_pbr.frag',
-                    (context, shader, child) {
-                      return CustomPaint(
-                        size: Size.square(widget.size),
-                        painter: _BadgePbrPainter(
-                          shader: shader,
-                          albedo: _albedo!,
-                          normal: _normal!,
-                          tilt: tilt,
-                          timeListenable: _time,
-                          rarity: widget.moment.rarity.shaderIndex,
-                          patina: widget.patina.shaderValue,
-                          revealFlash: widget.revealFlash,
-                        ),
-                      );
-                    },
-                    child: Image.asset(
-                      widget.moment.albedoAsset,
-                      width: widget.size,
-                      height: widget.size,
-                    ),
-                  )
-                else
-                  Image.asset(
-                    widget.moment.albedoAsset,
-                    width: widget.size,
-                    height: widget.size,
-                    errorBuilder: (_, _, _) => Container(
-                      width: widget.size * 0.84,
-                      height: widget.size * 0.84,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: widget.moment.rarity.glowColor
-                              .withValues(alpha: 0.45),
-                          width: 1.2,
-                        ),
-                        color: VestigeTokens.velvetTray,
                       ),
                     ),
-                  ),
-              ],
+                    // Real-time GLSL Normal Map PBR surface clipped to strict 1:1 circle
+                    ClipOval(
+                      child: SizedBox.square(
+                        dimension: widget.size,
+                        child: _albedo != null && _normal != null
+                            ? ShaderBuilder(
+                                assetKey: 'shaders/badge_pbr.frag',
+                                (context, shader, child) {
+                                  return CustomPaint(
+                                    size: Size.square(widget.size),
+                                    painter: _BadgePbrPainter(
+                                      shader: shader,
+                                      albedo: _albedo!,
+                                      normal: _normal!,
+                                      tilt: tilt,
+                                      timeListenable: _time,
+                                      rarity: widget.moment.rarity.shaderIndex,
+                                      patina: widget.patina.shaderValue,
+                                      revealFlash: widget.revealFlash,
+                                    ),
+                                  );
+                                },
+                                child: Image.asset(
+                                  widget.moment.albedoAsset,
+                                  width: widget.size,
+                                  height: widget.size,
+                                  fit: BoxFit.cover,
+                                ),
+                              )
+                            : Image.asset(
+                                widget.moment.albedoAsset,
+                                width: widget.size,
+                                height: widget.size,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => Container(
+                                  width: widget.size * 0.84,
+                                  height: widget.size * 0.84,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: widget.moment.rarity.glowColor
+                                          .withValues(alpha: 0.45),
+                                      width: 1.2,
+                                    ),
+                                    color: VestigeTokens.velvetStage,
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         );

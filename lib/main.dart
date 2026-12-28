@@ -14,12 +14,12 @@ import 'screens/relic_folio_view.dart';
 import 'screens/tactile_album_stage.dart';
 import 'state/vestige_store.dart';
 import 'theme/vestige_tokens.dart';
-import 'widgets/ambient_margin_icons.dart';
+import 'widgets/floating_camera_dock.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Edge-to-edge full-screen immersive portrait mobile experience (iOS & Android)
+  // Edge-to-edge portrait museum experience (iOS & Android)
   unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
   unawaited(
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]),
@@ -34,8 +34,7 @@ void main() {
   runApp(const VestigeApp());
 }
 
-/// Root bespoke 120Hz interactive mobile canvas built directly on [WidgetsApp].
-/// Zero MaterialApp, zero Scaffold, zero Header, zero Navigation Bar.
+/// Root bespoke 120Hz artbook & darkroom application built directly on [WidgetsApp].
 class VestigeApp extends StatelessWidget {
   const VestigeApp({super.key, this.store});
 
@@ -45,12 +44,12 @@ class VestigeApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return WidgetsApp(
       title: '岁印 · VESTIGE',
-      color: VestigeTokens.cottonPaper,
+      color: VestigeTokens.xuanPaper,
       debugShowCheckedModeBanner: false,
-      textStyle: VestigeTokens.albumHandwriting,
+      textStyle: VestigeTokens.poeticCaption,
       builder: (context, child) {
         return DefaultTextStyle(
-          style: VestigeTokens.albumHandwriting,
+          style: VestigeTokens.poeticCaption,
           child: child ?? const SizedBox.shrink(),
         );
       },
@@ -115,7 +114,7 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
   void _showWhisperToast(String message) {
     _toastTimer?.cancel();
     setState(() => _quietWhisperToast = message);
-    _toastTimer = Timer(const Duration(milliseconds: 3000), () {
+    _toastTimer = Timer(const Duration(milliseconds: 2800), () {
       if (mounted) setState(() => _quietWhisperToast = null);
     });
   }
@@ -124,7 +123,7 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
     if (_albumPageController.hasClients) {
       _albumPageController.animateToPage(
         0,
-        duration: const Duration(milliseconds: 480),
+        duration: const Duration(milliseconds: 440),
         curve: Curves.easeOutCubic,
       );
     }
@@ -135,6 +134,7 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
     String? photoAsset,
     Uint8List? photoBytes,
     required String sceneTag,
+    required String locationLabel,
   }) async {
     setState(() => _isScanning = true);
     final result = await _store.submitMemory(
@@ -142,6 +142,7 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
       photoAsset: photoAsset,
       photoBytes: photoBytes,
       sceneTag: sceneTag,
+      locationLabel: locationLabel,
     );
     if (!mounted) return;
 
@@ -153,7 +154,6 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
     if (result.triggered && result.moment != null) {
       setState(() => _ceremonyResult = result);
     } else {
-      // Quietly binds the new memory onto page 0 of the cotton album — zero failure tone!
       setState(() => _folioOpen = false);
       _scrollToNewestPage();
       _showWhisperToast('已装订入册 · 寻常光阴亦值得珍藏');
@@ -191,33 +191,37 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: overlayStyle,
       child: ColoredBox(
-        color: VestigeTokens.cottonPaper,
+        color: VestigeTokens.xuanPaper,
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Layer 0: Full-Screen Skeuomorphic Tactile Cotton Album (opens directly to memory!)
+            // Layer 0: 「岁印册 · Chronicle」 Kyoto Exhibition Artbook
             TactileAlbumStage(
               store: _store,
               pageController: _albumPageController,
               onInspectRelic: (r) => setState(() => _inspectingRelic = r),
+              onOpenCloudInspector: () =>
+                  setState(() => _cloudSheetOpen = true),
             ),
 
-            // Layer 1: Whisper-quiet physical micro-icons tucked into album margins (NO header, NO nav bar!)
+            // Layer 1: Sculptural Bottom Floating Camera Dock
             if (!isDarkSurface)
-              AmbientMarginIcons(
-                hasNewCloudPulse: hasEclipseDelta || _store.apiConfig.hasApiKey,
-                onOpenFolio: () => setState(() => _folioOpen = true),
-                onOpenCapture: () => setState(() => _captureOpen = true),
-                onOpenCloudInspector: () =>
-                    setState(() => _cloudSheetOpen = true),
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: FloatingCameraDock(
+                  collectedCount: _store.collectedCount,
+                  onChronicleTap: _scrollToNewestPage,
+                  onShutterTap: () => setState(() => _captureOpen = true),
+                  onVaultTap: () => setState(() => _folioOpen = true),
+                ),
               ),
 
-            // Layer 2: Quiet archival ink whisper toast for un-triggered everyday prints
+            // Layer 2: Quiet Archival Ink Whisper Toast
             if (_quietWhisperToast != null)
               Positioned(
-                top: 64,
-                left: 36,
-                right: 36,
+                top: MediaQuery.paddingOf(context).top + 68,
+                left: 28,
+                right: 28,
                 child: IgnorePointer(
                   child: Center(
                     child: Container(
@@ -226,30 +230,30 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
                         vertical: 9,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xE8241E19),
+                        color: const Color(0xEB151519),
                         borderRadius: BorderRadius.circular(24),
                         border: Border.all(
-                          color: VestigeTokens.hairlineBrass,
-                          width: 0.75,
+                          color: VestigeTokens.hairlineGold,
+                          width: 0.85,
                         ),
                       ),
                       child: Text(
                         _quietWhisperToast!,
-                        style: VestigeTokens.microMono.copyWith(
-                          fontSize: 10.5,
-                          letterSpacing: 1.8,
-                          color: VestigeTokens.archivalPaper,
+                        style: VestigeTokens.darkMicroLabel.copyWith(
+                          fontSize: 11,
+                          letterSpacing: 1.6,
+                          color: VestigeTokens.ivoryText,
                         ),
                       ),
                     )
                         .animate()
-                        .fadeIn(duration: 320.ms)
-                        .slideY(begin: -0.2, end: 0, duration: 320.ms),
+                        .fadeIn(duration: 280.ms)
+                        .slideY(begin: -0.18, end: 0, duration: 280.ms),
                   ),
                 ),
               ),
 
-            // Layer 3: Back-Cover Obsidian Velvet Relic Folio unfolding with motor 2.0 spring motion
+            // Layer 3: 「无界典藏匣 · Relic Vault」 with motor 2.0 spring motion
             SingleMotionBuilder(
               value: _folioOpen ? 1.0 : 0.0,
               motion: VestigeTokens.silkSettle,
@@ -260,7 +264,7 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
                   child: Opacity(
                     opacity: progress.clamp(0.0, 1.0),
                     child: Transform.translate(
-                      offset: Offset(0, (1.0 - progress) * 24.0),
+                      offset: Offset(0, (1.0 - progress) * 20.0),
                       child: child,
                     ),
                   ),
@@ -275,7 +279,7 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
               ),
             ),
 
-            // Layer 4: Obsidian Darkroom Capture & Decision Scanning Overlay
+            // Layer 4: 「暗房显影 · Darkroom Capture」
             if (_captureOpen)
               Positioned.fill(
                 child: DarkroomCaptureOverlay(
@@ -285,10 +289,10 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
                   onCancel: () => setState(() => _captureOpen = false),
                   onOpenApiConfig: () => setState(() => _cloudSheetOpen = true),
                   onDevelop: _handleDevelopMemory,
-                ).animate().fadeIn(duration: 260.ms),
+                ).animate().fadeIn(duration: 240.ms),
               ),
 
-            // Layer 5: 4-Phase GPU + Spring Physics Awakening Ceremony
+            // Layer 5: 「岁印唤醒仪式 · Awakening Ceremony」
             if (_ceremonyResult != null)
               Positioned.fill(
                 child: AwakeningCeremonyOverlay(
@@ -307,23 +311,23 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
                 ),
               ),
 
-            // Layer 6: Museum Loupe 3D Inspection & Flip Backplate
+            // Layer 6: 「3D 赏析镜 · Relic Loupe」
             if (_inspectingRelic != null)
               Positioned.fill(
                 child: RelicLoupeOverlay(
                   relic: _inspectingRelic!,
                   memories: _store.memoriesForRelic(_inspectingRelic!),
                   onClose: () => setState(() => _inspectingRelic = null),
-                ).animate().fadeIn(duration: 240.ms),
+                ).animate().fadeIn(duration: 220.ms),
               ),
 
-            // Layer 7: Cloud-Config Manifest Inspector & Live Delta Injection
+            // Layer 7: 「云控星谱与引擎面板 · Cloud Manifest Sheet」
             if (_cloudSheetOpen)
               Positioned.fill(
                 child: CloudManifestSheet(
                   store: _store,
                   onClose: () => setState(() => _cloudSheetOpen = false),
-                ).animate().fadeIn(duration: 220.ms),
+                ).animate().fadeIn(duration: 200.ms),
               ),
           ],
         ),
