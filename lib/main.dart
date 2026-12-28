@@ -281,19 +281,52 @@ class _VestigeAlbumShellState extends State<VestigeAlbumShell> {
               ),
             ),
 
-            // Layer 4: 「物理相机机背暗房 · Physical Camera Back」
-            if (_captureOpen)
-              Positioned.fill(
-                child: DarkroomCaptureOverlay(
-                  isScanning: _isScanning,
-                  hasApiKey: _store.apiConfig.hasApiKey,
-                  hasEclipseDelta: hasEclipseDelta,
-                  capturedCount: _store.entries.length,
-                  onCancel: () => setState(() => _captureOpen = false),
-                  onOpenApiConfig: () => setState(() => _cloudSheetOpen = true),
-                  onDevelop: _handleDevelopMemory,
-                ).animate().fadeIn(duration: 240.ms),
+            // Layer 4: 「物理相机机背暗房 · Physical 3D Mechanical Camera Back」
+            // 3D perspective push & flip transition inspired by (Not Boring) Camera
+            SingleMotionBuilder(
+              value: _captureOpen ? 1.0 : 0.0,
+              motion: VestigeTokens.silkSettle,
+              builder: (context, progress, child) {
+                if (progress <= 0.005) return const SizedBox.shrink();
+                final p = progress.clamp(0.0, 1.0);
+                final inv = 1.0 - p;
+                final matrix = Matrix4.identity()
+                  ..setEntry(3, 2, 0.0014)
+                  ..translateByDouble(0.0, inv * 110.0, 0.0, 1.0)
+                  ..rotateY(inv * -0.62)
+                  ..rotateX(inv * 0.24)
+                  ..scaleByDouble(
+                    0.74 + p * 0.26,
+                    0.74 + p * 0.26,
+                    1.0,
+                    1.0,
+                  );
+
+                return Positioned.fill(
+                  child: IgnorePointer(
+                    ignoring: !_captureOpen,
+                    child: Opacity(
+                      opacity: (p * 1.4).clamp(0.0, 1.0),
+                      child: Transform(
+                        key: const Key('camera_3d_flip_transition'),
+                        alignment: Alignment.center,
+                        transform: matrix,
+                        child: child,
+                      ),
+                    ),
+                  ),
+                );
+              },
+              child: DarkroomCaptureOverlay(
+                isScanning: _isScanning,
+                hasApiKey: _store.apiConfig.hasApiKey,
+                hasEclipseDelta: hasEclipseDelta,
+                capturedCount: _store.entries.length,
+                onCancel: () => setState(() => _captureOpen = false),
+                onOpenApiConfig: () => setState(() => _cloudSheetOpen = true),
+                onDevelop: _handleDevelopMemory,
               ),
+            ),
 
             // Layer 5: 「红光显影与亲手落印仪式 · Red-Light Developing & Brass Stamp Ritual」
             if (_ceremonyResult != null)

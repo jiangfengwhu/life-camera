@@ -11,7 +11,6 @@ import 'package:vestige/services/api_config_store.dart';
 import 'package:vestige/services/cloud_moment_repository.dart';
 import 'package:vestige/services/decision_engine.dart';
 import 'package:vestige/state/vestige_store.dart';
-import 'package:vestige/widgets/mechanical_shutter_button.dart';
 import 'package:vestige/widgets/normal_mapped_badge.dart';
 
 void _assertAllBadgesAreStrictSquare(WidgetTester tester) {
@@ -241,13 +240,18 @@ void main() {
         expect(find.byKey(const Key('chronicle_page_index')), findsOneWidget);
         expect(find.text('№ 01 / 03'), findsOneWidget);
 
-        // Staggered print stack + 45° Passe-Partout bevel + tabletop memo slip
+        // Staggered print stack + 45° Passe-Partout bevel + deckled cotton memo slip & brass paperclip
         expect(find.byKey(const Key('peeking_print_layer_2')), findsOneWidget);
         expect(find.byKey(const Key('peeking_print_layer_3')), findsOneWidget);
         expect(
           find.byKey(const Key('passe_partout_bevel_window')),
           findsOneWidget,
         );
+        expect(
+          find.byKey(const Key('atelier_deckled_cotton_slip')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('atelier_brass_paperclip')), findsOneWidget);
         expect(find.text('人生手记'), findsOneWidget);
         expect(find.textContaining('橘子色的潮汐'), findsOneWidget);
 
@@ -362,10 +366,15 @@ void main() {
         await tester.pumpWidget(VestigeApp(store: store));
         await tester.pump(const Duration(milliseconds: 300));
 
-        // Tap center 3D vintage rangefinder camera to enter Physical Camera Back
+        // Tap center 3D vintage rangefinder camera to enter Physical 3D Mechanical Camera Back
         await tester.tap(find.byKey(const Key('desk_obj_camera')));
-        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 300));
 
+        expect(
+          find.byKey(const Key('camera_3d_flip_transition')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('camera_back_top_plate')), findsOneWidget);
         expect(find.text('工作台'), findsOneWidget);
         expect(find.byKey(const Key('camera_exp_counter')), findsOneWidget);
@@ -375,28 +384,51 @@ void main() {
           find.byKey(const Key('darkroom_anodized_viewfinder')),
           findsOneWidget,
         );
+        // Top giant 3D ribbed cylinder film wheel & physical slide toggle
         expect(
           find.byKey(const Key('darkroom_haptic_film_dial')),
           findsOneWidget,
         );
+        expect(find.byKey(const Key('darkroom_slide_toggle')), findsOneWidget);
+        // Collapsible inlaid brass film box memo window
         expect(find.byKey(const Key('camera_memo_holder')), findsOneWidget);
-        expect(find.byType(MechanicalShutterButton), findsOneWidget);
-        expect(find.text('01A'), findsOneWidget);
-        expect(find.text('02A'), findsOneWidget);
-        expect(find.text('03A'), findsOneWidget);
-        expect(find.text('04A'), findsOneWidget);
+        // Bottom tri-hardware control deck: rocker + oversized crosshair shutter + vertical exposure cylinder wheel
+        expect(
+          find.byKey(const Key('camera_bottom_control_deck')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('darkroom_mode_rocker')), findsOneWidget);
+        expect(find.byKey(const Key('darkroom_develop_btn')), findsOneWidget);
+        expect(find.byKey(const Key('darkroom_exposure_wheel')), findsOneWidget);
         _assertNoLegacyBrandOrTotalExposed();
 
-        // Switch film dial to 02A
-        await tester.tap(find.byKey(const Key('film_strip_02A')));
-        await tester.pump(const Duration(milliseconds: 120));
+        // Drag top giant 3D horizontal ribbed cylinder wheel to switch film stock (01A -> 02A)
+        await tester.drag(
+          find.byKey(const Key('darkroom_haptic_film_dial')),
+          const Offset(-64, 0),
+        );
         await tester.pump(const Duration(milliseconds: 220));
+        expect(find.textContaining('02A'), findsWidgets);
 
-        // Tap first-time milestone inspiration tag in Film Box Memo Holder
+        // Drag right vertical 3D ribbed exposure cylinder wheel to modulate EV
+        await tester.drag(
+          find.byKey(const Key('darkroom_exposure_wheel')),
+          const Offset(0, -48),
+        );
+        await tester.pump(const Duration(milliseconds: 220));
+        expect(find.byKey(const Key('viewfinder_exposure_hud')), findsOneWidget);
+
+        // Open collapsible inlaid brushed-brass film box memo drawer
+        await tester.tap(find.byKey(const Key('camera_memo_holder')));
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.byKey(const Key('camera_memo_drawer_slip')), findsOneWidget);
+
+        // Tap first-time milestone inspiration tag in expanded cotton memo slip
         await tester.tap(find.text('第一次坐飞机'));
         await tester.pump(const Duration(milliseconds: 150));
 
-        // Press mechanical brass shutter release
+        // Press oversized mechanical crosshair shutter release
         await tester.tap(find.byKey(const Key('darkroom_develop_btn')));
         await tester.pump(const Duration(milliseconds: 200));
 
