@@ -1,16 +1,16 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:motor/motor.dart';
 
 import '../theme/vestige_tokens.dart';
 
-/// Sculptural bottom floating camera dock crafted from frosted obsidian glass
-/// and brushed antique brass hairlines. Houses 3 mechanical-camera actions:
-///   - Left: 岁印册 (Chronicle / jump to latest page)
-///   - Center: Mechanical Shutter Release (opens Darkroom Capture)
-///   - Right: 典藏匣 (Unbounded Relic Vault + owned count badge)
+/// Frameless artisanal mechanical instrument bar floating directly over the
+/// warm ivory Xuan paper exhibition book:
+///   - Center: Double concentric brushed antique brass Mechanical Shutter Ring
+///     with central cinnabar dot & motor 2.0 spring press.
+///   - Left: Ultra-restrained engraved hairline colophon (page index / return).
+///   - Right: Engraved brass serif trigger 「典藏 · N」 (owned count only).
+///   - Gesture: Swiping upward from the bottom lifts open the Obsidian Relic Vault.
 class FloatingCameraDock extends StatefulWidget {
   const FloatingCameraDock({
     super.key,
@@ -18,12 +18,16 @@ class FloatingCameraDock extends StatefulWidget {
     required this.onChronicleTap,
     required this.onShutterTap,
     required this.onVaultTap,
+    this.pageController,
+    this.totalMemoryPages = 0,
   });
 
   final int collectedCount;
   final VoidCallback onChronicleTap;
   final VoidCallback onShutterTap;
   final VoidCallback onVaultTap;
+  final PageController? pageController;
+  final int totalMemoryPages;
 
   @override
   State<FloatingCameraDock> createState() => _FloatingCameraDockState();
@@ -31,221 +35,271 @@ class FloatingCameraDock extends StatefulWidget {
 
 class _FloatingCameraDockState extends State<FloatingCameraDock> {
   bool _shutterPressed = false;
+  double _currentPage = 0.0;
+  double _verticalDragAccum = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.pageController?.addListener(_onPageChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant FloatingCameraDock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pageController != widget.pageController) {
+      oldWidget.pageController?.removeListener(_onPageChanged);
+      widget.pageController?.addListener(_onPageChanged);
+    }
+  }
+
+  void _onPageChanged() {
+    final c = widget.pageController;
+    if (c == null || !c.hasClients) return;
+    final p = c.page ?? 0.0;
+    if ((p - _currentPage).abs() > 0.05) {
+      setState(() => _currentPage = p);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.pageController?.removeListener(_onPageChanged);
+    super.dispose();
+  }
+
+  void _handleVerticalDragUpdate(DragUpdateDetails details) {
+    _verticalDragAccum += details.delta.dy;
+  }
+
+  void _handleVerticalDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0.0;
+    if (_verticalDragAccum < -28.0 || velocity < -260.0) {
+      HapticFeedback.mediumImpact();
+      widget.onVaultTap();
+    }
+    _verticalDragAccum = 0.0;
+  }
 
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final total = widget.totalMemoryPages;
+    final activeIdx = total == 0 ? 0 : _currentPage.round().clamp(0, total - 1);
+    final pageCode = total > 0
+        ? '${(activeIdx + 1).toString().padLeft(2, '0')} / ${total.toString().padLeft(2, '0')}'
+        : '展册';
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(24, 0, 24, bottomInset + 14),
-      child: Center(
-        heightFactor: 1.0,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 344),
-          child: Container(
-            height: 70,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(36),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x380B0B0D),
-                  blurRadius: 28,
-                  offset: Offset(0, 12),
-                  spreadRadius: -4,
-                ),
-                BoxShadow(
-                  color: Color(0x1A0B0B0D),
-                  blurRadius: 6,
-                  offset: Offset(0, 2),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(36),
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: const Color(0xEB151519),
-                    borderRadius: BorderRadius.circular(36),
-                    border: Border.all(
-                      color: VestigeTokens.hairlineGold,
-                      width: 0.9,
-                    ),
+    return GestureDetector(
+      key: const Key('dock_swipe_up_vault_area'),
+      behavior: HitTestBehavior.opaque,
+      onVerticalDragStart: (_) => _verticalDragAccum = 0.0,
+      onVerticalDragUpdate: _handleVerticalDragUpdate,
+      onVerticalDragEnd: _handleVerticalDragEnd,
+      onVerticalDragCancel: () => _verticalDragAccum = 0.0,
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              VestigeTokens.xuanPaper.withValues(alpha: 0.0),
+              VestigeTokens.xuanPaper.withValues(alpha: 0.86),
+              VestigeTokens.xuanPaper.withValues(alpha: 0.98),
+            ],
+            stops: const [0.0, 0.45, 1.0],
+          ),
+        ),
+        padding: EdgeInsets.fromLTRB(26, 18, 26, bottomInset + 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                // Left: Engraved hairline page colophon (tap to jump to latest)
+                Expanded(
+                  child: _EngravedColophonTrigger(
+                    key: const Key('dock_chronicle_btn'),
+                    alignment: CrossAxisAlignment.start,
+                    primaryLabel: pageCode,
+                    secondaryLabel: '岁印册',
+                    accentColor: VestigeTokens.pineInk,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      widget.onChronicleTap();
+                    },
                   ),
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      // Left: 岁印册
-                      Expanded(
-                        child: _DockSideAction(
-                          key: const Key('dock_chronicle_btn'),
-                          label: '岁印册',
-                          isActive: true,
-                          iconPainter: _ChronicleIconPainter(
-                            color: VestigeTokens.shimmerGold,
-                          ),
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            widget.onChronicleTap();
-                          },
-                        ),
-                      ),
+                ),
 
-                      // Center: Sculptural Leica Mechanical Shutter Button
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        child: GestureDetector(
-                          key: const Key('dock_shutter_btn'),
-                          behavior: HitTestBehavior.opaque,
-                          onTapDown: (_) {
-                            setState(() => _shutterPressed = true);
-                            HapticFeedback.lightImpact();
-                          },
-                          onTapUp: (_) {
-                            setState(() => _shutterPressed = false);
-                            HapticFeedback.mediumImpact();
-                            widget.onShutterTap();
-                          },
-                          onTapCancel: () {
-                            setState(() => _shutterPressed = false);
-                          },
-                          child: SingleMotionBuilder(
-                            value: _shutterPressed ? 0.90 : 1.0,
-                            motion: VestigeTokens.shutterPress,
-                            builder: (context, scale, child) {
-                              return Transform.scale(
-                                scale: scale,
-                                child: child,
-                              );
-                            },
-                            child: SizedBox(
-                              width: 54,
-                              height: 54,
-                              child: Stack(
-                                alignment: Alignment.center,
-                                children: [
-                                  // Outer brushed antique brass barrel ring
-                                  Container(
-                                    width: 54,
-                                    height: 54,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      gradient: const LinearGradient(
-                                        begin: Alignment.topLeft,
-                                        end: Alignment.bottomRight,
-                                        colors: [
-                                          Color(0xFFE5C887),
-                                          Color(0xFFB89352),
-                                          Color(0xFF7D6130),
-                                        ],
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: VestigeTokens.shimmerGold
-                                              .withValues(alpha: 0.25),
-                                          blurRadius: 12,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  // Recessed obsidian collar
-                                  Container(
-                                    width: 47,
-                                    height: 47,
-                                    decoration: const BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: VestigeTokens.obsidianVoid,
-                                    ),
-                                  ),
-                                  // Tactile shutter release core
-                                  Container(
-                                    width: 39,
-                                    height: 39,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      gradient: const RadialGradient(
-                                        center: Alignment(-0.25, -0.3),
-                                        radius: 0.9,
-                                        colors: [
-                                          Color(0xFF34333B),
-                                          Color(0xFF18181D),
-                                        ],
-                                      ),
-                                      border: Border.all(
-                                        color: VestigeTokens.shimmerGold
-                                            .withValues(alpha: 0.52),
-                                        width: 0.85,
-                                      ),
-                                    ),
-                                    child: Center(
-                                      child: Container(
-                                        width: 8,
-                                        height: 8,
-                                        decoration: const BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: VestigeTokens.cinnabarSeal,
-                                        ),
-                                      ),
-                                    ),
+                // Center: Sculptural Double-Ring Antique Brass Mechanical Shutter
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: GestureDetector(
+                    key: const Key('dock_shutter_btn'),
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: (_) {
+                      setState(() => _shutterPressed = true);
+                      HapticFeedback.lightImpact();
+                    },
+                    onTapUp: (_) {
+                      setState(() => _shutterPressed = false);
+                      HapticFeedback.mediumImpact();
+                      widget.onShutterTap();
+                    },
+                    onTapCancel: () => setState(() => _shutterPressed = false),
+                    child: SingleMotionBuilder(
+                      value: _shutterPressed ? 0.88 : 1.0,
+                      motion: VestigeTokens.shutterPress,
+                      builder: (context, scale, child) {
+                        return Transform.scale(scale: scale, child: child);
+                      },
+                      child: SizedBox(
+                        width: 64,
+                        height: 64,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            // Outer machined antique brass optical ring
+                            Container(
+                              width: 64,
+                              height: 64,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: const SweepGradient(
+                                  colors: [
+                                    Color(0xFFD7B574),
+                                    Color(0xFF9C7B42),
+                                    Color(0xFFE7CC93),
+                                    Color(0xFF8B6B36),
+                                    Color(0xFFD7B574),
+                                  ],
+                                ),
+                                boxShadow: const [
+                                  BoxShadow(
+                                    color: Color(0x2A1A1816),
+                                    blurRadius: 16,
+                                    offset: Offset(0, 7),
                                   ),
                                 ],
                               ),
                             ),
-                          ),
+                            // Fine recessed paper-ivory optical gap
+                            Container(
+                              width: 59,
+                              height: 59,
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: VestigeTokens.xuanPaper,
+                              ),
+                            ),
+                            // Inner concentric brushed brass bezel
+                            Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: const LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    Color(0xFFE5C88B),
+                                    Color(0xFFB89352),
+                                    Color(0xFF7D6030),
+                                  ],
+                                ),
+                                border: Border.all(
+                                  color: const Color(0x66FFFFFF),
+                                  width: 0.6,
+                                ),
+                              ),
+                            ),
+                            // Precision knurled obsidian shutter well
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: RadialGradient(
+                                  center: Alignment(-0.28, -0.32),
+                                  radius: 0.92,
+                                  colors: [
+                                    Color(0xFF2B2825),
+                                    Color(0xFF151312),
+                                  ],
+                                ),
+                              ),
+                              child: Center(
+                                // Central Leica-inspired cinnabar seal dot
+                                child: Container(
+                                  width: 8.5,
+                                  height: 8.5,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: VestigeTokens.cinnabarSeal,
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: VestigeTokens.cinnabarSeal
+                                            .withValues(alpha: 0.55),
+                                        blurRadius: 6,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-
-                      // Right: 典藏匣 (with owned relic count badge, NEVER catalog total)
-                      Expanded(
-                        child: _DockSideAction(
-                          key: const Key('dock_vault_btn'),
-                          label: '典藏匣',
-                          badgeCount: widget.collectedCount,
-                          isActive: false,
-                          iconPainter: _VaultIconPainter(
-                            color: VestigeTokens.ivoryText,
-                          ),
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            widget.onVaultTap();
-                          },
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
+
+                // Right: Engraved gold serif trigger 「典藏 · N」 (owned count only)
+                Expanded(
+                  child: _EngravedColophonTrigger(
+                    key: const Key('dock_vault_btn'),
+                    alignment: CrossAxisAlignment.end,
+                    primaryLabel: '典藏 · ${widget.collectedCount}',
+                    secondaryLabel: '上滑启匣',
+                    accentColor: VestigeTokens.antiqueBrassDeep,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      widget.onVaultTap();
+                    },
+                  ),
+                ),
+              ],
             ),
-          ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _DockSideAction extends StatefulWidget {
-  const _DockSideAction({
+class _EngravedColophonTrigger extends StatefulWidget {
+  const _EngravedColophonTrigger({
     super.key,
-    required this.label,
-    required this.iconPainter,
+    required this.alignment,
+    required this.primaryLabel,
+    required this.secondaryLabel,
+    required this.accentColor,
     required this.onTap,
-    required this.isActive,
-    this.badgeCount,
   });
 
-  final String label;
-  final CustomPainter iconPainter;
+  final CrossAxisAlignment alignment;
+  final String primaryLabel;
+  final String secondaryLabel;
+  final Color accentColor;
   final VoidCallback onTap;
-  final bool isActive;
-  final int? badgeCount;
 
   @override
-  State<_DockSideAction> createState() => _DockSideActionState();
+  State<_EngravedColophonTrigger> createState() =>
+      _EngravedColophonTriggerState();
 }
 
-class _DockSideActionState extends State<_DockSideAction> {
+class _EngravedColophonTriggerState extends State<_EngravedColophonTrigger> {
   bool _pressed = false;
 
   @override
@@ -259,59 +313,40 @@ class _DockSideActionState extends State<_DockSideAction> {
       },
       onTapCancel: () => setState(() => _pressed = false),
       child: SingleMotionBuilder(
-        value: _pressed ? 0.93 : 1.0,
+        value: _pressed ? 0.94 : 1.0,
         motion: VestigeTokens.snappyDetent,
-        builder: (context, scale, child) {
-          return Transform.scale(scale: scale, child: child);
-        },
-        child: SizedBox(
-          height: 54,
+        builder: (context, scale, child) =>
+            Transform.scale(scale: scale, child: child),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
           child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: widget.alignment,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CustomPaint(painter: widget.iconPainter),
-                  ),
-                  if (widget.badgeCount != null)
-                    Positioned(
-                      right: -13,
-                      top: -5,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 5,
-                          vertical: 1.5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: VestigeTokens.antiqueBrass,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '${widget.badgeCount}',
-                          style: VestigeTokens.archivalMeta.copyWith(
-                            fontSize: 9,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.4,
-                            color: VestigeTokens.obsidianVoid,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+              Text(
+                widget.primaryLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: VestigeTokens.gallerySealTitle.copyWith(
+                  fontSize: 12.5,
+                  letterSpacing: 1.8,
+                  color: widget.accentColor,
+                ),
               ),
               const SizedBox(height: 5),
+              Container(
+                width: 24,
+                height: 0.85,
+                color: widget.accentColor.withValues(alpha: 0.42),
+              ),
+              const SizedBox(height: 4),
               Text(
-                widget.label,
-                style: VestigeTokens.darkMicroLabel.copyWith(
-                  fontSize: 10.5,
-                  letterSpacing: 1.8,
-                  color: widget.isActive
-                      ? VestigeTokens.shimmerGold
-                      : VestigeTokens.parchmentMuted,
+                widget.secondaryLabel,
+                maxLines: 1,
+                style: VestigeTokens.microLabel.copyWith(
+                  fontSize: 9.5,
+                  letterSpacing: 1.6,
+                  color: VestigeTokens.stoneMuted,
                 ),
               ),
             ],
@@ -320,72 +355,4 @@ class _DockSideActionState extends State<_DockSideAction> {
       ),
     );
   }
-}
-
-class _ChronicleIconPainter extends CustomPainter {
-  const _ChronicleIconPainter({required this.color});
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.3
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    final rect = Rect.fromLTWH(3.5, 3, size.width - 7, size.height - 6);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, const Radius.circular(2.5)),
-      p,
-    );
-    // Bookbinding spine line
-    canvas.drawLine(
-      Offset(rect.left + 4.2, rect.top),
-      Offset(rect.left + 4.2, rect.bottom),
-      p,
-    );
-    // Framed inner photo rectangle
-    canvas.drawRect(
-      Rect.fromLTWH(rect.left + 7.2, rect.top + 3.8, 5.8, 5.0),
-      p..strokeWidth = 1.0,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _ChronicleIconPainter oldDelegate) =>
-      oldDelegate.color != color;
-}
-
-class _VaultIconPainter extends CustomPainter {
-  const _VaultIconPainter({required this.color});
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.3
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    final cx = size.width / 2;
-    final cy = size.height / 2;
-    // Outer relic medallion circle
-    canvas.drawCircle(Offset(cx, cy), 8.2, p);
-    // Inner diamond star
-    final path = Path()
-      ..moveTo(cx, cy - 4.2)
-      ..lineTo(cx + 3.4, cy)
-      ..lineTo(cx, cy + 4.2)
-      ..lineTo(cx - 3.4, cy)
-      ..close();
-    canvas.drawPath(path, p..strokeWidth = 1.05);
-  }
-
-  @override
-  bool shouldRepaint(covariant _VaultIconPainter oldDelegate) =>
-      oldDelegate.color != color;
 }

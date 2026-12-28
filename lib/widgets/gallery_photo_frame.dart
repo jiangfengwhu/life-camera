@@ -62,7 +62,7 @@ class GalleryPhotoFrame extends StatelessWidget {
               ),
             ],
           ),
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
+          padding: EdgeInsets.fromLTRB(12, 12, 12, relic != null ? 18 : 14),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -91,40 +91,56 @@ class GalleryPhotoFrame extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
-              // Clean Leica film-edge metadata strip
+              const SizedBox(height: 14),
+              // Clean Leica film-edge metadata block with generous clearance for 1:1 seal
               Padding(
                 padding: EdgeInsets.only(
                   left: 2,
-                  right: relic != null ? 72 : 2,
+                  right: relic != null ? 90 : 2,
                 ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      '№ $frameNumber',
-                      style: VestigeTokens.archivalMeta.copyWith(
-                        color: VestigeTokens.antiqueBrassDeep,
-                        fontSize: 10,
-                        letterSpacing: 1.6,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Container(
-                      width: 1,
-                      height: 9,
-                      color: VestigeTokens.paperRule,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        '${_formatDate(entry.createdAt)}  ·  ${entry.locationLabel.isNotEmpty ? entry.locationLabel : "此刻坐标"}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: VestigeTokens.archivalMeta.copyWith(
-                          fontSize: 10,
-                          color: VestigeTokens.stoneMuted,
-                          letterSpacing: 1.3,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '№ $frameNumber',
+                          style: VestigeTokens.archivalMeta.copyWith(
+                            color: VestigeTokens.antiqueBrassDeep,
+                            fontSize: 10,
+                            letterSpacing: 1.8,
+                          ),
                         ),
+                        const SizedBox(width: 9),
+                        Container(
+                          width: 1,
+                          height: 8.5,
+                          color: VestigeTokens.paperRule,
+                        ),
+                        const SizedBox(width: 9),
+                        Text(
+                          _formatDate(entry.createdAt),
+                          style: VestigeTokens.archivalMeta.copyWith(
+                            fontSize: 10,
+                            color: VestigeTokens.pineInk,
+                            letterSpacing: 1.4,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      entry.locationLabel.isNotEmpty
+                          ? entry.locationLabel
+                          : '此刻坐标',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: VestigeTokens.archivalMeta.copyWith(
+                        fontSize: 9.5,
+                        color: VestigeTokens.stoneMuted,
+                        letterSpacing: 1.3,
                       ),
                     ),
                   ],
@@ -134,11 +150,11 @@ class GalleryPhotoFrame extends StatelessWidget {
           ),
         ),
 
-        // Strict 1:1 circular PBR Seal Medallion docked cleanly at lower-right corner
+        // Strict 1:1 circular PBR Seal Medallion imprinted cleanly at lower-right mat
         if (relic != null)
           Positioned(
-            right: 12,
-            bottom: -22,
+            right: 14,
+            bottom: -24,
             child: GestureDetector(
               key: Key('chronicle_seal_${relic!.moment.id}'),
               onTap: () {
@@ -146,19 +162,19 @@ class GalleryPhotoFrame extends StatelessWidget {
                 onInspectRelic?.call(relic!);
               },
               child: Container(
-                width: 72,
-                height: 72,
-                padding: const EdgeInsets.all(4),
+                width: 68,
+                height: 68,
+                padding: const EdgeInsets.all(3.5),
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: VestigeTokens.galleryCard,
                   border: Border.all(
-                    color: VestigeTokens.antiqueBrass.withValues(alpha: 0.55),
-                    width: 1.0,
+                    color: VestigeTokens.antiqueBrass.withValues(alpha: 0.45),
+                    width: 0.85,
                   ),
                   boxShadow: const [
                     BoxShadow(
-                      color: Color(0x241A1816),
+                      color: Color(0x221A1816),
                       blurRadius: 14,
                       offset: Offset(0, 6),
                     ),
@@ -169,7 +185,7 @@ class GalleryPhotoFrame extends StatelessWidget {
                   child: NormalMappedBadge(
                     moment: relic!.moment,
                     patina: relic!.patina,
-                    size: 62,
+                    size: 59,
                     interactive: false,
                   ),
                 ),
