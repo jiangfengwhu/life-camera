@@ -423,8 +423,9 @@ class _PeekingPrintEdge extends StatelessWidget {
   }
 }
 
-/// Ivory archival paper memo slip resting on the walnut tabletop beneath the print,
-/// carrying the collector's 「人生手记」 and milestone exhibition colophon.
+/// Hand-torn deckled cotton paper slip resting at a natural +0.8° angle beneath
+/// the silver-halide print, pinned on the upper-right edge with a miniature
+/// brushed-brass paperclip, completely eliminating any generic "App Card" look.
 class _AtelierMemoSlip extends StatelessWidget {
   const _AtelierMemoSlip({
     required this.entry,
@@ -438,147 +439,373 @@ class _AtelierMemoSlip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: VestigeTokens.kraftMemoPaper,
-        borderRadius: BorderRadius.circular(3),
-        border: Border.all(
-          color: const Color(0xFFD6C7AC),
-          width: 0.85,
-        ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x99070402),
-            blurRadius: 18,
-            offset: Offset(2, 8),
-          ),
-          BoxShadow(
-            color: Color(0xFFCBBBA0),
-            offset: Offset(0, 1.8),
-            blurRadius: 0,
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return Transform.rotate(
+      angle: 0.8 * math.pi / 180.0,
+      child: Stack(
+        key: const Key('atelier_deckled_cotton_slip'),
+        clipBehavior: Clip.none,
         children: [
-          // Header rule: 「人生手记」 or 「寻常光阴」
-          Row(
-            children: [
-              Container(
-                width: 18,
-                height: 1.4,
-                color: VestigeTokens.antiqueBrass,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                relic != null ? '人生手记' : '寻常光阴',
-                style: VestigeTokens.microLabel.copyWith(
-                  fontSize: 10.5,
-                  letterSpacing: 2.2,
-                  color: VestigeTokens.antiqueBrassDeep,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                entry.locationLabel.isNotEmpty ? entry.locationLabel : '人生坐标',
-                style: VestigeTokens.archivalMeta.copyWith(
-                  fontSize: 9.5,
-                  color: VestigeTokens.stoneMuted,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            entry.caption,
-            style: VestigeTokens.poeticCaption.copyWith(
-              fontSize: 15,
-              height: 1.75,
-              color: VestigeTokens.inkDeep,
-            ),
-          ),
-
-          // Engraved Milestone Exhibition Tag if this memory unlocked a life badge
-          if (relic != null) ...[
-            const SizedBox(height: 12),
-            Container(
-              height: 0.7,
-              color: VestigeTokens.paperBorder,
-            ),
-            const SizedBox(height: 10),
-            GestureDetector(
-              key: Key('chronicle_colophon_${relic!.moment.id}'),
-              behavior: HitTestBehavior.opaque,
-              onTap: onInspectRelic,
-              child: IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+          // Soft deckled-edge drop shadow + torn cotton paper body + fiber grain
+          CustomPaint(
+            painter: const _DeckledCottonSlipPainter(),
+            child: ClipPath(
+              clipper: const _DeckledCottonClipper(),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 17, 22, 18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 2.0,
-                      decoration: BoxDecoration(
-                        color: relic!.moment.rarity == RarityTier.vellum
-                            ? VestigeTokens.cinnabarSeal
-                            : VestigeTokens.antiqueBrass,
-                        borderRadius: BorderRadius.circular(1),
+                    // Header rule: 「人生手记」 or 「寻常光阴」
+                    Row(
+                      children: [
+                        Container(
+                          width: 18,
+                          height: 1.3,
+                          color: VestigeTokens.antiqueBrass,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          relic != null ? '人生手记' : '寻常光阴',
+                          style: VestigeTokens.microLabel.copyWith(
+                            fontSize: 10.5,
+                            letterSpacing: 2.2,
+                            color: VestigeTokens.antiqueBrassDeep,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const Spacer(),
+                        Padding(
+                          padding: const EdgeInsets.only(right: 18),
+                          child: Text(
+                            entry.locationLabel.isNotEmpty
+                                ? entry.locationLabel
+                                : '人生坐标',
+                            style: VestigeTokens.archivalMeta.copyWith(
+                              fontSize: 9.5,
+                              color: VestigeTokens.stoneMuted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      entry.caption,
+                      style: VestigeTokens.poeticCaption.copyWith(
+                        fontSize: 15,
+                        height: 1.75,
+                        color: VestigeTokens.inkDeep,
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
+
+                    // Engraved Milestone Exhibition Tag if this memory unlocked a life badge
+                    if (relic != null) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        height: 0.7,
+                        color: VestigeTokens.paperBorder,
+                      ),
+                      const SizedBox(height: 10),
+                      GestureDetector(
+                        key: Key('chronicle_colophon_${relic!.moment.id}'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onInspectRelic,
+                        child: IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Expanded(
-                                child: Text(
-                                  relic!.moment.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: VestigeTokens.gallerySealTitle.copyWith(
-                                    fontSize: 14,
-                                    letterSpacing: 1.8,
-                                  ),
+                              Container(
+                                width: 2.0,
+                                decoration: BoxDecoration(
+                                  color: relic!.moment.rarity == RarityTier.vellum
+                                      ? VestigeTokens.cinnabarSeal
+                                      : VestigeTokens.antiqueBrass,
+                                  borderRadius: BorderRadius.circular(1),
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '${relic!.moment.rarity.shortTag} · ${relic!.patina.label}',
-                                style: VestigeTokens.microLabel.copyWith(
-                                  fontSize: 10,
-                                  letterSpacing: 1.4,
-                                  color: VestigeTokens.antiqueBrassDeep,
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            relic!.moment.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: VestigeTokens
+                                                .gallerySealTitle
+                                                .copyWith(
+                                              fontSize: 14,
+                                              letterSpacing: 1.8,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          '${relic!.moment.rarity.shortTag} · ${relic!.patina.label}',
+                                          style:
+                                              VestigeTokens.microLabel.copyWith(
+                                            fontSize: 10,
+                                            letterSpacing: 1.4,
+                                            color:
+                                                VestigeTokens.antiqueBrassDeep,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (relic!.moment.poeticInscription
+                                        .isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        relic!.moment.poeticInscription,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style:
+                                            VestigeTokens.microLabel.copyWith(
+                                          fontSize: 11.5,
+                                          height: 1.55,
+                                          color: VestigeTokens.pineInk,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
                               ),
                             ],
                           ),
-                          if (relic!.moment.poeticInscription.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              relic!.moment.poeticInscription,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: VestigeTokens.microLabel.copyWith(
-                                fontSize: 11.5,
-                                height: 1.55,
-                                color: VestigeTokens.pineInk,
-                              ),
-                            ),
-                          ],
-                        ],
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
             ),
-          ],
+          ),
+
+          // Miniature brushed-brass paperclip gripping the upper-right deckled corner
+          const Positioned(
+            top: -11,
+            right: 14,
+            child: IgnorePointer(
+              child: SizedBox(
+                key: Key('atelier_brass_paperclip'),
+                width: 24,
+                height: 42,
+                child: CustomPaint(
+                  painter: _BrassPaperclipPainter(),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
+}
+
+Path _buildDeckledCottonPath(Size size) {
+  final path = Path();
+  const inset = 3.0;
+  final w = size.width;
+  final h = size.height;
+
+  // Deterministic organic hand-torn cotton deckle displacement
+  double jitter(double t, int seed) {
+    return math.sin(t * 17.3 + seed * 1.7) * 1.15 +
+        math.cos(t * 39.1 + seed * 3.1) * 0.65 +
+        math.sin(t * 71.7 + seed * 0.9) * 0.35;
+  }
+
+  const topSteps = 34;
+  path.moveTo(inset, inset + jitter(0, 1));
+  for (int i = 1; i <= topSteps; i++) {
+    final t = i / topSteps;
+    path.lineTo(inset + (w - inset * 2) * t, inset + jitter(t, 1));
+  }
+
+  const sideSteps = 16;
+  for (int i = 1; i <= sideSteps; i++) {
+    final t = i / sideSteps;
+    path.lineTo(w - inset + jitter(t, 2), inset + (h - inset * 2) * t);
+  }
+
+  for (int i = topSteps - 1; i >= 0; i--) {
+    final t = i / topSteps;
+    path.lineTo(inset + (w - inset * 2) * t, h - inset + jitter(t, 3));
+  }
+
+  for (int i = sideSteps - 1; i >= 1; i--) {
+    final t = i / sideSteps;
+    path.lineTo(inset + jitter(t, 4), inset + (h - inset * 2) * t);
+  }
+
+  path.close();
+  return path;
+}
+
+class _DeckledCottonClipper extends CustomClipper<Path> {
+  const _DeckledCottonClipper();
+
+  @override
+  Path getClip(Size size) => _buildDeckledCottonPath(size);
+
+  @override
+  bool shouldReclip(covariant CustomClipper<Path> oldClipper) => false;
+}
+
+class _DeckledCottonSlipPainter extends CustomPainter {
+  const _DeckledCottonSlipPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final path = _buildDeckledCottonPath(size);
+
+    // 1. Soft directional walnut tabletop drop shadow
+    canvas.save();
+    canvas.translate(2.5, 7.5);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0x9A060302)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12),
+    );
+    canvas.restore();
+
+    // 2. Crisp paper thickness rim shadow
+    canvas.save();
+    canvas.translate(0.5, 1.6);
+    canvas.drawPath(
+      path,
+      Paint()..color = const Color(0xFFCBBBA0),
+    );
+    canvas.restore();
+
+    // 3. Warm archival cotton rag paper gradient fill
+    final rect = Offset.zero & size;
+    canvas.drawPath(
+      path,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFFF6EFE0),
+            VestigeTokens.kraftMemoPaper,
+            Color(0xFFECE0C8),
+          ],
+          stops: [0.0, 0.55, 1.0],
+        ).createShader(rect),
+    );
+
+    // 4. Subtle embossed cotton paper fiber speckles & faint horizontal laid lines
+    canvas.save();
+    canvas.clipPath(path);
+    final laidPaint = Paint()
+      ..color = const Color(0x0B6C5840)
+      ..strokeWidth = 0.6;
+    for (double y = 10; y < size.height; y += 7.5) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), laidPaint);
+    }
+
+    final fiberDark = Paint()..color = const Color(0x0F5C4A36);
+    final fiberLight = Paint()..color = const Color(0x24FFFFFF);
+    for (int i = 0; i < 42; i++) {
+      final fx = ((i * 53 + 17) % 97) / 97.0 * size.width;
+      final fy = ((i * 37 + 11) % 89) / 89.0 * size.height;
+      canvas.drawCircle(Offset(fx, fy), 0.75 + (i % 2) * 0.4, fiberDark);
+      canvas.drawCircle(Offset(fx + 1.2, fy - 0.8), 0.55, fiberLight);
+    }
+    canvas.restore();
+
+    // 5. Delicate feathered deckle edge contour highlight
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0xB8D8C8AC)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.85,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Miniature brushed-brass wire paperclip gripping the upper-right edge of the cotton slip.
+class _BrassPaperclipPainter extends CustomPainter {
+  const _BrassPaperclipPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(size.width * 0.68, size.height * 0.24)
+      ..lineTo(size.width * 0.68, size.height * 0.74)
+      ..arcToPoint(
+        Offset(size.width * 0.26, size.height * 0.74),
+        radius: Radius.circular(size.width * 0.21),
+        clockwise: true,
+      )
+      ..lineTo(size.width * 0.26, size.height * 0.18)
+      ..arcToPoint(
+        Offset(size.width * 0.78, size.height * 0.18),
+        radius: Radius.circular(size.width * 0.26),
+        clockwise: true,
+      )
+      ..lineTo(size.width * 0.78, size.height * 0.56);
+
+    // Contact shadow cast onto the cotton paper
+    canvas.save();
+    canvas.translate(1.8, 2.6);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0x661A110C)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.2),
+    );
+    canvas.restore();
+
+    // Metallic brushed brass wire body
+    canvas.drawPath(
+      path,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFFFFF2C8),
+            VestigeTokens.brassPlaqueLight,
+            VestigeTokens.brassPlaqueMid,
+            VestigeTokens.brassPlaqueDark,
+          ],
+          stops: [0.0, 0.28, 0.68, 1.0],
+        ).createShader(Offset.zero & size)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.35
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // Crisp specular wire highlight
+    canvas.save();
+    canvas.translate(-0.4, -0.4);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0x66FFFDF2)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.75
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
