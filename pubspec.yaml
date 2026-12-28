@@ -40,6 +40,7 @@ dependencies:
   flutter_animate: ^4.5.2
   rive: ^0.15.0
   http: ^1.7.0
+  camera: ^0.12.2
   image_picker: ^1.2.4
   sensors_plus: ^7.1.1
   shared_preferences: ^2.5.6

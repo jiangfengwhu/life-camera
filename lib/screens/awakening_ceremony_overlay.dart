@@ -37,12 +37,14 @@ class AwakeningCeremonyOverlay extends StatefulWidget {
     required this.patina,
     required this.onSealIntoFolio,
     this.memoryEntry,
+    this.openProgress = 1.0,
   });
 
   final DecisionResult result;
   final PatinaStage patina;
   final LifeMemoryEntry? memoryEntry;
   final VoidCallback onSealIntoFolio;
+  final double openProgress;
 
   @override
   State<AwakeningCeremonyOverlay> createState() =>
@@ -153,80 +155,124 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
     final topInset = MediaQuery.paddingOf(context).top;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final glow = moment.rarity.glowColor;
+    final p = widget.openProgress.clamp(0.0, 1.0);
+    final trayT = Curves.easeOutCubic.transform(p);
+    final screenH = MediaQuery.sizeOf(context).height;
+    // Mechanical shutter curtain sweeps open as darkroom tray immerses in
+    final curtainAperture = Curves.easeInOutCubic.transform(
+      ((p - 0.12) / 0.88).clamp(0.0, 1.0),
+    );
 
-    return ColoredBox(
-      color: VestigeTokens.obsidianVoid,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          // Background: Red-light developing bath OR Rarity Ceremony Shader
-          if (_phase != _CeremonyPhase.revealed)
-            AnimatedBuilder(
-              animation: _developController,
-              builder: (context, _) {
-                final v = _developController.value;
-                return CustomPaint(
-                  painter: _DarkroomSafelightPainter(
-                    progress: v,
-                    accentColor: glow,
-                  ),
-                  size: Size.infinite,
-                );
-              },
-            )
-          else
-            AnimatedBuilder(
-              animation: _revealController,
-              builder: (context, _) {
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    ShaderBuilder(
-                      assetKey: 'shaders/rarity_ceremony.frag',
-                      (context, shader, _) {
-                        return CustomPaint(
-                          painter: _CeremonyShaderPainter(
-                            shader: shader,
-                            progress: _revealController.value,
-                            rarity: moment.rarity.shaderIndex,
-                            timeListenable: _time,
-                          ),
-                          size: Size.infinite,
-                        );
-                      },
-                      child: const ColoredBox(color: VestigeTokens.obsidianVoid),
+    return Transform.translate(
+      key: const Key('ceremony_tray_immersion'),
+      offset: Offset(0, (1.0 - trayT) * screenH * 0.24),
+      child: ColoredBox(
+        color: VestigeTokens.obsidianVoid,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Background: Red-light developing bath OR Rarity Ceremony Shader
+            if (_phase != _CeremonyPhase.revealed)
+              AnimatedBuilder(
+                animation: _developController,
+                builder: (context, _) {
+                  final v = _developController.value;
+                  return CustomPaint(
+                    painter: _DarkroomSafelightPainter(
+                      progress: v,
+                      accentColor: glow,
                     ),
-                    // Golden particle shockwave burst on brass stamp impact
-                    IgnorePointer(
-                      child: CustomPaint(
-                        painter: _GoldBurstParticlePainter(
-                          progress: ((_revealController.value - 0.35) / 0.65)
-                              .clamp(0.0, 1.0),
-                          accentColor: glow,
+                    size: Size.infinite,
+                  );
+                },
+              )
+            else
+              AnimatedBuilder(
+                animation: _revealController,
+                builder: (context, _) {
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ShaderBuilder(
+                        assetKey: 'shaders/rarity_ceremony.frag',
+                        (context, shader, _) {
+                          return CustomPaint(
+                            painter: _CeremonyShaderPainter(
+                              shader: shader,
+                              progress: _revealController.value,
+                              rarity: moment.rarity.shaderIndex,
+                              timeListenable: _time,
+                            ),
+                            size: Size.infinite,
+                          );
+                        },
+                        child: const ColoredBox(color: VestigeTokens.obsidianVoid),
+                      ),
+                      IgnorePointer(
+                        child: CustomPaint(
+                          painter: _GoldBurstParticlePainter(
+                            progress: ((_revealController.value - 0.35) / 0.65)
+                                .clamp(0.0, 1.0),
+                            accentColor: glow,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+
+            // Foreground Content
+            if (_phase != _CeremonyPhase.revealed)
+              _buildDevelopingAndStampStage(
+                moment: moment,
+                glow: glow,
+                topInset: topInset,
+                bottomInset: bottomInset,
+              )
+            else
+              _buildRevealedStage(
+                moment: moment,
+                glow: glow,
+                topInset: topInset,
+                bottomInset: bottomInset,
+              ),
+
+            // Mechanical Dual-Blade Shutter Curtain sweeping open/closed (zero Opacity fade)
+            if (curtainAperture < 0.995)
+              IgnorePointer(
+                child: Column(
+                  children: [
+                    Container(
+                      height: (screenH * 0.5) * (1.0 - curtainAperture),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF0A090B),
+                        border: Border(
+                          bottom: BorderSide(
+                            color: Color(0x66D4AF6A),
+                            width: 1.0,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    Container(
+                      height: (screenH * 0.5) * (1.0 - curtainAperture),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF0A090B),
+                        border: Border(
+                          top: BorderSide(
+                            color: Color(0x66D4AF6A),
+                            width: 1.0,
+                          ),
                         ),
                       ),
                     ),
                   ],
-                );
-              },
-            ),
-
-          // Foreground Content
-          if (_phase != _CeremonyPhase.revealed)
-            _buildDevelopingAndStampStage(
-              moment: moment,
-              glow: glow,
-              topInset: topInset,
-              bottomInset: bottomInset,
-            )
-          else
-            _buildRevealedStage(
-              moment: moment,
-              glow: glow,
-              topInset: topInset,
-              bottomInset: bottomInset,
-            ),
-        ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -252,25 +298,16 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
           children: [
             SizedBox(height: topInset + 36),
 
-            // Phase Headline
+            // Phase Headline (concise, zero filler)
             Text(
-              isReadyToStamp ? '感应到人生里程碑' : '暗房红光显影中…',
+              isReadyToStamp ? '轻触落印' : '显影中…',
               key: const Key('ceremony_phase_label'),
-              style: VestigeTokens.darkArchivalMeta.copyWith(
-                fontSize: 11,
+              style: VestigeTokens.darkSectionTitle.copyWith(
+                fontSize: 19,
+                letterSpacing: 3.0,
                 color: isReadyToStamp
                     ? VestigeTokens.shimmerGold
                     : const Color(0xFFE86A5A),
-                letterSpacing: 3.0,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              isReadyToStamp ? '亲手落印 · 铸就人生徽章' : '潜影正在银盐相纸上浮现',
-              style: VestigeTokens.darkSectionTitle.copyWith(
-                fontSize: 20,
-                letterSpacing: 3.0,
-                color: VestigeTokens.ivoryText,
               ),
             ),
 
@@ -315,15 +352,27 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
                         child: Stack(
                           fit: StackFit.expand,
                           children: [
-                            Opacity(
-                              opacity: (0.18 + dev * 0.82).clamp(0.0, 1.0),
+                            ColorFiltered(
+                              colorFilter: ColorFilter.matrix(<double>[
+                                0.35 + dev * 0.65, 0, 0, 0, 0,
+                                0, 0.22 + dev * 0.78, 0, 0, 0,
+                                0, 0, 0.22 + dev * 0.78, 0, 0,
+                                0, 0, 0, 1, 0,
+                              ]),
                               child: _buildDevelopingPhoto(),
                             ),
-                            // Darkroom crimson safelight tint fading away as print develops
+                            // Darkroom chemical safelight wash retreating physically
                             IgnorePointer(
-                              child: ColoredBox(
-                                color: VestigeTokens.darkroomSafelightRed
-                                    .withValues(alpha: (1.0 - dev) * 0.62),
+                              child: Align(
+                                alignment: Alignment.bottomCenter,
+                                child: FractionallySizedBox(
+                                  heightFactor: (1.0 - dev).clamp(0.0, 1.0),
+                                  widthFactor: 1.0,
+                                  child: ColoredBox(
+                                    color: VestigeTokens.darkroomSafelightRed
+                                        .withValues(alpha: 0.52),
+                                  ),
+                                ),
                               ),
                             ),
                           ],
@@ -406,24 +455,7 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
             ),
 
             const Spacer(),
-
-            // Prompt below the developing tray
-            Padding(
-              padding: EdgeInsets.fromLTRB(28, 12, 28, bottomInset + 36),
-              child: Text(
-                isReadyToStamp
-                    ? '长按压下黄铜印章，铸就人生印记（或轻触落印）'
-                    : '暗房红光安全灯亮起 · 正在显影银盐底片',
-                textAlign: TextAlign.center,
-                style: VestigeTokens.darkMicroLabel.copyWith(
-                  fontSize: 12,
-                  letterSpacing: 1.6,
-                  color: isReadyToStamp
-                      ? VestigeTokens.shimmerGold
-                      : VestigeTokens.parchmentMuted,
-                ),
-              ),
-            ),
+            SizedBox(height: bottomInset + 36),
           ],
         );
       },
@@ -438,9 +470,12 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
     if (entry?.photoAsset != null && entry!.photoAsset!.isNotEmpty) {
       return Image.asset(entry.photoAsset!, fit: BoxFit.cover);
     }
-    return Image.asset(
-      'assets/samples/sample_sea_sunset.png',
-      fit: BoxFit.cover,
+    return const DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: RadialGradient(
+          colors: [Color(0xFF3A1B16), Color(0xFF150B0A)],
+        ),
+      ),
     );
   }
 
@@ -454,7 +489,10 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
       animation: _revealController,
       builder: (context, _) {
         final progress = _revealController.value;
-        final copyVisible = progress >= 0.52;
+        final revealSlide = Curves.easeOutCubic.transform(
+          ((progress - 0.42) / 0.34).clamp(0.0, 1.0),
+        );
+        final copyVisible = progress >= 0.46;
         final flashStrength =
             (1.0 - ((progress - 0.35) / 0.45).clamp(0.0, 1.0));
 
@@ -462,61 +500,56 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
           children: [
             SizedBox(height: topInset + 30),
 
-            AnimatedOpacity(
-              opacity: copyVisible ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 380),
-              child: Column(
-                children: [
-                  Text(
-                    widget.result.isPatinaUpgrade
-                        ? '人生重逢 · 包浆温养升阶'
-                        : '人生徽章已铸就',
-                    style: VestigeTokens.darkArchivalMeta.copyWith(
-                      color: VestigeTokens.shimmerGold,
-                      letterSpacing: 3.0,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: glow.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: glow.withValues(alpha: 0.55),
-                        width: 0.85,
+            ClipRect(
+              child: Transform.translate(
+                offset: Offset(0, (1.0 - revealSlide) * -40.0),
+                child: Column(
+                  children: [
+                    Text(
+                      widget.result.isPatinaUpgrade ? '徽章升阶' : '获得徽章',
+                      style: VestigeTokens.darkArchivalMeta.copyWith(
+                        color: VestigeTokens.shimmerGold,
+                        letterSpacing: 3.0,
                       ),
                     ),
-                    child: Text(
-                      '${moment.rarity.chineseName} · ${widget.patina.label}',
-                      style: VestigeTokens.darkMicroLabel.copyWith(
-                        color: glow,
-                        letterSpacing: 1.6,
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: glow.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color: glow.withValues(alpha: 0.55),
+                          width: 0.85,
+                        ),
+                      ),
+                      child: Text(
+                        '${moment.rarity.shortTag} · ${widget.patina.label}',
+                        style: VestigeTokens.darkMicroLabel.copyWith(
+                          color: glow,
+                          letterSpacing: 1.6,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
 
             const Spacer(),
 
-            // Strict 1:1 Circular 3D Thickness Medallion with Spring Stamp Impact
+            // Strict 1:1 Circular 3D Thickness Medallion with Spring Stamp Impact (no Opacity)
             SingleMotionBuilder(
               value: 1.0,
               motion: VestigeTokens.stampImpact,
               builder: (context, spring, child) {
-                final clampedOpacity = spring.clamp(0.0, 1.0);
-                final scale = 0.72 + spring * 0.28;
-                return Opacity(
-                  opacity: clampedOpacity,
-                  child: Transform.scale(
-                    scale: scale,
-                    child: child,
-                  ),
+                final scale = (0.72 + spring * 0.28).clamp(0.70, 1.15);
+                return Transform.scale(
+                  scale: scale,
+                  child: child,
                 );
               },
               child: Container(
@@ -551,86 +584,40 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
 
             const SizedBox(height: 24),
 
-            // Title, Poetic Inscription & Decision Reason
-            AnimatedOpacity(
-              opacity: copyVisible ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 420),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 28),
-                child: Column(
-                  children: [
-                    Text(
-                      moment.title,
-                      textAlign: TextAlign.center,
-                      style: VestigeTokens.darkDisplayTitle,
-                    ),
-                    if (moment.subtitle.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        moment.subtitle.toUpperCase(),
-                        textAlign: TextAlign.center,
-                        style: VestigeTokens.darkArchivalMeta.copyWith(
-                          color: VestigeTokens.shimmerGold,
-                          letterSpacing: 2.6,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                    Text(
-                      moment.poeticInscription,
-                      textAlign: TextAlign.center,
-                      style: VestigeTokens.darkPoeticBody,
-                    ),
-                    if (widget.result.poeticReason.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 9,
-                        ),
-                        decoration: BoxDecoration(
-                          color:
-                              VestigeTokens.velvetStage.withValues(alpha: 0.85),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: VestigeTokens.hairlineLight,
-                            width: 0.75,
-                          ),
-                        ),
-                        child: Text(
-                          widget.result.poeticReason,
-                          textAlign: TextAlign.center,
-                          style: VestigeTokens.darkMicroLabel.copyWith(
-                            fontSize: 11.5,
-                            height: 1.55,
-                            color: VestigeTokens.parchmentMuted,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
+            // Concise Badge Title (physical slide-in, zero poetic paragraphs)
+            ClipRect(
+              child: Transform.translate(
+                offset: Offset(0, (1.0 - revealSlide) * 32.0),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                  child: Text(
+                    moment.title,
+                    textAlign: TextAlign.center,
+                    style: VestigeTokens.darkDisplayTitle,
+                  ),
                 ),
               ),
             ),
 
             const Spacer(),
 
-            // Primary CTA: Machined Brass Ingot Clasp (立体拉丝黄铜铭牌扣) 「收入人生画册」
-            AnimatedOpacity(
-              opacity: copyVisible ? 1.0 : 0.0,
-              duration: const Duration(milliseconds: 460),
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  28,
-                  10,
-                  28,
-                  bottomInset + 22,
-                ),
-                child: _MachinedBrassIngotClasp(
-                  key: const Key('ceremony_seal_btn'),
-                  label: '收入人生画册',
-                  enabled: copyVisible,
-                  onPressed: widget.onSealIntoFolio,
+            // Primary CTA: Machined Brass Ingot Clasp 「收入画册」
+            ClipRect(
+              child: Transform.translate(
+                offset: Offset(0, (1.0 - revealSlide) * 64.0),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    28,
+                    10,
+                    28,
+                    bottomInset + 22,
+                  ),
+                  child: _MachinedBrassIngotClasp(
+                    key: const Key('ceremony_seal_btn'),
+                    label: '收入画册',
+                    enabled: copyVisible,
+                    onPressed: widget.onSealIntoFolio,
+                  ),
                 ),
               ),
             ),

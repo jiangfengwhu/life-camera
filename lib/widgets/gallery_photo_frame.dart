@@ -358,19 +358,19 @@ class _GalleryPhotoFrameState extends State<GalleryPhotoFrame>
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    widget.entry.locationLabel.isNotEmpty
-                                        ? widget.entry.locationLabel
-                                        : '此刻坐标',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: VestigeTokens.archivalMeta.copyWith(
-                                      fontSize: 9.5,
-                                      color: VestigeTokens.stoneMuted,
-                                      letterSpacing: 1.3,
+                                  if (widget.entry.locationLabel.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      widget.entry.locationLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: VestigeTokens.archivalMeta.copyWith(
+                                        fontSize: 9.5,
+                                        color: VestigeTokens.stoneMuted,
+                                        letterSpacing: 1.3,
+                                      ),
                                     ),
-                                  ),
+                                  ],
                                 ],
                               ),
                             ),
