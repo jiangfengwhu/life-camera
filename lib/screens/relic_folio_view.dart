@@ -352,7 +352,7 @@ class _HeroSpotlightPedestal extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Multi-layered deep velvet museum spotlight halo (zero hard circle border)
+                // Physical Recessed Deep-Obsidian Velvet Display Well + Overhead Museum Spotlight Cone
                 GestureDetector(
                   key: const Key('vault_hero_relic'),
                   behavior: HitTestBehavior.translucent,
@@ -362,49 +362,38 @@ class _HeroSpotlightPedestal extends StatelessWidget {
                     height: haloDim,
                     child: Stack(
                       alignment: Alignment.center,
+                      clipBehavior: Clip.none,
                       children: [
-                        // Outer soft ambient spotlight pool
-                        Container(
-                          width: haloDim,
-                          height: haloDim,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: RadialGradient(
-                              colors: [
-                                glow.withValues(alpha: 0.22),
-                                glow.withValues(alpha: 0.08),
-                                glow.withValues(alpha: 0.02),
-                                const Color(0x000B0B0D),
-                              ],
-                              stops: const [0.0, 0.36, 0.68, 1.0],
+                        // Overhead museum spotlight light cone descending into the velvet well
+                        Positioned(
+                          top: -haloDim * 0.22,
+                          child: IgnorePointer(
+                            child: CustomPaint(
+                              size: Size(haloDim * 1.15, haloDim * 1.25),
+                              painter: _MuseumSpotlightConePainter(
+                                accentColor: glow,
+                              ),
                             ),
                           ),
                         ),
-                        // Inner concentrated warm museum beam
-                        Container(
-                          width: badgeDim * 1.16,
-                          height: badgeDim * 1.16,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: RadialGradient(
-                              colors: [
-                                glow.withValues(alpha: 0.14),
-                                const Color(0x000B0B0D),
-                              ],
-                            ),
-                          ),
+                        // Physical recessed circular deep-obsidian velvet well
+                        _RecessedVelvetWell(
+                          key: const Key('vault_recessed_velvet_well'),
+                          diameter: badgeDim * 1.26,
+                          accentColor: glow,
                         ),
-                        // Interactive strict 1:1 PBR relic specimen
+                        // Interactive strict 1:1 3D Physical Medallion resting in the velvet well
                         SizedBox.square(
                           dimension: badgeDim,
                           child: AspectRatio(
                             aspectRatio: 1.0,
-                            child: NormalMappedBadge(
+                            child: Physical3DMedallion(
                               moment: moment,
                               patina: relic.patina,
                               size: badgeDim,
                               interactive: true,
                               enableGyroscope: true,
+                              elevationDepth: 1.25,
                               onTap: onInspect,
                             ),
                           ),
@@ -507,31 +496,45 @@ class _VelvetRelicTray extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
+        // Dark walnut & deep bronze inlaid museum velvet watch-box tray
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            const Color(0x000B0B0D),
-            VestigeTokens.velvetStage.withValues(alpha: 0.72),
-            VestigeTokens.obsidianVoid.withValues(alpha: 0.96),
+            const Color(0xFF1A1512).withValues(alpha: 0.94),
+            const Color(0xFF121012).withValues(alpha: 0.98),
+            VestigeTokens.obsidianVoid,
           ],
-          stops: const [0.0, 0.25, 1.0],
+          stops: const [0.0, 0.22, 1.0],
         ),
+        border: const Border(
+          top: BorderSide(
+            color: Color(0x52A8844A),
+            width: 0.9,
+          ),
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0xAA000000),
+            blurRadius: 24,
+            offset: Offset(0, -10),
+          ),
+        ],
       ),
       padding: EdgeInsets.fromLTRB(0, 14, 0, bottomInset + 18),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Recessed velvet channel top hairline
+          // Walnut-inlaid brass channel header
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: Row(
               children: [
                 Container(
                   width: 16,
-                  height: 0.75,
-                  color: VestigeTokens.hairlineGold,
+                  height: 0.85,
+                  color: VestigeTokens.shimmerGold.withValues(alpha: 0.72),
                 ),
                 const SizedBox(width: 8),
                 Text(
@@ -539,14 +542,14 @@ class _VelvetRelicTray extends StatelessWidget {
                   style: VestigeTokens.darkMicroLabel.copyWith(
                     fontSize: 10,
                     letterSpacing: 2.2,
-                    color: VestigeTokens.ashLabel,
+                    color: VestigeTokens.parchmentMuted.withValues(alpha: 0.72),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Container(
-                    height: 0.6,
-                    color: VestigeTokens.hairlineLight,
+                    height: 0.65,
+                    color: const Color(0x28D4AF6A),
                   ),
                 ),
               ],
@@ -554,13 +557,13 @@ class _VelvetRelicTray extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           SizedBox(
-            height: 112,
+            height: 118,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               physics: const BouncingScrollPhysics(),
               padding: const EdgeInsets.symmetric(horizontal: 24),
               itemCount: relics.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 20),
+              separatorBuilder: (_, _) => const SizedBox(width: 18),
               itemBuilder: (context, index) {
                 final relic = relics[index];
                 final moment = relic.moment;
@@ -572,42 +575,44 @@ class _VelvetRelicTray extends StatelessWidget {
                   behavior: HitTestBehavior.opaque,
                   onTap: () => onSelectRelic(relic),
                   child: SizedBox(
-                    width: 86,
+                    width: 88,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        // Soft velvet halo + strict 1:1 miniature PBR relic
+                        // Carved recessed circular velvet slot + elevated Z-axis 1:1 miniature 3D relic
                         SizedBox(
-                          width: 72,
-                          height: 72,
+                          width: 76,
+                          height: 76,
                           child: Stack(
                             alignment: Alignment.center,
+                            clipBehavior: Clip.none,
                             children: [
+                              // Recessed carved velvet slot with antique bronze rim glow when selected
+                              _CarvedVelvetSlot(
+                                diameter: 72,
+                                isSelected: isSelected,
+                                accentColor: glow,
+                              ),
+                              // Miniature 1:1 3D medallion lifts along Z-axis when selected
                               AnimatedContainer(
                                 duration: const Duration(milliseconds: 260),
-                                width: isSelected ? 72 : 58,
-                                height: isSelected ? 72 : 58,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  gradient: RadialGradient(
-                                    colors: [
-                                      glow.withValues(
-                                        alpha: isSelected ? 0.28 : 0.08,
-                                      ),
-                                      const Color(0x000B0B0D),
-                                    ],
-                                  ),
+                                curve: Curves.easeOutCubic,
+                                transform: Matrix4.translationValues(
+                                  0,
+                                  isSelected ? -3.0 : 0.0,
+                                  0,
                                 ),
-                              ),
-                              SizedBox.square(
-                                dimension: isSelected ? 60 : 52,
-                                child: AspectRatio(
-                                  aspectRatio: 1.0,
-                                  child: NormalMappedBadge(
-                                    moment: moment,
-                                    patina: relic.patina,
-                                    size: isSelected ? 60 : 52,
-                                    interactive: false,
+                                child: SizedBox.square(
+                                  dimension: isSelected ? 60 : 52,
+                                  child: AspectRatio(
+                                    aspectRatio: 1.0,
+                                    child: Physical3DMedallion(
+                                      moment: moment,
+                                      patina: relic.patina,
+                                      size: isSelected ? 60 : 52,
+                                      interactive: false,
+                                      elevationDepth: isSelected ? 1.15 : 0.75,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -631,8 +636,8 @@ class _VelvetRelicTray extends StatelessWidget {
                         const SizedBox(height: 4),
                         AnimatedContainer(
                           duration: const Duration(milliseconds: 220),
-                          width: isSelected ? 14 : 0,
-                          height: 1.0,
+                          width: isSelected ? 16 : 0,
+                          height: 1.1,
                           color: glow,
                         ),
                       ],
@@ -882,48 +887,24 @@ class _RelicLoupeOverlayState extends State<RelicLoupeOverlay> {
       height: 280,
       child: Stack(
         alignment: Alignment.center,
+        clipBehavior: Clip.none,
         children: [
-          // Outer soft multi-layered museum spotlight pool (zero hard border)
-          Container(
-            width: 280,
-            height: 280,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(
-                colors: [
-                  glow.withValues(alpha: 0.24),
-                  glow.withValues(alpha: 0.10),
-                  glow.withValues(alpha: 0.03),
-                  const Color(0x000B0B0D),
-                ],
-                stops: const [0.0, 0.38, 0.70, 1.0],
-              ),
-            ),
-          ),
-          // Inner warm velvet bloom right behind the sculpted relic
-          Container(
-            width: 224,
-            height: 224,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(
-                colors: [
-                  glow.withValues(alpha: 0.16),
-                  const Color(0x000B0B0D),
-                ],
-              ),
-            ),
+          // Physical recessed deep-obsidian velvet display well inside 3D Loupe
+          _RecessedVelvetWell(
+            diameter: 256,
+            accentColor: glow,
           ),
           SizedBox.square(
             dimension: 204,
             child: AspectRatio(
               aspectRatio: 1.0,
-              child: NormalMappedBadge(
+              child: Physical3DMedallion(
                 moment: moment,
                 patina: widget.relic.patina,
                 size: 204,
                 interactive: true,
                 enableGyroscope: true,
+                elevationDepth: 1.35,
                 onTap: () {
                   HapticFeedback.lightImpact();
                   setState(() => _showBackplate = true);
@@ -1100,5 +1081,224 @@ class _AssociatedMemoryLabel extends StatelessWidget {
       return Image.asset(entry.photoAsset!, fit: BoxFit.cover);
     }
     return const ColoredBox(color: VestigeTokens.frostedSurface);
+  }
+}
+
+/// Physical recessed circular deep-obsidian velvet display well for the hero
+/// museum pedestal and 3D loupe:
+/// - Upper inner wall catches deep recessed cast shadow
+/// - Lower inner wall catches soft warm antique-gold rim bounce light
+/// - Subtle micro-velvet nap texture inside the circular recessed cavity
+class _RecessedVelvetWell extends StatelessWidget {
+  const _RecessedVelvetWell({
+    super.key,
+    required this.diameter,
+    required this.accentColor,
+  });
+
+  final double diameter;
+  final Color accentColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      dimension: diameter,
+      child: CustomPaint(
+        painter: _RecessedVelvetWellPainter(accentColor: accentColor),
+      ),
+    );
+  }
+}
+
+class _RecessedVelvetWellPainter extends CustomPainter {
+  const _RecessedVelvetWellPainter({required this.accentColor});
+
+  final Color accentColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.shortestSide / 2;
+    final rect = Rect.fromCircle(center: center, radius: radius);
+
+    // 1. Subtle outer walnut/bronze inlaid bezel surround
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            const Color(0xFF070709),
+            const Color(0xFF1A1715),
+            accentColor.withValues(alpha: 0.36),
+          ],
+          stops: const [0.0, 0.52, 1.0],
+        ).createShader(rect)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6,
+    );
+
+    // 2. Deep obsidian velvet recessed floor with gentle central museum spotlight pool
+    canvas.drawCircle(
+      center,
+      radius - 1.0,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(0.0, 0.08),
+          radius: 0.96,
+          colors: [
+            Color.lerp(const Color(0xFF17161B), accentColor, 0.08)!,
+            const Color(0xFF0E0E12),
+            const Color(0xFF070709),
+          ],
+          stops: const [0.0, 0.62, 1.0],
+        ).createShader(rect),
+    );
+
+    // 3. Upper inner wall deep recessed cast shadow + lower inner warm gold rim reflection
+    canvas.save();
+    canvas.clipPath(Path()..addOval(rect));
+    // Upper recessed shadow arc
+    canvas.drawCircle(
+      Offset(center.dx, center.dy + radius * 0.12),
+      radius * 0.98,
+      Paint()
+        ..color = const Color(0xCC020203)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = radius * 0.24
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, radius * 0.12),
+    );
+    // Fine micro-velvet radial nap sheen
+    final napPaint = Paint()
+      ..color = const Color(0x09FFFFFF)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.7;
+    for (int i = 0; i < 6; i++) {
+      final r = radius * (0.34 + i * 0.11);
+      canvas.drawCircle(center, r, napPaint);
+    }
+    canvas.restore();
+
+    // 4. Lower inner rim warm antique-gold grazing bounce highlight
+    final rimArcRect = Rect.fromCircle(center: center, radius: radius - 1.8);
+    canvas.drawArc(
+      rimArcRect,
+      0.24 * math.pi,
+      0.52 * math.pi,
+      false,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [
+            const Color(0x00D4AF6A),
+            accentColor.withValues(alpha: 0.48),
+            const Color(0x00D4AF6A),
+          ],
+        ).createShader(rimArcRect)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _RecessedVelvetWellPainter oldDelegate) {
+    return oldDelegate.accentColor != accentColor;
+  }
+}
+
+/// Subtle descending museum gallery spotlight cone beam above the velvet well.
+class _MuseumSpotlightConePainter extends CustomPainter {
+  const _MuseumSpotlightConePainter({required this.accentColor});
+
+  final Color accentColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final path = Path()
+      ..moveTo(size.width * 0.36, 0)
+      ..lineTo(size.width * 0.64, 0)
+      ..lineTo(size.width * 0.92, size.height)
+      ..lineTo(size.width * 0.08, size.height)
+      ..close();
+
+    final paint = Paint()
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 26)
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          accentColor.withValues(alpha: 0.16),
+          accentColor.withValues(alpha: 0.065),
+          const Color(0x000B0B0D),
+        ],
+        stops: const [0.0, 0.48, 1.0],
+      ).createShader(Offset.zero & size);
+
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _MuseumSpotlightConePainter oldDelegate) {
+    return oldDelegate.accentColor != accentColor;
+  }
+}
+
+/// Carved recessed circular velvet slot inside the bottom watch-box tray.
+/// Illuminates with a soft antique-bronze rim glow when selected.
+class _CarvedVelvetSlot extends StatelessWidget {
+  const _CarvedVelvetSlot({
+    required this.diameter,
+    required this.isSelected,
+    required this.accentColor,
+  });
+
+  final double diameter;
+  final bool isSelected;
+  final Color accentColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 240),
+      width: diameter,
+      height: diameter,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          center: const Alignment(0, 0.22),
+          radius: 0.95,
+          colors: [
+            isSelected
+                ? Color.lerp(const Color(0xFF1A181C), accentColor, 0.14)!
+                : const Color(0xFF111014),
+            const Color(0xFF070709),
+          ],
+        ),
+        border: Border.all(
+          color: isSelected
+              ? accentColor.withValues(alpha: 0.72)
+              : const Color(0x28D4AF6A),
+          width: isSelected ? 1.25 : 0.75,
+        ),
+        boxShadow: [
+          if (isSelected)
+            BoxShadow(
+              color: accentColor.withValues(alpha: 0.26),
+              blurRadius: 14,
+              spreadRadius: 0.5,
+            ),
+          const BoxShadow(
+            color: Color(0xCC030304),
+            blurRadius: 6,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+    );
   }
 }

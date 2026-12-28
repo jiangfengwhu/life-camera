@@ -230,13 +230,22 @@ class _TactileAlbumStageState extends State<TactileAlbumStage> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        // Antique brass decorative hairline
+                                        // Antique brass letterpress debossed decorative hairline
                                         Row(
                                           children: [
                                             Container(
                                               width: 24,
-                                              height: 1.2,
-                                              color: VestigeTokens.antiqueBrass,
+                                              height: 1.4,
+                                              decoration: const BoxDecoration(
+                                                color: VestigeTokens.antiqueBrass,
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: Color(0x99FFFDF9),
+                                                    offset: Offset(0, 0.9),
+                                                    blurRadius: 0.4,
+                                                  ),
+                                                ],
+                                              ),
                                             ),
                                             const SizedBox(width: 10),
                                             Text(
@@ -249,6 +258,18 @@ class _TactileAlbumStageState extends State<TactileAlbumStage> {
                                                 letterSpacing: 2.2,
                                                 color: VestigeTokens
                                                     .antiqueBrassDeep,
+                                                shadows: const [
+                                                  Shadow(
+                                                    color: Color(0xA6FFFDF9),
+                                                    offset: Offset(0, 0.9),
+                                                    blurRadius: 0.5,
+                                                  ),
+                                                  Shadow(
+                                                    color: Color(0x181A1816),
+                                                    offset: Offset(0, -0.4),
+                                                    blurRadius: 0.4,
+                                                  ),
+                                                ],
                                               ),
                                             ),
                                           ],
@@ -403,13 +424,25 @@ class _SealInscriptionPlaque extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Ultra-thin vertical antique brass / cinnabar letterpress rule
+              // Ultra-thin vertical antique brass / cinnabar letterpress debossed rule
               Container(
-                width: 1.5,
+                width: 1.8,
                 margin: const EdgeInsets.symmetric(vertical: 2),
                 decoration: BoxDecoration(
-                  color: ruleColor.withValues(alpha: 0.78),
+                  color: ruleColor.withValues(alpha: 0.84),
                   borderRadius: BorderRadius.circular(1),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0xB3FFFDF9),
+                      offset: Offset(0.9, 0.7),
+                      blurRadius: 0.5,
+                    ),
+                    BoxShadow(
+                      color: Color(0x1C1A1816),
+                      offset: Offset(-0.4, -0.3),
+                      blurRadius: 0.4,
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(width: 14),
@@ -430,6 +463,18 @@ class _SealInscriptionPlaque extends StatelessWidget {
                             style: VestigeTokens.gallerySealTitle.copyWith(
                               fontSize: 15,
                               letterSpacing: 2.2,
+                              shadows: const [
+                                Shadow(
+                                  color: Color(0xB8FFFDF9),
+                                  offset: Offset(0, 1.0),
+                                  blurRadius: 0.6,
+                                ),
+                                Shadow(
+                                  color: Color(0x1E1A1816),
+                                  offset: Offset(0, -0.4),
+                                  blurRadius: 0.5,
+                                ),
+                              ],
                             ),
                           ),
                         ),

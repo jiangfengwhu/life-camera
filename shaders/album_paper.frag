@@ -63,21 +63,28 @@ void main() {
   paper += vec3(0.024, 0.021, 0.015) * sunWash;
   paper += vec3(tooth) * (0.90 + 0.25 * sunWash);
 
-  // Subtle Kyoto artbook left binding margin crease
-  float spineCurve = exp(-uv.x * 34.0);
-  float spineDeep = exp(-uv.x * 92.0);
-  float creaseLine = exp(-pow((uv.x - 0.036) * 280.0, 2.0));
-  float creaseHighlight = exp(-pow((uv.x - 0.040) * 260.0, 2.0));
-  paper *= (1.0 - spineCurve * 0.065 - spineDeep * 0.08);
-  paper -= vec3(0.022, 0.020, 0.018) * creaseLine;
-  paper += vec3(0.018, 0.016, 0.014) * creaseHighlight;
+  // Sculpted 3D hardcover cloth-bound left spine arc + binding gutter shadow
+  float spineCurve = exp(-uv.x * 24.0);
+  float spineDeep = exp(-uv.x * 78.0);
+  float spineHighlight = exp(-pow((uv.x - 0.018) * 95.0, 2.0));
+  float creaseLine = exp(-pow((uv.x - 0.044) * 240.0, 2.0));
+  float creaseHighlight = exp(-pow((uv.x - 0.050) * 210.0, 2.0));
+  float linenWeave = (valueNoise(vec2(frag.x * 1.4, frag.y * 0.25)) - 0.5) * 0.025 * smoothstep(0.06, 0.0, uv.x);
+  paper *= (1.0 - spineCurve * 0.088 - spineDeep * 0.11);
+  paper += vec3(0.026, 0.023, 0.019) * spineHighlight + vec3(linenWeave);
+  paper -= vec3(0.036, 0.032, 0.028) * creaseLine;
+  paper += vec3(0.028, 0.025, 0.020) * creaseHighlight;
 
-  // Crisp right edge page thickness shadow
-  float rightEdge = smoothstep(0.965, 1.0, uv.x);
-  float stack1 = exp(-pow((uv.x - 0.988) * 540.0, 2.0));
-  float stack2 = exp(-pow((uv.x - 0.994) * 540.0, 2.0));
-  paper *= (1.0 - rightEdge * 0.042);
-  paper -= vec3(0.038, 0.035, 0.030) * (stack1 * 0.6 + stack2 * 0.8);
+  // Crisp right edge multi-sheet stacked Xuan paper deckle & stepped shadows
+  float rightEdge = smoothstep(0.955, 1.0, uv.x);
+  float stack1 = exp(-pow((uv.x - 0.980) * 560.0, 2.0));
+  float stack1Hi = exp(-pow((uv.x - 0.9825) * 560.0, 2.0));
+  float stack2 = exp(-pow((uv.x - 0.988) * 560.0, 2.0));
+  float stack2Hi = exp(-pow((uv.x - 0.9905) * 560.0, 2.0));
+  float stack3 = exp(-pow((uv.x - 0.995) * 560.0, 2.0));
+  paper *= (1.0 - rightEdge * 0.055);
+  paper -= vec3(0.046, 0.042, 0.036) * (stack1 * 0.55 + stack2 * 0.75 + stack3 * 0.92);
+  paper += vec3(0.026, 0.024, 0.020) * (stack1Hi * 0.65 + stack2Hi * 0.72);
 
   // Subtle horizontal page-turn shadow during swipe
   float turnShadow = abs(uPageTurn) * 0.09;

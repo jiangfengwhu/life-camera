@@ -10,6 +10,7 @@ import 'package:vestige/services/api_config_store.dart';
 import 'package:vestige/services/cloud_moment_repository.dart';
 import 'package:vestige/services/decision_engine.dart';
 import 'package:vestige/state/vestige_store.dart';
+import 'package:vestige/widgets/mechanical_shutter_button.dart';
 import 'package:vestige/widgets/normal_mapped_badge.dart';
 
 void _assertAllBadgesAreStrictSquare(WidgetTester tester) {
@@ -228,6 +229,11 @@ void main() {
         expect(find.text('岁印册'), findsOneWidget);
         expect(find.text('典藏 · 2'), findsOneWidget);
         expect(find.byKey(const Key('dock_shutter_btn')), findsOneWidget);
+        expect(find.byType(MechanicalShutterButton), findsOneWidget);
+        expect(
+          find.byKey(const Key('passe_partout_bevel_window')),
+          findsOneWidget,
+        );
 
         // Strict 1:1 PBR badge ratio assertion
         _assertAllBadgesAreStrictSquare(tester);
@@ -275,6 +281,10 @@ void main() {
         expect(find.text('已唤醒 2 枚岁印'), findsOneWidget);
         expect(find.text('丝绒展盘'), findsOneWidget);
         expect(find.byKey(const Key('vault_hero_relic')), findsOneWidget);
+        expect(
+          find.byKey(const Key('vault_recessed_velvet_well')),
+          findsOneWidget,
+        );
         expect(find.textContaining('/ 100'), findsNothing);
         expect(find.textContaining('/100'), findsNothing);
 
@@ -325,10 +335,20 @@ void main() {
         expect(find.text('退出暗房'), findsOneWidget);
         expect(find.text('本地决策引擎'), findsOneWidget);
         expect(find.text('35MM · ISO 400'), findsOneWidget);
+        expect(
+          find.byKey(const Key('darkroom_anodized_viewfinder')),
+          findsOneWidget,
+        );
+        expect(find.byType(MechanicalShutterButton), findsOneWidget);
         expect(find.text('01A'), findsOneWidget);
         expect(find.text('02A'), findsOneWidget);
         expect(find.text('03A'), findsOneWidget);
         expect(find.text('显影入册'), findsOneWidget);
+
+        // Switch 35mm film strip sample to trigger 8-blade mechanical iris aperture snap
+        await tester.tap(find.byKey(const Key('film_strip_02A')));
+        await tester.pump(const Duration(milliseconds: 120));
+        await tester.pump(const Duration(milliseconds: 220));
 
         // Tap slash-separated inspiration prompt to populate milestone caption
         await tester.tap(find.text('第一次坐飞机'));
