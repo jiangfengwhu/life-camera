@@ -4,10 +4,10 @@ import android.graphics.RuntimeShader
 import org.intellij.lang.annotations.Language
 
 /**
- * 真 PBR 法线贴图 1:1 圆形金属浮雕徽章 AGSL 着色器：
+ * 真 PBR 法线贴图 1:1 圆形金属浮雕徽章 AGSL 着色器（第二阶段升级）：
  * - 通过 RuntimeShader.setInputShader 接入对应徽章的 uAlbedo 与 uNormal 切线空间法线贴图
- * - 解压法线 N = normalize(normalTex.rgb * 2.0 - 1.0)，叠加 3D 立体金属外环倒角与车削滚花
- * - 结合全局左上 40° 主光 + 陀螺仪倾斜向量计算真实漫反射、Blinn-Phong 双层高光、菲涅尔边缘金属反光与微箔折射
+ * - 耦合实时 3D 旋转角 uRotYRad / uRotXRad 与过冲扫光脉冲 uSweepBoost
+ * - 按旋转角实时旋转切线法线 N_rot，与斜上方动态主光源计算双峰金属高光（specBroad 24.0 + specSharp 120.0）与掠射角菲涅尔侧棱反光
  */
 object MedallionShader {
 
@@ -19,6 +19,9 @@ object MedallionShader {
         uniform float2 uTilt;
         uniform float uTime;
         uniform float uRarity;
+        uniform float uRotYRad;
+        uniform float uRotXRad;
+        uniform float uSweepBoost;
 
         float3 thinFilmPalette(float phase) {
             return 0.55 + 0.45 * cos(6.28318 * (phase + float3(0.0, 0.33, 0.67)));
@@ -62,26 +65,44 @@ object MedallionShader {
                 outerRimMask * 0.85
             ));
 
-            // 全局左上 40° 主光源 + 陀螺仪动态倾斜向量
-            float3 lightDir = normalize(float3(
-                -0.62 + uTilt.x * 0.88,
-                -0.54 + uTilt.y * 0.88,
-                0.76
+            // 按实时 uRotYRad / uRotXRad 旋转切线法线得到 N_rot
+            float cy = cos(uRotYRad);
+            float sy = sin(uRotYRad);
+            float3 N_y = float3(N.x * cy + N.z * sy, N.y, -N.x * sy + N.z * cy);
+            float cx = cos(uRotXRad);
+            float sx = sin(uRotXRad);
+            float3 N_rot = normalize(float3(N_y.x, N_y.y * cx - N_y.z * sx, N_y.y * sx + N_y.z * cx));
+            // 背面翻转观察时保持法线朝向观察者半空间
+            if (N_rot.z < 0.0) {
+                N_rot = float3(-N_rot.x, N_rot.y, -N_rot.z);
+            }
+
+            // 斜上方主光源耦合旋转角与陀螺仪微倾
+            float3 L = normalize(float3(
+                0.45 + 0.35 * sin(uRotYRad * 2.0) + uTilt.x * 0.42,
+                -0.55 + uTilt.y * 0.42,
+                0.72
             ));
-            // 右下柔和暖环境反射补光
-            float3 fillDir = normalize(float3(0.55 - uTilt.x * 0.3, 0.62 - uTilt.y * 0.3, 0.56));
-            float3 viewDir = float3(0.0, 0.0, 1.0);
-            float3 halfVec = normalize(lightDir + viewDir);
+            // 柔和暖环境反射补光
+            float3 fillDir = normalize(float3(-0.55 - uTilt.x * 0.25, 0.62 - uTilt.y * 0.25, 0.56));
+            float3 V = float3(0.0, 0.0, 1.0);
+            float3 H = normalize(L + V);
 
-            float ndotl = max(dot(N, lightDir), 0.0);
-            float ndotFill = max(dot(N, fillDir), 0.0);
-            float ndoth = max(dot(N, halfVec), 0.0);
-            float ndotv = max(dot(N, viewDir), 0.0);
+            float ndotl = max(dot(N_rot, L), 0.0);
+            float ndotFill = max(dot(N_rot, fillDir), 0.0);
+            float ndoth = max(dot(N_rot, H), 0.0);
+            float ndotv = max(dot(N_rot, V), 0.0);
 
-            // Blinn-Phong 双层金属高光 + 边缘菲涅尔金属反光
-            float specTight = pow(ndoth, 52.0);
-            float specBroad = pow(ndoth, 12.0);
-            float fresnel = pow(1.0 - ndotv, 3.0) * smoothstep(0.42, 0.97, r);
+            // 双峰金属高光：specBroad (24.0) + specSharp (120.0, 受 uSweepBoost 增强)
+            float specBroad = pow(ndoth, 24.0);
+            float specSharp = pow(ndoth, 120.0) * (1.0 + uSweepBoost * 1.65);
+
+            // 过冲扫光斜向高光带（在 [352°, 368°] 过冲区绽放）
+            float sweepDiag = exp(-pow((p.x * 0.72 + p.y * 0.68 - sin(uRotYRad * 3.0) * 0.25) * 4.2, 2.0));
+            float sweepGlint = sweepDiag * uSweepBoost * (0.55 + 0.45 * outerRimMask);
+
+            // 掠射角菲涅尔侧棱反光
+            float fresnel = pow(1.0 - ndotv, 3.2) * (0.35 + 0.55 * abs(sy));
 
             // 按稀有度区分金属外环与反射色温：0 = 缎银、1 = 铸金、2 = 棱镜鎏金
             float3 silverRim = float3(0.84, 0.82, 0.78);
@@ -99,23 +120,24 @@ object MedallionShader {
             // 内嵌暗沟槽微弱环境遮蔽（Contact AO）
             litColor *= (1.0 - innerGroove * 0.24);
 
-            // 金属镜面高光与菲涅尔反光
+            // 双峰金属镜面高光、扫光绽放与菲涅尔侧棱反光
             float3 specColor = mix(float3(1.0, 0.98, 0.92), metalTint, 0.35);
-            litColor += specColor * specBroad * (0.24 + outerRimMask * 0.22);
-            litColor += float3(1.0, 0.98, 0.93) * specTight * (0.68 + outerRimMask * 0.35);
+            litColor += specColor * specBroad * (0.28 + outerRimMask * 0.24);
+            litColor += float3(1.0, 0.99, 0.94) * specSharp * (0.72 + outerRimMask * 0.38);
+            litColor += float3(1.0, 0.98, 0.90) * sweepGlint;
 
             // 稀有度驱动的微妙全息微箔折射（集中于高光与边缘菲涅尔）
-            float foilPhase = dot(p, float2(1.3, 0.95)) + uTilt.x * 1.15 + uTilt.y * 0.85 + uTime * 0.06;
+            float foilPhase = dot(p, float2(1.3, 0.95)) + uTilt.x * 1.15 + uTilt.y * 0.85 + uRotYRad * 0.45 + uTime * 0.06;
             float3 holo = thinFilmPalette(foilPhase);
             float holoWeight = mix(0.08, 0.34, clamp(uRarity * 0.5, 0.0, 1.0));
-            litColor += mix(metalTint, holo, 0.45) * fresnel * (0.42 + holoWeight * 0.55);
-            litColor += holo * specBroad * holoWeight * 0.26;
+            litColor += mix(metalTint, holo, 0.40) * fresnel * (0.48 + holoWeight * 0.52);
+            litColor += holo * specBroad * holoWeight * 0.24;
 
-            // 左上 40° 金属外缘锐利高光与右下暗边立体厚度
+            // 金属外缘锐利高光与暗边立体厚度
             float edgeBevel = smoothstep(0.89, 0.98, r);
             float rimLight = clamp(dot(normalize(p + float2(0.0001)), float2(-0.64, -0.76)), 0.0, 1.0);
             float rimDark  = clamp(dot(normalize(p + float2(0.0001)), float2(0.64, 0.76)), 0.0, 1.0);
-            litColor += float3(1.0, 0.97, 0.90) * edgeBevel * rimLight * 0.28;
+            litColor += float3(1.0, 0.97, 0.90) * edgeBevel * rimLight * (0.28 + uSweepBoost * 0.35);
             litColor *= (1.0 - edgeBevel * rimDark * 0.22);
 
             return half4(half3(clamp(litColor, 0.0, 1.0)), half(mask));

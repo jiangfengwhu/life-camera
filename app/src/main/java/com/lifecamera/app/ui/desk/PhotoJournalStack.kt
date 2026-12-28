@@ -2,8 +2,10 @@ package com.lifecamera.app.ui.desk
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -46,6 +49,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -62,13 +66,16 @@ import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.shaders.PageCurlShader
 import com.lifecamera.app.shaders.cottonPaperBackground
 import com.lifecamera.app.ui.components.MedallionCoin
+import com.lifecamera.app.ui.motion.LifeCameraMotion
 import com.lifecamera.app.ui.theme.LifeColors
 import com.lifecamera.app.ui.theme.LifeFonts
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 private val ShowcaseFirstStepsMedallion = MomentDefinition(
     id = "showcase_first_steps",
@@ -110,8 +117,11 @@ fun PhotoJournalStack(
     val safeIndex = currentIndex.coerceIn(0, memories.lastIndex)
     val activeMemory = memories[safeIndex]
     val activeMoment = catalogById[activeMemory.badgeId] ?: ShowcaseFirstStepsMedallion
+    val nextIndex = (safeIndex + 1) % memories.size
+    val nextMemory = memories[nextIndex]
 
     var isFlipped by remember(activeMemory.id) { mutableStateOf(false) }
+    var isPageTurnCurl by remember(activeMemory.id) { mutableStateOf(false) }
     val curlAnim = remember { Animatable(0f) }
     var curlOriginY by remember { mutableFloatStateOf(0.84f) }
     var isCurlDragActive by remember { mutableStateOf(false) }
@@ -121,29 +131,41 @@ fun PhotoJournalStack(
     val density = LocalDensity.current.density
     val pageCurlShader = remember { PageCurlShader.createRuntimeShader() }
 
+    // 首页主卡交错去模糊弹入状态（第 3 层：staggerIndex = 2, 目标倾角 -2.2°）
+    val mainEntrance = rememberCardStaggerEntrance(
+        staggerIndex = 2,
+        targetAngle = -2.2f,
+        key = activeMemory.id,
+    )
+
     LaunchedEffect(activeMemory.id) {
         isFlipped = false
+        isPageTurnCurl = false
         curlAnim.snapTo(0f)
         curlOriginY = 0.84f
     }
 
-    fun animateCurlTo(flipped: Boolean) {
+    fun animateCurlTo(flipped: Boolean, isCommit: Boolean = true) {
         isFlipped = flipped
         scope.launch {
             curlAnim.animateTo(
                 targetValue = if (flipped) 1f else 0f,
-                animationSpec = spring(
-                    dampingRatio = 0.78f,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
+                animationSpec = if (isCommit) {
+                    LifeCameraMotion.PageCurlCommitSpring
+                } else {
+                    LifeCameraMotion.PageCurlCancelSpring
+                },
             )
+            if (!flipped) {
+                isPageTurnCurl = false
+            }
         }
     }
 
     // 相纸翻至背面时按系统返回键，触发逆向 3D 卷页翻回正面
     BackHandler(enabled = isFlipped) {
         tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.76f)
-        animateCurlTo(false)
+        animateCurlTo(flipped = false, isCommit = true)
     }
 
     Box(
@@ -152,7 +174,7 @@ fun PhotoJournalStack(
             .fillMaxWidth()
             .padding(horizontal = 28.dp),
     ) {
-        // 底层实体厚棉纸叠层（始终垫出 2 层：+3.2° 与 -1.4°，赋予真实纸叠厚度与方向投影）
+        // 底层实体厚棉纸叠层（staggerIndex = 0, 1 交错去模糊弹入，+3.2° 与 -1.4°）
         UnderlayCottonPaperCards(tiltX = tiltX, tiltY = tiltY)
 
         val curlProgress = curlAnim.value.coerceIn(0f, 1f)
@@ -163,15 +185,18 @@ fun PhotoJournalStack(
             modifier = Modifier
                 .widthIn(max = 304.dp)
                 .fillMaxWidth()
+                .then(if (mainEntrance.blurDp > 0.05f) Modifier.blur(mainEntrance.blurDp.dp) else Modifier)
                 .graphicsLayer {
                     cameraDistance = 14f * density
                     val tiltDragY = (dragX.value / 16f).coerceIn(-16f, 16f)
                     val tiltDragX = (-dragY.value / 20f).coerceIn(-12f, 12f)
-                    rotationZ = -2.2f
+                    scaleX = mainEntrance.scale
+                    scaleY = mainEntrance.scale
+                    rotationZ = mainEntrance.rotationZ
                     rotationY = tiltDragY + tiltX * 4f
                     rotationX = tiltDragX - tiltY * 3f
                     translationX = dragX.value * 0.48f
-                    translationY = dragY.value * 0.14f
+                    translationY = mainEntrance.offsetYDp.dp.toPx() + dragY.value * 0.14f
                 },
         ) {
             Box(
@@ -189,35 +214,66 @@ fun PhotoJournalStack(
                         detectTapGestures(
                             onTap = { tapOffset ->
                                 tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                isPageTurnCurl = false
                                 curlOriginY = (tapOffset.y / size.height.coerceAtLeast(1)).coerceIn(0.24f, 0.88f)
-                                animateCurlTo(!isFlipped)
+                                animateCurlTo(flipped = !isFlipped, isCommit = true)
                             }
                         )
                     }
                     .pointerInput(memories.size, safeIndex, isFlipped) {
+                        val velocityTracker = VelocityTracker()
                         detectDragGestures(
                             onDragStart = { startOffset ->
+                                velocityTracker.resetTracking()
                                 val w = size.width.coerceAtLeast(1).toFloat()
                                 val h = size.height.coerceAtLeast(1).toFloat()
                                 val nearCurlEdge = if (!isFlipped) {
-                                    startOffset.x > w * 0.52f || memories.size <= 1
+                                    startOffset.x > w * 0.38f || memories.size <= 1
                                 } else {
-                                    startOffset.x < w * 0.48f || memories.size <= 1
+                                    startOffset.x < w * 0.58f || memories.size <= 1
                                 }
                                 isCurlDragActive = nearCurlEdge
                                 if (nearCurlEdge) {
-                                    curlOriginY = (startOffset.y / h).coerceIn(0.18f, 0.88f)
+                                    isPageTurnCurl = !isFlipped && memories.size > 1
+                                    curlOriginY = (startOffset.y / h).coerceIn(0.16f, 0.88f)
                                     tactile.haptic(HapticCue.TICK)
                                 }
                             },
                             onDragEnd = {
                                 if (isCurlDragActive) {
                                     isCurlDragActive = false
-                                    val targetFlip = if (!isFlipped) curlAnim.value > 0.34f else curlAnim.value > 0.66f
-                                    if (targetFlip != isFlipped) {
-                                        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                    val vxDp = abs(velocityTracker.calculateVelocity().x) / density
+                                    if (isPageTurnCurl && memories.size > 1) {
+                                        val commit = LifeCameraMotion.shouldCommitPageCurl(
+                                            progress = curlAnim.value,
+                                            velocityDpPerSec = vxDp,
+                                        )
+                                        if (commit) {
+                                            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                            scope.launch {
+                                                curlAnim.animateTo(1f, LifeCameraMotion.PageCurlCommitSpring)
+                                                currentIndex = nextIndex
+                                                isPageTurnCurl = false
+                                                curlAnim.snapTo(0f)
+                                            }
+                                        } else {
+                                            scope.launch {
+                                                curlAnim.animateTo(0f, LifeCameraMotion.PageCurlCancelSpring)
+                                                isPageTurnCurl = false
+                                            }
+                                        }
+                                    } else {
+                                        val targetFlip = if (!isFlipped) {
+                                            LifeCameraMotion.shouldCommitPageCurl(curlAnim.value, vxDp)
+                                        } else {
+                                            !LifeCameraMotion.shouldCommitPageCurl(1f - curlAnim.value, vxDp)
+                                        }
+                                        val committed = targetFlip != isFlipped
+                                        if (committed) {
+                                            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                        }
+                                        animateCurlTo(flipped = targetFlip, isCommit = committed)
                                     }
-                                    animateCurlTo(targetFlip)
                                 } else {
                                     val threshold = 110f
                                     val dx = dragX.value
@@ -229,29 +285,31 @@ fun PhotoJournalStack(
                                         currentIndex = (safeIndex - 1 + memories.size) % memories.size
                                     }
                                     scope.launch {
-                                        dragX.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium))
+                                        dragX.animateTo(0f, LifeCameraMotion.CardOffsetSpring)
                                     }
                                     scope.launch {
-                                        dragY.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium))
+                                        dragY.animateTo(0f, LifeCameraMotion.CardOffsetSpring)
                                     }
                                 }
                             },
                             onDragCancel = {
                                 if (isCurlDragActive) {
                                     isCurlDragActive = false
-                                    animateCurlTo(isFlipped)
+                                    isPageTurnCurl = false
+                                    animateCurlTo(flipped = isFlipped, isCommit = false)
                                 } else {
-                                    scope.launch { dragX.animateTo(0f, spring()) }
-                                    scope.launch { dragY.animateTo(0f, spring()) }
+                                    scope.launch { dragX.animateTo(0f, LifeCameraMotion.CardOffsetSpring) }
+                                    scope.launch { dragY.animateTo(0f, LifeCameraMotion.CardOffsetSpring) }
                                 }
                             },
                             onDrag = { change, dragAmount ->
                                 change.consume()
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
                                 if (isCurlDragActive) {
                                     val w = size.width.coerceAtLeast(1).toFloat()
                                     val h = size.height.coerceAtLeast(1).toFloat()
                                     val deltaProgress = -dragAmount.x / (w * 0.82f)
-                                    curlOriginY = (change.position.y / h).coerceIn(0.18f, 0.88f)
+                                    curlOriginY = (change.position.y / h).coerceIn(0.16f, 0.88f)
                                     scope.launch {
                                         curlAnim.snapTo((curlAnim.value + deltaProgress).coerceIn(0f, 1f))
                                     }
@@ -265,21 +323,37 @@ fun PhotoJournalStack(
                         )
                     }
             ) {
-                // 底层：相纸背面（棉纸手记排印）
-                SilverHalideBack(
-                    memory = activeMemory,
-                    moment = activeMoment,
-                    tiltX = tiltX,
-                    tiltY = tiltY,
-                )
+                // 底层：多卡横向/对角卷页切卡时展示下一张相纸，单卡/轻触翻面时展示相纸背面手记
+                if (isPageTurnCurl && memories.size > 1) {
+                    SilverHalideFront(
+                        memory = nextMemory,
+                        index = nextIndex,
+                        total = memories.size,
+                        tiltX = tiltX,
+                        tiltY = tiltY,
+                        showCornerCue = false,
+                    )
+                } else {
+                    SilverHalideBack(
+                        memory = activeMemory,
+                        moment = activeMoment,
+                        tiltX = tiltX,
+                        tiltY = tiltY,
+                    )
+                }
 
-                // 顶层：相纸正面，通过 AGSL PageCurlShader 实时进行 3D 圆柱卷页变形
+                // 顶层：相纸正面，通过 AGSL PageCurlShader 实时进行 3D 圆柱卷页变形（支持动态 uCurlRadius）
                 if (curlProgress < 0.995f) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
                                 if (curlProgress > 0.001f && size.width > 1f && size.height > 1f) {
+                                    val dynamicRadius = LifeCameraMotion.computeDynamicCurlRadius(
+                                        width = size.width,
+                                        originY = curlOriginY,
+                                        progress = curlProgress,
+                                    )
                                     renderEffect = PageCurlShader.createRenderEffect(
                                         shader = pageCurlShader,
                                         width = size.width,
@@ -289,6 +363,7 @@ fun PhotoJournalStack(
                                         originY = curlOriginY,
                                         tiltX = tiltX,
                                         tiltY = tiltY,
+                                        curlRadiusPx = dynamicRadius,
                                     ).asComposeRenderEffect()
                                 }
                             }
@@ -327,24 +402,82 @@ fun PhotoJournalStack(
     }
 }
 
+private data class CardEntranceState(
+    val scale: Float,
+    val offsetYDp: Float,
+    val rotationZ: Float,
+    val blurDp: Float,
+)
+
 /**
- * 始终垫在主相纸下方的 2 层错开角度（+3.2° 与 -1.4°）实体厚棉纸卡边与方向性桌面投影。
+ * 首页实体叠卡交错去模糊弹入（对标 Ben Journal）：
+ * - 按 CardStaggerMs (100ms) 交错触发
+ * - scale 0.84f → 1.0f (CardScaleSpring)
+ * - translationY +36dp → 0dp (CardOffsetSpring)
+ * - rotationZ targetAngle * 1.45f → targetAngle (CardTiltSpring)
+ * - blurRadius 18dp → 0dp (tween 320ms, FastOutSlowInEasing)，归零后跳过 Modifier.blur 避免离屏开销
+ */
+@Composable
+private fun rememberCardStaggerEntrance(
+    staggerIndex: Int,
+    targetAngle: Float,
+    key: Any = Unit,
+): CardEntranceState {
+    val scaleAnim = remember(key) { Animatable(0.84f) }
+    val offsetYAnim = remember(key) { Animatable(36f) }
+    val rotZAnim = remember(key) { Animatable(targetAngle * 1.45f) }
+    val blurAnim = remember(key) { Animatable(18f) }
+
+    LaunchedEffect(key) {
+        if (staggerIndex > 0) {
+            delay(staggerIndex * LifeCameraMotion.CardStaggerMs)
+        }
+        launch { scaleAnim.animateTo(1f, LifeCameraMotion.CardScaleSpring) }
+        launch { offsetYAnim.animateTo(0f, LifeCameraMotion.CardOffsetSpring) }
+        launch { rotZAnim.animateTo(targetAngle, LifeCameraMotion.CardTiltSpring) }
+        launch {
+            blurAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = LifeCameraMotion.CardDeblurDurationMs,
+                    easing = FastOutSlowInEasing,
+                ),
+            )
+        }
+    }
+
+    return CardEntranceState(
+        scale = scaleAnim.value,
+        offsetYDp = offsetYAnim.value,
+        rotationZ = rotZAnim.value,
+        blurDp = blurAnim.value.coerceAtLeast(0f),
+    )
+}
+
+/**
+ * 始终垫在主相纸下方的 2 层错开角度（+3.2° 与 -1.4°）实体厚棉纸卡边与方向性桌面投影（含交错去模糊弹入）。
  */
 @Composable
 private fun UnderlayCottonPaperCards(
     tiltX: Float,
     tiltY: Float,
 ) {
+    val bottomCard = rememberCardStaggerEntrance(staggerIndex = 0, targetAngle = 3.2f)
+    val midCard = rememberCardStaggerEntrance(staggerIndex = 1, targetAngle = -1.4f)
+
     // 最底层：+3.2° 微微右旋厚棉纸
     Box(
         modifier = Modifier
             .widthIn(max = 304.dp)
             .fillMaxWidth()
             .aspectRatio(0.79f)
+            .then(if (bottomCard.blurDp > 0.05f) Modifier.blur(bottomCard.blurDp.dp) else Modifier)
             .graphicsLayer {
-                rotationZ = 3.2f
+                scaleX = bottomCard.scale
+                scaleY = bottomCard.scale
+                rotationZ = bottomCard.rotationZ
                 translationX = 12f
-                translationY = 12f
+                translationY = 12f + bottomCard.offsetYDp.dp.toPx()
             }
             .shadow(
                 elevation = 12.dp,
@@ -363,10 +496,13 @@ private fun UnderlayCottonPaperCards(
             .widthIn(max = 304.dp)
             .fillMaxWidth()
             .aspectRatio(0.79f)
+            .then(if (midCard.blurDp > 0.05f) Modifier.blur(midCard.blurDp.dp) else Modifier)
             .graphicsLayer {
-                rotationZ = -1.4f
+                scaleX = midCard.scale
+                scaleY = midCard.scale
+                rotationZ = midCard.rotationZ
                 translationX = -8f
-                translationY = 6f
+                translationY = 6f + midCard.offsetYDp.dp.toPx()
             }
             .shadow(
                 elevation = 14.dp,
@@ -639,6 +775,7 @@ private fun EmptyPolaroidCanvas(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current.density
+    val mainEntrance = rememberCardStaggerEntrance(staggerIndex = 2, targetAngle = -2.2f)
 
     Box(
         contentAlignment = Alignment.Center,
@@ -646,7 +783,7 @@ private fun EmptyPolaroidCanvas(
             .fillMaxWidth()
             .padding(horizontal = 28.dp),
     ) {
-        // 底层 2 层错落厚棉纸实体卡边（+3.2° 与 -1.4°）
+        // 底层 2 层错落厚棉纸实体卡边（+3.2° 与 -1.4° 交错弹入）
         UnderlayCottonPaperCards(tiltX = tiltX, tiltY = tiltY)
 
         Box(
@@ -654,9 +791,13 @@ private fun EmptyPolaroidCanvas(
             modifier = Modifier
                 .widthIn(max = 304.dp)
                 .fillMaxWidth()
+                .then(if (mainEntrance.blurDp > 0.05f) Modifier.blur(mainEntrance.blurDp.dp) else Modifier)
                 .graphicsLayer {
                     cameraDistance = 14f * density
-                    rotationZ = -2.2f
+                    scaleX = mainEntrance.scale
+                    scaleY = mainEntrance.scale
+                    translationY = mainEntrance.offsetYDp.dp.toPx()
+                    rotationZ = mainEntrance.rotationZ
                     rotationY = tiltX * 4.5f
                     rotationX = -tiltY * 3.5f
                 },
@@ -680,7 +821,7 @@ private fun EmptyPolaroidCanvas(
                     }
                     .padding(start = 15.dp, end = 15.dp, top = 15.dp, bottom = 20.dp),
             ) {
-                // 通透的深邃光学玻璃微光空窗（全部基于 size 相对比例绘制，杜绝裸像素渐变）
+                // 通透暖阳光学玻璃微光空窗（微弱暖底色 + 极柔和斜向暖阳玻璃反光，告别纯黑死板色块）
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -688,13 +829,13 @@ private fun EmptyPolaroidCanvas(
                         .weight(1f)
                         .clip(RoundedCornerShape(4.dp))
                         .drawBehind {
-                            // 深邃光学玻璃底色（由左上微亮光学镀膜向右下深墨过渡）
+                            // 温润通透的光学玻璃暖炭底色（带微弱暖琥珀底调，不再呈死板纯黑）
                             drawRect(
                                 brush = Brush.linearGradient(
                                     colors = listOf(
-                                        Color(0xFF282F3D),
-                                        Color(0xFF1A1E28),
-                                        Color(0xFF12141A),
+                                        Color(0xFF3A3634),
+                                        Color(0xFF2B2827),
+                                        Color(0xFF1F1D1E),
                                     ),
                                     start = Offset(0f, 0f),
                                     end = Offset(size.width, size.height),
@@ -704,50 +845,70 @@ private fun EmptyPolaroidCanvas(
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        Color(0xFFFFD8A8).copy(alpha = 0.28f),
-                                        Color(0xFFFFC078).copy(alpha = 0.08f),
+                                        Color(0xFFFFE1B8).copy(alpha = 0.36f),
+                                        Color(0xFFFFC98B).copy(alpha = 0.14f),
                                         Color.Transparent,
                                     ),
-                                    center = Offset(size.width * (0.20f + tiltX * 0.06f), size.height * (0.16f + tiltY * 0.05f)),
-                                    radius = size.maxDimension * 0.72f,
+                                    center = Offset(size.width * (0.22f + tiltX * 0.06f), size.height * (0.18f + tiltY * 0.05f)),
+                                    radius = size.maxDimension * 0.78f,
                                 ),
-                                radius = size.maxDimension * 0.72f,
-                                center = Offset(size.width * (0.20f + tiltX * 0.06f), size.height * (0.16f + tiltY * 0.05f)),
+                                radius = size.maxDimension * 0.78f,
+                                center = Offset(size.width * (0.22f + tiltX * 0.06f), size.height * (0.18f + tiltY * 0.05f)),
                             )
-                            // 细长光学玻璃对角反光带
+                            // 极柔和斜向暖阳玻璃主反光带
                             val sheenPath = Path().apply {
-                                moveTo(size.width * 0.08f, 0f)
-                                lineTo(size.width * 0.34f, 0f)
-                                lineTo(0f, size.height * 0.42f)
-                                lineTo(0f, size.height * 0.16f)
+                                moveTo(size.width * 0.06f, 0f)
+                                lineTo(size.width * 0.44f, 0f)
+                                lineTo(0f, size.height * 0.56f)
+                                lineTo(0f, size.height * 0.14f)
                                 close()
                             }
                             drawPath(
                                 path = sheenPath,
                                 brush = Brush.linearGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.14f),
+                                        Color(0xFFFFF4E2).copy(alpha = 0.22f),
+                                        Color(0xFFFFE6C2).copy(alpha = 0.08f),
                                         Color.Transparent,
                                     ),
                                     start = Offset(0f, 0f),
-                                    end = Offset(size.width * 0.35f, size.height * 0.42f),
+                                    end = Offset(size.width * 0.44f, size.height * 0.56f),
                                 ),
                             )
-                            // 右下冷蓝镜片镀膜微晕
+                            // 伴随次级细斜向玻璃高光丝带
+                            val secondSheen = Path().apply {
+                                moveTo(size.width * 0.54f, 0f)
+                                lineTo(size.width * 0.66f, 0f)
+                                lineTo(size.width * 0.12f, size.height * 0.72f)
+                                lineTo(0f, size.height * 0.72f)
+                                close()
+                            }
+                            drawPath(
+                                path = secondSheen,
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(0xFFFFF8EE).copy(alpha = 0.10f),
+                                        Color.Transparent,
+                                    ),
+                                    start = Offset(size.width * 0.54f, 0f),
+                                    end = Offset(0f, size.height * 0.72f),
+                                ),
+                            )
+                            // 右下柔和琥珀暖光回映
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     colors = listOf(
-                                        Color(0xFF3B82F6).copy(alpha = 0.14f),
+                                        Color(0xFFFFCFA0).copy(alpha = 0.12f),
                                         Color.Transparent,
                                     ),
-                                    center = Offset(size.width * 0.82f, size.height * 0.84f),
-                                    radius = size.maxDimension * 0.55f,
+                                    center = Offset(size.width * 0.84f, size.height * 0.86f),
+                                    radius = size.maxDimension * 0.56f,
                                 ),
-                                radius = size.maxDimension * 0.55f,
-                                center = Offset(size.width * 0.82f, size.height * 0.84f),
+                                radius = size.maxDimension * 0.56f,
+                                center = Offset(size.width * 0.84f, size.height * 0.86f),
                             )
                         }
-                        .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(4.dp)),
+                        .border(1.dp, Color(0xFFFFF4E4).copy(alpha = 0.18f), RoundedCornerShape(4.dp)),
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val stroke = 1.4.dp.toPx()

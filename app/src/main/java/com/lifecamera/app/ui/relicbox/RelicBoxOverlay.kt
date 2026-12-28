@@ -3,6 +3,7 @@ package com.lifecamera.app.ui.relicbox
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -66,9 +68,11 @@ import com.lifecamera.app.ui.components.GlossyEnamelPill
 import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.components.RecessedCircularWell
 import com.lifecamera.app.ui.components.TactileDarkPillButton
+import com.lifecamera.app.ui.motion.LifeCameraMotion
 import com.lifecamera.app.ui.theme.LifeColors
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 /**
  * 博物馆级雕塑感暖白陶瓷徽章匣（9×16 网格像素级还原）：
@@ -295,12 +299,16 @@ fun RelicBoxOverlay(
                         shape = trayShape,
                     ),
             ) {
-                // 始终渲染完整 3×3 下沉圆形展槽矩阵（永不出现大片惨白空白）
+                // 始终渲染完整 3×3 下沉圆形展槽矩阵，9 槽位时垂直居中均衡留白（避免第 3 排下方留出过大空白）
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalArrangement = if (displaySlots.size <= 9) {
+                        Arrangement.spacedBy(26.dp, Alignment.CenterVertically)
+                    } else {
+                        Arrangement.spacedBy(22.dp)
+                    },
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     itemsIndexed(
@@ -321,7 +329,7 @@ fun RelicBoxOverlay(
                                                 inspectAnim.snapTo(0f)
                                                 inspectAnim.animateTo(
                                                     1f,
-                                                    spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
+                                                    LifeCameraMotion.BadgeHeroScaleSpring,
                                                 )
                                             }
                                         }
@@ -468,7 +476,11 @@ fun RelicBoxOverlay(
 }
 
 /**
- * 3D 金属徽章赏析浮层：支持触摸拖拽 + 陀螺仪 3D 旋转与真 PBR 法线金属高光流动。
+ * 3D 金属徽章赏析浮层（对标 Apple Fitness + Any Distance）：
+ * - 打开瞬间以 cameraDistance = 12f * density 执行 0° → 360° Y 轴翻转（BadgeRevealSpinSpring）
+ *   + 英雄缩放与居中位移（BadgeHeroScaleSpring）+ [352°, 368°] 高斯过冲扫光
+ * - 支持手指横向/斜向自由 3D 拨动甩转：(dragX / badgeWidth) * 210f + 垂直微倾 ±18°
+ * - 高速松手（|v| > 400dp/s）经 exponentialDecay(1.8f) 惯性滑行后，以 BadgeFlingSnapSpring 磁吸归正至最近 180° 正/背面
  */
 @Composable
 private fun MedallionInspectorOverlay(
@@ -481,28 +493,36 @@ private fun MedallionInspectorOverlay(
 ) {
     val density = LocalDensity.current.density
     val scope = rememberCoroutineScope()
-    val dragTiltX = remember { Animatable(0f) }
-    val dragTiltY = remember { Animatable(0f) }
+    val rotYAnim = remember { Animatable(0f) }
+    val rotXAnim = remember { Animatable(0f) }
 
+    // 入场瞬间执行 0° → 360° Y 轴翻转（+580ms 约 +6° 过冲，+720ms 稳定定格）
     LaunchedEffect(moment.id) {
-        dragTiltX.snapTo(0f)
-        dragTiltY.snapTo(0f)
+        rotYAnim.snapTo(0f)
+        rotXAnim.snapTo(0f)
+        rotYAnim.animateTo(
+            targetValue = 360f,
+            animationSpec = LifeCameraMotion.BadgeRevealSpinSpring,
+        )
     }
 
-    val combinedTiltX = (gyroTiltX + dragTiltX.value).coerceIn(-1f, 1f)
-    val combinedTiltY = (gyroTiltY + dragTiltY.value).coerceIn(-1f, 1f)
+    val currentRotY = rotYAnim.value
+    val currentRotX = (rotXAnim.value - gyroTiltY * 10f).coerceIn(-22f, 22f)
+    val sweepBoost = LifeCameraMotion.computeBadgeSweepBoost(currentRotY)
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                translationY = (1f - liftProgress) * size.height * 0.55f
-                val s = 0.45f + 0.55f * liftProgress
+                cameraDistance = 12f * density
+                val p = liftProgress.coerceIn(0f, 1.15f)
+                translationY = (1f - p) * size.height * 0.42f
+                val s = 0.45f + 0.55f * p
                 scaleX = s
                 scaleY = s
             }
-            .walnutDeskBackground(tiltX = combinedTiltX, tiltY = combinedTiltY)
+            .walnutDeskBackground(tiltX = gyroTiltX, tiltY = gyroTiltY)
             .pointerInput(Unit) {
                 detectTapGestures(onTap = { onDismiss() })
             }
@@ -513,55 +533,107 @@ private fun MedallionInspectorOverlay(
             verticalArrangement = Arrangement.spacedBy(24.dp),
             modifier = Modifier
                 .pointerInput(moment.id) {
-                    detectDragGestures(
-                        onDragEnd = {
-                            scope.launch {
-                                dragTiltX.animateTo(0f, spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMediumLow))
-                            }
-                            scope.launch {
-                                dragTiltY.animateTo(0f, spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMediumLow))
-                            }
-                        },
-                        onDragCancel = {
-                            scope.launch { dragTiltX.animateTo(0f, spring()) }
-                            scope.launch { dragTiltY.animateTo(0f, spring()) }
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            scope.launch {
-                                dragTiltX.snapTo((dragTiltX.value + dragAmount.x / 220f).coerceIn(-1f, 1f))
-                                dragTiltY.snapTo((dragTiltY.value + dragAmount.y / 220f).coerceIn(-1f, 1f))
-                            }
-                        },
-                    )
+                    // 消费卡片区域点击，避免误触背景关闭
+                    detectTapGestures { }
                 },
         ) {
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(236.dp)
-                    .graphicsLayer {
-                        cameraDistance = 12f * density
-                        rotationY = combinedTiltX * 26f
-                        rotationX = -combinedTiltY * 22f
+                    .pointerInput(moment.id) {
+                        val velocityTracker = VelocityTracker()
+                        detectDragGestures(
+                            onDragStart = {
+                                velocityTracker.resetTracking()
+                                scope.launch {
+                                    rotYAnim.stop()
+                                    rotXAnim.stop()
+                                }
+                            },
+                            onDragEnd = {
+                                val velocityPx = velocityTracker.calculateVelocity().x
+                                val velocityDp = velocityPx / density
+                                val badgeWidthPx = size.width.coerceAtLeast(1).toFloat()
+                                val angularVelocityDegPerSec = (velocityPx / badgeWidthPx) * 210f
+
+                                scope.launch {
+                                    if (abs(velocityDp) > LifeCameraMotion.BadgeFlingThresholdDp) {
+                                        tactile.haptic(HapticCue.TICK)
+                                        rotYAnim.animateDecay(
+                                            initialVelocity = angularVelocityDegPerSec,
+                                            animationSpec = exponentialDecay(
+                                                frictionMultiplier = LifeCameraMotion.BadgeFlingFriction,
+                                            ),
+                                        )
+                                    }
+                                    val snapped = LifeCameraMotion.snapBadgeAngleToNearestFace(rotYAnim.value)
+                                    rotYAnim.animateTo(
+                                        targetValue = snapped,
+                                        animationSpec = LifeCameraMotion.BadgeFlingSnapSpring,
+                                    )
+                                }
+                                scope.launch {
+                                    rotXAnim.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = LifeCameraMotion.BadgeFlingSnapSpring,
+                                    )
+                                }
+                            },
+                            onDragCancel = {
+                                scope.launch {
+                                    val snapped = LifeCameraMotion.snapBadgeAngleToNearestFace(rotYAnim.value)
+                                    rotYAnim.animateTo(snapped, LifeCameraMotion.BadgeFlingSnapSpring)
+                                }
+                                scope.launch {
+                                    rotXAnim.animateTo(0f, LifeCameraMotion.BadgeFlingSnapSpring)
+                                }
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                val badgeWidthPx = size.width.coerceAtLeast(1).toFloat()
+                                val badgeHeightPx = size.height.coerceAtLeast(1).toFloat()
+                                val deltaYDeg = (dragAmount.x / badgeWidthPx) * 210f
+                                val deltaXDeg = (-dragAmount.y / badgeHeightPx) * 36f
+                                scope.launch {
+                                    rotYAnim.snapTo(rotYAnim.value + deltaYDeg)
+                                    rotXAnim.snapTo((rotXAnim.value + deltaXDeg).coerceIn(-18f, 18f))
+                                }
+                            },
+                        )
                     },
             ) {
                 MedallionCoin(
                     moment = moment,
-                    tiltX = combinedTiltX,
-                    tiltY = combinedTiltY,
+                    tiltX = gyroTiltX,
+                    tiltY = gyroTiltY,
                     elevationDp = 24f,
+                    rotationYDeg = currentRotY,
+                    rotationXDeg = currentRotX,
+                    sweepBoost = sweepBoost,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
 
-            Text(
-                text = moment.title,
-                color = LifeColors.InkCharcoal,
-                fontFamily = LifeFonts.DisplaySerif,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 24.sp,
-                letterSpacing = 2.sp,
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = moment.title,
+                    color = LifeColors.InkCharcoal,
+                    fontFamily = LifeFonts.DisplaySerif,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 24.sp,
+                    letterSpacing = 2.sp,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "横向拨动可 360° 翻转赏析",
+                    color = LifeColors.InkMuted,
+                    fontFamily = LifeFonts.DisplaySerif,
+                    fontSize = 12.sp,
+                    letterSpacing = 0.8.sp,
+                )
+            }
 
             TactileDarkPillButton(
                 label = "返回",
