@@ -122,60 +122,78 @@ class _AtelierWalnutDeskPainter extends CustomPainter {
         ..strokeWidth = 0.9,
     );
 
-    // 4. Warm angled tungsten desk lamp light cone from top-left
-    final lampCenter = Alignment(-0.78 + parallax * 0.08, -0.82);
+    // 4. Warm angled tungsten museum desk lamp spotlight pool pouring from top-left
+    final lampOrigin = Alignment(-0.84 + parallax * 0.08, -0.88);
     canvas.drawRect(
       rect,
       Paint()
         ..shader = RadialGradient(
-          center: lampCenter,
-          radius: 1.18,
+          center: lampOrigin,
+          radius: 1.24,
           colors: [
-            VestigeTokens.lampAmber.withValues(alpha: 0.24),
-            const Color(0x1EE5A85C),
-            const Color(0x0A8C5E30),
+            const Color(0x52FFE0A3),
+            VestigeTokens.lampAmber.withValues(alpha: 0.26),
+            const Color(0x1AD99A4E),
+            const Color(0x087A4F26),
             const Color(0x00000000),
           ],
-          stops: const [0.0, 0.28, 0.62, 1.0],
+          stops: const [0.0, 0.22, 0.48, 0.74, 1.0],
         ).createShader(rect),
     );
 
-    // Subtle directional warm light beam cone sweeping diagonally across the prints
+    // Secondary soft warm tungsten pool illuminating the central print stack & memo slip
+    final poolCenter = Alignment(-0.22 + parallax * 0.06, -0.24);
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = RadialGradient(
+          center: poolCenter,
+          radius: 0.82,
+          colors: [
+            VestigeTokens.lampAmber.withValues(alpha: 0.16),
+            const Color(0x0CE8AE62),
+            const Color(0x00000000),
+          ],
+          stops: const [0.0, 0.52, 1.0],
+        ).createShader(rect),
+    );
+
+    // Subtle directional warm light beam cone sweeping diagonally from top-left lamp
     final conePath = Path()
-      ..moveTo(-20, -20)
-      ..lineTo(size.width * 0.44, -20)
-      ..lineTo(size.width * 1.05, size.height * 0.72)
-      ..lineTo(size.width * 0.12, size.height * 0.86)
+      ..moveTo(-24, -24)
+      ..lineTo(size.width * 0.48, -24)
+      ..lineTo(size.width * 1.08, size.height * 0.74)
+      ..lineTo(size.width * 0.08, size.height * 0.88)
       ..close();
     canvas.drawPath(
       conePath,
       Paint()
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 42)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 46)
         ..shader = LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            VestigeTokens.lampAmber.withValues(alpha: 0.14),
-            VestigeTokens.lampAmber.withValues(alpha: 0.045),
+            const Color(0x28FFE2A8),
+            VestigeTokens.lampAmber.withValues(alpha: 0.085),
             const Color(0x00000000),
           ],
-          stops: const [0.0, 0.45, 1.0],
+          stops: const [0.0, 0.44, 1.0],
         ).createShader(rect),
     );
 
-    // 5. Soft peripheral darkroom vignette (keeps focus on the prints & 3D objects)
+    // 5. Deep museum tabletop peripheral darkroom vignette grounding the prints & 3D objects
     canvas.drawRect(
       rect,
       Paint()
         ..shader = RadialGradient(
-          center: const Alignment(0.0, -0.05),
-          radius: 0.96,
+          center: const Alignment(-0.10, -0.12),
+          radius: 0.94,
           colors: [
             const Color(0x00000000),
-            const Color(0x360C0704),
-            const Color(0x9E090503),
+            const Color(0x3C0B0603),
+            const Color(0xB8070402),
           ],
-          stops: const [0.46, 0.78, 1.0],
+          stops: const [0.42, 0.76, 1.0],
         ).createShader(rect),
     );
   }

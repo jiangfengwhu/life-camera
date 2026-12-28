@@ -141,39 +141,51 @@ class _GalleryPhotoFrameState extends State<GalleryPhotoFrame>
                     (rawTilt.dx + widget.parallax * 0.42).clamp(-1.0, 1.0);
                 final tiltY = rawTilt.dy.clamp(-1.0, 1.0);
 
-                // Subtle museum-grade light 3D perspective (never dizzying)
+                // Tactile collector-grade 3D perspective tilt (Pokémon TCG Pocket / CapWords inspired)
                 final frameMatrix = Matrix4.identity()
-                  ..setEntry(3, 2, 0.0011)
-                  ..rotateX(-tiltY * 0.065)
-                  ..rotateY(tiltX * 0.075);
+                  ..setEntry(3, 2, 0.0014)
+                  ..rotateX(-tiltY * 0.095)
+                  ..rotateY(tiltX * 0.105);
+
+                final tiltMag =
+                    (tiltX * tiltX + tiltY * tiltY).clamp(0.0, 1.0);
 
                 return Stack(
                   clipBehavior: Clip.none,
                   children: [
                     // Layer 1: Dynamic Ground-Plane Ambient Occlusion & Cast Shadow
+                    // Shifts opposite to tilt direction for grounded 3D elevation on walnut desk
                     Positioned.fill(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
+                          horizontal: 5,
                           vertical: 4,
                         ),
                         child: Transform.translate(
-                          offset: Offset(-tiltX * 8.0, -tiltY * 6.0 + 4.0),
+                          offset: Offset(
+                            -tiltX * 12.0 + 3.0,
+                            -tiltY * 9.0 + 7.0,
+                          ),
                           child: DecoratedBox(
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(6),
-                              boxShadow: const [
+                              boxShadow: [
                                 BoxShadow(
-                                  color: Color(0x1B1A1816),
-                                  blurRadius: 34,
-                                  offset: Offset(0, 14),
-                                  spreadRadius: -2,
+                                  color: Color.fromARGB(
+                                    (128 + tiltMag * 40).round().clamp(0, 200),
+                                    6,
+                                    3,
+                                    2,
+                                  ),
+                                  blurRadius: 28 + tiltMag * 10,
+                                  offset: const Offset(0, 12),
+                                  spreadRadius: -1,
                                 ),
-                                BoxShadow(
-                                  color: Color(0x111A1816),
-                                  blurRadius: 16,
-                                  offset: Offset(0, 5),
-                                  spreadRadius: -2,
+                                const BoxShadow(
+                                  color: Color(0x55080402),
+                                  blurRadius: 12,
+                                  offset: Offset(0, 4),
+                                  spreadRadius: -1,
                                 ),
                               ],
                             ),
@@ -269,6 +281,30 @@ class _GalleryPhotoFrameState extends State<GalleryPhotoFrame>
                                                     1.0,
                                                   ],
                                                 ),
+                                              ),
+                                            ),
+                                          ),
+                                          // Real-time diagonal specular light sheen sweeping across silver-halide emulsion
+                                          IgnorePointer(
+                                            child: CustomPaint(
+                                              key: const Key(
+                                                'print_specular_sheen',
+                                              ),
+                                              painter:
+                                                  _PrintSpecularSheenPainter(
+                                                tilt: Offset(tiltX, tiltY),
+                                              ),
+                                            ),
+                                          ),
+                                          // Vintage museum dark-gold / espresso-leather triangular Photo Corner Mounts
+                                          IgnorePointer(
+                                            child: CustomPaint(
+                                              key: const Key(
+                                                'photo_corner_mounts',
+                                              ),
+                                              painter:
+                                                  _PhotoCornerMountsPainter(
+                                                tilt: Offset(tiltX, tiltY),
                                               ),
                                             ),
                                           ),
@@ -547,6 +583,150 @@ class _PassePartoutBevelPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PassePartoutBevelPainter oldDelegate) {
+    return oldDelegate.tilt != tilt;
+  }
+}
+
+/// Real-time diagonal specular light sheen sweeping across the silver-halide
+/// gelatin print surface as the collector tilts the frame in 3D.
+class _PrintSpecularSheenPainter extends CustomPainter {
+  const _PrintSpecularSheenPainter({required this.tilt});
+
+  final Offset tilt;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final mag = (tilt.dx.abs() + tilt.dy.abs()).clamp(0.0, 1.4);
+    final bandCenter = (0.34 + tilt.dx * 0.42 + tilt.dy * 0.28).clamp(0.05, 0.95);
+    final alpha = (0.07 + mag * 0.14).clamp(0.07, 0.28);
+
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: const Alignment(-1.0, -0.85),
+          end: const Alignment(1.0, 0.85),
+          colors: [
+            const Color(0x00FFF6E0),
+            Color.fromARGB((alpha * 0.35 * 255).round(), 255, 244, 214),
+            Color.fromARGB((alpha * 255).round(), 255, 248, 228),
+            Color.fromARGB((alpha * 0.35 * 255).round(), 255, 244, 214),
+            const Color(0x00FFF6E0),
+          ],
+          stops: [
+            (bandCenter - 0.28).clamp(0.0, 1.0),
+            (bandCenter - 0.10).clamp(0.0, 1.0),
+            bandCenter,
+            (bandCenter + 0.10).clamp(0.0, 1.0),
+            (bandCenter + 0.28).clamp(0.0, 1.0),
+          ],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _PrintSpecularSheenPainter oldDelegate) {
+    return oldDelegate.tilt != tilt;
+  }
+}
+
+/// Paints 4 vintage museum dark-gold / espresso-leather triangular Photo Corner
+/// Mounts gripping the corners of the silver-halide print, with 3D beveled
+/// highlights, gilded inner trim, and subtle cast contact shadows.
+class _PhotoCornerMountsPainter extends CustomPainter {
+  const _PhotoCornerMountsPainter({required this.tilt});
+
+  final Offset tilt;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    const arm = 22.0;
+    const inset = 1.0;
+
+    void drawCorner(Offset origin, double dx, double dy, bool litEdge) {
+      final p0 = Offset(origin.dx + dx * inset, origin.dy + dy * inset);
+      final p1 = Offset(p0.dx + dx * arm, p0.dy);
+      final p2 = Offset(p0.dx, p0.dy + dy * arm);
+
+      final tri = Path()
+        ..moveTo(p0.dx, p0.dy)
+        ..lineTo(p1.dx, p1.dy)
+        ..lineTo(p2.dx, p2.dy)
+        ..close();
+
+      // 1. Delicate contact shadow cast by the leather mount onto the photo print
+      canvas.save();
+      canvas.translate(dx * 1.4 - tilt.dx * 1.0, dy * 1.8 - tilt.dy * 1.0);
+      canvas.drawPath(
+        tri,
+        Paint()
+          ..color = const Color(0x88080402)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.4),
+      );
+      canvas.restore();
+
+      // 2. Deep espresso-leather & antique-bronze triangular body
+      final bounds = tri.getBounds();
+      canvas.drawPath(
+        tri,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment(-dx, -dy),
+            end: Alignment(dx, dy),
+            colors: litEdge
+                ? const [
+                    Color(0xFF5A4024),
+                    Color(0xFF3A2616),
+                    Color(0xFF23160D),
+                  ]
+                : const [
+                    Color(0xFF47311C),
+                    Color(0xFF2D1D11),
+                    Color(0xFF1A100A),
+                  ],
+            stops: const [0.0, 0.55, 1.0],
+          ).createShader(bounds),
+      );
+
+      // 3. 3D beveled gilded edge highlight along the hypotenuse where photo tucks in
+      canvas.drawLine(
+        p1,
+        p2,
+        Paint()
+          ..shader = const LinearGradient(
+            colors: [
+              Color(0xCC9F7A3A),
+              Color(0xFFF3D99B),
+              Color(0xCC8D6A30),
+            ],
+          ).createShader(Rect.fromPoints(p1, p2))
+          ..strokeWidth = 1.25
+          ..strokeCap = StrokeCap.round,
+      );
+
+      // 4. Fine recessed embossed gold trim line parallel to hypotenuse
+      final innerP1 = Offset(p0.dx + dx * (arm * 0.74), p0.dy + dy * 1.5);
+      final innerP2 = Offset(p0.dx + dx * 1.5, p0.dy + dy * (arm * 0.74));
+      canvas.drawLine(
+        innerP1,
+        innerP2,
+        Paint()
+          ..color = const Color(0x66D4AF6A)
+          ..strokeWidth = 0.65,
+      );
+    }
+
+    drawCorner(Offset.zero, 1, 1, true);
+    drawCorner(Offset(size.width, 0), -1, 1, true);
+    drawCorner(Offset(0, size.height), 1, -1, false);
+    drawCorner(Offset(size.width, size.height), -1, -1, false);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PhotoCornerMountsPainter oldDelegate) {
     return oldDelegate.tilt != tilt;
   }
 }

@@ -8,6 +8,7 @@ import '../state/vestige_store.dart';
 import '../theme/vestige_tokens.dart';
 import '../widgets/atelier_desk_surface.dart';
 import '../widgets/gallery_photo_frame.dart';
+import '../widgets/tactile_sound_engine.dart';
 
 /// Home space: 「人生相机 · 收藏家的胡桃木暗房工作台（The Collector's Atelier Desk）」
 ///
@@ -123,7 +124,12 @@ class _TactileAlbumStageState extends State<TactileAlbumStage> {
                       scrollDirection: Axis.horizontal,
                       physics: const BouncingScrollPhysics(),
                       itemCount: entries.length,
-                      onPageChanged: (_) => HapticFeedback.selectionClick(),
+                      onPageChanged: (_) {
+                        HapticFeedback.selectionClick();
+                        TactileSoundEngine.instance.play(
+                          TactileSound.paperFlip,
+                        );
+                      },
                       itemBuilder: (context, index) {
                         final entry = entries[index];
                         final relic = widget.store

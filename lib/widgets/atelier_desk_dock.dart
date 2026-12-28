@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:motor/motor.dart';
 
 import '../theme/vestige_tokens.dart';
+import 'tactile_sound_engine.dart';
 
 /// Bottom physical objects resting directly on the Collector's Walnut Desk.
 ///
@@ -53,6 +54,7 @@ class _AtelierDeskDockState extends State<AtelierDeskDock> {
         final v = details.primaryVelocity ?? 0.0;
         if (v < -120 || _verticalDragTotal < -36.0) {
           HapticFeedback.mediumImpact();
+          TactileSoundEngine.instance.play(TactileSound.velvetLatch);
           widget.onVaultTap();
         }
         _verticalDragTotal = 0.0;
@@ -187,6 +189,7 @@ class _TactileDeskObjectState extends State<_TactileDeskObject> {
   void _onDown(TapDownDetails _) {
     setState(() => _pressed = true);
     HapticFeedback.lightImpact();
+    TactileSoundEngine.instance.play(TactileSound.velvetLatch);
   }
 
   void _onUp(TapUpDetails _) {
@@ -210,10 +213,13 @@ class _TactileDeskObjectState extends State<_TactileDeskObject> {
         value: _pressed ? 1.0 : 0.0,
         motion: VestigeTokens.shutterPress,
         builder: (context, press, _) {
-          final p = press.clamp(0.0, 1.12);
-          final scale = 1.0 - p * 0.075;
-          final sinkY = p * 3.0;
-          final shadowSpread = (1.0 - p * 0.45).clamp(0.4, 1.0);
+          final p = press.clamp(0.0, 1.15);
+          // Physical Z-axis depression onto the walnut tabletop:
+          // slight scale-down + downward sink + tightening, darkening contact shadow
+          final scale = 1.0 - p * 0.088;
+          final sinkY = p * 4.5;
+          final shadowSpread = (1.0 - p * 0.56).clamp(0.32, 1.0);
+          final contactAlpha = (0.48 + p * 0.44).clamp(0.45, 0.94);
 
           return Column(
             mainAxisSize: MainAxisSize.min,
@@ -229,26 +235,48 @@ class _TactileDeskObjectState extends State<_TactileDeskObject> {
                       alignment: Alignment.center,
                       clipBehavior: Clip.none,
                       children: [
-                        // Directional top-left lamp cast shadow onto walnut tabletop
+                        // Grounded ambient cast shadow pulling inward on press
                         Transform.translate(
-                          offset: Offset(4.5 * shadowSpread, 6.5 * shadowSpread),
+                          offset: Offset(
+                            4.5 * shadowSpread,
+                            6.5 * shadowSpread,
+                          ),
                           child: Container(
-                            width: widget.objectWidth * 0.80,
-                            height: widget.objectHeight * 0.68,
+                            width: widget.objectWidth * (0.78 - p * 0.06),
+                            height: widget.objectHeight * (0.64 - p * 0.06),
                             decoration: BoxDecoration(
                               borderRadius: BorderRadius.circular(24),
                               boxShadow: [
                                 BoxShadow(
                                   color: const Color(0xCC060302),
-                                  blurRadius: 16 * shadowSpread,
+                                  blurRadius: 17 * shadowSpread,
                                   spreadRadius: 1.5 * shadowSpread,
                                 ),
                                 if (widget.isPrimary)
                                   BoxShadow(
                                     color: VestigeTokens.lampAmber
                                         .withValues(alpha: 0.14 * shadowSpread),
-                                    blurRadius: 22,
+                                    blurRadius: 22 * shadowSpread,
                                   ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        // Tightening, darkening physical tabletop contact shadow directly under object
+                        Transform.translate(
+                          offset: Offset(0.5, 3.2 - p * 1.4),
+                          child: Container(
+                            width: widget.objectWidth * (0.70 - p * 0.05),
+                            height: widget.objectHeight * (0.52 - p * 0.04),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(22),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: const Color(0xFF040201)
+                                      .withValues(alpha: contactAlpha),
+                                  blurRadius: (8.5 - p * 4.8).clamp(2.5, 9.0),
+                                  spreadRadius: (0.2 + p * 1.4),
+                                ),
                               ],
                             ),
                           ),

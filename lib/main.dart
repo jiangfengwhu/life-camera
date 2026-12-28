@@ -15,6 +15,7 @@ import 'screens/tactile_album_stage.dart';
 import 'state/vestige_store.dart';
 import 'theme/vestige_tokens.dart';
 import 'widgets/atelier_desk_dock.dart';
+import 'widgets/tactile_sound_engine.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -30,6 +31,7 @@ void main() {
   unawaited(ShaderBuilder.precacheShader('shaders/badge_pbr.frag'));
   unawaited(ShaderBuilder.precacheShader('shaders/atmosphere_veil.frag'));
   unawaited(ShaderBuilder.precacheShader('shaders/rarity_ceremony.frag'));
+  unawaited(TactileSoundEngine.instance.preload());
 
   runApp(const VestigeApp());
 }

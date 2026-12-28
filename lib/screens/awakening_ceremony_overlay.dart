@@ -10,6 +10,7 @@ import 'package:motor/motor.dart';
 import '../models/moment_models.dart';
 import '../theme/vestige_tokens.dart';
 import '../widgets/normal_mapped_badge.dart';
+import '../widgets/tactile_sound_engine.dart';
 
 enum _CeremonyPhase {
   redLightDeveloping,
@@ -112,6 +113,7 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
   void _triggerStampImpact() {
     if (_phase == _CeremonyPhase.revealed || !mounted) return;
     HapticFeedback.heavyImpact();
+    TactileSoundEngine.instance.play(TactileSound.brassStampThud);
     setState(() => _phase = _CeremonyPhase.revealed);
     _revealController.forward(from: 0.35);
   }
@@ -613,7 +615,7 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
 
             const Spacer(),
 
-            // Primary CTA: 「收入人生画册」
+            // Primary CTA: Machined Brass Ingot Clasp (立体拉丝黄铜铭牌扣) 「收入人生画册」
             AnimatedOpacity(
               opacity: copyVisible ? 1.0 : 0.0,
               duration: const Duration(milliseconds: 460),
@@ -624,44 +626,11 @@ class _AwakeningCeremonyOverlayState extends State<AwakeningCeremonyOverlay>
                   28,
                   bottomInset + 22,
                 ),
-                child: GestureDetector(
+                child: _MachinedBrassIngotClasp(
                   key: const Key('ceremony_seal_btn'),
-                  onTap: copyVisible
-                      ? () {
-                          HapticFeedback.mediumImpact();
-                          widget.onSealIntoFolio();
-                        }
-                      : null,
-                  child: Container(
-                    height: 52,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(28),
-                      gradient: const LinearGradient(
-                        colors: [
-                          Color(0xFFD9B875),
-                          Color(0xFFB89352),
-                        ],
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: VestigeTokens.shimmerGold
-                              .withValues(alpha: 0.28),
-                          blurRadius: 20,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
-                    ),
-                    child: Center(
-                      child: Text(
-                        '收入人生画册',
-                        style: VestigeTokens.galleryBrand.copyWith(
-                          fontSize: 15,
-                          letterSpacing: 4.0,
-                          color: VestigeTokens.obsidianVoid,
-                        ),
-                      ),
-                    ),
-                  ),
+                  label: '收入人生画册',
+                  enabled: copyVisible,
+                  onPressed: widget.onSealIntoFolio,
                 ),
               ),
             ),
@@ -724,6 +693,256 @@ class _DarkroomSafelightPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _DarkroomSafelightPainter oldDelegate) {
     return (oldDelegate.progress - progress).abs() > 0.005;
+  }
+}
+
+/// Machined Brass Ingot Clasp (立体拉丝黄铜铭牌扣) unified with the walnut desk
+/// inlaid nameplate and museum cabinet riveted brass plaques.
+/// Features:
+/// - 1px top beveled specular highlight & machined bottom thickness rim
+/// - Fine horizontal brushed-brass metallic texture
+/// - Recessed inner engraved hairline border
+/// - Symmetrical left & right 3D spherical brass micro-rivets
+/// - Deep letterpress engraved typography shadow & physical Z-axis press sink
+class _MachinedBrassIngotClasp extends StatefulWidget {
+  const _MachinedBrassIngotClasp({
+    super.key,
+    required this.label,
+    required this.enabled,
+    required this.onPressed,
+  });
+
+  final String label;
+  final bool enabled;
+  final VoidCallback onPressed;
+
+  @override
+  State<_MachinedBrassIngotClasp> createState() =>
+      _MachinedBrassIngotClaspState();
+}
+
+class _MachinedBrassIngotClaspState extends State<_MachinedBrassIngotClasp> {
+  bool _pressed = false;
+
+  void _handleDown(TapDownDetails _) {
+    if (!widget.enabled) return;
+    setState(() => _pressed = true);
+    HapticFeedback.lightImpact();
+    TactileSoundEngine.instance.play(TactileSound.velvetLatch);
+  }
+
+  void _handleUp(TapUpDetails _) {
+    if (!widget.enabled) return;
+    setState(() => _pressed = false);
+    HapticFeedback.mediumImpact();
+    widget.onPressed();
+  }
+
+  void _handleCancel() {
+    if (_pressed) setState(() => _pressed = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: _handleDown,
+      onTapUp: _handleUp,
+      onTapCancel: _handleCancel,
+      child: SingleMotionBuilder(
+        value: _pressed ? 1.0 : 0.0,
+        motion: VestigeTokens.shutterPress,
+        builder: (context, press, _) {
+          final p = press.clamp(0.0, 1.12);
+          final sinkY = p * 2.4;
+          final scale = 1.0 - p * 0.022;
+          final shadowSpread = (1.0 - p * 0.52).clamp(0.35, 1.0);
+
+          return Transform.translate(
+            offset: Offset(0, sinkY),
+            child: Transform.scale(
+              scale: scale,
+              child: Container(
+                height: 54,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(6),
+                  gradient: const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color(0xFFEAD29A),
+                      VestigeTokens.brassPlaqueLight,
+                      VestigeTokens.brassPlaqueMid,
+                      Color(0xFF987332),
+                    ],
+                    stops: [0.0, 0.20, 0.72, 1.0],
+                  ),
+                  border: Border.all(
+                    color: const Color(0xBBFFF0C4),
+                    width: 0.9,
+                  ),
+                  boxShadow: [
+                    // Crisp 1px top beveled specular rim
+                    const BoxShadow(
+                      color: Color(0xCCFFF6DA),
+                      offset: Offset(0, -1.0),
+                      blurRadius: 0,
+                    ),
+                    // Machined solid brass ingot bottom thickness edge
+                    BoxShadow(
+                      color: const Color(0xFF563C16),
+                      offset: Offset(0, (3.2 - p * 2.0).clamp(0.8, 3.4)),
+                      blurRadius: 0,
+                    ),
+                    // Grounded ambient cast shadow & warm gilded aura
+                    BoxShadow(
+                      color: const Color(0xD6050302),
+                      blurRadius: 18 * shadowSpread,
+                      offset: Offset(0, 7 * shadowSpread),
+                    ),
+                    BoxShadow(
+                      color: VestigeTokens.shimmerGold
+                          .withValues(alpha: 0.22 * shadowSpread),
+                      blurRadius: 22 * shadowSpread,
+                      offset: Offset(0, 4 * shadowSpread),
+                    ),
+                  ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: CustomPaint(
+                  painter: const _BrushedBrassClaspPainter(),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4.5),
+                    child: Container(
+                      // Recessed inner engraved hairline frame
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(3.2),
+                        border: Border.all(
+                          color:
+                              VestigeTokens.walnutDeep.withValues(alpha: 0.42),
+                          width: 0.85,
+                        ),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: Row(
+                        children: [
+                          const _ClaspBrassRivet(),
+                          Expanded(
+                            child: Center(
+                              child: Text(
+                                widget.label,
+                                style: VestigeTokens.galleryBrand.copyWith(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 4.2,
+                                  color: VestigeTokens.walnutDeep,
+                                  shadows: const [
+                                    Shadow(
+                                      color: Color(0x99FFF4D0),
+                                      offset: Offset(0, 0.9),
+                                      blurRadius: 0.4,
+                                    ),
+                                    Shadow(
+                                      color: Color(0x441A110C),
+                                      offset: Offset(0, -0.5),
+                                      blurRadius: 0.4,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          const _ClaspBrassRivet(),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _BrushedBrassClaspPainter extends CustomPainter {
+  const _BrushedBrassClaspPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final lightHair = Paint()
+      ..color = const Color(0x1EFFF6D8)
+      ..strokeWidth = 0.6;
+    final darkHair = Paint()
+      ..color = const Color(0x164A3412)
+      ..strokeWidth = 0.6;
+
+    for (double y = 3.0; y < size.height - 3.0; y += 2.6) {
+      canvas.drawLine(
+        Offset(0, y),
+        Offset(size.width, y),
+        ((y * 10).round().isEven) ? lightHair : darkHair,
+      );
+    }
+
+    // Subtle diagonal machined metal catchlight across the brass ingot
+    final rect = Offset.zero & size;
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment(-0.85, -1.0),
+          end: Alignment(0.85, 1.0),
+          colors: [
+            Color(0x00FFF6DA),
+            Color(0x28FFF6DA),
+            Color(0x00FFF6DA),
+          ],
+          stops: [0.18, 0.46, 0.74],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _ClaspBrassRivet extends StatelessWidget {
+  const _ClaspBrassRivet();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 7.5,
+      height: 7.5,
+      decoration: const BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          center: Alignment(-0.35, -0.35),
+          colors: [
+            Color(0xFFFFF9E2),
+            VestigeTokens.brassPlaqueLight,
+            VestigeTokens.brassPlaqueDark,
+          ],
+          stops: [0.0, 0.45, 1.0],
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x991A110C),
+            blurRadius: 2.0,
+            offset: Offset(0.6, 0.9),
+          ),
+          BoxShadow(
+            color: Color(0x66FFF4CE),
+            blurRadius: 0.8,
+            offset: Offset(-0.4, -0.4),
+          ),
+        ],
+      ),
+    );
   }
 }
 
