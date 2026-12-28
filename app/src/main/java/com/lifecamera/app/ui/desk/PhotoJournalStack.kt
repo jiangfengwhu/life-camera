@@ -1,5 +1,6 @@
 package com.lifecamera.app.ui.desk
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -25,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +39,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -53,6 +57,8 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MomentDefinition
+import com.lifecamera.app.shaders.PageCurlShader
+import com.lifecamera.app.shaders.cottonPaperBackground
 import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.theme.LifeColors
 import kotlinx.coroutines.launch
@@ -62,10 +68,11 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Interactive 3D silver-halide photo journal stack on the walnut desk.
- * - Supports 3D drag tilt, tap to flip (rotationY 0° <-> 180°) to view back note/date/location,
- *   and horizontal swipe to switch between photos.
- * - Renders a clean minimal empty state when there are no photos yet (zero built-in samples).
+ * 胡桃木工作台中央 3D 银盐相纸叠：
+ * - 基于 AGSL `PageCurlShader` 实现真实 3D 圆柱物理卷页 / 掀角翻面（支持点击翻面与手指拖拽实时掀角）
+ * - 基于 AGSL `PaperFiberShader` 呈现无酸棉纸纤维质感与边缘轻压痕
+ * - 背面采用高定排印（等宽日期钢印、呼吸感衬线手记、1:1 微缩徽章印记）
+ * - 零内置样片，空态仅呈现极简无酸棉纸暗房空相框
  */
 @Composable
 fun PhotoJournalStack(
@@ -92,144 +99,216 @@ fun PhotoJournalStack(
     val activeMemory = memories[safeIndex]
 
     var isFlipped by remember(activeMemory.id) { mutableStateOf(false) }
-    val flipAnim = remember { Animatable(0f) }
+    val curlAnim = remember { Animatable(0f) }
+    var curlOriginY by remember { mutableFloatStateOf(0.84f) }
+    var isCurlDragActive by remember { mutableStateOf(false) }
     val dragX = remember { Animatable(0f) }
     val dragY = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
+    val pageCurlShader = remember { PageCurlShader.createRuntimeShader() }
 
     LaunchedEffect(activeMemory.id) {
         isFlipped = false
-        flipAnim.snapTo(0f)
+        curlAnim.snapTo(0f)
+        curlOriginY = 0.84f
+    }
+
+    fun animateCurlTo(flipped: Boolean) {
+        isFlipped = flipped
+        scope.launch {
+            curlAnim.animateTo(
+                targetValue = if (flipped) 1f else 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.78f,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
+        }
+    }
+
+    // 相纸翻至背面时按系统返回键，触发逆向 3D 卷页翻回正面
+    BackHandler(enabled = isFlipped) {
+        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.76f)
+        animateCurlTo(false)
     }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 28.dp),
+            .padding(horizontal = 26.dp),
     ) {
-        // Subtle physical deck cards underneath when multiple photos exist
+        // 多张相片时的底层实体棉纸叠层
         if (memories.size > 1) {
             Box(
                 modifier = Modifier
-                    .widthIn(max = 310.dp)
+                    .widthIn(max = 314.dp)
                     .fillMaxWidth()
                     .aspectRatio(0.78f)
                     .graphicsLayer {
-                        rotationZ = -3.4f
+                        rotationZ = -3.2f
                         translationX = -8f
                         translationY = 10f
                     }
-                    .shadow(10.dp, RoundedCornerShape(4.dp))
-                    .background(LifeColors.CottonPaperEdge, RoundedCornerShape(4.dp))
+                    .shadow(12.dp, RoundedCornerShape(4.dp))
+                    .clip(RoundedCornerShape(4.dp))
+                    .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.72f, deboss = 0.5f)
+                    .border(0.8.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(4.dp))
             )
         }
         if (memories.size > 2) {
             Box(
                 modifier = Modifier
-                    .widthIn(max = 310.dp)
+                    .widthIn(max = 314.dp)
                     .fillMaxWidth()
                     .aspectRatio(0.78f)
                     .graphicsLayer {
-                        rotationZ = 2.6f
+                        rotationZ = 2.4f
                         translationX = 9f
                         translationY = 6f
                     }
-                    .shadow(12.dp, RoundedCornerShape(4.dp))
-                    .background(Color(0xFFE9E0D1), RoundedCornerShape(4.dp))
+                    .shadow(14.dp, RoundedCornerShape(4.dp))
+                    .clip(RoundedCornerShape(4.dp))
+                    .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.62f, deboss = 0.5f)
+                    .border(0.8.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(4.dp))
             )
         }
 
-        // Active 3D interactive silver-halide photo card
-        val flipDegrees = flipAnim.value
-        val showBack = flipDegrees > 90f
+        val curlProgress = curlAnim.value.coerceIn(0f, 1f)
 
+        // 当前交互银盐相纸卡
         Box(
             modifier = Modifier
-                .widthIn(max = 310.dp)
+                .widthIn(max = 314.dp)
                 .fillMaxWidth()
                 .aspectRatio(0.78f)
                 .graphicsLayer {
                     cameraDistance = 14f * density
                     val tiltDragY = (dragX.value / 16f).coerceIn(-16f, 16f)
                     val tiltDragX = (-dragY.value / 20f).coerceIn(-12f, 12f)
-                    rotationY = flipDegrees + tiltDragY + tiltX * 4f
+                    rotationY = tiltDragY + tiltX * 4f
                     rotationX = tiltDragX - tiltY * 3f
                     translationX = dragX.value * 0.48f
                     translationY = dragY.value * 0.14f
                 }
-                .shadow(22.dp, RoundedCornerShape(4.dp), ambientColor = Color.Black, spotColor = Color.Black)
+                .shadow(24.dp, RoundedCornerShape(4.dp), ambientColor = Color.Black, spotColor = Color.Black)
                 .clip(RoundedCornerShape(4.dp))
-                .background(LifeColors.CottonPaper)
-                .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(4.dp))
-                .pointerInput(memories.size, safeIndex) {
+                .pointerInput(memories.size, safeIndex, isFlipped) {
                     detectTapGestures(
-                        onTap = {
+                        onTap = { tapOffset ->
                             tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
-                            isFlipped = !isFlipped
-                            scope.launch {
-                                flipAnim.animateTo(
-                                    targetValue = if (isFlipped) 180f else 0f,
-                                    animationSpec = spring(
-                                        dampingRatio = 0.72f,
-                                        stiffness = Spring.StiffnessMediumLow,
-                                    ),
-                                )
-                            }
+                            curlOriginY = (tapOffset.y / size.height.coerceAtLeast(1)).coerceIn(0.24f, 0.88f)
+                            animateCurlTo(!isFlipped)
                         }
                     )
                 }
-                .pointerInput(memories.size, safeIndex) {
+                .pointerInput(memories.size, safeIndex, isFlipped) {
                     detectDragGestures(
+                        onDragStart = { startOffset ->
+                            val w = size.width.coerceAtLeast(1).toFloat()
+                            val h = size.height.coerceAtLeast(1).toFloat()
+                            val nearCurlEdge = if (!isFlipped) {
+                                startOffset.x > w * 0.52f || memories.size <= 1
+                            } else {
+                                startOffset.x < w * 0.48f || memories.size <= 1
+                            }
+                            isCurlDragActive = nearCurlEdge
+                            if (nearCurlEdge) {
+                                curlOriginY = (startOffset.y / h).coerceIn(0.18f, 0.88f)
+                                tactile.haptic(HapticCue.TICK)
+                            }
+                        },
                         onDragEnd = {
-                            val threshold = 110f
-                            val dx = dragX.value
-                            if (memories.size > 1 && dx < -threshold) {
-                                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.7f)
-                                currentIndex = (safeIndex + 1) % memories.size
-                            } else if (memories.size > 1 && dx > threshold) {
-                                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.7f)
-                                currentIndex = (safeIndex - 1 + memories.size) % memories.size
-                            }
-                            scope.launch {
-                                dragX.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium))
-                            }
-                            scope.launch {
-                                dragY.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium))
+                            if (isCurlDragActive) {
+                                isCurlDragActive = false
+                                val targetFlip = if (!isFlipped) curlAnim.value > 0.34f else curlAnim.value > 0.66f
+                                if (targetFlip != isFlipped) {
+                                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                }
+                                animateCurlTo(targetFlip)
+                            } else {
+                                val threshold = 110f
+                                val dx = dragX.value
+                                if (memories.size > 1 && dx < -threshold) {
+                                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.7f)
+                                    currentIndex = (safeIndex + 1) % memories.size
+                                } else if (memories.size > 1 && dx > threshold) {
+                                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.7f)
+                                    currentIndex = (safeIndex - 1 + memories.size) % memories.size
+                                }
+                                scope.launch {
+                                    dragX.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium))
+                                }
+                                scope.launch {
+                                    dragY.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium))
+                                }
                             }
                         },
                         onDragCancel = {
-                            scope.launch { dragX.animateTo(0f, spring()) }
-                            scope.launch { dragY.animateTo(0f, spring()) }
+                            if (isCurlDragActive) {
+                                isCurlDragActive = false
+                                animateCurlTo(isFlipped)
+                            } else {
+                                scope.launch { dragX.animateTo(0f, spring()) }
+                                scope.launch { dragY.animateTo(0f, spring()) }
+                            }
                         },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            scope.launch {
-                                dragX.snapTo((dragX.value + dragAmount.x).coerceIn(-220f, 220f))
-                                dragY.snapTo((dragY.value + dragAmount.y).coerceIn(-120f, 120f))
+                            if (isCurlDragActive) {
+                                val w = size.width.coerceAtLeast(1).toFloat()
+                                val h = size.height.coerceAtLeast(1).toFloat()
+                                val deltaProgress = -dragAmount.x / (w * 0.82f)
+                                curlOriginY = (change.position.y / h).coerceIn(0.18f, 0.88f)
+                                scope.launch {
+                                    curlAnim.snapTo((curlAnim.value + deltaProgress).coerceIn(0f, 1f))
+                                }
+                            } else {
+                                scope.launch {
+                                    dragX.snapTo((dragX.value + dragAmount.x).coerceIn(-220f, 220f))
+                                    dragY.snapTo((dragY.value + dragAmount.y).coerceIn(-120f, 120f))
+                                }
                             }
                         }
                     )
                 }
         ) {
-            if (!showBack) {
-                SilverHalideFront(
-                    memory = activeMemory,
-                    index = safeIndex,
-                    total = memories.size,
-                )
-            } else {
+            // 底层：相纸背面（高定排印 + 无酸棉纸质感 + 1:1 微缩徽章）
+            SilverHalideBack(
+                memory = activeMemory,
+                moment = catalogById[activeMemory.badgeId],
+                tiltX = tiltX,
+                tiltY = tiltY,
+            )
+
+            // 顶层：相纸正面，通过 AGSL PageCurlShader 实时进行 3D 圆柱卷页变形
+            if (curlProgress < 0.995f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { rotationY = 180f }
+                        .graphicsLayer {
+                            if (curlProgress > 0.001f && size.width > 1f && size.height > 1f) {
+                                renderEffect = PageCurlShader.createRenderEffect(
+                                    shader = pageCurlShader,
+                                    width = size.width,
+                                    height = size.height,
+                                    progress = curlProgress,
+                                    originX = 1f,
+                                    originY = curlOriginY,
+                                    tiltX = tiltX,
+                                    tiltY = tiltY,
+                                ).asComposeRenderEffect()
+                            }
+                        }
                 ) {
-                    SilverHalideBack(
+                    SilverHalideFront(
                         memory = activeMemory,
-                        moment = catalogById[activeMemory.badgeId],
+                        index = safeIndex,
+                        total = memories.size,
                         tiltX = tiltX,
                         tiltY = tiltY,
+                        showCornerCue = curlProgress < 0.02f,
                     )
                 }
             }
@@ -242,55 +321,91 @@ private fun SilverHalideFront(
     memory: MemoryRecord,
     index: Int,
     total: Int,
+    tiltX: Float,
+    tiltY: Float,
+    showCornerCue: Boolean,
 ) {
     val dateLabel = remember(memory.timestampMillis) {
-        SimpleDateFormat("yyyy.MM.dd", Locale.getDefault()).format(Date(memory.timestampMillis))
+        SimpleDateFormat("yyyy · MM · dd", Locale.getDefault()).format(Date(memory.timestampMillis))
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 16.dp),
+            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.44f, deboss = 1f)
+            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(4.dp)),
     ) {
-        // Recessed silver-halide photo window
-        Box(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(2.dp))
-                .background(Color(0xFF141210))
-                .border(0.8.dp, Color(0xFFCBBFA9), RoundedCornerShape(2.dp)),
+                .fillMaxSize()
+                .padding(start = 15.dp, end = 15.dp, top = 15.dp, bottom = 18.dp),
         ) {
-            AsyncImage(
-                model = File(memory.photoPath),
-                contentDescription = memory.note.ifBlank { "相片" },
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            // 内凹银盐相片画幅
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color(0xFF141210))
+                    .border(0.8.dp, Color(0xFFCBBFA9), RoundedCornerShape(2.dp)),
+            ) {
+                AsyncImage(
+                    model = File(memory.photoPath),
+                    contentDescription = memory.note.ifBlank { "相片" },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(15.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = memory.note.ifBlank { dateLabel },
+                    color = LifeColors.InkCharcoal,
+                    fontFamily = if (memory.note.isBlank()) FontFamily.Monospace else FontFamily.Serif,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = if (memory.note.isBlank()) 12.sp else 14.sp,
+                    letterSpacing = if (memory.note.isBlank()) 1.2.sp else 0.4.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (total > 1) {
+                    Text(
+                        text = "${index + 1} / $total",
+                        color = LifeColors.InkMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.6.sp,
+                    )
+                }
+            }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = memory.note.ifBlank { dateLabel },
-                color = LifeColors.InkCharcoal,
-                fontFamily = FontFamily.Serif,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (total > 1) {
-                Text(
-                    text = "${index + 1} / $total",
-                    color = LifeColors.InkMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
+        // 右下角极克制的掀角折痕微提示（零多余文案）
+        if (showCornerCue) {
+            Canvas(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(20.dp)
+            ) {
+                val fold = Path().apply {
+                    moveTo(size.width, size.height * 0.35f)
+                    lineTo(size.width * 0.35f, size.height)
+                    lineTo(size.width, size.height)
+                    close()
+                }
+                drawPath(fold, color = Color(0xFFD6C9B4).copy(alpha = 0.55f))
+                drawLine(
+                    color = Color(0xFF9C8D78).copy(alpha = 0.38f),
+                    start = Offset(size.width, size.height * 0.35f),
+                    end = Offset(size.width * 0.35f, size.height),
+                    strokeWidth = 0.9.dp.toPx(),
                 )
             }
         }
@@ -304,16 +419,22 @@ private fun SilverHalideBack(
     tiltX: Float,
     tiltY: Float,
 ) {
-    val dateLabel = remember(memory.timestampMillis) {
-        SimpleDateFormat("yyyy年MM月dd日  HH:mm", Locale.getDefault()).format(Date(memory.timestampMillis))
+    val dateStamp = remember(memory.timestampMillis) {
+        SimpleDateFormat("yyyy · MM · dd", Locale.getDefault()).format(Date(memory.timestampMillis))
+    }
+    val timeStamp = remember(memory.timestampMillis) {
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(memory.timestampMillis))
     }
 
     Column(
         verticalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier
             .fillMaxSize()
-            .padding(20.dp),
+            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.56f, deboss = 1f)
+            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(4.dp))
+            .padding(horizontal = 22.dp, vertical = 22.dp),
     ) {
+        // 顶部：日期钢印 + 1:1 微缩徽章印记（参考 Bear + Ben Journal 留白与层级）
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -321,19 +442,21 @@ private fun SilverHalideBack(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = dateLabel,
+                    text = dateStamp,
+                    color = LifeColors.InkCharcoal.copy(alpha = 0.86f),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp,
+                    letterSpacing = 1.4.sp,
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = if (memory.location.isNotBlank()) "$timeStamp  ·  ${memory.location}" else timeStamp,
                     color = LifeColors.InkMuted,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.8.sp,
                 )
-                if (memory.location.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = memory.location,
-                        color = LifeColors.InkCharcoal,
-                        fontSize = 12.sp,
-                    )
-                }
             }
 
             if (moment != null) {
@@ -347,7 +470,16 @@ private fun SilverHalideBack(
             }
         }
 
-        // Ruled handwriting note lines
+        // 极细暗压分隔线
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 14.dp)
+                .height(0.8.dp)
+                .background(Color(0xFFD5C8B4)),
+        )
+
+        // 中部：高定留白手记区（柔和棉纸细横线 + 呼吸感衬线中文）
         Box(
             contentAlignment = Alignment.CenterStart,
             modifier = Modifier
@@ -361,22 +493,24 @@ private fun SilverHalideBack(
                 for (i in 1..lines) {
                     val y = step * i
                     drawLine(
-                        color = Color(0xFFD6CBB8),
+                        color = Color(0xFFD9CEBC).copy(alpha = 0.65f),
                         start = Offset(0f, y),
                         end = Offset(size.width, y),
-                        strokeWidth = 1f,
+                        strokeWidth = 0.9f,
                     )
                 }
             }
             Text(
                 text = memory.note.ifBlank { "未写手记" },
-                color = LifeColors.InkCharcoal,
+                color = if (memory.note.isBlank()) LifeColors.InkMuted else LifeColors.InkCharcoal,
                 fontFamily = FontFamily.Serif,
                 fontSize = 16.sp,
-                lineHeight = 26.sp,
+                lineHeight = 28.sp,
+                letterSpacing = 0.6.sp,
             )
         }
 
+        // 底部：古董黄铜衬线印记名 + 克制翻回提示
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -388,11 +522,14 @@ private fun SilverHalideBack(
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Medium,
                 fontSize = 13.sp,
+                letterSpacing = 1.2.sp,
             )
             Text(
-                text = "轻触翻回",
-                color = LifeColors.InkMuted,
+                text = "掀角翻回",
+                color = LifeColors.InkMuted.copy(alpha = 0.8f),
+                fontFamily = FontFamily.Serif,
                 fontSize = 11.sp,
+                letterSpacing = 0.8.sp,
             )
         }
     }
@@ -411,12 +548,12 @@ private fun EmptySilverHalideFrame(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 32.dp),
+            .padding(horizontal = 30.dp),
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
-                .widthIn(max = 296.dp)
+                .widthIn(max = 302.dp)
                 .fillMaxWidth()
                 .aspectRatio(0.78f)
                 .graphicsLayer {
@@ -424,14 +561,14 @@ private fun EmptySilverHalideFrame(
                     rotationY = tiltX * 4f
                     rotationX = -tiltY * 3f
                 }
-                .shadow(20.dp, RoundedCornerShape(4.dp), ambientColor = Color.Black, spotColor = Color.Black)
+                .shadow(22.dp, RoundedCornerShape(4.dp), ambientColor = Color.Black, spotColor = Color.Black)
                 .clip(RoundedCornerShape(4.dp))
-                .background(LifeColors.CottonPaper)
+                .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.46f, deboss = 1f)
                 .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(4.dp))
                 .pointerInput(onTap) {
                     detectTapGestures(onTap = { onTap() })
                 }
-                .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 18.dp),
+                .padding(start = 15.dp, end = 15.dp, top = 15.dp, bottom = 20.dp),
         ) {
             Box(
                 contentAlignment = Alignment.Center,
@@ -441,16 +578,16 @@ private fun EmptySilverHalideFrame(
                     .clip(RoundedCornerShape(2.dp))
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color(0xFF1A1512), Color(0xFF120E0B))
+                            colors = listOf(Color(0xFF1A1512), Color(0xFF100C0A))
                         )
                     )
                     .border(0.8.dp, Color(0xFFCBBFA9), RoundedCornerShape(2.dp)),
             ) {
-                // Minimal optical framing brackets
-                Canvas(modifier = Modifier.size(64.dp)) {
-                    val stroke = 1.5.dp.toPx()
+                // 极简光学取景框线
+                Canvas(modifier = Modifier.size(68.dp)) {
+                    val stroke = 1.4.dp.toPx()
                     val arm = 12.dp.toPx()
-                    val c = LifeColors.BrassMid.copy(alpha = 0.55f)
+                    val c = LifeColors.BrassMid.copy(alpha = 0.62f)
                     drawLine(c, Offset(0f, 0f), Offset(arm, 0f), stroke)
                     drawLine(c, Offset(0f, 0f), Offset(0f, arm), stroke)
                     drawLine(c, Offset(size.width, 0f), Offset(size.width - arm, 0f), stroke)
@@ -459,24 +596,28 @@ private fun EmptySilverHalideFrame(
                     drawLine(c, Offset(0f, size.height), Offset(0f, size.height - arm), stroke)
                     drawLine(c, Offset(size.width, size.height), Offset(size.width - arm, size.height), stroke)
                     drawLine(c, Offset(size.width, size.height), Offset(size.width, size.height - arm), stroke)
-                    drawCircle(c, radius = 3.dp.toPx(), center = center)
+                    drawCircle(c, radius = 2.6.dp.toPx(), center = center)
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
             Text(
                 text = "暂无相片",
                 color = LifeColors.InkCharcoal,
                 fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Medium,
                 fontSize = 15.sp,
+                letterSpacing = 1.6.sp,
                 textAlign = TextAlign.Center,
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             Text(
                 text = "轻触相机开始记录",
                 color = LifeColors.InkMuted,
+                fontFamily = FontFamily.Serif,
                 fontSize = 12.sp,
+                letterSpacing = 0.8.sp,
                 textAlign = TextAlign.Center,
             )
         }

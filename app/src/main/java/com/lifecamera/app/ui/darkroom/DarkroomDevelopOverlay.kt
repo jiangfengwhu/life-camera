@@ -1,5 +1,6 @@
 package com.lifecamera.app.ui.darkroom
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -60,6 +61,7 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.shaders.DarkroomDevelopShader
+import com.lifecamera.app.shaders.cottonPaperBackground
 import com.lifecamera.app.ui.components.BrassIngotButton
 import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.theme.LifeColors
@@ -96,6 +98,24 @@ fun DarkroomDevelopOverlay(
     val medallionPop = remember { Animatable(0f) }
 
     var stamped by remember(photoFile.absolutePath) { mutableStateOf(false) }
+    var isDismissing by remember(photoFile.absolutePath) { mutableStateOf(false) }
+
+    fun dismissWithAnimation() {
+        if (isDismissing) return
+        isDismissing = true
+        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+        scope.launch {
+            entryAnim.animateTo(
+                0f,
+                spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+            )
+            onDiscard()
+        }
+    }
+
+    BackHandler(enabled = !isDismissing) {
+        dismissWithAnimation()
+    }
 
     val darkroomShader = remember { DarkroomDevelopShader.createRuntimeShader() }
     val darkroomBrush = remember(darkroomShader) { ShaderBrush(darkroomShader) }
@@ -116,6 +136,10 @@ fun DarkroomDevelopOverlay(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .pointerInput(Unit) {
+                // 严格消费暗房全屏触摸事件，防止穿透到底层相机与工作台
+                detectTapGestures { }
+            }
             .graphicsLayer {
                 cameraDistance = 14f * density
                 val p = entryAnim.value
@@ -152,8 +176,7 @@ fun DarkroomDevelopOverlay(
                         .border(1.dp, Color(0xFF472521), RoundedCornerShape(8.dp))
                         .pointerInput(Unit) {
                             detectTapGestures {
-                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                onDiscard()
+                                dismissWithAnimation()
                             }
                         }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -194,7 +217,8 @@ fun DarkroomDevelopOverlay(
                         }
                         .shadow(24.dp, RoundedCornerShape(4.dp))
                         .clip(RoundedCornerShape(4.dp))
-                        .background(LifeColors.CottonPaper)
+                        .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.42f, deboss = 0.9f)
+                        .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(4.dp))
                         .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 18.dp),
                 ) {
                     Box(

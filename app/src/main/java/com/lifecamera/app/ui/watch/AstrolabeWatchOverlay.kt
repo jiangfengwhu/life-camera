@@ -1,5 +1,6 @@
 package com.lifecamera.app.ui.watch
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -73,10 +74,23 @@ fun AstrolabeWatchOverlay(
     val coverRotationY = ((clamped - 0.14f) / 0.68f).coerceIn(0f, 1f) * -135f
     var confirmClear by remember { mutableStateOf(false) }
 
+    BackHandler(enabled = clamped > 0.05f) {
+        confirmClear = false
+        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+        onClose()
+    }
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxSize()
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    confirmClear = false
+                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                    onClose()
+                }
+            }
             .graphicsLayer {
                 cameraDistance = 16f * density
                 val scale = 0.28f + 0.72f * clamped
@@ -101,7 +115,11 @@ fun AstrolabeWatchOverlay(
                     width = 2.5.dp,
                     brush = Brush.linearGradient(listOf(LifeColors.BrassBright, LifeColors.BrassDark, LifeColors.BrassMid)),
                     shape = RoundedCornerShape(24.dp),
-                ),
+                )
+                .pointerInput(Unit) {
+                    // 严格消费表壳内部空白点击，防止误关或穿透至底层工作台
+                    detectTapGestures { }
+                },
         ) {
             // Subtle engraved astrolabe rings behind settings
             Canvas(modifier = Modifier.matchParentSize()) {

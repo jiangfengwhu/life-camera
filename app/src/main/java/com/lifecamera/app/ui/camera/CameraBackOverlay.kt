@@ -3,6 +3,7 @@ package com.lifecamera.app.ui.camera
 import android.Manifest
 import android.content.pm.PackageManager
 import android.util.Range
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,6 +42,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -57,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -67,6 +71,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -77,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.compose.AsyncImage
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
@@ -84,6 +90,7 @@ import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.DarkroomDevelopShader
 import com.lifecamera.app.shaders.MetalFinish
 import com.lifecamera.app.shaders.brushedMetalBackground
+import com.lifecamera.app.shaders.cottonPaperBackground
 import com.lifecamera.app.ui.components.HorizontalKnurledWheel
 import com.lifecamera.app.ui.components.IrisShutterOverlay
 import com.lifecamera.app.ui.components.VerticalAmberWheel
@@ -138,10 +145,38 @@ fun CameraBackOverlay(
     var noteText by remember { mutableStateOf("") }
     var noteCardOpen by remember { mutableStateOf(false) }
     var isCapturing by remember { mutableStateOf(false) }
+    var ejectingPhotoFile by remember { mutableStateOf<File?>(null) }
 
     val irisClosure = remember { Animatable(0f) }
     val noteFold = remember { Animatable(0f) }
     val shutterPress = remember { Animatable(0f) }
+    val printEjectAnim = remember { Animatable(0f) }
+
+    // 拍后物理出片仪式（对标 Pico Cam）：相纸从机身下方出片槽阻尼弹簧滑出，随后自然衔接暗房显影
+    fun triggerPhysicalPrintEjection(photoFile: File) {
+        scope.launch {
+            ejectingPhotoFile = photoFile
+            printEjectAnim.snapTo(0f)
+            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.88f)
+            val ejectJob = launch {
+                printEjectAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.84f,
+                        stiffness = 215f,
+                    ),
+                )
+            }
+            delay(430L)
+            ejectJob.cancel()
+            onPhotoReady(photoFile, noteText.trim())
+            delay(140L)
+            ejectingPhotoFile = null
+            printEjectAnim.snapTo(0f)
+            irisClosure.snapTo(0f)
+            isCapturing = false
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -152,14 +187,14 @@ fun CameraBackOverlay(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
-        if (uri != null) {
+        if (uri != null && !isCapturing) {
             scope.launch {
                 val copied = withContext(Dispatchers.IO) { PhotoStorage.copyFromUri(context, uri) }
                 if (copied != null) {
+                    isCapturing = true
                     tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK)
                     irisClosure.animateTo(1f, spring(stiffness = Spring.StiffnessHigh, dampingRatio = 0.85f))
-                    onPhotoReady(copied, noteText.trim())
-                    irisClosure.snapTo(0f)
+                    triggerPhysicalPrintEjection(copied)
                 }
             }
         }
@@ -254,6 +289,21 @@ fun CameraBackOverlay(
     }
 
     val clamped = openProgress.coerceIn(0f, 1f)
+
+    // 系统返回键：优先折起棉纸手记折卡，再触发相机机背逆向拟物收起
+    BackHandler(enabled = clamped > 0.05f) {
+        when {
+            noteCardOpen -> {
+                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK)
+                noteCardOpen = false
+            }
+            !isCapturing && ejectingPhotoFile == null -> {
+                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                onClose()
+            }
+        }
+    }
+
     val viewfinderShader = remember { DarkroomDevelopShader.createRuntimeShader() }
     val viewfinderBrush = remember(viewfinderShader) { ShaderBrush(viewfinderShader) }
     val grainTransition = rememberInfiniteTransition(label = "film_grain")
@@ -267,6 +317,10 @@ fun CameraBackOverlay(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .pointerInput(Unit) {
+                // 严格消费全屏机背点击，防止穿透至胡桃木工作台
+                detectTapGestures { }
+            }
             .graphicsLayer {
                 cameraDistance = 16f * density
                 val scale = 0.24f + 0.76f * clamped
@@ -446,11 +500,14 @@ fun CameraBackOverlay(
                                 transformOrigin = TransformOrigin(0.5f, 0f)
                                 rotationX = (1f - noteFold.value) * -95f
                             }
-                            .shadow(12.dp, RoundedCornerShape(4.dp))
+                            .shadow(14.dp, RoundedCornerShape(4.dp))
                             .clip(RoundedCornerShape(4.dp))
-                            .background(LifeColors.CottonPaper)
+                            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.48f, deboss = 0.85f)
                             .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .pointerInput(Unit) {
+                                detectTapGestures { }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
                     ) {
                         Column {
                             Row(
@@ -510,6 +567,21 @@ fun CameraBackOverlay(
                     closure = irisClosure.value,
                     modifier = Modifier.fillMaxSize(),
                 )
+
+                // 机身下方出片槽与物理滑出银盐相纸（对标 Pico Cam）
+                val ejectFile = ejectingPhotoFile
+                if (ejectFile != null) {
+                    PhysicalPrintEjectionSlot(
+                        photoFile = ejectFile,
+                        note = noteText.trim(),
+                        ejectProgress = printEjectAnim.value,
+                        tiltX = tiltX,
+                        tiltY = tiltY,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(),
+                    )
+                }
             }
 
             // Technical micro-readout strip (zoom & EV)
@@ -625,9 +697,7 @@ fun CameraBackOverlay(
                                                 ContextCompat.getMainExecutor(context),
                                                 object : ImageCapture.OnImageSavedCallback {
                                                     override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                                        isCapturing = false
-                                                        onPhotoReady(outFile, noteText.trim())
-                                                        scope.launch { irisClosure.snapTo(0f) }
+                                                        triggerPhysicalPrintEjection(outFile)
                                                     }
 
                                                     override fun onError(exception: ImageCaptureException) {
@@ -777,6 +847,103 @@ private fun FrostedEmptyLensFallback(
                     Text(text = "相册", color = LifeColors.WarmIvory, fontSize = 13.sp)
                 }
             }
+        }
+    }
+}
+
+/**
+ * 拍后物理出片槽（对标 iOS Pico Cam）：
+ * 顶部深邃钛金槽口 + 压暗接触影，银盐棉纸相片沿纵向阻尼弹簧曲线顺滑推出。
+ */
+@Composable
+private fun PhysicalPrintEjectionSlot(
+    photoFile: File,
+    note: String,
+    ejectProgress: Float,
+    tiltX: Float,
+    tiltY: Float,
+    modifier: Modifier = Modifier,
+) {
+    val clamped = ejectProgress.coerceIn(0f, 1.12f)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.padding(bottom = 10.dp),
+    ) {
+        // 机身下沿实体出片槽口
+        Box(
+            modifier = Modifier
+                .widthIn(max = 264.dp)
+                .fillMaxWidth(0.76f)
+                .height(10.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(Color(0xFF050507))
+                .border(1.dp, Color(0xFF3E424C), RoundedCornerShape(5.dp)),
+        )
+
+        // 槽口下方裁切视窗：相纸从上方槽口内连续滑出
+        Box(
+            contentAlignment = Alignment.TopCenter,
+            modifier = Modifier
+                .widthIn(max = 252.dp)
+                .fillMaxWidth(0.72f)
+                .height(216.dp)
+                .clipToBounds(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.84f)
+                    .graphicsLayer {
+                        // 从槽口隐藏位置（-size.height * 0.96f）平滑推出至底部展示位
+                        translationY = (-0.96f + clamped * 0.98f) * size.height
+                    }
+                    .shadow(16.dp, RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
+                    .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
+                    .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.44f, deboss = 0.9f)
+                    .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
+                    .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color(0xFF1A0A09)),
+                ) {
+                    AsyncImage(
+                        model = photoFile,
+                        contentDescription = "出片相纸",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    // 刚出片时的未完全显影暗红雾面
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF280B09).copy(alpha = 0.58f)),
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = note.ifBlank { "暗房出片" },
+                    color = LifeColors.InkMuted,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                )
+            }
+
+            // 槽口正下方的压暗接触阴影，强化纸张从机壳缝隙穿出的立体感
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(16.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent),
+                        )
+                    ),
+            )
         }
     }
 }
