@@ -10,6 +10,8 @@ import com.lifecamera.app.data.UnlockedBadge
 import com.lifecamera.app.shaders.BrushedMetalShader
 import com.lifecamera.app.shaders.DarkroomDevelopShader
 import com.lifecamera.app.shaders.MedallionShader
+import com.lifecamera.app.shaders.PageCurlShader
+import com.lifecamera.app.shaders.PaperFiberShader
 import com.lifecamera.app.shaders.WalnutDeskShader
 import com.lifecamera.app.ui.components.RiveMechanicalState
 import com.lifecamera.app.ui.components.computeTriggersToFire
@@ -118,11 +120,25 @@ class LifeCameraUnitTest {
             BrushedMetalShader.SOURCE,
             MedallionShader.SOURCE,
             DarkroomDevelopShader.SOURCE,
+            PaperFiberShader.SOURCE,
+            PageCurlShader.SOURCE,
         )
         for (src in shaders) {
             assertTrue("Shader must declare uResolution", src.contains("uniform float2 uResolution;"))
             assertTrue("Shader must define half4 main(float2", src.contains("half4 main(float2"))
         }
+        assertTrue(
+            "PageCurlShader must declare uContent input shader",
+            PageCurlShader.SOURCE.contains("uniform shader uContent;"),
+        )
+        assertTrue(
+            "PageCurlShader must declare uProgress uniform",
+            PageCurlShader.SOURCE.contains("uniform float uProgress;"),
+        )
+        assertTrue(
+            "PaperFiberShader must declare uDeboss uniform",
+            PaperFiberShader.SOURCE.contains("uniform float uDeboss;"),
+        )
     }
 
     @Test

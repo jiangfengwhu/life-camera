@@ -1,5 +1,6 @@
 package com.lifecamera.app.ui.relicbox
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -93,9 +94,36 @@ fun RelicBoxOverlay(
         unlockedBadges.mapNotNull { catalogById[it.badgeId] }
     }
 
+    fun dismissInspector() {
+        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK)
+        scope.launch {
+            inspectAnim.animateTo(
+                0f,
+                spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
+            )
+            inspectingMoment = null
+        }
+    }
+
+    // 优先处理赏析浮层返回，再处理徽章匣合匣返回
+    BackHandler(enabled = clamped > 0.05f) {
+        if (inspectingMoment != null) {
+            dismissInspector()
+        } else {
+            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+            onClose()
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                    onClose()
+                }
+            }
             .graphicsLayer {
                 cameraDistance = 16f * density
                 val scale = 0.28f + 0.72f * clamped
@@ -124,6 +152,10 @@ fun RelicBoxOverlay(
                     )
                 )
                 .border(2.dp, Color(0xFF4F3624), RoundedCornerShape(16.dp))
+                .pointerInput(Unit) {
+                    // 消费木匣内部空白点击，防止误触发合匣或穿透底层工作台
+                    detectTapGestures { }
+                }
                 .padding(14.dp),
         ) {
             // Header with count (only collected count, never total /100) and 合匣 button
@@ -316,16 +348,7 @@ fun RelicBoxOverlay(
                 gyroTiltX = tiltX,
                 gyroTiltY = tiltY,
                 tactile = tactile,
-                onDismiss = {
-                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK)
-                    scope.launch {
-                        inspectAnim.animateTo(
-                            0f,
-                            spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
-                        )
-                        inspectingMoment = null
-                    }
-                },
+                onDismiss = { dismissInspector() },
             )
         }
     }

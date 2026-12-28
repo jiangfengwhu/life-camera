@@ -52,20 +52,20 @@ fun WalnutDeskScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
-            // Minimal restrained top label
-            Box(
-                contentAlignment = Alignment.Center,
+            // 极简克制顶栏
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 18.dp, bottom = 6.dp),
+                    .padding(top = 18.dp, bottom = 8.dp),
             ) {
                 Text(
                     text = "人生相机",
-                    color = LifeColors.WarmIvory.copy(alpha = 0.88f),
+                    color = LifeColors.WarmIvory.copy(alpha = 0.90f),
                     fontFamily = FontFamily.Serif,
                     fontWeight = FontWeight.Medium,
                     fontSize = 19.sp,
-                    letterSpacing = 3.sp,
+                    letterSpacing = 4.sp,
                 )
             }
 
@@ -82,6 +82,8 @@ fun WalnutDeskScreen(
 
             // Bottom 3 light-3D physical desk objects
             DeskObjectsDock(
+                tiltX = tiltX,
+                tiltY = tiltY,
                 onOpenRelicBox = onOpenRelicBox,
                 onOpenCamera = onOpenCamera,
                 onOpenWatch = onOpenWatch,

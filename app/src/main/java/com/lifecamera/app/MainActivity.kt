@@ -106,22 +106,22 @@ fun LifeCameraRoot() {
         }
     }
 
-    BackHandler(enabled = pendingDevelop != null || cameraOpen || relicBoxOpen || watchOpen) {
+    BackHandler(enabled = cameraOpen || relicBoxOpen || watchOpen) {
         when {
-            pendingDevelop != null -> {
-                pendingDevelop = null
-            }
-            cameraOpen -> {
-                cameraOpen = false
-                animateOverlay(cameraAnim, 0f)
+            watchOpen -> {
+                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                watchOpen = false
+                animateOverlay(watchAnim, 0f)
             }
             relicBoxOpen -> {
+                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
                 relicBoxOpen = false
                 animateOverlay(relicBoxAnim, 0f)
             }
-            watchOpen -> {
-                watchOpen = false
-                animateOverlay(watchAnim, 0f)
+            cameraOpen -> {
+                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                cameraOpen = false
+                animateOverlay(cameraAnim, 0f)
             }
         }
     }
