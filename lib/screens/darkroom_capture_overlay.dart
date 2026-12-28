@@ -10,12 +10,99 @@ import 'package:motor/motor.dart';
 import '../theme/vestige_tokens.dart';
 import '../widgets/tactile_sound_engine.dart';
 
-/// 「人生相机 · 全 3D 实体机械相机机背」
+enum _CameraViewfinderStatus {
+  initializing,
+  ready,
+  permissionDenied,
+  unavailable,
+}
+
+class _FilmStockPreset {
+  const _FilmStockPreset({
+    required this.frameCode,
+    required this.title,
+    required this.isoLabel,
+    required this.grainBoost,
+    required this.colorMatrix,
+  });
+
+  final String frameCode;
+  final String title;
+  final String isoLabel;
+  final double grainBoost;
+  final List<double> colorMatrix;
+}
+
+const List<_FilmStockPreset> _kFilmStocks = [
+  _FilmStockPreset(
+    frameCode: '01A',
+    title: '日和彩负',
+    isoLabel: 'ISO 200',
+    grainBoost: 0.0,
+    colorMatrix: <double>[
+      1.04, 0.02, 0.00, 0, 2,
+      0.00, 1.02, 0.01, 0, 1,
+      0.00, 0.02, 0.96, 0, -2,
+      0, 0, 0, 1, 0,
+    ],
+  ),
+  _FilmStockPreset(
+    frameCode: '02A',
+    title: '鎏金暖卷',
+    isoLabel: 'ISO 400',
+    grainBoost: 0.06,
+    colorMatrix: <double>[
+      1.10, 0.04, 0.00, 0, 6,
+      0.02, 1.03, 0.00, 0, 2,
+      0.00, 0.00, 0.88, 0, -6,
+      0, 0, 0, 1, 0,
+    ],
+  ),
+  _FilmStockPreset(
+    frameCode: '03A',
+    title: '银盐黑白',
+    isoLabel: 'ISO 800',
+    grainBoost: 0.14,
+    colorMatrix: <double>[
+      0.34, 0.56, 0.14, 0, -4,
+      0.34, 0.56, 0.14, 0, -4,
+      0.32, 0.54, 0.14, 0, -6,
+      0, 0, 0, 1, 0,
+    ],
+  ),
+  _FilmStockPreset(
+    frameCode: '04A',
+    title: '映画钨丝',
+    isoLabel: 'ISO 1600',
+    grainBoost: 0.20,
+    colorMatrix: <double>[
+      0.96, 0.00, 0.05, 0, -3,
+      0.01, 1.02, 0.04, 0, 0,
+      0.04, 0.06, 1.12, 0, 5,
+      0, 0, 0, 1, 0,
+    ],
+  ),
+];
+
+/// 「人生相机 · 全 3D 实体机械相机机背（Physical 3D Mechanical Camera Back）」
 ///
-/// - 顶部硬件舱：返回 + 张数计数、3D 钛金变焦滚轮、前后镜头切换键
-/// - 中央内嵌实时光学取景窗（CameraPreview + 8 叶机械光圈 + 暗房曝光/颗粒响应 + 优雅空镜头兜底）
-/// - 可展开棉纸胶卷手记（黄铜夹展开/收起，无渐隐）
-/// - 底部三联机械控制甲板：相册导入（仅相册）、超大准星快门（直接实拍）、垂直琥珀曝光滚轮
+/// Directly crafted from real 60fps reference study of Apple Design Awards
+/// finalist `(Not Boring) Camera`:
+/// - Top hardware bay:
+///   - Left twin recessed matte-black circular buttons (Return to Desk + EXP XX)
+///   - Center giant 3D horizontal ribbed cylinder wheel with true cylindrical
+///     perspective curvature, specular light band & brass bearings; dragging
+///     rotates the ribs & switches live analog film stock with ephemeral HUD
+///   - Right physical 3D vertical slide toggle (vermilion-orange recessed track
+///     + matte-black 3D circular slider puck) switching Embedded Live Camera vs Gallery
+/// - Center recessed optical viewfinder embedding live `CameraPreview` directly
+///   with 8-blade iris, AR multi-coating, real-time film stock & exposure grading,
+///   tap-to-focus, lens flip, flash toggle, and frosted-glass empty-lens fallback
+/// - Collapsible inlaid brushed-brass Film Box Memo Drawer along lower bezel
+/// - Bottom tri-hardware control deck:
+///   - Left: 3D mechanical dual-state rocker switch (相册 / 实拍)
+///   - Center: Oversized recessed ivory-ceramic & brass crosshair shutter button
+///   - Right: Vertical 3D ribbed amber-gold exposure/mood cylinder wheel
 class DarkroomCaptureOverlay extends StatefulWidget {
   const DarkroomCaptureOverlay({
     super.key,
@@ -54,30 +141,41 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
   late final AnimationController _scanWaveController;
   late final AnimationController _irisController;
 
-  // Embedded live camera state
   List<CameraDescription> _cameras = const [];
   int _activeCameraIndex = 0;
   CameraController? _cameraController;
-  bool _cameraInitializing = false;
-  double _minZoom = 1.0;
-  double _maxZoom = 4.0;
-  double _zoomLevel = 1.0;
-  double _zoomWheelPhase = 0.0;
-  int _lastZoomDetent = 10;
+  _CameraViewfinderStatus _cameraStatus = _CameraViewfinderStatus.initializing;
+  FlashMode _flashMode = FlashMode.off;
+  double _minExposureOffset = 0.0;
+  double _maxExposureOffset = 0.0;
+  bool _isTakingPicture = false;
+  bool _isDisposed = false;
+  int _cameraInitGeneration = 0;
+
+  Offset? _focusPointNormalized;
+  Timer? _focusReticleTimer;
+
+  int _selectedFilmIndex = 0;
+  double _filmWheelPhase = 0.0;
+  double _filmDragAccum = 0.0;
 
   double _exposureEv = 0.0; // -2.0 .. +2.0
   double _exposureWheelPhase = 0.0;
   int _lastExposureDetent = 0;
-  double _minExposureOffset = -2.0;
-  double _maxExposureOffset = 2.0;
+
+  /// Top-right physical slide toggle: true = 内嵌实拍取景, false = 相册导入
+  bool _slideLiveMode = true;
+
+  /// Bottom-left mechanical rocker state: true = 实拍, false = 相册导入
+  bool _rockerCameraMode = true;
 
   /// Collapsible inlaid brass Film Box Memo Drawer open state
   bool _memoDrawerOpen = false;
 
-  /// Ephemeral viewfinder HUD states (driven by physical slide, zero Opacity)
-  bool _showZoomHud = false;
+  /// Ephemeral viewfinder HUD states
+  bool _showFilmHud = false;
   bool _showExposureHud = false;
-  Timer? _zoomHudTimer;
+  Timer? _filmHudTimer;
   Timer? _exposureHudTimer;
 
   Uint8List? _pickedBytes;
@@ -95,113 +193,36 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
       vsync: this,
       duration: const Duration(milliseconds: 260),
     );
-    unawaited(_initCameras());
+    unawaited(_initEmbeddedCamera());
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final controller = _cameraController;
-    if (controller == null || !controller.value.isInitialized) return;
-    if (state == AppLifecycleState.inactive) {
+    if (_isDisposed) return;
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
       unawaited(_disposeCameraController());
     } else if (state == AppLifecycleState.resumed) {
-      if (_cameras.isNotEmpty) {
-        unawaited(_startCamera(_cameras[_activeCameraIndex]));
+      if (_pickedBytes == null && _cameraController == null) {
+        unawaited(_initEmbeddedCamera(preferredIndex: _activeCameraIndex));
       }
     }
-  }
-
-  Future<void> _initCameras() async {
-    if (_cameraInitializing) return;
-    _cameraInitializing = true;
-    try {
-      final cameras = await availableCameras();
-      if (!mounted) return;
-      _cameras = cameras;
-      if (cameras.isEmpty) {
-        _cameraInitializing = false;
-        if (mounted) setState(() {});
-        return;
-      }
-      final backIdx = cameras.indexWhere(
-        (c) => c.lensDirection == CameraLensDirection.back,
-      );
-      _activeCameraIndex = backIdx >= 0 ? backIdx : 0;
-      await _startCamera(cameras[_activeCameraIndex]);
-    } catch (_) {
-      // Gracefully fall back to frosted-glass empty-lens state in tests/emulators
-    } finally {
-      _cameraInitializing = false;
-    }
-  }
-
-  Future<void> _startCamera(CameraDescription description) async {
-    await _disposeCameraController();
-    final controller = CameraController(
-      description,
-      ResolutionPreset.high,
-      enableAudio: false,
-      imageFormatGroup: ImageFormatGroup.jpeg,
-    );
-    _cameraController = controller;
-    try {
-      await controller.initialize();
-      if (!mounted) {
-        await controller.dispose();
-        return;
-      }
-      try {
-        _minZoom = await controller.getMinZoomLevel();
-        _maxZoom = (await controller.getMaxZoomLevel()).clamp(_minZoom, 6.0);
-        _zoomLevel = _minZoom.clamp(1.0, _maxZoom);
-      } catch (_) {
-        _minZoom = 1.0;
-        _maxZoom = 4.0;
-        _zoomLevel = 1.0;
-      }
-      try {
-        _minExposureOffset = await controller.getMinExposureOffset();
-        _maxExposureOffset = await controller.getMaxExposureOffset();
-      } catch (_) {
-        _minExposureOffset = -2.0;
-        _maxExposureOffset = 2.0;
-      }
-      if (mounted) setState(() {});
-    } catch (_) {
-      await _disposeCameraController();
-      if (mounted) setState(() {});
-    }
-  }
-
-  Future<void> _disposeCameraController() async {
-    final controller = _cameraController;
-    _cameraController = null;
-    if (controller != null) {
-      try {
-        await controller.dispose();
-      } catch (_) {}
-    }
-  }
-
-  Future<void> _switchCameraLens() async {
-    if (widget.isScanning) return;
-    HapticFeedback.selectionClick();
-    TactileSoundEngine.instance.play(TactileSound.velvetLatch);
-    _triggerIrisSnap();
-    if (_pickedBytes != null) {
-      setState(() => _pickedBytes = null);
-    }
-    if (_cameras.length < 2) return;
-    _activeCameraIndex = (_activeCameraIndex + 1) % _cameras.length;
-    await _startCamera(_cameras[_activeCameraIndex]);
   }
 
   @override
   void dispose() {
+    _isDisposed = true;
+    _cameraInitGeneration++;
     WidgetsBinding.instance.removeObserver(this);
-    _zoomHudTimer?.cancel();
+    _focusReticleTimer?.cancel();
+    _filmHudTimer?.cancel();
     _exposureHudTimer?.cancel();
-    unawaited(_disposeCameraController());
+    final controller = _cameraController;
+    _cameraController = null;
+    if (controller != null) {
+      unawaited(_safeDisposeController(controller));
+    }
     _irisController.dispose();
     _scanWaveController.dispose();
     _noteController.dispose();
@@ -209,50 +230,236 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
     super.dispose();
   }
 
+  Future<void> _safeDisposeController(CameraController controller) async {
+    try {
+      await controller.dispose();
+    } catch (_) {
+      // Ignore disposal errors on unavailable platforms or torn-down surfaces
+    }
+  }
+
+  Future<void> _disposeCameraController() async {
+    _cameraInitGeneration++;
+    final old = _cameraController;
+    _cameraController = null;
+    if (old != null) {
+      await _safeDisposeController(old);
+    }
+    if (!_isDisposed && mounted && _cameraStatus == _CameraViewfinderStatus.ready) {
+      setState(() => _cameraStatus = _CameraViewfinderStatus.initializing);
+    }
+  }
+
+  Future<void> _initEmbeddedCamera({int? preferredIndex}) async {
+    final gen = ++_cameraInitGeneration;
+    final previous = _cameraController;
+    _cameraController = null;
+    if (previous != null) {
+      await _safeDisposeController(previous);
+    }
+    if (_isDisposed || !mounted || gen != _cameraInitGeneration) return;
+
+    if (_cameraStatus != _CameraViewfinderStatus.initializing) {
+      setState(() => _cameraStatus = _CameraViewfinderStatus.initializing);
+    }
+
+    try {
+      if (_cameras.isEmpty) {
+        _cameras = await availableCameras();
+      }
+      if (_isDisposed || !mounted || gen != _cameraInitGeneration) return;
+
+      if (_cameras.isEmpty) {
+        setState(() => _cameraStatus = _CameraViewfinderStatus.unavailable);
+        return;
+      }
+
+      int targetIndex;
+      if (preferredIndex != null &&
+          preferredIndex >= 0 &&
+          preferredIndex < _cameras.length) {
+        targetIndex = preferredIndex;
+      } else {
+        final backIndex = _cameras.indexWhere(
+          (c) => c.lensDirection == CameraLensDirection.back,
+        );
+        targetIndex = backIndex >= 0 ? backIndex : 0;
+      }
+
+      final controller = CameraController(
+        _cameras[targetIndex],
+        ResolutionPreset.high,
+        enableAudio: false,
+        imageFormatGroup: ImageFormatGroup.jpeg,
+      );
+
+      await controller.initialize();
+      if (_isDisposed || !mounted || gen != _cameraInitGeneration) {
+        await _safeDisposeController(controller);
+        return;
+      }
+
+      try {
+        _minExposureOffset = await controller.getMinExposureOffset();
+        _maxExposureOffset = await controller.getMaxExposureOffset();
+      } catch (_) {
+        _minExposureOffset = 0.0;
+        _maxExposureOffset = 0.0;
+      }
+
+      try {
+        await controller.setFlashMode(_flashMode);
+      } catch (_) {
+        _flashMode = FlashMode.off;
+      }
+
+      if (_isDisposed || !mounted || gen != _cameraInitGeneration) {
+        await _safeDisposeController(controller);
+        return;
+      }
+
+      setState(() {
+        _cameraController = controller;
+        _activeCameraIndex = targetIndex;
+        _cameraStatus = _CameraViewfinderStatus.ready;
+      });
+      unawaited(_syncHardwareExposure());
+    } on CameraException catch (e) {
+      if (_isDisposed || !mounted || gen != _cameraInitGeneration) return;
+      final code = e.code.toLowerCase();
+      final isDenied = code.contains('denied') ||
+          code.contains('access') ||
+          code.contains('permission');
+      setState(() {
+        _cameraStatus = isDenied
+            ? _CameraViewfinderStatus.permissionDenied
+            : _CameraViewfinderStatus.unavailable;
+      });
+    } catch (_) {
+      if (_isDisposed || !mounted || gen != _cameraInitGeneration) return;
+      setState(() => _cameraStatus = _CameraViewfinderStatus.unavailable);
+    }
+  }
+
+  Future<void> _syncHardwareExposure() async {
+    final controller = _cameraController;
+    if (controller == null || !controller.value.isInitialized) return;
+    if (_maxExposureOffset <= _minExposureOffset) return;
+    final target = _exposureEv.clamp(_minExposureOffset, _maxExposureOffset);
+    try {
+      await controller.setExposureOffset(target);
+    } catch (_) {
+      // Ignore hardware exposure errors on unsupported lenses
+    }
+  }
+
+  Future<void> _switchCameraLens() async {
+    if (widget.isScanning || _isTakingPicture || _cameras.length < 2) return;
+    HapticFeedback.mediumImpact();
+    TactileSoundEngine.instance.play(TactileSound.dialTick);
+    _triggerIrisSnap();
+    final nextIndex = (_activeCameraIndex + 1) % _cameras.length;
+    setState(() {
+      _pickedBytes = null;
+      _slideLiveMode = true;
+      _rockerCameraMode = true;
+    });
+    await _initEmbeddedCamera(preferredIndex: nextIndex);
+  }
+
+  Future<void> _toggleFlashMode() async {
+    final controller = _cameraController;
+    if (controller == null || !controller.value.isInitialized) return;
+    final nextMode =
+        _flashMode == FlashMode.off ? FlashMode.auto : FlashMode.off;
+    HapticFeedback.selectionClick();
+    TactileSoundEngine.instance.play(TactileSound.dialTick);
+    try {
+      await controller.setFlashMode(nextMode);
+      if (mounted) {
+        setState(() => _flashMode = nextMode);
+      }
+    } catch (_) {
+      // Front lenses or simulators may not support flash
+    }
+  }
+
+  Future<void> _handleViewfinderTap(
+    TapUpDetails details,
+    Size viewfinderSize,
+  ) async {
+    final controller = _cameraController;
+    if (controller == null ||
+        !controller.value.isInitialized ||
+        _pickedBytes != null ||
+        viewfinderSize.isEmpty) {
+      return;
+    }
+    final nx = (details.localPosition.dx / viewfinderSize.width).clamp(0.0, 1.0);
+    final ny = (details.localPosition.dy / viewfinderSize.height).clamp(0.0, 1.0);
+    HapticFeedback.selectionClick();
+    _focusReticleTimer?.cancel();
+    setState(() => _focusPointNormalized = Offset(nx, ny));
+    _focusReticleTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _focusPointNormalized = null);
+    });
+    try {
+      await controller.setFocusPoint(Offset(nx, ny));
+      await controller.setExposurePoint(Offset(nx, ny));
+    } catch (_) {
+      // Ignore tap-to-focus on fixed-focus lenses
+    }
+  }
+
   void _triggerIrisSnap() {
     _irisController.forward(from: 0.0);
   }
 
-  void _flashZoomHud() {
-    _zoomHudTimer?.cancel();
-    setState(() => _showZoomHud = true);
-    _zoomHudTimer = Timer(const Duration(milliseconds: 1300), () {
-      if (mounted) setState(() => _showZoomHud = false);
+  void _flashFilmHud() {
+    _filmHudTimer?.cancel();
+    setState(() => _showFilmHud = true);
+    _filmHudTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _showFilmHud = false);
     });
   }
 
   void _flashExposureHud() {
     _exposureHudTimer?.cancel();
     setState(() => _showExposureHud = true);
-    _exposureHudTimer = Timer(const Duration(milliseconds: 1300), () {
+    _exposureHudTimer = Timer(const Duration(milliseconds: 1400), () {
       if (mounted) setState(() => _showExposureHud = false);
     });
   }
 
-  void _applyZoom(double targetZoom, {double phaseDelta = 0.0}) {
+  void _selectFilmIndex(int idx, {double phaseDelta = 0.0}) {
     if (widget.isScanning) return;
-    final clamped = targetZoom.clamp(_minZoom, _maxZoom);
-    final detent = (clamped * 10).round();
-    if (detent != _lastZoomDetent) {
-      _lastZoomDetent = detent;
-      HapticFeedback.selectionClick();
-      TactileSoundEngine.instance.play(TactileSound.dialTick);
-    }
+    final clamped = idx % _kFilmStocks.length;
+    final normalized = clamped < 0 ? clamped + _kFilmStocks.length : clamped;
+    HapticFeedback.selectionClick();
+    TactileSoundEngine.instance.play(TactileSound.dialTick);
     setState(() {
-      _zoomLevel = clamped;
-      _zoomWheelPhase += phaseDelta;
+      _selectedFilmIndex = normalized;
+      _filmWheelPhase += phaseDelta;
     });
-    final controller = _cameraController;
-    if (controller != null && controller.value.isInitialized) {
-      unawaited(controller.setZoomLevel(clamped).catchError((_) {}));
-    }
-    _flashZoomHud();
+    _flashFilmHud();
   }
 
-  void _handleZoomWheelDrag(double dx) {
+  void _handleFilmWheelDrag(double dx) {
     if (widget.isScanning) return;
-    final nextZoom = (_zoomLevel + dx * 0.008).clamp(_minZoom, _maxZoom);
-    _applyZoom(nextZoom, phaseDelta: dx * 0.022);
+    setState(() {
+      _filmWheelPhase += dx * 0.022;
+    });
+    _filmDragAccum += dx;
+    const stepPx = 34.0;
+    if (_filmDragAccum <= -stepPx) {
+      _filmDragAccum = 0.0;
+      _selectFilmIndex(_selectedFilmIndex + 1);
+    } else if (_filmDragAccum >= stepPx) {
+      _filmDragAccum = 0.0;
+      _selectFilmIndex(_selectedFilmIndex - 1);
+    } else {
+      _flashFilmHud();
+    }
   }
 
   void _handleExposureWheelDrag(double dy) {
@@ -268,33 +475,88 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
       _exposureEv = nextEv;
       _exposureWheelPhase += dy * 0.026;
     });
-    final controller = _cameraController;
-    if (controller != null && controller.value.isInitialized) {
-      final mapped = nextEv.clamp(_minExposureOffset, _maxExposureOffset);
-      unawaited(controller.setExposureOffset(mapped).catchError((_) => 0.0));
-    }
+    unawaited(_syncHardwareExposure());
     _flashExposureHud();
+  }
+
+  void _toggleSlideSwitch(bool liveMode) {
+    if (widget.isScanning) return;
+    if (_slideLiveMode == liveMode && (liveMode || _pickedBytes != null)) return;
+    HapticFeedback.mediumImpact();
+    TactileSoundEngine.instance.play(TactileSound.velvetLatch);
+    setState(() {
+      _slideLiveMode = liveMode;
+      _rockerCameraMode = liveMode;
+    });
+    if (liveMode) {
+      if (_pickedBytes != null) {
+        _triggerIrisSnap();
+        setState(() => _pickedBytes = null);
+      }
+      if (_cameraController == null &&
+          _cameraStatus != _CameraViewfinderStatus.initializing) {
+        unawaited(_initEmbeddedCamera(preferredIndex: _activeCameraIndex));
+      }
+    } else {
+      unawaited(_pickFromGallery());
+    }
+  }
+
+  void _handleRockerToggle(bool cameraMode) {
+    if (widget.isScanning) return;
+    HapticFeedback.mediumImpact();
+    TactileSoundEngine.instance.play(TactileSound.velvetLatch);
+    setState(() {
+      _rockerCameraMode = cameraMode;
+      _slideLiveMode = cameraMode;
+    });
+    if (cameraMode) {
+      if (_pickedBytes != null) {
+        _triggerIrisSnap();
+        setState(() => _pickedBytes = null);
+      }
+      if (_cameraController == null &&
+          _cameraStatus != _CameraViewfinderStatus.initializing) {
+        unawaited(_initEmbeddedCamera(preferredIndex: _activeCameraIndex));
+      }
+    } else {
+      unawaited(_pickFromGallery());
+    }
   }
 
   Future<void> _pickFromGallery() async {
     if (widget.isScanning) return;
-    HapticFeedback.selectionClick();
-    TactileSoundEngine.instance.play(TactileSound.velvetLatch);
     try {
       final file = await _picker.pickImage(
         source: ImageSource.gallery,
         maxWidth: 1600,
         imageQuality: 88,
       );
-      if (file == null || !mounted) return;
+      if (file == null || !mounted) {
+        if (mounted && _pickedBytes == null) {
+          setState(() {
+            _slideLiveMode = true;
+            _rockerCameraMode = true;
+          });
+        }
+        return;
+      }
       final bytes = await file.readAsBytes();
       if (!mounted) return;
       _triggerIrisSnap();
       setState(() {
         _pickedBytes = bytes;
+        _slideLiveMode = false;
+        _rockerCameraMode = false;
       });
     } catch (_) {
       // Gracefully ignore unavailable gallery in simulators or tests
+      if (mounted && _pickedBytes == null) {
+        setState(() {
+          _slideLiveMode = true;
+          _rockerCameraMode = true;
+        });
+      }
     }
   }
 
@@ -321,7 +583,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
   }
 
   Future<void> _submit() async {
-    if (widget.isScanning) return;
+    if (widget.isScanning || _isTakingPicture) return;
     final caption = _noteController.text.trim();
     if (caption.isEmpty) {
       setState(() => _memoDrawerOpen = true);
@@ -341,12 +603,16 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
         controller != null &&
         controller.value.isInitialized &&
         !controller.value.isTakingPicture) {
+      _isTakingPicture = true;
       try {
-        final xfile = await controller.takePicture();
-        capturedBytes = await xfile.readAsBytes();
+        final xFile = await controller.takePicture();
+        capturedBytes = await xFile.readAsBytes();
       } catch (_) {
-        // Safely continue if hardware capture fails
+        // Gracefully fall back if hardware capture fails
+      } finally {
+        _isTakingPicture = false;
       }
+      if (!mounted) return;
     }
 
     final now = DateTime.now();
@@ -354,7 +620,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
     final mm = now.minute.toString().padLeft(2, '0');
     final loc = _selectedLocation.isNotEmpty
         ? '$_selectedLocation · $hh:$mm'
-        : '$hh:$mm';
+        : '此刻坐标 · $hh:$mm';
 
     await widget.onDevelop(
       caption: caption,
@@ -365,91 +631,75 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
     );
   }
 
-  /// Exposure & warmth color matrix driven by the right vertical 3D cylinder wheel
+  /// Combines the selected analog film stock preset with live exposure & warmth EV
   ColorFilter _buildExposureColorFilter() {
+    final stock = _kFilmStocks[_selectedFilmIndex];
+    final m = stock.colorMatrix;
     final gain = (1.0 + _exposureEv * 0.14).clamp(0.72, 1.32);
     final warmShift = _exposureEv * 8.0;
     final offset = _exposureEv * 10.0;
     return ColorFilter.matrix(<double>[
-      gain, 0, 0, 0, offset + warmShift * 0.45,
-      0, gain, 0, 0, offset + warmShift * 0.15,
-      0, 0, gain, 0, offset - warmShift * 0.35,
+      m[0] * gain, m[1] * gain, m[2] * gain, m[3], m[4] + offset + warmShift * 0.45,
+      m[5] * gain, m[6] * gain, m[7] * gain, m[8], m[9] + offset + warmShift * 0.15,
+      m[10] * gain, m[11] * gain, m[12] * gain, m[13], m[14] + offset - warmShift * 0.35,
       0, 0, 0, 1, 0,
     ]);
   }
 
-  Widget _buildViewfinderContent() {
+  Widget _buildViewfinderOpticalFeed() {
     if (_pickedBytes != null) {
-      return Image.memory(
-        _pickedBytes!,
-        fit: BoxFit.cover,
+      return ColorFiltered(
+        colorFilter: _buildExposureColorFilter(),
+        child: Image.memory(
+          _pickedBytes!,
+          key: const Key('viewfinder_gallery_photo'),
+          fit: BoxFit.cover,
+        ),
       );
     }
-    final controller = _cameraController;
-    if (controller != null && controller.value.isInitialized) {
-      final previewSize = controller.value.previewSize;
-      if (previewSize != null && previewSize.width > 0 && previewSize.height > 0) {
-        return FittedBox(
-          fit: BoxFit.cover,
-          child: SizedBox(
-            width: previewSize.height,
-            height: previewSize.width,
-            child: CameraPreview(controller),
-          ),
-        );
-      }
-      return CameraPreview(controller);
-    }
 
-    // Frosted-glass empty-lens fallback when camera hardware/permission is unavailable
-    return Container(
-      key: const Key('darkroom_camera_fallback'),
-      decoration: const BoxDecoration(
-        gradient: RadialGradient(
-          center: Alignment(0, -0.08),
-          radius: 0.92,
-          colors: [
-            Color(0xFF1F2227),
-            Color(0xFF121316),
-            Color(0xFF070709),
-          ],
-        ),
-      ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          CustomPaint(
-            size: Size.infinite,
-            painter: _EmptyLensOpticsPainter(),
-          ),
-          Align(
-            alignment: const Alignment(0.0, 0.36),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _pickFromGallery,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(20),
-                  color: const Color(0xAA171619),
-                  border: Border.all(
-                    color: VestigeTokens.hairlineGold,
-                    width: 0.85,
-                  ),
-                ),
-                child: Text(
-                  '相册',
-                  style: VestigeTokens.darkMicroLabel.copyWith(
-                    fontSize: 11.5,
-                    letterSpacing: 1.8,
-                    color: VestigeTokens.shimmerGold,
+    final controller = _cameraController;
+    if (_cameraStatus == _CameraViewfinderStatus.ready &&
+        controller != null &&
+        controller.value.isInitialized) {
+      final previewSize = controller.value.previewSize;
+      final previewWidth =
+          (previewSize != null && previewSize.height > 0) ? previewSize.height : 300.0;
+      final previewHeight =
+          (previewSize != null && previewSize.width > 0) ? previewSize.width : 400.0;
+
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (details) =>
+                unawaited(_handleViewfinderTap(details, constraints.biggest)),
+            child: ClipRect(
+              child: ColorFiltered(
+                colorFilter: _buildExposureColorFilter(),
+                child: FittedBox(
+                  fit: BoxFit.cover,
+                  child: SizedBox(
+                    width: previewWidth,
+                    height: previewHeight,
+                    child: CameraPreview(
+                      controller,
+                      key: const Key('viewfinder_live_camera_preview'),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
-      ),
+          );
+        },
+      );
+    }
+
+    return _FrostedEmptyLensFallback(
+      status: _cameraStatus,
+      onPickGallery: () => unawaited(_pickFromGallery()),
+      onRetryCamera: () =>
+          unawaited(_initEmbeddedCamera(preferredIndex: _activeCameraIndex)),
     );
   }
 
@@ -458,11 +708,16 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
     final topInset = MediaQuery.paddingOf(context).top;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final stock = _kFilmStocks[_selectedFilmIndex];
     final expDigits = widget.capturedCount.toString().padLeft(2, '0');
     final evSign = _exposureEv >= 0 ? '+' : '';
-    final evText = '$evSign${_exposureEv.toStringAsFixed(1)}';
-    final zoomText = '${_zoomLevel.toStringAsFixed(1)}×';
-    final grainStrength = (0.18 + _exposureEv.abs() * 0.22).clamp(0.18, 0.62);
+    final evText = '$evSign${_exposureEv.toStringAsFixed(1)} EV';
+    final grainStrength =
+        (0.18 + stock.grainBoost + _exposureEv.abs() * 0.20).clamp(0.18, 0.68);
+    final isLiveCameraReady = _pickedBytes == null &&
+        _cameraStatus == _CameraViewfinderStatus.ready &&
+        _cameraController != null &&
+        _cameraController!.value.isInitialized;
 
     final quickTags = <(String, String, String)>[
       ('第一次坐飞机', '人生第一次坐飞机，看着机翼外的云海心里满是辽阔与悸动。', '万米云端'),
@@ -495,7 +750,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // ── TOP HARDWARE BAY: Return + Counter | 3D Optical Zoom Wheel | Lens Switch ──
+              // ── TOP HARDWARE BAY: Twin Recessed Buttons + Giant 3D Ribbed Cylinder Wheel + Physical Slide Toggle ──
               SizedBox(
                 key: const Key('camera_back_top_plate'),
                 height: 92,
@@ -520,8 +775,8 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                             child: Text(
                               '返回',
                               style: VestigeTokens.darkMicroLabel.copyWith(
-                                fontSize: 10.0,
-                                letterSpacing: 0.6,
+                                fontSize: 9.0,
+                                letterSpacing: 0.4,
                                 color: VestigeTokens.ivoryText,
                               ),
                             ),
@@ -549,9 +804,9 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                             child: Text(
                               expDigits,
                               style: VestigeTokens.darkArchivalMeta.copyWith(
-                                fontSize: 12.5,
+                                fontSize: 12.0,
                                 fontWeight: FontWeight.w600,
-                                letterSpacing: 1.0,
+                                letterSpacing: 0.8,
                                 color: const Color(0xFFF7E5C0),
                               ),
                             ),
@@ -562,14 +817,14 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
 
                     const SizedBox(width: 10),
 
-                    // Center: Giant 3D Horizontal Ribbed Cylinder Optical Zoom Wheel
+                    // Center: Giant 3D Horizontal Ribbed Cylinder Film Wheel
                     Expanded(
                       child: _HorizontalRibbedCylinderWheel(
-                        key: const Key('darkroom_zoom_dial'),
-                        phase: _zoomWheelPhase,
-                        onDragDelta: _handleZoomWheelDrag,
-                        onStep: (dir) => _applyZoom(
-                          _zoomLevel + dir * 0.5,
+                        key: const Key('darkroom_haptic_film_dial'),
+                        phase: _filmWheelPhase,
+                        onDragDelta: _handleFilmWheelDrag,
+                        onStep: (dir) => _selectFilmIndex(
+                          _selectedFilmIndex + dir,
                           phaseDelta: -dir * 0.72,
                         ),
                       ),
@@ -577,25 +832,11 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
 
                     const SizedBox(width: 10),
 
-                    // Right: Recessed Front/Rear Camera Lens Switch Button
-                    SizedBox(
-                      width: 52,
-                      child: Center(
-                        child: _RecessedRoundButton(
-                          key: const Key('darkroom_lens_switch_btn'),
-                          diameter: 48,
-                          onTap: widget.isScanning
-                              ? null
-                              : () => unawaited(_switchCameraLens()),
-                          child: const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CustomPaint(
-                              painter: _LensFlipIconPainter(),
-                            ),
-                          ),
-                        ),
-                      ),
+                    // Right: Physical 3D Vertical Slide Toggle (Vermilion-Orange Track + Black Puck)
+                    _PhysicalSlideToggle(
+                      key: const Key('darkroom_slide_toggle'),
+                      isLiveMode: _slideLiveMode,
+                      onChanged: _toggleSlideSwitch,
                     ),
                   ],
                 ),
@@ -651,18 +892,16 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        // Embedded Live Camera Preview (or picked gallery photo / empty-lens fallback)
-                        ColorFiltered(
-                          colorFilter: _buildExposureColorFilter(),
-                          child: _buildViewfinderContent(),
-                        ),
+                        // Embedded Live CameraPreview / Imported Gallery Photo / Frosted Empty Lens
+                        _buildViewfinderOpticalFeed(),
 
-                        // Procedural silver-halide film grain responsive to exposure wheel
+                        // Procedural silver-halide film grain responsive to film stock & exposure wheel
                         IgnorePointer(
                           child: CustomPaint(
                             painter: _FilmGrainPainter(
                               intensity: grainStrength,
-                              seed: (_exposureEv * 10).round(),
+                              seed: (_exposureEv * 10).round() +
+                                  _selectedFilmIndex * 7,
                             ),
                           ),
                         ),
@@ -699,6 +938,67 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                           ),
                         ),
 
+                        // Transient tap-to-focus brass reticle on live viewfinder
+                        if (_focusPointNormalized != null && isLiveCameraReady)
+                          IgnorePointer(
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final fx = _focusPointNormalized!.dx *
+                                    constraints.maxWidth;
+                                final fy = _focusPointNormalized!.dy *
+                                    constraints.maxHeight;
+                                return Stack(
+                                  children: [
+                                    Positioned(
+                                      left: fx - 22,
+                                      top: fy - 22,
+                                      child: Container(
+                                        width: 44,
+                                        height: 44,
+                                        decoration: BoxDecoration(
+                                          borderRadius:
+                                              BorderRadius.circular(4),
+                                          border: Border.all(
+                                            color: VestigeTokens.shimmerGold,
+                                            width: 1.2,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
+
+                        // Minimal optical hardware buttons inside top corners when live camera is active
+                        if (isLiveCameraReady && !widget.isScanning)
+                          Positioned(
+                            top: 10,
+                            left: 10,
+                            child: _ViewfinderMicroIconButton(
+                              key: const Key('viewfinder_flash_btn'),
+                              active: _flashMode != FlashMode.off,
+                              onTap: () => unawaited(_toggleFlashMode()),
+                              painter: _FlashGlyphPainter(
+                                active: _flashMode != FlashMode.off,
+                              ),
+                            ),
+                          ),
+                        if (isLiveCameraReady &&
+                            _cameras.length > 1 &&
+                            !widget.isScanning)
+                          Positioned(
+                            top: 10,
+                            right: 10,
+                            child: _ViewfinderMicroIconButton(
+                              key: const Key('viewfinder_lens_switch_btn'),
+                              active: false,
+                              onTap: () => unawaited(_switchCameraLens()),
+                              painter: const _LensFlipGlyphPainter(),
+                            ),
+                          ),
+
                         // 8-Blade Mechanical Iris Aperture Shutter
                         IgnorePointer(
                           child: AnimatedBuilder(
@@ -729,100 +1029,126 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                           ),
                         ),
 
-                        // Ephemeral Top Zoom Tick HUD (physical slide from top bezel, zero Opacity)
+                        // Ephemeral Top Film Stock HUD (physical slide & clip, zero Opacity)
                         Positioned(
-                          top: 0,
+                          top: 14,
                           left: 20,
                           right: 20,
                           child: IgnorePointer(
-                            child: ClipRect(
-                              child: SingleMotionBuilder(
-                                value: _showZoomHud ? 1.0 : 0.0,
-                                motion: VestigeTokens.snappyDetent,
-                                builder: (context, progress, child) {
-                                  final p = progress.clamp(0.0, 1.0);
-                                  if (p <= 0.01) return const SizedBox.shrink();
-                                  return Transform.translate(
-                                    offset: Offset(0, (1.0 - p) * -46.0),
-                                    child: child,
-                                  );
-                                },
-                                child: Padding(
-                                  padding: const EdgeInsets.only(top: 12),
-                                  child: Column(
-                                    key: const Key('viewfinder_zoom_hud'),
-                                    mainAxisSize: MainAxisSize.min,
+                            child: SingleMotionBuilder(
+                              value: _showFilmHud ? 1.0 : 0.0,
+                              motion: VestigeTokens.snappyDetent,
+                              builder: (context, progress, child) {
+                                final p = progress.clamp(0.0, 1.0);
+                                if (p <= 0.01) return const SizedBox.shrink();
+                                return ClipRect(
+                                  child: Align(
+                                    alignment: Alignment.topCenter,
+                                    heightFactor: p,
+                                    child: Transform.translate(
+                                      offset: Offset(0, (1.0 - p) * -14.0),
+                                      child: child,
+                                    ),
+                                  ),
+                                );
+                              },
+                              child: Column(
+                                key: const Key('viewfinder_film_hud'),
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          for (int i = 0; i < 9; i++)
-                                            Container(
-                                              width: i == 4 ? 2.2 : 1.4,
-                                              height: i == 4 ? 10 : 6,
-                                              margin: const EdgeInsets.symmetric(
-                                                horizontal: 3,
-                                              ),
-                                              color: i == 4
-                                                  ? VestigeTokens.ivoryText
-                                                  : VestigeTokens.ivoryText
-                                                      .withValues(alpha: 0.35),
-                                            ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 5),
-                                      Text(
-                                        zoomText,
-                                        style: VestigeTokens.darkArchivalMeta
-                                            .copyWith(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w600,
-                                          letterSpacing: 1.4,
-                                          color: VestigeTokens.ivoryText,
-                                          shadows: const [
-                                            Shadow(
-                                              color: Color(0xCC000000),
-                                              blurRadius: 10,
-                                            ),
-                                          ],
+                                      for (int i = 0; i < 9; i++)
+                                        Container(
+                                          width: i == 4 ? 2.2 : 1.4,
+                                          height: i == 4 ? 10 : 6,
+                                          margin: const EdgeInsets.symmetric(
+                                            horizontal: 3,
+                                          ),
+                                          color: i == 4
+                                              ? VestigeTokens.ivoryText
+                                              : VestigeTokens.ivoryText
+                                                  .withValues(alpha: 0.35),
                                         ),
-                                      ),
                                     ],
                                   ),
-                                ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    stock.frameCode,
+                                    style:
+                                        VestigeTokens.darkArchivalMeta.copyWith(
+                                      fontSize: 8.5,
+                                      letterSpacing: 1.8,
+                                      color: VestigeTokens.shimmerGold,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    stock.title,
+                                    style:
+                                        VestigeTokens.darkSectionTitle.copyWith(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                      letterSpacing: 2.6,
+                                      color: VestigeTokens.ivoryText,
+                                      shadows: const [
+                                        Shadow(
+                                          color: Color(0xCC000000),
+                                          blurRadius: 10,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
                         ),
 
-                        // Ephemeral Right Vertical Exposure Tick HUD (physical slide from right bezel, zero Opacity)
+                        // Ephemeral Right Vertical Exposure Tick HUD (physical slide & clip, zero Opacity)
                         Positioned(
-                          right: 0,
+                          right: 12,
                           top: 0,
                           bottom: 42,
                           child: IgnorePointer(
                             child: Center(
-                              child: ClipRect(
-                                child: SingleMotionBuilder(
-                                  value: _showExposureHud ? 1.0 : 0.0,
-                                  motion: VestigeTokens.snappyDetent,
-                                  builder: (context, progress, child) {
-                                    final p = progress.clamp(0.0, 1.0);
-                                    if (p <= 0.01) {
-                                      return const SizedBox.shrink();
-                                    }
-                                    return Transform.translate(
-                                      offset: Offset((1.0 - p) * 76.0, 0),
-                                      child: child,
-                                    );
-                                  },
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(right: 12),
-                                    child: Row(
-                                      key: const Key('viewfinder_exposure_hud'),
+                              child: SingleMotionBuilder(
+                                value: _showExposureHud ? 1.0 : 0.0,
+                                motion: VestigeTokens.snappyDetent,
+                                builder: (context, progress, child) {
+                                  final p = progress.clamp(0.0, 1.0);
+                                  if (p <= 0.01) return const SizedBox.shrink();
+                                  return ClipRect(
+                                    child: Align(
+                                      alignment: Alignment.centerRight,
+                                      widthFactor: p,
+                                      child: Transform.translate(
+                                        offset: Offset((1.0 - p) * 14.0, 0),
+                                        child: child,
+                                      ),
+                                    ),
+                                  );
+                                },
+                                child: Row(
+                                  key: const Key('viewfinder_exposure_hud'),
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Column(
                                       mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
                                       children: [
+                                        Text(
+                                          '曝光',
+                                          style: VestigeTokens.darkArchivalMeta
+                                              .copyWith(
+                                            fontSize: 8.5,
+                                            letterSpacing: 1.5,
+                                            color: VestigeTokens.parchmentMuted,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
                                         Text(
                                           evText,
                                           style: VestigeTokens.darkArchivalMeta
@@ -839,28 +1165,27 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                                             ],
                                           ),
                                         ),
-                                        const SizedBox(width: 8),
-                                        Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            for (int i = 0; i < 9; i++)
-                                              Container(
-                                                width: i == 4 ? 10 : 5,
-                                                height: i == 4 ? 2.2 : 1.4,
-                                                margin:
-                                                    const EdgeInsets.symmetric(
-                                                  vertical: 3.5,
-                                                ),
-                                                color: i == 4
-                                                    ? const Color(0xFFFFC145)
-                                                    : VestigeTokens.ivoryText
-                                                        .withValues(alpha: 0.42),
-                                              ),
-                                          ],
-                                        ),
                                       ],
                                     ),
-                                  ),
+                                    const SizedBox(width: 8),
+                                    Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        for (int i = 0; i < 9; i++)
+                                          Container(
+                                            width: i == 4 ? 10 : 5,
+                                            height: i == 4 ? 2.2 : 1.4,
+                                            margin: const EdgeInsets.symmetric(
+                                              vertical: 3.5,
+                                            ),
+                                            color: i == 4
+                                                ? const Color(0xFFFFC145)
+                                                : VestigeTokens.ivoryText
+                                                    .withValues(alpha: 0.42),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
@@ -893,9 +1218,9 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                                     '显影中…',
                                     style:
                                         VestigeTokens.darkMicroLabel.copyWith(
-                                      fontSize: 12.0,
+                                      fontSize: 11.5,
                                       color: VestigeTokens.shimmerGold,
-                                      letterSpacing: 2.2,
+                                      letterSpacing: 2.0,
                                       shadows: const [
                                         Shadow(
                                           color: Color(0xCC0B0B0D),
@@ -909,7 +1234,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                             },
                           ),
 
-                        // Bottom Viewfinder Micro-Telemetry Strip (minimalist)
+                        // Bottom Viewfinder Micro-Telemetry Strip
                         Positioned(
                           left: 0,
                           right: 0,
@@ -925,69 +1250,59 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                                 ],
                               ),
                             ),
-                            padding: const EdgeInsets.fromLTRB(10, 14, 10, 8),
+                            padding: const EdgeInsets.fromLTRB(9, 14, 9, 8),
                             child: Row(
                               children: [
-                                if (_pickedBytes != null) ...[
-                                  GestureDetector(
-                                    key: const Key('darkroom_clear_picked_btn'),
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: widget.isScanning
-                                        ? null
-                                        : () {
-                                            HapticFeedback.selectionClick();
-                                            _triggerIrisSnap();
-                                            setState(() => _pickedBytes = null);
-                                          },
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 7,
-                                        vertical: 2.5,
+                                Flexible(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5.5,
+                                      vertical: 2.5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(3.5),
+                                      border: Border.all(
+                                        color: const Color(0x99F5A623),
+                                        width: 0.85,
                                       ),
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(4),
-                                        border: Border.all(
-                                          color: const Color(0x88D4AF6A),
-                                          width: 0.8,
-                                        ),
-                                        color: const Color(0x66141008),
-                                      ),
-                                      child: Text(
-                                        '重拍',
-                                        style: VestigeTokens.darkMicroLabel
-                                            .copyWith(
-                                          fontSize: 9.0,
-                                          letterSpacing: 1.0,
-                                          color: VestigeTokens.shimmerGold,
-                                        ),
+                                      color: const Color(0x40141008),
+                                    ),
+                                    child: Text(
+                                      _pickedBytes != null
+                                          ? '${stock.frameCode} · 相册'
+                                          : '${stock.frameCode} · ${stock.title}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: VestigeTokens.darkArchivalMeta
+                                          .copyWith(
+                                        fontSize: 8.8,
+                                        letterSpacing: 0.7,
+                                        color: const Color(0xFFFFC145),
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
-                                ],
-                                if (_zoomLevel > 1.05) ...[
-                                  Text(
-                                    zoomText,
-                                    style:
-                                        VestigeTokens.darkArchivalMeta.copyWith(
-                                      fontSize: 9.0,
-                                      letterSpacing: 0.6,
-                                      color: VestigeTokens.ivoryText,
-                                    ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  evText,
+                                  style:
+                                      VestigeTokens.darkArchivalMeta.copyWith(
+                                    fontSize: 8.8,
+                                    letterSpacing: 0.5,
+                                    color: VestigeTokens.parchmentMuted,
                                   ),
-                                  const SizedBox(width: 8),
-                                ],
-                                if (_exposureEv.abs() >= 0.05)
-                                  Text(
-                                    evText,
-                                    style:
-                                        VestigeTokens.darkArchivalMeta.copyWith(
-                                      fontSize: 9.0,
-                                      letterSpacing: 0.5,
-                                      color: const Color(0xFFFFC145),
-                                    ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  stock.isoLabel,
+                                  style:
+                                      VestigeTokens.darkArchivalMeta.copyWith(
+                                    fontSize: 8.8,
+                                    letterSpacing: 0.5,
+                                    color: VestigeTokens.ashLabel,
                                   ),
-                                const Spacer(),
+                                ),
+                                const SizedBox(width: 8),
                                 GestureDetector(
                                   key: const Key('darkroom_engine_capsule'),
                                   behavior: HitTestBehavior.opaque,
@@ -1102,7 +1417,7 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
 
               const SizedBox(height: 12),
 
-              // ── BOTTOM TRI-HARDWARE CONTROL DECK: Gallery Button + Oversized Crosshair Shutter + Vertical Exposure Wheel ──
+              // ── BOTTOM TRI-HARDWARE CONTROL DECK: Rocker Switch + Oversized Crosshair Shutter + Vertical Exposure Wheel ──
               SizedBox(
                 key: const Key('camera_bottom_control_deck'),
                 height: 102,
@@ -1110,22 +1425,11 @@ class _DarkroomCaptureOverlayState extends State<DarkroomCaptureOverlay>
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    // Left: Recessed Gallery Import Button (ImageSource.gallery ONLY)
-                    _RecessedRoundButton(
-                      key: const Key('darkroom_gallery_btn'),
-                      diameter: 58,
-                      onTap: widget.isScanning
-                          ? null
-                          : () => unawaited(_pickFromGallery()),
-                      child: Text(
-                        '相册',
-                        style: VestigeTokens.darkMicroLabel.copyWith(
-                          fontSize: 11.0,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 1.0,
-                          color: VestigeTokens.ivoryText,
-                        ),
-                      ),
+                    // Left: 3D Mechanical Dual-State Rocker Switch (相册 / 实拍)
+                    _MechanicalRockerSwitch(
+                      key: const Key('darkroom_mode_rocker'),
+                      isCameraMode: _rockerCameraMode,
+                      onSelectMode: _handleRockerToggle,
                     ),
 
                     // Center: Oversized Recessed Mechanical Brass/Ivory Crosshair Shutter Button
@@ -1527,59 +1831,175 @@ class _HorizontalCylinderPainter extends CustomPainter {
   }
 }
 
-/// Custom-painted minimalist dual-arc camera lens flip icon (front/rear switch).
-class _LensFlipIconPainter extends CustomPainter {
-  const _LensFlipIconPainter();
+/// Top-Right Physical 3D Mechanical Vertical Slide Toggle modeled after
+/// `(Not Boring) Camera`'s red-orange recessed slot + matte-black 3D slider puck.
+class _PhysicalSlideToggle extends StatelessWidget {
+  const _PhysicalSlideToggle({
+    super.key,
+    required this.isLiveMode,
+    required this.onChanged,
+  });
+
+  final bool isLiveMode;
+  final ValueChanged<bool> onChanged;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final c = Offset(size.width * 0.5, size.height * 0.5);
-    final r = size.shortestSide * 0.36;
-    final arcPaint = Paint()
-      ..color = VestigeTokens.ivoryText
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6
-      ..strokeCap = StrokeCap.round;
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => onChanged(!isLiveMode),
+      onVerticalDragEnd: (details) {
+        final v = details.primaryVelocity ?? 0.0;
+        if (v > 60) {
+          onChanged(true);
+        } else if (v < -60) {
+          onChanged(false);
+        }
+      },
+      child: SingleMotionBuilder(
+        value: isLiveMode ? 1.0 : 0.0,
+        motion: VestigeTokens.snappyDetent,
+        builder: (context, slide, _) {
+          final t = slide.clamp(0.0, 1.0);
+          return Container(
+            width: 52,
+            height: 86,
+            padding: const EdgeInsets.all(3.5),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(26),
+              color: const Color(0xFF070709),
+              border: Border.all(
+                color: const Color(0x36FFFFFF),
+                width: 0.75,
+              ),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0xCC000000),
+                  blurRadius: 8,
+                  offset: Offset(0, 3),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(22),
+              child: Stack(
+                children: [
+                  // Recessed vermilion-orange track (illuminated when slid down into Live/Album mode)
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            Color.lerp(
+                              const Color(0xFF1A191C),
+                              const Color(0xFFFF4A1C),
+                              t,
+                            )!,
+                            Color.lerp(
+                              const Color(0xFF121114),
+                              const Color(0xFFD9320F),
+                              t,
+                            )!,
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
 
-    final rect = Rect.fromCircle(center: c, radius: r);
-    // Top arc + arrowhead
-    canvas.drawArc(rect, -math.pi * 0.85, math.pi * 0.72, false, arcPaint);
-    // Bottom arc + arrowhead
-    canvas.drawArc(rect, math.pi * 0.15, math.pi * 0.72, false, arcPaint);
+                  // Upper label visible when puck slides down
+                  Positioned(
+                    top: 10,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: Text(
+                        '实拍',
+                        style: VestigeTokens.darkMicroLabel.copyWith(
+                          fontSize: 9.0,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.6,
+                          color: VestigeTokens.ivoryText
+                              .withValues(alpha: 0.25 + t * 0.75),
+                        ),
+                      ),
+                    ),
+                  ),
 
-    // Tiny center lens dot
-    canvas.drawCircle(
-      c,
-      2.2,
-      Paint()..color = VestigeTokens.shimmerGold,
+                  // Lower label visible when puck is at top (Gallery mode)
+                  Positioned(
+                    bottom: 10,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: Text(
+                        '相册',
+                        style: VestigeTokens.darkMicroLabel.copyWith(
+                          fontSize: 9.0,
+                          letterSpacing: 0.6,
+                          color: VestigeTokens.shimmerGold
+                              .withValues(alpha: 0.90 - t * 0.65),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // Chunky 3D matte-black circular physical slider puck
+                  Positioned(
+                    top: t * 34.0,
+                    left: 0,
+                    right: 0,
+                    child: Container(
+                      width: 45,
+                      height: 45,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Color(0xFF3E3D42),
+                            Color(0xFF222125),
+                            Color(0xFF100F12),
+                          ],
+                        ),
+                        border: Border.all(
+                          color: const Color(0x45FFFFFF),
+                          width: 0.85,
+                        ),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0xCC000000),
+                            blurRadius: 7,
+                            offset: Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: Center(
+                        child: Container(
+                          width: 14,
+                          height: 2.2,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(1.5),
+                            color: Color.lerp(
+                              VestigeTokens.shimmerGold,
+                              const Color(0xFFFF6B3D),
+                              t,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
-
-  @override
-  bool shouldRepaint(covariant _LensFlipIconPainter oldDelegate) => false;
-}
-
-/// Frosted-glass empty-lens optical concentric rings shown when camera hardware
-/// is unavailable (simulators, permission denied, or widget test environments).
-class _EmptyLensOpticsPainter extends CustomPainter {
-  const _EmptyLensOpticsPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    final c = Offset(size.width * 0.5, size.height * 0.5);
-    final maxR = size.shortestSide * 0.42;
-    final ringPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.8
-      ..color = const Color(0x28D4AF6A);
-    for (final factor in const [0.42, 0.68, 0.94]) {
-      canvas.drawCircle(c, maxR * factor, ringPaint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _EmptyLensOpticsPainter oldDelegate) => false;
 }
 
 /// Collapsible inlaid brushed-brass Film Box Cover Window sitting cleanly along
@@ -1673,7 +2093,7 @@ class _BrassFilmBoxMemoWindow extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  hasNote ? noteText : '写下此刻',
+                  hasNote ? noteText : '添加手记',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: VestigeTokens.microLabel.copyWith(
@@ -1795,7 +2215,7 @@ class _ExpandedFilmMemoSlip extends StatelessWidget {
               if (controller.text.isEmpty)
                 IgnorePointer(
                   child: Text(
-                    '写点什么…',
+                    '写下这一刻…',
                     style: VestigeTokens.poeticCaption.copyWith(
                       fontSize: 13.0,
                       height: 1.6,
@@ -1859,6 +2279,137 @@ class _ExpandedFilmMemoSlip extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Bottom-Left 3D Mechanical Dual-State Rocker Switch (相册导入 / 实拍)
+/// inspired by `(Not Boring) Camera`'s recessed pill zoom rocker.
+class _MechanicalRockerSwitch extends StatelessWidget {
+  const _MechanicalRockerSwitch({
+    super.key,
+    required this.isCameraMode,
+    required this.onSelectMode,
+  });
+
+  final bool isCameraMode;
+  final ValueChanged<bool> onSelectMode;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => onSelectMode(!isCameraMode),
+      child: SingleMotionBuilder(
+        value: isCameraMode ? 1.0 : 0.0,
+        motion: VestigeTokens.snappyDetent,
+        builder: (context, pos, _) {
+          final t = pos.clamp(0.0, 1.0);
+          return Container(
+            width: 58,
+            height: 92,
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(29),
+              color: const Color(0xFF070709),
+              border: Border.all(
+                color: const Color(0x30FFFFFF),
+                width: 0.75,
+              ),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0xCC000000),
+                  blurRadius: 10,
+                  offset: Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Stack(
+              children: [
+                // Top position indicator dot (相册)
+                Positioned(
+                  top: 12,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: Container(
+                      width: 5,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: VestigeTokens.shimmerGold
+                            .withValues(alpha: 0.25 + (1.0 - t) * 0.75),
+                      ),
+                    ),
+                  ),
+                ),
+
+                // Bottom position indicator dot (实拍)
+                Positioned(
+                  bottom: 12,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: Container(
+                      width: 5,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: const Color(0xFFFF6B3D)
+                            .withValues(alpha: 0.25 + t * 0.75),
+                      ),
+                    ),
+                  ),
+                ),
+
+                // Sliding 3D tactile rocker cap
+                Positioned(
+                  top: t * 34.0,
+                  left: 0,
+                  right: 0,
+                  child: Container(
+                    width: 50,
+                    height: 50,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Color(0xFF3E3D43),
+                          Color(0xFF232227),
+                          Color(0xFF131216),
+                        ],
+                      ),
+                      border: Border.all(
+                        color: const Color(0x45FFFFFF),
+                        width: 0.8,
+                      ),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0xCC000000),
+                          blurRadius: 7,
+                          offset: Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      isCameraMode ? '实拍' : '相册',
+                      style: VestigeTokens.darkMicroLabel.copyWith(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.8,
+                        color: VestigeTokens.ivoryText,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -2502,6 +3053,340 @@ class _RangefinderOpticsPainter extends CustomPainter {
     );
     canvas.drawLine(Offset(cx - 5, cy), Offset(cx + 5, cy), brass);
     canvas.drawLine(Offset(cx, cy - 5), Offset(cx, cy + 5), brass);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Restrained frosted-glass darkroom empty-lens fallback shown when no camera
+/// hardware is available, camera permission is denied, or in widget tests.
+class _FrostedEmptyLensFallback extends StatelessWidget {
+  const _FrostedEmptyLensFallback({
+    required this.status,
+    required this.onPickGallery,
+    required this.onRetryCamera,
+  });
+
+  final _CameraViewfinderStatus status;
+  final VoidCallback onPickGallery;
+  final VoidCallback onRetryCamera;
+
+  @override
+  Widget build(BuildContext context) {
+    final String statusLabel;
+    switch (status) {
+      case _CameraViewfinderStatus.initializing:
+        statusLabel = '取景中…';
+      case _CameraViewfinderStatus.permissionDenied:
+        statusLabel = '无相机权限';
+      case _CameraViewfinderStatus.unavailable:
+      case _CameraViewfinderStatus.ready:
+        statusLabel = '无镜头';
+    }
+
+    return Container(
+      key: const Key('viewfinder_empty_lens_fallback'),
+      decoration: const BoxDecoration(
+        gradient: RadialGradient(
+          center: Alignment(0.0, -0.10),
+          radius: 0.90,
+          colors: [
+            Color(0xFF282422),
+            Color(0xFF171516),
+            Color(0xFF0A090B),
+          ],
+          stops: [0.0, 0.56, 1.0],
+        ),
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Subtle frosted optical glass sheen
+          const IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color(0x16F2EDE4),
+                    Color(0x05D4AF6A),
+                    Color(0x120A090B),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          // Concentric brushed-brass & dark glass lens barrel geometry
+          const IgnorePointer(
+            child: CustomPaint(
+              painter: _EmptyLensOpticsPainter(),
+            ),
+          ),
+
+          // Restrained center optical readout + gallery import trigger
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(height: 124),
+                  Text(
+                    statusLabel,
+                    style: VestigeTokens.darkMicroLabel.copyWith(
+                      fontSize: 10.5,
+                      letterSpacing: 2.0,
+                      color: VestigeTokens.parchmentMuted.withValues(alpha: 0.82),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      GestureDetector(
+                        key: const Key('viewfinder_empty_gallery_btn'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onPickGallery,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 7,
+                          ),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(18),
+                            color: const Color(0xCC181512),
+                            border: Border.all(
+                              color: VestigeTokens.shimmerGold
+                                  .withValues(alpha: 0.55),
+                              width: 0.85,
+                            ),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x88000000),
+                                blurRadius: 8,
+                                offset: Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: Text(
+                            '相册',
+                            style: VestigeTokens.darkMicroLabel.copyWith(
+                              fontSize: 10.0,
+                              letterSpacing: 1.4,
+                              color: VestigeTokens.ivoryText,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (status == _CameraViewfinderStatus.permissionDenied) ...[
+                        const SizedBox(width: 10),
+                        GestureDetector(
+                          key: const Key('viewfinder_retry_camera_btn'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: onRetryCamera,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(18),
+                              color: const Color(0x99121114),
+                              border: Border.all(
+                                color: VestigeTokens.parchmentMuted
+                                    .withValues(alpha: 0.35),
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Text(
+                              '重试',
+                              style: VestigeTokens.darkMicroLabel.copyWith(
+                                fontSize: 10.0,
+                                letterSpacing: 1.2,
+                                color: VestigeTokens.parchmentMuted,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyLensOpticsPainter extends CustomPainter {
+  const _EmptyLensOpticsPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final center = Offset(size.width / 2, (size.height - 28) / 2 - 18);
+    final baseR = math.min(size.width, size.height) * 0.23;
+
+    // Outer frosted lens ring
+    canvas.drawCircle(
+      center,
+      baseR * 1.18,
+      Paint()
+        ..color = const Color(0x1FD4AF6A)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8,
+    );
+    // Mid barrel ring
+    canvas.drawCircle(
+      center,
+      baseR * 0.78,
+      Paint()
+        ..color = const Color(0x1CF2EDE4)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.7,
+    );
+    // Inner glass element specular glow
+    canvas.drawCircle(
+      center,
+      baseR * 0.52,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(-0.35, -0.35),
+          radius: 0.9,
+          colors: const [
+            Color(0x2262D6C8),
+            Color(0x12D4AF6A),
+            Color(0x00000000),
+          ],
+        ).createShader(Rect.fromCircle(center: center, radius: baseR * 0.52)),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+/// Compact recessed smoked-glass circular icon button inside the optical viewfinder.
+class _ViewfinderMicroIconButton extends StatelessWidget {
+  const _ViewfinderMicroIconButton({
+    super.key,
+    required this.active,
+    required this.onTap,
+    required this.painter,
+  });
+
+  final bool active;
+  final VoidCallback onTap;
+  final CustomPainter painter;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        width: 30,
+        height: 30,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: active ? const Color(0xCC2A1F0D) : const Color(0x990C0B0E),
+          border: Border.all(
+            color: active
+                ? VestigeTokens.shimmerGold.withValues(alpha: 0.75)
+                : const Color(0x3CF2EDE4),
+            width: 0.8,
+          ),
+        ),
+        alignment: Alignment.center,
+        child: SizedBox(
+          width: 14,
+          height: 14,
+          child: CustomPaint(painter: painter),
+        ),
+      ),
+    );
+  }
+}
+
+class _FlashGlyphPainter extends CustomPainter {
+  const _FlashGlyphPainter({required this.active});
+
+  final bool active;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final color = active ? const Color(0xFFFFC145) : VestigeTokens.ivoryText;
+    final p = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.3
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+
+    final path = Path()
+      ..moveTo(size.width * 0.58, size.height * 0.08)
+      ..lineTo(size.width * 0.24, size.height * 0.54)
+      ..lineTo(size.width * 0.52, size.height * 0.54)
+      ..lineTo(size.width * 0.42, size.height * 0.92)
+      ..lineTo(size.width * 0.76, size.height * 0.46)
+      ..lineTo(size.width * 0.48, size.height * 0.46)
+      ..close();
+    canvas.drawPath(path, p);
+
+    if (!active) {
+      canvas.drawLine(
+        Offset(size.width * 0.14, size.height * 0.14),
+        Offset(size.width * 0.86, size.height * 0.86),
+        Paint()
+          ..color = VestigeTokens.parchmentMuted.withValues(alpha: 0.75)
+          ..strokeWidth = 1.2
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _FlashGlyphPainter oldDelegate) =>
+      oldDelegate.active != active;
+}
+
+class _LensFlipGlyphPainter extends CustomPainter {
+  const _LensFlipGlyphPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = VestigeTokens.ivoryText
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.25
+      ..strokeCap = StrokeCap.round;
+
+    final rect = Rect.fromLTWH(
+      size.width * 0.14,
+      size.height * 0.14,
+      size.width * 0.72,
+      size.height * 0.72,
+    );
+    canvas.drawArc(rect, -math.pi * 0.85, math.pi * 0.72, false, p);
+    canvas.drawArc(rect, math.pi * 0.15, math.pi * 0.72, false, p);
+
+    // Small directional arrowheads
+    canvas.drawLine(
+      Offset(size.width * 0.74, size.height * 0.20),
+      Offset(size.width * 0.84, size.height * 0.34),
+      p,
+    );
+    canvas.drawLine(
+      Offset(size.width * 0.26, size.height * 0.80),
+      Offset(size.width * 0.16, size.height * 0.66),
+      p,
+    );
   }
 
   @override
