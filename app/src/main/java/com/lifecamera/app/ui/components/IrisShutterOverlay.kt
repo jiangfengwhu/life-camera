@@ -1,0 +1,74 @@
+package com.lifecamera.app.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+
+/**
+ * 8-blade mechanical iris diaphragm shutter.
+ * closure = 0f -> fully open; closure = 1f -> completely closed.
+ */
+@Composable
+fun IrisShutterOverlay(
+    closure: Float,
+    modifier: Modifier = Modifier,
+) {
+    if (closure <= 0.005f) return
+
+    Canvas(modifier = modifier) {
+        clipRect {
+            val cx = size.width * 0.5f
+            val cy = size.height * 0.5f
+            val maxR = hypot(cx, cy) * 1.08f
+            val openR = maxR * (1f - closure.coerceIn(0f, 1f))
+            val bladeCount = 8
+
+            for (i in 0 until bladeCount) {
+                val baseAngle = (i * 2.0 * PI / bladeCount) + closure * 0.42
+                val nextAngle = baseAngle + (2.0 * PI / bladeCount) * 1.45
+
+                val innerA = Offset(
+                    x = cx + (cos(baseAngle) * openR).toFloat(),
+                    y = cy + (sin(baseAngle) * openR).toFloat(),
+                )
+                val outerA = Offset(
+                    x = cx + (cos(baseAngle - 0.35) * maxR * 1.4f).toFloat(),
+                    y = cy + (sin(baseAngle - 0.35) * maxR * 1.4f).toFloat(),
+                )
+                val outerB = Offset(
+                    x = cx + (cos(nextAngle) * maxR * 1.4f).toFloat(),
+                    y = cy + (sin(nextAngle) * maxR * 1.4f).toFloat(),
+                )
+                val innerB = Offset(
+                    x = cx + (cos(baseAngle + 2.0 * PI / bladeCount) * openR).toFloat(),
+                    y = cy + (sin(baseAngle + 2.0 * PI / bladeCount) * openR).toFloat(),
+                )
+
+                val path = Path().apply {
+                    moveTo(innerA.x, innerA.y)
+                    lineTo(outerA.x, outerA.y)
+                    lineTo(outerB.x, outerB.y)
+                    lineTo(innerB.x, innerB.y)
+                    close()
+                }
+
+                val shade = if (i % 2 == 0) Color(0xFF15161A) else Color(0xFF1D1F25)
+                drawPath(path = path, color = shade)
+                drawPath(
+                    path = path,
+                    color = Color(0xFF474B54).copy(alpha = 0.65f),
+                    style = Stroke(width = 1.2f),
+                )
+            }
+        }
+    }
+}
