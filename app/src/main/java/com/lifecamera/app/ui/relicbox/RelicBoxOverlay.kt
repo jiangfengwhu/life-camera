@@ -1,0 +1,453 @@
+package com.lifecamera.app.ui.relicbox
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lifecamera.app.audio.HapticCue
+import com.lifecamera.app.audio.MechanicalSound
+import com.lifecamera.app.audio.TactileEngine
+import com.lifecamera.app.data.MomentDefinition
+import com.lifecamera.app.data.UnlockedBadge
+import com.lifecamera.app.ui.components.MedallionCoin
+import com.lifecamera.app.ui.theme.LifeColors
+import kotlinx.coroutines.launch
+
+/**
+ * Walnut Relic Box with 3D hinged lid (rotationX around top axis) and dark velvet specimen tray.
+ * Never exposes total catalog count or `/100`. All medallions are strictly 1:1 circles.
+ */
+@Composable
+fun RelicBoxOverlay(
+    openProgress: Float,
+    unlockedBadges: List<UnlockedBadge>,
+    catalogById: Map<String, MomentDefinition>,
+    tactile: TactileEngine,
+    tiltX: Float,
+    tiltY: Float,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current.density
+    val clamped = openProgress.coerceIn(0f, 1f)
+
+    // Sequenced mechanical choreography driven continuously by openProgress (reversible on close)
+    val trayLift = ((clamped - 0.12f) / 0.88f).coerceIn(0f, 1f)
+    val lidAngle = ((clamped - 0.15f) / 0.65f).coerceIn(0f, 1f) * -118f
+    val latchOffset = (clamped / 0.28f).coerceIn(0f, 1f) * 18f
+
+    var inspectingMoment by remember { mutableStateOf<MomentDefinition?>(null) }
+    val inspectAnim = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+
+    val collectedMoments = remember(unlockedBadges, catalogById) {
+        unlockedBadges.mapNotNull { catalogById[it.badgeId] }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                cameraDistance = 16f * density
+                val scale = 0.28f + 0.72f * clamped
+                scaleX = scale
+                scaleY = scale
+                translationY = (1f - clamped) * size.height * 0.42f
+                translationX = (1f - clamped) * -size.width * 0.28f
+            }
+            .background(Color(0xFF120B08))
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        // Dark velvet specimen tray lifting into view
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 18.dp, vertical = 14.dp)
+                .graphicsLayer {
+                    translationY = (1f - trayLift) * 60f
+                }
+                .shadow(20.dp, RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xFF2B1C13), Color(0xFF1A100B))
+                    )
+                )
+                .border(2.dp, Color(0xFF4F3624), RoundedCornerShape(16.dp))
+                .padding(14.dp),
+        ) {
+            // Header with count (only collected count, never total /100) and 合匣 button
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column {
+                    Text(
+                        text = "徽章匣",
+                        color = LifeColors.WarmIvory,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 18.sp,
+                        letterSpacing = 1.6.sp,
+                    )
+                    if (collectedMoments.isNotEmpty()) {
+                        Text(
+                            text = "已藏 ${collectedMoments.size} 枚",
+                            color = LifeColors.BrassMid,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF281A12))
+                        .border(1.dp, LifeColors.BrassDark, RoundedCornerShape(8.dp))
+                        .pointerInput(Unit) {
+                            detectTapGestures {
+                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                onClose()
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = "合匣",
+                        color = LifeColors.BrassBright,
+                        fontSize = 13.sp,
+                        letterSpacing = 1.sp,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Recessed dark velvet specimen tray
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(LifeColors.VelvetDeep, LifeColors.VelvetRecess)
+                        )
+                    )
+                    .border(1.5.dp, Color(0xFF332118), RoundedCornerShape(12.dp)),
+            ) {
+                if (collectedMoments.isEmpty()) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .aspectRatio(1f)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF0A0607))
+                                    .border(1.dp, Color(0xFF2C1D22), CircleShape)
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = "尚未落印",
+                                color = LifeColors.WarmIvoryMuted,
+                                fontFamily = FontFamily.Serif,
+                                fontSize = 15.sp,
+                            )
+                        }
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        contentPadding = PaddingValues(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        items(collectedMoments, key = { it.id }) { moment ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .pointerInput(moment.id) {
+                                        detectTapGestures {
+                                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.7f)
+                                            inspectingMoment = moment
+                                            scope.launch {
+                                                inspectAnim.snapTo(0f)
+                                                inspectAnim.animateTo(
+                                                    1f,
+                                                    spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
+                                                )
+                                            }
+                                        }
+                                    },
+                            ) {
+                                // Recessed circular velvet well + 1:1 medallion
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF0A0608))
+                                        .border(1.dp, Color(0xFF2E1E24), CircleShape)
+                                        .padding(5.dp),
+                                ) {
+                                    MedallionCoin(
+                                        moment = moment,
+                                        tiltX = tiltX,
+                                        tiltY = tiltY,
+                                        elevationDp = 6f,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = moment.title,
+                                    color = LifeColors.WarmIvory.copy(alpha = 0.9f),
+                                    fontFamily = FontFamily.Serif,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Hinged 3D Walnut Box Lid rotating open around top axis (rotationX 0° -> -118°)
+        if (lidAngle > -92f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 18.dp, vertical = 14.dp)
+                    .graphicsLayer {
+                        cameraDistance = 16f * density
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                        rotationX = lidAngle
+                    }
+                    .shadow(16.dp, RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF422C1D), Color(0xFF281A10), Color(0xFF1E130B))
+                        )
+                    )
+                    .border(2.dp, Color(0xFF5D402B), RoundedCornerShape(16.dp)),
+            ) {
+                // Brass clasp popping down/open at bottom center of lid
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val claspW = 54.dp.toPx()
+                    val claspH = 22.dp.toPx()
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(listOf(LifeColors.BrassBright, LifeColors.BrassDark)),
+                        topLeft = Offset((size.width - claspW) / 2f, size.height - claspH - 18.dp.toPx() + latchOffset),
+                        size = Size(claspW, claspH),
+                        cornerRadius = CornerRadius(5.dp.toPx()),
+                    )
+                }
+            }
+        }
+
+        // 3D Medallion Inspector lifted physically from velvet tray
+        val activeInspect = inspectingMoment
+        if (activeInspect != null && inspectAnim.value > 0.01f) {
+            MedallionInspectorOverlay(
+                moment = activeInspect,
+                liftProgress = inspectAnim.value,
+                gyroTiltX = tiltX,
+                gyroTiltY = tiltY,
+                tactile = tactile,
+                onDismiss = {
+                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK)
+                    scope.launch {
+                        inspectAnim.animateTo(
+                            0f,
+                            spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
+                        )
+                        inspectingMoment = null
+                    }
+                },
+            )
+        }
+    }
+}
+
+/**
+ * 3D Medallion Inspector: touch drag + gyroscope 3D rotation with live AGSL metallic specular flow.
+ */
+@Composable
+private fun MedallionInspectorOverlay(
+    moment: MomentDefinition,
+    liftProgress: Float,
+    gyroTiltX: Float,
+    gyroTiltY: Float,
+    tactile: TactileEngine,
+    onDismiss: () -> Unit,
+) {
+    val density = LocalDensity.current.density
+    val scope = rememberCoroutineScope()
+    val dragTiltX = remember { Animatable(0f) }
+    val dragTiltY = remember { Animatable(0f) }
+
+    LaunchedEffect(moment.id) {
+        dragTiltX.snapTo(0f)
+        dragTiltY.snapTo(0f)
+    }
+
+    val combinedTiltX = (gyroTiltX + dragTiltX.value).coerceIn(-1f, 1f)
+    val combinedTiltY = (gyroTiltY + dragTiltY.value).coerceIn(-1f, 1f)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationY = (1f - liftProgress) * size.height * 0.55f
+                val s = 0.45f + 0.55f * liftProgress
+                scaleX = s
+                scaleY = s
+            }
+            .background(Color(0xEB0C0807))
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { onDismiss() })
+            }
+            .padding(28.dp),
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+            modifier = Modifier
+                .pointerInput(moment.id) {
+                    detectDragGestures(
+                        onDragEnd = {
+                            scope.launch {
+                                dragTiltX.animateTo(0f, spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMediumLow))
+                            }
+                            scope.launch {
+                                dragTiltY.animateTo(0f, spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMediumLow))
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch { dragTiltX.animateTo(0f, spring()) }
+                            scope.launch { dragTiltY.animateTo(0f, spring()) }
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            scope.launch {
+                                dragTiltX.snapTo((dragTiltX.value + dragAmount.x / 220f).coerceIn(-1f, 1f))
+                                dragTiltY.snapTo((dragTiltY.value + dragAmount.y / 220f).coerceIn(-1f, 1f))
+                            }
+                        },
+                    )
+                },
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(232.dp)
+                    .graphicsLayer {
+                        cameraDistance = 12f * density
+                        rotationY = combinedTiltX * 26f
+                        rotationX = -combinedTiltY * 22f
+                    },
+            ) {
+                MedallionCoin(
+                    moment = moment,
+                    tiltX = combinedTiltX,
+                    tiltY = combinedTiltY,
+                    elevationDp = 26f,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            Text(
+                text = moment.title,
+                color = LifeColors.WarmIvory,
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Medium,
+                fontSize = 22.sp,
+                letterSpacing = 2.sp,
+            )
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF231811))
+                    .border(1.dp, LifeColors.BrassDark, RoundedCornerShape(8.dp))
+                    .pointerInput(Unit) {
+                        detectTapGestures {
+                            tactile.haptic(HapticCue.CLICK)
+                            onDismiss()
+                        }
+                    }
+                    .padding(horizontal = 22.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = "返回",
+                    color = LifeColors.BrassBright,
+                    fontSize = 13.sp,
+                    letterSpacing = 1.2.sp,
+                )
+            }
+        }
+    }
+}

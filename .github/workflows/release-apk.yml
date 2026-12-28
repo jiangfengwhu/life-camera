@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   build-and-release:
-    name: Build & Release Universal APK
+    name: Build & Release Native Android APK
     runs-on: ubuntu-latest
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     steps:
@@ -34,25 +34,16 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Flutter (stable)
-        uses: subosito/flutter-action@v2
-        with:
-          channel: 'stable'
-          cache: true
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
 
-      - name: Print Flutter version
-        run: flutter --version
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Build universal Release APK
-        run: flutter build apk --release
+      - name: Run unit tests and build Release APK
+        run: ./gradlew testDebugUnitTest assembleRelease
 
       - name: Prepare APK and print checksum
         run: |
           set -euo pipefail
-          cp build/app/outputs/flutter-apk/app-release.apk life-camera-release.apk
+          cp app/build/outputs/apk/release/app-release.apk life-camera-release.apk
           ls -lh life-camera-release.apk
           sha256sum life-camera-release.apk
 
@@ -70,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           MAIN_SHA="$(git rev-parse HEAD)"
-          NOTES="自动构建自 main 分支提交 ${MAIN_SHA}（通用架构：arm64-v8a / armeabi-v7a / x86_64）。"
+          NOTES="自动构建自 main 分支提交 ${MAIN_SHA}（纯原生 Android Kotlin + Jetpack Compose + CameraX + AGSL，minSdk 33 / targetSdk 35）。"
           TITLE="人生相机 · 最新 Release 安装包"
 
           if gh release view latest >/dev/null 2>&1; then
