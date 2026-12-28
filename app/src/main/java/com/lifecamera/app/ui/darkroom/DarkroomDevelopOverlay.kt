@@ -90,7 +90,7 @@ import kotlin.math.sin
 @Composable
 fun DarkroomDevelopOverlay(
     photoFile: File,
-    note: String,
+    stampText: String,
     matchedMoment: MomentDefinition,
     tactile: TactileEngine,
     tiltX: Float,
@@ -405,13 +405,14 @@ fun DarkroomDevelopOverlay(
                         Spacer(modifier = Modifier.height(14.dp))
 
                         Text(
-                            text = note.ifBlank { "人生相机" },
-                            color = LifeColors.InkCharcoal,
-                            fontFamily = LifeFonts.DisplaySerif,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 15.sp,
-                            letterSpacing = 0.6.sp,
+                            text = stampText.ifBlank { "2026.12.28 · 35MM" },
+                            color = LifeColors.InkMuted,
+                            fontFamily = LifeFonts.TechMono,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            letterSpacing = 1.2.sp,
                             maxLines = 1,
+                            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                         )
                     }
                 }

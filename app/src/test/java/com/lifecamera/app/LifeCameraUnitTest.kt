@@ -323,4 +323,78 @@ class LifeCameraUnitTest {
         assertTrue(PageCurlShader.SOURCE.contains("mix(backTex, paperBase, 0.72)"))
         assertTrue(PageCurlShader.SOURCE.contains("exp(-dist / 0.032) * 0.34"))
     }
+
+    @Test
+    fun dualFormCameraStateMachineStepsBackSequentially() {
+        assertEquals(
+            com.lifecamera.app.ui.camera.CameraFormMode.PICO_PORTABLE,
+            com.lifecamera.app.ui.camera.CameraHardwareSession.stepBackMode(
+                com.lifecamera.app.ui.camera.CameraFormMode.PRO_FULLSCREEN
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.CameraFormMode.CLOSED,
+            com.lifecamera.app.ui.camera.CameraHardwareSession.stepBackMode(
+                com.lifecamera.app.ui.camera.CameraFormMode.PICO_PORTABLE
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.CameraFormMode.CLOSED,
+            com.lifecamera.app.ui.camera.CameraHardwareSession.stepBackMode(
+                com.lifecamera.app.ui.camera.CameraFormMode.CLOSED
+            ),
+        )
+    }
+
+    @Test
+    fun cameraHardwareSessionPersistsParamsAndFormatsPurePhotoStamp() {
+        val session = com.lifecamera.app.ui.camera.CameraHardwareSession(initialHasPermission = true)
+
+        // 默认态：1× (35MM)、CLASSIC、闪光灯关、自动模式、后置镜头
+        assertEquals("1×", session.currentZoomLabel())
+        assertEquals(35, session.equivalentFocalLengthMm())
+        assertEquals(com.lifecamera.app.ui.camera.FilmStyle.CLASSIC, session.currentStyle)
+        assertFalse(session.flashEnabled)
+        assertFalse(session.isManualMode)
+        assertFalse(session.useFrontCamera)
+
+        // 焦段档位切换：1× -> 2× -> 5× -> 0.5×
+        session.cycleZoomPreset(1)
+        assertEquals("2×", session.currentZoomLabel())
+        assertEquals(50, session.equivalentFocalLengthMm())
+
+        session.cycleZoomPreset(1)
+        assertEquals("5×", session.currentZoomLabel())
+        assertEquals(85, session.equivalentFocalLengthMm())
+
+        session.cycleZoomPreset(1)
+        assertEquals("0.5×", session.currentZoomLabel())
+        assertEquals(18, session.equivalentFocalLengthMm())
+
+        // 切回 1× 并验证纯摄影日期钢印格式
+        session.cycleZoomPreset(1)
+        val stamp = session.formatPhotoStamp(1_798_444_800_000L) // 2026-12-28 UTC
+        assertTrue("钢印应包含日期与 35MM 焦段: $stamp", stamp.endsWith(" · 35MM"))
+
+        // 切换胶片风格（CLASSIC -> WES -> FUJI -> B&W -> CLASSIC）
+        session.stepStyle(1)
+        assertEquals(com.lifecamera.app.ui.camera.FilmStyle.WES, session.currentStyle)
+        assertTrue(session.formatPhotoStamp(1_798_444_800_000L).endsWith(" · 35MM · WES"))
+        session.stepStyle(2)
+        assertEquals(com.lifecamera.app.ui.camera.FilmStyle.BW, session.currentStyle)
+        session.stepStyle(1)
+        assertEquals(com.lifecamera.app.ui.camera.FilmStyle.CLASSIC, session.currentStyle)
+
+        // 单活 Surface 门控与连拍保护
+        session.updateActiveOwner(com.lifecamera.app.ui.camera.CameraSurfaceOwner.PICO)
+        assertEquals(com.lifecamera.app.ui.camera.CameraSurfaceOwner.PICO, session.activeSurfaceOwner)
+        session.updateActiveOwner(com.lifecamera.app.ui.camera.CameraSurfaceOwner.PRO)
+        assertEquals(com.lifecamera.app.ui.camera.CameraSurfaceOwner.PRO, session.activeSurfaceOwner)
+
+        assertTrue(session.tryBeginCapture())
+        assertFalse("连拍保护应阻止并发拍照", session.tryBeginCapture())
+        session.finishCapture()
+        assertTrue(session.tryBeginCapture())
+        session.finishCapture()
+    }
 }

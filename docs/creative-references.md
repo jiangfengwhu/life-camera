@@ -8,10 +8,10 @@
 
 ## 1. 相机与实体硬件（Camera）
 
-| 应用 | 核心参考点 | 60fps.design 页面 | 视频直链（MP4） |
+| 应用 | 核心参考点 | 参考页面与商店溯源 | 视频直链（MP4） |
 | --- | --- | --- | --- |
-| **(Not Boring) Camera** | 3D 机械相机背板、实体滚轮、对焦环与硬件弹性反馈 | https://60fps.design/apps/not-boring-camera | https://video.gumlet.io/66b49d08225b7b88f78b7b44/68412d36ed94500acc2f08dd/main.mp4 |
-| **Pico Cam** | 单一高纯度标志色 + 深邃光学黑取景框 + 物理槽口出片与渐进显影 | https://60fps.design/apps/pico-cam | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6a3622125c94624b7754907f/main.mp4 |
+| **(Not Boring) Camera** | 全屏 CNC 哑光黑曜石专业机身、横向 3D 电光紫风格/LUT 滚轮、竖向烈焰橙红机械闪光灯拨杆、3:4 取景器等宽 HUD、竖向焦段滑块、超大陶瓷白微拱快门与竖向琥珀橙曝光滚轮 | 官网：https://notbor.ing/product/camera<br>App Store：https://apps.apple.com/app/id6737783441<br>60fps.design：https://60fps.design/apps/not-boring-camera | 1. https://video.gumlet.io/66b49d08225b7b88f78b7b44/6841299d2ea48d13d44727cc/main.mp4<br>2. https://video.gumlet.io/66b49d08225b7b88f78b7b44/6841299ded94500acc2ef7ba/main.mp4<br>3. https://video.gumlet.io/66b49d08225b7b88f78b7b44/68412d36ed94500acc2f08dd/main.mp4<br>4. https://video.gumlet.io/66b49d08225b7b88f78b7b44/6841d1680f8d7a05183cddb1/main.mp4<br>5. https://video.gumlet.io/66b49d08225b7b88f78b7b44/6841d2f8ed94500acc344950/main.mp4 |
+| **Pico Cam** | 纯正缎面朱红注塑机身（`#EA2823`）、双重 1:1 绝对对称光学黑取景器、透光橄榄亚克力闪光灯 + 3D 橘橙球冠快门 + 扁平翻转丝印环、底部暗梅黑即影拍立得托盘 | App Store：https://apps.apple.com/app/id6772559415<br>60fps.design：https://60fps.design/apps/pico-cam | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6a3622125c94624b7754907f/main.mp4 |
 | **Roll Camera** | 3D 实体盒盖掀开、胶卷罐弹出与装入机制 | https://60fps.design/apps/roll-camera | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6a016437347cfac89d934611/main.mp4 |
 | **Biscuit Camera** | 相机画框形态与动态取景色彩呼应 | https://60fps.design/apps/biscuit-camera | https://video.gumlet.io/66b49d08225b7b88f78b7b44/698750634db88a967f4cba2b/main.mp4 |
 | **Halide Mark II** | 专业光学取景框与克制触感控件 | https://60fps.design/apps/halide-mark-ii | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66be40a0131e88d4acae0b7b/main.mp4 |
