@@ -753,7 +753,7 @@ class LifeCameraUnitTest {
         assertEquals(listOf("五", "六", "︽", "七"), wrapped[1])
         assertEquals(listOf("八", "︾"), wrapped[2])
 
-        // 4. 现代胶片编号行格式化（NO.03 · 参数）
+        // 4. 胶片编号行格式化
         val plate = VerticalCuratorialLayout.formatPlateHeader(
             exhibitNumber = 3,
             stampText = "2026.12.29 · 35MM · FUJI",
@@ -807,11 +807,22 @@ class LifeCameraUnitTest {
     @Test
     fun sceneBadgesManifestHas21PureScenesAcrossAll7RaritiesWithZeroFirstTimeCopy() {
         val manifestFile = File("src/main/assets/badges/manifest.json")
+        val configManifestFile = File("src/main/assets/config/moments_manifest.json")
         assertTrue("app/src/main/assets/badges/manifest.json 应存在", manifestFile.exists())
+        assertTrue("app/src/main/assets/config/moments_manifest.json 应存在", configManifestFile.exists())
         val raw = manifestFile.readText()
-        assertFalse("manifest.json 严禁包含「第一次」", raw.contains("第一次"))
-        assertFalse("manifest.json 严禁包含「初次」", raw.contains("初次"))
-        assertFalse("manifest.json 严禁包含「首次」", raw.contains("首次"))
+        assertEquals("badges/manifest.json 与 config/moments_manifest.json 应保持同步", raw, configManifestFile.readText())
+        val forbiddenTerms = listOf(
+            "第一次", "初次", "首次", "/100",
+            "雪山晴岚", "待发掘", "跋文", "题记", "入馆", "装裱入馆",
+            "展签", "展墙虚位以待", "静候典藏", "静候首幅典藏",
+            "岁月", "拾光", "挚友围坐", "极光穹顶", "日全食之环",
+            "已藏", "合匣", "徽章匣", "场景印记入馆", "策展说明",
+            "轻触题写展品手记", "无题",
+        )
+        for (term in forbiddenTerms) {
+            assertFalse("manifest.json 严禁包含「$term」", raw.contains(term))
+        }
 
         val scenes = MomentManifestLoader.parse(raw)
         assertEquals("应严格包含 21 枚纯场景徽章", 21, scenes.size)
@@ -1031,16 +1042,19 @@ class LifeCameraUnitTest {
         assertTrue(VerticalCuratorialLayout.needsTopRightOpticalOffset("︒"))
         assertFalse(VerticalCuratorialLayout.needsTopRightOpticalOffset("中"))
 
-        // 4. 现代数字胶片日期参数（告别二〇二六旧式纪年，保留清爽现代日期与自定义标记）
+        // 4. 现代数字日期落款（ASCII 默认钢印转标准 yyyy.MM.dd；中文自定义落款完整保留不截断）
         val asciiColophon = VerticalCuratorialLayout.formatVerticalColophon("2026.12.28 · 35MM", 1_798_444_800_000L)
-        assertFalse("不应再输出旧式中文纪年: $asciiColophon", asciiColophon.contains("二〇二六"))
-        assertEquals("2026.12.28 · 35MM", asciiColophon)
+        assertTrue(
+            "ASCII 默认钢印应转为现代数字日期 yyyy.MM.dd: $asciiColophon",
+            Regex("^\\d{4}\\.\\d{2}\\.\\d{2}$").matches(asciiColophon),
+        )
+        assertFalse("ASCII 钢印不应原样拉成超长字母列: $asciiColophon", asciiColophon.contains("MM"))
 
-        val customStamp = "周日下午的晴天咖啡店"
+        val longCjkStamp = "丙午冬月二十八日午后记于西子湖畔孤山南麓晴雪初霁时"
         assertEquals(
-            "自定义中文标记应完整保留",
-            customStamp,
-            VerticalCuratorialLayout.formatVerticalColophon(customStamp, 1_798_444_800_000L),
+            "中文落款应完整保留不做粗暴 18 字截断",
+            longCjkStamp,
+            VerticalCuratorialLayout.formatVerticalColophon(longCjkStamp, 1_798_444_800_000L),
         )
     }
 

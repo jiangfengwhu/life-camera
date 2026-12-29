@@ -102,13 +102,13 @@ fun AstrolabeWatchOverlay(
                 transformOrigin = TransformOrigin(0.5f, 0.5f)
             }
             .drawBehind {
-                // 明亮日光柔焦遮罩（清爽奶白渐变）
+                // 暖阳柔焦遮罩（与首页暖阳画室色温一致）
                 drawRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFFFAF8F5).copy(alpha = 0.90f),
-                            Color(0xFFF4F1EC).copy(alpha = 0.92f),
-                            Color(0xFFEEEAE3).copy(alpha = 0.92f),
+                            LifeColors.StudioSunCream.copy(alpha = 0.88f),
+                            LifeColors.StudioWarmApricot.copy(alpha = 0.90f),
+                            LifeColors.StudioWarmHoney.copy(alpha = 0.90f),
                         ),
                         startY = 0f,
                         endY = size.height,
@@ -119,24 +119,24 @@ fun AstrolabeWatchOverlay(
             .navigationBarsPadding()
             .padding(horizontal = 24.dp, vertical = 20.dp),
     ) {
-        // 日韩清爽奶白亚克力悬浮设置卡片
+        // 厚实暖白瓷悬浮卡片（增强实体倒角与桌面投影深度）
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .shadow(
-                    elevation = 20.dp,
+                    elevation = 24.dp,
                     shape = cardShape,
-                    ambientColor = Color(0xFF1F232A).copy(alpha = 0.16f),
-                    spotColor = Color(0xFF1F232A).copy(alpha = 0.14f),
+                    ambientColor = LifeColors.WarmShadow.copy(alpha = 0.54f),
+                    spotColor = LifeColors.InkCharcoal.copy(alpha = 0.30f),
                 )
                 .clip(cardShape)
                 .drawBehind {
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFFFFFFFF),
-                                Color(0xFFFAF8F5),
-                                Color(0xFFF4F1EC),
+                                LifeColors.CeramicShell,
+                                Color(0xFFF7F4EE),
+                                Color(0xFFF0EAE0),
                             ),
                             startY = 0f,
                             endY = size.height,
@@ -144,12 +144,12 @@ fun AstrolabeWatchOverlay(
                     )
                 }
                 .border(
-                    width = 1.2.dp,
+                    width = 1.5.dp,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.98f),
-                            Color(0xFFE8E4DC),
-                            Color(0xFFDDD8CF),
+                            Color.White.copy(alpha = 0.96f),
+                            LifeColors.StoneHairline,
+                            Color(0xFFD2C9BC),
                         )
                     ),
                     shape = cardShape,
@@ -187,7 +187,7 @@ fun AstrolabeWatchOverlay(
             Spacer(modifier = Modifier.height(20.dp))
 
             SettingsToggleRow(
-                label = "音效开关",
+                label = "机械音效",
                 checked = settings.soundEnabled,
                 onToggle = {
                     val next = settings.copy(soundEnabled = !settings.soundEnabled)
@@ -244,12 +244,12 @@ fun AstrolabeWatchOverlay(
                     .padding(vertical = 12.dp),
             ) {
                 Text(
-                    text = if (confirmClear) "再点一次确认清空" else "清空照片",
+                    text = if (confirmClear) "再次轻触确认清空" else "清空相册记录",
                     color = if (confirmClear) LifeColors.ElectricOrange else LifeColors.InkMuted,
                     fontFamily = LifeFonts.DisplaySerif,
                     fontWeight = FontWeight.Normal,
                     fontSize = 13.sp,
-                    letterSpacing = 0.6.sp,
+                    letterSpacing = 0.8.sp,
                 )
             }
         }

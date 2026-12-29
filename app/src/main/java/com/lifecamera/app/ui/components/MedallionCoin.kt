@@ -381,22 +381,20 @@ private fun MedallionEngravedBackFace(
             modifier = Modifier.padding(horizontal = 18.dp),
         ) {
             Text(
-                text = "人生相机 · ${rarity.displayName}",
+                text = "LIFE CAMERA · ${rarity.displayName}",
                 color = inkColor.copy(alpha = 0.78f),
-                fontFamily = LifeFonts.DisplaySerif,
                 fontWeight = FontWeight.Medium,
                 fontSize = 10.sp,
-                letterSpacing = 1.4.sp,
+                letterSpacing = 1.0.sp,
                 textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = moment.title,
                 color = inkColor,
-                fontFamily = LifeFonts.DisplaySerif,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 17.sp,
-                letterSpacing = 1.8.sp,
+                letterSpacing = 0.8.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
             )

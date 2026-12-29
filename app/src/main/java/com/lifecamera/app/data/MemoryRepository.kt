@@ -19,7 +19,7 @@ data class MemoryRecord(
     val stampText: String = "",
     /** 展品题名（向后兼容默认空字符串） */
     val title: String = "",
-    /** 照片详情页图文版式："HORIZONTAL"（清爽横版）或 "VERTICAL"（日系杂志竖版） */
+    /** 展品详情页图文版式："HORIZONTAL"（日韩画册横排）或 "VERTICAL"（杂志竖排卡片） */
     val editorialLayout: String = EDITORIAL_LAYOUT_HORIZONTAL,
 ) {
     companion object {
@@ -93,7 +93,7 @@ class MemoryRepository(
     }
 
     /**
-     * 更新已有照片的标题、随笔、标记或横/竖排版偏好，并即时持久化到磁盘。
+     * 更新已有照片的名字、小心情、胶片日期或横/竖排版偏好，并即时持久化到磁盘。
      */
     fun updateMemory(updated: MemoryRecord): PersistedStore {
         val current = load()

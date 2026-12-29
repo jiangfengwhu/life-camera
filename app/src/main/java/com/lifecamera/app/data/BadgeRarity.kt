@@ -5,7 +5,7 @@ import androidx.compose.ui.graphics.Color
 /**
  * 7 级场景徽章稀有度体系（按获取难度严格递增）：
  * 普通 → 高级 → 稀有 → 神器 → 史诗 → 传说 → 神话。
- * 统一驱动 3D PBR 铸币金属色温、侧壁厚棱、徽章陈列盘边框以及同构分色获取仪式光效。
+ * 统一驱动 3D PBR 铸币金属色温、侧壁厚棱、徽章盒边框以及同构分色获取仪式光效。
  */
 enum class BadgeRarity(
     val displayName: String,

@@ -4,17 +4,17 @@ import android.graphics.RuntimeShader
 import org.intellij.lang.annotations.Language
 
 /**
- * AGSL 拍立得日光胶片显影与取景微胶片着色器（minSdk = 33，零 dFdx/dFdy，严格 Premultiplied Alpha）：
+ * AGSL 拍立得/富士胶片日光显影与取景微胶片着色器（minSdk = 33，零 dFdx/dFdy，严格 Premultiplied Alpha）：
  * - Mode 0：取景框轻透日光胶片颗粒、柔和曝光微调与极克制光学暗角。
- * - Mode 1：950ms 物理级拍立得显影波（从清爽乳白/淡薄荷青暖日光潜影，自上而下伴随细腻液面波纹与胶片微颗粒，
- *   柔和浮现鲜活清晰的实拍影像；完成态 uProgress >= 0.999 严格早退返回全透明零残留）。
+ * - Mode 1：950ms 拍立得/富士胶片日光显影波（从清爽奶白与淡青暖潜影自上而下柔和显影出鲜活照片，
+ *   类似富士 Instax / Dazz Cam 吐片显影感；完成态 uProgress >= 0.999 严格早退返回全透明零残留）。
  */
 object DarkroomDevelopShader {
 
-    /** 拍立得显影标准时长（毫秒）。 */
+    /** 胶片日光显影标准时长（毫秒）。 */
     const val SILVER_HALIDE_DEVELOP_DURATION_MS: Int = 950
 
-    /** 显影波前起点（顶部画幅外缘上方，确保 0f 时整张相纸处于清爽乳白潜影态）。 */
+    /** 显影波前起点（顶部画幅外缘上方，确保 0f 时整张相纸处于清爽奶白潜影态）。 */
     const val WAVE_FRONT_START_Y: Float = -0.12f
 
     /** 显影波前跨度（从 -0.12f 扫至 +1.12f，保证 1f 时彻底扫出画幅底缘）。 */
@@ -51,7 +51,7 @@ object DarkroomDevelopShader {
             float2 centered = uv - float2(0.5, 0.5);
             float dist = length(centered);
 
-            // 细腻胶片动态微颗粒
+            // 细腻胶片微颗粒
             float grain = hash12(fragCoord + fract(uTime * 17.3) * 193.0) - 0.5;
 
             if (uMode < 0.5) {
@@ -60,60 +60,58 @@ object DarkroomDevelopShader {
                 float expDim = clamp(-uExposure * 0.12, 0.0, 0.38);
                 float expLift = clamp(uExposure * 0.11, 0.0, 0.30);
 
-                float3 veilColor = mix(float3(0.08, 0.10, 0.16), float3(1.0, 0.98, 0.95), step(0.0, uExposure));
-                veilColor += float3(grain * 0.10);
+                float3 veilColor = mix(float3(0.08, 0.10, 0.16), float3(1.0, 0.97, 0.90), step(0.0, uExposure));
+                veilColor += float3(grain * 0.12);
 
-                float alpha = clamp(vignette * 0.16 + expDim + expLift * 0.40 + abs(grain) * 0.035, 0.0, 0.55);
+                float alpha = clamp(vignette * 0.18 + expDim + expLift * 0.42 + abs(grain) * 0.04, 0.0, 0.58);
                 float3 premulRgb = clamp(veilColor, 0.0, 1.0) * alpha;
                 return half4(half3(premulRgb), half(alpha));
             } else {
-                // 物理级拍立得日光显影波（uProgress: 0 -> 奶油白/微青潜影, 1 -> 鲜活通透实拍成片）
+                // 拍立得/富士胶片日光显影波（uProgress: 0 -> 清爽奶白/淡青暖潜影, 1 -> 清透鲜活实拍）
                 float p = clamp(uProgress, 0.0, 1.0);
                 if (p >= 0.999) {
                     return half4(0.0, 0.0, 0.0, 0.0);
                 }
 
-                // 显影药液流动微扰动（多频正弦波 + 轻盈云纹）
-                float fluidNoise = valueNoise(float2(uv.x * 8.5 + uTime * 0.42, uv.y * 5.5 - uTime * 0.30));
-                float waveRipple = sin(uv.x * 11.0 + uTime * 2.8) * 0.018
-                    + cos(uv.x * 19.0 - uTime * 2.1 + uv.y * 5.0) * 0.010
+                // 柔和药膜显影微流动（自然柔和波纹）
+                float fluidNoise = valueNoise(float2(uv.x * 7.5 + uTime * 0.36, uv.y * 5.0 - uTime * 0.25));
+                float waveRipple = sin(uv.x * 9.5 + uTime * 2.4) * 0.018
+                    + cos(uv.x * 16.0 - uTime * 1.8 + uv.y * 4.5) * 0.010
                     + (fluidNoise - 0.5) * 0.022;
 
-                // 自上而下推进的拍立得显影波前（uv.y = 0 顶部 -> uv.y = 1 底部）
+                // 自上而下柔和推进的日光显影波前（uv.y = 0 顶部 -> uv.y = 1 底部）
                 float waveFront = p * 1.24 - 0.12 + waveRipple;
-                // unrevealed = 1.0 表示波前下方尚未显影的清爽乳白/微青潜影区；0.0 表示波前上方已显影区
-                float unrevealed = smoothstep(waveFront - 0.18, waveFront + 0.14, uv.y);
+                // unrevealed = 1.0 表示波前下方尚未显影的清爽奶白/淡青潜影区；0.0 表示波前上方已显影区
+                float unrevealed = smoothstep(waveFront - 0.20, waveFront + 0.16, uv.y);
 
-                // 波前柔光反光带（meniscus）
+                // 显影前锋柔和日光珠光带
                 float endFade = 1.0 - smoothstep(0.84, 1.0, p);
-                float meniscus = exp(-pow((uv.y - waveFront) * 11.5, 2.0)) * endFade;
-                float fineRippleBand = exp(-pow((uv.y - (waveFront - 0.055)) * 18.0, 2.0)) * endFade * 0.38;
+                float meniscus = exp(-pow((uv.y - waveFront) * 10.5, 2.0)) * endFade;
+                float fineRippleBand = exp(-pow((uv.y - (waveFront - 0.06)) * 16.0, 2.0)) * endFade * 0.36;
 
-                // 富士 Instax / Dazz Cam 拍立得清爽潜影色板（乳白 + 淡薄荷青 + 暖日光微晕）
-                float3 softMintLatent = float3(0.835, 0.910, 0.902);
-                float3 creamLatent    = float3(0.955, 0.962, 0.945);
-                float3 warmSunGlow    = float3(0.996, 0.945, 0.875);
-                float3 prismHighlight = float3(0.998, 0.988, 0.965);
+                // 清爽拍立得/富士潜影色板（奶白底 + 淡青薄荷冷调 + 柔和暖奶油光晕）
+                float3 milkyCream   = float3(0.965, 0.962, 0.945);
+                float3 softMintCyan = float3(0.855, 0.935, 0.922);
+                float3 warmDaylight = float3(0.992, 0.955, 0.905);
+                float3 pearlPeach   = float3(1.000, 0.968, 0.938);
 
-                float sunHalo = exp(-pow(length(uv - float2(0.48, 0.26)) * 1.35, 2.0));
-                float paperCloud = valueNoise(uv * float2(12.0, 16.0));
-                float3 latentColor = mix(softMintLatent, creamLatent, clamp(0.45 + sunHalo * 0.35 + paperCloud * 0.20, 0.0, 1.0));
-                latentColor = mix(latentColor, warmSunGlow, clamp((1.0 - unrevealed) * 0.32 + sunHalo * 0.24, 0.0, 0.52));
+                float daylightHalo = exp(-pow(length(uv - float2(0.50, 0.28)) * 1.35, 2.0));
+                float cloud = valueNoise(uv * float2(10.0, 14.0));
+                float3 latentColor = mix(softMintCyan, milkyCream, clamp(0.45 + cloud * 0.35 + daylightHalo * 0.20, 0.0, 1.0));
+                latentColor = mix(latentColor, warmDaylight, clamp((1.0 - unrevealed) * 0.38 + daylightHalo * 0.22, 0.0, 0.58));
 
-                // 融合波前日光微光与细腻胶片颗粒
-                float3 emulsionColor = mix(latentColor, prismHighlight, clamp(meniscus * 0.72 + fineRippleBand * 0.40, 0.0, 0.88));
-                emulsionColor += float3(grain * 0.055, grain * 0.055, grain * 0.050);
+                // 融合显影前锋柔光与细腻胶片微颗粒
+                float3 emulsionColor = mix(latentColor, pearlPeach, clamp(meniscus * 0.72 + fineRippleBand * 0.40, 0.0, 0.90));
+                emulsionColor += float3(grain * 0.045, grain * 0.045, grain * 0.040);
 
-                // 渐进显影透明度：波前下方呈现清爽奶油白/淡青潜影，波前上方迅速澄澈并随 p -> 1 归零
+                // 渐进显影透明度：波前下方保留清爽奶白/淡青潜影，波前上方迅速澄澈并随 p -> 1 严格归零
                 float globalFade = 1.0 - smoothstep(0.78, 1.0, p);
-                float filmSettle = (1.0 - p) * 0.16 * (1.0 - unrevealed);
-                float edgeSoft = smoothstep(0.44, 0.96, dist) * 0.08 * globalFade;
+                float gentleMist = (1.0 - p) * 0.16 * (1.0 - unrevealed);
                 float finalAlpha = clamp(
-                    unrevealed * (0.76 + 0.14 * (1.0 - p)) * globalFade
-                        + meniscus * 0.40
+                    unrevealed * (0.80 + 0.12 * (1.0 - p)) * globalFade
+                        + meniscus * 0.38
                         + fineRippleBand * 0.18
-                        + filmSettle
-                        + edgeSoft,
+                        + gentleMist,
                     0.0,
                     0.92
                 );

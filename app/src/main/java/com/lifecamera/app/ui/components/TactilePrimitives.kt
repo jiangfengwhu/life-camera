@@ -445,9 +445,9 @@ fun SculptedShutterAssembly(
 }
 
 /**
- * 清爽奶白下沉圆形展槽（RecessedCircularWell）：
+ * 日韩潮玩收藏盘轻透奶白雾面下沉圆槽（RecessedCircularWell）：
  * - 使用平滑连续的偏心径向渐变（Brush.radialGradient）+ 柔和完整 360° 内描边
- *   模拟清爽陶瓷/亚克力下沉槽口的左上轻影与右下柔白承光边，零截断痕迹
+ *   模拟轻透亚克力奶油托盘的细腻柔光内凹与右下亮白反光边，干净年轻
  */
 @Composable
 fun RecessedCircularWell(
@@ -463,12 +463,12 @@ fun RecessedCircularWell(
             .drawBehind {
                 val r = size.minDimension * 0.5f
                 val center = Offset(size.width * 0.5f, size.height * 0.5f)
-                // 1. 槽底清爽雾白微凹底面（#E8E5DF -> #FFFFFF）
+                // 1. 槽底轻透奶白/雾面浅灰暖白微凹底面
                 drawCircle(
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color(0xFFE7E4DE),
-                            Color(0xFFF3F1ED),
+                            Color(0xFFECEEF2),
+                            Color(0xFFF5F6F8),
                             Color(0xFFFFFFFF),
                         ),
                         start = Offset(size.width * 0.10f, size.height * 0.10f),
@@ -477,14 +477,14 @@ fun RecessedCircularWell(
                     radius = r,
                     center = center,
                 )
-                // 2. 偏心径向渐变：中心偏向右下方，使左上内缘呈现柔和浅灰下沉内影
+                // 2. 偏心径向渐变：中心偏向右下方，使左上内缘呈现轻柔雾面内阴影
                 drawCircle(
                     brush = Brush.radialGradient(
                         colorStops = arrayOf(
                             0.0f to Color.Transparent,
-                            0.62f to Color.Transparent,
-                            0.84f to Color(0xFFD5D1CA).copy(alpha = 0.34f),
-                            1.0f to Color(0xFFB5B0A8).copy(alpha = 0.22f),
+                            0.64f to Color.Transparent,
+                            0.85f to Color(0xFFD5D9E2).copy(alpha = 0.34f),
+                            1.0f to Color(0xFFB5BCC9).copy(alpha = 0.22f),
                         ),
                         center = Offset(size.width * 0.57f, size.height * 0.57f),
                         radius = r * 1.12f,
@@ -492,7 +492,7 @@ fun RecessedCircularWell(
                     radius = r,
                     center = center,
                 )
-                // 3. 反向偏心纯白承光晕：右下内壁呈现柔和连续反光
+                // 3. 反向偏心纯白柔光承光晕：右下内壁呈现清透亚克力反光
                 drawCircle(
                     brush = Brush.radialGradient(
                         colorStops = arrayOf(
@@ -507,13 +507,13 @@ fun RecessedCircularWell(
                     radius = r,
                     center = center,
                 )
-                // 4. 柔和完整 360° 连续内描边（雾灰 -> 纯白高光，零截断）
-                val rimStroke = 1.5.dp.toPx()
+                // 4. 柔和完整 360° 轻透亚克力内描边
+                val rimStroke = 1.4.dp.toPx()
                 drawCircle(
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color(0xFFCBC7C0).copy(alpha = 0.42f),
-                            Color(0xFFE0DDD7).copy(alpha = 0.28f),
+                            Color(0xFFCFD4DE).copy(alpha = 0.42f),
+                            Color(0xFFE3E6ED).copy(alpha = 0.28f),
                             Color.White.copy(alpha = 0.70f),
                             Color.White.copy(alpha = 0.98f),
                         ),
@@ -534,7 +534,7 @@ fun RecessedCircularWell(
  * 3D 亮面钴蓝珐琅计枚胶囊（GlossyEnamelPill）：
  * - 高饱和钴蓝 #2563EB -> #1D4ED8，顶部 1dp 亮白玻璃高光边 + 底部蓝色弥散投影
  * - 当 isSubtle = true（例如 0 枚状态）时切换为极克制的浅瓷状态胶囊
- * - 严禁出现 `/100`
+ * - 绝不暴露总数分母
  */
 @Composable
 fun GlossyEnamelPill(

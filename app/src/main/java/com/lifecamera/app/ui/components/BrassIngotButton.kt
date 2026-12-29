@@ -3,7 +3,7 @@ package com.lifecamera.app.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,14 +30,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lifecamera.app.ui.theme.LifeColors
-import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
 
 /**
- * 现代日韩风 3D 立体炭黑实体主胶囊按钮（用于显影页「挂上墙～」）：
- * - 真实 3.8dp 立体前立面侧壁（按压时弹簧压缩至 1dp，干脆利落机械触感）
- * - 极简炭黑顶面 + 多巴胺电光橙活力圆点点缀 + 顶部柔和白釉高光
+ * 日韩现代极简炭黑 + 多巴胺橘橙微点缀 3D 胶囊主钮（用于胶片显影「挂上墙～」）：
+ * - 轻快利落的 3.6dp 实体压感侧壁（按压时弹簧压缩至 0.8dp）
+ * - 哑光炭黑釉面 + 清爽白字 + 日光橘多巴胺小圆点，年轻干净不厚重
  */
 @Composable
 fun BrassIngotButton(
@@ -51,14 +48,14 @@ fun BrassIngotButton(
     val press = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val shape = RoundedCornerShape(999.dp)
-    val restWall = 3.8f
-    val pressedWall = 1.0f
+    val restWall = 3.6f
+    val pressedWall = 0.8f
     val dropDp = ((restWall - pressedWall) * press.value).dp
 
     Box(
         contentAlignment = Alignment.TopCenter,
         modifier = modifier
-            .height(56.dp)
+            .height(54.dp)
             .pointerInput(onClick) {
                 detectTapGestures(
                     onPress = {
@@ -74,7 +71,7 @@ fun BrassIngotButton(
                 )
             }
     ) {
-        // 底部实心 3D 炭黑前立面侧壁 + 柔和空气感投影
+        // 底部轻快 3D 炭黑侧壁与柔和漫反射底影
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -82,35 +79,35 @@ fun BrassIngotButton(
                 .drawBehind {
                     val cr = CornerRadius(size.height * 0.5f)
                     drawRoundRect(
-                        color = Color(0xFF1A1C20).copy(alpha = 0.22f * (1f - press.value * 0.45f)),
+                        color = Color(0xFF1A1B1E).copy(alpha = 0.18f * (1f - press.value * 0.45f)),
                         topLeft = Offset(0f, (4.0f - press.value * 2.0f).dp.toPx()),
                         size = size,
                         cornerRadius = cr,
                     )
                     drawRoundRect(
-                        color = Color(0xFF121316),
+                        color = Color(0xFF0E0F11),
                         size = size,
                         cornerRadius = cr,
                     )
                 }
         )
 
-        // 顶面现代炭黑胶囊键帽 + 电光橙活力点缀
+        // 顶面利落哑光炭黑胶囊键帽
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .offset(y = dropDp)
-                .height(52.dp)
+                .height(50.dp)
                 .clip(shape)
                 .drawBehind {
                     val lightShiftX = (tiltX * 0.16f).coerceIn(-0.20f, 0.20f)
                     drawRect(
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                Color(0xFF33363C),
-                                Color(0xFF23252A),
-                                Color(0xFF1A1C20),
+                                Color(0xFF2B2D32),
+                                Color(0xFF1D1E22),
+                                Color(0xFF151619),
                             ),
                             start = Offset(size.width * (0.35f + lightShiftX), 0f),
                             end = Offset(size.width * (0.65f - lightShiftX), size.height),
@@ -119,38 +116,32 @@ fun BrassIngotButton(
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color.White.copy(alpha = 0.14f),
+                                Color.White.copy(alpha = 0.10f),
                                 Color.Transparent,
                             ),
                             startY = 0f,
-                            endY = size.height * 0.48f,
+                            endY = size.height * 0.46f,
                         ),
                         cornerRadius = CornerRadius(size.height * 0.5f),
                     )
                 }
                 .border(
                     width = 1.dp,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.24f),
-                            Color.Transparent,
-                        ),
-                    ),
+                    color = Color.White.copy(alpha = 0.14f),
                     shape = shape,
                 )
                 .padding(horizontal = 36.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(LifeColors.ElectricOrange),
-            )
+            Canvas(modifier = Modifier.size(7.dp)) {
+                drawCircle(
+                    color = Color(0xFFFF6B3D),
+                    radius = size.minDimension * 0.5f,
+                )
+            }
             Text(
                 text = label,
-                color = Color.White,
-                fontFamily = LifeFonts.DisplaySerif,
-                fontSize = 15.5.sp,
+                color = Color(0xFFFFFFFF),
+                fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 1.0.sp,
             )

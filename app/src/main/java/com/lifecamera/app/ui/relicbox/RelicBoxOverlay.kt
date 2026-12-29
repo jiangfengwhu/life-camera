@@ -64,7 +64,7 @@ import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.data.UnlockedBadge
 import com.lifecamera.app.shaders.MetalFinish
 import com.lifecamera.app.shaders.brushedMetalBackground
-import com.lifecamera.app.shaders.walnutDeskBackground
+import com.lifecamera.app.shaders.cottonPaperBackground
 import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.components.RecessedCircularWell
 import com.lifecamera.app.ui.components.TactileDarkPillButton
@@ -90,11 +90,11 @@ private fun formatUnlockYear(timestampMillis: Long): String {
 }
 
 /**
- * 日韩清爽奶白亚克力 3D 徽章陈列盘：
- * - 明亮奶白亚克力外壳（#FFFFFF -> #F7F5F1，30dp 圆角，柔光高光边 + 轻盈空气影）
- * - 展开动效与照片墙右上角徽章胶囊空间同源
- * - 顶栏：左上微标「人生相机」+ 主标题「我的徽章」(26sp) + 清爽奶油胶囊「已收集 N 枚」（绝无 /100）+ 右侧炭黑「收起」
- * - 内部纯白柔光下沉展盘：始终渲染完整 3×3（至少 9 个展位）RecessedCircularWell 下沉圆形展槽矩阵
+ * 日韩潮玩收藏盒 / 轻透亚克力奶油陈列盘：
+ * - 置于清爽日光奶油工作台上的轻透奶白亚克力收藏盒（#FFFFFF → #FAF9F6，30dp 圆角，细腻柔光外影）
+ * - 展开动效与展墙右上角徽章胶囊空间同源
+ * - 顶栏：左上微标「LIFE CAMERA」+ 主标题「我的徽章」+ 清爽现代胶囊「已收集 N 枚」+ 右侧利落「收起」
+ * - 内部雾面奶白亚克力下沉展盘：始终渲染完整 3×3（至少 9 个展位）RecessedCircularWell 柔和凹槽矩阵
  */
 @Composable
 fun RelicBoxOverlay(
@@ -154,7 +154,7 @@ fun RelicBoxOverlay(
         }
     }
 
-    // 优先处理赏析浮层返回，再处理徽章盘收起返回
+    // 优先处理赏析浮层返回，再处理收藏盒收起返回
     BackHandler(enabled = clamped > 0.05f) {
         if (inspectingEntry != null) {
             dismissInspector()
@@ -181,15 +181,15 @@ fun RelicBoxOverlay(
                 val scale = 0.28f + 0.72f * clamped
                 scaleX = scale
                 scaleY = scale
-                // 空间同源：从照片墙右上角徽章胶囊处展开与收回
+                // 空间同源：从展墙右上角黄铜徽章铭牌处展开与收回
                 translationX = (1f - clamped) * size.width * 0.34f
                 translationY = (1f - clamped) * -size.height * 0.40f
             }
-            .walnutDeskBackground(tiltX = tiltX, tiltY = tiltY)
+            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.06f, deboss = 0.04f)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // 日韩清爽奶白亚克力收藏陈列盘
+        // 轻透亚克力奶油收藏陈列盒（#FFFFFF → #FAF9F6 柔和壳体 + 清爽白边高光 + 轻盈柔光投影）
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -200,8 +200,8 @@ fun RelicBoxOverlay(
                 .shadow(
                     elevation = 20.dp,
                     shape = caseShape,
-                    ambientColor = Color(0xFF1F232A).copy(alpha = 0.16f),
-                    spotColor = Color(0xFF1F232A).copy(alpha = 0.14f),
+                    ambientColor = Color(0xFF1F2226).copy(alpha = 0.14f),
+                    spotColor = Color(0xFF1F2226).copy(alpha = 0.10f),
                 )
                 .clip(caseShape)
                 .drawBehind {
@@ -209,8 +209,8 @@ fun RelicBoxOverlay(
                         brush = Brush.verticalGradient(
                             colors = listOf(
                                 Color(0xFFFFFFFF),
-                                Color(0xFFFAF8F5),
-                                Color(0xFFF4F1EC),
+                                Color(0xFFFAF9F6),
+                                Color(0xFFF4F3EF),
                             ),
                             startY = 0f,
                             endY = size.height,
@@ -218,23 +218,23 @@ fun RelicBoxOverlay(
                     )
                 }
                 .border(
-                    width = 1.2.dp,
+                    width = 1.4.dp,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.98f),
-                            Color(0xFFE9E5DE),
-                            Color(0xFFDDD8CF),
+                            Color.White,
+                            Color(0xFFEAE8E3),
+                            Color(0xFFDFDDD7),
                         )
                     ),
                     shape = caseShape,
                 )
                 .pointerInput(Unit) {
-                    // 严格消费盘体内部空白点击，防止误触发收起或穿透底层
+                    // 严格消费盒体内部空白点击，防止误触发收起或穿透底层工作台
                     detectTapGestures { }
                 }
                 .padding(horizontal = 18.dp, vertical = 18.dp),
         ) {
-            // 顶栏：左上微标「人生相机」+ 主标题「我的徽章」+ 清爽计数胶囊「已收集 N 枚」+ 右侧炭黑「收起」
+            // 顶栏：左上微标「LIFE CAMERA」+ 主标题「我的徽章」+ 清爽现代胶囊「已收集 N 枚」+ 右侧利落「收起」
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -244,22 +244,21 @@ fun RelicBoxOverlay(
             ) {
                 Column {
                     Text(
-                        text = "人生相机",
-                        color = LifeColors.InkMuted,
-                        fontFamily = LifeFonts.DisplaySerif,
+                        text = "LIFE CAMERA",
+                        color = Color(0xFF94969C),
+                        fontFamily = LifeFonts.TechMono,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp,
-                        letterSpacing = 1.0.sp,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.2.sp,
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "我的徽章",
-                            color = LifeColors.InkCharcoal,
-                            fontFamily = LifeFonts.DisplaySerif,
+                            color = Color(0xFF1C1C1E),
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 24.sp,
-                            letterSpacing = 0.8.sp,
+                            letterSpacing = 0.6.sp,
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         MuseumBrassCountPlaque(
@@ -279,7 +278,7 @@ fun RelicBoxOverlay(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 清爽雾白亚克力下沉内托盘
+            // 雾面浅灰暖白亚克力下沉陈列盘
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -289,19 +288,19 @@ fun RelicBoxOverlay(
                         drawRect(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xFFF2F0EC),
-                                    Color(0xFFF7F5F2),
-                                    Color(0xFFFBFAF8),
+                                    Color(0xFFF1F2F5),
+                                    Color(0xFFF6F7F9),
+                                    Color(0xFFFAFBFD),
                                 ),
                                 startY = 0f,
                                 endY = size.height,
                             )
                         )
-                        // 顶部柔和内凹影，体现下沉托盘层次
+                        // 顶部细腻柔光内凹阴影
                         drawRect(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xFF1F232A).copy(alpha = 0.05f),
+                                    Color(0xFF1E2024).copy(alpha = 0.045f),
                                     Color.Transparent,
                                 ),
                                 startY = 0f,
@@ -314,8 +313,8 @@ fun RelicBoxOverlay(
                         width = 1.dp,
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFFE2DED7).copy(alpha = 0.72f),
-                                Color.White.copy(alpha = 0.94f),
+                                Color(0xFFDFE2E8).copy(alpha = 0.85f),
+                                Color.White.copy(alpha = 0.95f),
                             )
                         ),
                         shape = trayShape,
@@ -384,7 +383,6 @@ fun RelicBoxOverlay(
                                 Text(
                                     text = moment.title,
                                     color = LifeColors.InkCharcoal,
-                                    fontFamily = LifeFonts.DisplaySerif,
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 12.sp,
                                     maxLines = 1,
@@ -401,16 +399,15 @@ fun RelicBoxOverlay(
                                     Text(
                                         text = rarity.displayName,
                                         color = rarity.shadowEdge,
-                                        fontFamily = LifeFonts.DisplaySerif,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 9.sp,
-                                        letterSpacing = 0.8.sp,
+                                        letterSpacing = 0.5.sp,
                                         maxLines = 1,
                                     )
                                 }
                             }
                         } else {
-                            // 未解锁空槽：清爽雾白微凹空槽 + 极简柔和虚线圆环 + 「等你发现」
+                            // 未解锁空槽：雾面奶白下沉空槽 + 极简定位圆标 + 「等你发现」
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.fillMaxWidth(),
@@ -424,29 +421,39 @@ fun RelicBoxOverlay(
                                             .fillMaxSize()
                                             .clip(CircleShape)
                                             .drawBehind {
+                                                // 轻透雾面奶白凹底（清爽奶油白 + 柔和柔光中心）
                                                 drawCircle(
                                                     brush = Brush.radialGradient(
                                                         colors = listOf(
                                                             Color(0xFFFFFFFF),
-                                                            Color(0xFFF7F5F2),
-                                                            Color(0xFFEFEDE8),
+                                                            Color(0xFFF7F8FA),
+                                                            Color(0xFFEDF0F4),
                                                         ),
-                                                        center = Offset(size.width * 0.54f, size.height * 0.54f),
+                                                        center = Offset(size.width * 0.56f, size.height * 0.56f),
                                                         radius = size.minDimension * 0.66f,
                                                     )
                                                 )
-                                                // 极简柔和细环与中心小点
-                                                val subtleRing = Color(0xFFCBC6BE)
+                                                // 极简现代潮玩收藏空位标识：细软内圈 + 居中极简十字微标
+                                                val markColor = Color(0xFFBFC4CE)
                                                 drawCircle(
-                                                    color = subtleRing.copy(alpha = 0.48f),
+                                                    color = markColor.copy(alpha = 0.42f),
                                                     radius = size.minDimension * 0.30f,
                                                     center = center,
-                                                    style = Stroke(width = 1.0.dp.toPx()),
+                                                    style = Stroke(width = 0.9.dp.toPx()),
                                                 )
-                                                drawCircle(
-                                                    color = subtleRing.copy(alpha = 0.65f),
-                                                    radius = 2.2.dp.toPx(),
-                                                    center = center,
+                                                val arm = 5.5.dp.toPx()
+                                                val sw = 1.3.dp.toPx()
+                                                drawLine(
+                                                    color = markColor.copy(alpha = 0.72f),
+                                                    start = Offset(center.x - arm, center.y),
+                                                    end = Offset(center.x + arm, center.y),
+                                                    strokeWidth = sw,
+                                                )
+                                                drawLine(
+                                                    color = markColor.copy(alpha = 0.72f),
+                                                    start = Offset(center.x, center.y - arm),
+                                                    end = Offset(center.x, center.y + arm),
+                                                    strokeWidth = sw,
                                                 )
                                             },
                                     )
@@ -454,8 +461,7 @@ fun RelicBoxOverlay(
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
                                     text = "等你发现",
-                                    color = Color(0xFF9A958D),
-                                    fontFamily = LifeFonts.DisplaySerif,
+                                    color = Color(0xFF9A9CA2),
                                     fontWeight = FontWeight.Normal,
                                     fontSize = 11.sp,
                                     maxLines = 1,
@@ -529,9 +535,9 @@ fun RelicBoxOverlay(
 }
 
 /**
- * 日韩清爽奶油计数胶囊：
- * - 0 枚时呈柔和雾白态
- * - ≥1 枚时呈奶白亚克力配电光橙活力圆点，清爽醒目
+ * 清爽现代 `已收集 N 枚` 收藏计数胶囊：
+ * - 0 枚时呈雾面浅白胶囊态，干净不抢戏
+ * - ≥1 枚时呈利落炭黑胶囊 + 日光橘多巴胺圆点 + 清爽白字
  */
 @Composable
 private fun MuseumBrassCountPlaque(
@@ -539,24 +545,16 @@ private fun MuseumBrassCountPlaque(
 ) {
     val isSubtle = count == 0
     val shape = RoundedCornerShape(999.dp)
-    val bgBrush = if (isSubtle) {
-        Brush.horizontalGradient(
-            colors = listOf(Color(0xFFF3F1ED), Color(0xFFECE9E4)),
-        )
-    } else {
-        Brush.horizontalGradient(
-            colors = listOf(Color(0xFFFFF4EE), Color(0xFFFFEFE6)),
-        )
-    }
-    val borderColor = if (isSubtle) Color(0xFFE2DED7) else LifeColors.ElectricOrange.copy(alpha = 0.35f)
-    val dotColor = if (isSubtle) Color(0xFFB5B0A8) else LifeColors.ElectricOrange
-    val textColor = if (isSubtle) LifeColors.InkMuted else Color(0xFF232220)
+    val bgColor = if (isSubtle) Color(0xFFF2F3F6) else Color(0xFF1D1E22)
+    val borderColor = if (isSubtle) Color(0xFFE2E5EC) else Color(0xFF2F3138)
+    val dotColor = if (isSubtle) Color(0xFFAEB3BE) else Color(0xFFFF6B3D)
+    val textColor = if (isSubtle) Color(0xFF7D8088) else Color(0xFFFFFFFF)
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(shape)
-            .background(bgBrush)
+            .background(bgColor)
             .border(1.dp, borderColor, shape)
             .padding(horizontal = 11.dp, vertical = 4.dp),
     ) {
@@ -570,7 +568,6 @@ private fun MuseumBrassCountPlaque(
         Text(
             text = "已收集 $count 枚",
             color = textColor,
-            fontFamily = LifeFonts.DisplaySerif,
             fontWeight = FontWeight.Medium,
             fontSize = 11.sp,
             letterSpacing = 0.4.sp,
@@ -624,7 +621,7 @@ private fun MedallionInspectorOverlay(
                 scaleX = s
                 scaleY = s
             }
-            .walnutDeskBackground(tiltX = gyroTiltX, tiltY = gyroTiltY)
+            .cottonPaperBackground(tiltX = gyroTiltX, tiltY = gyroTiltY, warmth = 0.06f, deboss = 0.04f)
             .pointerInput(Unit) {
                 detectTapGestures(onTap = { onDismiss() })
             }
@@ -755,17 +752,15 @@ private fun MedallionInspectorOverlay(
                 Text(
                     text = moment.title,
                     color = LifeColors.InkCharcoal,
-                    fontFamily = LifeFonts.DisplaySerif,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 24.sp,
-                    letterSpacing = 2.sp,
+                    letterSpacing = 0.8.sp,
                 )
                 if (moment.poeticInscription.isNotBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = moment.poeticInscription,
                         color = LifeColors.InkMuted,
-                        fontFamily = LifeFonts.DisplaySerif,
                         fontSize = 13.sp,
                         lineHeight = 21.sp,
                         textAlign = TextAlign.Center,
@@ -774,11 +769,10 @@ private fun MedallionInspectorOverlay(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "划一划可以 360° 转着看哦 · 双击翻面",
-                    color = LifeColors.InkMuted.copy(alpha = 0.82f),
-                    fontFamily = LifeFonts.DisplaySerif,
-                    fontSize = 11.5.sp,
-                    letterSpacing = 0.4.sp,
+                    text = "划一划或双击翻面看看哦 ✨",
+                    color = LifeColors.InkMuted.copy(alpha = 0.78f),
+                    fontSize = 11.sp,
+                    letterSpacing = 0.5.sp,
                 )
             }
 

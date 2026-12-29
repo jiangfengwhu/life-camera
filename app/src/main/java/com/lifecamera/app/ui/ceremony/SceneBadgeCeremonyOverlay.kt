@@ -192,7 +192,7 @@ fun SceneBadgeCeremonyOverlay(
 
         delay(680L)
 
-        // Phase 3（920ms+）：稀有度胶囊、场景说明与底部「收下这枚！」按钮错峰弹簧落位，开放 3D 把玩
+        // Phase 3（920ms+）：稀有度胶囊、场景文案与底部「收下这枚！」按钮错峰弹簧落位，开放 3D 把玩
         launch {
             plaqueAnim.animateTo(
                 targetValue = 1f,
@@ -327,11 +327,10 @@ fun SceneBadgeCeremonyOverlay(
         ) {
             Text(
                 text = "解锁新徽章啦 ✨",
-                color = rarity.sparkleColor.copy(alpha = 0.92f),
-                fontFamily = LifeFonts.DisplaySerif,
-                fontWeight = FontWeight.Medium,
-                fontSize = 13.sp,
-                letterSpacing = 1.6.sp,
+                color = rarity.sparkleColor.copy(alpha = 0.94f),
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                letterSpacing = 1.2.sp,
             )
         }
 
@@ -514,21 +513,20 @@ fun SceneBadgeCeremonyOverlay(
             Text(
                 text = scene.title,
                 color = Color(0xFFFAF6EE),
-                fontFamily = LifeFonts.DisplaySerif,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 fontSize = 28.sp,
-                letterSpacing = 3.0.sp,
+                letterSpacing = 1.2.sp,
                 textAlign = TextAlign.Center,
             )
             if (scene.subtitle.isNotBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = scene.subtitle,
-                    color = rarity.highlightRim.copy(alpha = 0.78f),
+                    color = rarity.highlightRim.copy(alpha = 0.82f),
                     fontFamily = LifeFonts.TechMono,
                     fontWeight = FontWeight.Medium,
                     fontSize = 11.sp,
-                    letterSpacing = 2.0.sp,
+                    letterSpacing = 1.6.sp,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -537,12 +535,11 @@ fun SceneBadgeCeremonyOverlay(
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = scene.poeticInscription,
-                    color = Color(0xFFDCD5C9),
-                    fontFamily = LifeFonts.DisplaySerif,
+                    color = Color(0xFFEBE5DA),
                     fontWeight = FontWeight.Normal,
                     fontSize = 14.sp,
                     lineHeight = 23.sp,
-                    letterSpacing = 0.8.sp,
+                    letterSpacing = 0.4.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
@@ -551,9 +548,8 @@ fun SceneBadgeCeremonyOverlay(
             Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = "划一划可以 360° 转着看哦",
-                color = Color(0xFFA6A096),
-                fontFamily = LifeFonts.DisplaySerif,
-                fontSize = 11.5.sp,
+                color = Color(0xFFB7B0A4),
+                fontSize = 11.sp,
                 letterSpacing = 0.6.sp,
             )
         }
@@ -612,10 +608,9 @@ fun SceneBadgeCeremonyOverlay(
                 Text(
                     text = "收下这枚！",
                     color = buttonTextColor,
-                    fontFamily = LifeFonts.DisplaySerif,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
-                    letterSpacing = 1.4.sp,
+                    letterSpacing = 1.0.sp,
                 )
             }
         }

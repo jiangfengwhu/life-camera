@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -41,7 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -51,9 +52,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,26 +67,25 @@ import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.shaders.cottonPaperBackground
 import com.lifecamera.app.ui.components.MedallionCoin
-import com.lifecamera.app.ui.theme.LifeColors
 import com.lifecamera.app.ui.theme.LifeFonts
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val ZineBgCream = Color(0xFFFAF9F6)
-private val ZineCardSurface = Color(0xFFFFFFFF)
-private val ZineSoftBorder = Color(0xFFEAE7E0)
-private val ZineCapsuleTrack = Color(0xFFF1EFEA)
-private val ZineInkTitle = Color(0xFF1E1F22)
-private val ZineInkBody = Color(0xFF3A3C40)
-private val ZineInkMuted = Color(0xFF7D8087)
-private val ZineInkPlaceholder = Color(0xFFA5A8AF)
-private val ZineMintDot = Color(0xFF2EC4B6)
-private val ZineOrangeDot = Color(0xFFFF6B35)
-private val ZineSkyDot = Color(0xFF5FA8D3)
+private val GalleryPaperBg = Color(0xFFFAF9F6)
+private val GalleryCardSurface = Color(0xFFFFFFFF)
+private val GalleryHairline = Color(0xFFEAE6DF)
+private val InkTitle = Color(0xFF1C1C1E)
+private val InkBody = Color(0xFF3A3A3C)
+private val InkMuted = Color(0xFF8A8884)
+private val InkPlaceholder = Color(0xFFB5B2AC)
+private val AccentSunOrange = Color(0xFFFF6B3D)
+private val AccentSoftMint = Color(0xFF5AC8B8)
+private val AccentMistBlue = Color(0xFF7FB2E5)
+private val AccentSakuraPink = Color(0xFFF2A2B4)
 
 /**
- * 现代日韩小清新杂志画册（横版/竖版）排版工具集（便于单元测试覆盖）。
+ * 日韩画册横版/竖版杂志版式与胶片信息排版纯函数工具集（便于单元测试覆盖）。
  */
 object VerticalCuratorialLayout {
 
@@ -104,7 +106,7 @@ object VerticalCuratorialLayout {
     )
 
     /**
-     * 将手记文本按「自上而下、从右向左」的现代日韩杂志竖排阅读流切分为若干列，
+     * 将任意展馆手记文本按「自上而下、从右向左」的竖排阅读流切分为若干列，
      * 并遵循中文行首禁则（避头尾，将 `，。、；：！？》」』】）` 自动吸附至上一列末尾）。
      * 返回列表中索引 0 为最右侧首列，依次向左递增。
      */
@@ -134,7 +136,7 @@ object VerticalCuratorialLayout {
     }
 
     /**
-     * 将常见横排标点映射为清爽的竖排标点字形（覆盖 `，。、；：！？“”‘’（）《》【】「」『』—…`）。
+     * 将常见横排标点映射为优雅的竖排标点字形（覆盖 `，。、；：！？“”‘’（）《》【】「」『』—…`）。
      */
     fun mapVerticalPunctuation(ch: Char): Char = when (ch) {
         '，' -> '︐'
@@ -170,37 +172,41 @@ object VerticalCuratorialLayout {
         glyph.length == 1 && glyph[0] in TOP_RIGHT_OPTICAL_PUNCTUATION
 
     /**
-     * 生成清爽的现代胶片元信息标签（如 `NO.01 · 2026.12.29 · 35MM`）。
+     * 生成现代胶片画册编号行（如 `NO.01 · 2026.12.29 · 35MM`）。
      */
     fun formatPlateHeader(exhibitNumber: Int, stampText: String, timestampMillis: Long): String {
-        val photoNo = exhibitNumber.coerceAtLeast(1).toString().padStart(2, '0')
+        val plateNo = exhibitNumber.coerceAtLeast(1).toString().padStart(2, '0')
         val meta = stampText.trim().ifEmpty {
             val dateStr = SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(timestampMillis))
             "$dateStr · 35MM"
         }
-        return "NO.$photoNo · $meta"
+        return "NO.$plateNo · $meta"
     }
 
     /**
-     * 生成清爽现代的胶片日期/标签文字（如 `2026.12.29 · 35MM`，若用户填写了自定义标签则原样保留）。
+     * 生成清爽现代的竖排杂志日期/印记标签：
+     * - 若用户填写了自定义中文印记，完整保留（不粗暴截断）；
+     * - 若为默认 ASCII 拍摄钢印或空值，提取现代数字日期（如 `2026.12.29`），干净利落不冗长。
      */
     fun formatVerticalColophon(stampText: String, timestampMillis: Long): String {
         val custom = stampText.trim()
-        if (custom.isNotEmpty()) {
+        val hasCjk = custom.any { ch ->
+            ch in '\u4E00'..'\u9FFF' || ch in '\u3400'..'\u4DBF'
+        }
+        if (hasCjk) {
             return custom
         }
-        val dateStr = SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(timestampMillis))
-        return "$dateStr · 35MM"
+        return SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(timestampMillis))
     }
 }
 
 /**
- * 东京/首尔小清新摄影画册照片详情页（支持 Shared Element Transition 无缝物理飞跃、横版/竖版切换与轻量就地编辑）：
- * - 整体材质：清爽通透的日光奶油白画册纸 + 轻盈柔雾分割线
- * - 顶部清爽工具栏：左「返回」· 中「横版 / 竖版」奶油白胶囊切换 · 右「编辑 / 完成」
- * - 横版模式（HORIZONTAL）：胶片元信息小标签 + 清爽大标题 + 舒朗手记正文 + 轻量拍立得风格日期与 3D 场景徽章小卡片
- * - 竖版模式（VERTICAL）：现代日韩杂志/东京美术馆海报竖排排版（右侧起排、呼吸感留白、零框线、清爽胶片小标签 + 迷你 3D 徽章）
- * - 就地编辑态：清爽白瓷卡片内直接编辑，`VELVET_LATCH` 轻触保存
+ * 日韩小清新画册与摄影展详情页（支持 Shared Element Transition 无缝物理飞跃、横/竖双版式现代杂志排版与清爽就地编辑）：
+ * - 整体材质：清透日光奶油白艺术画册底色 + 纯净奶白卡片 + 淡雅多巴胺微色块点缀
+ * - 顶部极简工具栏：左「展厅 / 取消」· 中「横排 / 竖排」清爽胶囊切换 · 右「编辑 / 完成」
+ * - 横排模式（HORIZONTAL）：首尔/东京独立摄影展画册内页，呼吸感留白 + 清爽现代字体 + 1:1 3D PBR MedallionCoin
+ * - 竖排模式（VERTICAL）：日韩小众杂志竖排内页，自上而下、从右向左，干净留白 + 现代胶片日期角标
+ * - 就地编辑态：无弹窗、无刺眼蓝色系统下划线，清爽奶白卡片内流畅编辑，`VELVET_LATCH` 触感落盘
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -224,7 +230,7 @@ fun MuseumExhibitDetailScreen(
     var draftStamp by remember(record.id) {
         mutableStateOf(
             record.stampText.ifBlank {
-                SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(record.timestampMillis)) + " · 35MM"
+                SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(record.timestampMillis))
             }
         )
     }
@@ -238,12 +244,13 @@ fun MuseumExhibitDetailScreen(
         )
     }
 
+    // 当外部持久化记录刷新时，在非编辑态同步草稿状态
     LaunchedEffect(record.title, record.note, record.stampText, record.editorialLayout, isEditing) {
         if (!isEditing) {
             draftTitle = record.title
             draftNote = record.note
             draftStamp = record.stampText.ifBlank {
-                SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(record.timestampMillis)) + " · 35MM"
+                SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(record.timestampMillis))
             }
             currentLayout = if (record.editorialLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL) {
                 MemoryRecord.EDITORIAL_LAYOUT_VERTICAL
@@ -279,7 +286,7 @@ fun MuseumExhibitDetailScreen(
         draftTitle = record.title
         draftNote = record.note
         draftStamp = record.stampText.ifBlank {
-            SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(record.timestampMillis)) + " · 35MM"
+            SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(record.timestampMillis))
         }
         currentLayout = if (record.editorialLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL) {
             MemoryRecord.EDITORIAL_LAYOUT_VERTICAL
@@ -289,11 +296,12 @@ fun MuseumExhibitDetailScreen(
         isEditing = false
     }
 
+    // 编辑态按系统返回键丢弃草稿并退出编辑态（与左上角「取消」一致），鉴赏态返回由宿主平滑飞回展墙原位
     BackHandler(enabled = isEditing) {
         cancelEdits()
     }
 
-    val filmMetaHeader = remember(exhibitNumber, record.stampText, record.timestampMillis, draftStamp, isEditing) {
+    val plateHeader = remember(exhibitNumber, record.stampText, record.timestampMillis, draftStamp, isEditing) {
         VerticalCuratorialLayout.formatPlateHeader(
             exhibitNumber = exhibitNumber,
             stampText = if (isEditing) draftStamp else record.stampText,
@@ -301,22 +309,15 @@ fun MuseumExhibitDetailScreen(
         )
     }
 
-    val filmTag = remember(record.stampText, record.timestampMillis) {
-        VerticalCuratorialLayout.formatVerticalColophon(
-            stampText = record.stampText,
-            timestampMillis = record.timestampMillis,
-        )
-    }
-
     Box(
         modifier = modifier
             .fillMaxSize()
-            // 清爽通透的日光奶油白画册纸
+            // 清透日光奶油白艺术画册纸底纹（不发黄不陈旧）
             .cottonPaperBackground(
                 tiltX = tiltX,
                 tiltY = tiltY,
-                warmth = 0.12f,
-                deboss = 0.08f,
+                warmth = 0.06f,
+                deboss = 0.04f,
             ),
     ) {
         Column(
@@ -326,7 +327,7 @@ fun MuseumExhibitDetailScreen(
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
-            // 顶部极简小清新工具栏（左：返回 / 取消；中：横版 / 竖版；右：编辑 / 完成）
+            // 顶部极简策展工具栏（左：展厅 / 取消；中：横排/竖排机械分段切换；右：编辑 / 完成）
             MuseumExhibitTopBar(
                 currentLayout = currentLayout,
                 isEditing = isEditing,
@@ -348,9 +349,10 @@ fun MuseumExhibitDetailScreen(
                 },
             )
 
-            SoftGalleryDivider(modifier = Modifier.padding(horizontal = 24.dp))
+            // 顶部极细清透分割线
+            EditorialHairlineDivider(modifier = Modifier.padding(horizontal = 24.dp))
 
-            // 照片画框与清爽画册排版区
+            // 展品主体与高雅图文排版区
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
@@ -359,9 +361,9 @@ fun MuseumExhibitDetailScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp),
             ) {
-                Spacer(modifier = Modifier.height(if (currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL && !isEditing) 18.dp else 22.dp))
+                Spacer(modifier = Modifier.height(if (currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL && !isEditing) 18.dp else 24.dp))
 
-                // Shared Element 承接的 3D 画框（key 与照片墙完全一致）
+                // Shared Element 承接的博物馆 6 层 3D 装裱画框（key 与展墙完全一致）
                 val frameWidthFraction = when {
                     isEditing -> 0.56f
                     currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL -> 0.68f
@@ -378,9 +380,10 @@ fun MuseumExhibitDetailScreen(
                     animatedVisibilityScope = animatedVisibilityScope,
                 )
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
                 if (isEditing) {
+                    // 克制高雅的就地编辑卡片（无弹窗、无蓝色系统下划线）
                     MuseumExhibitEditorCard(
                         title = draftTitle,
                         onTitleChange = { draftTitle = it },
@@ -392,11 +395,15 @@ fun MuseumExhibitDetailScreen(
                         onDone = { commitEdits() },
                     )
                 } else if (currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL) {
-                    // 竖版模式：现代日韩杂志/东京美术馆海报风竖排排版
+                    // 竖排模式：日韩小众杂志竖排内页
                     VerticalExhibitEditorialSection(
-                        filmTag = filmTag,
+                        plateHeader = plateHeader,
                         title = record.title,
                         note = record.note,
+                        colophon = VerticalCuratorialLayout.formatVerticalColophon(
+                            stampText = record.stampText,
+                            timestampMillis = record.timestampMillis,
+                        ),
                         moment = moment,
                         tiltX = tiltX,
                         tiltY = tiltY,
@@ -406,12 +413,14 @@ fun MuseumExhibitDetailScreen(
                         },
                     )
                 } else {
-                    // 横版模式：东京/首尔小清新胶片杂志内页
+                    // 横排模式：首尔/东京小众画册横排内页
                     HorizontalExhibitEditorialSection(
-                        filmMetaHeader = filmMetaHeader,
+                        plateHeader = plateHeader,
                         title = record.title,
                         note = record.note,
-                        stampText = filmTag,
+                        stampText = record.stampText.ifBlank {
+                            SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(record.timestampMillis))
+                        },
                         moment = moment,
                         tiltX = tiltX,
                         tiltY = tiltY,
@@ -429,7 +438,7 @@ fun MuseumExhibitDetailScreen(
 }
 
 /**
- * 顶部清爽工具栏：左「返回 / 取消」、中「横版 / 竖版」奶油白胶囊切换、右「编辑 / 完成」。
+ * 顶部极简策展工具栏：左「返回展厅」、中「横排 / 竖排」机械分段切换、右「编辑 / 完成」。
  */
 @Composable
 private fun MuseumExhibitTopBar(
@@ -447,16 +456,16 @@ private fun MuseumExhibitTopBar(
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 12.dp),
     ) {
-        // 左：返回 / 取消
+        // 左：鉴赏态「展厅」返回，编辑态「取消」丢弃草稿退出编辑
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
+                .clip(RoundedCornerShape(4.dp))
                 .pointerInput(isEditing) {
                     detectTapGestures { onBack() }
                 }
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .padding(horizontal = 4.dp, vertical = 6.dp),
         ) {
             if (!isEditing) {
                 Canvas(modifier = Modifier.size(width = 7.dp, height = 12.dp)) {
@@ -467,21 +476,21 @@ private fun MuseumExhibitTopBar(
                     }
                     drawPath(
                         path = path,
-                        color = ZineInkTitle,
-                        style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                        color = InkTitle,
+                        style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                     )
                 }
             }
             Text(
                 text = if (isEditing) "取消" else "返回",
-                color = if (isEditing) ZineInkMuted else ZineInkTitle,
+                color = if (isEditing) InkMuted else InkTitle,
                 fontWeight = FontWeight.Medium,
                 fontSize = 14.sp,
                 letterSpacing = 0.4.sp,
             )
         }
 
-        // 中：极简奶油白 + 浅炭黑胶囊分段切换「横版 / 竖版」
+        // 中：清爽现代胶囊切换「横排 / 竖排」
         EditorialLayoutSegmentedToggle(
             currentLayout = currentLayout,
             onSelectLayout = onSelectLayout,
@@ -495,11 +504,11 @@ private fun MuseumExhibitTopBar(
                 .clip(actionShape)
                 .then(
                     if (isEditing) {
-                        Modifier.background(ZineInkTitle)
+                        Modifier.background(InkTitle)
                     } else {
                         Modifier
-                            .background(ZineCardSurface.copy(alpha = 0.92f))
-                            .border(1.dp, ZineSoftBorder, actionShape)
+                            .background(GalleryCardSurface)
+                            .border(1.dp, GalleryHairline, actionShape)
                     }
                 )
                 .pointerInput(isEditing) {
@@ -509,17 +518,17 @@ private fun MuseumExhibitTopBar(
         ) {
             Text(
                 text = if (isEditing) "完成" else "编辑",
-                color = if (isEditing) Color.White else ZineInkTitle,
+                color = if (isEditing) Color.White else InkTitle,
                 fontWeight = FontWeight.Medium,
                 fontSize = 13.sp,
-                letterSpacing = 0.5.sp,
+                letterSpacing = 0.4.sp,
             )
         }
     }
 }
 
 /**
- * 现代极简奶油白+浅炭黑胶囊分段切换：「横版」 / 「竖版」。
+ * 清爽现代分段切换胶囊：「横排」 / 「竖排」。
  */
 @Composable
 private fun EditorialLayoutSegmentedToggle(
@@ -534,8 +543,8 @@ private fun EditorialLayoutSegmentedToggle(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .clip(containerShape)
-            .background(ZineCapsuleTrack)
-            .border(1.dp, ZineSoftBorder, containerShape)
+            .background(Color(0xFFF0EEE9))
+            .border(0.8.dp, GalleryHairline, containerShape)
             .padding(3.dp),
     ) {
         SegmentedOptionChip(
@@ -563,41 +572,41 @@ private fun SegmentedOptionChip(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .clip(chipShape)
-            .background(if (selected) ZineInkTitle else Color.Transparent)
+            .background(if (selected) Color.White else Color.Transparent)
             .pointerInput(selected) {
                 detectTapGestures { onClick() }
             }
-            .padding(horizontal = 14.dp, vertical = 5.dp),
+            .padding(horizontal = 13.dp, vertical = 4.dp),
     ) {
         Text(
             text = label,
-            color = if (selected) Color.White else ZineInkMuted,
+            color = if (selected) InkTitle else InkMuted,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             fontSize = 12.sp,
-            letterSpacing = 0.5.sp,
+            letterSpacing = 0.4.sp,
         )
     }
 }
 
 /**
- * 轻盈柔雾分割线（0.7dp）。
+ * 极细现代画册分割线（0.7dp）。
  */
 @Composable
-private fun SoftGalleryDivider(modifier: Modifier = Modifier) {
+private fun EditorialHairlineDivider(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(0.7.dp)
-            .background(ZineSoftBorder),
+            .background(GalleryHairline),
     )
 }
 
 /**
- * 横版模式（HORIZONTAL — 东京/首尔小清新胶片杂志内页）。
+ * 横排模式（HORIZONTAL — 首尔/东京小众画册横排内页）。
  */
 @Composable
 private fun HorizontalExhibitEditorialSection(
-    filmMetaHeader: String,
+    plateHeader: String,
     title: String,
     note: String,
     stampText: String,
@@ -607,109 +616,113 @@ private fun HorizontalExhibitEditorialSection(
     onRequestEdit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val cardShape = RoundedCornerShape(16.dp)
+
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(GalleryCardSurface)
+            .border(1.dp, GalleryHairline, cardShape)
+            .padding(horizontal = 20.dp, vertical = 20.dp),
     ) {
         // 仅文案区轻触进入编辑态，避免点击底部 3D 场景徽章时误触发编辑
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(ZineCardSurface.copy(alpha = 0.90f))
-                .border(1.dp, ZineSoftBorder, RoundedCornerShape(20.dp))
                 .pointerInput(Unit) {
                     detectTapGestures { onRequestEdit() }
-                }
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                },
         ) {
-            // 顶部小清新胶片元信息标签（多巴胺薄荷/日光橘小圆点 + NO.01 · 2026.12.29 · 35MM）
+            // 现代胶片编号行 + 淡雅多巴胺三色微点
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(ZineOrangeDot),
-                )
-                Box(
-                    modifier = Modifier
-                        .size(5.dp)
-                        .clip(CircleShape)
-                        .background(ZineMintDot),
-                )
-                Spacer(modifier = Modifier.width(2.dp))
-                Text(
-                    text = filmMetaHeader,
-                    color = ZineInkMuted,
-                    fontFamily = LifeFonts.TechMono,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 11.sp,
-                    letterSpacing = 0.8.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Canvas(modifier = Modifier.size(6.dp)) {
+                        drawCircle(AccentSunOrange, radius = size.minDimension * 0.5f)
+                    }
+                    Text(
+                        text = plateHeader,
+                        color = InkMuted,
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.8.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Canvas(modifier = Modifier.size(5.dp)) { drawCircle(AccentSoftMint) }
+                    Canvas(modifier = Modifier.size(5.dp)) { drawCircle(AccentMistBlue) }
+                    Canvas(modifier = Modifier.size(5.dp)) { drawCircle(AccentSakuraPink) }
+                }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            // 清爽无衬线大标题
+            // 清爽现代画册标题
             val hasTitle = title.isNotBlank()
             Text(
                 text = if (hasTitle) title else "给照片起个名字",
-                color = if (hasTitle) ZineInkTitle else ZineInkPlaceholder,
+                color = if (hasTitle) InkTitle else InkPlaceholder,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 22.sp,
                 lineHeight = 30.sp,
                 letterSpacing = 0.4.sp,
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            // 舒朗手记正文
+            // 呼吸感宽行距画册手记正文
             val hasNote = note.isNotBlank()
             Text(
                 text = if (hasNote) note else "写点今天的小心情吧…",
-                color = if (hasNote) ZineInkBody else ZineInkPlaceholder,
+                color = if (hasNote) InkBody else InkPlaceholder,
                 fontWeight = FontWeight.Normal,
                 fontSize = 15.sp,
-                lineHeight = 25.sp,
-                letterSpacing = 0.2.sp,
+                lineHeight = 26.sp,
+                letterSpacing = 0.3.sp,
             )
+
+            Spacer(modifier = Modifier.height(20.dp))
         }
+
+        EditorialHairlineDivider()
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // 底部轻量拍立得风格日期/场景徽章小卡片
+        // 底部现代胶片标签与 1:1 3D PBR MedallionCoin（仅在存在关联徽章时显示，无进度分母）
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(ZineCardSurface.copy(alpha = 0.88f))
-                .border(1.dp, ZineSoftBorder, RoundedCornerShape(18.dp))
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .pointerInput(Unit) {
                         detectTapGestures { onRequestEdit() }
                     },
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(ZineSkyDot),
+                Text(
+                    text = "FILM STAMP",
+                    color = InkMuted.copy(alpha = 0.78f),
+                    fontFamily = LifeFonts.TechMono,
+                    fontSize = 9.sp,
+                    letterSpacing = 1.0.sp,
                 )
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = stampText,
-                    color = ZineInkBody,
+                    color = InkBody,
                     fontFamily = LifeFonts.TechMono,
                     fontWeight = FontWeight.Medium,
                     fontSize = 12.sp,
@@ -720,14 +733,14 @@ private fun HorizontalExhibitEditorialSection(
             }
 
             if (moment != null) {
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(12.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
                         text = moment.title,
-                        color = ZineInkTitle,
+                        color = InkBody,
                         fontWeight = FontWeight.Medium,
                         fontSize = 12.sp,
                         letterSpacing = 0.3.sp,
@@ -746,13 +759,14 @@ private fun HorizontalExhibitEditorialSection(
 }
 
 /**
- * 竖版模式（VERTICAL — 现代日韩杂志/东京美术馆海报风竖排排版）。
+ * 竖排模式（VERTICAL — 日韩小众画册/杂志竖排内页）。
  */
 @Composable
 private fun VerticalExhibitEditorialSection(
-    filmTag: String,
+    plateHeader: String,
     title: String,
     note: String,
+    colophon: String,
     moment: MomentDefinition?,
     tiltX: Float,
     tiltY: Float,
@@ -763,7 +777,7 @@ private fun VerticalExhibitEditorialSection(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.fillMaxWidth(),
     ) {
-        // 现代杂志风竖排文字卡（轻触进入编辑态，干净留白无框线）
+        // 仅杂志竖排区轻触进入编辑态，底部 3D 场景徽章行不误触发编辑
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
@@ -772,86 +786,70 @@ private fun VerticalExhibitEditorialSection(
                     detectTapGestures { onRequestEdit() }
                 },
         ) {
-            VerticalCuratorialText(
-                title = title,
-                note = note,
-                colophon = filmTag,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // 底部清爽现代胶片小标签（彩色小圆点 + 2026.12.29 · 35MM + 迷你 3D 场景徽章）
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(ZineCardSurface.copy(alpha = 0.90f))
-                .border(1.dp, ZineSoftBorder, RoundedCornerShape(18.dp))
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(ZineMintDot),
-                )
-                Box(
-                    modifier = Modifier
-                        .size(5.dp)
-                        .clip(CircleShape)
-                        .background(ZineOrangeDot),
-                )
+                Canvas(modifier = Modifier.size(5.5.dp)) { drawCircle(AccentSoftMint) }
                 Text(
-                    text = filmTag,
-                    color = ZineInkMuted,
+                    text = plateHeader,
+                    color = InkMuted,
                     fontFamily = LifeFonts.TechMono,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 11.sp,
-                    letterSpacing = 0.7.sp,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.9.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
 
-            if (moment != null) {
-                Spacer(modifier = Modifier.width(10.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = moment.title,
-                        color = ZineInkTitle,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp,
-                    )
-                    MedallionCoin(
-                        moment = moment,
-                        tiltX = tiltX,
-                        tiltY = tiltY,
-                        elevationDp = 4f,
-                        modifier = Modifier.size(34.dp),
-                    )
-                }
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 清爽现代日韩杂志自上而下、从右向左竖排排版组件
+            VerticalCuratorialText(
+                title = title,
+                note = note,
+                colophon = colophon,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        if (moment != null) {
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(GalleryCardSurface)
+                    .border(1.dp, GalleryHairline, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+            ) {
+                MedallionCoin(
+                    moment = moment,
+                    tiltX = tiltX,
+                    tiltY = tiltY,
+                    elevationDp = 4f,
+                    modifier = Modifier.size(30.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = moment.title,
+                    color = InkTitle,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp,
+                    letterSpacing = 0.4.sp,
+                )
             }
         }
     }
 }
 
 /**
- * 现代日韩杂志/东京美术馆海报风竖排排版组件（自上而下、从右向左，干干净净、充满呼吸感）：
- * - 首列（最右侧）：清秀现代竖排标题（未填时显示「给照片起个名字」）
- * - 正文列（从右向左自然展开）：清爽呼吸感列间距，支持超长手记水平自然滚动
- * - 无古旧格线、无老气印章，呈现轻盈年轻的现代画册美感
+ * 日韩小清新杂志/画册竖排内页组件（自上而下、从右向左）：
+ * - 首列（最右侧）：现代轻盈竖排标题 + 极简多巴胺日光橘细条点缀
+ * - 中间多列（从右向左自然展开）：清爽留白竖排正文，支持超长手记横向平滑滚动
+ * - 末列（最左侧）：清爽现代数字胶片日期角标（如 `2026.12.29` + `35MM` 微胶囊）
  */
 @Composable
 fun VerticalCuratorialText(
@@ -874,24 +872,35 @@ fun VerticalCuratorialText(
     }
     val hasNote = note.isNotBlank()
     val hasTitle = title.isNotBlank()
+    val isCjkColophon = remember(colophon) {
+        colophon.any { ch -> ch in '\u4E00'..'\u9FFF' || ch in '\u3400'..'\u4DBF' }
+    }
+    val colophonChars = remember(colophon, isCjkColophon) {
+        if (isCjkColophon) {
+            colophon.trim().map { VerticalCuratorialLayout.mapVerticalPunctuation(it).toString() }
+        } else {
+            emptyList()
+        }
+    }
 
     val scrollState = rememberScrollState()
-    val cardShape = RoundedCornerShape(22.dp)
+    val cardShape = RoundedCornerShape(16.dp)
 
+    // 纯净奶白杂志内页卡 + 呼吸感留白 + 横向从右向左自然滚动
     Box(
         contentAlignment = Alignment.CenterEnd,
         modifier = modifier
             .fillMaxWidth()
             .clip(cardShape)
-            .background(ZineCardSurface.copy(alpha = 0.92f))
-            .border(1.dp, ZineSoftBorder, cardShape)
+            .background(GalleryCardSurface)
+            .border(1.dp, GalleryHairline, cardShape)
             .drawWithContent {
                 drawContent()
                 val fadeW = 24.dp.toPx().coerceAtMost(size.width * 0.25f)
                 if (scrollState.canScrollForward && fadeW > 1f) {
                     drawRect(
                         brush = Brush.horizontalGradient(
-                            colors = listOf(ZineCardSurface.copy(alpha = 0.94f), Color.Transparent),
+                            colors = listOf(GalleryCardSurface.copy(alpha = 0.94f), Color.Transparent),
                             startX = 0f,
                             endX = fadeW,
                         ),
@@ -902,7 +911,7 @@ fun VerticalCuratorialText(
                 if (scrollState.canScrollBackward && fadeW > 1f) {
                     drawRect(
                         brush = Brush.horizontalGradient(
-                            colors = listOf(Color.Transparent, ZineCardSurface.copy(alpha = 0.94f)),
+                            colors = listOf(Color.Transparent, GalleryCardSurface.copy(alpha = 0.94f)),
                             startX = size.width - fadeW,
                             endX = size.width,
                         ),
@@ -918,34 +927,72 @@ fun VerticalCuratorialText(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(scrollState, reverseScrolling = true)
-                .padding(vertical = 24.dp, horizontal = 20.dp)
+                .padding(vertical = 22.dp, horizontal = 18.dp)
                 .height(IntrinsicSize.Min),
         ) {
-            // 视觉最左侧：极简彩色小圆点呼吸收尾
+            // 视觉最左侧：清爽现代胶片日期角标（或自定义中文竖排印记）
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Bottom,
                 modifier = Modifier
                     .fillMaxHeight()
-                    .padding(end = 10.dp),
+                    .padding(end = 12.dp),
             ) {
                 Spacer(modifier = Modifier.weight(1f, fill = true))
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(ZineMintDot.copy(alpha = 0.85f)),
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(ZineOrangeDot.copy(alpha = 0.85f)),
-                )
+                if (isCjkColophon) {
+                    colophonChars.forEach { ch ->
+                        val opticalMod = if (VerticalCuratorialLayout.needsTopRightOpticalOffset(ch)) {
+                            Modifier.offset(x = 2.dp, y = (-2).dp)
+                        } else {
+                            Modifier
+                        }
+                        Text(
+                            text = ch,
+                            color = InkMuted,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            modifier = opticalMod,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                } else {
+                    // 现代日韩画册极简数字日期微胶囊
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFF6F5F1))
+                            .border(0.8.dp, GalleryHairline, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 7.dp, vertical = 7.dp),
+                    ) {
+                        Canvas(modifier = Modifier.size(5.dp)) {
+                            drawCircle(AccentSakuraPink)
+                        }
+                        Spacer(modifier = Modifier.height(5.dp))
+                        Text(
+                            text = colophon,
+                            color = InkMuted,
+                            fontFamily = LifeFonts.TechMono,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 9.sp,
+                            letterSpacing = 0.4.sp,
+                            maxLines = 1,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "35MM",
+                            color = AccentMistBlue,
+                            fontFamily = LifeFonts.TechMono,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 8.sp,
+                            letterSpacing = 0.6.sp,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
 
-            // 视觉中部：正文多列（反转以实现逻辑索引 0 紧邻最右侧首列，从右向左阅读）
+            // 视觉中部：正文多列（反转以实现逻辑索引 0 紧邻最右侧首列，干净留白无格线）
             val visualBodyColumns = bodyColumns.reversed()
             visualBodyColumns.forEach { columnChars ->
                 Column(
@@ -954,14 +1001,13 @@ fun VerticalCuratorialText(
                 ) {
                     columnChars.forEach { ch ->
                         val opticalMod = if (VerticalCuratorialLayout.needsTopRightOpticalOffset(ch)) {
-                            Modifier.offset(x = 3.5.dp, y = (-2.5).dp)
+                            Modifier.offset(x = 3.dp, y = (-2).dp)
                         } else {
                             Modifier
                         }
                         Text(
                             text = ch,
-                            color = if (hasNote) ZineInkBody else ZineInkPlaceholder,
-                            fontWeight = FontWeight.Normal,
+                            color = if (hasNote) InkBody else InkPlaceholder,
                             fontSize = 15.sp,
                             lineHeight = 23.sp,
                             modifier = opticalMod,
@@ -970,22 +1016,30 @@ fun VerticalCuratorialText(
                 }
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(10.dp))
 
-            // 视觉最右侧：首列（清秀现代竖排标题）
+            // 视觉最右侧：首列（现代清爽竖排标题 + 极简多巴胺细条）
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                modifier = Modifier.padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
             ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(14.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(AccentSunOrange),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
                 titleChars.forEach { ch ->
                     val opticalMod = if (VerticalCuratorialLayout.needsTopRightOpticalOffset(ch)) {
-                        Modifier.offset(x = 4.dp, y = (-3).dp)
+                        Modifier.offset(x = 3.5.dp, y = (-2.5).dp)
                     } else {
                         Modifier
                     }
                     Text(
                         text = ch,
-                        color = if (hasTitle) ZineInkTitle else ZineInkPlaceholder,
+                        color = if (hasTitle) InkTitle else InkPlaceholder,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 20.sp,
                         lineHeight = 28.sp,
@@ -998,7 +1052,7 @@ fun VerticalCuratorialText(
 }
 
 /**
- * 清爽白瓷就地编辑卡片（圆角轻盈、直白友好、无弹窗）。
+ * 清爽现代的画册就地编辑卡片（无弹窗、无刺眼蓝色系统下划线）。
  */
 @Composable
 private fun MuseumExhibitEditorCard(
@@ -1012,19 +1066,19 @@ private fun MuseumExhibitEditorCard(
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val cardShape = RoundedCornerShape(22.dp)
+    val cardShape = RoundedCornerShape(16.dp)
     val layoutLabel = if (currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL) {
-        "竖版杂志风"
+        "竖版手账"
     } else {
-        "横版画册风"
+        "横版画册"
     }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(cardShape)
-            .background(ZineCardSurface)
-            .border(1.dp, ZineSoftBorder, cardShape)
+            .background(GalleryCardSurface)
+            .border(1.dp, GalleryHairline, cardShape)
             .padding(horizontal = 20.dp, vertical = 18.dp),
     ) {
         Row(
@@ -1036,23 +1090,21 @@ private fun MuseumExhibitEditorCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(ZineOrangeDot),
-                )
+                Canvas(modifier = Modifier.size(6.dp)) { drawCircle(AccentSunOrange) }
                 Text(
-                    text = "编辑小记",
-                    color = ZineInkTitle,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
+                    text = "PHOTO NOTE · 写点什么",
+                    color = InkMuted,
+                    fontFamily = LifeFonts.TechMono,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.8.sp,
                 )
             }
             Text(
                 text = layoutLabel,
-                color = ZineInkMuted,
+                color = AccentSoftMint,
+                fontWeight = FontWeight.Medium,
                 fontSize = 11.sp,
+                letterSpacing = 0.4.sp,
             )
         }
 
@@ -1061,8 +1113,9 @@ private fun MuseumExhibitEditorCard(
         // 1. 照片名字
         Text(
             text = "照片名字",
-            color = ZineInkMuted,
-            fontSize = 12.sp,
+            color = InkMuted,
+            fontSize = 11.sp,
+            letterSpacing = 0.5.sp,
         )
         Spacer(modifier = Modifier.height(6.dp))
         CuratorialInlineField(
@@ -1070,20 +1123,22 @@ private fun MuseumExhibitEditorCard(
             onValueChange = onTitleChange,
             placeholder = "给照片起个名字",
             textStyle = TextStyle(
-                color = ZineInkTitle,
+                color = InkTitle,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 19.sp,
+                letterSpacing = 0.4.sp,
             ),
             singleLine = true,
         )
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
-        // 2. 今天的小心情
+        // 2. 今日小心情
         Text(
-            text = "今天的小心情",
-            color = ZineInkMuted,
-            fontSize = 12.sp,
+            text = "今日小心情",
+            color = InkMuted,
+            fontSize = 11.sp,
+            letterSpacing = 0.5.sp,
         )
         Spacer(modifier = Modifier.height(6.dp))
         CuratorialInlineField(
@@ -1091,22 +1146,24 @@ private fun MuseumExhibitEditorCard(
             onValueChange = onNoteChange,
             placeholder = "写点今天的小心情吧…",
             textStyle = TextStyle(
-                color = ZineInkBody,
+                color = InkBody,
                 fontWeight = FontWeight.Normal,
                 fontSize = 15.sp,
-                lineHeight = 24.sp,
+                lineHeight = 25.sp,
+                letterSpacing = 0.2.sp,
             ),
             singleLine = false,
             minLines = 4,
         )
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
-        // 3. 拍摄标签
+        // 3. 胶片日期
         Text(
-            text = "拍摄标签",
-            color = ZineInkMuted,
-            fontSize = 12.sp,
+            text = "胶片日期",
+            color = InkMuted,
+            fontSize = 11.sp,
+            letterSpacing = 0.5.sp,
         )
         Spacer(modifier = Modifier.height(6.dp))
         CuratorialInlineField(
@@ -1114,7 +1171,7 @@ private fun MuseumExhibitEditorCard(
             onValueChange = onStampTextChange,
             placeholder = "2026.12.29 · 35MM",
             textStyle = TextStyle(
-                color = ZineInkBody,
+                color = InkBody,
                 fontFamily = LifeFonts.TechMono,
                 fontWeight = FontWeight.Medium,
                 fontSize = 12.sp,
@@ -1125,13 +1182,13 @@ private fun MuseumExhibitEditorCard(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        // 底部保存按钮
+        // 底部保存操作胶囊
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(999.dp))
-                .background(ZineInkTitle)
+                .background(InkTitle)
                 .pointerInput(Unit) {
                     detectTapGestures { onDone() }
                 }
@@ -1142,14 +1199,14 @@ private fun MuseumExhibitEditorCard(
                 color = Color.White,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp,
-                letterSpacing = 0.8.sp,
+                letterSpacing = 0.6.sp,
             )
         }
     }
 }
 
 /**
- * 清爽圆角内联输入框（使用活力橘光标与极细柔雾底线）。
+ * 清爽现代内联输入框（使用日光橘细光标与浅灰微细底线）。
  */
 @Composable
 private fun CuratorialInlineField(
@@ -1167,7 +1224,7 @@ private fun CuratorialInlineField(
             textStyle = textStyle,
             singleLine = singleLine,
             minLines = minLines,
-            cursorBrush = SolidColor(LifeColors.ElectricOrange),
+            cursorBrush = SolidColor(AccentSunOrange),
             decorationBox = { innerTextField ->
                 Box(
                     modifier = Modifier
@@ -1177,7 +1234,7 @@ private fun CuratorialInlineField(
                     if (value.isEmpty()) {
                         Text(
                             text = placeholder,
-                            style = textStyle.copy(color = ZineInkPlaceholder),
+                            style = textStyle.copy(color = InkPlaceholder),
                         )
                     }
                     innerTextField()
@@ -1189,7 +1246,7 @@ private fun CuratorialInlineField(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(0.8.dp)
-                .background(ZineSoftBorder),
+                .background(GalleryHairline),
         )
     }
 }
