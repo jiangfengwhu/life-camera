@@ -10,9 +10,9 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +39,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -57,10 +58,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -140,6 +143,13 @@ fun MuseumGalleryScreen(
     val singleOverscrollX = remember { Animatable(0f) }
     var isHorizontalDragging by remember { mutableStateOf(false) }
     var stageWidthPx by remember { mutableFloatStateOf(1080f) }
+    var rootTopYInRoot by remember { mutableFloatStateOf(0f) }
+    var stageTopYInRoot by remember { mutableFloatStateOf(0f) }
+    var stageBottomYInRoot by remember { mutableFloatStateOf(Float.MAX_VALUE) }
+
+    val latestMemoriesSize by rememberUpdatedState(memories.size)
+    val latestOnPullDownDragDelta by rememberUpdatedState(onPullDownDragDelta)
+    val latestOnPullDownDragEnd by rememberUpdatedState(onPullDownDragEnd)
 
     // 外部索引变更（例如拍照新挂画至 index 0 或删除照片）时平滑同步圆柱位置
     LaunchedEffect(safeIndex, memories.size) {
@@ -169,6 +179,8 @@ fun MuseumGalleryScreen(
         }
     }
 
+    val latestAnimateToSlot by rememberUpdatedState(::animateToSlot)
+
     val activeDevelopGlow = remember(developingRecordId, developProgress) {
         if (developingRecordId == null) {
             0f
@@ -180,6 +192,9 @@ fun MuseumGalleryScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                rootTopYInRoot = coords.positionInRoot().y
+            }
             .starlightHeadlinerBackground(
                 timeSeconds = timeSeconds,
                 tiltX = tiltX,
@@ -187,21 +202,124 @@ fun MuseumGalleryScreen(
                 dimAmount = dimAmount,
                 developGlow = activeDevelopGlow,
             )
-            // 展墙任意空白区双向拖拽 1:1 实时跟手拉出/推回迷你朱红 Pico Cam
+            // 统一 touchSlop 方向锁定手势调度（Initial 通道）：
+            // - 手指按下与未超过 touchSlop 的短按绝不消费事件，确保中央画框/铭牌/侧边/徽章胶囊 100% 灵敏点击；
+            // - |dx| > touchSlop && |dx| > |dy|（在 3D 展墙区域内）锁定横向 3D 圆柱旋转；
+            // - dy > touchSlop && |dy| > |dx| 锁定纵向 1:1 实时跟手下拉迷你朱红 Pico Cam。
             .pointerInput(Unit) {
-                val velocityTracker = VelocityTracker()
-                detectVerticalDragGestures(
-                    onDragStart = { velocityTracker.resetTracking() },
-                    onVerticalDrag = { change, dragAmount ->
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial,
+                    )
+                    val downRootY = rootTopYInRoot + down.position.y
+                    val startedInStage = downRootY in stageTopYInRoot..stageBottomYInRoot
+
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var lockedAxis = GalleryGestureAxis.NONE
+                    val velocityTracker = VelocityTracker().apply {
+                        addPosition(down.uptimeMillis, down.position)
+                    }
+
+                    while (true) {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                        val pressedCount = event.changes.count { it.pressed }
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null || !change.pressed || pressedCount >= 2) {
+                            when (lockedAxis) {
+                                GalleryGestureAxis.HORIZONTAL_CYLINDER -> {
+                                    isHorizontalDragging = false
+                                    val count = latestMemoriesSize
+                                    if (count <= 1) {
+                                        scope.launch {
+                                            singleOverscrollX.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                    stiffness = 460f,
+                                                ),
+                                            )
+                                        }
+                                    } else {
+                                        val vx = if (pressedCount >= 2) 0f else velocityTracker.calculateVelocity().x
+                                        val targetIdx = CylindricalWallPhysics.resolveTargetIndex(
+                                            currentPos = scrollPosition.value,
+                                            velocityPxPerSec = vx,
+                                            itemCount = count,
+                                        )
+                                        latestAnimateToSlot(targetIdx)
+                                    }
+                                }
+                                GalleryGestureAxis.VERTICAL_PULL_DOWN -> {
+                                    val vy = if (pressedCount >= 2) 0f else velocityTracker.calculateVelocity().y
+                                    latestOnPullDownDragEnd(vy)
+                                }
+                                GalleryGestureAxis.NONE, GalleryGestureAxis.IGNORED -> Unit
+                            }
+                            break
+                        }
+
+                        val delta = change.position - change.previousPosition
+                        totalDx += delta.x
+                        totalDy += delta.y
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        onPullDownDragDelta(dragAmount)
-                    },
-                    onDragEnd = {
-                        val vy = velocityTracker.calculateVelocity().y
-                        onPullDownDragEnd(vy)
-                    },
-                    onDragCancel = { onPullDownDragEnd(0f) },
-                )
+
+                        if (lockedAxis == GalleryGestureAxis.NONE) {
+                            val resolved = GalleryGestureLockContract.resolveAxis(
+                                totalDx = totalDx,
+                                totalDy = totalDy,
+                                touchSlopPx = touchSlop,
+                                allowHorizontal = startedInStage,
+                            )
+                            if (resolved == GalleryGestureAxis.IGNORED) {
+                                // 非目标方向（例如向上滑动）：不消费事件直接退出
+                                break
+                            }
+                            if (resolved != GalleryGestureAxis.NONE) {
+                                lockedAxis = resolved
+                                if (lockedAxis == GalleryGestureAxis.HORIZONTAL_CYLINDER) {
+                                    isHorizontalDragging = true
+                                }
+                                change.consume()
+                                // 首次锁定时平滑衔接已累计的位移
+                                if (lockedAxis == GalleryGestureAxis.HORIZONTAL_CYLINDER) {
+                                    val count = latestMemoriesSize
+                                    if (count <= 1) {
+                                        val damped = (totalDx * 0.14f).coerceIn(-22f, 22f)
+                                        scope.launch { singleOverscrollX.snapTo(damped) }
+                                    } else {
+                                        val dragStepPx = (stageWidthPx * CylindricalWallPhysics.DRAG_STEP_WIDTH_RATIO)
+                                            .coerceAtLeast(1f)
+                                        val nextPos = (scrollPosition.value - delta.x / dragStepPx)
+                                            .coerceIn(-0.22f, (count - 1) + 0.22f)
+                                        scope.launch { scrollPosition.snapTo(nextPos) }
+                                    }
+                                } else if (lockedAxis == GalleryGestureAxis.VERTICAL_PULL_DOWN) {
+                                    latestOnPullDownDragDelta(delta.y)
+                                }
+                            }
+                        } else {
+                            change.consume()
+                            if (lockedAxis == GalleryGestureAxis.HORIZONTAL_CYLINDER) {
+                                val count = latestMemoriesSize
+                                if (count <= 1) {
+                                    val damped = (totalDx * 0.14f).coerceIn(-22f, 22f)
+                                    scope.launch { singleOverscrollX.snapTo(damped) }
+                                } else {
+                                    val dragStepPx = (stageWidthPx * CylindricalWallPhysics.DRAG_STEP_WIDTH_RATIO)
+                                        .coerceAtLeast(1f)
+                                    val nextPos = (scrollPosition.value - delta.x / dragStepPx)
+                                        .coerceIn(-0.22f, (count - 1) + 0.22f)
+                                    scope.launch { scrollPosition.snapTo(nextPos) }
+                                }
+                            } else if (lockedAxis == GalleryGestureAxis.VERTICAL_PULL_DOWN) {
+                                latestOnPullDownDragDelta(delta.y)
+                            }
+                        }
+                    }
+                }
             },
     ) {
         // 内部展厅内容随迷你 Pico Cam 底缘 1:1 同步下移（零割裂空隙、背景星空不动零抖动）
@@ -280,65 +398,9 @@ fun MuseumGalleryScreen(
                     .padding(bottom = 22.dp)
                     .onGloballyPositioned { coords ->
                         stageWidthPx = coords.size.width.toFloat().coerceAtLeast(1f)
-                    }
-                    .pointerInput(memories.size) {
-                        var totalDragX = 0f
-                        val velocityTracker = VelocityTracker()
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                totalDragX = 0f
-                                isHorizontalDragging = true
-                                velocityTracker.resetTracking()
-                            },
-                            onHorizontalDrag = { change, dragAmount ->
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                totalDragX += dragAmount
-                                if (memories.size <= 1) {
-                                    val damped = (totalDragX * 0.14f).coerceIn(-22f, 22f)
-                                    scope.launch { singleOverscrollX.snapTo(damped) }
-                                } else {
-                                    val dragStepPx = (stageWidthPx * CylindricalWallPhysics.DRAG_STEP_WIDTH_RATIO)
-                                        .coerceAtLeast(1f)
-                                    val nextPos = (scrollPosition.value - dragAmount / dragStepPx)
-                                        .coerceIn(-0.22f, memories.lastIndex + 0.22f)
-                                    scope.launch { scrollPosition.snapTo(nextPos) }
-                                }
-                            },
-                            onDragEnd = {
-                                isHorizontalDragging = false
-                                if (memories.size <= 1) {
-                                    scope.launch {
-                                        singleOverscrollX.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                                stiffness = 460f,
-                                            ),
-                                        )
-                                    }
-                                } else {
-                                    val vx = velocityTracker.calculateVelocity().x
-                                    val targetIdx = CylindricalWallPhysics.resolveTargetIndex(
-                                        currentPos = scrollPosition.value,
-                                        velocityPxPerSec = vx,
-                                        itemCount = memories.size,
-                                    )
-                                    animateToSlot(targetIdx)
-                                }
-                                totalDragX = 0f
-                            },
-                            onDragCancel = {
-                                isHorizontalDragging = false
-                                totalDragX = 0f
-                                scope.launch {
-                                    singleOverscrollX.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 460f))
-                                    if (memories.isNotEmpty()) {
-                                        val snapIdx = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
-                                        scrollPosition.animateTo(snapIdx.toFloat(), CylindricalWallPhysics.SnapSpring)
-                                    }
-                                }
-                            },
-                        )
+                        val b = coords.boundsInRoot()
+                        stageTopYInRoot = b.top
+                        stageBottomYInRoot = b.bottom
                     },
             ) {
                 if (memories.isEmpty()) {
@@ -366,6 +428,7 @@ fun MuseumGalleryScreen(
                             moment = null,
                             tiltX = tiltX,
                             tiltY = tiltY,
+                            onClick = onTriggerPullDownCamera,
                         )
                     }
                 } else {
@@ -458,12 +521,43 @@ fun MuseumGalleryScreen(
                                     alpha = plaqueAlpha
                                 },
                             ) {
+                                // 显影期间在画框下方呈现轻盈星银微标「正在显影 ✨」，完成后无痕退去并显现照片铭牌（零 fadeIn/fadeOut/Crossfade）
+                                val developBadgeVis = if (isDeveloping) {
+                                    (1f - ((developProgress - 0.86f) / 0.14f).coerceIn(0f, 1f))
+                                } else {
+                                    0f
+                                }
+                                val plaqueVis = if (isDeveloping) {
+                                    ((developProgress - 0.82f) / 0.18f).coerceIn(0f, 1f)
+                                } else {
+                                    1f
+                                }
                                 MuseumBrassPlaque(
                                     record = record,
                                     moment = moment,
                                     tiltX = if (isCenterSlot) tiltX else 0f,
                                     tiltY = if (isCenterSlot) tiltY else 0f,
+                                    onClick = {
+                                        if (isCenterSlot) {
+                                            onSelectExhibit(record)
+                                        } else {
+                                            animateToSlot(slotIndex)
+                                        }
+                                    },
+                                    modifier = Modifier.graphicsLayer {
+                                        alpha = plaqueVis
+                                        translationY = (1f - plaqueVis) * 6.dp.toPx()
+                                    },
                                 )
+                                if (developBadgeVis > 0.005f) {
+                                    DevelopingStarlightBadge(
+                                        progress = developProgress,
+                                        modifier = Modifier.graphicsLayer {
+                                            alpha = developBadgeVis
+                                            translationY = -(1f - developBadgeVis) * 6.dp.toPx()
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -777,6 +871,103 @@ private fun MuseumHeaderBrassBadgePill(
             letterSpacing = 0.4.sp,
         )
     }
+}
+
+/**
+ * 显影期间悬浮于画框正下方的轻盈星银微标：`正在显影 ✨`（随显影进度呼吸微亮，完成后无痕退去）。
+ */
+@Composable
+private fun DevelopingStarlightBadge(
+    progress: Float,
+    modifier: Modifier = Modifier,
+) {
+    val pillShape = RoundedCornerShape(999.dp)
+    val pulse = sin(progress.coerceIn(0f, 1f) * PI * 2.0).toFloat().let { 0.5f + 0.5f * it }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = modifier
+            .clip(pillShape)
+            .drawBehind {
+                val r = size.height * 0.5f
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF1A243A).copy(alpha = 0.90f),
+                            Color(0xFF101727).copy(alpha = 0.92f),
+                        ),
+                    ),
+                    cornerRadius = CornerRadius(r, r),
+                )
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xFFCFE4FF).copy(alpha = 0.36f + 0.24f * pulse),
+                            Color(0xFFFFE4A8).copy(alpha = 0.42f + 0.22f * pulse),
+                            Color(0xFFCFE4FF).copy(alpha = 0.36f + 0.24f * pulse),
+                        ),
+                    ),
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+            }
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    ) {
+        Canvas(modifier = Modifier.size(6.dp)) {
+            drawCircle(
+                color = Color(0xFFCFE4FF).copy(alpha = 0.65f + 0.35f * pulse),
+                radius = size.minDimension * 0.5f,
+            )
+        }
+        Text(
+            text = "正在显影 ✨",
+            color = Color(0xFFEAF2FF),
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.5.sp,
+            letterSpacing = 0.6.sp,
+        )
+    }
+}
+
+/**
+ * 3D 圆柱画廊 touchSlop 方向锁定协议（支持 JVM 单元测试校验）：
+ * - 手指按下及总位移未超过 `touchSlopPx` 时返回 `NONE`（绝不消费，让中央画框与铭牌短按 100% 穿透）；
+ * - 超过 `touchSlopPx` 且 `|dx| > |dy|`（在展墙区域内）锁定 `HORIZONTAL_CYLINDER` 驱动 3D 圆柱旋转；
+ * - 超过 `touchSlopPx` 且 `dy > 0`、` |dy| > |dx|` 锁定 `VERTICAL_PULL_DOWN` 驱动顶部下拉迷你 Pico Cam。
+ */
+internal enum class GalleryGestureAxis {
+    NONE,
+    HORIZONTAL_CYLINDER,
+    VERTICAL_PULL_DOWN,
+    IGNORED,
+}
+
+internal object GalleryGestureLockContract {
+    fun resolveAxis(
+        totalDx: Float,
+        totalDy: Float,
+        touchSlopPx: Float,
+        allowHorizontal: Boolean = true,
+    ): GalleryGestureAxis {
+        val slop = touchSlopPx.coerceAtLeast(1f)
+        val absDx = abs(totalDx)
+        val absDy = abs(totalDy)
+        if (absDx <= slop && absDy <= slop) {
+            return GalleryGestureAxis.NONE
+        }
+        return when {
+            absDx > slop && absDx > absDy -> {
+                if (allowHorizontal) GalleryGestureAxis.HORIZONTAL_CYLINDER else GalleryGestureAxis.IGNORED
+            }
+            totalDy > slop && absDy > absDx -> GalleryGestureAxis.VERTICAL_PULL_DOWN
+            absDy > slop && absDy >= absDx -> GalleryGestureAxis.IGNORED
+            else -> GalleryGestureAxis.NONE
+        }
+    }
+
+    fun shouldPassThroughTap(totalDx: Float, totalDy: Float, touchSlopPx: Float): Boolean =
+        resolveAxis(totalDx, totalDy, touchSlopPx, allowHorizontal = true) == GalleryGestureAxis.NONE
 }
 
 /**

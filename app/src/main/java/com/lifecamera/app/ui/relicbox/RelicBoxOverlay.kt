@@ -382,32 +382,40 @@ fun RelicBoxOverlay(
                                                 drawCircle(
                                                     brush = Brush.radialGradient(
                                                         colors = listOf(
-                                                            Color(0xFF151C2C),
-                                                            Color(0xFF0C101B),
+                                                            Color(0xFF172034),
+                                                            Color(0xFF0D1220),
                                                             Color(0xFF070A12),
                                                         ),
                                                         center = Offset(size.width * 0.56f, size.height * 0.56f),
                                                         radius = size.minDimension * 0.66f,
                                                     )
                                                 )
-                                                // 极简星银空位标识：细软星银内圈 + 居中极简十字微标
-                                                val markColor = Color(0xFF566482)
+                                                // 极简星银空位微光描边圆环 + 居中极简十字微标
                                                 drawCircle(
-                                                    color = markColor.copy(alpha = 0.42f),
-                                                    radius = size.minDimension * 0.30f,
+                                                    brush = Brush.linearGradient(
+                                                        colors = listOf(
+                                                            Color(0xFFCFE4FF).copy(alpha = 0.42f),
+                                                            Color(0xFF6B7FA6).copy(alpha = 0.24f),
+                                                            Color(0xFFFFE4A8).copy(alpha = 0.34f),
+                                                        ),
+                                                        start = Offset(0f, 0f),
+                                                        end = Offset(size.width, size.height),
+                                                    ),
+                                                    radius = size.minDimension * 0.32f,
                                                     center = center,
-                                                    style = Stroke(width = 0.9.dp.toPx()),
+                                                    style = Stroke(width = 1.05.dp.toPx()),
                                                 )
+                                                val markColor = Color(0xFFA2B5D9)
                                                 val arm = 5.5.dp.toPx()
-                                                val sw = 1.3.dp.toPx()
+                                                val sw = 1.35.dp.toPx()
                                                 drawLine(
-                                                    color = markColor.copy(alpha = 0.72f),
+                                                    color = markColor.copy(alpha = 0.78f),
                                                     start = Offset(center.x - arm, center.y),
                                                     end = Offset(center.x + arm, center.y),
                                                     strokeWidth = sw,
                                                 )
                                                 drawLine(
-                                                    color = markColor.copy(alpha = 0.72f),
+                                                    color = markColor.copy(alpha = 0.78f),
                                                     start = Offset(center.x, center.y - arm),
                                                     end = Offset(center.x, center.y + arm),
                                                     strokeWidth = sw,
@@ -418,7 +426,7 @@ fun RelicBoxOverlay(
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
                                     text = "等你发现",
-                                    color = Color(0xFF7D88A1),
+                                    color = Color(0xFF96A3BD),
                                     fontWeight = FontWeight.Normal,
                                     fontSize = 11.sp,
                                     maxLines = 1,
@@ -543,21 +551,53 @@ private fun UnlockedBadgeSlotCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(CircleShape)
-                .border(1.4.dp, rarity.plaqueBorder.copy(alpha = 0.85f), CircleShape),
+                .border(
+                    width = 1.5.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            rarity.highlightRim.copy(alpha = 0.92f),
+                            rarity.plaqueBorder.copy(alpha = 0.78f),
+                            rarity.highlightRim.copy(alpha = 0.55f),
+                        ),
+                    ),
+                    shape = CircleShape,
+                ),
         ) {
             RecessedCircularWell(
                 wellPadding = 7.dp,
                 darkVelvet = true,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                MedallionCoin(
-                    moment = moment,
-                    tiltX = tiltX,
-                    tiltY = tiltY,
-                    elevationDp = 8f,
-                    inscriptionYear = entry.inscriptionYear,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            // 珠宝展柜顶置微聚光高光晕，衬托深色绒面上 3D 金属徽章的璀璨质感
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        rarity.highlightRim.copy(alpha = 0.34f),
+                                        rarity.plaqueBorder.copy(alpha = 0.14f),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(size.width * 0.44f, size.height * 0.36f),
+                                    radius = size.minDimension * 0.62f,
+                                ),
+                                radius = size.minDimension * 0.62f,
+                                center = Offset(size.width * 0.44f, size.height * 0.36f),
+                            )
+                        },
+                ) {
+                    MedallionCoin(
+                        moment = moment,
+                        tiltX = tiltX,
+                        tiltY = tiltY,
+                        elevationDp = 8f,
+                        inscriptionYear = entry.inscriptionYear,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.height(6.dp))

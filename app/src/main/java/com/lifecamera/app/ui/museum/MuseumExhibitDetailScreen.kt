@@ -88,12 +88,12 @@ import java.util.Date
 import java.util.Locale
 
 private val GalleryPaperBg = Color(0xFF070910)
-private val GalleryCardSurface = Color(0xFF121725)
-private val GalleryHairline = Color(0xFF252E44)
-private val InkTitle = Color(0xFFF6F7FB)
-private val InkBody = Color(0xFFD5DCE8)
-private val InkMuted = Color(0xFFA5AEBE)
-private val InkPlaceholder = Color(0xFF6E788D)
+private val GalleryCardSurface = Color(0xFF131929)
+private val GalleryHairline = Color(0xFF2E3954)
+private val InkTitle = Color(0xFFF7F9FD)
+private val InkBody = Color(0xFFDEE5F2)
+private val InkMuted = Color(0xFFB4BED0)
+private val InkPlaceholder = Color(0xFF8C97AE)
 private val AccentSunOrange = Color(0xFFFF6B3D)
 private val AccentSoftMint = Color(0xFF4BE3C1)
 private val AccentMistBlue = Color(0xFF7FB2E5)
@@ -670,7 +670,7 @@ private fun MuseumExhibitTopBar(
             }
             Text(
                 text = if (isEditing) "取消" else "返回",
-                color = if (isEditing) InkMuted else InkTitle,
+                color = if (isEditing) InkBody else InkTitle,
                 fontWeight = FontWeight.Medium,
                 fontSize = 14.sp,
                 letterSpacing = 0.4.sp,
@@ -694,8 +694,8 @@ private fun MuseumExhibitTopBar(
                         Modifier.background(AccentSunOrange)
                     } else {
                         Modifier
-                            .background(GalleryCardSurface)
-                            .border(1.dp, GalleryHairline, actionShape)
+                            .background(Color(0xFF1A2338))
+                            .border(1.dp, Color(0xFF3B4A6B), actionShape)
                     }
                 )
                 .pointerInput(isEditing) {
@@ -756,9 +756,14 @@ private fun SegmentedOptionChip(
 ) {
     val chipShape = RoundedCornerShape(999.dp)
     val bgColor by animateColorAsState(
-        targetValue = if (selected) Color(0xFF20283D) else Color.Transparent,
+        targetValue = if (selected) Color(0xFF25314C) else Color.Transparent,
         animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "segment_bg_$label",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) Color(0xFF44567E) else Color.Transparent,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "segment_border_$label",
     )
     val textColor by animateColorAsState(
         targetValue = if (selected) InkTitle else InkMuted,
@@ -770,6 +775,7 @@ private fun SegmentedOptionChip(
         modifier = Modifier
             .clip(chipShape)
             .background(bgColor)
+            .border(0.8.dp, borderColor, chipShape)
             .pointerInput(selected) {
                 detectTapGestures { onClick() }
             }
@@ -818,12 +824,12 @@ private fun ExhibitMatThemeSelectorRow(
             val pressScale = remember(theme.key) { Animatable(1f) }
             val chipShape = RoundedCornerShape(999.dp)
             val chipBg by animateColorAsState(
-                targetValue = if (selected) Color(0xFF1D2538) else Color(0xFF101522).copy(alpha = 0.88f),
+                targetValue = if (selected) Color(0xFF212C45) else Color(0xFF121828).copy(alpha = 0.92f),
                 animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
                 label = "theme_chip_bg_${theme.key}",
             )
             val chipBorder by animateColorAsState(
-                targetValue = if (selected) AccentSoftMint.copy(alpha = 0.72f) else GalleryHairline,
+                targetValue = if (selected) AccentSoftMint.copy(alpha = 0.85f) else GalleryHairline,
                 animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
                 label = "theme_chip_border_${theme.key}",
             )
@@ -870,7 +876,7 @@ private fun ExhibitMatThemeSelectorRow(
                         .size(10.dp)
                         .clip(CircleShape)
                         .background(theme.swatchColor)
-                        .border(0.8.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+                        .border(0.9.dp, Color.White.copy(alpha = 0.45f), CircleShape),
                 )
                 Text(
                     text = theme.displayLabel,
@@ -1030,7 +1036,7 @@ private fun HorizontalExhibitEditorialSection(
                 ) {
                     Text(
                         text = "FILM STAMP",
-                        color = InkMuted.copy(alpha = 0.78f),
+                        color = InkMuted.copy(alpha = 0.90f),
                         fontFamily = LifeFonts.TechMono,
                         fontSize = 9.sp,
                         letterSpacing = 1.0.sp,
@@ -1305,7 +1311,7 @@ fun VerticalCuratorialText(
                             }
                             Text(
                                 text = "POSTCARD",
-                                color = InkMuted.copy(alpha = 0.72f),
+                                color = InkMuted.copy(alpha = 0.88f),
                                 fontFamily = LifeFonts.TechMono,
                                 fontWeight = FontWeight.Medium,
                                 fontSize = 7.5.sp,
@@ -1644,13 +1650,19 @@ private fun MuseumExhibitEditorCard(
 
         if (onDelete != null) {
             Spacer(modifier = Modifier.height(10.dp))
+            val deleteShape = RoundedCornerShape(999.dp)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(deleteShape)
                     .background(
-                        if (confirmDeleteArmed) Color(0xFF2D1519) else Color.Transparent,
+                        if (confirmDeleteArmed) Color(0xFF3E1820) else Color(0xFF191D2D),
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (confirmDeleteArmed) Color(0xFFFF6B5B) else Color(0xFF3B3040),
+                        shape = deleteShape,
                     )
                     .pointerInput(confirmDeleteArmed, onDelete) {
                         detectTapGestures {
@@ -1661,13 +1673,13 @@ private fun MuseumExhibitEditorCard(
                             }
                         }
                     }
-                    .padding(vertical = 9.dp),
+                    .padding(vertical = 10.dp),
             ) {
                 Text(
                     text = if (confirmDeleteArmed) "再点一次移除这张照片" else "移除照片",
-                    color = if (confirmDeleteArmed) Color(0xFFFF7A6B) else InkMuted,
+                    color = if (confirmDeleteArmed) Color(0xFFFF9A8E) else Color(0xFFD6B8C0),
                     fontWeight = if (confirmDeleteArmed) FontWeight.SemiBold else FontWeight.Medium,
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
                     letterSpacing = 0.4.sp,
                 )
             }

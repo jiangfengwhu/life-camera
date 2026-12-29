@@ -508,13 +508,13 @@ fun RecessedCircularWell(
                         radius = r,
                         center = center,
                     )
-                    val rimStroke = 1.2.dp.toPx()
+                    val rimStroke = 1.25.dp.toPx()
                     drawCircle(
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                Color(0xFF05070D).copy(alpha = 0.85f),
-                                Color(0xFF202A42).copy(alpha = 0.55f),
-                                Color(0xFF47577A).copy(alpha = 0.48f),
+                                Color(0xFF151C2D).copy(alpha = 0.90f),
+                                Color(0xFF344366).copy(alpha = 0.68f),
+                                Color(0xFFCFE4FF).copy(alpha = 0.34f),
                             ),
                             start = Offset(size.width * 0.12f, size.height * 0.12f),
                             end = Offset(size.width * 0.88f, size.height * 0.88f),

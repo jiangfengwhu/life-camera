@@ -1649,43 +1649,44 @@ class LifeCameraUnitTest {
     @Test
     fun twoStagePullDownContractEnforcesThresholdHapticCrossingAndMicroCopy() {
         val contract = com.lifecamera.app.ui.camera.TwoStagePullDownContract
-        // 1. 第二段切换专业模式阈值优化为更轻快顺手的 88dp，且支持轻快甩滑速度 > 850f
-        assertEquals(88f, contract.STAGE2_PRO_THRESHOLD_DP, 0.001f)
-        assertEquals(850f, contract.STAGE2_FLICK_VELOCITY_THRESHOLD_PX, 0.001f)
+        // 1. 第二段切换专业模式阈值精修为更轻快跟手的 80dp，且支持轻快下甩速度 > 750f
+        assertEquals(80f, contract.STAGE2_PRO_THRESHOLD_DP, 0.001f)
+        assertEquals(240f, contract.STAGE2_FULL_DRAG_RANGE_DP, 0.001f)
+        assertEquals(750f, contract.STAGE2_FLICK_VELOCITY_THRESHOLD_PX, 0.001f)
 
-        // 2. 低于阈值提示「继续下拉切专业相机」，达到/超过 88dp 切换为「松手进入专业相机 ✨」
+        // 2. 低于阈值提示「继续下拉切专业相机」，达到/超过 80dp 切换为「松手进入专业相机 ✨」
         assertFalse(contract.hasReachedProThreshold(0f))
-        assertFalse(contract.hasReachedProThreshold(87.5f))
-        assertEquals("继续下拉切专业相机", contract.computeHintText(44f))
-        assertEquals(0.5f, contract.computeThresholdRatio(44f), 0.001f)
+        assertFalse(contract.hasReachedProThreshold(79.5f))
+        assertEquals("继续下拉切专业相机", contract.computeHintText(40f))
+        assertEquals(0.5f, contract.computeThresholdRatio(40f), 0.001f)
 
-        assertTrue(contract.hasReachedProThreshold(88f))
+        assertTrue(contract.hasReachedProThreshold(80f))
         assertTrue(contract.hasReachedProThreshold(140f))
-        assertEquals("松手进入专业相机 ✨", contract.computeHintText(88f))
+        assertEquals("松手进入专业相机 ✨", contract.computeHintText(80f))
         assertEquals(1.0f, contract.computeThresholdRatio(120f), 0.001f)
 
-        // 3. 跨阈值触觉阻尼咔哒仅在穿越 88dp 时双向触发
+        // 3. 跨阈值触觉阻尼咔哒仅在穿越 80dp 时双向触发
         assertFalse(contract.didCrossProThreshold(20f, 70f))
-        assertTrue(contract.didCrossProThreshold(80f, 90f))
-        assertTrue(contract.didCrossProThreshold(95f, 84f))
-        assertFalse(contract.didCrossProThreshold(96f, 130f))
+        assertTrue(contract.didCrossProThreshold(75f, 82f))
+        assertTrue(contract.didCrossProThreshold(86f, 76f))
+        assertFalse(contract.didCrossProThreshold(88f, 130f))
 
         // 4. 下拉距离到 proExpandAnim 进度严格单调递增且处于 [0f, 1f]
         var prev = -1f
-        for (dp in listOf(0f, 30f, 60f, 88f, 160f, 264f, 360f)) {
+        for (dp in listOf(0f, 30f, 60f, 80f, 160f, 240f, 320f)) {
             val p = contract.computeProProgressFromPullDp(dp)
             assertTrue("进度应单调不减 (dp=$dp)", p >= prev)
             assertTrue("进度应在 [0,1] (dp=$dp)", p in 0f..1f)
             prev = p
         }
         assertEquals(0f, contract.computeProProgressFromPullDp(0f), 0.0001f)
-        assertEquals(1f, contract.computeProProgressFromPullDp(264f), 0.0001f)
+        assertEquals(1f, contract.computeProProgressFromPullDp(240f), 0.0001f)
 
-        // 5. 松手决策：未达阈值且速度 <= 850f 不切 Pro，达 88dp 或甩滑 velocityY > 850f 切 Pro
-        assertFalse(contract.shouldExpandToPro(extraPullDp = 44f, currentProProgress = 0.16f, velocityY = 400f))
-        assertFalse(contract.shouldExpandToPro(extraPullDp = 60f, currentProProgress = 0.22f, velocityY = 850f))
-        assertTrue(contract.shouldExpandToPro(extraPullDp = 88f, currentProProgress = 0.33f, velocityY = 0f))
-        assertTrue(contract.shouldExpandToPro(extraPullDp = 24f, currentProProgress = 0.09f, velocityY = 860f))
+        // 5. 松手决策：未达阈值且速度 <= 750f 不切 Pro，达 80dp 或甩滑 velocityY > 750f 切 Pro
+        assertFalse(contract.shouldExpandToPro(extraPullDp = 40f, currentProProgress = 0.16f, velocityY = 400f))
+        assertFalse(contract.shouldExpandToPro(extraPullDp = 60f, currentProProgress = 0.25f, velocityY = 750f))
+        assertTrue(contract.shouldExpandToPro(extraPullDp = 80f, currentProProgress = 0.333f, velocityY = 0f))
+        assertTrue(contract.shouldExpandToPro(extraPullDp = 24f, currentProProgress = 0.10f, velocityY = 760f))
     }
 
     @Test
@@ -1868,10 +1869,18 @@ class LifeCameraUnitTest {
     fun inFrameDevelopContractAndRepositoryAttachBadgeSupportZeroPopupDevelop() {
         val contract = com.lifecamera.app.InFrameDevelopContract
         assertFalse("拍完瞬间直回星空展墙，禁止再弹出独立暗房弹窗", contract.shouldShowLegacyDarkroomOverlay)
-        assertEquals(1100, contract.DEVELOP_DURATION_MS)
+        assertEquals(1350, contract.DEVELOP_DURATION_MS)
+        assertEquals(120L, contract.DEVELOP_START_DELAY_MS)
         assertEquals(0f, contract.computeDevelopGlow(0f), 0.001f)
         assertEquals(1f, contract.computeDevelopGlow(0.5f), 0.001f)
         assertEquals(0f, contract.computeDevelopGlow(1f), 0.001f)
+
+        // 校验 AGSL Mode 2 星光柔辉扫光线契约：零 dFdx/dFdy 且严格 Premultiplied Alpha
+        val developSrc = DarkroomDevelopShader.SOURCE
+        assertTrue("应包含星光柔辉扫光线计算", developSrc.contains("starlightScanline"))
+        assertTrue("应严格采用 Premultiplied Alpha 输出", developSrc.contains("premulRgb"))
+        assertFalse("AGSL 严禁 dFdx", developSrc.contains("dFdx"))
+        assertFalse("AGSL 严禁 dFdy", developSrc.contains("dFdy"))
 
         val tempDir = File(System.getProperty("java.io.tmpdir"), "life_camera_attach_badge_${System.nanoTime()}")
         tempDir.mkdirs()
@@ -1938,6 +1947,48 @@ class LifeCameraUnitTest {
             assertEquals("进度 $p 时红相机底沿与展墙顶沿必须 1:1 零缝隙衔接", galleryTopY, picoBottomY, 0.01f)
             assertEquals(p * picoH, picoBottomY, 0.01f)
         }
+    }
+
+    @Test
+    fun galleryGestureLockContractPreventsTapAndDragConflicts() {
+        val lock = com.lifecamera.app.ui.museum.GalleryGestureLockContract
+        val slop = 24f
+
+        // 1. 位移未超过 touchSlop（短按/轻微抖动）：绝不锁定或拦截，100% 穿透给画框与铭牌点击
+        assertTrue(lock.shouldPassThroughTap(0f, 0f, slop))
+        assertTrue(lock.shouldPassThroughTap(12f, -10f, slop))
+        assertTrue(lock.shouldPassThroughTap(24f, 24f, slop))
+        assertEquals(
+            com.lifecamera.app.ui.museum.GalleryGestureAxis.NONE,
+            lock.resolveAxis(totalDx = 18f, totalDy = 15f, touchSlopPx = slop),
+        )
+
+        // 2. 横向位移超过 touchSlop 且 |dx| > |dy|：锁定 3D 圆柱水平旋转
+        assertEquals(
+            com.lifecamera.app.ui.museum.GalleryGestureAxis.HORIZONTAL_CYLINDER,
+            lock.resolveAxis(totalDx = 36f, totalDy = 10f, touchSlopPx = slop, allowHorizontal = true),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.museum.GalleryGestureAxis.HORIZONTAL_CYLINDER,
+            lock.resolveAxis(totalDx = -42f, totalDy = -12f, touchSlopPx = slop, allowHorizontal = true),
+        )
+        // 顶栏区域（allowHorizontal = false）横向滑动忽略不消费
+        assertEquals(
+            com.lifecamera.app.ui.museum.GalleryGestureAxis.IGNORED,
+            lock.resolveAxis(totalDx = 36f, totalDy = 8f, touchSlopPx = slop, allowHorizontal = false),
+        )
+
+        // 3. 向下位移超过 touchSlop 且 |dy| > |dx|：锁定纵向 1:1 下拉 Pico Cam
+        assertEquals(
+            com.lifecamera.app.ui.museum.GalleryGestureAxis.VERTICAL_PULL_DOWN,
+            lock.resolveAxis(totalDx = 8f, totalDy = 32f, touchSlopPx = slop),
+        )
+
+        // 4. 向上滑动超过 touchSlop 且 |dy| >= |dx|：不误触发下拉，直接忽略
+        assertEquals(
+            com.lifecamera.app.ui.museum.GalleryGestureAxis.IGNORED,
+            lock.resolveAxis(totalDx = 4f, totalDy = -34f, touchSlopPx = slop),
+        )
     }
 }
 

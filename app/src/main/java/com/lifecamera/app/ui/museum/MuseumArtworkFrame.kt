@@ -10,7 +10,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,7 +44,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -193,6 +193,21 @@ fun MuseumArtworkFrame(
     val animatedGrainTint by animateColorAsState(frameStyle.grainTint, frameColorSpec, label = "frame_grain_tint")
     val animatedMiterSeam by animateColorAsState(frameStyle.miterSeam, frameColorSpec, label = "frame_miter_seam")
 
+    val interactionSource = remember { MutableInteractionSource() }
+    val frameClickModifier = when {
+        record == null -> Modifier.clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = onEmptyFrameClick,
+        )
+        onArtworkClick != null -> Modifier.clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = { onArtworkClick(record) },
+        )
+        else -> Modifier
+    }
+
     Box(
         modifier = modifier
             .then(frameSharedModifier)
@@ -278,13 +293,7 @@ fun MuseumArtworkFrame(
                 rotationX = (-tiltY * 1.8f).coerceIn(-2.5f, 2.5f)
                 rotationY = (tiltX * 2.2f).coerceIn(-3.0f, 3.0f)
             }
-            .pointerInput(record?.id, onArtworkClick != null) {
-                if (record == null) {
-                    detectTapGestures { onEmptyFrameClick() }
-                } else if (onArtworkClick != null) {
-                    detectTapGestures { onArtworkClick(record) }
-                }
-            },
+            .then(frameClickModifier),
     ) {
         // 层 2–5：45° 斜接外框 + 拉丝黄铜内衬线 + 无酸棉纸卡纸 + 45° 斜切内窗倒角
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -530,7 +539,7 @@ fun MuseumArtworkFrame(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
-                // 首页 3D 画框内直接播放 AGSL 显影波动画（从朦胧星雾/未显影胶片态自下而上清晰浮现）
+                // 首页 3D 画框内直接播放 AGSL 星光月光显影波（Mode 2：自底向上推进 + 前沿星光柔辉扫光线）
                 if (clampedDevelop < 0.999f) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         developShader.setFloatUniform(
@@ -541,20 +550,8 @@ fun MuseumArtworkFrame(
                         developShader.setFloatUniform("uTime", developTimeSeconds)
                         developShader.setFloatUniform("uProgress", clampedDevelop)
                         developShader.setFloatUniform("uExposure", 0f)
-                        developShader.setFloatUniform("uMode", 1f)
+                        developShader.setFloatUniform("uMode", 2f)
                         drawRect(brush = developBrush)
-                        // 叠加柔和星空午夜雾感，与劳斯莱斯星空顶浑然一体
-                        val starMistAlpha = ((1f - clampedDevelop) * 0.42f).coerceIn(0f, 0.42f)
-                        if (starMistAlpha > 0.005f) {
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0xFF0D111C).copy(alpha = starMistAlpha * 0.55f),
-                                        Color(0xFF1B243A).copy(alpha = starMistAlpha),
-                                    ),
-                                ),
-                            )
-                        }
                     }
                 }
             } else {
@@ -674,6 +671,7 @@ fun MuseumBrassPlaque(
     tiltX: Float,
     tiltY: Float,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
     val plaqueText = remember(record?.id, record?.stampText, record?.timestampMillis) {
         if (record == null) {
@@ -687,12 +685,23 @@ fun MuseumBrassPlaque(
     }
 
     val plaqueShape = RoundedCornerShape(12.dp)
+    val plaqueInteraction = remember { MutableInteractionSource() }
+    val plaqueClickMod = if (onClick != null) {
+        Modifier.clickable(
+            interactionSource = plaqueInteraction,
+            indication = null,
+            onClick = onClick,
+        )
+    } else {
+        Modifier
+    }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
         modifier = modifier
             .clip(plaqueShape)
+            .then(plaqueClickMod)
             .drawBehind {
                 // 星空深邃悬浮底影
                 drawRoundRect(

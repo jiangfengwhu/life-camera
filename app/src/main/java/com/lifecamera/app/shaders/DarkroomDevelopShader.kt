@@ -66,7 +66,7 @@ object DarkroomDevelopShader {
                 float alpha = clamp(vignette * 0.18 + expDim + expLift * 0.42 + abs(grain) * 0.04, 0.0, 0.58);
                 float3 premulRgb = clamp(veilColor, 0.0, 1.0) * alpha;
                 return half4(half3(premulRgb), half(alpha));
-            } else {
+            } else if (uMode < 1.5) {
                 // 拍立得/富士胶片日光显影波（uProgress: 0 -> 清爽奶白/淡青暖潜影, 1 -> 清透鲜活实拍）
                 float p = clamp(uProgress, 0.0, 1.0);
                 if (p >= 0.999) {
@@ -118,6 +118,56 @@ object DarkroomDevelopShader {
 
                 // 严格 Premultiplied Alpha 输出，杜绝半透明区域 RGB 溢出色偏
                 float3 premulRgb = clamp(emulsionColor, 0.0, 1.0) * finalAlpha;
+                return half4(half3(premulRgb), half(finalAlpha));
+            } else {
+                // Mode 2：星空画框内月光洗片显影波（自底部 uv.y = 1.0 向顶部 uv.y = 0.0 柔和升起，前沿叠加极细腻星光柔辉扫光线）
+                float p = clamp(uProgress, 0.0, 1.0);
+                if (p >= 0.999) {
+                    return half4(0.0, 0.0, 0.0, 0.0);
+                }
+
+                // 细腻星夜药膜微涌波纹（纯解析无屏幕空间偏导）
+                float starNoise = valueNoise(float2(uv.x * 6.5 + uTime * 0.32, uv.y * 5.2 + uTime * 0.24));
+                float waveRipple = sin(uv.x * 8.5 + uTime * 2.1) * 0.012
+                    + cos(uv.x * 15.0 - uTime * 1.6) * 0.006
+                    + (starNoise - 0.5) * 0.014;
+
+                // 自画框底缘升起至顶缘（1.10 -> -0.14）
+                float waveFront = 1.10 - p * 1.24 + waveRipple;
+                // unrevealed = 1.0 表示波前上方尚未显影的朦胧星夜暗影区；0.0 表示波前下方已清晰浮现区
+                float unrevealed = 1.0 - smoothstep(waveFront - 0.15, waveFront + 0.12, uv.y);
+
+                // 显影前沿星光柔辉扫光线（锐利星银细核 + 宽柔月光晕 + 横向呼吸星芒）
+                float edgeEnv = smoothstep(0.0, 0.08, p) * (1.0 - smoothstep(0.86, 1.0, p));
+                float distToFront = uv.y - waveFront;
+                float scanCore = exp(-pow(distToFront * 48.0, 2.0)) * edgeEnv;
+                float scanHalo = exp(-pow(distToFront * 12.5, 2.0)) * edgeEnv;
+                float shimmer = 0.80 + 0.20 * sin(uv.x * 22.0 - uTime * 3.8);
+                float centerFocus = 0.72 + 0.28 * exp(-pow((uv.x - 0.5) * 2.2, 2.0));
+                float starlightScanline = (scanCore * 0.92 + scanHalo * 0.38) * shimmer * centerFocus;
+
+                // 朦胧星夜暗影色板（深邃午夜蓝黑 + 星雾银蓝 + 极细腻月光扫光色）
+                float3 midnightShadow = float3(0.045, 0.062, 0.115);
+                float3 starlightMist  = float3(0.115, 0.160, 0.265);
+                float3 silverCore     = float3(0.910, 0.955, 1.000);
+                float3 moonlightWarm  = float3(1.000, 0.925, 0.765);
+
+                float mistCloud = valueNoise(uv * float2(9.0, 12.0) + float2(0.0, uTime * 0.15));
+                float3 shadowColor = mix(midnightShadow, starlightMist, clamp(0.32 + mistCloud * 0.45, 0.0, 1.0));
+                float3 scanColor = mix(silverCore, moonlightWarm, clamp(0.28 + 0.22 * sin(uv.x * 6.0 + uTime), 0.0, 0.52));
+
+                float shadowFade = 1.0 - smoothstep(0.82, 1.0, p);
+                float shadowAlpha = unrevealed * (0.84 + 0.10 * (1.0 - p)) * shadowFade;
+                float trailingVeil = (1.0 - p) * 0.14 * (1.0 - unrevealed) * shadowFade;
+                float scanAlpha = clamp(starlightScanline * 0.82, 0.0, 0.85);
+
+                float finalAlpha = clamp(shadowAlpha + trailingVeil + scanAlpha * (1.0 - shadowAlpha * 0.45), 0.0, 0.94);
+                float scanWeight = clamp(scanAlpha / max(finalAlpha, 0.001), 0.0, 1.0);
+                float3 blendedColor = mix(shadowColor, scanColor, scanWeight);
+                blendedColor += float3(grain * 0.032, grain * 0.032, grain * 0.038);
+
+                // 严格 Premultiplied Alpha 输出
+                float3 premulRgb = clamp(blendedColor, 0.0, 1.0) * finalAlpha;
                 return half4(half3(premulRgb), half(finalAlpha));
             }
         }
