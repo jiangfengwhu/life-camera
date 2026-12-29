@@ -15,7 +15,16 @@ data class MemoryRecord(
     val timestampMillis: Long,
     val badgeId: String,
     val stampText: String = "",
-)
+    /** 展品题名（向后兼容默认空字符串） */
+    val title: String = "",
+    /** 展品详情页图文版式："HORIZONTAL"（典藏画册横排）或 "VERTICAL"（东方卷轴竖排题跋） */
+    val editorialLayout: String = EDITORIAL_LAYOUT_HORIZONTAL,
+) {
+    companion object {
+        const val EDITORIAL_LAYOUT_HORIZONTAL = "HORIZONTAL"
+        const val EDITORIAL_LAYOUT_VERTICAL = "VERTICAL"
+    }
+}
 
 @Serializable
 data class UnlockedBadge(
@@ -39,8 +48,8 @@ data class PersistedStore(
 )
 
 /**
- * Local persistence for captured memories, unlocked medallions, and minimal settings.
- * Starts strictly empty with zero built-in sample photos.
+ * 本地持久化仓库：保存用户实拍展品、已收集徽章与极简设置。
+ * 严格遵循零内置样片原则，初始展厅完全为空。
  */
 class MemoryRepository(
     private val prefs: SharedPreferences,
@@ -75,6 +84,24 @@ class MemoryRepository(
             ) + current.unlockedBadges
         }
         val next = current.copy(memories = updatedMemories, unlockedBadges = updatedBadges)
+        save(next)
+        return next
+    }
+
+    /**
+     * 更新已有展品的题名、手记、落款或横/竖排版偏好，并即时持久化到磁盘。
+     */
+    fun updateMemory(updated: MemoryRecord): PersistedStore {
+        val current = load()
+        val exists = current.memories.any { it.id == updated.id }
+        val updatedMemories = if (exists) {
+            current.memories.map { existing ->
+                if (existing.id == updated.id) updated else existing
+            }
+        } else {
+            current.memories
+        }
+        val next = current.copy(memories = updatedMemories)
         save(next)
         return next
     }

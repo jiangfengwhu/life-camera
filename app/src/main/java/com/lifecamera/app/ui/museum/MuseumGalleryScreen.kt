@@ -1,5 +1,8 @@
 package com.lifecamera.app.ui.museum
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
@@ -76,21 +79,27 @@ import kotlin.math.sin
  * - 中央展品区：6 层 3D 实体装裱画框 + 黄铜展品铭牌
  * - 光学切展转场：左右滑动或边缘轻触通过 AGSL `OpticalLensTransitionShader`（径向桶形畸变 + RGB 色散 + 浅景深虚化 + 8 叶片八角光圈收拢/展开）切换展品
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun MuseumGalleryScreen(
     memories: List<MemoryRecord>,
     catalogById: Map<String, MomentDefinition>,
     unlockedBadgeCount: Int,
+    currentIndex: Int,
+    onCurrentIndexChange: (Int) -> Unit,
     dimAmount: Float,
     tactile: TactileEngine,
     tiltX: Float,
     tiltY: Float,
     onOpenRelicBox: () -> Unit,
     onOpenWatch: () -> Unit,
+    onSelectExhibit: (MemoryRecord) -> Unit,
     onTriggerPullDownCamera: () -> Unit,
     onPullDownDragDelta: (deltaPx: Float) -> Unit,
     onPullDownDragEnd: () -> Unit,
     modifier: Modifier = Modifier,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val scope = rememberCoroutineScope()
 
@@ -103,13 +112,6 @@ fun MuseumGalleryScreen(
                 timeSeconds = ((now - startNanos) / 1_000_000_000.0).toFloat()
             }
         }
-    }
-
-    var currentIndex by remember { mutableIntStateOf(0) }
-    val latestId = memories.firstOrNull()?.id
-    LaunchedEffect(latestId, memories.size) {
-        // 新作品上墙时自动聚焦最新展品（索引 0）；删除记录后安全钳位
-        currentIndex = if (memories.isEmpty()) 0 else 0
     }
 
     val safeIndex = if (memories.isEmpty()) 0 else currentIndex.coerceIn(0, memories.lastIndex)
@@ -167,7 +169,7 @@ fun MuseumGalleryScreen(
             )
             // 过零点（0.5f）：机械咔哒触感反馈 + 切换当前展品索引
             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.85f)
-            currentIndex = nextIndex
+            onCurrentIndexChange(nextIndex)
             // 后半程（0.5f -> 1.0f）：八角光圈物理展开 + 焦点锐利合焦归位
             lensProgress.animateTo(
                 targetValue = 1.0f,
@@ -362,6 +364,9 @@ fun MuseumGalleryScreen(
                         tiltX = tiltX,
                         tiltY = tiltY,
                         onEmptyFrameClick = onTriggerPullDownCamera,
+                        onArtworkClick = onSelectExhibit,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope,
                     )
 
                     Spacer(modifier = Modifier.height(22.dp))
