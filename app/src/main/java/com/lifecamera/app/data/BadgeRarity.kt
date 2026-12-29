@@ -24,7 +24,7 @@ enum class BadgeRarity(
     COMMON(
         displayName = "普通",
         englishCode = "COMMON",
-        materialLabel = "缎面精钢银",
+        materialLabel = "雾面精钢银",
         metalBase = Color(0xFFC8C4BC),
         highlightRim = Color(0xFFF4F1EA),
         shadowEdge = Color(0xFF7E7970),
@@ -38,7 +38,7 @@ enum class BadgeRarity(
     UNCOMMON(
         displayName = "高级",
         englishCode = "UNCOMMON",
-        materialLabel = "苍翠古铜绿",
+        materialLabel = "薄荷青釉绿",
         metalBase = Color(0xFF58A889),
         highlightRim = Color(0xFFB6F2D9),
         shadowEdge = Color(0xFF245B47),
@@ -52,7 +52,7 @@ enum class BadgeRarity(
     RARE(
         displayName = "稀有",
         englishCode = "RARE",
-        materialLabel = "晴空钴蓝珐琅",
+        materialLabel = "晴空海盐蓝",
         metalBase = Color(0xFF4A8FE7),
         highlightRim = Color(0xFFB8DCFF),
         shadowEdge = Color(0xFF1C4887),
@@ -66,7 +66,7 @@ enum class BadgeRarity(
     ARTIFACT(
         displayName = "神器",
         englishCode = "ARTIFACT",
-        materialLabel = "绛紫星辉鎏银",
+        materialLabel = "星光香芋紫",
         metalBase = Color(0xFF9B6BE8),
         highlightRim = Color(0xFFE3C9FF),
         shadowEdge = Color(0xFF4A2585),
@@ -80,7 +80,7 @@ enum class BadgeRarity(
     EPIC(
         displayName = "史诗",
         englishCode = "EPIC",
-        materialLabel = "暮金熔铜琥珀",
+        materialLabel = "日落蜜橘金",
         metalBase = Color(0xFFE28B3C),
         highlightRim = Color(0xFFFFE0B2),
         shadowEdge = Color(0xFF874512),
@@ -94,7 +94,7 @@ enum class BadgeRarity(
     LEGENDARY(
         displayName = "传说",
         englishCode = "LEGENDARY",
-        materialLabel = "炽日皇冠鎏金",
+        materialLabel = "暖阳奶油金",
         metalBase = Color(0xFFF0BC42),
         highlightRim = Color(0xFFFFF5C2),
         shadowEdge = Color(0xFF96680B),
@@ -108,7 +108,7 @@ enum class BadgeRarity(
     MYTHIC(
         displayName = "神话",
         englishCode = "MYTHIC",
-        materialLabel = "极光棱镜白金",
+        materialLabel = "极光幻彩白金",
         metalBase = Color(0xFFF5E6F0),
         highlightRim = Color(0xFFFFFFFF),
         shadowEdge = Color(0xFF7A5C8F),

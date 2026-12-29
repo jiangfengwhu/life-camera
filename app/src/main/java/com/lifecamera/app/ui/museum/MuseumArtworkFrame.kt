@@ -110,6 +110,8 @@ fun MuseumArtworkFrame(
     onEmptyFrameClick: () -> Unit,
     modifier: Modifier = Modifier,
     widthFraction: Float = 0.84f,
+    matTintColor: Color? = null,
+    matWarmth: Float = 0.06f,
     onArtworkClick: ((MemoryRecord) -> Unit)? = null,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -352,11 +354,18 @@ fun MuseumArtworkFrame(
             val matH = (filletH - filletPx * 2f).coerceAtLeast(1f)
             matPaperShader.setFloatUniform("uResolution", matW, matH)
             matPaperShader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
-            matPaperShader.setFloatUniform("uWarmth", 0.06f)
+            matPaperShader.setFloatUniform("uWarmth", matWarmth)
             matPaperShader.setFloatUniform("uDeboss", 0.0f)
             translate(left = matLeft, top = matTop) {
                 drawRect(
                     brush = matPaperBrush,
+                    size = Size(matW, matH),
+                )
+            }
+            if (matTintColor != null) {
+                drawRect(
+                    color = matTintColor.copy(alpha = 0.42f),
+                    topLeft = Offset(matLeft, matTop),
                     size = Size(matW, matH),
                 )
             }

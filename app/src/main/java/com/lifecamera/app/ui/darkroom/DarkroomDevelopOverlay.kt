@@ -446,7 +446,7 @@ fun DarkroomDevelopOverlay(
                         ) {
                             AsyncImage(
                                 model = photoFile,
-                                contentDescription = "显影相片",
+                                contentDescription = "拍立得照片",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )

@@ -6,6 +6,7 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -129,8 +130,8 @@ fun MuseumGalleryScreen(
     val currentRecord = memories.getOrNull(safeIndex)
     val currentMoment = currentRecord?.badgeId?.let { catalogById[it] }
 
-    // 依据展品序号优雅轮换 3 种典藏画框材质（胡桃木 / 哑光黑胡桃 / 拉丝古铜）
-    val frameStyle = remember(currentRecord?.id, safeIndex) {
+    // 依据展品氛围色偏好或序号轮换 3 种日韩画廊画框与卡纸材质
+    val defaultFrameStyle = remember(currentRecord?.id, safeIndex) {
         if (currentRecord == null) {
             MuseumFrameStyle.WALNUT
         } else {
@@ -138,6 +139,14 @@ fun MuseumGalleryScreen(
             styles[safeIndex % styles.size]
         }
     }
+    val resolvedMatTheme = remember(currentRecord?.matTheme, defaultFrameStyle) {
+        if (currentRecord == null) {
+            ExhibitMatTheme.CREAM_OAK
+        } else {
+            ExhibitMatTheme.resolve(currentRecord.matTheme, defaultFrameStyle)
+        }
+    }
+    val frameStyle = resolvedMatTheme.frameStyle
 
     // AGSL 光学镜头切展转场状态
     val lensShader = remember { OpticalLensTransitionShader.createRuntimeShader() }
@@ -467,6 +476,8 @@ fun MuseumGalleryScreen(
                         tiltX = tiltX,
                         tiltY = tiltY,
                         onEmptyFrameClick = onTriggerPullDownCamera,
+                        matTintColor = if (currentRecord != null) resolvedMatTheme.matTint else null,
+                        matWarmth = if (currentRecord != null) resolvedMatTheme.matWarmth else 0.06f,
                         onArtworkClick = onSelectExhibit,
                         sharedTransitionScope = sharedTransitionScope,
                         animatedVisibilityScope = animatedVisibilityScope,
@@ -528,7 +539,8 @@ fun MuseumGalleryScreen(
 }
 
 /**
- * 底部护墙板上方极克制的拉丝黄铜微点页码游标（零底栏纯粹感）。
+ * 底部日韩清爽轻量页码圆点 + 胶片序号胶囊条（仅多张照片时显现，零底栏纯粹感）：
+ * - 轻透奶白亚克力小胶囊 + 等宽胶片编号 `NO.01` + 多巴胺电光橘高亮弹性胶囊圆点
  */
 @Composable
 private fun MuseumBrassDotPagination(
@@ -536,7 +548,7 @@ private fun MuseumBrassDotPagination(
     currentIndex: Int,
     modifier: Modifier = Modifier,
 ) {
-    val maxVisibleDots = 9
+    val maxVisibleDots = 7
     val visibleRange = if (totalCount <= maxVisibleDots) {
         0 until totalCount
     } else {
@@ -544,31 +556,76 @@ private fun MuseumBrassDotPagination(
         val start = (currentIndex - half).coerceIn(0, totalCount - maxVisibleDots)
         start until (start + maxVisibleDots)
     }
+    val filmNumber = (currentIndex + 1).toString().padStart(2, '0')
+    val pillShape = RoundedCornerShape(999.dp)
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .clip(pillShape)
+            .drawBehind {
+                val r = size.height * 0.5f
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFFFFFFFF).copy(alpha = 0.92f),
+                            Color(0xFFFAF8F4).copy(alpha = 0.88f),
+                        ),
+                    ),
+                    cornerRadius = CornerRadius(r, r),
+                )
+                drawRoundRect(
+                    color = Color(0xFFE5DFD4).copy(alpha = 0.90f),
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = 0.9.dp.toPx()),
+                )
+            }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
-        for (i in visibleRange) {
-            val isActive = i == currentIndex
-            Canvas(
-                modifier = Modifier.size(
-                    width = if (isActive) 14.dp else 4.5.dp,
-                    height = 4.5.dp,
-                ),
-            ) {
-                if (isActive) {
-                    val r = size.height * 0.5f
-                    drawRoundRect(
-                        color = Color(0xFF1F2022),
-                        cornerRadius = CornerRadius(r, r),
-                    )
-                } else {
-                    drawCircle(
-                        color = Color(0xFFB5B2AA).copy(alpha = 0.58f),
-                        radius = size.minDimension * 0.45f,
-                    )
+        Text(
+            text = "NO.$filmNumber",
+            color = Color(0xFF6E6C66),
+            fontFamily = LifeFonts.TechMono,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 9.5.sp,
+            letterSpacing = 0.7.sp,
+        )
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            for (i in visibleRange) {
+                val isActive = i == currentIndex
+                val dotWidth by animateDpAsState(
+                    targetValue = if (isActive) 16.dp else 5.dp,
+                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 520f),
+                    label = "gallery_dot_width_$i",
+                )
+                Canvas(
+                    modifier = Modifier.size(
+                        width = dotWidth,
+                        height = 5.dp,
+                    ),
+                ) {
+                    if (isActive) {
+                        val r = size.height * 0.5f
+                        drawRoundRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(0xFFFF6B3D),
+                                    Color(0xFFFF8C5A),
+                                ),
+                            ),
+                            cornerRadius = CornerRadius(r, r),
+                        )
+                    } else {
+                        drawCircle(
+                            color = Color(0xFFC8C4BC).copy(alpha = 0.72f),
+                            radius = size.minDimension * 0.46f,
+                        )
+                    }
                 }
             }
         }
@@ -628,7 +685,7 @@ private fun MuseumTopPullHandle(
 }
 
 /**
- * 顶部展墙右上角：清爽奶白亚克力徽章胶囊（仅显示已收集数）。
+ * 顶部展墙右上角：清爽奶白亚克力徽章胶囊（仅显示已收集数 + 轻快按压微弹跳与星星旋转反馈）。
  */
 @Composable
 private fun MuseumHeaderBrassBadgePill(
@@ -638,7 +695,10 @@ private fun MuseumHeaderBrassBadgePill(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(999.dp)
+    val scope = rememberCoroutineScope()
     val pulseScale = remember { Animatable(1f) }
+    val pressScale = remember { Animatable(1f) }
+    val starSpin = remember { Animatable(0f) }
     val pulseGlow = remember { Animatable(0f) }
 
     // 仪式徽章飞入到达徽章胶囊瞬间触发一次微弹跳与柔光脉冲
@@ -647,6 +707,9 @@ private fun MuseumHeaderBrassBadgePill(
             launch {
                 pulseScale.animateTo(1.18f, spring(dampingRatio = 0.45f, stiffness = 920f))
                 pulseScale.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 420f))
+            }
+            launch {
+                starSpin.animateTo(starSpin.value + 90f, spring(dampingRatio = 0.52f, stiffness = 360f))
             }
             launch {
                 pulseGlow.snapTo(1f)
@@ -660,7 +723,7 @@ private fun MuseumHeaderBrassBadgePill(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
             .graphicsLayer {
-                val s = pulseScale.value
+                val s = pulseScale.value * pressScale.value
                 scaleX = s
                 scaleY = s
             }
@@ -689,12 +752,30 @@ private fun MuseumHeaderBrassBadgePill(
                     style = Stroke(width = 1.dp.toPx()),
                 )
             }
-            .pointerInput(Unit) {
-                detectTapGestures { onClick() }
+            .pointerInput(onClick) {
+                detectTapGestures(
+                    onPress = {
+                        scope.launch {
+                            pressScale.animateTo(0.92f, spring(dampingRatio = 0.72f, stiffness = 1200f))
+                        }
+                        scope.launch {
+                            starSpin.animateTo(starSpin.value + 45f, spring(dampingRatio = 0.60f, stiffness = 520f))
+                        }
+                        val released = tryAwaitRelease()
+                        scope.launch {
+                            pressScale.animateTo(1f, spring(dampingRatio = 0.52f, stiffness = 480f))
+                        }
+                        if (released) onClick()
+                    },
+                )
             }
             .padding(horizontal = 11.dp, vertical = 6.dp),
     ) {
-        Canvas(modifier = Modifier.size(11.dp)) {
+        Canvas(
+            modifier = Modifier
+                .size(11.dp)
+                .graphicsLayer { rotationZ = starSpin.value },
+        ) {
             val cx = size.width * 0.5f
             val cy = size.height * 0.5f
             val rOuter = size.minDimension * 0.48f
@@ -726,7 +807,7 @@ private fun MuseumHeaderBrassBadgePill(
 }
 
 /**
- * 顶部展墙右上角：极简现代奶白亚克力设置按钮。
+ * 顶部展墙右上角：极简现代奶白亚克力设置按钮（附轻快弹簧按压与光圈微旋动效）。
  */
 @Composable
 private fun MuseumCuratorSealButton(
@@ -734,10 +815,19 @@ private fun MuseumCuratorSealButton(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(10.dp)
+    val scope = rememberCoroutineScope()
+    val pressScale = remember { Animatable(1f) }
+    val iconSpin = remember { Animatable(0f) }
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(30.dp)
+            .graphicsLayer {
+                val s = pressScale.value
+                scaleX = s
+                scaleY = s
+            }
             .clip(shape)
             .drawBehind {
                 drawRoundRect(
@@ -755,12 +845,30 @@ private fun MuseumCuratorSealButton(
                     style = Stroke(width = 1.dp.toPx()),
                 )
             }
-            .pointerInput(Unit) {
-                detectTapGestures { onClick() }
+            .pointerInput(onClick) {
+                detectTapGestures(
+                    onPress = {
+                        scope.launch {
+                            pressScale.animateTo(0.89f, spring(dampingRatio = 0.72f, stiffness = 1200f))
+                        }
+                        scope.launch {
+                            iconSpin.animateTo(iconSpin.value + 45f, spring(dampingRatio = 0.58f, stiffness = 480f))
+                        }
+                        val released = tryAwaitRelease()
+                        scope.launch {
+                            pressScale.animateTo(1f, spring(dampingRatio = 0.50f, stiffness = 460f))
+                        }
+                        if (released) onClick()
+                    },
+                )
             },
     ) {
         // 极简现代相机光圈/设置图标
-        Canvas(modifier = Modifier.size(15.dp)) {
+        Canvas(
+            modifier = Modifier
+                .size(15.dp)
+                .graphicsLayer { rotationZ = iconSpin.value },
+        ) {
             val cx = size.width * 0.5f
             val cy = size.height * 0.5f
             val ink = Color(0xFF2C2C2E)

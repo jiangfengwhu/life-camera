@@ -4,6 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -36,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +73,7 @@ import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.shaders.cottonPaperBackground
 import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.theme.LifeFonts
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -83,6 +89,65 @@ private val AccentSunOrange = Color(0xFFFF6B3D)
 private val AccentSoftMint = Color(0xFF5AC8B8)
 private val AccentMistBlue = Color(0xFF7FB2E5)
 private val AccentSakuraPink = Color(0xFFF2A2B4)
+
+/**
+ * 详情页 3 款日韩小清新画框/卡纸氛围色（原木奶油 / 纯白极简 / 薄荷海盐）：
+ * 同时联动 3D 画框材质、卡纸纸面色温、页面柔雾底色与画册胶片色带，
+ * 让每张照片都像首尔/东京小众咖啡馆摄影画册。
+ */
+enum class ExhibitMatTheme(
+    val key: String,
+    val displayLabel: String,
+    val frameStyle: MuseumFrameStyle,
+    val swatchColor: Color,
+    val matTint: Color,
+    val matWarmth: Float,
+    val pageTint: Color,
+    val ribbonColors: List<Color>,
+) {
+    CREAM_OAK(
+        key = MemoryRecord.MAT_THEME_CREAM_OAK,
+        displayLabel = "原木奶油",
+        frameStyle = MuseumFrameStyle.WALNUT,
+        swatchColor = Color(0xFFD6B995),
+        matTint = Color(0xFFFFF8EE),
+        matWarmth = 0.09f,
+        pageTint = Color(0xFFFAF7F1),
+        ribbonColors = listOf(Color(0xFFFF6B3D), Color(0xFFFFD166), Color(0xFFF2A2B4)),
+    ),
+    PURE_MINIMAL(
+        key = MemoryRecord.MAT_THEME_PURE_MINIMAL,
+        displayLabel = "纯白极简",
+        frameStyle = MuseumFrameStyle.MATTE_EBONY,
+        swatchColor = Color(0xFF252629),
+        matTint = Color(0xFFFFFFFF),
+        matWarmth = 0.0f,
+        pageTint = Color(0xFFFAFAFC),
+        ribbonColors = listOf(Color(0xFF1C1C1E), Color(0xFF7FB2E5), Color(0xFF5AC8B8)),
+    ),
+    MINT_SALT(
+        key = MemoryRecord.MAT_THEME_MINT_SALT,
+        displayLabel = "薄荷海盐",
+        frameStyle = MuseumFrameStyle.BRUSHED_BRONZE,
+        swatchColor = Color(0xFF7DD3C4),
+        matTint = Color(0xFFE7F5F2),
+        matWarmth = -0.02f,
+        pageTint = Color(0xFFF2F8F6),
+        ribbonColors = listOf(Color(0xFF5AC8B8), Color(0xFF7FB2E5), Color(0xFFFFD166)),
+    );
+
+    companion object {
+        fun resolve(key: String?, fallbackFrame: MuseumFrameStyle): ExhibitMatTheme {
+            val normalized = key?.trim().orEmpty()
+            entries.firstOrNull { it.key == normalized }?.let { return it }
+            return when (fallbackFrame) {
+                MuseumFrameStyle.WALNUT -> CREAM_OAK
+                MuseumFrameStyle.MATTE_EBONY -> PURE_MINIMAL
+                MuseumFrameStyle.BRUSHED_BRONZE -> MINT_SALT
+            }
+        }
+    }
+}
 
 /**
  * 日韩画册横版/竖版杂志版式与胶片信息排版纯函数工具集（便于单元测试覆盖）。
@@ -243,9 +308,12 @@ fun MuseumExhibitDetailScreen(
             }
         )
     }
+    var currentMatTheme by remember(record.id, frameStyle) {
+        mutableStateOf(ExhibitMatTheme.resolve(record.matTheme, frameStyle))
+    }
 
     // 当外部持久化记录刷新时，在非编辑态同步草稿状态
-    LaunchedEffect(record.title, record.note, record.stampText, record.editorialLayout, isEditing) {
+    LaunchedEffect(record.title, record.note, record.stampText, record.editorialLayout, record.matTheme, isEditing) {
         if (!isEditing) {
             draftTitle = record.title
             draftNote = record.note
@@ -257,6 +325,7 @@ fun MuseumExhibitDetailScreen(
             } else {
                 MemoryRecord.EDITORIAL_LAYOUT_HORIZONTAL
             }
+            currentMatTheme = ExhibitMatTheme.resolve(record.matTheme, frameStyle)
         }
     }
 
@@ -266,6 +335,7 @@ fun MuseumExhibitDetailScreen(
             note = draftNote.trim(),
             stampText = draftStamp.trim(),
             editorialLayout = currentLayout,
+            matTheme = currentMatTheme.key,
         )
         onSaveRecord(updated)
         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.82f)
@@ -278,6 +348,15 @@ fun MuseumExhibitDetailScreen(
         currentLayout = nextLayout
         if (!isEditing) {
             onSaveRecord(record.copy(editorialLayout = nextLayout))
+        }
+    }
+
+    fun switchMatTheme(nextTheme: ExhibitMatTheme) {
+        if (currentMatTheme == nextTheme) return
+        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.72f)
+        currentMatTheme = nextTheme
+        if (!isEditing) {
+            onSaveRecord(record.copy(matTheme = nextTheme.key))
         }
     }
 
@@ -312,13 +391,16 @@ fun MuseumExhibitDetailScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            // 清透日光奶油白艺术画册纸底纹（不发黄不陈旧）
+            // 清透日光奶油白艺术画册纸底纹 + 氛围色柔和洗色
             .cottonPaperBackground(
                 tiltX = tiltX,
                 tiltY = tiltY,
-                warmth = 0.06f,
+                warmth = currentMatTheme.matWarmth.coerceAtLeast(0f),
                 deboss = 0.04f,
-            ),
+            )
+            .drawBehind {
+                drawRect(color = currentMatTheme.pageTint.copy(alpha = 0.42f))
+            },
     ) {
         Column(
             modifier = Modifier
@@ -371,16 +453,28 @@ fun MuseumExhibitDetailScreen(
                 }
                 MuseumArtworkFrame(
                     record = record,
-                    frameStyle = frameStyle,
+                    frameStyle = currentMatTheme.frameStyle,
                     tiltX = tiltX,
                     tiltY = tiltY,
                     onEmptyFrameClick = {},
                     widthFraction = frameWidthFraction,
+                    matTintColor = currentMatTheme.matTint,
+                    matWarmth = currentMatTheme.matWarmth,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope,
                 )
 
-                Spacer(modifier = Modifier.height(24.dp))
+                if (!isEditing) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    // 一键切换 3 款日韩小清新画框/卡纸氛围色（原木奶油 / 纯白极简 / 薄荷海盐）
+                    ExhibitMatThemeSelectorRow(
+                        selectedTheme = currentMatTheme,
+                        onSelectTheme = { switchMatTheme(it) },
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                } else {
+                    Spacer(modifier = Modifier.height(22.dp))
+                }
 
                 if (isEditing) {
                     // 克制高雅的就地编辑卡片（无弹窗、无蓝色系统下划线）
@@ -405,6 +499,7 @@ fun MuseumExhibitDetailScreen(
                             timestampMillis = record.timestampMillis,
                         ),
                         moment = moment,
+                        matTheme = currentMatTheme,
                         tiltX = tiltX,
                         tiltY = tiltY,
                         onRequestEdit = {
@@ -422,6 +517,7 @@ fun MuseumExhibitDetailScreen(
                             SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(record.timestampMillis))
                         },
                         moment = moment,
+                        matTheme = currentMatTheme,
                         tiltX = tiltX,
                         tiltY = tiltY,
                         onRequestEdit = {
@@ -602,6 +698,101 @@ private fun EditorialHairlineDivider(modifier: Modifier = Modifier) {
 }
 
 /**
+ * 日韩小众咖啡馆摄影画册：3 款画框/卡纸氛围色一键切换条（原木奶油 / 纯白极简 / 薄荷海盐）。
+ */
+@Composable
+private fun ExhibitMatThemeSelectorRow(
+    selectedTheme: ExhibitMatTheme,
+    onSelectTheme: (ExhibitMatTheme) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier,
+    ) {
+        ExhibitMatTheme.entries.forEach { theme ->
+            val selected = theme == selectedTheme
+            val pressScale = remember(theme.key) { Animatable(1f) }
+            val chipShape = RoundedCornerShape(999.dp)
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .graphicsLayer {
+                        val s = pressScale.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .clip(chipShape)
+                    .background(if (selected) Color.White else Color(0xFFF3F1EC).copy(alpha = 0.85f))
+                    .border(
+                        width = if (selected) 1.2.dp else 0.8.dp,
+                        color = if (selected) InkTitle.copy(alpha = 0.78f) else GalleryHairline,
+                        shape = chipShape,
+                    )
+                    .pointerInput(theme.key, selected) {
+                        detectTapGestures(
+                            onPress = {
+                                scope.launch {
+                                    pressScale.animateTo(0.93f, spring(dampingRatio = 0.72f, stiffness = 1200f))
+                                }
+                                val released = tryAwaitRelease()
+                                scope.launch {
+                                    pressScale.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 480f))
+                                }
+                                if (released) onSelectTheme(theme)
+                            },
+                        )
+                    }
+                    .padding(horizontal = 11.dp, vertical = 5.5.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(theme.swatchColor)
+                        .border(0.8.dp, Color.Black.copy(alpha = 0.10f), CircleShape),
+                )
+                Text(
+                    text = theme.displayLabel,
+                    color = if (selected) InkTitle else InkMuted,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    fontSize = 11.sp,
+                    letterSpacing = 0.3.sp,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 精致日韩胶片三段色带点缀条（呈现于画册卡片顶缘）。
+ */
+@Composable
+private fun FilmColorRibbonStrip(
+    colors: List<Color>,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(3.dp),
+    ) {
+        colors.forEach { color ->
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(color.copy(alpha = 0.85f)),
+            )
+        }
+    }
+}
+
+/**
  * 横排模式（HORIZONTAL — 首尔/东京小众画册横排内页）。
  */
 @Composable
@@ -611,6 +802,7 @@ private fun HorizontalExhibitEditorialSection(
     note: String,
     stampText: String,
     moment: MomentDefinition?,
+    matTheme: ExhibitMatTheme,
     tiltX: Float,
     tiltY: Float,
     onRequestEdit: () -> Unit,
@@ -623,135 +815,143 @@ private fun HorizontalExhibitEditorialSection(
             .fillMaxWidth()
             .clip(cardShape)
             .background(GalleryCardSurface)
-            .border(1.dp, GalleryHairline, cardShape)
-            .padding(horizontal = 20.dp, vertical = 20.dp),
+            .border(1.dp, GalleryHairline, cardShape),
     ) {
-        // 仅文案区轻触进入编辑态，避免点击底部 3D 场景徽章时误触发编辑
+        // 顶缘精致胶片色带点缀
+        FilmColorRibbonStrip(colors = matTheme.ribbonColors)
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .pointerInput(Unit) {
-                    detectTapGestures { onRequestEdit() }
-                },
+                .padding(horizontal = 20.dp, vertical = 18.dp),
         ) {
-            // 现代胶片编号行 + 淡雅多巴胺三色微点
+            // 仅文案区轻触进入编辑态，避免点击底部 3D 场景徽章时误触发编辑
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectTapGestures { onRequestEdit() }
+                    },
+            ) {
+                // 现代胶片编号行 + 淡雅多巴胺三色微点
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Canvas(modifier = Modifier.size(6.dp)) {
+                            drawCircle(matTheme.ribbonColors.first(), radius = size.minDimension * 0.5f)
+                        }
+                        Text(
+                            text = plateHeader,
+                            color = InkMuted,
+                            fontFamily = LifeFonts.TechMono,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp,
+                            letterSpacing = 0.8.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        matTheme.ribbonColors.forEach { dotColor ->
+                            Canvas(modifier = Modifier.size(5.dp)) { drawCircle(dotColor) }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // 清爽现代画册标题
+                val hasTitle = title.isNotBlank()
+                Text(
+                    text = if (hasTitle) title else "给照片起个名字",
+                    color = if (hasTitle) InkTitle else InkPlaceholder,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 22.sp,
+                    lineHeight = 30.sp,
+                    letterSpacing = 0.4.sp,
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // 呼吸感宽行距画册手记正文
+                val hasNote = note.isNotBlank()
+                Text(
+                    text = if (hasNote) note else "写点今天的小心情吧…",
+                    color = if (hasNote) InkBody else InkPlaceholder,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 15.sp,
+                    lineHeight = 26.sp,
+                    letterSpacing = 0.3.sp,
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+            }
+
+            EditorialHairlineDivider()
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 底部现代胶片标签与 1:1 3D PBR MedallionCoin（仅在存在关联徽章时显示，无进度分母）
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    modifier = Modifier.weight(1f),
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .pointerInput(Unit) {
+                            detectTapGestures { onRequestEdit() }
+                        },
                 ) {
-                    Canvas(modifier = Modifier.size(6.dp)) {
-                        drawCircle(AccentSunOrange, radius = size.minDimension * 0.5f)
-                    }
                     Text(
-                        text = plateHeader,
-                        color = InkMuted,
+                        text = "FILM STAMP",
+                        color = InkMuted.copy(alpha = 0.78f),
+                        fontFamily = LifeFonts.TechMono,
+                        fontSize = 9.sp,
+                        letterSpacing = 1.0.sp,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = stampText,
+                        color = InkBody,
                         fontFamily = LifeFonts.TechMono,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp,
-                        letterSpacing = 0.8.sp,
+                        fontSize = 12.sp,
+                        letterSpacing = 0.6.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Canvas(modifier = Modifier.size(5.dp)) { drawCircle(AccentSoftMint) }
-                    Canvas(modifier = Modifier.size(5.dp)) { drawCircle(AccentMistBlue) }
-                    Canvas(modifier = Modifier.size(5.dp)) { drawCircle(AccentSakuraPink) }
-                }
-            }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // 清爽现代画册标题
-            val hasTitle = title.isNotBlank()
-            Text(
-                text = if (hasTitle) title else "给照片起个名字",
-                color = if (hasTitle) InkTitle else InkPlaceholder,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 22.sp,
-                lineHeight = 30.sp,
-                letterSpacing = 0.4.sp,
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 呼吸感宽行距画册手记正文
-            val hasNote = note.isNotBlank()
-            Text(
-                text = if (hasNote) note else "写点今天的小心情吧…",
-                color = if (hasNote) InkBody else InkPlaceholder,
-                fontWeight = FontWeight.Normal,
-                fontSize = 15.sp,
-                lineHeight = 26.sp,
-                letterSpacing = 0.3.sp,
-            )
-
-            Spacer(modifier = Modifier.height(20.dp))
-        }
-
-        EditorialHairlineDivider()
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // 底部现代胶片标签与 1:1 3D PBR MedallionCoin（仅在存在关联徽章时显示，无进度分母）
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .pointerInput(Unit) {
-                        detectTapGestures { onRequestEdit() }
-                    },
-            ) {
-                Text(
-                    text = "FILM STAMP",
-                    color = InkMuted.copy(alpha = 0.78f),
-                    fontFamily = LifeFonts.TechMono,
-                    fontSize = 9.sp,
-                    letterSpacing = 1.0.sp,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = stampText,
-                    color = InkBody,
-                    fontFamily = LifeFonts.TechMono,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp,
-                    letterSpacing = 0.6.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            if (moment != null) {
-                Spacer(modifier = Modifier.width(12.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = moment.title,
-                        color = InkBody,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp,
-                        letterSpacing = 0.3.sp,
-                    )
-                    MedallionCoin(
-                        moment = moment,
-                        tiltX = tiltX,
-                        tiltY = tiltY,
-                        elevationDp = 4f,
-                        modifier = Modifier.size(38.dp),
-                    )
+                if (moment != null) {
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = moment.title,
+                            color = InkBody,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            letterSpacing = 0.3.sp,
+                        )
+                        MedallionCoin(
+                            moment = moment,
+                            tiltX = tiltX,
+                            tiltY = tiltY,
+                            elevationDp = 4f,
+                            modifier = Modifier.size(38.dp),
+                        )
+                    }
                 }
             }
         }
@@ -768,6 +968,7 @@ private fun VerticalExhibitEditorialSection(
     note: String,
     colophon: String,
     moment: MomentDefinition?,
+    matTheme: ExhibitMatTheme,
     tiltX: Float,
     tiltY: Float,
     onRequestEdit: () -> Unit,
@@ -790,7 +991,7 @@ private fun VerticalExhibitEditorialSection(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Canvas(modifier = Modifier.size(5.5.dp)) { drawCircle(AccentSoftMint) }
+                Canvas(modifier = Modifier.size(5.5.dp)) { drawCircle(matTheme.ribbonColors.first()) }
                 Text(
                     text = plateHeader,
                     color = InkMuted,
@@ -805,11 +1006,12 @@ private fun VerticalExhibitEditorialSection(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 清爽现代日韩杂志自上而下、从右向左竖排排版组件
+            // 清爽现代日韩杂志自上而下、从右向左竖排排版组件（含顶缘精致胶片色带）
             VerticalCuratorialText(
                 title = title,
                 note = note,
                 colophon = colophon,
+                ribbonColors = matTheme.ribbonColors,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -857,6 +1059,7 @@ fun VerticalCuratorialText(
     note: String,
     colophon: String,
     modifier: Modifier = Modifier,
+    ribbonColors: List<Color> = ExhibitMatTheme.CREAM_OAK.ribbonColors,
 ) {
     val displayTitle = title.trim().ifEmpty { "给照片起个名字" }
     val titleChars = remember(displayTitle) {
@@ -886,50 +1089,56 @@ fun VerticalCuratorialText(
     val scrollState = rememberScrollState()
     val cardShape = RoundedCornerShape(16.dp)
 
-    // 纯净奶白杂志内页卡 + 呼吸感留白 + 横向从右向左自然滚动
-    Box(
-        contentAlignment = Alignment.CenterEnd,
+    // 纯净奶白杂志内页卡 + 顶缘精致胶片色带 + 呼吸感留白 + 横向从右向左自然滚动
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(cardShape)
             .background(GalleryCardSurface)
-            .border(1.dp, GalleryHairline, cardShape)
-            .drawWithContent {
-                drawContent()
-                val fadeW = 24.dp.toPx().coerceAtMost(size.width * 0.25f)
-                if (scrollState.canScrollForward && fadeW > 1f) {
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(GalleryCardSurface.copy(alpha = 0.94f), Color.Transparent),
-                            startX = 0f,
-                            endX = fadeW,
-                        ),
-                        topLeft = Offset.Zero,
-                        size = Size(fadeW, size.height),
-                    )
-                }
-                if (scrollState.canScrollBackward && fadeW > 1f) {
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(Color.Transparent, GalleryCardSurface.copy(alpha = 0.94f)),
-                            startX = size.width - fadeW,
-                            endX = size.width,
-                        ),
-                        topLeft = Offset(size.width - fadeW, 0f),
-                        size = Size(fadeW, size.height),
-                    )
-                }
-            },
+            .border(1.dp, GalleryHairline, cardShape),
     ) {
-        Row(
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.End,
+        FilmColorRibbonStrip(colors = ribbonColors)
+
+        Box(
+            contentAlignment = Alignment.CenterEnd,
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(scrollState, reverseScrolling = true)
-                .padding(vertical = 22.dp, horizontal = 18.dp)
-                .height(IntrinsicSize.Min),
+                .drawWithContent {
+                    drawContent()
+                    val fadeW = 24.dp.toPx().coerceAtMost(size.width * 0.25f)
+                    if (scrollState.canScrollForward && fadeW > 1f) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(GalleryCardSurface.copy(alpha = 0.94f), Color.Transparent),
+                                startX = 0f,
+                                endX = fadeW,
+                            ),
+                            topLeft = Offset.Zero,
+                            size = Size(fadeW, size.height),
+                        )
+                    }
+                    if (scrollState.canScrollBackward && fadeW > 1f) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(Color.Transparent, GalleryCardSurface.copy(alpha = 0.94f)),
+                                startX = size.width - fadeW,
+                                endX = size.width,
+                            ),
+                            topLeft = Offset(size.width - fadeW, 0f),
+                            size = Size(fadeW, size.height),
+                        )
+                    }
+                },
         ) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(scrollState, reverseScrolling = true)
+                    .padding(vertical = 20.dp, horizontal = 18.dp)
+                    .height(IntrinsicSize.Min),
+            ) {
             // 视觉最左侧：清爽现代胶片日期角标（或自定义中文竖排印记）
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1028,7 +1237,7 @@ fun VerticalCuratorialText(
                         .width(3.dp)
                         .height(14.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(AccentSunOrange),
+                        .background(ribbonColors.first()),
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 titleChars.forEach { ch ->
@@ -1047,6 +1256,7 @@ fun VerticalCuratorialText(
                     )
                 }
             }
+        }
         }
     }
 }

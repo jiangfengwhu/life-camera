@@ -1431,6 +1431,91 @@ class LifeCameraUnitTest {
         )
         assertEquals(0.18f, fallback, 0.0001f)
     }
+
+    @Test
+    fun exhibitMatThemeResolutionAndPersistenceSupportAllThreeThemesAndLegacyFallback() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+        // 1. 旧版 JSON 缺少 matTheme 字段时默认为空字符串
+        val legacyJson = """
+            {
+              "id": "mat_legacy",
+              "photoPath": "/tmp/mat_legacy.jpg",
+              "note": "晴天散步",
+              "location": "上海",
+              "timestampMillis": 1735300000000,
+              "badgeId": "exp_001_first_steps"
+            }
+        """.trimIndent()
+        val decodedLegacy = json.decodeFromString<MemoryRecord>(legacyJson)
+        assertEquals("", decodedLegacy.matTheme)
+
+        // 2. 3 种日韩画册装裱氛围色精确映射与空键回退
+        assertEquals(
+            com.lifecamera.app.ui.museum.ExhibitMatTheme.CREAM_OAK,
+            com.lifecamera.app.ui.museum.ExhibitMatTheme.resolve(
+                MemoryRecord.MAT_THEME_CREAM_OAK,
+                com.lifecamera.app.ui.museum.MuseumFrameStyle.BRUSHED_BRONZE,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.museum.ExhibitMatTheme.PURE_MINIMAL,
+            com.lifecamera.app.ui.museum.ExhibitMatTheme.resolve(
+                MemoryRecord.MAT_THEME_PURE_MINIMAL,
+                com.lifecamera.app.ui.museum.MuseumFrameStyle.WALNUT,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.museum.ExhibitMatTheme.MINT_SALT,
+            com.lifecamera.app.ui.museum.ExhibitMatTheme.resolve(
+                MemoryRecord.MAT_THEME_MINT_SALT,
+                com.lifecamera.app.ui.museum.MuseumFrameStyle.WALNUT,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.museum.ExhibitMatTheme.MINT_SALT,
+            com.lifecamera.app.ui.museum.ExhibitMatTheme.resolve(
+                "",
+                com.lifecamera.app.ui.museum.MuseumFrameStyle.BRUSHED_BRONZE,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.museum.ExhibitMatTheme.PURE_MINIMAL,
+            com.lifecamera.app.ui.museum.ExhibitMatTheme.resolve(
+                "",
+                com.lifecamera.app.ui.museum.MuseumFrameStyle.MATTE_EBONY,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.museum.ExhibitMatTheme.CREAM_OAK,
+            com.lifecamera.app.ui.museum.ExhibitMatTheme.resolve(
+                "unknown_key",
+                com.lifecamera.app.ui.museum.MuseumFrameStyle.WALNUT,
+            ),
+        )
+
+        // 3. 通过 MemoryRepository 持久化保存 matTheme 并往返读取
+        val repo = MemoryRepository(InMemorySharedPreferences())
+        repo.addMemory(decodedLegacy)
+        val updated = decodedLegacy.copy(matTheme = MemoryRecord.MAT_THEME_MINT_SALT)
+        repo.updateMemory(updated)
+        val reloaded = repo.load()
+        assertEquals(MemoryRecord.MAT_THEME_MINT_SALT, reloaded.memories.first().matTheme)
+    }
+
+    @Test
+    fun badgeRarityMaterialLabelsUseFreshModernPhrasingWithoutArchaicTerms() {
+        val forbiddenTerms = listOf("苍翠", "绛紫", "鎏银", "暮金", "炽日", "鎏金", "皇冠")
+        for (rarity in BadgeRarity.entries) {
+            assertTrue("材质标签不能为空: $rarity", rarity.materialLabel.isNotBlank())
+            for (term in forbiddenTerms) {
+                assertFalse(
+                    "材质标签不应包含老气古风词 '$term': ${rarity.materialLabel}",
+                    rarity.materialLabel.contains(term),
+                )
+            }
+        }
+    }
 }
 
 /**
