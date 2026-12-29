@@ -2245,6 +2245,147 @@ class LifeCameraUnitTest {
     }
 
     @Test
+    fun round2GalleryWallStarlightMaskZoomHoldAndBadgeInspectorContractsPass() {
+        // 1. 展墙 3D 圆柱包覆感：更紧凑透视距离 + 非线性景深缩放 + 外侧贴壁接触影 + 垂直弧度下沉
+        val wall = com.lifecamera.app.ui.museum.CylindricalWallPhysics
+        assertEquals(8.5f, wall.CAMERA_DISTANCE_FACTOR, 0.001f)
+        assertEquals(1f, wall.computeScale(0f), 0.0001f)
+        assertEquals(0.82f, wall.computeScale(1f), 0.0001f)
+        assertTrue(
+            "非线性圆柱缩放应在 delta=0.5 处略高于线性中点 0.91",
+            wall.computeScale(0.5f) > 0.91f,
+        )
+        assertEquals(0f, wall.computeWallContactShadowAlpha(0f), 0.0001f)
+        assertEquals(
+            wall.MAX_WALL_CONTACT_SHADOW_ALPHA,
+            wall.computeWallContactShadowAlpha(1f),
+            0.0001f,
+        )
+        assertEquals(0f, wall.computeVerticalArcOffsetDp(0f), 0.0001f)
+        assertEquals(
+            wall.MAX_VERTICAL_ARC_OFFSET_DP,
+            wall.computeVerticalArcOffsetDp(-1f),
+            0.0001f,
+        )
+
+        // 2. 顶部星空顶标题/胶囊安全柔光遮罩（保留纯黑 #010102 底色，零 dFdx/dFdy）
+        val starlightSrc = com.lifecamera.app.shaders.StarlightHeadlinerShader.SOURCE
+        assertTrue(starlightSrc.contains("headerStarSafeMask"))
+        assertFalse(starlightSrc.contains("dFdx"))
+        assertFalse(starlightSrc.contains("dFdy"))
+
+        // 3. Pro 悬浮变焦胶囊 900ms 停驻与相机硬件变焦节流防闪烁契约
+        assertEquals(900L, com.lifecamera.app.ui.camera.ProZoomSliderContract.ZOOM_CAPSULE_HOLD_AFTER_STOP_MS)
+        assertTrue(com.lifecamera.app.ui.camera.ProZoomSliderContract.ZOOM_CAPSULE_HIDE_DURATION_MS in 160..280)
+        assertFalse(
+            "微幅抖动(< epsilon)不应触发硬件变焦派发",
+            com.lifecamera.app.ui.camera.ProZoomSliderContract.shouldDispatchHardwareZoom(
+                lastDispatchedRatio = 2.0f,
+                targetRatio = 2.001f,
+                elapsedMs = 100L,
+                force = false,
+            ),
+        )
+        assertFalse(
+            "节流窗口内的小步进应延后派发，防止高频重配置黑闪",
+            com.lifecamera.app.ui.camera.ProZoomSliderContract.shouldDispatchHardwareZoom(
+                lastDispatchedRatio = 2.0f,
+                targetRatio = 2.02f,
+                elapsedMs = 10L,
+                force = false,
+            ),
+        )
+        assertTrue(
+            "超过节流窗口(>=24ms)应正常派发硬件变焦",
+            com.lifecamera.app.ui.camera.ProZoomSliderContract.shouldDispatchHardwareZoom(
+                lastDispatchedRatio = 2.0f,
+                targetRatio = 2.02f,
+                elapsedMs = 24L,
+                force = false,
+            ),
+        )
+        assertTrue(
+            "半节流窗(>=12ms)内的大跨度跳跃(>=0.06x)应即时派发保证跟手性",
+            com.lifecamera.app.ui.camera.ProZoomSliderContract.shouldDispatchHardwareZoom(
+                lastDispatchedRatio = 2.0f,
+                targetRatio = 2.08f,
+                elapsedMs = 12L,
+                force = false,
+            ),
+        )
+        assertTrue(
+            "松手强制同步(force=true)应立即落定精确焦段",
+            com.lifecamera.app.ui.camera.ProZoomSliderContract.shouldDispatchHardwareZoom(
+                lastDispatchedRatio = 2.0f,
+                targetRatio = 2.02f,
+                elapsedMs = 2L,
+                force = true,
+            ),
+        )
+
+        // 4. 3D 360° 徽章检视台：关联照片解析、活泼故事文案与 360° 角度标签
+        val memA = MemoryRecord(
+            id = "mem_coffee_1",
+            photoPath = "/tmp/coffee.jpg",
+            note = "早安拿铁",
+            location = "",
+            timestampMillis = 1_798_444_800_000L,
+            badgeId = "scn_002_morning_coffee",
+            stampText = "2026.12.29 · 35MM",
+        )
+        val badgeDirect = UnlockedBadge(
+            badgeId = "scn_002_morning_coffee",
+            unlockedAtMillis = 1_798_444_800_000L,
+            memoryId = "mem_coffee_1",
+        )
+        val badgeFallback = UnlockedBadge(
+            badgeId = "scn_002_morning_coffee",
+            unlockedAtMillis = 1_798_444_800_000L,
+            memoryId = "deleted_old_id",
+        )
+        val badgeOrphan = UnlockedBadge(
+            badgeId = "scn_999_missing",
+            unlockedAtMillis = 1_798_444_800_000L,
+            memoryId = "deleted_old_id",
+        )
+        assertEquals(
+            "mem_coffee_1",
+            com.lifecamera.app.ui.relicbox.BadgeInspectorContract.resolveLinkedMemoryId(badgeDirect, listOf(memA)),
+        )
+        assertEquals(
+            "mem_coffee_1",
+            com.lifecamera.app.ui.relicbox.BadgeInspectorContract.resolveLinkedMemoryId(badgeFallback, listOf(memA)),
+        )
+        assertEquals(
+            null,
+            com.lifecamera.app.ui.relicbox.BadgeInspectorContract.resolveLinkedMemoryId(badgeOrphan, listOf(memA)),
+        )
+
+        val momentWithStory = MomentDefinition(
+            id = "scn_002_morning_coffee",
+            title = "晨光咖啡",
+            rarity = "uncommon",
+            poeticInscription = "早安呀！阳光刚好晒到桌角，来一杯热乎乎的咖啡，元气满满开工啦 ☕️",
+        )
+        val momentBlankStory = momentWithStory.copy(poeticInscription = "   ")
+        assertEquals(
+            "早安呀！阳光刚好晒到桌角，来一杯热乎乎的咖啡，元气满满开工啦 ☕️",
+            com.lifecamera.app.ui.relicbox.BadgeInspectorContract.resolveStoryCopy(momentWithStory),
+        )
+        assertTrue(
+            com.lifecamera.app.ui.relicbox.BadgeInspectorContract.resolveStoryCopy(momentBlankStory).contains("晨光咖啡"),
+        )
+        assertEquals(
+            "360° 检视 · 正面浮雕 · 0°",
+            com.lifecamera.app.ui.relicbox.BadgeInspectorContract.formatRotationAngleLabel(360f),
+        )
+        assertEquals(
+            "360° 检视 · 背面铭文 · 180°",
+            com.lifecamera.app.ui.relicbox.BadgeInspectorContract.formatRotationAngleLabel(180f),
+        )
+    }
+
+    @Test
     fun productionCodebaseRedlinesHaveZeroViolations() {
         val mainJavaDir = File("src/main/java")
         assertTrue("src/main/java 应存在", mainJavaDir.exists())

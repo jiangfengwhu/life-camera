@@ -534,7 +534,7 @@ fun LifeCameraRoot() {
             )
         }
 
-        // 5. 奶白亚克力我的徽章收藏盒与 3D 金属浮雕徽章鉴赏浮层
+        // 5. 纯黑丝绒我的徽章收藏盒与 3D 360° 星空徽章检视台
         if (relicBoxOpen || relicBoxAnim.value > 0.01f) {
             RelicBoxOverlay(
                 openProgress = relicBoxAnim.value,
@@ -543,6 +543,16 @@ fun LifeCameraRoot() {
                 tactile = tactile,
                 tiltX = gyroTilt.x,
                 tiltY = gyroTilt.y,
+                memories = store.memories,
+                onViewPhoto = { memoryId ->
+                    relicBoxOpen = false
+                    animateOverlay(relicBoxAnim, 0f)
+                    val targetIdx = store.memories.indexOfFirst { it.id == memoryId }
+                    if (targetIdx >= 0) {
+                        galleryIndex = targetIdx
+                    }
+                    selectedExhibitId = memoryId
+                },
                 onClose = {
                     relicBoxOpen = false
                     animateOverlay(relicBoxAnim, 0f)
