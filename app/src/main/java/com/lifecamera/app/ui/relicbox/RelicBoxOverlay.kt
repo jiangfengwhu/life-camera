@@ -316,7 +316,8 @@ fun RelicBoxOverlay(
                         key = { index, moment -> moment?.id ?: "empty_well_$index" },
                     ) { _, moment ->
                         if (moment != null) {
-                            // 已解锁徽章槽：下沉圆形展槽 + 1:1 真 PBR 法线贴图 3D 金属浮雕徽章 + 霞鹜文楷徽章名
+                            val rarity = moment.resolvedRarity()
+                            // 已解锁场景徽章槽：下沉圆形展槽 + 7 级稀有度边框 + 1:1 真 PBR 3D 徽章 + 场景名与稀有度微标
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
@@ -335,19 +336,27 @@ fun RelicBoxOverlay(
                                         }
                                     },
                             ) {
-                                RecessedCircularWell(
-                                    wellPadding = 7.dp,
-                                    modifier = Modifier.fillMaxWidth(),
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(CircleShape)
+                                        .border(1.4.dp, rarity.plaqueBorder.copy(alpha = 0.85f), CircleShape),
                                 ) {
-                                    MedallionCoin(
-                                        moment = moment,
-                                        tiltX = tiltX,
-                                        tiltY = tiltY,
-                                        elevationDp = 8f,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                                    RecessedCircularWell(
+                                        wellPadding = 7.dp,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        MedallionCoin(
+                                            moment = moment,
+                                            tiltX = tiltX,
+                                            tiltY = tiltY,
+                                            elevationDp = 8f,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
                                 }
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(6.dp))
                                 Text(
                                     text = moment.title,
                                     color = LifeColors.InkCharcoal,
@@ -357,6 +366,24 @@ fun RelicBoxOverlay(
                                     maxLines = 1,
                                     textAlign = TextAlign.Center,
                                 )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .border(0.9.dp, rarity.plaqueBorder, RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 7.dp, vertical = 1.dp),
+                                ) {
+                                    Text(
+                                        text = rarity.displayName,
+                                        color = rarity.shadowEdge,
+                                        fontFamily = LifeFonts.DisplaySerif,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 9.sp,
+                                        letterSpacing = 0.8.sp,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         } else {
                             // 未解锁空槽：暖米白绒面下沉空槽 + 中心极细微凹定位圆点 + 「待发掘」
@@ -616,7 +643,25 @@ private fun MedallionInspectorOverlay(
                 )
             }
 
+            val inspectRarity = remember(moment.rarity) { moment.resolvedRarity() }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .border(1.1.dp, inspectRarity.plaqueBorder, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = inspectRarity.capsuleLabel(),
+                        color = inspectRarity.shadowEdge,
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                        letterSpacing = 1.2.sp,
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = moment.title,
                     color = LifeColors.InkCharcoal,
@@ -625,12 +670,24 @@ private fun MedallionInspectorOverlay(
                     fontSize = 24.sp,
                     letterSpacing = 2.sp,
                 )
+                if (moment.poeticInscription.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = moment.poeticInscription,
+                        color = LifeColors.InkMuted,
+                        fontFamily = LifeFonts.DisplaySerif,
+                        fontSize = 13.sp,
+                        lineHeight = 21.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = "横向拨动可 360° 翻转赏析",
-                    color = LifeColors.InkMuted,
+                    color = LifeColors.InkMuted.copy(alpha = 0.78f),
                     fontFamily = LifeFonts.DisplaySerif,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
                     letterSpacing = 0.8.sp,
                 )
             }

@@ -13,7 +13,8 @@ data class MemoryRecord(
     val note: String,
     val location: String,
     val timestampMillis: Long,
-    val badgeId: String,
+    /** 关联的场景徽章 ID；未命中任何预设场景时为 null（纯摄影展品） */
+    val badgeId: String? = null,
     val stampText: String = "",
     /** 展品题名（向后兼容默认空字符串） */
     val title: String = "",
@@ -72,12 +73,13 @@ class MemoryRepository(
     fun addMemory(record: MemoryRecord): PersistedStore {
         val current = load()
         val updatedMemories = listOf(record) + current.memories.filterNot { it.id == record.id }
-        val updatedBadges = if (current.unlockedBadges.any { it.badgeId == record.badgeId }) {
+        val badgeId = record.badgeId?.takeIf { it.isNotBlank() }
+        val updatedBadges = if (badgeId == null || current.unlockedBadges.any { it.badgeId == badgeId }) {
             current.unlockedBadges
         } else {
             listOf(
                 UnlockedBadge(
-                    badgeId = record.badgeId,
+                    badgeId = badgeId,
                     unlockedAtMillis = record.timestampMillis,
                     memoryId = record.id,
                 )

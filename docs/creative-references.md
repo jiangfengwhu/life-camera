@@ -56,7 +56,19 @@
 
 ---
 
+## 5. 场景徽章仪式感与稀有度分色（Badge Ceremony & Rarity）
+
+| 应用 | 核心参考点 | 参考页面与商店溯源 | 视频直链（MP4） |
+| --- | --- | --- | --- |
+| **Apple Fitness** | 深暗场单点聚光、真 3D 厚边铸币、正反面自由甩转把玩与磁吸归正 | https://60fps.design/shots/apple-fitness-metal-badge-showcase | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66b59c9b371d29849d81d155/main.mp4 |
+| **Any Distance** | 3D 徽章过冲扫光、克制微光星芒、极简三层铭牌排印 | https://60fps.design/shots/any-distance-badge-showcase | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66b4d20e61d73e2622b3e554/main.mp4 |
+| **Pokémon TCG Pocket** | 同构舞台下的稀有度分色冲击波与陀螺仪驱动薄膜干涉全息流光 | https://apps.apple.com/us/app/pok%C3%A9mon-tcg-pocket/id6479970832 | 参见 App Store 页面 |
+| **Flighty** | 真实旅途场景化护照印记（飞行/跨海/夜航）与机械重击盖章触感 | 官网：https://flighty.com/passport<br>ADA 2023：https://developer.apple.com/design/awards/2023/ | 参见官网与 ADA 2023 页面 |
+| **Duolingo** | 四拍里程碑揭晓节奏（蓄力 → 冲击波爆发 → 错峰铭牌 → 物理飞入收束） | https://60fps.design/shots/duolingo-100-day-streak-animation | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66c1ad2653c6551dedd1d559/main.mp4 |
+
+---
+
 ## 增量更新说明
 
-- 后续每轮创意与交互调研如新增标杆参考，请直接按上述四个分类追加记录至对应表格中。
+- 后续每轮创意与交互调研如新增标杆参考，请直接按上述五个分类追加记录至对应表格中。
 - 严禁向仓库提交 `.mp4` / `.mov` 等大体积视频二进制文件，确保所有条目均保留可溯源的来源页面链接与可直接访问的视频直链。

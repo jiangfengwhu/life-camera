@@ -1,8 +1,7 @@
 package com.lifecamera.app.data
 
 /**
- * Matches a photo note and optional location against the life experience catalog
- * to award a meaningful "first time" medallion without ever exposing total catalog size.
+ * 根据展品手记与地点关键词匹配场景徽章图鉴（绝不暴露图鉴总数）。
  */
 object MomentMatcher {
 

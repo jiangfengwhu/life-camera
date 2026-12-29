@@ -42,12 +42,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lifecamera.app.data.BadgeRarity
 import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.shaders.MedallionShader
 import com.lifecamera.app.ui.motion.LifeCameraMotion
@@ -100,11 +102,10 @@ private object MedallionBitmapCache {
 }
 
 /**
- * 严格 1:1 正圆形真 PBR 法线贴图 3D 金属浮雕徽章：
+ * 严格 1:1 正圆形真 PBR 法线贴图 3D 金属浮雕徽章（7 级稀有度同构分色版）：
  * - 加载对应徽章的 albedoBitmap 与 normalBitmap 为 Android BitmapShader
- * - 耦合实时旋转角 uRotYRad / uRotXRad 与过冲扫光 uSweepBoost
- * - 在 |sin(rotationY)| > 0.35f 时叠加 4 层沿 X 轴错位 ±1.2dp * sin(rotationY) 的暗金/亮银厚边层，消除 90° 侧看“纸片”破绽
- * - 翻转至背面（cos(rotationY) < 0）时呈现金属拉丝与篆刻年份/铭文
+ * - 将 7 级 BadgeRarity 的金属基色、高光棱与全息棱镜权重同步注入 MedallionShader、外金属环与 4 层 3D 厚边
+ * - 翻转至背面（cos(rotationY) < 0）时呈现对应稀有度拉丝金属底面与篆刻场景名/稀有度/年份
  */
 @Composable
 fun MedallionCoin(
@@ -120,6 +121,7 @@ fun MedallionCoin(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
+    val rarity = remember(moment.rarity) { moment.resolvedRarity() }
     val albedoPath = remember(moment.albedoAsset) { moment.normalizedAlbedoAsset() }
     val normalPath = remember(moment.albedoAsset, moment.normalAsset) { moment.normalizedNormalAsset() }
 
@@ -162,25 +164,15 @@ fun MedallionCoin(
         label = "medallion_phase",
     )
 
-    val isGold = moment.rarityLevel() >= 1f
-    val rimBrush = remember(isGold) {
-        if (isGold) {
-            Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFFFFF8E8),
-                    Color(0xFFE7BA5C),
-                    Color(0xFF9F7326),
-                )
+    // 7 级稀有度外金属环渐变
+    val rimBrush = remember(rarity) {
+        Brush.linearGradient(
+            colors = listOf(
+                rarity.highlightRim,
+                rarity.metalBase,
+                rarity.shadowEdge,
             )
-        } else {
-            Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFFFFFFFF),
-                    Color(0xFFD7D2C8),
-                    Color(0xFF979084),
-                )
-            )
-        }
+        )
     }
 
     val rotYRad = (rotationYDeg * PI / 180.0).toFloat()
@@ -189,29 +181,21 @@ fun MedallionCoin(
     val showThicknessRim = abs(sinY) > 0.35f
     val isBackFace = LifeCameraMotion.isBadgeBackFaceVisible(rotationYDeg)
 
-    val edgeColors = remember(isGold) {
-        if (isGold) {
-            listOf(
-                Color(0xFF8C621B),
-                Color(0xFFB58632),
-                Color(0xFFD6A84E),
-                Color(0xFF7D5615),
-            )
-        } else {
-            listOf(
-                Color(0xFF8B857B),
-                Color(0xFFB5B0A6),
-                Color(0xFFDCD8D0),
-                Color(0xFF7A746B),
-            )
-        }
+    // 7 级稀有度 4 层 3D 侧壁厚棱颜色
+    val edgeColors = remember(rarity) {
+        listOf(
+            rarity.shadowEdge,
+            lerp(rarity.shadowEdge, rarity.metalBase, 0.55f),
+            lerp(rarity.metalBase, rarity.highlightRim, 0.45f),
+            lerp(rarity.shadowEdge, Color.Black, 0.18f),
+        )
     }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.aspectRatio(1f),
     ) {
-        // 3D 金属厚边挤出层：|sin(rotationY)| > 0.35f 时叠加 4 层沿 X 轴错位 ±1.2dp * sin(rotationY) 的暗金/亮银厚边
+        // 3D 金属厚边挤出层：|sin(rotationY)| > 0.35f 时叠加 4 层沿 X 轴错位 ±1.2dp * sin(rotationY) 的金属厚边
         if (showThicknessRim) {
             val offsets = floatArrayOf(-1.2f, -0.4f, 0.4f, 1.2f)
             offsets.forEachIndexed { idx, factor ->
@@ -226,7 +210,7 @@ fun MedallionCoin(
                         }
                         .clip(CircleShape)
                         .background(edgeColors[idx])
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                        .border(1.dp, rarity.highlightRim.copy(alpha = 0.28f), CircleShape)
                 )
             }
         }
@@ -245,11 +229,11 @@ fun MedallionCoin(
                     shape = CircleShape,
                     clip = false,
                     ambientColor = LifeColors.InkCharcoal.copy(alpha = 0.42f),
-                    spotColor = LifeColors.WarmShadow.copy(alpha = 0.56f),
+                    spotColor = rarity.shadowEdge.copy(alpha = 0.58f),
                 )
                 .clip(CircleShape)
                 .border(
-                    width = 1.6.dp,
+                    width = 1.8.dp,
                     brush = rimBrush,
                     shape = CircleShape,
                 )
@@ -282,14 +266,17 @@ fun MedallionCoin(
                     shader.setFloatUniform("uRotYRad", rotYRad)
                     shader.setFloatUniform("uRotXRad", rotXRad)
                     shader.setFloatUniform("uSweepBoost", sweepBoost.coerceIn(0f, 1.5f))
+                    shader.setFloatUniform("uMetalTint", rarity.metalBase.red, rarity.metalBase.green, rarity.metalBase.blue)
+                    shader.setFloatUniform("uHighlightTint", rarity.highlightRim.red, rarity.highlightRim.green, rarity.highlightRim.blue)
+                    shader.setFloatUniform("uPrismFactor", rarity.prismFactor)
 
                     drawCircle(brush = shaderBrush)
                 }
             } else {
-                // 背面：金属拉丝与篆刻年份/铭文（水平翻转校正，使文字正向可读）
+                // 背面：7 级稀有度拉丝金属与篆刻场景名/年份（水平翻转校正，使文字正向可读）
                 MedallionEngravedBackFace(
                     moment = moment,
-                    isGold = isGold,
+                    rarity = rarity,
                     inscriptionYear = inscriptionYear,
                     tiltX = tiltX,
                     tiltY = tiltY,
@@ -305,20 +292,22 @@ fun MedallionCoin(
 @Composable
 private fun MedallionEngravedBackFace(
     moment: MomentDefinition,
-    isGold: Boolean,
+    rarity: BadgeRarity,
     inscriptionYear: String,
     tiltX: Float,
     tiltY: Float,
     modifier: Modifier = Modifier,
 ) {
-    val baseColors = remember(isGold) {
-        if (isGold) {
-            listOf(Color(0xFFF3D999), Color(0xFFD5A94E), Color(0xFFA67926))
-        } else {
-            listOf(Color(0xFFF2F0EC), Color(0xFFD1CCC2), Color(0xFF9C968B))
-        }
+    val baseColors = remember(rarity) {
+        listOf(
+            rarity.highlightRim,
+            rarity.metalBase,
+            rarity.shadowEdge,
+        )
     }
-    val inkColor = if (isGold) Color(0xFF4D340B) else Color(0xFF2B2A28)
+    val inkColor = remember(rarity) {
+        lerp(rarity.shadowEdge, Color(0xFF141210), 0.62f)
+    }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -327,7 +316,7 @@ private fun MedallionEngravedBackFace(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val r = size.minDimension * 0.5f
             val center = Offset(size.width * 0.5f, size.height * 0.5f)
-            // 金属拉丝底面渐变
+            // 7 级金属拉丝底面渐变
             drawCircle(
                 brush = Brush.linearGradient(
                     colors = baseColors,
@@ -341,7 +330,7 @@ private fun MedallionEngravedBackFace(
             for (ring in 1..6) {
                 val frac = 0.24f + ring * 0.105f
                 drawCircle(
-                    color = Color.White.copy(alpha = if (ring % 2 == 0) 0.16f else 0.08f),
+                    color = Color.White.copy(alpha = if (ring % 2 == 0) 0.18f else 0.08f),
                     radius = r * frac,
                     center = center,
                     style = Stroke(width = 0.8.dp.toPx()),
@@ -349,13 +338,13 @@ private fun MedallionEngravedBackFace(
             }
             // 内嵌篆刻双环边线
             drawCircle(
-                color = inkColor.copy(alpha = 0.34f),
+                color = inkColor.copy(alpha = 0.36f),
                 radius = r * 0.80f,
                 center = center,
                 style = Stroke(width = 1.1.dp.toPx()),
             )
             drawCircle(
-                color = Color.White.copy(alpha = 0.45f),
+                color = rarity.highlightRim.copy(alpha = 0.52f),
                 radius = r * 0.77f,
                 center = center,
                 style = Stroke(width = 0.8.dp.toPx()),
@@ -368,12 +357,12 @@ private fun MedallionEngravedBackFace(
             modifier = Modifier.padding(horizontal = 18.dp),
         ) {
             Text(
-                text = "人生相机 · 典藏",
-                color = inkColor.copy(alpha = 0.72f),
+                text = "场景印记 · ${rarity.displayName}",
+                color = inkColor.copy(alpha = 0.78f),
                 fontFamily = LifeFonts.DisplaySerif,
                 fontWeight = FontWeight.Medium,
                 fontSize = 10.sp,
-                letterSpacing = 1.6.sp,
+                letterSpacing = 1.4.sp,
                 textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(6.dp))
@@ -390,7 +379,7 @@ private fun MedallionEngravedBackFace(
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "EST · $inscriptionYear",
-                color = inkColor.copy(alpha = 0.78f),
+                color = inkColor.copy(alpha = 0.80f),
                 fontFamily = LifeFonts.TechMono,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 11.sp,

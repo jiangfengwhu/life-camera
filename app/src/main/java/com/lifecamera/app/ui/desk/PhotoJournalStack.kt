@@ -116,7 +116,7 @@ fun PhotoJournalStack(
     var currentIndex by remember(memories.size) { mutableIntStateOf(0) }
     val safeIndex = currentIndex.coerceIn(0, memories.lastIndex)
     val activeMemory = memories[safeIndex]
-    val activeMoment = catalogById[activeMemory.badgeId] ?: ShowcaseFirstStepsMedallion
+    val activeMoment = activeMemory.badgeId?.let { catalogById[it] } ?: ShowcaseFirstStepsMedallion
     val nextIndex = (safeIndex + 1) % memories.size
     val nextMemory = memories[nextIndex]
 
