@@ -12,6 +12,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -162,6 +163,7 @@ fun DualFormCameraHost(
     var pipBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var focusGeneration by remember { mutableIntStateOf(0) }
+    var evAdjustGeneration by remember { mutableIntStateOf(0) }
     var manualFocusRingVisible by remember { mutableStateOf(false) }
 
     // 瞬态 HUD 活跃状态（紫色风格滚轮 / 琥珀曝光滚轮 / 左侧变焦滑槽）
@@ -170,11 +172,13 @@ fun DualFormCameraHost(
     var zoomScrollActive by remember { mutableStateOf(false) }
     val styleHudAnim = remember { Animatable(0f) }
     val evHudAnim = remember { Animatable(0f) }
+    val evCapsuleAnim = remember { Animatable(0f) }
     val zoomHudAnim = remember { Animatable(0f) }
     val zoomCapsuleAnim = remember { Animatable(0f) }
     val gridDimAnim = remember { Animatable(1f) }
     var styleHideJob by remember { mutableStateOf<Job?>(null) }
     var evHideJob by remember { mutableStateOf<Job?>(null) }
+    var evCapsuleHideJob by remember { mutableStateOf<Job?>(null) }
     var zoomHideJob by remember { mutableStateOf<Job?>(null) }
     var zoomCapsuleHideJob by remember { mutableStateOf<Job?>(null) }
 
@@ -456,13 +460,15 @@ fun DualFormCameraHost(
         }
     }
 
-    // 琥珀曝光滚轮 EV 刻度尺显隐与整机琥珀 GI Bounce 强度联动
+    // 琥珀曝光滚轮 EV 刻度尺、顶部 900ms 弹簧 EV 读数微胶囊与整机琥珀 GI Bounce 强度联动
     fun handleExposureScrollActive(active: Boolean) {
         exposureScrollActive = active
         evHideJob?.cancel()
+        evCapsuleHideJob?.cancel()
         if (active) {
             scope.launch {
                 launch { evHudAnim.animateTo(1f, tween(50, easing = CameraMotionTokens.HudSnapInEasing)) }
+                launch { evCapsuleAnim.animateTo(1f, spring(dampingRatio = 0.74f, stiffness = 540f)) }
                 launch { amberChassisGlowAnim.animateTo(1.12f, tween(70, easing = CameraMotionTokens.HudSnapInEasing)) }
             }
         } else {
@@ -470,6 +476,23 @@ fun DualFormCameraHost(
                 launch { amberChassisGlowAnim.animateTo(0.68f, tween(220, easing = CameraMotionTokens.HudFadeOutEasing)) }
                 delay(CameraMotionTokens.HUD_HOLD_AFTER_STOP_MS)
                 evHudAnim.animateTo(0f, tween(CameraMotionTokens.HUD_FADE_OUT_MS, easing = CameraMotionTokens.HudFadeOutEasing))
+            }
+            evCapsuleHideJob = scope.launch {
+                delay(ExposureCompensationContract.EV_CAPSULE_HOLD_AFTER_STOP_MS)
+                evCapsuleAnim.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
+            }
+        }
+    }
+
+    // 滚轮每次步进 EV 时刷新顶部 EV 微胶囊与对焦-曝光微浮标的 900ms 弹簧驻留窗口
+    fun pulseEvCapsuleAfterStep() {
+        evAdjustGeneration++
+        if (!exposureScrollActive) {
+            evCapsuleHideJob?.cancel()
+            evCapsuleHideJob = scope.launch {
+                evCapsuleAnim.animateTo(1f, spring(dampingRatio = 0.74f, stiffness = 540f))
+                delay(ExposureCompensationContract.EV_CAPSULE_HOLD_AFTER_STOP_MS)
+                evCapsuleAnim.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
             }
         }
     }
@@ -1542,7 +1565,14 @@ fun DualFormCameraHost(
                         seatSpinOffsetProvider = { seatAmberSpinAnim.value },
                         ambientGlowFactorProvider = { seatAmberGlowAnim.value },
                         tactile = tactile,
-                        onStepExposure = { step -> session.stepExposure(step) },
+                        currentExposureIndexProvider = { session.exposureIndex },
+                        onStepExposure = { step ->
+                            val changed = session.stepExposure(step)
+                            if (changed) {
+                                pulseEvCapsuleAfterStep()
+                            }
+                            changed
+                        },
                         onScrollActiveChanged = { active -> handleExposureScrollActive(active) },
                         tiltX = tiltX,
                         tiltY = tiltY,
@@ -2256,21 +2286,6 @@ fun DualFormCameraHost(
                         )
                     }
 
-                    // 仅在 Pro 态展开后显现精确 1px 物理像素 3×3 九宫格构图线（alpha = 0.26f）；快门黑幕闭合瞬间瞬灭
-                    val gridAlpha = (CameraMotionTokens.segmentProgress(morphP, 0.55f, 1f) *
-                        gridDimAnim.value *
-                        (if (curtainAlpha > 0.15f) 0f else 1f) * 0.26f).coerceIn(0f, 0.26f)
-                    if (gridAlpha > 0.01f) {
-                        val gridColor = Color.White.copy(alpha = gridAlpha)
-                        val sw = 1f // 精确 1px 物理像素
-                        val w3 = size.width / 3f
-                        val h3 = size.height / 3f
-                        drawLine(gridColor, Offset(w3, 0f), Offset(w3, size.height), sw)
-                        drawLine(gridColor, Offset(w3 * 2f, 0f), Offset(w3 * 2f, size.height), sw)
-                        drawLine(gridColor, Offset(0f, h3), Offset(size.width, h3), sw)
-                        drawLine(gridColor, Offset(0f, h3 * 2f), Offset(size.width, h3 * 2f), sw)
-                    }
-
                     // 轻微曝光脉冲微光（快门闭合瞬间的银盐快门反光，静止态完全跳过）
                     val pulse = viewfinderPulseAlpha.value.coerceIn(0f, 0.25f)
                     if (pulse > 0.005f) {
@@ -2278,12 +2293,31 @@ fun DualFormCameraHost(
                     }
                 }
 
-                // Halide / Leica 级 0.75.dp 四折角光学对焦测光角标（物理弹簧锁焦 + 1200ms 平滑缩放隐退，零 fadeIn/fadeOut，Pico 零提示文字）
+                // Pro 专属 0.5.dp 蚀刻光学构图参考线（drawWithCache 零每帧分配，默认收起，Pico 模式零侵入）
+                if (proExpandAnim.value > 0.55f && session.viewfinderGridMode != ViewfinderGridMode.OFF) {
+                    ProOpticalGridOverlay(
+                        mode = session.viewfinderGridMode,
+                        visibilityProvider = {
+                            val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+                            val curtainAlpha = shutterCurtainAlpha.value
+                            CameraMotionTokens.segmentProgress(morphP, 0.55f, 1f) *
+                                gridDimAnim.value *
+                                (if (curtainAlpha > 0.15f) 0f else 1f)
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                // Halide / Leica 级 0.75.dp 四折角光学对焦测光角标（物理弹簧锁焦 + 1200ms 平滑缩放隐退 + Pro 曝光分离微浮标，零 fadeIn/fadeOut，Pico 零提示文字）
                 OpticalFocusReticle(
                     focusPoint = focusPoint,
                     focusGeneration = focusGeneration,
                     isProMode = proExpandAnim.value >= 0.5f,
                     onReticleDismissed = { focusPoint = null },
+                    evAdjustGeneration = evAdjustGeneration,
+                    exposureEv = session.exposureEv,
+                    showEvBadge = isProInteractive && focusPoint != null && (exposureScrollActive || evCapsuleAnim.value > 0.01f),
+                    evBadgeProgressProvider = { evCapsuleAnim.value },
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -2309,6 +2343,17 @@ fun DualFormCameraHost(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = 10.dp),
+                    )
+                }
+
+                // 顶部居中 900ms 物理弹簧 EV 读数微胶囊（转动琥珀 EV 滚轮时弹显，视觉与焦段胶囊统一，零 fadeIn/fadeOut）
+                if (isProInteractive && (exposureScrollActive || evCapsuleAnim.value > 0.01f)) {
+                    ProFloatingEvCapsuleHud(
+                        exposureEv = session.exposureEv,
+                        progressProvider = { evCapsuleAnim.value },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = if (styleScrollActive || styleHudAnim.value > 0.01f) 50.dp else 10.dp),
                     )
                 }
 
@@ -2373,10 +2418,12 @@ fun DualFormCameraHost(
                     pipBoundsInRoot = Rect.Zero
                 }
 
-                // 取景器左上角 Pro 专属实时 35mm 光学焦段微标（仅 Pro 形态可见，由 OpticalFocalLengthContract + tnum 驱动，Pico 严格不显示）
+                // 取景器左上角 Pro 专属实时 35mm 光学焦段微标 + 极克制构图线单键切换微标（仅 Pro 形态可见，Pico 严格不显示）
                 if (isProInteractive && proExpandAnim.value > 0.45f) {
                     val focalLabel = session.opticalFocalLengthLabel()
-                    Box(
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(top = 10.dp, start = 10.dp)
@@ -2386,22 +2433,32 @@ fun DualFormCameraHost(
                                 scaleX = s
                                 scaleY = s
                                 translationY = (1f - enterP) * -8.dp.toPx()
-                            }
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFF06070A).copy(alpha = 0.72f))
-                            .border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                            },
                     ) {
-                        Text(
-                            text = focalLabel,
-                            color = ProPalette.TopIconLight,
-                            fontFamily = LifeFonts.TechMono,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.sp,
-                            letterSpacing = 0.5.sp,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                            maxLines = 1,
-                            softWrap = false,
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFF06070A).copy(alpha = 0.72f))
+                                .border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = focalLabel,
+                                color = ProPalette.TopIconLight,
+                                fontFamily = LifeFonts.TechMono,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 10.sp,
+                                letterSpacing = 0.5.sp,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                        ProGridModeToggleButton(
+                            mode = session.viewfinderGridMode,
+                            interactive = isProInteractive,
+                            tactile = tactile,
+                            onCycleMode = { session.cycleViewfinderGridMode() },
                         )
                     }
                 }
@@ -2442,6 +2499,7 @@ fun DualFormCameraHost(
                         exposureIndex = session.exposureIndex,
                         exposureEv = session.exposureEv,
                         progressProvider = { evHudAnim.value },
+                        exposureRange = session.exposureRange,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(end = 10.dp),
