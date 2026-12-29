@@ -2221,6 +2221,30 @@ class LifeCameraUnitTest {
     }
 
     @Test
+    fun newCycleRound1CurvedWallAndZoomCapsuleContractsPass() {
+        // 1. 弧形展墙 AGSL 着色器必须具备轨道射灯、洗墙光锥、镜面反射地板与 Premultiplied Alpha，且严禁 dFdx/dFdy
+        val curvedSrc = com.lifecamera.app.shaders.CurvedGalleryWallShader.SOURCE
+        assertTrue(curvedSrc.contains("museumConeWash"))
+        assertTrue(curvedSrc.contains("trackLampGlint"))
+        assertTrue(curvedSrc.contains("mirrorFloorReflect"))
+        assertTrue(curvedSrc.contains("premulRgb"))
+        assertTrue(curvedSrc.contains("dither"))
+        assertFalse(curvedSrc.contains("dFdx"))
+        assertFalse(curvedSrc.contains("dFdy"))
+
+        // 2. 变焦滑块扩宽触摸热区与实时悬浮变焦胶囊（倍率 · 连续等效焦距）契约
+        assertTrue(com.lifecamera.app.ui.camera.ProZoomSliderContract.TOUCH_HOTZONE_EXTRA_START_DP >= 12f)
+        assertTrue(com.lifecamera.app.ui.camera.ProZoomSliderContract.TOUCH_HOTZONE_EXTRA_END_DP >= 12f)
+        assertTrue(com.lifecamera.app.ui.camera.ProZoomSliderContract.TOUCH_HOTZONE_EXTRA_VERTICAL_DP >= 6f)
+        assertEquals(12, com.lifecamera.app.ui.camera.ProZoomSliderContract.continuousFocalLengthMm(0.5f))
+        assertEquals(24, com.lifecamera.app.ui.camera.ProZoomSliderContract.continuousFocalLengthMm(1.0f))
+        assertEquals(58, com.lifecamera.app.ui.camera.ProZoomSliderContract.continuousFocalLengthMm(2.4f))
+        assertEquals("2.4× · 58mm", com.lifecamera.app.ui.camera.ProZoomSliderContract.formatFloatingZoomCapsule(2.4f, "2.4×"))
+        assertTrue(com.lifecamera.app.ui.camera.ProZoomSliderContract.didCrossKeyDetent(1.9f, 2.0f))
+        assertFalse(com.lifecamera.app.ui.camera.ProZoomSliderContract.didCrossKeyDetent(1.4f, 1.5f))
+    }
+
+    @Test
     fun productionCodebaseRedlinesHaveZeroViolations() {
         val mainJavaDir = File("src/main/java")
         assertTrue("src/main/java 应存在", mainJavaDir.exists())
