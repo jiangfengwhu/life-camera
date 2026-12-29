@@ -2793,6 +2793,51 @@ class LifeCameraUnitTest {
         assertTrue("PicoCamPortableOverlay.kt 必须接入 PicoAnodizedChassisShader", overlaySource.contains("PicoAnodizedChassisShader"))
         assertTrue("PicoCamPortableOverlay.kt 必须分别驱动快门与闪光灯球冠模式", overlaySource.contains("BUTTON_KIND_SHUTTER") && overlaySource.contains("BUTTON_KIND_FLASH"))
     }
+
+    @Test
+    fun proCameraCncChassisAndKnurledWheelPbrUpgradesPassContracts() {
+        val wheelSrc = KnurledCylinderWheelShader.SOURCE
+        val chassisSrc = CncChassisShader.SOURCE
+
+        // 1. KnurledCylinderWheelShader 跨级 PBR 契约：GGX 各向异性高光、拉丝微纹、槽口接触 AO、梯形截面法线与陀螺仪倾角
+        assertTrue("KnurledCylinderWheelShader 应包含 Filament GGX 各向异性高光 ggxAnisotropic", wheelSrc.contains("ggxAnisotropic"))
+        assertTrue("KnurledCylinderWheelShader 应包含齿脊拉丝微纹 brushedMicroGrain", wheelSrc.contains("brushedMicroGrain"))
+        assertTrue("KnurledCylinderWheelShader 应包含深邃槽口接触 AO slotContactAO", wheelSrc.contains("slotContactAO"))
+        assertTrue("KnurledCylinderWheelShader 应包含三段式铣削梯形截面 computeTrapezoidProfile", wheelSrc.contains("computeTrapezoidProfile"))
+        assertTrue("KnurledCylinderWheelShader 应声明陀螺仪倾角 uniform float2 uTilt;", wheelSrc.contains("uniform float2 uTilt;"))
+        assertTrue("KnurledCylinderWheelShader 应包含 0.018 OLED 暗部防色带抖动", wheelSrc.contains("0.018"))
+        assertTrue("KnurledCylinderWheelShader 应严格输出 Premultiplied Alpha", wheelSrc.contains("premulRgb"))
+
+        // 2. CncChassisShader 跨级 PBR 契约：双频喷砂微颗粒、45° 倒角捕光、0.018 防色带抖动与 Premultiplied Alpha
+        assertTrue("CncChassisShader 应包含双频喷砂微颗粒 beadBlastedGrain", chassisSrc.contains("beadBlastedGrain"))
+        assertTrue("CncChassisShader 应包含 45° 精密倒角捕光 chamferRim", chassisSrc.contains("chamferRim"))
+        assertTrue("CncChassisShader 应包含 0.018 OLED 暗部防色带抖动", chassisSrc.contains("0.018"))
+        assertTrue("CncChassisShader 应严格输出 Premultiplied Alpha", chassisSrc.contains("premulRgb"))
+
+        // 3. 严格遵守零 dFdx / dFdy 与 API 33 安全回退红线
+        for (src in listOf(wheelSrc, chassisSrc, CeramicShutterDomeShader.SOURCE, FlameAcrylicFlashCavityShader.SOURCE, MachinedGraphiteCapShader.SOURCE)) {
+            assertFalse("AGSL 生产着色器严禁 dFdx", src.contains("dFdx"))
+            assertFalse("AGSL 生产着色器严禁 dFdy", src.contains("dFdy"))
+        }
+        assertEquals(0.018f, KnurledCylinderWheelShader.OLED_DITHER_AMPLITUDE, 0.0001f)
+        assertEquals(0.018f, CncChassisShader.OLED_DITHER_AMPLITUDE, 0.0001f)
+        assertFalse("KnurledCylinderWheelShader 在 API 32 应安全回退", KnurledCylinderWheelShader.isAgslSupported(32))
+        assertTrue("KnurledCylinderWheelShader 在 API 33+ 应启用 AGSL", KnurledCylinderWheelShader.isAgslSupported(33))
+        assertFalse("CncChassisShader 在 API 32 应安全回退", CncChassisShader.isAgslSupported(32))
+        assertTrue("CncChassisShader 在 API 33+ 应启用 AGSL", CncChassisShader.isAgslSupported(33))
+
+        // 4. Pro 机身精雕材质与全部既有红线（无设置页、无专业模式按钮、变焦滑块与 900ms 焦段胶囊、Pico 1:1 比例、前后置双摄开关）
+        val hostSource = File("src/main/java/com/lifecamera/app/ui/camera/DualFormCameraHost.kt").readText()
+        val proScreenSource = File("src/main/java/com/lifecamera/app/ui/camera/NotBoringCameraScreen.kt").readText()
+        assertTrue("DualFormCameraHost 应向滚轮透传陀螺仪 tiltX / tiltY", hostSource.contains("tiltX = tiltX") && hostSource.contains("tiltY = tiltY"))
+        assertTrue("DualFormCameraHost 应保留前后置双摄开关 DualViewfinderToggleButton", hostSource.contains("DualViewfinderToggleButton"))
+        assertTrue("DualFormCameraHost 应保持 Pico 1:1 与 Pro 3:4 比例契约", hostSource.contains("ViewfinderAspectContract.PICO_ASPECT_RATIO") && hostSource.contains("ViewfinderAspectContract.PRO_ASPECT_RATIO"))
+        assertTrue("NotBoringCameraScreen 陶瓷白快门应包含 0.5.dp 清漆捕光", proScreenSource.contains("0.5.dp.toPx()"))
+        assertTrue("NotBoringCameraScreen 参数栏与变焦滑块应统一等宽数字 tnum", proScreenSource.contains("fontFeatureSettings = \"tnum\""))
+        assertEquals(900L, com.lifecamera.app.ui.camera.ProZoomSliderContract.ZOOM_CAPSULE_HOLD_AFTER_STOP_MS)
+        assertFalse("不得出现专业模式按钮文案", hostSource.contains("text = \"专业模式\"") || proScreenSource.contains("text = \"专业模式\""))
+        assertFalse("不得出现设置页入口", hostSource.contains("SettingsScreen") || proScreenSource.contains("SettingsScreen"))
+    }
 }
 
 /**
