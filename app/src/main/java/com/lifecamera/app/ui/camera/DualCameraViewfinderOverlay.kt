@@ -5,6 +5,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -45,8 +47,10 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -75,6 +79,10 @@ private val DualAmberLed = Color(0xFFFF9D3B)
 private val DualAmberGlow = Color(0xFFFFB866)
 private val DualMetalTop = Color(0xFFE8E2D8)
 private val DualMetalBottom = Color(0xFF6E6A66)
+private val DualCoolSilverRim = Color(0xFFE6ECF7)
+private val DualCoolSilverMid = Color(0xFF9AA5B8)
+private val DualOpticalInnerSeam = Color(0xFF060609)
+private val DualAnodizedGold = Color(0xFFC8AE7E)
 
 /**
  * 机械美学双矩形叠窗开关按键（支持 Pro 全屏机身与迷你 Pico Cam 极简微型版）：
@@ -457,7 +465,30 @@ internal fun DualSecondaryPipWindow(
 
     val pipWidthDp = with(density) { targetRect.width.toDp() }
     val pipHeightDp = with(density) { targetRect.height.toDp() }
-    val elevationDp: Dp = if (isDragging) 14.dp else 7.dp
+    val dragLiftProgress by animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = DualCameraContract.PIP_SNAP_SPRING_DAMPING,
+            stiffness = DualCameraContract.PIP_SNAP_SPRING_STIFFNESS,
+        ),
+        label = "pip_drag_lift",
+    )
+    val ambientElevationDp: Dp by animateDpAsState(
+        targetValue = if (isDragging) DualCameraContract.PIP_DRAG_ELEVATION_DP.dp else DualCameraContract.PIP_REST_ELEVATION_DP.dp,
+        animationSpec = spring(
+            dampingRatio = DualCameraContract.PIP_SNAP_SPRING_DAMPING,
+            stiffness = DualCameraContract.PIP_SNAP_SPRING_STIFFNESS,
+        ),
+        label = "pip_ambient_elevation",
+    )
+    val contactElevationDp: Dp by animateDpAsState(
+        targetValue = if (isDragging) 9.dp else 3.5.dp,
+        animationSpec = spring(
+            dampingRatio = DualCameraContract.PIP_SNAP_SPRING_DAMPING,
+            stiffness = DualCameraContract.PIP_SNAP_SPRING_STIFFNESS,
+        ),
+        label = "pip_contact_elevation",
+    )
 
     Box(
         modifier = modifier
@@ -471,28 +502,20 @@ internal fun DualSecondaryPipWindow(
                 scaleX = s
                 scaleY = s
             }
+            // 双层真实光学投影：外层大范围柔和环境影 + 近场深沉接触影（拖起 1.04× 时同步抬升海拔）
             .shadow(
-                elevation = elevationDp,
+                elevation = ambientElevationDp,
                 shape = pipShape,
-                ambientColor = Color.Black.copy(alpha = 0.72f),
-                spotColor = Color.Black.copy(alpha = 0.85f),
+                ambientColor = Color.Black.copy(alpha = 0.56f + 0.14f * dragLiftProgress),
+                spotColor = Color.Black.copy(alpha = 0.68f + 0.14f * dragLiftProgress),
+            )
+            .shadow(
+                elevation = contactElevationDp,
+                shape = pipShape,
+                ambientColor = Color.Black.copy(alpha = 0.78f),
+                spotColor = Color.Black.copy(alpha = 0.90f),
             )
             .clip(pipShape)
-            .border(
-                width = DualCameraContract.PIP_BORDER_DP.dp,
-                brush = Brush.linearGradient(
-                    colors = if (isCapturingStageTwo) {
-                        listOf(DualAmberGlow, DualAmberLed, DualMetalTop)
-                    } else {
-                        listOf(
-                            DualMetalTop.copy(alpha = 0.90f),
-                            Color(0xFFA6A099).copy(alpha = 0.70f),
-                            DualMetalBottom.copy(alpha = 0.85f),
-                        )
-                    },
-                ),
-                shape = pipShape,
-            )
             .pointerInput(shape, containerWidthPx, containerHeightPx, safeTopPx, safeBottomPx, safeSidePx) {
                 detectTapGestures(
                     onTap = {
@@ -605,11 +628,62 @@ internal fun DualSecondaryPipWindow(
             showSyncLabel = showSyncLabel && shape != DualLayoutShape.CAPSULE,
             onSecondaryPreviewReady = onSecondaryPreviewReady,
         )
+
+        // 顶部边缘光学掠射微光（静止克制，拖起放大 1.04× 时同步增强顶部边缘微光）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to DualCoolSilverRim.copy(alpha = 0.08f + 0.14f * dragLiftProgress),
+                            0.18f to DualCoolSilverRim.copy(alpha = 0.02f + 0.04f * dragLiftProgress),
+                            0.42f to Color.Transparent,
+                            1.00f to Color.Transparent,
+                        ),
+                    ),
+                ),
+        )
+
+        // 双层光学镜框内层：1.dp 深暗精密装配缝（沉入外冷银金属框之内）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(DualCameraContract.PIP_OUTER_RIM_DP.dp)
+                .border(
+                    width = DualCameraContract.PIP_INNER_SEAM_DP.dp,
+                    color = DualOpticalInnerSeam.copy(alpha = 0.90f),
+                    shape = pipShape,
+                ),
+        )
+
+        // 双层光学镜框外层：0.75.dp 冷银金属掠射捕光（拖起时顶部掠射微光同步提亮）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .border(
+                    width = DualCameraContract.PIP_OUTER_RIM_DP.dp,
+                    brush = Brush.linearGradient(
+                        colors = if (isCapturingStageTwo) {
+                            listOf(DualAmberGlow, DualAmberLed, DualCoolSilverRim)
+                        } else {
+                            listOf(
+                                DualCoolSilverRim.copy(alpha = (0.78f + 0.18f * dragLiftProgress).coerceAtMost(0.96f)),
+                                DualCoolSilverMid.copy(alpha = 0.44f + 0.12f * dragLiftProgress),
+                                Color(0xFF424752).copy(alpha = 0.62f),
+                                DualCoolSilverMid.copy(alpha = 0.56f),
+                            )
+                        },
+                    ),
+                    shape = pipShape,
+                ),
+        )
     }
 }
 
 /**
- * 分屏模式下居中于 2dp 深黑分隔线的微型机械互换钮（`⇅` / `⇄`）。
+ * 分屏模式下居中于 1.dp 阳极氧化暗金/黑曜石隔断条的精密微凹金属互换圆钮（`⇅` / `⇄`）：
+ * - 径向微凹暗黑金属腔底 + `0.5.dp` 上沿冷白高光 + 柔和微投影 + 利落矢量互换箭头。
  */
 @Composable
 internal fun DualSplitDividerSwapButton(
@@ -624,19 +698,37 @@ internal fun DualSplitDividerSwapButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(30.dp)
+            .size(32.dp)
             .graphicsLayer {
                 val p = pressAnim.value.coerceIn(0f, 1f)
-                val s = 1f - 0.10f * p
+                val s = 1f - 0.09f * p
                 scaleX = s
                 scaleY = s
             }
+            .shadow(
+                elevation = 6.dp,
+                shape = CircleShape,
+                ambientColor = Color.Black.copy(alpha = 0.72f),
+                spotColor = Color.Black.copy(alpha = 0.86f),
+            )
             .clip(CircleShape)
-            .background(DualObsidianBg.copy(alpha = 0.92f))
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF0A0A0E),
+                        Color(0xFF15161B),
+                        Color(0xFF22232B),
+                    ),
+                ),
+            )
             .border(
-                width = 1.dp,
+                width = 0.5.dp,
                 brush = Brush.verticalGradient(
-                    colors = listOf(DualMetalTop.copy(alpha = 0.72f), DualMetalBottom.copy(alpha = 0.65f)),
+                    colors = listOf(
+                        DualCoolSilverRim.copy(alpha = 0.64f),
+                        DualAnodizedGold.copy(alpha = 0.28f),
+                        Color(0xFF09090C).copy(alpha = 0.85f),
+                    ),
                 ),
                 shape = CircleShape,
             )
@@ -654,19 +746,82 @@ internal fun DualSplitDividerSwapButton(
                 )
             },
     ) {
-        Text(
-            text = if (isHorizontalSplit) "⇄" else "⇅",
-            color = Color(0xFFF3ECE1),
-            fontFamily = LifeFonts.TechMono,
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
-        )
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val cx = w * 0.5f
+            val cy = h * 0.5f
+
+            // 内凹金属腔底微暗阴影环
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.45f),
+                radius = w * 0.41f,
+                center = Offset(cx, cy),
+                style = Stroke(width = 0.75.dp.toPx()),
+            )
+            // 顶部 0.5.dp 掠射高光弧
+            drawArc(
+                color = DualCoolSilverRim.copy(alpha = 0.52f),
+                startAngle = 215f,
+                sweepAngle = 110f,
+                useCenter = false,
+                topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
+                size = Size(w - 2.dp.toPx(), h - 2.dp.toPx()),
+                style = Stroke(width = 0.5.dp.toPx(), cap = StrokeCap.Round),
+            )
+
+            // 利落精密矢量双向互换箭头
+            val arrowColor = Color(0xFFF2ECE2)
+            val sw = 1.25.dp.toPx()
+            val span = 4.6.dp.toPx()
+            val offset = 2.6.dp.toPx()
+            val head = 2.2.dp.toPx()
+            if (isHorizontalSplit) {
+                // 上排向右箭头
+                val y1 = cy - offset
+                drawLine(arrowColor, Offset(cx - span, y1), Offset(cx + span, y1), sw, StrokeCap.Round)
+                val p1 = Path().apply {
+                    moveTo(cx + span - head, y1 - head)
+                    lineTo(cx + span, y1)
+                    lineTo(cx + span - head, y1 + head)
+                }
+                drawPath(p1, arrowColor, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                // 下排向左箭头
+                val y2 = cy + offset
+                drawLine(arrowColor, Offset(cx + span, y2), Offset(cx - span, y2), sw, StrokeCap.Round)
+                val p2 = Path().apply {
+                    moveTo(cx - span + head, y2 - head)
+                    lineTo(cx - span, y2)
+                    lineTo(cx - span + head, y2 + head)
+                }
+                drawPath(p2, arrowColor, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            } else {
+                // 左列向上箭头
+                val x1 = cx - offset
+                drawLine(arrowColor, Offset(x1, cy + span), Offset(x1, cy - span), sw, StrokeCap.Round)
+                val p1 = Path().apply {
+                    moveTo(x1 - head, cy - span + head)
+                    lineTo(x1, cy - span)
+                    lineTo(x1 + head, cy - span + head)
+                }
+                drawPath(p1, arrowColor, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                // 右列向下箭头
+                val x2 = cx + offset
+                drawLine(arrowColor, Offset(x2, cy - span), Offset(x2, cy + span), sw, StrokeCap.Round)
+                val p2 = Path().apply {
+                    moveTo(x2 - head, cy + span - head)
+                    lineTo(x2, cy + span)
+                    lineTo(x2 + head, cy + span - head)
+                }
+                drawPath(p2, arrowColor, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+        }
     }
 }
 
 /**
- * 双摄 5 形态直选暗黑磨砂黑曜石胶囊条（零设置页，纯弹簧位移缩放无 fadeIn/fadeOut）：
- * 顺序：圆形 · 超椭圆方窗 · 胶囊 · 上下分屏 · 左右分屏。
+ * 双摄 5 形态直选暗黑磨砂玻璃胶囊条（对标 `chrisbanes/haze` 磨砂玻璃层次 + 平滑弹簧位移高亮指示器）：
+ * 顺序：圆形 · 超椭圆方窗 · 胶囊 · 上下分屏 · 左右分屏（零设置页，纯弹簧位移缩放无 fadeIn/fadeOut）。
  */
 @Composable
 internal fun DualLayoutShapeCapsuleBar(
@@ -686,9 +841,24 @@ internal fun DualLayoutShapeCapsuleBar(
     )
     if (reveal <= 0.01f) return
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    val selectedIndex = DualLayoutShape.entries.indexOf(selectedShape).coerceAtLeast(0)
+    val animatedSlotIndex by animateFloatAsState(
+        targetValue = selectedIndex.toFloat(),
+        animationSpec = spring(
+            dampingRatio = 0.76f,
+            stiffness = 520f,
+        ),
+        label = "dual_shape_capsule_spring_indicator",
+    )
+
+    val density = LocalDensity.current
+    val slotSizeDp = 28.dp
+    val slotGapDp = 4.dp
+    val slotStepPx = with(density) { (slotSizeDp + slotGapDp).toPx() }
+    val capsuleShape = RoundedCornerShape(999.dp)
+
+    Box(
+        contentAlignment = Alignment.CenterStart,
         modifier = modifier
             .graphicsLayer {
                 val s = 0.86f + 0.14f * reveal
@@ -697,91 +867,139 @@ internal fun DualLayoutShapeCapsuleBar(
                 translationY = (1f - reveal) * 18.dp.toPx()
                 alpha = reveal.coerceIn(0f, 1f)
             }
-            .height(34.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(DualObsidianBg.copy(alpha = 0.86f))
-            .border(
-                width = 0.8.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(DualMetalTop.copy(alpha = 0.34f), DualMetalBottom.copy(alpha = 0.28f)),
-                ),
-                shape = RoundedCornerShape(999.dp),
+            .shadow(
+                elevation = 10.dp,
+                shape = capsuleShape,
+                ambientColor = Color.Black.copy(alpha = 0.62f),
+                spotColor = Color.Black.copy(alpha = 0.78f),
             )
-            .padding(horizontal = 6.dp),
+            .height(36.dp)
+            .clip(capsuleShape)
+            // chrisbanes/haze 风格暗黑磨砂玻璃层：深炭黑半透基底 + 自上而下冷银漫射微光
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF1D1E26).copy(alpha = 0.84f),
+                        Color(0xFF101116).copy(alpha = 0.88f),
+                    ),
+                ),
+            )
+            .border(
+                width = 0.75.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        DualCoolSilverRim.copy(alpha = 0.36f),
+                        DualCoolSilverMid.copy(alpha = 0.12f),
+                        Color(0xFF0A0A0D).copy(alpha = 0.50f),
+                    ),
+                ),
+                shape = capsuleShape,
+            )
+            .padding(horizontal = 5.dp),
     ) {
-        for (shape in DualLayoutShape.entries) {
-            val active = shape == selectedShape
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(if (active) Color(0xFF28262E) else Color.Transparent)
-                    .pointerInput(shape) {
-                        detectTapGestures {
-                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.7f)
-                            onSelectShape(shape)
-                        }
-                    },
-            ) {
-                Canvas(modifier = Modifier.size(16.dp)) {
-                    val c = if (active) DualAmberGlow else Color(0xFFCCC6BC).copy(alpha = 0.76f)
-                    val sw = 1.35.dp.toPx()
-                    val w = size.width
-                    val h = size.height
-                    when (shape) {
-                        DualLayoutShape.CIRCLE -> {
-                            drawCircle(color = c, radius = w * 0.40f, style = Stroke(width = sw))
-                        }
-                        DualLayoutShape.SQUIRCLE -> {
-                            drawRoundRect(
-                                color = c,
-                                topLeft = Offset(w * 0.16f, h * 0.10f),
-                                size = Size(w * 0.68f, h * 0.80f),
-                                cornerRadius = CornerRadius(3.5.dp.toPx(), 3.5.dp.toPx()),
-                                style = Stroke(width = sw),
-                            )
-                        }
-                        DualLayoutShape.CAPSULE -> {
-                            drawRoundRect(
-                                color = c,
-                                topLeft = Offset(w * 0.28f, h * 0.06f),
-                                size = Size(w * 0.44f, h * 0.88f),
-                                cornerRadius = CornerRadius(w * 0.22f, w * 0.22f),
-                                style = Stroke(width = sw),
-                            )
-                        }
-                        DualLayoutShape.SPLIT_VERTICAL -> {
-                            drawRoundRect(
-                                color = c,
-                                topLeft = Offset(w * 0.12f, h * 0.10f),
-                                size = Size(w * 0.76f, h * 0.80f),
-                                cornerRadius = CornerRadius(2.2.dp.toPx(), 2.2.dp.toPx()),
-                                style = Stroke(width = sw),
-                            )
-                            drawLine(
-                                color = c,
-                                start = Offset(w * 0.14f, h * 0.50f),
-                                end = Offset(w * 0.86f, h * 0.50f),
-                                strokeWidth = sw,
-                                cap = StrokeCap.Round,
-                            )
-                        }
-                        DualLayoutShape.SPLIT_HORIZONTAL -> {
-                            drawRoundRect(
-                                color = c,
-                                topLeft = Offset(w * 0.10f, h * 0.14f),
-                                size = Size(w * 0.80f, h * 0.72f),
-                                cornerRadius = CornerRadius(2.2.dp.toPx(), 2.2.dp.toPx()),
-                                style = Stroke(width = sw),
-                            )
-                            drawLine(
-                                color = c,
-                                start = Offset(w * 0.50f, h * 0.16f),
-                                end = Offset(w * 0.50f, h * 0.84f),
-                                strokeWidth = sw,
-                                cap = StrokeCap.Round,
-                            )
+        // 平滑弹簧位移高亮磨砂胶囊指示器
+        Box(
+            modifier = Modifier
+                .offset { IntOffset((animatedSlotIndex * slotStepPx).roundToInt(), 0) }
+                .size(slotSizeDp)
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF333642).copy(alpha = 0.92f),
+                            Color(0xFF21232C).copy(alpha = 0.94f),
+                        ),
+                    ),
+                )
+                .border(
+                    width = 0.5.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            DualCoolSilverRim.copy(alpha = 0.42f),
+                            Color.Transparent,
+                        ),
+                    ),
+                    shape = CircleShape,
+                ),
+        )
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(slotGapDp),
+        ) {
+            for (shape in DualLayoutShape.entries) {
+                val active = shape == selectedShape
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(slotSizeDp)
+                        .clip(CircleShape)
+                        .pointerInput(shape) {
+                            detectTapGestures {
+                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.7f)
+                                onSelectShape(shape)
+                            }
+                        },
+                ) {
+                    Canvas(modifier = Modifier.size(15.dp)) {
+                        val c = if (active) DualAmberGlow else Color(0xFFD6DCE8).copy(alpha = 0.72f)
+                        val sw = (if (active) 1.35f else 1.2f).dp.toPx()
+                        val w = size.width
+                        val h = size.height
+                        when (shape) {
+                            DualLayoutShape.CIRCLE -> {
+                                drawCircle(color = c, radius = w * 0.39f, style = Stroke(width = sw))
+                            }
+                            DualLayoutShape.SQUIRCLE -> {
+                                drawRoundRect(
+                                    color = c,
+                                    topLeft = Offset(w * 0.16f, h * 0.10f),
+                                    size = Size(w * 0.68f, h * 0.80f),
+                                    cornerRadius = CornerRadius(3.4.dp.toPx(), 3.4.dp.toPx()),
+                                    style = Stroke(width = sw),
+                                )
+                            }
+                            DualLayoutShape.CAPSULE -> {
+                                drawRoundRect(
+                                    color = c,
+                                    topLeft = Offset(w * 0.28f, h * 0.06f),
+                                    size = Size(w * 0.44f, h * 0.88f),
+                                    cornerRadius = CornerRadius(w * 0.22f, w * 0.22f),
+                                    style = Stroke(width = sw),
+                                )
+                            }
+                            DualLayoutShape.SPLIT_VERTICAL -> {
+                                drawRoundRect(
+                                    color = c,
+                                    topLeft = Offset(w * 0.12f, h * 0.10f),
+                                    size = Size(w * 0.76f, h * 0.80f),
+                                    cornerRadius = CornerRadius(2.2.dp.toPx(), 2.2.dp.toPx()),
+                                    style = Stroke(width = sw),
+                                )
+                                drawLine(
+                                    color = c,
+                                    start = Offset(w * 0.15f, h * 0.50f),
+                                    end = Offset(w * 0.85f, h * 0.50f),
+                                    strokeWidth = sw * 0.92f,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                            DualLayoutShape.SPLIT_HORIZONTAL -> {
+                                drawRoundRect(
+                                    color = c,
+                                    topLeft = Offset(w * 0.10f, h * 0.14f),
+                                    size = Size(w * 0.80f, h * 0.72f),
+                                    cornerRadius = CornerRadius(2.2.dp.toPx(), 2.2.dp.toPx()),
+                                    style = Stroke(width = sw),
+                                )
+                                drawLine(
+                                    color = c,
+                                    start = Offset(w * 0.50f, h * 0.17f),
+                                    end = Offset(w * 0.50f, h * 0.83f),
+                                    strokeWidth = sw * 0.92f,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
                         }
                     }
                 }

@@ -90,6 +90,9 @@ import kotlin.math.sin
 
 private val GalleryPaperBg = Color(0xFF010103)
 private val GalleryCardSurface = Color(0xFF08090C)
+private val GalleryFrostedTop = Color(0xFF12141B)
+private val GalleryFrostedBottom = Color(0xFF07080C)
+private val GalleryCoolMetalRim = Color(0xFFDCE4F2)
 private val GalleryHairline = Color(0xFF1F2128)
 private val InkTitle = Color(0xFFF6F6F9)
 private val InkBody = Color(0xFFDADCE4)
@@ -807,9 +810,10 @@ private fun EditorialHairlineDivider(modifier: Modifier = Modifier) {
 }
 
 /**
- * 详情页照片下方的极克制 7 格等宽评级刻度标尺：
- * - 单格 `16.dp × 2.5.dp`，间距 `3.dp`，按稀有度等级点亮 `1..7` 格 + 右侧极简等级名（`普通`..`神话`）；
- * - 轻触评级标尺可柔和展开构图 / 光影 / 情绪 / 叙事 4 条极细微光维度条与活泼一句简评（零数字分制，零渐隐切换）。
+ * 详情页照片下方的极克制 7 格等宽金属评级刻度标尺（对标 `Glass` + `Mubi` + `Marathon Ratings`）：
+ * - 极净深暗磨砂层 + `0.5.dp` 冷金属边线；
+ * - 单格 `16.dp × 2.5.dp`，间距 `3.dp`，金属刻度微高光 + 等宽数字等级码（`tnum`）+ 右侧极简等级名（`普通`..`神话`）；
+ * - 轻触评级标尺柔和展开构图 / 光影 / 情绪 / 叙事 4 维深暗磨砂指标卡与 `Mubi` 策展级一句话摄影短评（纯现代克制表达，零百分制打分）。
  */
 @Composable
 private fun PhotoRatingScaleSection(
@@ -833,13 +837,31 @@ private fun PhotoRatingScaleSection(
     )
 
     val containerShape = RoundedCornerShape(14.dp)
+    val dimCardShape = RoundedCornerShape(10.dp)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .fillMaxWidth()
             .clip(containerShape)
-            .background(Color(0xFF07080C).copy(alpha = 0.84f))
-            .border(0.75.dp, GalleryHairline, containerShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        GalleryFrostedTop.copy(alpha = 0.86f),
+                        GalleryFrostedBottom.copy(alpha = 0.90f),
+                    ),
+                ),
+            )
+            .border(
+                width = 0.5.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        GalleryCoolMetalRim.copy(alpha = 0.22f),
+                        GalleryCoolMetalRim.copy(alpha = 0.08f),
+                        GalleryHairline.copy(alpha = 0.65f),
+                    ),
+                ),
+                shape = containerShape,
+            )
             .pointerInput(rating != null) {
                 detectTapGestures {
                     if (rating != null) {
@@ -848,14 +870,28 @@ private fun PhotoRatingScaleSection(
                     }
                 }
             }
-            .padding(horizontal = 16.dp, vertical = 11.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        // 顶行：7 格等宽极细评级刻度标尺 + 右侧极简等级名
+        // 顶行：等宽数字等级标码 + 7 段精密金属刻度标尺 + 右侧极简等级名
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
             modifier = Modifier.fillMaxWidth(),
         ) {
+            Text(
+                text = if (rarity != null) "T0${rarity.tierIndex}" else "T--",
+                color = InkMuted.copy(alpha = 0.82f),
+                style = TextStyle(
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 9.5.sp,
+                    letterSpacing = 0.9.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+            )
+
+            Spacer(modifier = Modifier.width(10.dp))
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(PhotoRarity.SCALE_SEGMENT_SPACING_DP.dp),
@@ -867,10 +903,10 @@ private fun PhotoRatingScaleSection(
                         rating == null -> PhotoRarity.PENDING_DOT_COLOR.copy(alpha = pendingPulse)
                         isLit && rarity == PhotoRarity.MYTHIC -> {
                             val prism = rarity.prismColors
-                            prism[(seg - 1) % prism.size].copy(alpha = 0.92f)
+                            prism[(seg - 1) % prism.size].copy(alpha = 0.94f)
                         }
-                        isLit -> accentColor.copy(alpha = 0.90f)
-                        else -> Color(0xFF282B36).copy(alpha = 0.72f)
+                        isLit -> accentColor.copy(alpha = 0.92f)
+                        else -> Color(0xFF262A36).copy(alpha = 0.72f)
                     }
                     Canvas(
                         modifier = Modifier.size(
@@ -879,15 +915,41 @@ private fun PhotoRatingScaleSection(
                         ),
                     ) {
                         val r = size.height * 0.5f
+                        // 底层精密刻槽阴影
                         drawRoundRect(
-                            color = segColor,
+                            color = Color(0xFF0A0B10),
                             cornerRadius = CornerRadius(r, r),
                         )
+                        if (isLit && rating != null) {
+                            // 金属刻度渐变填充 + 顶缘 0.5.dp 微高光脊
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.32f),
+                                        segColor,
+                                        segColor.copy(alpha = 0.78f),
+                                    ),
+                                ),
+                                cornerRadius = CornerRadius(r, r),
+                            )
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.42f),
+                                start = Offset(r, 0.4.dp.toPx()),
+                                end = Offset(size.width - r, 0.4.dp.toPx()),
+                                strokeWidth = 0.5.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            )
+                        } else {
+                            drawRoundRect(
+                                color = segColor,
+                                cornerRadius = CornerRadius(r, r),
+                            )
+                        }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(11.dp))
 
             Text(
                 text = rarity?.displayName ?: "评定中",
@@ -895,11 +957,11 @@ private fun PhotoRatingScaleSection(
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Medium,
                 fontSize = 11.5.sp,
-                letterSpacing = 0.8.sp,
+                letterSpacing = 0.85.sp,
             )
         }
 
-        // 展开态：4 条极细微光维度条（构图 / 光影 / 情绪 / 叙事）+ 活泼简评
+        // 展开态：4 维极净深暗磨砂指标卡（0.5.dp 冷金属边线）+ Mubi 策展级一句话摄影短评
         if (expandProgress > 0.01f && rating != null) {
             Column(
                 modifier = Modifier
@@ -908,35 +970,52 @@ private fun PhotoRatingScaleSection(
                         alpha = expandProgress
                         translationY = (1f - expandProgress) * (-6f)
                     }
-                    .padding(top = (12f * expandProgress).dp),
+                    .padding(top = (14f * expandProgress).dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(0.6.dp)
-                        .background(GalleryHairline),
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
+                // 4 维指标独立深暗磨砂层 + 0.5.dp 冷金属边线
                 val dimRows = listOf(
                     "构图" to rating.dimensions.composition,
                     "光影" to rating.dimensions.lighting,
                     "情绪" to rating.dimensions.mood,
                     "叙事" to rating.dimensions.narrative,
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(dimCardShape)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF0D0F15).copy(alpha = 0.88f),
+                                    Color(0xFF07080C).copy(alpha = 0.94f),
+                                ),
+                            ),
+                        )
+                        .border(
+                            width = 0.5.dp,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    GalleryCoolMetalRim.copy(alpha = 0.16f),
+                                    GalleryCoolMetalRim.copy(alpha = 0.06f),
+                                ),
+                            ),
+                            shape = dimCardShape,
+                        )
+                        .padding(horizontal = 13.dp, vertical = 11.dp),
+                ) {
                     dimRows.forEach { (label, value) ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
                                 text = label,
-                                color = InkMuted,
+                                color = InkMuted.copy(alpha = 0.90f),
                                 fontSize = 10.5.sp,
-                                letterSpacing = 0.6.sp,
-                                modifier = Modifier.width(28.dp),
+                                letterSpacing = 0.8.sp,
+                                modifier = Modifier.width(30.dp),
                             )
                             Canvas(
                                 modifier = Modifier
@@ -945,15 +1024,15 @@ private fun PhotoRatingScaleSection(
                             ) {
                                 val r = size.height * 0.5f
                                 drawRoundRect(
-                                    color = Color(0xFF1E2029),
+                                    color = Color(0xFF1A1D26),
                                     cornerRadius = CornerRadius(r, r),
                                 )
                                 val fillW = (size.width * value.coerceIn(0f, 1f) * expandProgress).coerceAtLeast(r * 2f)
                                 drawRoundRect(
                                     brush = Brush.horizontalGradient(
                                         colors = listOf(
-                                            accentColor.copy(alpha = 0.55f),
-                                            accentColor.copy(alpha = 0.95f),
+                                            accentColor.copy(alpha = 0.52f),
+                                            accentColor.copy(alpha = 0.96f),
                                         ),
                                         startX = 0f,
                                         endX = fillW,
@@ -961,20 +1040,42 @@ private fun PhotoRatingScaleSection(
                                     size = Size(fillW, size.height),
                                     cornerRadius = CornerRadius(r, r),
                                 )
+                                drawCircle(
+                                    color = Color.White.copy(alpha = 0.55f),
+                                    radius = r * 0.85f,
+                                    center = Offset((fillW - r).coerceAtLeast(r), r),
+                                )
                             }
                         }
                     }
                 }
 
+                // Mubi 策展级一句话摄影短评（呼吸留白 + 左侧极细冷金属引用线）
                 if (rating.comment.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = rating.comment,
-                        color = InkBody.copy(alpha = 0.88f),
-                        fontSize = 11.5.sp,
-                        lineHeight = 18.sp,
-                        letterSpacing = 0.3.sp,
-                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
+                            .padding(horizontal = 2.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .fillMaxHeight()
+                                .padding(vertical = 3.dp)
+                                .background(accentColor.copy(alpha = 0.55f)),
+                        )
+                        Text(
+                            text = rating.comment,
+                            color = InkBody.copy(alpha = 0.90f),
+                            fontSize = 12.sp,
+                            lineHeight = 20.sp,
+                            letterSpacing = 0.35.sp,
+                        )
+                    }
                 }
             }
         }
@@ -1146,10 +1247,13 @@ private fun HorizontalExhibitEditorialSection(
                         Text(
                             text = plateHeader,
                             color = InkMuted,
-                            fontFamily = LifeFonts.TechMono,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.sp,
-                            letterSpacing = 0.8.sp,
+                            style = TextStyle(
+                                fontFamily = LifeFonts.TechMono,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.sp,
+                                letterSpacing = 0.85.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1219,10 +1323,13 @@ private fun HorizontalExhibitEditorialSection(
                     Text(
                         text = stampText,
                         color = InkBody,
-                        fontFamily = LifeFonts.TechMono,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp,
-                        letterSpacing = 0.6.sp,
+                        style = TextStyle(
+                            fontFamily = LifeFonts.TechMono,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            letterSpacing = 0.65.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1268,10 +1375,13 @@ private fun VerticalExhibitEditorialSection(
                 Text(
                     text = plateHeader,
                     color = InkMuted,
-                    fontFamily = LifeFonts.TechMono,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 10.sp,
-                    letterSpacing = 0.9.sp,
+                    style = TextStyle(
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.95.sp,
+                        fontFeatureSettings = "tnum",
+                    ),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1474,10 +1584,13 @@ fun VerticalCuratorialText(
                             Text(
                                 text = postcardStamp,
                                 color = InkTitle.copy(alpha = 0.86f),
-                                fontFamily = LifeFonts.TechMono,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 8.8.sp,
-                                letterSpacing = 0.35.sp,
+                                style = TextStyle(
+                                    fontFamily = LifeFonts.TechMono,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 8.8.sp,
+                                    letterSpacing = 0.35.sp,
+                                    fontFeatureSettings = "tnum",
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

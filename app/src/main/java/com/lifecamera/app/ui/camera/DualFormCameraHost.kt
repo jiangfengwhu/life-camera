@@ -2012,20 +2012,40 @@ fun DualFormCameraHost(
                                 onSecondaryPreviewReady = { secondaryPreviewViewRef = it },
                             )
                         }
-                        // 2dp 深黑精密分隔线
+                        // 1.dp 精密阳极氧化暗金/黑曜石隔断条（对标 DoubleTake / AndroidLiquidGlass）
                         Box(
                             modifier = if (isSplitVertical) {
                                 Modifier
                                     .align(Alignment.Center)
                                     .fillMaxWidth()
-                                    .height(DualCameraContract.SPLIT_DIVIDER_DP.dp)
-                                    .background(Color(0xFF08080A))
+                                    .height(DualCameraContract.SPLIT_OPTICAL_BAR_DP.dp)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(
+                                                Color(0xFF141316),
+                                                Color(0xFF6B5A3E).copy(alpha = 0.78f),
+                                                Color(0xFFC2A675).copy(alpha = 0.86f),
+                                                Color(0xFF6B5A3E).copy(alpha = 0.78f),
+                                                Color(0xFF141316),
+                                            ),
+                                        ),
+                                    )
                             } else {
                                 Modifier
                                     .align(Alignment.Center)
-                                    .width(DualCameraContract.SPLIT_DIVIDER_DP.dp)
+                                    .width(DualCameraContract.SPLIT_OPTICAL_BAR_DP.dp)
                                     .fillMaxHeight()
-                                    .background(Color(0xFF08080A))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color(0xFF141316),
+                                                Color(0xFF6B5A3E).copy(alpha = 0.78f),
+                                                Color(0xFFC2A675).copy(alpha = 0.86f),
+                                                Color(0xFF6B5A3E).copy(alpha = 0.78f),
+                                                Color(0xFF141316),
+                                            ),
+                                        ),
+                                    )
                             },
                         )
                         // 中缝居中微型机械互换钮（⇅ / ⇄）

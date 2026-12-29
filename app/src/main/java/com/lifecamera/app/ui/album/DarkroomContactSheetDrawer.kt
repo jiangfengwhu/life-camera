@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -68,6 +69,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -173,18 +175,26 @@ object ContactSheetDrawerPhysics {
 }
 
 private val SheetSurfaceBg = Color(0xFF0B0B0F)
+private val SheetTopRimHighlight = Color(0xFFF2F6FF)
 private val SheetTopRimColor = Color(0xFFE6EAF5).copy(alpha = 0.22f)
 private val SheetHairline = Color(0xFF23252E)
 private val SheetTitleInk = Color(0xFFF3F5FA)
 private val SheetMutedInk = Color(0xFF8C92A3)
 private val SheetChipBg = Color(0xFF15161D)
 private val SheetChipActiveBg = Color(0xFF232632)
+private val ContactSheetFilmFrameBorder = Color.White.copy(alpha = 0.08f)
 
 /**
- * 暗房接触印相抽屉 OLED 暗部 8-bit 消色带微抖动 AGSL 着色器（高频噪声系数 `0.018`、零 dFdx/dFdy、Premultiplied Alpha）。
+ * 暗房接触印相抽屉磨砂黑曜石玻璃着色器（AGSL）：
+ * - 顶缘微弱自上而下环境漫射衰减（`topDiffuseGlow`，消除死板纯色矩形弹窗感）；
+ * - 微颗粒暗房磨砂质感（`darkroomMicroGrain`）；
+ * - OLED 暗部 8-bit 消色带高频微抖动（系数 `0.018`、零 dFdx/dFdy、Premultiplied Alpha）。
  */
 internal object DarkroomSurfaceDitherShader {
     const val DITHER_AMPLITUDE: Float = 0.018f
+    const val TOP_RIM_HIGHLIGHT_DP: Float = 0.5f
+    const val FILM_TILE_BORDER_DP: Float = 0.5f
+    const val FILM_TILE_BORDER_ALPHA: Float = 0.08f
 
     const val SOURCE: String = """
         uniform float2 uResolution;
@@ -198,13 +208,19 @@ internal object DarkroomSurfaceDitherShader {
         half4 main(float2 fragCoord) {
             float2 res = max(uResolution, float2(1.0, 1.0));
             float2 uv = fragCoord / res;
-            float3 baseTop = float3(0.055, 0.057, 0.072);
+            float3 baseTop = float3(0.062, 0.066, 0.084);
             float3 baseBot = float3(0.036, 0.037, 0.049);
-            float3 col = mix(baseTop, baseBot, clamp(uv.y, 0.0, 1.0));
+            float3 col = mix(baseTop, baseBot, smoothstep(0.0, 1.0, uv.y));
+            // 顶缘自上而下微弱环境漫射衰减（暗房磨砂黑曜石玻璃顶边呼吸光感）
+            float topDiffuseGlow = exp(-uv.y * 9.5) * 0.034;
+            float edgeVignette = 1.0 - 0.18 * pow(abs(uv.x - 0.5) * 2.0, 2.0);
+            col += float3(0.76, 0.84, 1.0) * (topDiffuseGlow * edgeVignette);
+            // 微颗粒暗房磨砂质感 + 0.018 OLED 暗部消色带微抖动
             float n1 = hash21(floor(fragCoord) + float2(19.0, 37.0));
             float n2 = hash21(floor(fragCoord) + float2(83.0, 11.0));
+            float darkroomMicroGrain = (hash21(floor(fragCoord * 0.5) + float2(41.0, 73.0)) - 0.5) * 0.008;
             float dither = (n1 - n2) * (0.018 * 0.25);
-            float3 finalRgb = clamp(col + float3(dither), 0.0, 1.0);
+            float3 finalRgb = clamp(col + float3(darkroomMicroGrain + dither), 0.0, 1.0);
             float alpha = 1.0;
             float3 premulRgb = finalRgb * alpha;
             return half4(half3(premulRgb), half(alpha));
@@ -361,12 +377,22 @@ fun DarkroomContactSheetDrawer(
                     ditherShader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
                     drawRect(brush = ditherBrush)
                     val r = 28.dp.toPx()
+                    // 0.5.dp 冷白高光顶沿（顶部冷白掠射高光沿圆角柔和衰减至深暗）
                     drawRoundRect(
-                        color = SheetTopRimColor,
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.00f to SheetTopRimHighlight.copy(alpha = 0.42f),
+                                0.035f to SheetTopRimColor,
+                                0.14f to SheetTopRimHighlight.copy(alpha = 0.05f),
+                                1.00f to Color.Transparent,
+                            ),
+                            startY = 0f,
+                            endY = size.height,
+                        ),
                         topLeft = Offset(0.5.dp.toPx(), 0.25.dp.toPx()),
                         size = Size(size.width - 1.dp.toPx(), size.height),
                         cornerRadius = CornerRadius(r, r),
-                        style = Stroke(width = 0.5.dp.toPx()),
+                        style = Stroke(width = DarkroomSurfaceDitherShader.TOP_RIM_HIGHLIGHT_DP.dp.toPx()),
                     )
                 }
                 .navigationBarsPadding(),
@@ -454,9 +480,12 @@ fun DarkroomContactSheetDrawer(
                                 "CONTACT SHEET · 35MM"
                             },
                             color = SheetMutedInk,
-                            fontFamily = LifeFonts.TechMono,
-                            fontSize = 9.5.sp,
-                            letterSpacing = 0.8.sp,
+                            style = TextStyle(
+                                fontFamily = LifeFonts.TechMono,
+                                fontSize = 9.5.sp,
+                                letterSpacing = 0.95.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
                         )
                     }
 
@@ -686,10 +715,13 @@ private fun GridDensityToggleChip(
         Text(
             text = if (columnCount == 3) "3 列" else "4 列",
             color = SheetMutedInk,
-            fontFamily = LifeFonts.TechMono,
-            fontWeight = FontWeight.Medium,
-            fontSize = 10.5.sp,
-            letterSpacing = 0.4.sp,
+            style = TextStyle(
+                fontFamily = LifeFonts.TechMono,
+                fontWeight = FontWeight.Medium,
+                fontSize = 10.5.sp,
+                letterSpacing = 0.45.sp,
+                fontFeatureSettings = "tnum",
+            ),
         )
     }
 }
@@ -701,32 +733,46 @@ private fun ContactSheetDateHeaderRow(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 14.dp, bottom = 7.dp, start = 2.dp, end = 2.dp),
+            .padding(top = 18.dp, bottom = 9.dp, start = 2.dp, end = 2.dp),
     ) {
         Text(
             text = filmEdgeHeader,
-            color = Color(0xFFC8CEDC),
-            fontFamily = LifeFonts.TechMono,
-            fontWeight = FontWeight.Medium,
-            fontSize = 10.5.sp,
-            letterSpacing = 0.9.sp,
+            color = Color(0xFFD2D8E6),
+            style = TextStyle(
+                fontFamily = LifeFonts.TechMono,
+                fontWeight = FontWeight.Medium,
+                fontSize = 10.5.sp,
+                letterSpacing = 1.15.sp,
+                fontFeatureSettings = "tnum",
+            ),
         )
         Box(
             modifier = Modifier
                 .weight(1f)
                 .height(0.5.dp)
-                .background(Color(0xFF282B36).copy(alpha = 0.85f)),
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xFF333847).copy(alpha = 0.72f),
+                            Color(0xFF282B36).copy(alpha = 0.90f),
+                            Color(0xFF333847).copy(alpha = 0.45f),
+                        ),
+                    ),
+                ),
         )
         Text(
             text = framesLabel,
-            color = SheetMutedInk.copy(alpha = 0.76f),
-            fontFamily = LifeFonts.TechMono,
-            fontWeight = FontWeight.Normal,
-            fontSize = 9.5.sp,
-            letterSpacing = 0.8.sp,
+            color = SheetMutedInk.copy(alpha = 0.82f),
+            style = TextStyle(
+                fontFamily = LifeFonts.TechMono,
+                fontWeight = FontWeight.Normal,
+                fontSize = 9.5.sp,
+                letterSpacing = 0.95.sp,
+                fontFeatureSettings = "tnum",
+            ),
         )
     }
 }
@@ -738,6 +784,8 @@ private fun ContactSheetPhotoTile(
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val pressScale = remember(photo.mediaId) { Animatable(1f) }
     val request = remember(photo.contentUri) {
         ImageRequest.Builder(context)
             .data(photo.contentUri)
@@ -752,10 +800,26 @@ private fun ContactSheetPhotoTile(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(3f / 4f)
+            .graphicsLayer {
+                val s = pressScale.value
+                scaleX = s
+                scaleY = s
+            }
             .clip(tileShape)
             .background(Color(0xFF14151B))
             .pointerInput(photo.mediaId) {
-                detectTapGestures { onClick() }
+                detectTapGestures(
+                    onPress = {
+                        scope.launch {
+                            pressScale.animateTo(0.965f, spring(dampingRatio = 0.78f, stiffness = 900f))
+                        }
+                        val released = tryAwaitRelease()
+                        scope.launch {
+                            pressScale.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 560f))
+                        }
+                        if (released) onClick()
+                    },
+                )
             },
     ) {
         AsyncImage(
@@ -764,16 +828,55 @@ private fun ContactSheetPhotoTile(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        // 已导入画廊的本地照片：右上角仅点缀一颗 5.dp 极克制实心白点防重复导入
+        // 每张 3:4 底片四周叠加极细微暗房胶片框描边（0.5.dp rgba(255,255,255,0.08)）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .border(
+                    width = DarkroomSurfaceDitherShader.FILM_TILE_BORDER_DP.dp,
+                    color = ContactSheetFilmFrameBorder,
+                    shape = tileShape,
+                ),
+        )
+        // 已导入画廊的本地照片：右上角极克制暗房光点角标（微暗底托 + 冷白光核微晕）
         if (isImported) {
-            Box(
+            Canvas(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.92f)),
-            )
+                    .padding(5.dp)
+                    .size(9.dp),
+            ) {
+                val c = Offset(size.width * 0.5f, size.height * 0.5f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.55f),
+                            Color.Transparent,
+                        ),
+                        center = c,
+                        radius = size.minDimension * 0.50f,
+                    ),
+                    radius = size.minDimension * 0.50f,
+                    center = c,
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFFF6F9FF).copy(alpha = 0.42f),
+                            Color.Transparent,
+                        ),
+                        center = c,
+                        radius = size.minDimension * 0.44f,
+                    ),
+                    radius = size.minDimension * 0.44f,
+                    center = c,
+                )
+                drawCircle(
+                    color = Color(0xFFF7FAFF).copy(alpha = 0.94f),
+                    radius = 2.1.dp.toPx(),
+                    center = c,
+                )
+            }
         }
     }
 }
