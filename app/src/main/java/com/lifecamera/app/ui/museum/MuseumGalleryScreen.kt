@@ -69,6 +69,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -77,9 +78,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import coil.imageLoader
+import coil.request.Disposable
+import coil.request.ImageRequest
+import coil.size.Precision
+import com.lifecamera.app.LifeCameraApplication
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
+import com.lifecamera.app.data.ImageCacheBudgetContract
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PhotoAmbientColorExtractor
 import com.lifecamera.app.data.PhotoRarity
@@ -92,7 +99,9 @@ import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.album.DarkroomFilmRailHandleVisual
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
+import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -136,6 +145,7 @@ fun MuseumGalleryScreen(
     albumDrawerFraction: Float = 0f,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val density = LocalDensity.current
 
     // 连续时间轴驱动劳斯莱斯星空顶光纤星点微呼吸与画框内显影水波纹
@@ -150,6 +160,36 @@ fun MuseumGalleryScreen(
     }
 
     val safeIndex = if (memories.isEmpty()) 0 else currentIndex.coerceIn(0, memories.lastIndex)
+
+    // 3D 星海卡组邻近 ±2 展品静默预取：按距离优先顺序（+1, -1, +2, -2）预热至 Coil 内存缓存，
+    // 焦点切换时自动取消滑离视窗的未完成预取请求，确保左右翻阅零加载延迟且不浪费 IO 与内存。
+    LaunchedEffect(safeIndex, memories.size) {
+        val prefetchIndices = ImageCacheBudgetContract.computeDeckPrefetchIndices(
+            currentIndex = safeIndex,
+            totalCount = memories.size,
+        )
+        if (prefetchIndices.isEmpty()) return@LaunchedEffect
+        val decodePx = LifeCameraApplication.activeCacheBudget.maxDisplayDecodePx
+        val imageLoader = context.imageLoader
+        val disposables = ArrayList<Disposable>(prefetchIndices.size)
+        try {
+            for (index in prefetchIndices) {
+                val record = memories.getOrNull(index) ?: continue
+                val request = ImageRequest.Builder(context)
+                    .data(File(record.photoPath))
+                    .size(decodePx)
+                    .precision(Precision.INEXACT)
+                    .crossfade(false)
+                    .build()
+                disposables.add(imageLoader.enqueue(request))
+            }
+            awaitCancellation()
+        } finally {
+            for (disposable in disposables) {
+                disposable.dispose()
+            }
+        }
+    }
 
     // 3D 立体叠放扇形照片卡组连续滑动位置状态（0f .. memories.lastIndex）
     val scrollPosition = remember { Animatable(safeIndex.toFloat()) }

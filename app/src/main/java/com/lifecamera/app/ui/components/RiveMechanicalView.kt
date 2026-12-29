@@ -21,7 +21,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.rive.runtime.kotlin.RiveAnimationView
 import app.rive.runtime.kotlin.core.Alignment
 import app.rive.runtime.kotlin.core.Fit
-import com.lifecamera.app.LifeCameraApp
+import com.lifecamera.app.LifeCameraApplication
 
 /**
  * Declarative state-machine input payload for [RiveMechanicalView].
@@ -118,7 +118,7 @@ fun RiveMechanicalView(
         mutableStateOf(false)
     }
 
-    val canRenderRive = rawResId != null && LifeCameraApp.isRiveInitialized && !loadFailed
+    val canRenderRive = rawResId != null && LifeCameraApplication.isRiveInitialized && !loadFailed
 
     if (!canRenderRive) {
         Box(modifier = modifier, content = fallback)
