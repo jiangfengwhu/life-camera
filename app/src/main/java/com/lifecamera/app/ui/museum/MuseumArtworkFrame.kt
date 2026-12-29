@@ -1,8 +1,10 @@
 package com.lifecamera.app.ui.museum
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.exifinterface.media.ExifInterface
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.lifecamera.app.camera.ViewfinderAspectContract
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.PhotoRating
@@ -91,6 +94,41 @@ object ArtworkFrameProportions {
         val photoH = (frameHeightDp - insetTop - insetBottom).coerceAtLeast(0f)
         return (photoW * photoH) / (frameWidthDp * frameHeightDp).coerceAtLeast(1f)
     }
+}
+
+/**
+ * 轻量读取本地照片真实像素尺寸与 EXIF 方向（仅解码边界 `inJustDecodeBounds = true`，零位图内存分配），
+ * 并经 `ViewfinderAspectContract.clampFrameAspectRatio` 映射至安全画框宽高比（`0.72f..1.35f`）。
+ */
+internal fun resolveArtworkFrameAspectRatio(photoPath: String?): Float {
+    if (photoPath.isNullOrBlank()) {
+        return ViewfinderAspectContract.DEFAULT_EMPTY_FRAME_ASPECT_RATIO
+    }
+    return runCatching {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(photoPath, opts)
+        var w = opts.outWidth
+        var h = opts.outHeight
+        if (w <= 0 || h <= 0) {
+            return ViewfinderAspectContract.DEFAULT_EMPTY_FRAME_ASPECT_RATIO
+        }
+        val orientation = runCatching {
+            ExifInterface(photoPath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        val rotated90Or270 = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+            orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+            orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+            orientation == ExifInterface.ORIENTATION_TRANSVERSE
+        if (rotated90Or270) {
+            val tmp = w
+            w = h
+            h = tmp
+        }
+        ViewfinderAspectContract.clampFrameAspectRatio(w, h)
+    }.getOrDefault(ViewfinderAspectContract.DEFAULT_EMPTY_FRAME_ASPECT_RATIO)
 }
 
 /**
@@ -268,11 +306,15 @@ fun MuseumArtworkFrame(
         else -> Modifier
     }
 
+    val frameAspectRatio = remember(record?.photoPath) {
+        resolveArtworkFrameAspectRatio(record?.photoPath)
+    }
+
     Box(
         modifier = modifier
             .then(frameSharedModifier)
             .fillMaxWidth(widthFraction)
-            .aspectRatio(0.79f)
+            .aspectRatio(frameAspectRatio)
             // 层 1 & 层 2A：置于外层无裁切画布的暗墙定向投射软影 + 实体 3D 外框厚度立面
             .drawBehind {
                 val w = size.width

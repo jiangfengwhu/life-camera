@@ -93,6 +93,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
+import com.lifecamera.app.camera.ViewfinderAspectContract
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.CncWellChamferShader
@@ -503,6 +504,7 @@ fun DualFormCameraHost(
     fun triggerCapture() {
         if (!session.tryBeginCapture()) return
         val inPro = proExpandAnim.value >= 0.5f
+        val targetAspectRatio = ViewfinderAspectContract.aspectRatioForMode(inProMode = inPro)
 
         if (!inPro) {
             // Pico 橘橙快门 +33ms 暖白频闪核心 + 左橄榄闪光灯放电冷却联动
@@ -555,6 +557,7 @@ fun DualFormCameraHost(
                             viewfinderPulseAlpha.snapTo(0f)
                         }
                     },
+                    targetAspectRatio = targetAspectRatio,
                 )
             } else {
                 session.takePicture(
@@ -576,6 +579,7 @@ fun DualFormCameraHost(
                             viewfinderPulseAlpha.snapTo(0f)
                         }
                     },
+                    targetAspectRatio = targetAspectRatio,
                 )
             }
         } else {
@@ -1852,7 +1856,23 @@ fun DualFormCameraHost(
                                     previewViewRef = this
                                 }
                             },
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    // 保持单一活 PreviewView 零重绑的同时，在 Pico 1:1 窗口态按可见画幅等比缩放，
+                                    // 确保 PreviewView.FILL_CENTER 实时取景视野与 1:1 / 3:4 中心裁剪成片 100% 几何一致
+                                    if (!isSplitVertical && !isSplitHorizontal) {
+                                        val vfP = DualFormMorphChoreography.viewfinderMorphProgress(proExpandAnim.value)
+                                        val targetW = CameraMotionTokens.lerp(picoInnerGlassWPx, proVfW, vfP)
+                                        val targetH = CameraMotionTokens.lerp(picoInnerGlassHPx, proVfH, vfP)
+                                        val previewScale = maxOf(
+                                            targetW / size.width.coerceAtLeast(1f),
+                                            targetH / size.height.coerceAtLeast(1f),
+                                        ).coerceIn(0.25f, 1.5f)
+                                        scaleX = previewScale
+                                        scaleY = previewScale
+                                    }
+                                },
                         )
                         // PreviewView 上方透明 Compose 触摸拦截层：短按响应对焦/M 环，纵向拖拽 100% 透传给外层全机身二段下拉检测器
                         Box(
@@ -2571,8 +2591,8 @@ internal fun computeDualFormLayoutMetrics(
     statusBarTopDp: Dp,
     navBarBottomDp: Dp,
 ): DualFormLayoutMetrics {
-    // ================= 1. 顶部下拉小巧卡片机版朱红 Pico Cam（39%–42% H，默认 40.5% H）精准坐标 =================
-    val picoBodyHeightDp = (screenH * 0.415f).coerceIn(screenH * 0.39f, screenH * 0.42f)
+    // ================= 1. 顶部下拉小巧卡片机版朱红 Pico Cam（39%–42% H，1:1 正方光学取景窗）精准坐标 =================
+    val picoBodyHeightDp = (screenH * 0.42f).coerceIn(screenH * 0.39f, screenH * 0.42f)
     // 顶部 24dp 紧凑栏（左收起箭头 + 居中「人生相机」）+ 2dp 极窄缝隙
     val picoTopPaddingDp = statusBarTopDp + 26.dp
     val picoShutterDiameterDp = (screenH * 0.060f).coerceIn(48.dp, 52.dp)
@@ -2580,32 +2600,32 @@ internal fun computeDualFormLayoutMetrics(
     val picoLabelRowHeightDp = 0.dp
     val picoBottomHandleHeightDp = 16.dp
 
-    val viewfinderToShutterMinGapDp = 12.dp
-    val shutterToHandleMinGapDp = 8.dp
-    val maxBezelHeight = (
-        picoBodyHeightDp - picoTopPaddingDp - picoShutterDiameterDp -
-            picoBottomHandleHeightDp - viewfinderToShutterMinGapDp - shutterToHandleMinGapDp
-        ).coerceAtLeast(88.dp)
+    val bezelBorderSingleDp = 12.dp // 精准还原 pico_cam.mp4 原片四周均匀 12dp 光学黑边
+    val bezelBorderTotalDp = bezelBorderSingleDp * 2f
 
-    val desiredOuterWidth = (screenW * 0.85f).coerceIn(screenW * 0.84f, screenW * 0.86f)
-    val picoOuterBezelHeightDp = (desiredOuterWidth / 1.48f)
-        .coerceAtMost(maxBezelHeight)
-        .coerceAtLeast(88.dp)
-    // 常规竖屏与紧凑 9:16 均直取 85% W；超宽折叠屏限制最大宽高比 <= 2.45:1，保证视觉饱满不扁长
-    val picoOuterBezelWidthDp = desiredOuterWidth
-        .coerceAtMost((picoOuterBezelHeightDp * 2.45f).coerceAtLeast(160.dp))
-        .coerceAtLeast(140.dp)
+    val availableVerticalForBezel = (
+        picoBodyHeightDp - picoTopPaddingDp - picoShutterDiameterDp - picoBottomHandleHeightDp
+        ).coerceAtLeast(120.dp)
+    val preferredGapReserveDp = if (availableVerticalForBezel >= 146.dp) 16.dp else 1.dp
+    val maxBezelSideDp = (availableVerticalForBezel - preferredGapReserveDp).coerceAtLeast(120.dp)
 
-    val bezelBorderTotalDp = 8.dp // 单边 4dp 极窄光学黑框
-    val picoInnerGlassWidthDp = (picoOuterBezelWidthDp - bezelBorderTotalDp).coerceAtLeast(120.dp)
-    val picoInnerGlassHeightDp = (picoOuterBezelHeightDp - bezelBorderTotalDp).coerceAtLeast(80.dp)
+    // 内玻璃严格锁定 1:1 正方形（ViewfinderAspectContract.PICO_ASPECT_RATIO = 1.0f）
+    val desiredInnerGlassSideDp = minOf(screenW * 0.62f, 248.dp)
+    val maxInnerGlassSideDp = (maxBezelSideDp - bezelBorderTotalDp).coerceAtLeast(96.dp)
+    val picoInnerGlassHeightDp = desiredInnerGlassSideDp
+        .coerceAtMost(maxInnerGlassSideDp)
+        .coerceAtLeast(96.dp)
+    val picoInnerGlassWidthDp = picoInnerGlassHeightDp * ViewfinderAspectContract.PICO_ASPECT_RATIO
+
+    val picoOuterBezelWidthDp = picoInnerGlassWidthDp + bezelBorderTotalDp
+    val picoOuterBezelHeightDp = picoInnerGlassHeightDp + bezelBorderTotalDp
 
     val picoViewfinderBottomDp = picoTopPaddingDp + picoOuterBezelHeightDp
     val picoHandleTopYDp = picoBodyHeightDp - picoBottomHandleHeightDp
     val picoShutterCenterYDp = (picoViewfinderBottomDp + picoHandleTopYDp) * 0.5f
     val picoControlRowTopYDp = picoShutterCenterYDp - picoShutterDiameterDp * 0.5f
     val picoShutterToLabelGapDp = (picoHandleTopYDp - (picoShutterCenterYDp + picoShutterDiameterDp * 0.5f))
-        .coerceAtLeast(4.dp)
+        .coerceAtLeast(0.dp)
 
     // ================= 2. (Not Boring) Camera 专业机身 9×16 精准坐标 =================
     val proViewfinderWidthDp = screenW * 0.863f
@@ -2628,8 +2648,10 @@ internal fun computeDualFormLayoutMetrics(
     val proViewfinderToBottomDeckGapDp = 14.dp
     val proViewfinderMaxHeightDp = (proBottomDeckTopYDp - proViewfinderTopDp - proViewfinderToBottomDeckGapDp)
         .coerceAtLeast(220.dp)
-    val proViewfinderHeightDp = (proViewfinderWidthDp / 0.75f).coerceAtMost(proViewfinderMaxHeightDp)
-    val proViewfinderActualWidthDp = (proViewfinderHeightDp * 0.75f).coerceAtMost(proViewfinderWidthDp)
+    val proViewfinderHeightDp = (proViewfinderWidthDp / ViewfinderAspectContract.PRO_ASPECT_RATIO)
+        .coerceAtMost(proViewfinderMaxHeightDp)
+    val proViewfinderActualWidthDp = (proViewfinderHeightDp * ViewfinderAspectContract.PRO_ASPECT_RATIO)
+        .coerceAtMost(proViewfinderWidthDp)
 
     return DualFormLayoutMetrics(
         picoBodyHeightDp = picoBodyHeightDp,

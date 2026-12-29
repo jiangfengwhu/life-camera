@@ -48,15 +48,26 @@ object DualPhotoCompositorContract {
     const val PIP_SAFE_BOTTOM_RATIO: Float = 0.065f
 
     /**
-     * 按原图纵横比计算合成输出分辨率，长边限制在 [maxLongEdge] 以内，保证高清且不 OOM。
+     * 按原图纵横比（或显式指定的 [targetAspectRatio]）计算合成输出分辨率，长边限制在 [maxLongEdge] 以内，保证高清且不 OOM。
      */
     fun computeOutputDimensions(
         primaryWidth: Int,
         primaryHeight: Int,
         maxLongEdge: Int = MAX_OUTPUT_LONG_EDGE,
+        targetAspectRatio: Float? = null,
     ): Pair<Int, Int> {
-        val w = primaryWidth.coerceAtLeast(1)
-        val h = primaryHeight.coerceAtLeast(1)
+        val rawW = primaryWidth.coerceAtLeast(1)
+        val rawH = primaryHeight.coerceAtLeast(1)
+        val (w, h) = if (targetAspectRatio != null && targetAspectRatio > 0.01f) {
+            val crop = com.lifecamera.app.camera.ViewfinderAspectContract.computeCenterCropRect(
+                srcWidth = rawW,
+                srcHeight = rawH,
+                targetAspectRatio = targetAspectRatio,
+            )
+            crop.width to crop.height
+        } else {
+            rawW to rawH
+        }
         val limit = maxLongEdge.coerceAtLeast(256)
         val longEdge = maxOf(w, h)
         if (longEdge <= limit) return w to h
@@ -128,6 +139,7 @@ object DualPhotoCompositor {
         secondaryIsFront: Boolean,
         focalLengthMm: Int = 35,
         timestampMillis: Long = System.currentTimeMillis(),
+        targetAspectRatio: Float? = null,
     ): File? {
         val primaryBitmap = decodeNormalizedBitmap(
             file = primaryFile,
@@ -151,6 +163,7 @@ object DualPhotoCompositor {
             anchor = anchor,
             mirrorPrimary = DualPhotoCompositorContract.shouldMirrorHorizontally(primaryIsFront),
             mirrorSecondary = effectiveSecondaryMirror,
+            targetAspectRatio = targetAspectRatio,
         )
 
         if (secondaryBitmap !== primaryBitmap) {
@@ -181,10 +194,12 @@ object DualPhotoCompositor {
         anchor: PipAnchor,
         mirrorPrimary: Boolean,
         mirrorSecondary: Boolean,
+        targetAspectRatio: Float? = null,
     ): Bitmap {
         val (outW, outH) = DualPhotoCompositorContract.computeOutputDimensions(
             primaryWidth = primary.width,
             primaryHeight = primary.height,
+            targetAspectRatio = targetAspectRatio,
         )
         val output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
