@@ -4898,6 +4898,122 @@ class LifeCameraUnitTest {
         assertEquals(contract.CINESTILL_800T_REFERENCE, contract.profileForCode("CINESTILL_800T"))
     }
 
+    @Test
+    fun round22ExposureCompensationContractAndOpticalGridPass() {
+        val contract = com.lifecamera.app.ui.camera.ExposureCompensationContract
+
+        // 1. 基础常量契约校验
+        assertEquals(-2.0f, contract.DEFAULT_MIN_EV, 0.0001f)
+        assertEquals(2.0f, contract.DEFAULT_MAX_EV, 0.0001f)
+        assertEquals(0.08f, contract.ZERO_SNAP_THRESHOLD_EV, 0.0001f)
+        assertEquals(900L, contract.EV_CAPSULE_HOLD_AFTER_STOP_MS)
+        assertEquals(0.5f, contract.GRID_HAIRLINE_STROKE_DP, 0.0001f)
+
+        // 2. 1/3 EV 与 1/6 EV 硬件步进双向精准映射
+        val oneThirdRange = com.lifecamera.app.ui.camera.ExposureHardwareRange(-6, 6, 1f / 3f)
+        val oneSixthRange = com.lifecamera.app.ui.camera.ExposureHardwareRange(-12, 12, 1f / 6f)
+        assertTrue(oneThirdRange.isSupported)
+        assertTrue(oneSixthRange.isSupported)
+
+        for (idx in -6..6) {
+            val ev = contract.hardwareIndexToEv(idx, oneThirdRange)
+            assertEquals("1/3 EV 双向映射索引 $idx 应无损还原", idx, contract.evToHardwareIndex(ev, oneThirdRange))
+        }
+        for (idx in -12..12) {
+            val ev = contract.hardwareIndexToEv(idx, oneSixthRange)
+            assertEquals("1/6 EV 双向映射索引 $idx 应无损还原", idx, contract.evToHardwareIndex(ev, oneSixthRange))
+        }
+        assertEquals(2, contract.evToHardwareIndex(0.7f, oneThirdRange))
+        assertEquals(-4, contract.evToHardwareIndex(-1.3f, oneThirdRange))
+        assertEquals(4, contract.evToHardwareIndex(0.67f, oneSixthRange))
+        assertEquals(-8, contract.evToHardwareIndex(-1.33f, oneSixthRange))
+
+        // 3. 越界、NaN/Infinity 与无效硬件范围零崩溃兜底
+        assertEquals(6, contract.evToHardwareIndex(9.5f, oneThirdRange))
+        assertEquals(-6, contract.evToHardwareIndex(-9.5f, oneThirdRange))
+        assertEquals(0, contract.evToHardwareIndex(Float.NaN, oneThirdRange))
+        assertEquals(0, contract.evToHardwareIndex(Float.POSITIVE_INFINITY, oneThirdRange))
+        assertEquals(0, contract.evToHardwareIndex(Float.NEGATIVE_INFINITY, oneThirdRange))
+        assertEquals(2.0f, contract.hardwareIndexToEv(99, oneThirdRange), 0.001f)
+        assertEquals(-2.0f, contract.hardwareIndexToEv(-99, oneThirdRange), 0.001f)
+
+        val unsupportedRanges = listOf(
+            com.lifecamera.app.ui.camera.ExposureHardwareRange(0, 0, 1f / 3f),
+            com.lifecamera.app.ui.camera.ExposureHardwareRange(6, -6, 1f / 3f),
+            com.lifecamera.app.ui.camera.ExposureHardwareRange(-6, 6, 0f),
+            com.lifecamera.app.ui.camera.ExposureHardwareRange(-6, 6, -0.33f),
+            com.lifecamera.app.ui.camera.ExposureHardwareRange(-6, 6, Float.NaN),
+        )
+        for (bad in unsupportedRanges) {
+            assertFalse("异常硬件范围不应判定为支持: $bad", bad.isSupported)
+            assertEquals(0, contract.evToHardwareIndex(1.0f, bad))
+            assertEquals(0f, contract.hardwareIndexToEv(3, bad), 0.0001f)
+        }
+
+        // 4. 0.0 EV 中心机械磁吸零点区间与命中检测
+        assertEquals(0f, contract.applyZeroDetent(0f), 0.0001f)
+        assertEquals(0f, contract.applyZeroDetent(-0.08f), 0.0001f)
+        assertEquals(0f, contract.applyZeroDetent(0.08f), 0.0001f)
+        assertEquals(0f, contract.applyZeroDetent(-0.03f), 0.0001f)
+        assertEquals(0f, contract.applyZeroDetent(Float.NaN), 0.0001f)
+        assertEquals(0.17f, contract.applyZeroDetent(0.17f), 0.0001f)
+        assertEquals(-0.33f, contract.applyZeroDetent(-0.33f), 0.0001f)
+        assertTrue(contract.didHitZeroDetent(prevIndex = 1, currentIndex = 0))
+        assertTrue(contract.didHitZeroDetent(prevIndex = -1, currentIndex = 0))
+        assertFalse(contract.didHitZeroDetent(prevIndex = 0, currentIndex = 0))
+        assertFalse(contract.didHitZeroDetent(prevIndex = 0, currentIndex = 1))
+
+        // 5. tnum 专业 EV 读数格式化（杜绝 -0.0 EV 符号抖动，正负号精准对齐）
+        assertEquals("0.0 EV", contract.formatEvLabel(0f))
+        assertEquals("0.0 EV", contract.formatEvLabel(-0.0f))
+        assertEquals("0.0 EV", contract.formatEvLabel(-0.04f))
+        assertEquals("0.0 EV", contract.formatEvLabel(0.04f))
+        assertEquals("0.0 EV", contract.formatEvLabel(Float.NaN))
+        assertEquals("+0.7 EV", contract.formatEvLabel(2f / 3f))
+        assertEquals("-1.3 EV", contract.formatEvLabel(-4f / 3f))
+        assertEquals("+2.0 EV", contract.formatEvLabel(2.0f))
+        assertEquals("-2.0 EV", contract.formatEvLabel(-2.0f))
+        assertEquals("0.0", contract.formatCompactEv(-0.02f))
+        assertEquals("+0.7", contract.formatCompactEv(2f / 3f))
+        assertEquals("-1.3", contract.formatCompactEv(-4f / 3f))
+
+        // 6. ViewfinderGridMode 三态循环状态机
+        var gridMode = com.lifecamera.app.ui.camera.ViewfinderGridMode.OFF
+        gridMode = gridMode.next()
+        assertEquals(com.lifecamera.app.ui.camera.ViewfinderGridMode.RULE_OF_THIRDS, gridMode)
+        gridMode = gridMode.next()
+        assertEquals(com.lifecamera.app.ui.camera.ViewfinderGridMode.CENTER_CROSSHAIR, gridMode)
+        gridMode = gridMode.next()
+        assertEquals(com.lifecamera.app.ui.camera.ViewfinderGridMode.OFF, gridMode)
+
+        // 7. CameraHardwareSession 曝光步进、磁吸归零与构图线状态联调
+        val session = com.lifecamera.app.ui.camera.CameraHardwareSession(initialHasPermission = true)
+        assertEquals(com.lifecamera.app.ui.camera.ViewfinderGridMode.OFF, session.viewfinderGridMode)
+        assertEquals(com.lifecamera.app.ui.camera.ViewfinderGridMode.RULE_OF_THIRDS, session.cycleViewfinderGridMode())
+        assertEquals(com.lifecamera.app.ui.camera.ViewfinderGridMode.CENTER_CROSSHAIR, session.cycleViewfinderGridMode())
+        assertEquals(com.lifecamera.app.ui.camera.ViewfinderGridMode.OFF, session.cycleViewfinderGridMode())
+
+        session.configureHardwareExposureRange(-12, 12, 1f / 6f, supported = true)
+        assertTrue(session.updateExposureByEv(1.0f))
+        assertEquals(6, session.exposureIndex)
+        assertEquals("+1.0 EV", session.formattedExposureEvLabel())
+        assertTrue(session.updateExposureByEv(-0.05f))
+        assertEquals(0, session.exposureIndex)
+        assertEquals("0.0 EV", session.formattedExposureEvLabel())
+        session.configureHardwareExposureRange(0, 0, 0f, supported = false)
+        assertFalse(session.exposureSupported)
+        assertFalse(session.stepExposure(1))
+        assertEquals(0, session.exposureIndex)
+
+        // 8. 源码与零分配热路径审计
+        val proScreenSrc = File("src/main/java/com/lifecamera/app/ui/camera/NotBoringCameraScreen.kt").readText()
+        val hostSrc = File("src/main/java/com/lifecamera/app/ui/camera/DualFormCameraHost.kt").readText()
+        assertTrue("ProOpticalGridOverlay 必须使用 drawWithCache 零每帧分配绘制", proScreenSrc.contains("fun ProOpticalGridOverlay") && proScreenSrc.contains(".drawWithCache {"))
+        assertTrue("NotBoringCameraScreen 必须包含 ProFloatingEvCapsuleHud 与 ProGridModeToggleButton", proScreenSrc.contains("fun ProFloatingEvCapsuleHud") && proScreenSrc.contains("fun ProGridModeToggleButton"))
+        assertTrue("DualFormCameraHost 必须接入 ProOpticalGridOverlay 与 ProFloatingEvCapsuleHud", hostSrc.contains("ProOpticalGridOverlay(") && hostSrc.contains("ProFloatingEvCapsuleHud("))
+        assertTrue("DualFormCameraHost 必须接入 ProGridModeToggleButton 与对焦曝光联动", hostSrc.contains("ProGridModeToggleButton(") && hostSrc.contains("evAdjustGeneration = evAdjustGeneration"))
+    }
+
     /** 提取以指定 `{` 索引开始的配对大括号代码块，用于静态审计绘制热路径零分配。 */
     private fun extractBraceBlock(source: String, openBraceIndex: Int): String {
         var depth = 0

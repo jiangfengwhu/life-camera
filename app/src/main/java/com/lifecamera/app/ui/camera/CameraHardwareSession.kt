@@ -294,7 +294,17 @@ class CameraHardwareSession(
     var exposureRange by mutableStateOf(-6..6)
         private set
 
-    var exposureStep by mutableFloatStateOf(0.33f)
+    var exposureStep by mutableFloatStateOf(1f / 3f)
+        private set
+
+    var exposureHardwareRange by mutableStateOf(ExposureCompensationContract.DEFAULT_HARDWARE_RANGE)
+        private set
+
+    var exposureSupported by mutableStateOf(true)
+        private set
+
+    /** Pro 相机光学取景器蚀刻构图参考线模式（默认收起，仅 Pro 模式生效，Pico 模式零侵入）。 */
+    var viewfinderGridMode by mutableStateOf(ViewfinderGridMode.OFF)
         private set
 
     var flashEnabled by mutableStateOf(false)
@@ -413,7 +423,19 @@ class CameraHardwareSession(
         get() = FilmStyle.entries[styleIndex.coerceIn(0, FilmStyle.entries.lastIndex)]
 
     val exposureEv: Float
-        get() = exposureIndex * exposureStep
+        get() = ExposureCompensationContract.hardwareIndexToEv(exposureIndex, exposureHardwareRange)
+
+    fun formattedExposureEvLabel(): String =
+        ExposureCompensationContract.formatEvLabel(exposureEv)
+
+    fun cycleViewfinderGridMode(): ViewfinderGridMode {
+        viewfinderGridMode = viewfinderGridMode.next()
+        return viewfinderGridMode
+    }
+
+    fun updateViewfinderGridMode(mode: ViewfinderGridMode) {
+        viewfinderGridMode = mode
+    }
 
     /**
      * 更新当前允许持有 CameraX Surface 的唯一活跃形态。
@@ -645,19 +667,90 @@ class CameraHardwareSession(
         }
     }
 
-    fun updateExposure(index: Int) {
-        val clamped = index.coerceIn(exposureRange.first, exposureRange.last)
-        exposureIndex = clamped
-        val cam = boundCamera ?: return
-        if (cam.cameraInfo.exposureState.isExposureCompensationSupported) {
-            runCatching { cam.cameraControl.setExposureCompensationIndex(clamped) }
+    /**
+     * 配置底层 CameraX 硬件曝光补偿能力范围与步进，并将当前曝光值安全重映射后同步下发。
+     */
+    fun configureHardwareExposureRange(
+        lowerIndex: Int,
+        upperIndex: Int,
+        stepEv: Float,
+        supported: Boolean = true,
+    ) {
+        val candidate = ExposureHardwareRange(
+            lowerIndex = lowerIndex,
+            upperIndex = upperIndex,
+            stepEv = stepEv,
+        )
+        val effectiveSupported = supported && candidate.isSupported
+        exposureSupported = effectiveSupported
+        if (effectiveSupported) {
+            val prevEv = exposureEv
+            exposureHardwareRange = candidate
+            exposureRange = candidate.indexRange
+            exposureStep = candidate.stepEv
+            val quantized = ExposureCompensationContract.evToHardwareIndex(prevEv, candidate)
+            exposureIndex = quantized
+            dispatchHardwareExposure(quantized)
+        } else {
+            exposureHardwareRange = ExposureHardwareRange(0, 0, 0f)
+            exposureRange = 0..0
+            exposureStep = 0f
+            exposureIndex = 0
         }
+    }
+
+    fun updateExposure(index: Int) {
+        if (!exposureSupported || !exposureHardwareRange.isSupported) {
+            exposureIndex = 0
+            return
+        }
+        val targetEv = ExposureCompensationContract.hardwareIndexToEv(index, exposureHardwareRange)
+        val clamped = ExposureCompensationContract.evToHardwareIndex(targetEv, exposureHardwareRange)
+        exposureIndex = clamped
+        dispatchHardwareExposure(clamped)
+    }
+
+    /**
+     * 按目标 EV 值调节曝光补偿（经过 `0.0 EV` 磁吸零点与硬件步进精密量化，返回硬件索引是否发生变化）。
+     */
+    fun updateExposureByEv(targetEv: Float): Boolean {
+        if (!exposureSupported || !exposureHardwareRange.isSupported) {
+            exposureIndex = 0
+            return false
+        }
+        val prev = exposureIndex
+        val snappedEv = ExposureCompensationContract.applyZeroDetent(targetEv)
+        val nextIndex = ExposureCompensationContract.evToHardwareIndex(snappedEv, exposureHardwareRange)
+        exposureIndex = nextIndex
+        dispatchHardwareExposure(nextIndex)
+        return exposureIndex != prev
     }
 
     fun stepExposure(delta: Int): Boolean {
         val prev = exposureIndex
         updateExposure(prev + delta)
         return exposureIndex != prev
+    }
+
+    private fun dispatchHardwareExposure(index: Int) {
+        val cam = boundCamera ?: return
+        runCatching {
+            val expState = cam.cameraInfo.exposureState
+            if (expState.isExposureCompensationSupported) {
+                val hwRange = expState.exposureCompensationRange
+                val hwStep = expState.exposureCompensationStep.toFloat()
+                val runtimeRange = ExposureHardwareRange(hwRange.lower, hwRange.upper, hwStep)
+                if (runtimeRange.isSupported) {
+                    val targetEv = ExposureCompensationContract.hardwareIndexToEv(index, exposureHardwareRange)
+                    val safeIndex = ExposureCompensationContract.evToHardwareIndex(targetEv, runtimeRange)
+                    cam.cameraControl.setExposureCompensationIndex(safeIndex)
+                    val actualIndex = safeIndex.coerceIn(exposureRange.first, exposureRange.last)
+                    if (actualIndex != exposureIndex) {
+                        exposureIndex = actualIndex
+                    }
+                }
+            }
+        }
     }
 
     fun currentShutterSpeedLabel(): String {
@@ -940,14 +1033,16 @@ class CameraHardwareSession(
         val maxZ = (zState?.maxZoomRatio ?: 5f).coerceAtLeast(minZ)
         configureHardwareZoomRange(minZ, maxZ)
 
-        val expState = cam.cameraInfo.exposureState
-        val range: Range<Int> = expState.exposureCompensationRange
-        exposureRange = range.lower..range.upper
-        val rawStep = expState.exposureCompensationStep.toFloat()
-        if (rawStep > 0f) exposureStep = rawStep
-        exposureIndex = exposureIndex.coerceIn(exposureRange.first, exposureRange.last)
-        if (expState.isExposureCompensationSupported) {
-            runCatching { cam.cameraControl.setExposureCompensationIndex(exposureIndex) }
+        runCatching {
+            val expState = cam.cameraInfo.exposureState
+            val range: Range<Int> = expState.exposureCompensationRange
+            val rawStep = expState.exposureCompensationStep.toFloat()
+            configureHardwareExposureRange(
+                lowerIndex = range.lower,
+                upperIndex = range.upper,
+                stepEv = rawStep,
+                supported = expState.isExposureCompensationSupported,
+            )
         }
     }
 

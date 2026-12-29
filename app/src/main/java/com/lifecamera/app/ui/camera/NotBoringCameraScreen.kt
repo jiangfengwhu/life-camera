@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -397,6 +398,7 @@ internal fun ProAmberVerticalExposureWheel(
     onStepExposure: (Int) -> Boolean,
     onScrollActiveChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    currentExposureIndexProvider: () -> Int = { 0 },
     tiltX: Float = 0f,
     tiltY: Float = 0f,
 ) {
@@ -418,8 +420,15 @@ internal fun ProAmberVerticalExposureWheel(
             lastDetentIndex = nextIdx
             // 向上滑增加曝光，向下滑降低曝光
             val step = if (delta < 0) 1 else -1
+            val prevExposureIdx = currentExposureIndexProvider()
             if (onStepExposure(step)) {
-                tactile.playKnurledWheelTick(velocityNormalized)
+                val nextExposureIdx = currentExposureIndexProvider()
+                if (ExposureCompensationContract.didHitZeroDetent(prevExposureIdx, nextExposureIdx)) {
+                    // 跨过 0.0 EV 中心机械磁吸零点：额外清脆机械定位微震，便于盲操精准回零
+                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.86f)
+                } else {
+                    tactile.playKnurledWheelTick(velocityNormalized)
+                }
             }
         }
     }
@@ -1357,7 +1366,9 @@ internal fun ProVerticalEvRulerHud(
     exposureEv: Float,
     progressProvider: () -> Float,
     modifier: Modifier = Modifier,
+    exposureRange: IntRange = -6..6,
 ) {
+    val compactEvText = ExposureCompensationContract.formatCompactEv(exposureEv)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
@@ -1384,7 +1395,9 @@ internal fun ProVerticalEvRulerHud(
         Spacer(modifier = Modifier.height(4.dp))
         Canvas(modifier = Modifier.size(width = 18.dp, height = 84.dp)) {
             val total = 13
-            val active = (6 - exposureIndex).coerceIn(0, total - 1)
+            val span = (exposureRange.last - exposureRange.first).coerceAtLeast(1)
+            val normPos = ((exposureIndex - exposureRange.first).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+            val active = ((1f - normPos) * (total - 1)).roundToInt().coerceIn(0, total - 1)
             val stepY = size.height / (total - 1)
             for (i in 0 until total) {
                 val y = i * stepY
@@ -1406,13 +1419,222 @@ internal fun ProVerticalEvRulerHud(
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = String.format(java.util.Locale.US, "%+.1f", exposureEv),
+            text = compactEvText,
             color = ProPalette.AmberGoldHud,
             fontFamily = LifeFonts.TechMono,
             fontWeight = FontWeight.SemiBold,
             fontSize = 9.sp,
             style = TextStyle(fontFeatureSettings = "tnum"),
         )
+    }
+}
+
+/**
+ * 转动琥珀 EV 滚轮时在取景器顶部浮现的极简物理弹簧 EV 读数微胶囊（视觉与第 16 轮焦段胶囊统一）：
+ * - 纯黑曜石底 + 暖琥珀描边（归零 `0.0 EV` 时呈现清脆冷白零点微标）+ `tnum` 等宽数字；
+ * - 停止操作后柔和驻留 900ms，全程采用纯缩放与位移物理弹簧收起（严禁 `fadeIn`/`fadeOut`/`Crossfade`）。
+ */
+@Composable
+internal fun ProFloatingEvCapsuleHud(
+    exposureEv: Float,
+    progressProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val evText = ExposureCompensationContract.formatEvLabel(exposureEv)
+    val isZeroDetent = evText == "0.0 EV"
+    val accentColor = if (isZeroDetent) Color(0xFFEAF0FA) else ProPalette.AmberGoldHud
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = modifier
+            .graphicsLayer {
+                val p = progressProvider().coerceIn(0f, 1.08f)
+                val clamped = p.coerceIn(0f, 1f)
+                // 纯缩放/位移物理过渡：尾段自然收束至 0 比例彻底隐匿，严禁透明度渐隐
+                val tailCollapse = (clamped / 0.16f).coerceIn(0f, 1f)
+                val s = (0.74f + 0.26f * p) * tailCollapse
+                scaleX = s
+                scaleY = s
+                translationY = (1f - clamped) * -14.dp.toPx()
+            }
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color(0xFF06070A).copy(alpha = 0.94f))
+            .border(0.95.dp, accentColor.copy(alpha = if (isZeroDetent) 0.68f else 0.84f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 13.dp, vertical = 6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(accentColor),
+        )
+        Text(
+            text = evText,
+            color = Color.White,
+            fontFamily = LifeFonts.TechMono,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+            letterSpacing = 0.6.sp,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+/**
+ * Pro 取景器极克制 `0.5.dp` 蚀刻光学构图参考线（对标 Leica Q3 / Halide Mark II 取景玻璃蚀刻线）：
+ * - 热路径严格使用 `drawWithCache` 零每帧堆分配；
+ * - 极低透明度冷白细线 + 微弱暗边防止亮背景隐身；
+ * - 仅在 Pro 模式可见，Pico Cam 1:1 便携取景器 100% 零侵入。
+ */
+@Composable
+internal fun ProOpticalGridOverlay(
+    mode: ViewfinderGridMode,
+    visibilityProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    if (mode == ViewfinderGridMode.OFF) return
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val hairlinePx = ExposureCompensationContract.GRID_HAIRLINE_STROKE_DP.dp.toPx()
+                val shadowPx = hairlinePx + 1.0.dp.toPx()
+                val w = size.width
+                val h = size.height
+                val w3 = w / 3f
+                val h3 = h / 3f
+                val cx = w * 0.5f
+                val cy = h * 0.5f
+                val crossArm = minOf(w, h) * 0.085f
+                val crossGap = 4.5.dp.toPx()
+                val dotRadius = 1.05.dp.toPx()
+
+                val v1Start = Offset(w3, 0f)
+                val v1End = Offset(w3, h)
+                val v2Start = Offset(w3 * 2f, 0f)
+                val v2End = Offset(w3 * 2f, h)
+                val h1Start = Offset(0f, h3)
+                val h1End = Offset(w, h3)
+                val h2Start = Offset(0f, h3 * 2f)
+                val h2End = Offset(w, h3 * 2f)
+
+                val leftStart = Offset(cx - crossArm, cy)
+                val leftEnd = Offset(cx - crossGap, cy)
+                val rightStart = Offset(cx + crossGap, cy)
+                val rightEnd = Offset(cx + crossArm, cy)
+                val topStart = Offset(cx, cy - crossArm)
+                val topEnd = Offset(cx, cy - crossGap)
+                val bottomStart = Offset(cx, cy + crossGap)
+                val bottomEnd = Offset(cx, cy + crossArm)
+                val centerPt = Offset(cx, cy)
+
+                onDrawBehind {
+                    val vis = visibilityProvider().coerceIn(0f, 1f)
+                    if (vis <= 0.005f) return@onDrawBehind
+
+                    val darkEdge = Color(0xFF040508).copy(alpha = 0.22f * vis)
+                    val etchedLine = Color(0xFFEAF0FA).copy(alpha = 0.34f * vis)
+
+                    when (mode) {
+                        ViewfinderGridMode.OFF -> Unit
+                        ViewfinderGridMode.RULE_OF_THIRDS -> {
+                            drawLine(darkEdge, v1Start, v1End, shadowPx)
+                            drawLine(darkEdge, v2Start, v2End, shadowPx)
+                            drawLine(darkEdge, h1Start, h1End, shadowPx)
+                            drawLine(darkEdge, h2Start, h2End, shadowPx)
+
+                            drawLine(etchedLine, v1Start, v1End, hairlinePx)
+                            drawLine(etchedLine, v2Start, v2End, hairlinePx)
+                            drawLine(etchedLine, h1Start, h1End, hairlinePx)
+                            drawLine(etchedLine, h2Start, h2End, hairlinePx)
+                        }
+                        ViewfinderGridMode.CENTER_CROSSHAIR -> {
+                            drawLine(darkEdge, leftStart, leftEnd, shadowPx, cap = StrokeCap.Round)
+                            drawLine(darkEdge, rightStart, rightEnd, shadowPx, cap = StrokeCap.Round)
+                            drawLine(darkEdge, topStart, topEnd, shadowPx, cap = StrokeCap.Round)
+                            drawLine(darkEdge, bottomStart, bottomEnd, shadowPx, cap = StrokeCap.Round)
+
+                            drawLine(etchedLine, leftStart, leftEnd, hairlinePx, cap = StrokeCap.Round)
+                            drawLine(etchedLine, rightStart, rightEnd, hairlinePx, cap = StrokeCap.Round)
+                            drawLine(etchedLine, topStart, topEnd, hairlinePx, cap = StrokeCap.Round)
+                            drawLine(etchedLine, bottomStart, bottomEnd, hairlinePx, cap = StrokeCap.Round)
+                            drawCircle(color = etchedLine, radius = dotRadius, center = centerPt)
+                        }
+                    }
+                }
+            },
+    )
+}
+
+/**
+ * 极克制构图辅助线单键循环切换微标（关 → 三分法 → 十字准星，零 Settings 设置面板）：
+ * - 视觉与 Pro 取景器左上角 `24mm` 光学焦段微标完全统一，仅 Pro 形态可见，绝不破坏既有物理按键布局。
+ */
+@Composable
+internal fun ProGridModeToggleButton(
+    mode: ViewfinderGridMode,
+    interactive: Boolean,
+    tactile: TactileEngine,
+    onCycleMode: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isActive = mode != ViewfinderGridMode.OFF
+    val borderColor = if (isActive) {
+        ProPalette.AmberGoldHud.copy(alpha = 0.68f)
+    } else {
+        Color.White.copy(alpha = 0.16f)
+    }
+    val glyphColor = if (isActive) {
+        ProPalette.AmberGoldHud
+    } else {
+        ProPalette.TopIconLight.copy(alpha = 0.56f)
+    }
+    val latestOnCycle by rememberUpdatedState(onCycleMode)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(width = 24.dp, height = 20.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0xFF06070A).copy(alpha = 0.72f))
+            .border(0.6.dp, borderColor, RoundedCornerShape(6.dp))
+            .pointerInput(interactive) {
+                if (!interactive) return@pointerInput
+                detectTapGestures {
+                    tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.45f)
+                    latestOnCycle()
+                }
+            },
+    ) {
+        Canvas(modifier = Modifier.size(11.dp)) {
+            val sw = 0.85.dp.toPx()
+            val w = size.width
+            val h = size.height
+            when (mode) {
+                ViewfinderGridMode.OFF, ViewfinderGridMode.RULE_OF_THIRDS -> {
+                    val x1 = w / 3f
+                    val x2 = w * 2f / 3f
+                    val y1 = h / 3f
+                    val y2 = h * 2f / 3f
+                    drawLine(glyphColor, Offset(x1, 0f), Offset(x1, h), sw, cap = StrokeCap.Round)
+                    drawLine(glyphColor, Offset(x2, 0f), Offset(x2, h), sw, cap = StrokeCap.Round)
+                    drawLine(glyphColor, Offset(0f, y1), Offset(w, y1), sw, cap = StrokeCap.Round)
+                    drawLine(glyphColor, Offset(0f, y2), Offset(w, y2), sw, cap = StrokeCap.Round)
+                }
+                ViewfinderGridMode.CENTER_CROSSHAIR -> {
+                    val cx = w * 0.5f
+                    val cy = h * 0.5f
+                    val gap = 1.8.dp.toPx()
+                    drawLine(glyphColor, Offset(0f, cy), Offset(cx - gap, cy), sw, cap = StrokeCap.Round)
+                    drawLine(glyphColor, Offset(cx + gap, cy), Offset(w, cy), sw, cap = StrokeCap.Round)
+                    drawLine(glyphColor, Offset(cx, 0f), Offset(cx, cy - gap), sw, cap = StrokeCap.Round)
+                    drawLine(glyphColor, Offset(cx, cy + gap), Offset(cx, h), sw, cap = StrokeCap.Round)
+                }
+            }
+        }
     }
 }
 
@@ -1788,21 +2010,37 @@ internal fun OpticalFocusReticle(
     isProMode: Boolean,
     onReticleDismissed: () -> Unit,
     modifier: Modifier = Modifier,
+    evAdjustGeneration: Int = 0,
+    exposureEv: Float = 0f,
+    showEvBadge: Boolean = false,
+    evBadgeProgressProvider: () -> Float = { 0f },
 ) {
     val scaleAnim = remember { Animatable(0f) }
+    var lastFocusGen by remember { mutableIntStateOf(-1) }
     val reticleColor = if (isProMode) ProPalette.AmberGoldHud else Color(0xFFE6ECF5)
     val latestOnDismiss by rememberUpdatedState(onReticleDismissed)
 
-    LaunchedEffect(focusPoint, focusGeneration) {
+    LaunchedEffect(focusPoint, focusGeneration, evAdjustGeneration) {
         if (focusPoint != null) {
-            scaleAnim.snapTo(OpticalFocusReticleContract.ENTRY_START_SCALE)
-            scaleAnim.animateTo(
-                targetValue = OpticalFocusReticleContract.LOCKED_SCALE,
-                animationSpec = spring(
-                    dampingRatio = 0.68f,
-                    stiffness = 780f,
-                ),
-            )
+            if (focusGeneration != lastFocusGen) {
+                lastFocusGen = focusGeneration
+                scaleAnim.snapTo(OpticalFocusReticleContract.ENTRY_START_SCALE)
+                scaleAnim.animateTo(
+                    targetValue = OpticalFocusReticleContract.LOCKED_SCALE,
+                    animationSpec = spring(
+                        dampingRatio = 0.68f,
+                        stiffness = 780f,
+                    ),
+                )
+            } else if (scaleAnim.value < OpticalFocusReticleContract.LOCKED_SCALE * 0.96f) {
+                scaleAnim.animateTo(
+                    targetValue = OpticalFocusReticleContract.LOCKED_SCALE,
+                    animationSpec = spring(
+                        dampingRatio = 0.72f,
+                        stiffness = 620f,
+                    ),
+                )
+            }
             delay(OpticalFocusReticleContract.HOLD_DURATION_MS)
             scaleAnim.animateTo(
                 targetValue = 0f,
@@ -1813,61 +2051,107 @@ internal fun OpticalFocusReticle(
             )
             latestOnDismiss()
         } else {
+            lastFocusGen = -1
             scaleAnim.snapTo(0f)
         }
     }
 
     val fp = focusPoint ?: return
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val currentScale = scaleAnim.value
-        if (currentScale <= 0.01f) return@Canvas
+    Box(modifier = modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val currentScale = scaleAnim.value
+            if (currentScale <= 0.01f) return@Canvas
 
-        val half = (OpticalFocusReticleContract.RETICLE_BOX_SIZE_DP * 0.5f).dp.toPx() * currentScale
-        val arm = half * 2f * OpticalFocusReticleContract.CORNER_ARM_FRACTION
-        val strokePx = OpticalFocusReticleContract.STROKE_WIDTH_DP.dp.toPx()
-        val left = fp.x - half
-        val right = fp.x + half
-        val top = fp.y - half
-        val bottom = fp.y + half
+            val half = (OpticalFocusReticleContract.RETICLE_BOX_SIZE_DP * 0.5f).dp.toPx() * currentScale
+            val arm = half * 2f * OpticalFocusReticleContract.CORNER_ARM_FRACTION
+            val strokePx = OpticalFocusReticleContract.STROKE_WIDTH_DP.dp.toPx()
+            val left = fp.x - half
+            val right = fp.x + half
+            val top = fp.y - half
+            val bottom = fp.y + half
 
-        // 极轻外暗影底线提升亮背景可读性
-        val shadowColor = Color(0xFF050508).copy(alpha = 0.42f)
-        val shadowStroke = strokePx + 1.0.dp.toPx()
+            // 极轻外暗影底线提升亮背景可读性
+            val shadowColor = Color(0xFF050508).copy(alpha = 0.42f)
+            val shadowStroke = strokePx + 1.0.dp.toPx()
 
-        fun drawFourCorners(color: Color, width: Float) {
-            // 左上折角
-            drawLine(color, Offset(left, top + arm), Offset(left, top), width, cap = StrokeCap.Square)
-            drawLine(color, Offset(left, top), Offset(left + arm, top), width, cap = StrokeCap.Square)
-            // 右上折角
-            drawLine(color, Offset(right - arm, top), Offset(right, top), width, cap = StrokeCap.Square)
-            drawLine(color, Offset(right, top), Offset(right, top + arm), width, cap = StrokeCap.Square)
-            // 左下折角
-            drawLine(color, Offset(left, bottom - arm), Offset(left, bottom), width, cap = StrokeCap.Square)
-            drawLine(color, Offset(left, bottom), Offset(left + arm, bottom), width, cap = StrokeCap.Square)
-            // 右下折角
-            drawLine(color, Offset(right - arm, bottom), Offset(right, bottom), width, cap = StrokeCap.Square)
-            drawLine(color, Offset(right, bottom), Offset(right, bottom - arm), width, cap = StrokeCap.Square)
+            fun drawFourCorners(color: Color, width: Float) {
+                // 左上折角
+                drawLine(color, Offset(left, top + arm), Offset(left, top), width, cap = StrokeCap.Square)
+                drawLine(color, Offset(left, top), Offset(left + arm, top), width, cap = StrokeCap.Square)
+                // 右上折角
+                drawLine(color, Offset(right - arm, top), Offset(right, top), width, cap = StrokeCap.Square)
+                drawLine(color, Offset(right, top), Offset(right, top + arm), width, cap = StrokeCap.Square)
+                // 左下折角
+                drawLine(color, Offset(left, bottom - arm), Offset(left, bottom), width, cap = StrokeCap.Square)
+                drawLine(color, Offset(left, bottom), Offset(left + arm, bottom), width, cap = StrokeCap.Square)
+                // 右下折角
+                drawLine(color, Offset(right - arm, bottom), Offset(right, bottom), width, cap = StrokeCap.Square)
+                drawLine(color, Offset(right, bottom), Offset(right, bottom - arm), width, cap = StrokeCap.Square)
+            }
+
+            drawFourCorners(shadowColor, shadowStroke)
+            drawFourCorners(reticleColor, strokePx)
+
+            // 中心微测光锚点（随缩放同步收束）
+            val centerCross = 2.6.dp.toPx() * currentScale.coerceAtMost(1.05f)
+            drawLine(
+                color = reticleColor.copy(alpha = 0.88f),
+                start = Offset(fp.x - centerCross, fp.y),
+                end = Offset(fp.x + centerCross, fp.y),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = reticleColor.copy(alpha = 0.88f),
+                start = Offset(fp.x, fp.y - centerCross),
+                end = Offset(fp.x, fp.y + centerCross),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round,
+            )
         }
 
-        drawFourCorners(shadowColor, shadowStroke)
-        drawFourCorners(reticleColor, strokePx)
-
-        // 中心微测光锚点（随缩放同步收束）
-        val centerCross = 2.6.dp.toPx() * currentScale.coerceAtMost(1.05f)
-        drawLine(
-            color = reticleColor.copy(alpha = 0.88f),
-            start = Offset(fp.x - centerCross, fp.y),
-            end = Offset(fp.x + centerCross, fp.y),
-            strokeWidth = strokePx,
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = reticleColor.copy(alpha = 0.88f),
-            start = Offset(fp.x, fp.y - centerCross),
-            end = Offset(fp.x, fp.y + centerCross),
-            strokeWidth = strokePx,
-            cap = StrokeCap.Round,
-        )
+        // Pro 专属点击对焦-曝光分离微浮标：仅 Pro 态对焦框亮起且轻转 EV 滚轮时同步弹出，纯弹簧缩放收起，Pico 严格零文字
+        if (isProMode && showEvBadge) {
+            val evLabel = ExposureCompensationContract.formatEvLabel(exposureEv)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .graphicsLayer {
+                        val badgeP = evBadgeProgressProvider().coerceIn(0f, 1.08f)
+                        val clamped = badgeP.coerceIn(0f, 1f)
+                        val tail = (clamped / 0.16f).coerceIn(0f, 1f)
+                        val reticleS = scaleAnim.value.coerceIn(0f, 1f)
+                        val s = (0.76f + 0.24f * badgeP) * tail * reticleS
+                        scaleX = s
+                        scaleY = s
+                        val halfBoxPx = (OpticalFocusReticleContract.RETICLE_BOX_SIZE_DP * 0.5f).dp.toPx()
+                        val gapPx = 6.dp.toPx()
+                        translationX = (fp.x - size.width * 0.5f).coerceAtLeast(8.dp.toPx())
+                        val preferAbove = fp.y - halfBoxPx - size.height - gapPx
+                        translationY = if (preferAbove >= 42.dp.toPx()) {
+                            preferAbove
+                        } else {
+                            fp.y + halfBoxPx + gapPx
+                        }
+                    }
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFF06070A).copy(alpha = 0.88f))
+                    .border(0.75.dp, ProPalette.AmberGoldHud.copy(alpha = 0.78f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 7.dp, vertical = 2.5.dp),
+            ) {
+                Text(
+                    text = evLabel,
+                    color = ProPalette.AmberGoldHud,
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.4.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
     }
 }
 
