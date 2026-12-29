@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -29,11 +30,18 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.shaders.PicoAnodizedChassisShader
+import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.motion.LifeCameraMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -103,16 +111,28 @@ internal fun PicoOliveFlashButton(
     val domeBrush = remember(domeShader) { domeShader?.let(::ShaderBrush) }
     val flashBoltPath = remember { Path() }
 
+    val flashStateText = if (enabled) "当前已开启" else "当前已关闭"
+    val touchBoxSize = maxOf(buttonSize, AccessibilitySemanticsContract.MIN_TOUCH_TARGET_DP.dp)
+
+    // 外层 >=48dp 隐形热区包裹精确 buttonSize 视觉圆顶，严守 Pico 零可见提示文字红线
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(buttonSize)
-            .graphicsLayer {
-                val p = press.value.coerceIn(0f, 1f)
-                val s = 1f - 0.07f * p
-                scaleX = s
-                scaleY = s
-                translationY = p * 1.6.dp.toPx()
+            .size(touchBoxSize)
+            .minimumInteractiveComponentSize()
+            .semantics(mergeDescendants = true) {
+                role = Role.Switch
+                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                    controlName = "随身相机闪光灯",
+                    stateLabel = flashStateText,
+                )
+                stateDescription = flashStateText
+                if (interactive) {
+                    onClick(label = if (enabled) "关闭闪光灯" else "开启闪光灯") {
+                        onClick()
+                        true
+                    }
+                }
             }
             .pointerInput(enabled, interactive) {
                 if (!interactive) return@pointerInput
@@ -130,7 +150,17 @@ internal fun PicoOliveFlashButton(
                 )
             },
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .size(buttonSize)
+                .graphicsLayer {
+                    val p = press.value.coerceIn(0f, 1f)
+                    val s = 1f - 0.07f * p
+                    scaleX = s
+                    scaleY = s
+                    translationY = p * 1.6.dp.toPx()
+                },
+        ) {
             val r = size.minDimension * 0.5f
             val center = Offset(size.width * 0.5f, size.height * 0.5f)
             val discharge = dischargePhaseProvider().coerceIn(0f, 1f)
@@ -460,16 +490,26 @@ internal fun PicoSilkscreenFlipButton(
     val press = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
 
+    val touchBoxSize = maxOf(buttonSize, AccessibilitySemanticsContract.MIN_TOUCH_TARGET_DP.dp)
+
+    // 外层 >=48dp 隐形热区包裹精确 buttonSize 视觉丝印圆环，严守 Pico 零可见提示文字红线
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(buttonSize)
-            .graphicsLayer {
-                val p = press.value.coerceIn(0f, 1f)
-                val s = 1f - 0.065f * p
-                scaleX = s
-                scaleY = s
-                translationY = p * 1.4.dp.toPx()
+            .size(touchBoxSize)
+            .minimumInteractiveComponentSize()
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                    controlName = "翻转镜头",
+                    stateLabel = "点击切换前后摄像头",
+                )
+                if (interactive) {
+                    onClick(label = "翻转镜头") {
+                        onClick()
+                        true
+                    }
+                }
             }
             .pointerInput(interactive) {
                 if (!interactive) return@pointerInput
@@ -487,7 +527,17 @@ internal fun PicoSilkscreenFlipButton(
                 )
             },
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .size(buttonSize)
+                .graphicsLayer {
+                    val p = press.value.coerceIn(0f, 1f)
+                    val s = 1f - 0.065f * p
+                    scaleX = s
+                    scaleY = s
+                    translationY = p * 1.4.dp.toPx()
+                },
+        ) {
             val r = size.minDimension * 0.5f
             val center = Offset(size.width * 0.5f, size.height * 0.5f)
             val p = press.value.coerceIn(0f, 1f)

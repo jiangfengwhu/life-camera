@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,6 +57,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -73,6 +80,7 @@ import com.lifecamera.app.shaders.ceramicShutterDome
 import com.lifecamera.app.shaders.cncRecessedWell
 import com.lifecamera.app.shaders.flameAcrylicFlashCavity
 import com.lifecamera.app.shaders.machinedGraphiteCap
+import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.delay
@@ -138,16 +146,37 @@ internal fun ProGraphiteCircleButton(
     modifier: Modifier = Modifier,
     tiltX: Float = 0f,
     tiltY: Float = 0f,
+    accessibilityLabel: String = "相机按键",
+    accessibilityState: String = "",
     content: @Composable () -> Unit,
 ) {
     val pressAnim = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
+    val semanticDesc = remember(accessibilityLabel, accessibilityState) {
+        AccessibilitySemanticsContract.buildCameraControlDescription(
+            controlName = accessibilityLabel,
+            stateLabel = accessibilityState,
+        )
+    }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(size)
             .cncRecessedWell(isCircle = true, depth = 1.0f)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = semanticDesc
+                if (accessibilityState.isNotBlank()) {
+                    stateDescription = accessibilityState
+                }
+                if (enabled) {
+                    onClick(label = accessibilityLabel) {
+                        onClick()
+                        true
+                    }
+                }
+            }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 detectTapGestures(
@@ -227,6 +256,19 @@ internal fun ProElectricPurpleLutWheel(
         modifier = modifier
             .size(width = width, height = height)
             .cncRecessedWell(cornerRadius = 16.dp, depth = 1.05f)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                    controlName = "胶片风格滚轮",
+                    stateLabel = "左右滑动切换胶片色彩",
+                )
+                if (enabled) {
+                    onClick(label = "切换下一个胶片风格") {
+                        onStepStyle(1)
+                        true
+                    }
+                }
+            }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 val velocityTracker = VelocityTracker()
@@ -437,6 +479,19 @@ internal fun ProAmberVerticalExposureWheel(
         modifier = modifier
             .size(width = width, height = height)
             .cncRecessedWell(cornerRadius = 16.dp, depth = 1.05f, warmBounce = 0.9f)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                    controlName = "曝光补偿滚轮",
+                    stateLabel = "上下滑动调整曝光",
+                )
+                if (enabled) {
+                    onClick(label = "调整曝光补偿") {
+                        onStepExposure(1)
+                        true
+                    }
+                }
+            }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 val velocityTracker = VelocityTracker()
@@ -590,6 +645,7 @@ internal fun ProMechanicalFlashSwitch(
 
     val knobDiameter = width - 8.dp
 
+    val flashStateText = if (enabled) "当前已开启" else "当前已关闭"
     Box(
         modifier = modifier
             .size(width = width, height = height)
@@ -598,6 +654,20 @@ internal fun ProMechanicalFlashSwitch(
                 depth = 1.12f,
                 warmBounce = if (enabled) 0.42f else 0f,
             )
+            .semantics(mergeDescendants = true) {
+                role = Role.Switch
+                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                    controlName = "闪光灯",
+                    stateLabel = flashStateText,
+                )
+                stateDescription = flashStateText
+                if (interactive) {
+                    onClick(label = if (enabled) "关闭闪光灯" else "开启闪光灯") {
+                        onToggle(!enabled)
+                        true
+                    }
+                }
+            }
             .pointerInput(enabled, interactive) {
                 if (!interactive) return@pointerInput
                 detectTapGestures { onToggle(!enabled) }
@@ -883,6 +953,21 @@ internal fun ProVerticalZoomSlider(
                 width = width + extraTouchStart + extraTouchEnd,
                 height = height + extraTouchVertical * 2,
             )
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                    controlName = "焦距滑块",
+                    stateLabel = "上下滑动或点击切换倍率",
+                    valueLabel = zoomLabel,
+                )
+                stateDescription = zoomLabel
+                if (interactive) {
+                    onClick(label = "切换变焦倍率") {
+                        latestOnStep(1)
+                        true
+                    }
+                }
+            }
             .pointerInput(interactive, travelPx) {
                 if (!interactive) return@pointerInput
                 val dragThresholdPx = (viewConfiguration.touchSlop * 0.42f).coerceAtLeast(6f)
@@ -1593,14 +1678,32 @@ internal fun ProGridModeToggleButton(
         ProPalette.TopIconLight.copy(alpha = 0.56f)
     }
     val latestOnCycle by rememberUpdatedState(onCycleMode)
+    val gridModeLabel = when (mode) {
+        ViewfinderGridMode.OFF -> "已关闭"
+        ViewfinderGridMode.RULE_OF_THIRDS -> "三分构图线"
+        ViewfinderGridMode.CENTER_CROSSHAIR -> "中心十字准星"
+    }
 
+    // 外层 48dp 隐形热区包裹 24dp×20dp 精密光学图标，零视觉膨胀
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(width = 24.dp, height = 20.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(Color(0xFF06070A).copy(alpha = 0.72f))
-            .border(0.6.dp, borderColor, RoundedCornerShape(6.dp))
+            .minimumInteractiveComponentSize()
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                    controlName = "构图辅助线",
+                    stateLabel = gridModeLabel,
+                )
+                stateDescription = gridModeLabel
+                if (interactive) {
+                    onClick(label = "切换构图辅助线") {
+                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.45f)
+                        latestOnCycle()
+                        true
+                    }
+                }
+            }
             .pointerInput(interactive) {
                 if (!interactive) return@pointerInput
                 detectTapGestures {
@@ -1609,6 +1712,14 @@ internal fun ProGridModeToggleButton(
                 }
             },
     ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(width = 24.dp, height = 20.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color(0xFF06070A).copy(alpha = 0.72f))
+                .border(0.6.dp, borderColor, RoundedCornerShape(6.dp)),
+        ) {
         Canvas(modifier = Modifier.size(11.dp)) {
             val sw = 0.85.dp.toPx()
             val w = size.width
@@ -1634,6 +1745,7 @@ internal fun ProGridModeToggleButton(
                     drawLine(glyphColor, Offset(cx, cy + gap), Offset(cx, h), sw, cap = StrokeCap.Round)
                 }
             }
+        }
         }
     }
 }
@@ -1881,6 +1993,19 @@ internal fun ProManualFocusGearOverlay(
         Box(
             modifier = Modifier
                 .size(132.dp)
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                        controlName = "手动对焦环",
+                        stateLabel = "当前对焦距离",
+                        valueLabel = distanceLabel,
+                    )
+                    stateDescription = distanceLabel
+                    onClick(label = "收起手动对焦环") {
+                        onDismiss()
+                        true
+                    }
+                }
                 .pointerInput(visible) {
                     if (!visible) return@pointerInput
                     awaitEachGesture {
