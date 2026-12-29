@@ -477,13 +477,33 @@ class LifeCameraUnitTest {
             assertTrue("迷你 Pico 快门直径应在 48..52dp，实际=${m.picoShutterDiameterDp}", m.picoShutterDiameterDp.value in 48f..52f)
             assertTrue("迷你 Pico 左右键直径应在 34..36dp，实际=${m.picoSideButtonDiameterDp}", m.picoSideButtonDiameterDp.value in 34f..36f)
 
-            // 3. Pico 顶部紧贴精巧微标栏（statusBar + 26dp），外框精致保持 ~85% W，内活体玻璃 >= 78% W
+            // 3. Pico 顶部紧贴精巧微标栏（statusBar + 26dp），内活体玻璃严格锁定 1:1 正方形且四周均匀 12dp 光学黑边
             assertEquals((statusBarTop + 26.dp).value, m.picoTopPaddingDp.value, 0.001f)
-            val outerWidthRatio = m.picoOuterBezelWidthDp.value / screenW.value
-            val innerWidthRatio = m.picoInnerGlassWidthDp.value / screenW.value
-            assertTrue("迷你 Pico 外框宽度占比应在 0.84..0.86 W，实际=$outerWidthRatio", outerWidthRatio in 0.84f..0.86f)
-            assertTrue("迷你 Pico 内玻璃宽度占比应 >= 0.78 W，实际=$innerWidthRatio", innerWidthRatio >= 0.78f)
-            assertTrue("迷你 Pico 内玻璃高度应 >= 80dp，实际=${m.picoInnerGlassHeightDp}", m.picoInnerGlassHeightDp >= 80.dp)
+            assertEquals(
+                "Pico 内玻璃必须严格 1:1 正方形",
+                m.picoInnerGlassWidthDp.value,
+                m.picoInnerGlassHeightDp.value,
+                0.01f,
+            )
+            assertEquals(
+                "Pico 外黑框必须保持四周均匀 12dp 光学黑边（双边 24dp）",
+                m.picoInnerGlassWidthDp.value + 24f,
+                m.picoOuterBezelWidthDp.value,
+                0.01f,
+            )
+            assertEquals(
+                "Pico 外黑框必须严格 1:1 正方形",
+                m.picoOuterBezelWidthDp.value,
+                m.picoOuterBezelHeightDp.value,
+                0.01f,
+            )
+            assertTrue("迷你 Pico 内玻璃高度应 >= 96dp，实际=${m.picoInnerGlassHeightDp}", m.picoInnerGlassHeightDp >= 96.dp)
+            assertEquals(
+                "Pro 取景器必须严格 3:4 比例",
+                com.lifecamera.app.camera.ViewfinderAspectContract.PRO_ASPECT_RATIO,
+                m.proViewfinderActualWidthDp.value / m.proViewfinderHeightDp.value,
+                0.005f,
+            )
 
             // 4. Pro 顶部操控甲板底沿与 3:4 取景框顶沿恒定保留 12-16dp 黑曜石呼吸缝隙
             val topGap = (m.proViewfinderTopDp - m.proTopDeckBottomYDp).value
@@ -2406,6 +2426,200 @@ class LifeCameraUnitTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun photoDeckLastAndSecondToLastSwitchingHasZeroSnapBackBugs() {
+        val deck = com.lifecamera.app.ui.museum.PhotoDeckPhysics
+
+        // 覆盖 2 张、3 张、5 张照片的全部边界切换场景
+        for (count in listOf(2, 3, 5)) {
+            val lastIndex = count - 1
+            val secondToLast = lastIndex - 1
+
+            // 1. lastIndex - 1 -> lastIndex：短距离快速左滑必达 lastIndex（彻底根治旧版 floor(3.10+0.85)=3 回弹 Bug）
+            assertEquals(
+                "count=$count: 在倒数第二张($secondToLast)短距离快左滑必达最后一张($lastIndex)",
+                lastIndex,
+                deck.resolveTargetIndex(
+                    currentPos = secondToLast + 0.10f,
+                    velocityPxPerSec = -620f,
+                    itemCount = count,
+                    dragStartIndex = secondToLast,
+                ),
+            )
+
+            // 2. lastIndex -> lastIndex - 1：短距离快速右滑必达 lastIndex - 1（彻底根治旧版 ceil(3.90-0.85)=4 回弹 Bug）
+            assertEquals(
+                "count=$count: 在最后一张($lastIndex)短距离快右滑必达倒数第二张($secondToLast)",
+                secondToLast,
+                deck.resolveTargetIndex(
+                    currentPos = lastIndex - 0.10f,
+                    velocityPxPerSec = 620f,
+                    itemCount = count,
+                    dragStartIndex = lastIndex,
+                ),
+            )
+
+            // 3. 0 -> 1 与 1 -> 0：首端短距离快滑零回弹
+            assertEquals(
+                "count=$count: 在第 0 张短距离快左滑必达第 1 张",
+                1,
+                deck.resolveTargetIndex(
+                    currentPos = 0.08f,
+                    velocityPxPerSec = -600f,
+                    itemCount = count,
+                    dragStartIndex = 0,
+                ),
+            )
+            assertEquals(
+                "count=$count: 在第 1 张短距离快右滑必达第 0 张",
+                0,
+                deck.resolveTargetIndex(
+                    currentPos = 0.92f,
+                    velocityPxPerSec = 600f,
+                    itemCount = count,
+                    dragStartIndex = 1,
+                ),
+            )
+
+            // 4. 慢速拖拽过阈值（>= 0.35f）平稳切入相邻卡，未过阈值回弹至起点
+            assertEquals(
+                lastIndex,
+                deck.resolveTargetIndex(
+                    currentPos = secondToLast + 0.38f,
+                    velocityPxPerSec = 0f,
+                    itemCount = count,
+                    dragStartIndex = secondToLast,
+                ),
+            )
+            assertEquals(
+                secondToLast,
+                deck.resolveTargetIndex(
+                    currentPos = lastIndex - 0.38f,
+                    velocityPxPerSec = 0f,
+                    itemCount = count,
+                    dragStartIndex = lastIndex,
+                ),
+            )
+            assertEquals(
+                secondToLast,
+                deck.resolveTargetIndex(
+                    currentPos = secondToLast + 0.22f,
+                    velocityPxPerSec = 0f,
+                    itemCount = count,
+                    dragStartIndex = secondToLast,
+                ),
+            )
+
+            // 5. 超界橡皮筋回弹后反手甩动：在 lastIndex 超界至 lastIndex + 0.18 后反手右甩必达 lastIndex - 1
+            assertEquals(
+                "count=$count: 末张超界后反手右甩必须切至倒数第二张",
+                secondToLast,
+                deck.resolveTargetIndex(
+                    currentPos = lastIndex + 0.18f,
+                    velocityPxPerSec = 650f,
+                    itemCount = count,
+                    dragStartIndex = lastIndex,
+                ),
+            )
+            // 首张超界至 -0.18 后反手左甩必达第 1 张
+            assertEquals(
+                "count=$count: 首张超界后反手左甩必须切至第 1 张",
+                1,
+                deck.resolveTargetIndex(
+                    currentPos = -0.18f,
+                    velocityPxPerSec = -650f,
+                    itemCount = count,
+                    dragStartIndex = 0,
+                ),
+            )
+        }
+
+        // 6. 验证 MuseumGalleryScreen.kt 严格使用 key(record.id) 锚定节点身份并扩展可见槽位至 center±2
+        val gallerySource = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+        assertTrue("MuseumGalleryScreen.kt 必须用 key(record.id) 严格锚定卡片身份", gallerySource.contains("key(record.id)"))
+        assertTrue(
+            "MuseumGalleryScreen.kt 可见槽位应扩展至 (centerSlot - 2)..(centerSlot + 2)",
+            gallerySource.contains("(centerSlot - 2)..(centerSlot + 2)"),
+        )
+    }
+
+    @Test
+    fun picoAndProViewfinderAspectRatioMatchesOutputCropExactly() {
+        val contract = com.lifecamera.app.camera.ViewfinderAspectContract
+        assertEquals(1.0f, contract.PICO_ASPECT_RATIO, 0.0001f)
+        assertEquals(0.75f, contract.PRO_ASPECT_RATIO, 0.0001f)
+        assertEquals(1.0f, contract.aspectRatioForMode(inProMode = false), 0.0001f)
+        assertEquals(0.75f, contract.aspectRatioForMode(inProMode = true), 0.0001f)
+
+        val sensorSizes = listOf(
+            4000 to 3000,
+            3000 to 4000,
+            1920 to 1080,
+            1080 to 1920,
+            1280 to 960,
+        )
+
+        for ((w, h) in sensorSizes) {
+            // 1. Pico 1:1 中心裁剪误差严格 < 0.005f 且严格居中
+            val picoCrop = contract.computeCenterCropRect(w, h, contract.PICO_ASPECT_RATIO)
+            assertTrue("Pico 裁剪边界合法: $picoCrop", picoCrop.left >= 0 && picoCrop.top >= 0 && picoCrop.right <= w && picoCrop.bottom <= h)
+            assertEquals(
+                "传感器 ${w}x${h} 裁剪至 Pico 1:1 后宽高比误差必须 < 0.005f，实际=${picoCrop.aspectRatio}",
+                contract.PICO_ASPECT_RATIO,
+                picoCrop.aspectRatio,
+                0.005f,
+            )
+            assertTrue("Pico 裁剪应水平居中", kotlin.math.abs((w - picoCrop.right) - picoCrop.left) <= 1)
+            assertTrue("Pico 裁剪应垂直居中", kotlin.math.abs((h - picoCrop.bottom) - picoCrop.top) <= 1)
+
+            // 2. Pro 3:4 中心裁剪误差严格 < 0.005f 且严格居中
+            val proCrop = contract.computeCenterCropRect(w, h, contract.PRO_ASPECT_RATIO)
+            assertTrue("Pro 裁剪边界合法: $proCrop", proCrop.left >= 0 && proCrop.top >= 0 && proCrop.right <= w && proCrop.bottom <= h)
+            assertEquals(
+                "传感器 ${w}x${h} 裁剪至 Pro 3:4 后宽高比误差必须 < 0.005f，实际=${proCrop.aspectRatio}",
+                contract.PRO_ASPECT_RATIO,
+                proCrop.aspectRatio,
+                0.005f,
+            )
+            assertTrue("Pro 裁剪应水平居中", kotlin.math.abs((w - proCrop.right) - proCrop.left) <= 1)
+            assertTrue("Pro 裁剪应垂直居中", kotlin.math.abs((h - proCrop.bottom) - proCrop.top) <= 1)
+
+            // 3. 双摄合成管线输出分辨率同样严格遵循 1:1 / 3:4 比例误差 < 0.005f
+            val (dualPicoW, dualPicoH) = com.lifecamera.app.data.DualPhotoCompositorContract.computeOutputDimensions(
+                primaryWidth = w,
+                primaryHeight = h,
+                targetAspectRatio = contract.PICO_ASPECT_RATIO,
+            )
+            assertEquals(
+                contract.PICO_ASPECT_RATIO,
+                dualPicoW.toFloat() / dualPicoH.toFloat(),
+                0.005f,
+            )
+            val (dualProW, dualProH) = com.lifecamera.app.data.DualPhotoCompositorContract.computeOutputDimensions(
+                primaryWidth = w,
+                primaryHeight = h,
+                targetAspectRatio = contract.PRO_ASPECT_RATIO,
+            )
+            assertEquals(
+                contract.PRO_ASPECT_RATIO,
+                dualProW.toFloat() / dualProH.toFloat(),
+                0.005f,
+            )
+        }
+
+        // 4. MuseumArtworkFrame 动态比例映射与安全夹紧区间校验（0.72f..1.35f）
+        assertEquals(1.0f, contract.clampFrameAspectRatio(2048, 2048), 0.0001f)
+        assertEquals(0.75f, contract.clampFrameAspectRatio(1536, 2048), 0.0001f)
+        assertEquals(0.72f, contract.clampFrameAspectRatio(900, 2000), 0.0001f)
+        assertEquals(1.35f, contract.clampFrameAspectRatio(2100, 900), 0.0001f)
+        assertEquals(contract.DEFAULT_EMPTY_FRAME_ASPECT_RATIO, contract.clampFrameAspectRatio(0, 0), 0.0001f)
+        assertEquals(contract.DEFAULT_EMPTY_FRAME_ASPECT_RATIO, com.lifecamera.app.ui.museum.resolveArtworkFrameAspectRatio(null), 0.0001f)
+
+        val frameSource = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
+        assertFalse("MuseumArtworkFrame 不得再硬编码 .aspectRatio(0.79f)", frameSource.contains(".aspectRatio(0.79f)"))
+        assertTrue("MuseumArtworkFrame 应使用动态比例 .aspectRatio(frameAspectRatio)", frameSource.contains(".aspectRatio(frameAspectRatio)"))
     }
 }
 

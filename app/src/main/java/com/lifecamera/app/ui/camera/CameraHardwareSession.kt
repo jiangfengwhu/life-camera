@@ -712,6 +712,7 @@ class CameraHardwareSession(
         context: Context,
         onSaved: (File) -> Unit,
         onError: () -> Unit,
+        targetAspectRatio: Float = com.lifecamera.app.camera.ViewfinderAspectContract.PRO_ASPECT_RATIO,
     ) {
         val capture = imageCapture
         if (capture == null || !hasCameraPermission || !cameraAvailable) {
@@ -721,12 +722,16 @@ class CameraHardwareSession(
         applyFlashModeToCapture()
         val outFile = PhotoStorage.createCaptureFile(context)
         val outputOptions = ImageCapture.OutputFileOptions.Builder(outFile).build()
+        val mainExecutor = ContextCompat.getMainExecutor(context)
         capture.takePicture(
             outputOptions,
-            ContextCompat.getMainExecutor(context),
+            mainExecutor,
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    onSaved(outFile)
+                    CoroutineScope(Dispatchers.IO).launch {
+                        PhotoStorage.cropCapturedPhotoToAspectRatio(outFile, targetAspectRatio)
+                        mainExecutor.execute { onSaved(outFile) }
+                    }
                 }
 
                 override fun onError(exception: ImageCaptureException) {
@@ -749,6 +754,7 @@ class CameraHardwareSession(
         scope: CoroutineScope,
         onSaved: (File) -> Unit,
         onError: () -> Unit,
+        targetAspectRatio: Float = com.lifecamera.app.camera.ViewfinderAspectContract.PRO_ASPECT_RATIO,
     ) {
         val primaryCap = imageCapture
         if (primaryCap == null || !hasCameraPermission || !cameraAvailable) {
@@ -787,6 +793,7 @@ class CameraHardwareSession(
                             primaryIsFront = capturedPrimaryIsFront,
                             secondaryIsFront = capturedSecondaryIsFront,
                             focalLengthMm = capturedFocalMm,
+                            targetAspectRatio = targetAspectRatio,
                         )
                     }
                     if (composed != null) {
@@ -868,6 +875,7 @@ class CameraHardwareSession(
                             primaryIsFront = capturedPrimaryIsFront,
                             secondaryIsFront = capturedSecondaryIsFront,
                             focalLengthMm = capturedFocalMm,
+                            targetAspectRatio = targetAspectRatio,
                         )
                     }
                     if (composed != null) {

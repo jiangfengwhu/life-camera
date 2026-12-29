@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -143,6 +144,7 @@ fun MuseumGalleryScreen(
     val scrollPosition = remember { Animatable(safeIndex.toFloat()) }
     val singleOverscrollX = remember { Animatable(0f) }
     var activeSnapJob by remember { mutableStateOf<Job?>(null) }
+    var settlingTargetIndex by remember { mutableStateOf<Int?>(null) }
     var isHorizontalDragging by remember { mutableStateOf(false) }
     var stageWidthPx by remember { mutableFloatStateOf(1080f) }
     var rootTopYInRoot by remember { mutableFloatStateOf(0f) }
@@ -190,19 +192,31 @@ fun MuseumGalleryScreen(
         label = "ambient_aura_secondary",
     )
 
-    // 外部索引变更（例如拍照新挂画至 index 0 或删除照片）时平滑同步照片卡组位置
+    // 外部索引变更（例如拍照新挂画至 index 0 或删除照片）时平滑同步照片卡组位置；
+    // 若当前已在向同一 safeIndex 执行吸附动画（settlingTargetIndex == safeIndex），绝不抢占取消。
     LaunchedEffect(safeIndex, memories.size) {
         if (memories.isEmpty()) {
             activeSnapJob?.cancel()
+            settlingTargetIndex = null
             scrollPosition.snapTo(0f)
-        } else if (!isHorizontalDragging && abs(scrollPosition.value - safeIndex.toFloat()) > 0.005f) {
+        } else if (!isHorizontalDragging &&
+            settlingTargetIndex != safeIndex &&
+            abs(scrollPosition.value - safeIndex.toFloat()) > 0.005f
+        ) {
             val fromOverscroll = scrollPosition.value < 0f || scrollPosition.value > memories.lastIndex.toFloat()
             activeSnapJob?.cancel()
+            settlingTargetIndex = safeIndex
             activeSnapJob = scope.launch {
-                scrollPosition.animateTo(
-                    targetValue = safeIndex.toFloat(),
-                    animationSpec = if (fromOverscroll) PhotoDeckPhysics.BoundaryReturnSpring else PhotoDeckPhysics.SnapSpring,
-                )
+                try {
+                    scrollPosition.animateTo(
+                        targetValue = safeIndex.toFloat(),
+                        animationSpec = if (fromOverscroll) PhotoDeckPhysics.BoundaryReturnSpring else PhotoDeckPhysics.SnapSpring,
+                    )
+                } finally {
+                    if (settlingTargetIndex == safeIndex) {
+                        settlingTargetIndex = null
+                    }
+                }
             }
         }
     }
@@ -212,16 +226,23 @@ fun MuseumGalleryScreen(
         val clampedTarget = targetIndex.coerceIn(0, memories.lastIndex)
         val fromOverscroll = scrollPosition.value < 0f || scrollPosition.value > memories.lastIndex.toFloat()
         val changed = clampedTarget != safeIndex
+        settlingTargetIndex = clampedTarget
         if (changed) {
             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.78f)
             onCurrentIndexChange(clampedTarget)
         }
         activeSnapJob?.cancel()
         activeSnapJob = scope.launch {
-            scrollPosition.animateTo(
-                targetValue = clampedTarget.toFloat(),
-                animationSpec = if (fromOverscroll) PhotoDeckPhysics.BoundaryReturnSpring else PhotoDeckPhysics.SnapSpring,
-            )
+            try {
+                scrollPosition.animateTo(
+                    targetValue = clampedTarget.toFloat(),
+                    animationSpec = if (fromOverscroll) PhotoDeckPhysics.BoundaryReturnSpring else PhotoDeckPhysics.SnapSpring,
+                )
+            } finally {
+                if (settlingTargetIndex == clampedTarget) {
+                    settlingTargetIndex = null
+                }
+            }
         }
     }
 
@@ -276,6 +297,8 @@ fun MuseumGalleryScreen(
                     var totalDx = 0f
                     var totalDy = 0f
                     var dragPos = scrollPosition.value
+                    var dragStartIndex = scrollPosition.value.roundToInt()
+                        .coerceIn(0, (latestMemoriesSize - 1).coerceAtLeast(0))
                     var lockedAxis = GalleryGestureAxis.NONE
                     val velocityTracker = VelocityTracker().apply {
                         addPosition(down.uptimeMillis, down.position)
@@ -306,6 +329,7 @@ fun MuseumGalleryScreen(
                                             currentPos = scrollPosition.value,
                                             velocityPxPerSec = vx,
                                             itemCount = count,
+                                            dragStartIndex = dragStartIndex,
                                         )
                                         latestAnimateToSlot(targetIdx)
                                     }
@@ -344,7 +368,10 @@ fun MuseumGalleryScreen(
                                 if (lockedAxis == GalleryGestureAxis.HORIZONTAL_DECK) {
                                     isHorizontalDragging = true
                                     activeSnapJob?.cancel()
+                                    settlingTargetIndex = null
                                     dragPos = scrollPosition.value
+                                    dragStartIndex = dragPos.roundToInt()
+                                        .coerceIn(0, (latestMemoriesSize - 1).coerceAtLeast(0))
                                 }
                                 change.consume()
                                 // 首次锁定时平滑衔接已累计的位移
@@ -528,126 +555,132 @@ fun MuseumGalleryScreen(
                     }
                 } else {
                     val centerSlot = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
-                    val visibleSlots = ((centerSlot - 1)..(centerSlot + 1)).filter { it in memories.indices }
+                    val visibleSlots = ((centerSlot - 2)..(centerSlot + 2))
+                        .filter { it in memories.indices }
+                        .sortedByDescending { abs(it - scrollPosition.value) }
 
                     for (slotIndex in visibleSlots) {
                         val record = memories[slotIndex]
-                        val delta = slotIndex - scrollPosition.value
-                        val absDelta = abs(delta)
+                        key(record.id) {
+                            val delta = slotIndex - scrollPosition.value
+                            val absDelta = abs(delta)
 
-                        val styles = MuseumFrameStyle.entries
-                        val defaultStyle = styles[slotIndex % styles.size]
-                        val matTheme = ExhibitMatTheme.resolve(record.matTheme, defaultStyle)
+                            val styles = MuseumFrameStyle.entries
+                            val defaultStyle = styles[slotIndex % styles.size]
+                            val matTheme = ExhibitMatTheme.resolve(record.matTheme, defaultStyle)
 
-                        val tx = PhotoDeckPhysics.computeTranslationXPx(delta, stageWidthPx)
-                        val tyDp = PhotoDeckPhysics.computeTranslationYDp(delta)
-                        val rotZ = PhotoDeckPhysics.computeRotationZDeg(delta)
-                        val scale = PhotoDeckPhysics.computeScale(delta)
-                        val dimAlpha = PhotoDeckPhysics.computeDepthDimAlpha(delta)
-                        val z = PhotoDeckPhysics.computeZIndex(delta)
-                        val plaqueAlpha = (1f - absDelta * 1.15f).coerceIn(0f, 1f)
-                        val isDeveloping = record.id == developingRecordId && !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)
-                        val isCenterSlot = slotIndex == centerSlot && absDelta < 0.28f
+                            val tx = PhotoDeckPhysics.computeTranslationXPx(delta, stageWidthPx)
+                            val tyDp = PhotoDeckPhysics.computeTranslationYDp(delta)
+                            val rotZ = PhotoDeckPhysics.computeRotationZDeg(delta)
+                            val scale = PhotoDeckPhysics.computeScale(delta)
+                            val dimAlpha = PhotoDeckPhysics.computeDepthDimAlpha(delta)
+                            val z = PhotoDeckPhysics.computeZIndex(delta)
+                            val cardEdgeAlpha = (1f - ((absDelta - 1.25f) / 0.75f).coerceIn(0f, 1f))
+                            val plaqueAlpha = (1f - absDelta * 1.15f).coerceIn(0f, 1f)
+                            val isDeveloping = record.id == developingRecordId && !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)
+                            val isCenterSlot = slotIndex == centerSlot && absDelta < 0.28f
 
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .zIndex(z)
-                                .graphicsLayer {
-                                    cameraDistance = PhotoDeckPhysics.CAMERA_DISTANCE_FACTOR * density.density
-                                    translationX = tx + if (memories.size <= 1) singleOverscrollX.value else 0f
-                                    translationY = tyDp.dp.toPx()
-                                    rotationZ = rotZ
-                                    scaleX = scale
-                                    scaleY = scale
-                                },
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
                                 modifier = Modifier
-                                    .drawWithContent {
-                                        drawContent()
-                                        if (dimAlpha > 0.005f) {
-                                            drawRect(
-                                                color = PhotoDeckPhysics.DEPTH_DIM_COLOR.copy(alpha = dimAlpha),
-                                            )
-                                        }
+                                    .fillMaxWidth()
+                                    .zIndex(z)
+                                    .graphicsLayer {
+                                        cameraDistance = PhotoDeckPhysics.CAMERA_DISTANCE_FACTOR * density.density
+                                        translationX = tx + if (memories.size <= 1) singleOverscrollX.value else 0f
+                                        translationY = tyDp.dp.toPx()
+                                        rotationZ = rotZ
+                                        scaleX = scale
+                                        scaleY = scale
+                                        alpha = cardEdgeAlpha
                                     },
                             ) {
-                                MuseumArtworkFrame(
-                                    record = record,
-                                    frameStyle = matTheme.frameStyle,
-                                    tiltX = if (isCenterSlot) tiltX else 0f,
-                                    tiltY = if (isCenterSlot) tiltY else 0f,
-                                    onEmptyFrameClick = onTriggerPullDownCamera,
-                                    widthFraction = PhotoDeckPhysics.FRAME_WIDTH_FRACTION,
-                                    matTintColor = matTheme.matTint,
-                                    matWarmth = matTheme.matWarmth,
-                                    developProgress = if (isDeveloping) developProgress else 1f,
-                                    developTimeSeconds = timeSeconds,
-                                    onArtworkClick = { clicked ->
-                                        if (isCenterSlot) {
-                                            onSelectExhibit(clicked)
-                                        } else {
-                                            animateToSlot(slotIndex)
-                                        }
-                                    },
-                                    sharedTransitionScope = if (isCenterSlot) sharedTransitionScope else null,
-                                    animatedVisibilityScope = if (isCenterSlot) animatedVisibilityScope else null,
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .drawWithContent {
+                                            drawContent()
+                                            if (dimAlpha > 0.005f) {
+                                                drawRect(
+                                                    color = PhotoDeckPhysics.DEPTH_DIM_COLOR.copy(alpha = dimAlpha),
+                                                )
+                                            }
+                                        },
+                                ) {
+                                    MuseumArtworkFrame(
+                                        record = record,
+                                        frameStyle = matTheme.frameStyle,
+                                        tiltX = if (isCenterSlot) tiltX else 0f,
+                                        tiltY = if (isCenterSlot) tiltY else 0f,
+                                        onEmptyFrameClick = onTriggerPullDownCamera,
+                                        widthFraction = PhotoDeckPhysics.FRAME_WIDTH_FRACTION,
+                                        matTintColor = matTheme.matTint,
+                                        matWarmth = matTheme.matWarmth,
+                                        developProgress = if (isDeveloping) developProgress else 1f,
+                                        developTimeSeconds = timeSeconds,
+                                        onArtworkClick = { clicked ->
+                                            if (isCenterSlot) {
+                                                onSelectExhibit(clicked)
+                                            } else {
+                                                animateToSlot(slotIndex)
+                                            }
+                                        },
+                                        sharedTransitionScope = if (isCenterSlot) sharedTransitionScope else null,
+                                        animatedVisibilityScope = if (isCenterSlot) animatedVisibilityScope else null,
+                                    )
+                                }
+
+                                // 画框外底边正下方 10.dp 居中极克制 7 级稀有度微色点（评分中银灰微呼吸，零弹窗）
+                                Spacer(modifier = Modifier.height(PhotoRarity.FRAME_BOTTOM_DOT_OFFSET_DP.dp))
+                                PhotoRarityMicroDot(
+                                    rating = record.rating,
+                                    timeSeconds = timeSeconds,
+                                    modifier = Modifier.graphicsLayer { alpha = plaqueAlpha },
                                 )
-                            }
+                                Spacer(modifier = Modifier.height(8.dp))
 
-                            // 画框外底边正下方 10.dp 居中极克制 7 级稀有度微色点（评分中银灰微呼吸，零弹窗）
-                            Spacer(modifier = Modifier.height(PhotoRarity.FRAME_BOTTOM_DOT_OFFSET_DP.dp))
-                            PhotoRarityMicroDot(
-                                rating = record.rating,
-                                timeSeconds = timeSeconds,
-                                modifier = Modifier.graphicsLayer { alpha = plaqueAlpha },
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.graphicsLayer {
-                                    alpha = plaqueAlpha
-                                },
-                            ) {
-                                val developBadgeVis = if (isDeveloping) {
-                                    (1f - ((developProgress - 0.86f) / 0.14f).coerceIn(0f, 1f))
-                                } else {
-                                    0f
-                                }
-                                val plaqueVis = if (isDeveloping) {
-                                    ((developProgress - 0.82f) / 0.18f).coerceIn(0f, 1f)
-                                } else {
-                                    1f
-                                }
-                                MuseumBrassPlaque(
-                                    record = record,
-                                    tiltX = if (isCenterSlot) tiltX else 0f,
-                                    tiltY = if (isCenterSlot) tiltY else 0f,
-                                    onClick = {
-                                        if (isCenterSlot) {
-                                            onSelectExhibit(record)
-                                        } else {
-                                            animateToSlot(slotIndex)
-                                        }
-                                    },
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier.graphicsLayer {
-                                        alpha = plaqueVis
-                                        translationY = (1f - plaqueVis) * 6.dp.toPx()
+                                        alpha = plaqueAlpha
                                     },
-                                )
-                                if (developBadgeVis > 0.005f) {
-                                    DevelopingStarlightBadge(
-                                        progress = developProgress,
+                                ) {
+                                    val developBadgeVis = if (isDeveloping) {
+                                        (1f - ((developProgress - 0.86f) / 0.14f).coerceIn(0f, 1f))
+                                    } else {
+                                        0f
+                                    }
+                                    val plaqueVis = if (isDeveloping) {
+                                        ((developProgress - 0.82f) / 0.18f).coerceIn(0f, 1f)
+                                    } else {
+                                        1f
+                                    }
+                                    MuseumBrassPlaque(
+                                        record = record,
+                                        tiltX = if (isCenterSlot) tiltX else 0f,
+                                        tiltY = if (isCenterSlot) tiltY else 0f,
+                                        onClick = {
+                                            if (isCenterSlot) {
+                                                onSelectExhibit(record)
+                                            } else {
+                                                animateToSlot(slotIndex)
+                                            }
+                                        },
                                         modifier = Modifier.graphicsLayer {
-                                            alpha = developBadgeVis
-                                            translationY = -(1f - developBadgeVis) * 6.dp.toPx()
+                                            alpha = plaqueVis
+                                            translationY = (1f - plaqueVis) * 6.dp.toPx()
                                         },
                                     )
+                                    if (developBadgeVis > 0.005f) {
+                                        DevelopingStarlightBadge(
+                                            progress = developProgress,
+                                            modifier = Modifier.graphicsLayer {
+                                                alpha = developBadgeVis
+                                                translationY = -(1f - developBadgeVis) * 6.dp.toPx()
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1010,6 +1043,7 @@ internal object PhotoDeckPhysics {
     const val DRAG_STEP_WIDTH_RATIO: Float = 0.58f
     const val CAMERA_DISTANCE_FACTOR: Float = 12f
     const val FLING_VELOCITY_THRESHOLD_PX: Float = 460f
+    const val LOW_VELOCITY_SWITCH_THRESHOLD: Float = 0.35f
 
     val DEPTH_DIM_COLOR: Color = Color(0xFF010102)
 
@@ -1112,15 +1146,41 @@ internal object PhotoDeckPhysics {
         currentPos: Float,
         velocityPxPerSec: Float,
         itemCount: Int,
+        dragStartIndex: Int? = null,
     ): Int {
         if (itemCount <= 1) return 0
-        val baseIndex = currentPos.roundToInt()
+        val lastIndex = itemCount - 1
+        val startIdx = (dragStartIndex ?: currentPos.roundToInt()).coerceIn(0, lastIndex)
+        val clampedPos = currentPos.coerceIn(0f, lastIndex.toFloat())
         val target = when {
-            velocityPxPerSec < -FLING_VELOCITY_THRESHOLD_PX -> kotlin.math.floor(currentPos + 0.85f).toInt()
-            velocityPxPerSec > FLING_VELOCITY_THRESHOLD_PX -> kotlin.math.ceil(currentPos - 0.85f).toInt()
-            else -> baseIndex
+            velocityPxPerSec < -FLING_VELOCITY_THRESHOLD_PX -> {
+                if (clampedPos < startIdx.toFloat() - 0.05f) {
+                    maxOf(startIdx, kotlin.math.floor(clampedPos).toInt() + 1)
+                } else {
+                    maxOf(startIdx + 1, kotlin.math.floor(clampedPos).toInt() + 1)
+                }
+            }
+            velocityPxPerSec > FLING_VELOCITY_THRESHOLD_PX -> {
+                if (clampedPos > startIdx.toFloat() + 0.05f) {
+                    minOf(startIdx, kotlin.math.ceil(clampedPos).toInt() - 1)
+                } else {
+                    minOf(startIdx - 1, kotlin.math.ceil(clampedPos).toInt() - 1)
+                }
+            }
+            else -> {
+                if (dragStartIndex == null) {
+                    clampedPos.roundToInt()
+                } else {
+                    val delta = clampedPos - startIdx.toFloat()
+                    when {
+                        delta >= LOW_VELOCITY_SWITCH_THRESHOLD -> maxOf(startIdx + 1, clampedPos.roundToInt())
+                        delta <= -LOW_VELOCITY_SWITCH_THRESHOLD -> minOf(startIdx - 1, clampedPos.roundToInt())
+                        else -> startIdx
+                    }
+                }
+            }
         }
-        return target.coerceIn(0, itemCount - 1)
+        return target.coerceIn(0, lastIndex)
     }
 }
 
