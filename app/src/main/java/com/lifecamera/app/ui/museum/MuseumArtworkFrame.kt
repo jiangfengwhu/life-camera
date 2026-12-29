@@ -71,7 +71,9 @@ import com.lifecamera.app.shaders.MuseumFramePbrShader
 import com.lifecamera.app.shaders.PaperFiberShader
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import com.lifecamera.app.ui.motion.SharedElementTransitionContract
+import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
+import com.lifecamera.app.ui.theme.MuseumTypographyTokens
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -1100,7 +1102,7 @@ private fun EmptyLinenCanvas(modifier: Modifier = Modifier) {
             Spacer(modifier = Modifier.height(54.dp))
             Text(
                 text = "照片墙还空着呢",
-                color = Color(0xFFF6F7FB),
+                color = ContrastTypographyContract.GalleryTextPrimary,
                 fontWeight = FontWeight.Medium,
                 fontSize = 15.sp,
                 letterSpacing = 0.6.sp,
@@ -1109,7 +1111,7 @@ private fun EmptyLinenCanvas(modifier: Modifier = Modifier) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "下拉屏幕，马上拍一张吧 ✨",
-                color = Color(0xFFA0A4B0),
+                color = ContrastTypographyContract.GalleryTextSecondary,
                 fontSize = 12.sp,
                 letterSpacing = 0.3.sp,
                 textAlign = TextAlign.Center,
@@ -1342,12 +1344,10 @@ fun MuseumBrassPlaque(
         ) {
             Text(
                 text = plaqueText,
-                color = Color(0xFFF3F5FA),
-                fontFamily = LifeFonts.TechMono,
-                fontWeight = FontWeight.Medium,
-                fontSize = 11.sp,
-                letterSpacing = 0.85.sp,
-                style = TextStyle(fontFeatureSettings = "tnum"),
+                color = ContrastTypographyContract.BrassPlaqueText,
+                style = MuseumTypographyTokens.plaqueMonoStyle.copy(
+                    fontFeatureSettings = "tnum",
+                ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1356,7 +1356,7 @@ fun MuseumBrassPlaque(
                 Spacer(modifier = Modifier.height(1.5.dp))
                 Text(
                     text = customTitle,
-                    color = Color(0xFF9EA8BA),
+                    color = ContrastTypographyContract.GalleryTextSecondary,
                     fontWeight = FontWeight.Medium,
                     fontSize = 11.sp,
                     letterSpacing = 0.35.sp,

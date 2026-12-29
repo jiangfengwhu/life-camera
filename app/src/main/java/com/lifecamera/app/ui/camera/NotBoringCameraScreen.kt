@@ -82,7 +82,9 @@ import com.lifecamera.app.shaders.flameAcrylicFlashCavity
 import com.lifecamera.app.shaders.machinedGraphiteCap
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
+import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
+import com.lifecamera.app.ui.theme.MuseumTypographyTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -1100,7 +1102,7 @@ internal fun ProVerticalZoomSlider(
             ) {
                 Text(
                     text = zoomLabel,
-                    color = if (isDragging) ProPalette.AmberGoldHud else Color.White,
+                    color = if (isDragging) ProPalette.AmberGoldHud else ContrastTypographyContract.GalleryTextPrimary,
                     fontFamily = LifeFonts.TechMono,
                     fontWeight = FontWeight.ExtraBold,
                     fontSize = if (zoomLabel.length >= 4) 15.sp else 17.sp,
@@ -1412,11 +1414,14 @@ internal fun ProStyleRulerHud(
     ) {
         Text(
             text = "STYLE · ${style.code} · ${style.label}",
-            color = Color.White,
-            fontFamily = LifeFonts.TechMono,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 10.sp,
-            letterSpacing = 1.sp,
+            color = ContrastTypographyContract.GalleryTextPrimary,
+            style = TextStyle(
+                fontFamily = LifeFonts.TechMono,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.sp,
+                letterSpacing = 1.sp,
+                fontFeatureSettings = "tnum",
+            ),
         )
         Spacer(modifier = Modifier.height(4.dp))
         Canvas(modifier = Modifier.size(width = 124.dp, height = 8.dp)) {
@@ -1556,12 +1561,10 @@ internal fun ProFloatingEvCapsuleHud(
         )
         Text(
             text = evText,
-            color = Color.White,
-            fontFamily = LifeFonts.TechMono,
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
-            letterSpacing = 0.6.sp,
-            style = TextStyle(fontFeatureSettings = "tnum"),
+            color = ContrastTypographyContract.GalleryTextPrimary,
+            style = MuseumTypographyTokens.cameraCapsuleNumberStyle.copy(
+                fontFeatureSettings = "tnum",
+            ),
             maxLines = 1,
             softWrap = false,
         )
@@ -1863,12 +1866,10 @@ internal fun ProFloatingZoomCapsuleHud(
         )
         Text(
             text = capsuleText,
-            color = Color.White,
-            fontFamily = LifeFonts.TechMono,
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
-            letterSpacing = 0.6.sp,
-            style = TextStyle(fontFeatureSettings = "tnum"),
+            color = ContrastTypographyContract.GalleryTextPrimary,
+            style = MuseumTypographyTokens.cameraCapsuleNumberStyle.copy(
+                fontFeatureSettings = "tnum",
+            ),
             maxLines = 1,
             softWrap = false,
         )
@@ -1959,7 +1960,7 @@ internal fun ProManualFocusGearOverlay(
         ) {
             Text(
                 text = FocusOpticalScaleContract.MIN_DISTANCE_LABEL,
-                color = Color.White.copy(alpha = 0.55f),
+                color = ContrastTypographyContract.GalleryTextSecondary,
                 fontFamily = LifeFonts.TechMono,
                 fontSize = 9.sp,
                 style = TextStyle(fontFeatureSettings = "tnum"),
@@ -1978,7 +1979,7 @@ internal fun ProManualFocusGearOverlay(
             )
             Text(
                 text = FocusOpticalScaleContract.INFINITY_LABEL,
-                color = Color.White.copy(alpha = 0.55f),
+                color = ContrastTypographyContract.GalleryTextSecondary,
                 fontFamily = LifeFonts.TechMono,
                 fontSize = 10.sp,
                 style = TextStyle(fontFeatureSettings = "tnum"),

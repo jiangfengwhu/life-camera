@@ -79,6 +79,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -106,7 +107,9 @@ import com.lifecamera.app.shaders.starlightHeadlinerBackground
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.album.DarkroomFilmRailHandleVisual
+import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
+import com.lifecamera.app.ui.theme.MuseumTypographyTokens
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -605,7 +608,7 @@ fun MuseumGalleryScreen(
                 ) {
                     Text(
                         text = "人生相机",
-                        color = Color(0xFFF6F7FB),
+                        color = ContrastTypographyContract.GalleryTextPrimary,
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.Bold,
                         fontSize = 22.sp,
@@ -619,11 +622,12 @@ fun MuseumGalleryScreen(
                     )
                     Text(
                         text = gallerySubLabel,
-                        color = Color(0xFFA5AEBE),
+                        color = ContrastTypographyContract.GalleryTextSecondary,
                         fontFamily = if (memories.isEmpty()) FontFamily.SansSerif else LifeFonts.TechMono,
                         fontWeight = FontWeight.Medium,
                         fontSize = if (memories.isEmpty()) 11.sp else 10.sp,
                         letterSpacing = if (memories.isEmpty()) 0.35.sp else 0.9.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
                     )
                 }
             }
@@ -981,7 +985,9 @@ fun MuseumGalleryScreen(
                         }
                         Text(
                             text = GalleryEmptyStateContract.BOTTOM_GUIDE_TEXT,
-                            color = Color(0xFFA6AEBF).copy(alpha = 0.62f + 0.24f * breathPulse),
+                            color = ContrastTypographyContract.GalleryTextSecondary.copy(
+                                alpha = ContrastTypographyContract.computeOledBreathAlpha(breathPulse),
+                            ),
                             fontFamily = FontFamily.SansSerif,
                             fontWeight = FontWeight.Normal,
                             fontSize = 10.sp,
@@ -1042,11 +1048,11 @@ private fun MuseumBrassDotPagination(
     ) {
         Text(
             text = "NO.$filmNumber",
-            color = Color(0xFFA5AEBE),
-            fontFamily = LifeFonts.TechMono,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 9.5.sp,
-            letterSpacing = 0.7.sp,
+            color = ContrastTypographyContract.GalleryTextSecondary,
+            style = MuseumTypographyTokens.microMonoMetaStyle.copy(
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.7.sp,
+            ),
         )
 
         Row(
@@ -1288,7 +1294,7 @@ private fun MuseumEmptyStarlightStage(
 
             Text(
                 text = GalleryEmptyStateContract.HEADLINE_TEXT,
-                color = Color(0xFFF3F5FA),
+                color = ContrastTypographyContract.GalleryTextPrimary,
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 17.sp,
@@ -1300,7 +1306,7 @@ private fun MuseumEmptyStarlightStage(
 
             Text(
                 text = GalleryEmptyStateContract.SUBTITLE_TEXT,
-                color = Color(0xFF9EA7BA).copy(alpha = 0.86f),
+                color = ContrastTypographyContract.GalleryTextSecondary,
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Normal,
                 fontSize = 12.sp,
@@ -1312,11 +1318,10 @@ private fun MuseumEmptyStarlightStage(
 
             Text(
                 text = GalleryEmptyStateContract.STAGE_CODE_LABEL,
-                color = Color(0xFF7B8396).copy(alpha = 0.78f),
-                fontFamily = LifeFonts.TechMono,
-                fontWeight = FontWeight.Medium,
-                fontSize = 9.5.sp,
-                letterSpacing = 1.6.sp,
+                color = ContrastTypographyContract.GalleryTextMuted,
+                style = MuseumTypographyTokens.microMonoMetaStyle.copy(
+                    letterSpacing = 1.6.sp,
+                ),
                 textAlign = TextAlign.Center,
             )
         }
@@ -1379,7 +1384,9 @@ private fun MuseumTopPullHandle(
         ) {
             Text(
                 text = if (isEmptyGallery) GalleryEmptyStateContract.TOP_GUIDE_TEXT else "下拉拍一张～",
-                color = Color(0xFF9EA7BA).copy(alpha = if (isEmptyGallery) 0.68f + 0.24f * breathPulse else 0.86f),
+                color = ContrastTypographyContract.GalleryTextSecondary.copy(
+                    alpha = if (isEmptyGallery) ContrastTypographyContract.computeOledBreathAlpha(breathPulse) else 0.90f,
+                ),
                 fontSize = 9.5.sp,
                 letterSpacing = 0.75.sp,
             )
@@ -1447,7 +1454,7 @@ private fun DevelopingStarlightBadge(
         }
         Text(
             text = "正在显影 ✨",
-            color = Color(0xFFEAF2FF),
+            color = ContrastTypographyContract.GalleryTextPrimary,
             fontFamily = FontFamily.SansSerif,
             fontWeight = FontWeight.Medium,
             fontSize = 11.5.sp,
