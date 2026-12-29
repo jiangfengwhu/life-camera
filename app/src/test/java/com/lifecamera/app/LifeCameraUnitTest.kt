@@ -4769,6 +4769,135 @@ class LifeCameraUnitTest {
         assertTrue(autoMount.isInFrameDevelopSettled(1.0f))
     }
 
+    // =========================================================================
+    // 第 21 轮：Pro 相机胶片色彩科学管线重构（FilmColorScienceContract）
+    // =========================================================================
+
+    @Test
+    fun round21FilmColorScienceContractProfilesMatricesAndMonotonicityAreValid() {
+        val contract = com.lifecamera.app.ui.camera.FilmColorScienceContract
+        val styles = com.lifecamera.app.ui.camera.FilmStyle.entries
+
+        // 1. 向后兼容校验：保留全部既有 4 卷预设顺序与 code
+        assertEquals(
+            listOf("CLASSIC", "WES", "FUJI", "B&W"),
+            styles.map { it.code },
+        )
+
+        val allProfiles = contract.allStyleProfiles() + contract.CINESTILL_800T_REFERENCE
+        assertEquals(styles.size + 1, allProfiles.size)
+
+        // 2. 所有胶片预设矩阵长度为 20、全部有限值、物理参数位于合法区间
+        for (profile in allProfiles) {
+            assertEquals("${profile.id} 矩阵必须为 20 元素", 20, profile.colorMatrix4x5.size)
+            assertTrue(
+                "${profile.id} 矩阵所有元素必须为有限值（零 NaN/Infinity）",
+                profile.colorMatrix4x5.all { it.isFinite() },
+            )
+            assertTrue(
+                "${profile.id} 颗粒强度必须位于 0f..0.18f",
+                profile.grainStrength in 0f..0.18f,
+            )
+            assertTrue(
+                "${profile.id} 应通过完整契约校验",
+                contract.isValidProfile(profile),
+            )
+            // 拷贝防御校验：修改副本不影响原始配置
+            val copy = profile.copyColorMatrix4x5()
+            copy[0] = -999f
+            assertTrue("${profile.id} 修改矩阵副本不应污染原始配置", profile.colorMatrix4x5[0] != -999f)
+        }
+
+        // 3. 标准样本校验（中灰、暖肤色、蓝天、暗部、高光）：输出严格位于 0f..1f 且无死黑/全白失真
+        val midGray = com.lifecamera.app.ui.camera.FilmColorRgb(0.50f, 0.50f, 0.50f)
+        val portraitSkin = com.lifecamera.app.ui.camera.FilmColorRgb(0.76f, 0.58f, 0.48f)
+        val blueSky = com.lifecamera.app.ui.camera.FilmColorRgb(0.26f, 0.52f, 0.84f)
+        val deepShadow = com.lifecamera.app.ui.camera.FilmColorRgb(0.08f, 0.08f, 0.08f)
+        val brightHighlight = com.lifecamera.app.ui.camera.FilmColorRgb(0.94f, 0.92f, 0.88f)
+        val samples = listOf(midGray, portraitSkin, blueSky, deepShadow, brightHighlight)
+
+        for (profile in allProfiles) {
+            for (sample in samples) {
+                val out = contract.applyFilmColorToRgb(sample.r, sample.g, sample.b, profile)
+                assertTrue("${profile.id} R 应有限且在 0..1", out.r.isFinite() && out.r in 0f..1f)
+                assertTrue("${profile.id} G 应有限且在 0..1", out.g.isFinite() && out.g in 0f..1f)
+                assertTrue("${profile.id} B 应有限且在 0..1", out.b.isFinite() && out.b in 0f..1f)
+            }
+            val midOut = contract.applyFilmColorToRgb(midGray.r, midGray.g, midGray.b, profile)
+            val midLuma = contract.computeLuminance(midOut)
+            assertTrue("${profile.id} 中灰亮度不应死黑或过曝: $midLuma", midLuma in 0.35f..0.65f)
+        }
+
+        // 4. CLASSIC 原片直出卷应为无损恒等映射
+        val classic = contract.profileFor(com.lifecamera.app.ui.camera.FilmStyle.CLASSIC)
+        assertTrue("CLASSIC 应标记为原片直出", classic.isOriginalBypass)
+        assertEquals(0f, classic.grainStrength, 0.0001f)
+        for (sample in samples) {
+            val out = contract.applyFilmColorToRgb(sample.r, sample.g, sample.b, classic)
+            assertEquals(sample.r, out.r, 0.0001f)
+            assertEquals(sample.g, out.g, 0.0001f)
+            assertEquals(sample.b, out.b, 0.0001f)
+        }
+
+        // 5. 不同胶片之间存在清晰可区分的光学色彩签名
+        val wes = contract.profileFor(com.lifecamera.app.ui.camera.FilmStyle.WES)
+        val fuji = contract.profileFor(com.lifecamera.app.ui.camera.FilmStyle.FUJI)
+        val bw = contract.profileFor(com.lifecamera.app.ui.camera.FilmStyle.BW)
+
+        val wesMid = contract.applyFilmColorToRgb(midGray.r, midGray.g, midGray.b, wes)
+        val fujiMid = contract.applyFilmColorToRgb(midGray.r, midGray.g, midGray.b, fuji)
+        val bwSkin = contract.applyFilmColorToRgb(portraitSkin.r, portraitSkin.g, portraitSkin.b, bw)
+        val wesSkin = contract.applyFilmColorToRgb(portraitSkin.r, portraitSkin.g, portraitSkin.b, wes)
+        val fujiSky = contract.applyFilmColorToRgb(blueSky.r, blueSky.g, blueSky.b, fuji)
+        val wesSky = contract.applyFilmColorToRgb(blueSky.r, blueSky.g, blueSky.b, wes)
+
+        assertTrue("WES 暖调胶彩在中灰上应偏暖（R > B）", wesMid.r > wesMid.b + 0.03f)
+        assertTrue("FUJI 青绿日系在中灰上应偏冷青（B > R）", fujiMid.b > fujiMid.r + 0.03f)
+        assertTrue("WES 与 FUJI 在中灰样本应有明确色差", contract.computeColorDelta(wesMid, fujiMid) > 0.05f)
+        assertTrue("WES 与 CLASSIC 在肤色样本应有明确色差", contract.computeColorDelta(wesSkin, portraitSkin) > 0.04f)
+        assertTrue("WES 与 FUJI 在蓝天样本应有明确色差", contract.computeColorDelta(wesSky, fujiSky) > 0.06f)
+        assertTrue("B&W 与 WES 在肤色样本应有明确色差", contract.computeColorDelta(bwSkin, wesSkin) > 0.10f)
+        assertTrue("电影夜景参考卷应具备显著红橙高光微晕", contract.CINESTILL_800T_REFERENCE.halationStrength >= 0.20f)
+
+        // 6. 银盐黑白卷严格满足 R == G == B、BT.709 权重排序与全区间亮度单调递增
+        assertTrue("B&W 应标记为单色黑白卷", bw.isMonochrome)
+        val colorfulInputs = listOf(
+            com.lifecamera.app.ui.camera.FilmColorRgb(1f, 0f, 0f),
+            com.lifecamera.app.ui.camera.FilmColorRgb(0f, 1f, 0f),
+            com.lifecamera.app.ui.camera.FilmColorRgb(0f, 0f, 1f),
+            portraitSkin,
+            blueSky,
+            midGray,
+        )
+        for (rgb in colorfulInputs) {
+            val out = contract.applyFilmColorToRgb(rgb.r, rgb.g, rgb.b, bw)
+            assertEquals("黑白卷必须满足 R == G", out.r, out.g, 0.00001f)
+            assertEquals("黑白卷必须满足 G == B", out.g, out.b, 0.00001f)
+        }
+        val bwRed = contract.applyFilmColorToRgb(1f, 0f, 0f, bw).r
+        val bwGreen = contract.applyFilmColorToRgb(0f, 1f, 0f, bw).r
+        val bwBlue = contract.applyFilmColorToRgb(0f, 0f, 1f, bw).r
+        assertTrue("BT.709 亮度权重应满足 绿 > 红 > 蓝", bwGreen > bwRed && bwRed > bwBlue)
+
+        val rampSteps = listOf(0.00f, 0.05f, 0.15f, 0.30f, 0.50f, 0.70f, 0.85f, 0.95f, 1.00f)
+        var prevLuma = -1f
+        for (step in rampSteps) {
+            val out = contract.applyFilmColorToRgb(step, step, step, bw)
+            assertEquals(out.r, out.g, 0.00001f)
+            assertEquals(out.g, out.b, 0.00001f)
+            assertTrue("黑白卷亮度应在 $step 处严格单调递增: prev=$prevLuma cur=${out.r}", out.r > prevLuma)
+            prevLuma = out.r
+        }
+
+        // 7. 异常输入（NaN / Infinity / 越界值）安全容错校验
+        val sanitized = contract.applyFilmColorToRgb(Float.NaN, Float.POSITIVE_INFINITY, -0.5f, wes)
+        assertTrue(sanitized.r.isFinite() && sanitized.r in 0f..1f)
+        assertTrue(sanitized.g.isFinite() && sanitized.g in 0f..1f)
+        assertTrue(sanitized.b.isFinite() && sanitized.b in 0f..1f)
+        assertEquals(classic, contract.profileForCode("UNKNOWN_CODE"))
+        assertEquals(contract.CINESTILL_800T_REFERENCE, contract.profileForCode("CINESTILL_800T"))
+    }
+
     /** 提取以指定 `{` 索引开始的配对大括号代码块，用于静态审计绘制热路径零分配。 */
     private fun extractBraceBlock(source: String, openBraceIndex: Int): String {
         var depth = 0

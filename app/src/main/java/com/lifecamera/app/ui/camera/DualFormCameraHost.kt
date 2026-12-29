@@ -1,6 +1,8 @@
 package com.lifecamera.app.ui.camera
 
 import android.Manifest
+import android.graphics.ColorMatrix as AndroidColorMatrix
+import android.graphics.ColorMatrixColorFilter as AndroidColorMatrixColorFilter
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.Shader as AndroidShader
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -526,11 +528,29 @@ fun DualFormCameraHost(
         }
     }
 
+    // 零每帧分配预缓存：为全部胶片预设构建原生 4×5 ColorMatrix RenderEffect（原片直出为 null 零离屏开销）
+    val cachedFilmPreviewEffects = remember {
+        FilmStyle.entries.associateWith { style ->
+            val profile = FilmColorScienceContract.profileFor(style)
+            if (profile.isOriginalBypass) {
+                null
+            } else {
+                AndroidRenderEffect.createColorFilterEffect(
+                    AndroidColorMatrixColorFilter(
+                        AndroidColorMatrix(profile.copyColorMatrix4x5()),
+                    ),
+                ).asComposeRenderEffect()
+            }
+        }
+    }
+
     // 触发拍照（分别执行 Pico 暖白频闪/橄榄闪光灯放电 或 Pro 机械黑幕脉冲）
     fun triggerCapture() {
         if (!session.tryBeginCapture()) return
         val inPro = proExpandAnim.value >= 0.5f
         val targetAspectRatio = ViewfinderAspectContract.aspectRatioForMode(inProMode = inPro)
+        // 仅 Pro 模式应用选中的胶片预设，Pico Cam 1:1 便携模式保持纯粹无滤镜直出
+        val captureFilmStyle = if (inPro) session.currentStyle else null
 
         if (!inPro) {
             // Pico 橘橙快门 +33ms 暖白频闪核心 + 左橄榄闪光灯放电冷却联动
@@ -588,6 +608,7 @@ fun DualFormCameraHost(
                         }
                     },
                     targetAspectRatio = targetAspectRatio,
+                    filmStyle = captureFilmStyle,
                 )
             } else {
                 session.takePicture(
@@ -610,6 +631,7 @@ fun DualFormCameraHost(
                         }
                     },
                     targetAspectRatio = targetAspectRatio,
+                    filmStyle = captureFilmStyle,
                 )
             }
         } else {
@@ -2009,6 +2031,12 @@ fun DualFormCameraHost(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
+                                    // 仅 Pro 模式实时应用预缓存 4×5 胶片色彩矩阵（零每帧分配），Pico 1:1 保持纯粹原色直出
+                                    renderEffect = if (proExpandAnim.value >= 0.5f) {
+                                        cachedFilmPreviewEffects[session.currentStyle]
+                                    } else {
+                                        null
+                                    }
                                     // 保持单一活 PreviewView 零重绑的同时，在 Pico 1:1 窗口态按可见画幅等比缩放，
                                     // 确保 PreviewView.FILL_CENTER 实时取景视野与 1:1 / 3:4 中心裁剪成片 100% 几何一致
                                     if (!isSplitVertical && !isSplitHorizontal) {
@@ -2075,6 +2103,13 @@ fun DualFormCameraHost(
                                 isCapturingStageTwo = session.isCapturingDualStageTwo,
                                 showSyncLabel = isProInteractive,
                                 onSecondaryPreviewReady = { secondaryPreviewViewRef = it },
+                                filmRenderEffectProvider = {
+                                    if (proExpandAnim.value >= 0.5f) {
+                                        cachedFilmPreviewEffects[session.currentStyle]
+                                    } else {
+                                        null
+                                    }
+                                },
                             )
                         }
                         // 1.dp 精密阳极氧化暗金/黑曜石隔断条（对标 DoubleTake / AndroidLiquidGlass）
@@ -2133,13 +2168,9 @@ fun DualFormCameraHost(
                     )
                 }
 
-                // 实时胶片色调 + 左上角对角光学玻璃反光（alpha = 0.045f）+ 精确 1px 物理像素 3×3 九宫格构图线（alpha = 0.26f）+ 自动对焦准星
+                // 左上角对角光学玻璃反光（alpha = 0.045f）+ 精确 1px 物理像素 3×3 九宫格构图线（alpha = 0.26f）+ 自动对焦准星
+                // 注：胶片色彩科学矩阵已通过预缓存 RenderEffect 直挂于 Pro 实时取景器，Pico 1:1 保持纯粹零污染
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val style = session.currentStyle
-                    if (style.overlayAlpha > 0.005f) {
-                        drawRect(color = style.overlayTint.copy(alpha = style.overlayAlpha))
-                    }
-
                     val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                     val curtainAlpha = shutterCurtainAlpha.value
 
@@ -2318,6 +2349,13 @@ fun DualFormCameraHost(
                         fallbackBitmap = session.lastSecondaryPreviewBitmap ?: liveMirrorRefBitmap,
                         isCapturingStageTwo = session.isCapturingDualStageTwo,
                         swapGeneration = session.dualSwapGeneration,
+                        filmRenderEffectProvider = {
+                            if (proExpandAnim.value >= 0.5f) {
+                                cachedFilmPreviewEffects[session.currentStyle]
+                            } else {
+                                null
+                            }
+                        },
                         showSyncLabel = isProInteractive,
                         containerWidthPx = vfContainerWidthPx,
                         containerHeightPx = vfContainerHeightPx,
