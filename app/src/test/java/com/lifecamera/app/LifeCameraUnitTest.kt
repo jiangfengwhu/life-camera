@@ -3342,6 +3342,199 @@ class LifeCameraUnitTest {
                 compositorSrc.contains(".recycle()"),
         )
     }
+
+    @Test
+    fun round11PhotoRatingEngineV2CritiqueAndAmbientAntiMuddyContractsPass() {
+        val model = com.lifecamera.app.data.PhotoDecisionModel
+        val w = 72
+        val h = 72
+        val noonMeta = CaptureSceneMeta(hourOfDay = 13, zoomRatio = 1f, filmStyleCode = "CLASSIC")
+        val goldenCraftMeta = CaptureSceneMeta(
+            hourOfDay = 18,
+            zoomRatio = 1f,
+            filmStyleCode = "FUJI",
+            focalLengthMm = 35,
+            apertureFNumber = 1.8f,
+        )
+
+        // 1. 构造退化合成像素矩阵：纯黑、纯白过曝、纯灰平板、低对比模糊图
+        val pureBlack = IntArray(w * h) { 0xFF020202.toInt() }
+        val pureWhite = IntArray(w * h) { 0xFFFCFCFC.toInt() }
+        val flatGray = IntArray(w * h) { 0xFF848484.toInt() }
+        val blurryLowContrast = IntArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            val v = (118 + ((x + y) * 14 / (w + h))).coerceIn(0, 255)
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+
+        // 2. 构造高水准摄影合成像素矩阵：深邃蓝调暗部 + 暖金通透高光（互补冷暖和谐）+ 位于 (2/3, 1/3) 三分交叉点的锐利微反差主体
+        val highCraftPixels = IntArray(w * h)
+        val focalX = w * 2f / 3f
+        val focalY = h * 1f / 3f
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val ny = y.toFloat() / (h - 1)
+                // 背景：上冷蓝暮色 → 中段柔暖金 → 下深邃蓝黑前景（完整 5%~95% 动态范围且不死黑不过曝）
+                var r = (24f + ny * 18f + (1f - kotlin.math.abs(ny - 0.38f) * 2.2f).coerceIn(0f, 1f) * 175f)
+                var g = (34f + (1f - ny) * 48f + (1f - kotlin.math.abs(ny - 0.38f) * 2.2f).coerceIn(0f, 1f) * 120f)
+                var b = (62f + (1f - ny) * 112f - (1f - kotlin.math.abs(ny - 0.38f) * 2.2f).coerceIn(0f, 1f) * 35f)
+
+                // 在三分线交叉点 (2/3, 1/3) 放置高微反差锐利纹理主体（模拟清晰合焦主体 + 周围留白呼吸感）
+                val dx = x - focalX
+                val dy = y - focalY
+                val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+                if (dist <= 11.5f) {
+                    val checker = if (((x + y) and 1) == 0) 1f else -1f
+                    val ringEdge = if (dist in 8.5f..11.5f) 1f else 0f
+                    r = (210f + checker * 36f + ringEdge * 32f)
+                    g = (152f + checker * 32f + ringEdge * 28f)
+                    b = (78f - checker * 18f)
+                }
+                val ri = r.toInt().coerceIn(8, 246)
+                val gi = g.toInt().coerceIn(8, 246)
+                val bi = b.toInt().coerceIn(8, 246)
+                highCraftPixels[y * w + x] = (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
+            }
+        }
+
+        val blackMetrics = model.analyzeMetrics(pureBlack, w, h)
+        val whiteMetrics = model.analyzeMetrics(pureWhite, w, h)
+        val blurryMetrics = model.analyzeMetrics(blurryLowContrast, w, h)
+        val craftMetrics = model.analyzeMetrics(highCraftPixels, w, h)
+
+        // 指标归一化与区分度校验
+        assertTrue("高水准合成图三分法焦点应显著高于低对比糊图", craftMetrics.ruleOfThirdsFocus > blurryMetrics.ruleOfThirdsFocus + 0.35f)
+        assertTrue("高水准合成图动态范围应显著高于纯黑与纯白过曝", craftMetrics.tonalDynamicRange > blackMetrics.tonalDynamicRange + 0.50f && craftMetrics.tonalDynamicRange > whiteMetrics.tonalDynamicRange + 0.50f)
+        assertTrue("高水准合成图微反差锐度应显著高于糊图", craftMetrics.microContrastAcutance > blurryMetrics.microContrastAcutance + 0.35f)
+        assertTrue("高水准合成图色彩和谐度应处于高区间", craftMetrics.colorHarmony >= 0.65f)
+
+        val blackRating = PhotoRatingEngine.rateFromArgb(pureBlack, w, h, noonMeta, ratedAtMillis = 100L)
+        val whiteRating = PhotoRatingEngine.rateFromArgb(pureWhite, w, h, noonMeta, ratedAtMillis = 100L)
+        val grayRating = PhotoRatingEngine.rateFromArgb(flatGray, w, h, noonMeta, ratedAtMillis = 100L)
+        val blurryRating = PhotoRatingEngine.rateFromArgb(blurryLowContrast, w, h, noonMeta, ratedAtMillis = 100L)
+        val craftRating = PhotoRatingEngine.rateFromArgb(highCraftPixels, w, h, goldenCraftMeta, ratedAtMillis = 100L)
+
+        // 退化图必须落在普通/高级，高质量合成图必须显著高于退化图并触达高阶稀有度
+        assertTrue("纯黑图应落在普通/高级，实际=${blackRating.resolvedRarity()}", blackRating.resolvedRarity().ordinal <= PhotoRarity.UNCOMMON.ordinal)
+        assertTrue("纯白过曝图应落在普通/高级，实际=${whiteRating.resolvedRarity()}", whiteRating.resolvedRarity().ordinal <= PhotoRarity.UNCOMMON.ordinal)
+        assertEquals("纯灰平墙应为普通级", PhotoRarity.COMMON, grayRating.resolvedRarity())
+        assertTrue("低对比糊图应落在普通/高级，实际=${blurryRating.resolvedRarity()}", blurryRating.resolvedRarity().ordinal <= PhotoRarity.UNCOMMON.ordinal)
+        assertTrue(
+            "高质量合成图应显著高于退化图并触达史诗/传说/神话，实际=${craftRating.resolvedRarity()} (${craftRating.rateScore})",
+            craftRating.resolvedRarity().ordinal >= PhotoRarity.EPIC.ordinal &&
+                craftRating.rateScore > blurryRating.rateScore + 0.45f,
+        )
+
+        // 3. 确定性复现校验：同一像素与元信息多次评分结果 100% 一致
+        val craftRatingRepeat = PhotoRatingEngine.rateFromArgb(highCraftPixels, w, h, goldenCraftMeta, ratedAtMillis = 100L)
+        assertEquals("同一照片多次评分结果必须完全确定可复现", craftRating, craftRatingRepeat)
+
+        // 双摄语境加成与焦点轴识别校验
+        val dualMeta = goldenCraftMeta.copy(isDualCamera = true)
+        val dualCraftRating = PhotoRatingEngine.rateFromArgb(highCraftPixels, w, h, dualMeta, ratedAtMillis = 100L)
+        assertTrue("双摄同框语境应带来克制正向加权", dualCraftRating.rateScore >= craftRating.rateScore)
+        assertEquals(
+            "双摄同框有效画面应匹配双摄瞬间主焦点轴",
+            com.lifecamera.app.data.PhotoVisualFocusAxis.DUAL_CAMERA,
+            model.resolvePrimaryFocusAxis(craftMetrics, dualMeta),
+        )
+
+        // 4. 7 级稀有度边界映射稳定性与非线性决策曲线单调性校验
+        val boundaryScores = listOf(
+            0.00f to PhotoRarity.COMMON,
+            0.419f to PhotoRarity.COMMON,
+            0.42f to PhotoRarity.UNCOMMON,
+            0.539f to PhotoRarity.UNCOMMON,
+            0.54f to PhotoRarity.RARE,
+            0.659f to PhotoRarity.RARE,
+            0.66f to PhotoRarity.ARTIFACT,
+            0.759f to PhotoRarity.ARTIFACT,
+            0.76f to PhotoRarity.EPIC,
+            0.849f to PhotoRarity.EPIC,
+            0.85f to PhotoRarity.LEGENDARY,
+            0.929f to PhotoRarity.LEGENDARY,
+            0.93f to PhotoRarity.MYTHIC,
+            1.00f to PhotoRarity.MYTHIC,
+        )
+        for ((score, expectedTier) in boundaryScores) {
+            assertEquals("分数 $score 应稳定映射到 $expectedTier", expectedTier, PhotoRarity.fromRateScore(score))
+        }
+        var prevCurved = -1f
+        for (step in 0..20) {
+            val raw = step / 20f
+            val curved = model.applyNonlinearDecisionCurve(raw)
+            assertTrue("非线性曲线应严格位于 [0, 1]", curved in 0f..1f)
+            assertTrue("非线性曲线必须严格单调不减: $prevCurved -> $curved", curved >= prevCurved)
+            prevCurved = curved
+        }
+
+        // 5. 全部策展评语库 100% 红线扫描（零 /100、零首次类词、零古风老人味禁用词、字数 12..26 字）
+        val allCritiques = model.allCritiqueTemplates()
+        assertTrue("评语库应覆盖 7 级 × 5 视觉特征维度且丰富多样（>= 70 句）", allCritiques.size >= 70)
+        assertEquals("评语库不应存在重复文案", allCritiques.size, allCritiques.toSet().size)
+        val extraForbiddenTerms = listOf(
+            "/100", "第一次", "初次", "首次",
+            "岁月静好", "岁月", "人间烟火", "光阴荏苒", "光阴", "乌丝栏", "宣纸",
+            "藏印", "古韵", "沧桑", "朱砂", "跋文", "展签", "入馆", "合匣", "徽章匣", "待发掘", "拾光", "墨韵", "钤印", "雅鉴", "图鉴",
+        )
+        for (critique in allCritiques) {
+            assertTrue(
+                "每句评语字数应在 ${model.CRITIQUE_MIN_LENGTH}..${model.CRITIQUE_MAX_LENGTH} 内，实际=${critique.length}: $critique",
+                critique.length in model.CRITIQUE_MIN_LENGTH..model.CRITIQUE_MAX_LENGTH,
+            )
+            assertFalse("内置禁用词守卫不应误报合规评语: $critique", model.containsForbiddenCritiqueTerm(critique))
+            for (term in extraForbiddenTerms) {
+                assertFalse("评语库严禁包含禁用词 '$term': $critique", critique.contains(term))
+            }
+        }
+        // 验证运行时禁用词守卫对违规字符串生效并安全回退
+        assertTrue(model.containsForbiddenCritiqueTerm("综合得分 92/100"))
+        assertTrue(model.containsForbiddenCritiqueTerm("第一次拍出岁月静好的感觉"))
+        assertFalse(model.containsForbiddenCritiqueTerm(model.sanitizeCritique("第一次拍出岁月静好 95/100")))
+
+        // 6. PhotoAmbientColorExtractor 极暗 / 灰暗 / 脏色噪点抗脏色与保纯钳制契约校验
+        val extractor = com.lifecamera.app.data.PhotoAmbientColorExtractor
+        val darkNoisyPixels = IntArray(32 * 32) { idx ->
+            // 97% 极暗近黑 + 3% 暗黄绿脏色传感器噪点
+            if (idx % 33 == 0) 0xFF3E441A.toInt() else 0xFF0A0B0D.toInt()
+        }
+        val muddyGrayPixels = IntArray(32 * 32) { 0xFF4B4E38.toInt() }
+        val pureGrayPixels = IntArray(32 * 32) { 0xFF6E6E6E.toInt() }
+
+        for ((label, sample) in listOf(
+            "极暗高噪图" to darkNoisyPixels,
+            "暗黄绿脏灰图" to muddyGrayPixels,
+            "中性灰图" to pureGrayPixels,
+        )) {
+            val palette = extractor.extractFromArgb(sample)
+            val p = palette.primaryColor
+            val s = palette.secondaryColor
+            val pLuma = 0.299f * p.red + 0.587f * p.green + 0.114f * p.blue
+            val sLuma = 0.299f * s.red + 0.587f * s.green + 0.114f * s.blue
+            val pMax = maxOf(p.red, p.green, p.blue)
+            val pMin = minOf(p.red, p.green, p.blue)
+            val pSat = if (pMax > 0.001f) (pMax - pMin) / pMax else 0f
+
+            assertTrue("$label 主光色明度应收敛在高级暗调区间，实际=$pLuma", pLuma in 0.14f..0.52f)
+            assertTrue("$label 副光色明度应收敛在克制暗调区间，实际=$sLuma", sLuma in 0.09f..0.42f)
+            assertTrue("$label 主光色饱和度应受控不过溢，实际=$pSat", pSat <= extractor.MAX_AURA_SATURATION + 0.05f)
+            assertFalse(
+                "$label 主光色不应出现刺眼脏绿偏移 (r=${p.red}, g=${p.green}, b=${p.blue})",
+                p.green > p.red + 0.08f && p.green > p.blue + 0.08f,
+            )
+        }
+
+        // 7. PhotoRatingEngine 防 OOM 解码与回收契约校验
+        val ratingEngineSrc = File("src/main/java/com/lifecamera/app/data/PhotoRatingEngine.kt").readText()
+        assertTrue(
+            "PhotoRatingEngine 必须使用 inSampleSize 控制解码内存并在 finally 中安全 recycle()",
+            ratingEngineSrc.contains("inSampleSize = sampleSize") &&
+                ratingEngineSrc.contains("finally {") &&
+                ratingEngineSrc.contains("!decoded.isRecycled") &&
+                ratingEngineSrc.contains(".recycle()"),
+        )
+    }
 }
 
 /**
