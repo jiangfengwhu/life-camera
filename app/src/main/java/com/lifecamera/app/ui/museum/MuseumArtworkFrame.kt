@@ -40,6 +40,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
@@ -255,8 +257,12 @@ fun MuseumArtworkFrame(
     val dissolveRebuildShader = remember { PhotoDissolveRebuildShader.createRuntimeShader() }
     val dissolveRebuildBrush = remember(dissolveRebuildShader) { ShaderBrush(dissolveRebuildShader) }
     val clampedDevelop = PhotoDissolveRebuildShader.clampProgress(developProgress)
+    val isDevelopActive = !PhotoDissolveRebuildShader.isCompleteAndZeroed(clampedDevelop)
     val developHaloStrength = PhotoDissolveRebuildShader.computeOuterAuraHaloIntensity(clampedDevelop)
+    val singularityCoreStrength = PhotoDissolveRebuildShader.computeEnergyCoreIntensity(clampedDevelop)
     val rebuildSheenStrength = PhotoDissolveRebuildShader.computeAct2RebuildIntensity(clampedDevelop)
+    val developPinchScale = PhotoDissolveRebuildShader.computeFramePinchScale(clampedDevelop)
+    val developWashReveal = PhotoDissolveRebuildShader.computeDevelopWashReveal(clampedDevelop)
 
     // 柔和光色插值：切换相框材质/氛围色与后台评分落定时平滑过渡（零突变、零弹窗）
     val frameColorSpec = remember { tween<Color>(durationMillis = 420, easing = FastOutSlowInEasing) }
@@ -446,18 +452,18 @@ fun MuseumArtworkFrame(
                     )
                 }
 
-                // 两幕式消融再重建画框外缘暖金能量柔光呼应（progress >= 0.999 时严格归零）
+                // 两幕式「RGB 像素针奇点 → 35mm 琥珀胶片显影」画框外缘暖金能量柔光呼应（p = 0.44 奇点峰值外溢，p >= 0.999 严格归零）
                 if (developHaloStrength > 0.01f) {
-                    val glowPad = 16.dp.toPx()
+                    val glowPad = (16f + singularityCoreStrength * 8f).dp.toPx()
                     drawRoundRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color(0xFFFFD898).copy(alpha = 0.30f * developHaloStrength),
-                                Color(0xFFFFA84C).copy(alpha = (0.14f + 0.10f * rebuildSheenStrength) * developHaloStrength),
+                                Color(0xFFFFE4B0).copy(alpha = (0.28f + 0.14f * singularityCoreStrength) * developHaloStrength),
+                                Color(0xFFF79B34).copy(alpha = (0.14f + 0.12f * rebuildSheenStrength) * developHaloStrength),
                                 Color.Transparent,
                             ),
-                            center = Offset(w * 0.5f, h * 0.56f),
-                            radius = maxOf(w, h) * 0.74f,
+                            center = Offset(w * 0.5f, h * (0.58f + 0.18f * singularityCoreStrength)),
+                            radius = maxOf(w, h) * (0.72f + 0.08f * singularityCoreStrength),
                         ),
                         topLeft = Offset(-glowPad, -glowPad),
                         size = Size(w + glowPad * 2f, h + glowPad * 2f),
@@ -466,10 +472,13 @@ fun MuseumArtworkFrame(
                 }
             }
             .graphicsLayer {
-                // 克制的陀螺仪 3D 微倾，与墙面定向投影、外框厚度立面和玻璃斜光形成物理闭环
+                // 克制的陀螺仪 3D 微倾 + 第一幕引力漏斗微弱 3D 捏缩呼吸，与墙面投影和玻璃斜光形成物理闭环
                 clip = false
                 cameraDistance = 16f * density
-                rotationX = (-tiltY * 1.8f).coerceIn(-2.5f, 2.5f)
+                scaleX = developPinchScale
+                scaleY = developPinchScale
+                val pinchBreathTilt = (1f - developPinchScale) * 90f
+                rotationX = (-tiltY * 1.8f + pinchBreathTilt).coerceIn(-3.5f, 3.5f)
                 rotationY = (tiltX * 2.2f).coerceIn(-3.0f, 3.0f)
             }
             .then(frameClickModifier),
@@ -872,14 +881,34 @@ fun MuseumArtworkFrame(
                 .background(Color(0xFF121110)),
         ) {
             if (record != null) {
+                // 第二幕 35mm 琥珀胶片显影期间：照片由暗琥珀暗房负片态随显影光波平滑浮现为全彩高清正片，完成后零滤镜开销
+                val developColorFilter = if (isDevelopActive && developWashReveal < 0.995f) {
+                    val rGain = 0.74f + 0.26f * developWashReveal
+                    val gGain = 0.44f + 0.56f * developWashReveal
+                    val bGain = 0.22f + 0.78f * developWashReveal
+                    val warmLift = (1f - developWashReveal) * 14f
+                    ColorFilter.colorMatrix(
+                        ColorMatrix(
+                            floatArrayOf(
+                                rGain, 0f, 0f, 0f, warmLift,
+                                0f, gGain, 0f, 0f, warmLift * 0.45f,
+                                0f, 0f, bGain, 0f, 0f,
+                                0f, 0f, 0f, 1f, 0f,
+                            ),
+                        ),
+                    )
+                } else {
+                    null
+                }
                 AsyncImage(
                     model = File(record.photoPath),
                     contentDescription = "相框照片",
                     contentScale = ContentScale.Crop,
+                    colorFilter = developColorFilter,
                     modifier = Modifier.fillMaxSize(),
                 )
-                // 首页 3D 画框内直接播放 AGSL 两幕式「消融粒子流 → 光束散景再重建」动效（progress >= 0.999 严格归零无残留）
-                if (!PhotoDissolveRebuildShader.isCompleteAndZeroed(clampedDevelop)) {
+                // 首页 3D 画框内直接播放 AGSL 两幕式「RGB 像素针漏斗奇点 → 3D 倾斜 35mm 琥珀胶片齿孔体积光显影」动效（progress >= 0.999 严格归零无残留）
+                if (isDevelopActive) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         dissolveRebuildShader.setFloatUniform(
                             "uResolution",
