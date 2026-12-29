@@ -31,10 +31,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -80,6 +81,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -114,6 +116,7 @@ import com.lifecamera.app.data.ThumbnailDecodeSize
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.camera.DualCameraResilienceContract
 import com.lifecamera.app.ui.camera.PermissionUiState
+import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.ui.theme.MuseumTypographyTokens
@@ -693,7 +696,15 @@ fun DarkroomContactSheetDrawer(
         }
     }
 
-    val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp().value }
+    val layoutDirection = LocalLayoutDirection.current
+    val safeArea = EdgeToEdgeInsetsContract.computeSafeAreaInsetsDp(
+        statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp().value },
+        displayCutoutTopDp = with(density) { WindowInsets.displayCutout.getTop(this).toDp().value },
+        navigationBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp().value },
+        cutoutStartDp = with(density) { WindowInsets.displayCutout.getLeft(this, layoutDirection).toDp().value },
+        cutoutEndDp = with(density) { WindowInsets.displayCutout.getRight(this, layoutDirection).toDp().value },
+    )
+    val statusBarTopDp = safeArea.topDp
     val sheetHeightDp = with(density) { (screenHeightPx * ContactSheetDrawerPhysics.FULL_SHEET_FRACTION).toDp() }
     val ditherShader = remember { DarkroomSurfaceDitherShader.createRuntimeShaderOrNull() }
     val ditherBrush = remember(ditherShader) { ditherShader?.let(::ShaderBrush) }
@@ -761,8 +772,7 @@ fun DarkroomContactSheetDrawer(
                         )
                     }
                 }
-                .nestedScroll(nestedScrollConnection)
-                .navigationBarsPadding(),
+                .nestedScroll(nestedScrollConnection),
         ) {
             // 顶部拖拽把手与标题操作栏（仅局部读取展开比例，不触发下方网格重组）
             DarkroomDrawerHeader(
@@ -824,7 +834,12 @@ fun DarkroomContactSheetDrawer(
                         onLaunchSystemPicker = { launchSystemPicker() },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(1f)
+                            .padding(
+                                bottom = safeArea.bottomDp.dp,
+                                start = safeArea.startDp.dp,
+                                end = safeArea.endDp.dp,
+                            ),
                     )
                 }
                 !isLoading && filteredPhotos.isEmpty() -> {
@@ -838,14 +853,33 @@ fun DarkroomContactSheetDrawer(
                         onLaunchSystemPicker = { launchSystemPicker() },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(1f)
+                            .padding(
+                                bottom = safeArea.bottomDp.dp,
+                                start = safeArea.startDp.dp,
+                                end = safeArea.endDp.dp,
+                            ),
                     )
                 }
                 else -> {
+                    val (gridStartDp, gridEndDp) = EdgeToEdgeInsetsContract.computeSafeHorizontalInsetsDp(
+                        cutoutStartDp = safeArea.startDp,
+                        cutoutEndDp = safeArea.endDp,
+                        basePaddingDp = 12f,
+                    )
+                    val gridBottomPaddingDp = EdgeToEdgeInsetsContract.computeSafeBottomInsetDp(
+                        navigationBarBottomDp = safeArea.bottomDp,
+                        extraClearanceDp = 24f,
+                    )
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Fixed(columnCount),
-                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
+                        contentPadding = PaddingValues(
+                            start = gridStartDp.dp,
+                            end = gridEndDp.dp,
+                            top = 4.dp,
+                            bottom = gridBottomPaddingDp.dp,
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                         modifier = Modifier

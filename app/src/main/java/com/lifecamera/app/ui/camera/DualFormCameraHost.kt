@@ -39,16 +39,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -97,6 +96,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -128,6 +128,7 @@ import com.lifecamera.app.shaders.cncObsidianChassis
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.components.IrisShutterOverlay
+import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -824,8 +825,16 @@ fun DualFormCameraHost(
         val screenW = maxWidth
         val screenH = maxHeight
         val localDensity = LocalDensity.current
-        val statusBarTopDp = with(localDensity) { WindowInsets.statusBars.getTop(this).toDp() }
-        val navBarBottomDp = with(localDensity) { WindowInsets.navigationBars.getBottom(this).toDp() }
+        val layoutDirection = LocalLayoutDirection.current
+        val safeArea = EdgeToEdgeInsetsContract.computeSafeAreaInsetsDp(
+            statusBarTopDp = with(localDensity) { WindowInsets.statusBars.getTop(this).toDp().value },
+            displayCutoutTopDp = with(localDensity) { WindowInsets.displayCutout.getTop(this).toDp().value },
+            navigationBarBottomDp = with(localDensity) { WindowInsets.navigationBars.getBottom(this).toDp().value },
+            cutoutStartDp = with(localDensity) { WindowInsets.displayCutout.getLeft(this, layoutDirection).toDp().value },
+            cutoutEndDp = with(localDensity) { WindowInsets.displayCutout.getRight(this, layoutDirection).toDp().value },
+        )
+        val statusBarTopDp = safeArea.topDp.dp
+        val navBarBottomDp = safeArea.bottomDp.dp
 
         // ================= 精确几何坐标计算（紧凑大屏半屏朱红 Pico 54% H 与全屏 Pro 3:4 连续插值基准） =================
         val layoutMetrics = computeDualFormLayoutMetrics(
@@ -1217,7 +1226,7 @@ fun DualFormCameraHost(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .statusBarsPadding()
+                        .padding(top = statusBarTopDp)
                         .padding(horizontal = 20.dp, vertical = 1.dp)
                         .height(24.dp)
                         .graphicsLayer {
@@ -1505,8 +1514,12 @@ fun DualFormCameraHost(
                 verticalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
+                    .padding(
+                        top = statusBarTopDp,
+                        bottom = navBarBottomDp,
+                        start = safeArea.startDp.dp,
+                        end = safeArea.endDp.dp,
+                    )
                     .padding(vertical = layoutMetrics.proTopDeckTopPaddingDp),
             ) {
                 // 顶部操控甲板（紫轮 / 闪光 / 顶左双键）
@@ -1754,7 +1767,7 @@ fun DualFormCameraHost(
                 contentAlignment = Alignment.TopCenter,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .statusBarsPadding()
+                    .padding(top = statusBarTopDp)
                     .width(164.dp)
                     .height(22.dp)
                     .graphicsLayer {
@@ -1886,7 +1899,7 @@ fun DualFormCameraHost(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
+                        .padding(bottom = navBarBottomDp)
                         .width(180.dp)
                         .height(22.dp)
                         .pointerInput(isProInteractive, onCollapseToPico, onClose, screenHPx) {
