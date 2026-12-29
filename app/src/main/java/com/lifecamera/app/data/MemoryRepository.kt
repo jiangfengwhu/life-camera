@@ -19,7 +19,7 @@ data class MemoryRecord(
     val stampText: String = "",
     /** 展品题名（向后兼容默认空字符串） */
     val title: String = "",
-    /** 展品详情页图文版式："HORIZONTAL"（典藏画册横排）或 "VERTICAL"（东方卷轴竖排题跋） */
+    /** 照片详情页图文版式："HORIZONTAL"（清爽横版）或 "VERTICAL"（日系杂志竖版） */
     val editorialLayout: String = EDITORIAL_LAYOUT_HORIZONTAL,
 ) {
     companion object {
@@ -93,7 +93,7 @@ class MemoryRepository(
     }
 
     /**
-     * 更新已有展品的题名、手记、落款或横/竖排版偏好，并即时持久化到磁盘。
+     * 更新已有照片的标题、随笔、标记或横/竖排版偏好，并即时持久化到磁盘。
      */
     fun updateMemory(updated: MemoryRecord): PersistedStore {
         val current = load()
@@ -118,7 +118,7 @@ class MemoryRepository(
 
     fun clearAllRecords(): PersistedStore {
         val current = load()
-        // 清理已入馆记录关联的照片文件
+        // 清理已保存记录关联的照片文件
         current.memories.forEach { record ->
             val path = record.photoPath
             if (path.isNotBlank()) {

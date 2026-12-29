@@ -74,11 +74,11 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * 暗房银盐化学显影仪式浮层（零文本输入，保持纯粹拍照仪式）：
- * - 背景：AGSL 无酸棉纸纤维肌理（cottonPaperBackground）+ 顶部暗房暖琥珀聚光晕
- * - 显影仪式：相片进入暗房后在 950ms 内执行 AGSL 物理级银盐药液显影波（自上而下暖琥珀潜影渐进显影）
- * - 把玩手感：显影完成后的厚棉相纸支持手指轻拖 3D 倾角把玩，松手物理弹簧归位
- * - 按钮体系：顶栏「重拍」与底部「装裱入馆」统一采用博物馆同源拉丝黄铜细边 + 暖黑曜石釉面实体按钮
+ * 拍立得清爽显影仪式浮层（零文本输入，保持纯粹拍照手感）：
+ * - 背景：明亮清透奶白棉纸纤维肌理（cottonPaperBackground）+ 顶部柔和自然日光晕
+ * - 显影仪式：相片吐出后在 950ms 内执行 AGSL 拍立得化学显影波（自上而下奶白潜影渐进显影）
+ * - 把玩手感：显影完成后的厚白相纸支持手指轻拖 3D 倾角把玩，松手物理弹簧归位
+ * - 按钮体系：顶栏「重拍」清爽纯白细边胶囊 + 底部「挂上墙～」现代炭黑多巴胺橙点缀实体主钮
  */
 @Composable
 fun DarkroomDevelopOverlay(
@@ -114,7 +114,7 @@ fun DarkroomDevelopOverlay(
     var isCollecting by remember(photoFile.absolutePath) { mutableStateOf(false) }
 
     fun dismissWithAnimation() {
-        // 防重入锁：正在装裱入馆或正在退出时禁止重拍与重复删除文件
+        // 防重入锁：正在保存挂墙或正在退出时禁止重拍与重复删除文件
         if (isDismissing || isCollecting) return
         isDismissing = true
         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
@@ -214,7 +214,7 @@ fun DarkroomDevelopOverlay(
         detachProgress.animateTo(1f, CameraMotionTokens.PolaroidReleaseSnapSpring)
         devJob.join()
 
-        // 银盐显影定格完成：弹出博物馆黑曜石黄铜「装裱入馆」主钮
+        // 显影定格完成：弹出「挂上墙～」主钮
         isReadyToMount = true
         actionPresence.animateTo(1f, LifeCameraMotion.BadgeHeroScaleSpring)
     }
@@ -227,7 +227,7 @@ fun DarkroomDevelopOverlay(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(Unit) {
-                // 严格消费全屏触摸事件，防止穿透到底层相机与展厅
+                // 严格消费全屏触摸事件，防止穿透到底层相机与照片墙
                 detectTapGestures { }
             }
             .graphicsLayer {
@@ -236,42 +236,29 @@ fun DarkroomDevelopOverlay(
                 translationY = (1f - p) * size.height * 0.25f
                 rotationX = (1f - p) * 10f
             }
-            // 暗房宣纸/棉纸纤维微纹理基底
+            // 清爽奶白棉纸微纹理基底
             .cottonPaperBackground(
                 tiltX = tiltX,
                 tiltY = tiltY,
-                warmth = 0.46f,
-                deboss = 0.24f,
+                warmth = 0.08f,
+                deboss = 0.14f,
             )
-            // 顶部暗房暖琥珀安全灯聚光晕 + 四周温润暗角
+            // 顶部柔和自然日光晕（彻底告别暗房重棕暗角）
             .drawBehind {
                 val lampCenter = Offset(
                     x = size.width * (0.50f + tiltX * 0.06f),
-                    y = size.height * (0.06f + tiltY * 0.03f),
+                    y = size.height * (0.04f + tiltY * 0.03f),
                 )
-                val amberGlowBoost = 0.24f + (1f - developPhase) * 0.16f
+                val sunBoost = 0.22f + (1f - developPhase) * 0.10f
                 drawRect(
                     brush = Brush.radialGradient(
                         colorStops = arrayOf(
-                            0.0f to Color(0xFFD98B38).copy(alpha = amberGlowBoost),
-                            0.38f to Color(0xFFC27A30).copy(alpha = amberGlowBoost * 0.45f),
-                            0.72f to Color(0xFF7A5634).copy(alpha = 0.06f),
+                            0.0f to Color(0xFFFFFFFF).copy(alpha = sunBoost),
+                            0.45f to Color(0xFFFFF8EE).copy(alpha = sunBoost * 0.45f),
                             1.0f to Color.Transparent,
                         ),
                         center = lampCenter,
                         radius = size.maxDimension * 0.78f,
-                    ),
-                )
-                // 边缘温润暗房压暗晕，聚焦中央厚棉相纸
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Transparent,
-                            0.62f to Color.Transparent,
-                            1.0f to Color(0xFF3E2D1D).copy(alpha = 0.18f),
-                        ),
-                        center = Offset(size.width * 0.5f, size.height * 0.48f),
-                        radius = size.maxDimension * 0.72f,
                     ),
                 )
             }
@@ -284,7 +271,7 @@ fun DarkroomDevelopOverlay(
             verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxSize(),
         ) {
-            // 顶栏：博物馆同源黑曜石黄铜「重拍」按钮 + 居中暗房显影状态标题
+            // 顶栏：清爽纯白细边「重拍」按钮 + 居中显影状态标题
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -297,19 +284,19 @@ fun DarkroomDevelopOverlay(
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = if (isReadyToMount) "定影完成" else "银盐显影",
+                        text = if (isReadyToMount) "冲印好啦 ✨" else "正在显影…",
                         color = LifeColors.InkCharcoal,
                         fontFamily = LifeFonts.DisplaySerif,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         fontSize = 18.sp,
-                        letterSpacing = 2.0.sp,
+                        letterSpacing = 1.0.sp,
                     )
                     Text(
-                        text = if (isReadyToMount) "DARKROOM · ARCHIVAL PRINT" else "SILVER HALIDE · 950MS",
-                        color = Color(0xFF7D6B54),
+                        text = if (isReadyToMount) "READY TO HANG" else "INSTAX · 950MS",
+                        color = Color(0xFF8A847C),
                         fontFamily = LifeFonts.TechMono,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 9.sp,
+                        fontSize = 9.5.sp,
                         letterSpacing = 1.1.sp,
                     )
                 }
@@ -442,21 +429,21 @@ fun DarkroomDevelopOverlay(
                             }
                             .shadow(
                                 elevation = shadowElevDp,
-                                shape = RoundedCornerShape(6.dp),
-                                ambientColor = Color(0xFF3A2918).copy(alpha = 0.44f),
-                                spotColor = Color(0xFF281C11).copy(alpha = 0.36f),
+                                shape = RoundedCornerShape(10.dp),
+                                ambientColor = Color(0xFF1F232A).copy(alpha = 0.20f),
+                                spotColor = Color(0xFF1F232A).copy(alpha = 0.18f),
                             )
-                            .clip(RoundedCornerShape(6.dp))
-                            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.24f, deboss = 0.85f)
-                            .border(1.dp, LifeColors.CottonPaperEdge, RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(10.dp))
+                            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.04f, deboss = 0.55f)
+                            .border(1.dp, Color(0xFFE8E4DC), RoundedCornerShape(10.dp))
                             .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 16.dp),
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(Color(0xFF2A1D12)),
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFFF3F0EA)),
                         ) {
                             AsyncImage(
                                 model = photoFile,
@@ -465,7 +452,7 @@ fun DarkroomDevelopOverlay(
                                 modifier = Modifier.fillMaxSize(),
                             )
 
-                            // AGSL 物理级银盐药液化学显影波（950ms 自上而下渐进显影，完成态严格全透明零残留）
+                            // AGSL 物理级拍立得化学显影波（950ms 自上而下渐进显影，完成态严格全透明零残留）
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 darkroomShader.setFloatUniform(
                                     "uResolution",
@@ -482,7 +469,7 @@ fun DarkroomDevelopOverlay(
 
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        // 相纸底部微缩暗房冲印参数（日期 · 焦段 · 显影状态，零文本输入）
+                        // 相纸底部冲印参数（日期 · 焦段 · 显影状态，零文本输入）
                         Row(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
@@ -490,21 +477,21 @@ fun DarkroomDevelopOverlay(
                         ) {
                             Text(
                                 text = stampText.ifBlank { "2026.12.28 · 35MM" },
-                                color = Color(0xFF5D5040),
+                                color = Color(0xFF6B665F),
                                 fontFamily = LifeFonts.TechMono,
                                 fontWeight = FontWeight.Medium,
                                 fontSize = 11.sp,
-                                letterSpacing = 1.0.sp,
+                                letterSpacing = 0.8.sp,
                                 maxLines = 1,
                                 style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                             )
                             Text(
-                                text = if (isReadyToMount) "定影完成" else "银盐显影中",
-                                color = Color(0xFF8C724A),
+                                text = if (isReadyToMount) "冲印好啦 ✨" else "显影中…",
+                                color = if (isReadyToMount) LifeColors.ElectricOrange else Color(0xFF8A847C),
                                 fontFamily = LifeFonts.DisplaySerif,
                                 fontWeight = FontWeight.Medium,
-                                fontSize = 10.sp,
-                                letterSpacing = 0.8.sp,
+                                fontSize = 10.5.sp,
+                                letterSpacing = 0.4.sp,
                                 maxLines = 1,
                             )
                         }
@@ -512,7 +499,7 @@ fun DarkroomDevelopOverlay(
                 }
             }
 
-            // 底部博物馆同源「拉丝黄铜细边 + 暖黑曜石釉面」实体主钮「装裱入馆」
+            // 底部现代清爽实体主钮「挂上墙～」
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -521,7 +508,7 @@ fun DarkroomDevelopOverlay(
             ) {
                 if (isReadyToMount && actionPresence.value > 0.02f) {
                     BrassIngotButton(
-                        label = if (isCollecting) "装裱中…" else "装裱入馆",
+                        label = if (isCollecting) "挂墙中…" else "挂上墙～",
                         tiltX = tiltX,
                         tiltY = tiltY,
                         onClick = {
@@ -544,7 +531,7 @@ fun DarkroomDevelopOverlay(
 }
 
 /**
- * 暗房顶栏「重拍」实体胶囊按钮（与博物馆展厅/徽章匣同源：拉丝黄铜细边 + 暖黑曜石釉面 + 按压物理弹簧）。
+ * 顶栏清爽纯白细边「重拍」实体胶囊按钮（按压物理弹簧）。
  */
 @Composable
 private fun DarkroomObsidianBrassPillButton(
@@ -566,45 +553,27 @@ private fun DarkroomObsidianBrassPillButton(
                 translationY = press.value * 2f
             }
             .shadow(
-                elevation = (6f - press.value * 3f).dp,
+                elevation = (4f - press.value * 2f).dp,
                 shape = shape,
-                ambientColor = Color(0xFF281F15).copy(alpha = 0.34f),
-                spotColor = Color(0xFF1F1810).copy(alpha = 0.38f),
+                ambientColor = Color(0xFF1F232A).copy(alpha = 0.12f),
+                spotColor = Color(0xFF1F232A).copy(alpha = 0.14f),
             )
             .clip(shape)
             .drawBehind {
                 drawRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF383028),
-                            Color(0xFF26211C),
-                            Color(0xFF1A1714),
+                            Color(0xFFFFFFFF),
+                            Color(0xFFF6F4F0),
                         ),
                         startY = 0f,
                         endY = size.height,
                     ),
                 )
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFFFFF2D4).copy(alpha = 0.14f),
-                            Color.Transparent,
-                        ),
-                        startY = 0f,
-                        endY = size.height * 0.5f,
-                    ),
-                    cornerRadius = CornerRadius(size.height * 0.5f),
-                )
             }
             .border(
                 width = 1.dp,
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color(0xFFD9BA78),
-                        Color(0xFFAF8E4E),
-                        Color(0xFFE5C88B),
-                    ),
-                ),
+                color = Color(0xFFE3DFD7),
                 shape = shape,
             )
             .pointerInput(onClick) {
@@ -625,11 +594,11 @@ private fun DarkroomObsidianBrassPillButton(
     ) {
         Text(
             text = label,
-            color = Color(0xFFF6EAD0),
+            color = Color(0xFF232220),
             fontFamily = LifeFonts.DisplaySerif,
             fontWeight = FontWeight.Medium,
             fontSize = 13.sp,
-            letterSpacing = 1.2.sp,
+            letterSpacing = 0.6.sp,
         )
     }
 }

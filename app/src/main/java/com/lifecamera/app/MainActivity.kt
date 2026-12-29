@@ -398,7 +398,7 @@ fun LifeCameraRoot() {
             )
         }
 
-        // 3. 纯摄影阳光显影与拍立得吐片浮层（保存入馆后由端侧场景决策决定是否触发获取仪式）
+        // 3. 拍立得清爽显影与吐片浮层（保存挂墙后由端侧场景决策决定是否触发获取仪式）
         val session = pendingDevelop
         if (session != null) {
             DarkroomDevelopOverlay(
@@ -462,7 +462,7 @@ fun LifeCameraRoot() {
             )
         }
 
-        // 5. 暖白陶瓷徽章匣与 3D 金属浮雕徽章鉴赏浮层
+        // 5. 清爽奶白亚克力徽章陈列盘与 3D 金属浮雕徽章鉴赏浮层
         if (relicBoxOpen || relicBoxAnim.value > 0.01f) {
             RelicBoxOverlay(
                 openProgress = relicBoxAnim.value,
@@ -478,7 +478,7 @@ fun LifeCameraRoot() {
             )
         }
 
-        // 6. 星盘怀表设置浮层
+        // 6. 清爽悬浮设置浮层
         if (watchOpen || watchAnim.value > 0.01f) {
             AstrolabeWatchOverlay(
                 openProgress = watchAnim.value,

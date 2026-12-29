@@ -192,7 +192,7 @@ fun SceneBadgeCeremonyOverlay(
 
         delay(680L)
 
-        // Phase 3（920ms+）：稀有度胶囊、场景铭文与底部「收入徽章匣」按钮错峰弹簧落位，开放 3D 把玩
+        // Phase 3（920ms+）：稀有度胶囊、场景说明与底部「收下这枚！」按钮错峰弹簧落位，开放 3D 把玩
         launch {
             plaqueAnim.animateTo(
                 targetValue = 1f,
@@ -326,12 +326,12 @@ fun SceneBadgeCeremonyOverlay(
                 },
         ) {
             Text(
-                text = "场景印记入馆",
-                color = rarity.sparkleColor.copy(alpha = 0.86f),
+                text = "解锁新徽章啦 ✨",
+                color = rarity.sparkleColor.copy(alpha = 0.92f),
                 fontFamily = LifeFonts.DisplaySerif,
                 fontWeight = FontWeight.Medium,
-                fontSize = 12.sp,
-                letterSpacing = 3.2.sp,
+                fontSize = 13.sp,
+                letterSpacing = 1.6.sp,
             )
         }
 
@@ -550,15 +550,15 @@ fun SceneBadgeCeremonyOverlay(
 
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "轻划徽章可 360° 正反面把玩",
-                color = Color(0xFF9E968A),
+                text = "划一划可以 360° 转着看哦",
+                color = Color(0xFFA6A096),
                 fontFamily = LifeFonts.DisplaySerif,
-                fontSize = 11.sp,
-                letterSpacing = 1.0.sp,
+                fontSize = 11.5.sp,
+                letterSpacing = 0.6.sp,
             )
         }
 
-        // 5. 底部「收入徽章匣」稀有度镶边立体按钮（始终常驻布局，自适应深浅文字高对比度）
+        // 5. 底部「收下这枚！」稀有度镶边立体按钮（始终常驻布局，自适应深浅文字高对比度）
         val pBtn = buttonAnim.value.coerceIn(0f, 1.15f)
         val buttonTextColor = when (rarity) {
             BadgeRarity.UNCOMMON, BadgeRarity.RARE, BadgeRarity.ARTIFACT -> rarity.sparkleColor
@@ -610,12 +610,12 @@ fun SceneBadgeCeremonyOverlay(
                     .padding(horizontal = 36.dp, vertical = 14.dp),
             ) {
                 Text(
-                    text = "收入徽章匣",
+                    text = "收下这枚！",
                     color = buttonTextColor,
                     fontFamily = LifeFonts.DisplaySerif,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp,
-                    letterSpacing = 2.4.sp,
+                    letterSpacing = 1.4.sp,
                 )
             }
         }

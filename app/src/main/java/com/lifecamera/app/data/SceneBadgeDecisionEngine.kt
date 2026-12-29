@@ -629,7 +629,7 @@ object SceneBadgeDecisionEngine {
 
             // ================= 神器（ARTIFACT >= 0.74） =================
             "scene_snow_mountain" -> {
-                // 雪山晴岚：高海拔雪峰 × 澄澈蓝天 + 锐利山脊梯度边缘
+                // 晴天看雪山：高海拔雪峰 × 澄澈蓝天 + 锐利山脊梯度边缘
                 val alpineSynergy = sat(f.snowCloudWhiteRatio, 0.34f) * sat(f.upperBlueSkyRatio, 0.34f)
                 val base = alpineSynergy * 0.46f +
                     sat(f.edgeGradientDensity, 0.52f) * 0.30f +
@@ -710,7 +710,7 @@ object SceneBadgeDecisionEngine {
 
             // ================= 传说（LEGENDARY >= 0.83） =================
             "scene_aurora_dome" -> {
-                // 极光穹顶：极光青绿/紫罗兰 × 深暗极地夜空复合协同
+                // 遇见极光：极光青绿/紫罗兰 × 深暗极地夜空复合协同
                 val auroraNightSynergy = sat(f.auroraCyanVioletRatio, 0.22f) * sat(f.darkNightRatio, 0.38f)
                 val base = auroraNightSynergy * 0.64f +
                     sat(f.auroraCyanVioletRatio, 0.26f) * 0.18f +
@@ -737,7 +737,7 @@ object SceneBadgeDecisionEngine {
 
             // ================= 神话（MYTHIC >= 0.88） =================
             "scene_total_solar_eclipse" -> {
-                // 日全食之环：极高中心暗盘+日冕亮环得分 × 深暗天幕协同 + 强烈明暗反差
+                // 遇见日全食：极高中心暗盘+日冕亮环得分 × 深暗天幕协同 + 强烈明暗反差
                 val eclipseSynergy = sat(f.solarEclipseRingScore, 0.78f) * sat(f.darkNightRatio, 0.55f)
                 val base = eclipseSynergy * 0.66f +
                     sat(f.localHighlightRatio, 0.06f) * 0.18f +

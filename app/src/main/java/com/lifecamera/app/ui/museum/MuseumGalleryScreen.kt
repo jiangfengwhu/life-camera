@@ -71,6 +71,7 @@ import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.shaders.MuseumSpotlightShader
 import com.lifecamera.app.shaders.OpticalLensTransitionShader
 import com.lifecamera.app.shaders.museumSpotlightBackground
+import com.lifecamera.app.ui.theme.LifeColors
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -79,14 +80,14 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * 沉浸式艺术博物馆展厅主空间（全 App 零底部导航栏）：
- * - 背景：AGSL `MuseumSpotlightShader` 手工石灰泥展墙 + 挂画轨 + 护墙板 + 顶置体积锥形射灯 + 漂浮微尘 + 陀螺仪微视差
- * - 顶部策展铭牌区：
- *   - 顶部居中：拉丝黄铜/哑光黑「下拉拉手（Pull Handle）」与轻柔提示，支持点击或向下拖拽唤起上半屏朱红 Pico Cam
- *   - 左上：极简「人生相机」馆藏标识与展品序号
- *   - 右上：1 枚拉丝黄铜徽章铭牌（仅显示已收集数，绝无 `/100`）进入徽章匣 + 1 枚极简策展印章图标进入设置
- * - 中央展品区：6 层 3D 实体装裱画框 + 黄铜展品铭牌
- * - 光学切展转场：左右滑动或边缘轻触通过 AGSL `OpticalLensTransitionShader`（径向桶形畸变 + RGB 色散 + 浅景深虚化 + 8 叶片八角光圈收拢/展开）切换展品
+ * 东京/首尔明亮日光画廊主空间（全 App 零底部导航栏）：
+ * - 背景：AGSL `MuseumSpotlightShader` 清透日光奶油白展墙 + 挂画轨 + 极简踢脚线 + 柔和日光 + 陀螺仪微视差
+ * - 顶部栏：
+ *   - 顶部居中：清爽「下拉拍一张～」拉手，支持点击或向下拖拽唤起上半屏 Pico Cam
+ *   - 左上：「人生相机」主标与照片序号/焦段
+ *   - 右上：奶白亚克力徽章胶囊（仅显示已收集数，绝无 `/100`）进入我的徽章 + 极简设置按钮
+ * - 中央照片区：6 层轻 3D 实体装裱画框 + 极简白瓷标签卡片
+ * - 光学切展转场：左右滑动或边缘轻触通过 AGSL `OpticalLensTransitionShader` 切换照片
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -129,7 +130,7 @@ fun MuseumGalleryScreen(
     val currentRecord = memories.getOrNull(safeIndex)
     val currentMoment = currentRecord?.badgeId?.let { catalogById[it] }
 
-    // 依据展品序号优雅轮换 3 种典藏画框材质（胡桃木 / 哑光黑胡桃 / 拉丝古铜）
+    // 依据照片序号优雅轮换 3 种清爽现代画框材质（浅原木 / 极简碳黑 / 浅香槟银）
     val frameStyle = remember(currentRecord?.id, safeIndex) {
         if (currentRecord == null) {
             MuseumFrameStyle.WALNUT
@@ -256,20 +257,20 @@ fun MuseumGalleryScreen(
                     val wireShadowShift = (-tiltX * 3.5f + 1.8f).dp.toPx()
 
                     for (wx in listOf(leftWireX, rightWireX)) {
-                        // 钢丝挂绳投射于石灰泥墙面的微弱细影
+                        // 钢丝挂绳投射于奶油白墙面的极轻柔细影
                         drawLine(
-                            color = Color(0xFF2B241C).copy(alpha = 0.14f),
+                            color = Color(0xFF1F2126).copy(alpha = 0.08f),
                             start = Offset(wx + wireShadowShift, railY),
                             end = Offset(wx + wireShadowShift, frameTopY),
                             strokeWidth = wireWidth * 1.15f,
                         )
-                        // 极细哑金/深灰钢丝本体
+                        // 极细浅香槟银钢丝本体
                         drawLine(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xFF6B5D47).copy(alpha = 0.62f),
-                                    Color(0xFF9C8558).copy(alpha = 0.56f),
-                                    Color(0xFF4F463B).copy(alpha = 0.68f),
+                                    Color(0xFFB4B0A8).copy(alpha = 0.60f),
+                                    Color(0xFFD5D1C8).copy(alpha = 0.56f),
+                                    Color(0xFF9E9A92).copy(alpha = 0.64f),
                                 ),
                                 startY = railY,
                                 endY = frameTopY,
@@ -278,32 +279,32 @@ fun MuseumGalleryScreen(
                             end = Offset(wx, frameTopY),
                             strokeWidth = wireWidth,
                         )
-                        // 挂画轨小型拉丝黄铜挂钩（扣于轨道上方，配顶部高光与底部微影）
-                        val hookW = 5.4.dp.toPx()
-                        val hookH = 4.2.dp.toPx()
+                        // 挂画轨小型浅香槟银/白金挂钩
+                        val hookW = 5.2.dp.toPx()
+                        val hookH = 4.0.dp.toPx()
                         drawRoundRect(
-                            color = Color(0xFF2B241C).copy(alpha = 0.26f),
-                            topLeft = Offset(wx - hookW * 0.5f + 0.6.dp.toPx(), railY - hookH * 0.42f + 1.0.dp.toPx()),
+                            color = Color(0xFF1F2126).copy(alpha = 0.14f),
+                            topLeft = Offset(wx - hookW * 0.5f + 0.5.dp.toPx(), railY - hookH * 0.42f + 0.9.dp.toPx()),
                             size = androidx.compose.ui.geometry.Size(hookW, hookH),
-                            cornerRadius = CornerRadius(1.4.dp.toPx(), 1.4.dp.toPx()),
+                            cornerRadius = CornerRadius(1.6.dp.toPx(), 1.6.dp.toPx()),
                         )
                         drawRoundRect(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xFFE7CA8C),
-                                    Color(0xFFB59252),
-                                    Color(0xFF7B5E2A),
+                                    Color(0xFFF5F3EE),
+                                    Color(0xFFD6D2C9),
+                                    Color(0xFFB5B0A6),
                                 ),
                                 startY = railY - hookH * 0.5f,
                                 endY = railY + hookH * 0.5f,
                             ),
                             topLeft = Offset(wx - hookW * 0.5f, railY - hookH * 0.5f),
                             size = androidx.compose.ui.geometry.Size(hookW, hookH),
-                            cornerRadius = CornerRadius(1.4.dp.toPx(), 1.4.dp.toPx()),
+                            cornerRadius = CornerRadius(1.6.dp.toPx(), 1.6.dp.toPx()),
                         )
                         drawCircle(
-                            color = Color(0xFFFFF4D5).copy(alpha = 0.78f),
-                            radius = 1.05.dp.toPx(),
+                            color = Color.White.copy(alpha = 0.85f),
+                            radius = 1.0.dp.toPx(),
                             center = Offset(wx, railY - 0.5.dp.toPx()),
                         )
                     }
@@ -324,7 +325,7 @@ fun MuseumGalleryScreen(
                 modifier = Modifier.padding(top = 6.dp),
             )
 
-            // 2. 博物馆展墙策展铭牌顶栏（左上馆藏标识 + 右上拉丝黄铜徽章铭牌 & 极简策展印章设置）
+            // 2. 清爽现代画廊顶栏（左上「人生相机」+ 右上奶白亚克力徽章胶囊 & 极简设置按钮）
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -338,26 +339,30 @@ fun MuseumGalleryScreen(
                 Column {
                     Text(
                         text = "人生相机",
-                        color = Color(0xFF231F1A),
-                        fontFamily = LifeFonts.DisplaySerif,
+                        color = Color(0xFF1E1F22),
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 22.sp,
-                        letterSpacing = 1.8.sp,
+                        letterSpacing = 0.8.sp,
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     val gallerySubLabel = if (memories.isEmpty()) {
-                        "GALLERY · 静候典藏"
+                        "今天还没拍照哦 ✨"
                     } else {
                         val idxStr = (safeIndex + 1).toString().padStart(2, '0')
-                        "EXHIBITION · NO.$idxStr / ${memories.size}"
+                        val focal = currentRecord?.stampText
+                            ?.split("·")
+                            ?.map { it.trim() }
+                            ?.firstOrNull { it.endsWith("MM", ignoreCase = true) }
+                            ?: "35MM"
+                        "NO.$idxStr · $focal"
                     }
                     Text(
                         text = gallerySubLabel,
-                        color = Color(0xFF6B6358),
-                        fontFamily = LifeFonts.TechMono,
+                        color = Color(0xFF7B7F87),
+                        fontFamily = if (memories.isEmpty()) null else LifeFonts.TechMono,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 10.sp,
-                        letterSpacing = 1.1.sp,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.6.sp,
                     )
                 }
 
@@ -365,7 +370,7 @@ fun MuseumGalleryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    // 右上角：1 枚拉丝黄铜徽章铭牌（仅显示已收集数，绝不出现 /100，并回传真实根坐标供仪式飞入）
+                    // 右上角：奶白亚克力徽章胶囊（仅显示已收集数，绝不出现 /100，并回传真实根坐标供仪式飞入）
                     MuseumHeaderBrassBadgePill(
                         unlockedCount = unlockedBadgeCount,
                         pulseNonce = brassBadgePulseNonce,
@@ -375,7 +380,7 @@ fun MuseumGalleryScreen(
                         },
                     )
 
-                    // 右上角：1 枚极简策展印章图标进入设置（AstrolabeWatchOverlay）
+                    // 右上角：清爽奶白设置按钮
                     MuseumCuratorSealButton(
                         onClick = onOpenWatch,
                     )
@@ -516,7 +521,7 @@ fun MuseumGalleryScreen(
                 }
             }
 
-            // 4. 底部护墙板上方极克制的拉丝黄铜微点页码游标（仅在馆藏 > 1 时显现，零底栏纯粹感）
+            // 4. 底部极简微点页码游标（仅在照片 > 1 时显现，零底栏纯粹感）
             if (memories.size > 1) {
                 MuseumBrassDotPagination(
                     totalCount = memories.size,
@@ -529,7 +534,7 @@ fun MuseumGalleryScreen(
 }
 
 /**
- * 底部护墙板上方极克制的拉丝黄铜微点页码游标（零底栏纯粹感）。
+ * 底部极简微点页码游标（清爽炭黑+电光橙点缀，零底栏纯粹感）。
  */
 @Composable
 private fun MuseumBrassDotPagination(
@@ -555,26 +560,20 @@ private fun MuseumBrassDotPagination(
             val isActive = i == currentIndex
             Canvas(
                 modifier = Modifier.size(
-                    width = if (isActive) 14.dp else 4.5.dp,
-                    height = 4.5.dp,
+                    width = if (isActive) 16.dp else 5.dp,
+                    height = 5.dp,
                 ),
             ) {
                 if (isActive) {
                     val r = size.height * 0.5f
                     drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color(0xFFA88647),
-                                Color(0xFFE3C685),
-                                Color(0xFFA88647),
-                            ),
-                        ),
+                        color = LifeColors.ElectricOrange,
                         cornerRadius = CornerRadius(r, r),
                     )
                 } else {
                     drawCircle(
-                        color = Color(0xFF8C7A5B).copy(alpha = 0.40f),
-                        radius = size.minDimension * 0.45f,
+                        color = Color(0xFF9E9B95).copy(alpha = 0.42f),
+                        radius = size.minDimension * 0.46f,
                     )
                 }
             }
@@ -583,7 +582,7 @@ private fun MuseumBrassDotPagination(
 }
 
 /**
- * 博物馆顶部居中拉丝黄铜/哑光黑「下拉拉手（Pull Handle）」与轻柔提示。
+ * 顶部居中清爽下拉拉手（Pull Handle）与活泼轻柔提示。
  */
 @Composable
 private fun MuseumTopPullHandle(
@@ -599,40 +598,32 @@ private fun MuseumTopPullHandle(
             }
             .padding(horizontal = 24.dp, vertical = 5.dp),
     ) {
-        // 哑光黑镶拉丝黄铜拉手横条
-        Canvas(modifier = Modifier.size(width = 46.dp, height = 5.dp)) {
+        // 清爽浅银灰胶囊拉手横条
+        Canvas(modifier = Modifier.size(width = 40.dp, height = 4.5.dp)) {
             val r = size.height * 0.5f
             drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        Color(0xFF2B2620),
-                        Color(0xFFB59252),
-                        Color(0xFFDFC285),
-                        Color(0xFFB59252),
-                        Color(0xFF2B2620),
-                    ),
-                ),
+                color = Color(0xFFCBC6BD),
                 cornerRadius = CornerRadius(r, r),
             )
             drawLine(
-                color = Color(0xFFFFF4D8).copy(alpha = 0.55f),
+                color = Color.White.copy(alpha = 0.65f),
                 start = Offset(r, 1.dp.toPx()),
                 end = Offset(size.width - r, 1.dp.toPx()),
                 strokeWidth = 0.7.dp.toPx(),
                 cap = StrokeCap.Round,
             )
         }
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "下拉取景",
-                color = Color(0xFF6A6154).copy(alpha = 0.86f),
+                text = "下拉拍一张～",
+                color = Color(0xFF7B766E),
                 fontFamily = LifeFonts.DisplaySerif,
-                fontSize = 10.sp,
-                letterSpacing = 1.4.sp,
+                fontSize = 11.sp,
+                letterSpacing = 0.6.sp,
             )
             Canvas(modifier = Modifier.size(width = 8.dp, height = 5.dp)) {
                 val p = Path().apply {
@@ -642,8 +633,8 @@ private fun MuseumTopPullHandle(
                 }
                 drawPath(
                     path = p,
-                    color = Color(0xFF8B7042),
-                    style = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    color = LifeColors.ElectricOrange.copy(alpha = 0.85f),
+                    style = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             }
         }
@@ -651,7 +642,7 @@ private fun MuseumTopPullHandle(
 }
 
 /**
- * 顶部展墙右上角：拉丝黄铜徽章铭牌（仅显示已收集数，严禁出现 `/100`）。
+ * 顶部照片墙右上角：清爽奶白亚克力徽章胶囊（仅显示已收集数，严禁出现 `/100`）。
  */
 @Composable
 private fun MuseumHeaderBrassBadgePill(
@@ -660,11 +651,11 @@ private fun MuseumHeaderBrassBadgePill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(6.dp)
+    val shape = RoundedCornerShape(999.dp)
     val pulseScale = remember { Animatable(1f) }
     val pulseGlow = remember { Animatable(0f) }
 
-    // 仪式徽章飞入到达黄铜铭牌瞬间触发一次微弹跳与高光脉冲
+    // 仪式徽章飞入到达胶囊瞬间触发一次微弹跳与高光脉冲
     LaunchedEffect(pulseNonce) {
         if (pulseNonce > 0) {
             launch {
@@ -689,46 +680,43 @@ private fun MuseumHeaderBrassBadgePill(
             }
             .clip(shape)
             .drawBehind {
+                val r = size.height * 0.5f
                 drawRoundRect(
-                    brush = Brush.linearGradient(
+                    brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFFDEC183),
-                            Color(0xFFC3A05B),
-                            Color(0xFF9F7E41),
+                            Color(0xFFFFFFFF),
+                            Color(0xFFF6F4F0),
                         ),
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width, size.height),
                     ),
-                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                    cornerRadius = CornerRadius(r, r),
                 )
                 val glow = pulseGlow.value.coerceIn(0f, 1f)
                 if (glow > 0.01f) {
                     drawRoundRect(
-                        color = Color(0xFFFFF8DF).copy(alpha = 0.62f * glow),
-                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                        color = LifeColors.ElectricOrange.copy(alpha = 0.24f * glow),
+                        cornerRadius = CornerRadius(r, r),
                     )
                 }
                 drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFFFFF4D5).copy(alpha = 0.72f + 0.28f * glow),
-                            Color(0xFF715524).copy(alpha = 0.60f),
-                        ),
-                    ),
-                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                    color = if (glow > 0.05f) {
+                        LifeColors.ElectricOrange.copy(alpha = 0.72f)
+                    } else {
+                        Color(0xFFE5E0D8)
+                    },
+                    cornerRadius = CornerRadius(r, r),
                     style = Stroke(width = 1.dp.toPx()),
                 )
             }
             .pointerInput(Unit) {
                 detectTapGestures { onClick() }
             }
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 11.dp, vertical = 6.dp),
     ) {
-        Canvas(modifier = Modifier.size(12.dp)) {
+        Canvas(modifier = Modifier.size(11.dp)) {
             val cx = size.width * 0.5f
             val cy = size.height * 0.5f
-            val rOuter = size.minDimension * 0.46f
-            val rInner = size.minDimension * 0.18f
+            val rOuter = size.minDimension * 0.48f
+            val rInner = size.minDimension * 0.20f
             val star = Path().apply {
                 for (i in 0 until 8) {
                     val a = -PI / 2.0 + i * (PI / 4.0)
@@ -741,68 +729,71 @@ private fun MuseumHeaderBrassBadgePill(
             }
             drawPath(
                 path = star,
-                color = Color(0xFF2B2010),
-                style = Stroke(width = 1.2.dp.toPx(), join = StrokeJoin.Round),
+                color = LifeColors.ElectricOrange,
             )
         }
         Text(
-            text = "$unlockedCount 枚",
-            color = Color(0xFF2B2010),
-            fontFamily = LifeFonts.TechMono,
+            text = "徽章 $unlockedCount",
+            color = Color(0xFF232220),
+            fontFamily = LifeFonts.DisplaySerif,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 11.sp,
-            letterSpacing = 0.5.sp,
+            fontSize = 11.5.sp,
+            letterSpacing = 0.3.sp,
         )
     }
 }
 
 /**
- * 顶部展墙右上角：极简策展印章图标（点击开启设置 AstrolabeWatchOverlay）。
+ * 顶部照片墙右上角：清爽奶白亚克力设置按钮（点击开启设置 AstrolabeWatchOverlay）。
  */
 @Composable
 private fun MuseumCuratorSealButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(6.dp)
+    val shape = RoundedCornerShape(999.dp)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(30.dp)
+            .size(32.dp)
             .clip(shape)
             .drawBehind {
-                drawRoundRect(
-                    color = Color(0xFF2A2520).copy(alpha = 0.90f),
-                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
-                )
-                drawRoundRect(
-                    color = Color(0xFFC5A25E).copy(alpha = 0.65f),
-                    topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
-                    size = size.copy(
-                        width = size.width - 2.dp.toPx(),
-                        height = size.height - 2.dp.toPx(),
+                val r = size.minDimension * 0.5f
+                drawCircle(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFFFFFFFF),
+                            Color(0xFFF6F4F0),
+                        ),
                     ),
-                    cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
-                    style = Stroke(width = 0.9.dp.toPx()),
+                    radius = r,
+                )
+                drawCircle(
+                    color = Color(0xFFE5E0D8),
+                    radius = r - 0.5.dp.toPx(),
+                    style = Stroke(width = 1.dp.toPx()),
                 )
             }
             .pointerInput(Unit) {
                 detectTapGestures { onClick() }
             },
     ) {
-        // 极简策展印章星盘纹饰
-        Canvas(modifier = Modifier.size(16.dp)) {
-            val cx = size.width * 0.5f
-            val cy = size.height * 0.5f
-            val gold = Color(0xFFE0C58B)
-            val sw = 1.25.dp.toPx()
-            drawCircle(gold, radius = size.minDimension * 0.38f, center = Offset(cx, cy), style = Stroke(width = sw))
-            drawCircle(gold, radius = 1.6.dp.toPx(), center = Offset(cx, cy))
-            // 四向刻度指针
-            drawLine(gold, Offset(cx, 0.8.dp.toPx()), Offset(cx, 3.2.dp.toPx()), sw, cap = StrokeCap.Round)
-            drawLine(gold, Offset(cx, size.height - 3.2.dp.toPx()), Offset(cx, size.height - 0.8.dp.toPx()), sw, cap = StrokeCap.Round)
-            drawLine(gold, Offset(0.8.dp.toPx(), cy), Offset(3.2.dp.toPx(), cy), sw, cap = StrokeCap.Round)
-            drawLine(gold, Offset(size.width - 3.2.dp.toPx(), cy), Offset(size.width - 0.8.dp.toPx(), cy), sw, cap = StrokeCap.Round)
+        // 极简现代调节滑块图标（Sliders）
+        Canvas(modifier = Modifier.size(15.dp)) {
+            val ink = Color(0xFF2B2A28)
+            val sw = 1.35.dp.toPx()
+            val y1 = size.height * 0.28f
+            val y2 = size.height * 0.72f
+            val xLeft = 1.2.dp.toPx()
+            val xRight = size.width - 1.2.dp.toPx()
+            drawLine(ink, Offset(xLeft, y1), Offset(xRight, y1), sw, cap = StrokeCap.Round)
+            drawLine(ink, Offset(xLeft, y2), Offset(xRight, y2), sw, cap = StrokeCap.Round)
+            // 滑块圆点
+            val dotR = 2.0.dp.toPx()
+            drawCircle(Color.White, radius = dotR, center = Offset(size.width * 0.34f, y1))
+            drawCircle(ink, radius = dotR, center = Offset(size.width * 0.34f, y1), style = Stroke(width = sw))
+            drawCircle(Color.White, radius = dotR, center = Offset(size.width * 0.68f, y2))
+            drawCircle(LifeColors.ElectricOrange, radius = dotR, center = Offset(size.width * 0.68f, y2), style = Stroke(width = sw))
         }
     }
 }

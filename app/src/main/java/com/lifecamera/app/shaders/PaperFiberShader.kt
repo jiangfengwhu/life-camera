@@ -9,9 +9,9 @@ import androidx.compose.ui.graphics.ShaderBrush
 import org.intellij.lang.annotations.Language
 
 /**
- * 程序化 AGSL 暖白无酸棉纸着色器：
+ * 程序化 AGSL 日光奶油白画册纸着色器：
  * - 多向棉质短纤维纹理（水平与斜向交织）
- * - 响应台灯方向与陀螺仪的微凹凸纸张颗粒（micro-tooth）
+ * - 响应日光方向与陀螺仪的微凹凸纸张颗粒（micro-tooth）
  * - 四周轻压痕（deboss）与柔光倒角边沿
  */
 object PaperFiberShader {
@@ -71,30 +71,30 @@ object PaperFiberShader {
             ));
             float ndotl = clamp(dot(normal, lightDir), 0.0, 1.0);
 
-            // 暖白无酸棉纸基色
-            float3 cottonCrisp = float3(0.962, 0.941, 0.902);
-            float3 cottonWarm  = float3(0.934, 0.901, 0.846);
+            // 清透日光奶油白画册纸基色（轻盈不发黄）
+            float3 cottonCrisp = float3(0.988, 0.984, 0.976);
+            float3 cottonWarm  = float3(0.976, 0.968, 0.954);
             float3 baseColor = mix(cottonCrisp, cottonWarm, clamp(uWarmth, 0.0, 1.0));
 
-            // 纤维暗斑与微光起伏
-            float fiberMod = (h - 0.5) * 0.048;
-            float3 col = baseColor * (0.935 + 0.085 * ndotl) + float3(fiberMod, fiberMod * 0.95, fiberMod * 0.86);
+            // 细腻纸面纤维起伏
+            float fiberMod = (h - 0.5) * 0.026;
+            float3 col = baseColor * (0.965 + 0.045 * ndotl) + float3(fiberMod, fiberMod * 0.98, fiberMod * 0.96);
 
             // 纸张边缘轻压痕（deboss）与柔光收边
             float debossAmt = clamp(uDeboss, 0.0, 1.0);
             float edgePx = min(min(fragCoord.x, res.x - fragCoord.x), min(fragCoord.y, res.y - fragCoord.y));
-            float insetTrough = exp(-pow((edgePx - 9.0) * 0.22, 2.0)) * 0.028 * debossAmt;
-            float outerRimShade = smoothstep(7.0, 0.0, edgePx) * 0.045 * debossAmt;
-            float topLeftCatch = (smoothstep(6.0, 0.0, fragCoord.y) + smoothstep(6.0, 0.0, fragCoord.x)) * 0.022 * debossAmt;
-            float bottomRightShade = (smoothstep(6.0, 0.0, res.y - fragCoord.y) + smoothstep(6.0, 0.0, res.x - fragCoord.x)) * 0.032 * debossAmt;
+            float insetTrough = exp(-pow((edgePx - 9.0) * 0.22, 2.0)) * 0.018 * debossAmt;
+            float outerRimShade = smoothstep(7.0, 0.0, edgePx) * 0.028 * debossAmt;
+            float topLeftCatch = (smoothstep(6.0, 0.0, fragCoord.y) + smoothstep(6.0, 0.0, fragCoord.x)) * 0.018 * debossAmt;
+            float bottomRightShade = (smoothstep(6.0, 0.0, res.y - fragCoord.y) + smoothstep(6.0, 0.0, res.x - fragCoord.x)) * 0.020 * debossAmt;
 
             col -= float3(insetTrough + outerRimShade + bottomRightShade);
             col += float3(topLeftCatch);
 
-            // 左上角柔和台灯光晕呼吸感
+            // 左上角清透日光晕
             float2 lampPos = float2(0.18 + uTilt.x * 0.06, 0.12 + uTilt.y * 0.06);
             float lampDist = length(uv - lampPos);
-            col += float3(0.028, 0.021, 0.012) * exp(-lampDist * lampDist * 2.2);
+            col += float3(0.016, 0.015, 0.012) * exp(-lampDist * lampDist * 2.2);
 
             return half4(half3(clamp(col, 0.0, 1.0)), half(1.0));
         }

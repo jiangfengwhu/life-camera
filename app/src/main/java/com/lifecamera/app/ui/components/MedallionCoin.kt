@@ -381,7 +381,7 @@ private fun MedallionEngravedBackFace(
             modifier = Modifier.padding(horizontal = 18.dp),
         ) {
             Text(
-                text = "场景印记 · ${rarity.displayName}",
+                text = "人生相机 · ${rarity.displayName}",
                 color = inkColor.copy(alpha = 0.78f),
                 fontFamily = LifeFonts.DisplaySerif,
                 fontWeight = FontWeight.Medium,
