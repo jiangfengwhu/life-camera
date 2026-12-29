@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
+import com.lifecamera.app.audio.TactileAcousticContract
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.shaders.FocusGearRingShader
 import com.lifecamera.app.shaders.KnurledCylinderWheelShader
@@ -202,7 +203,7 @@ internal fun ProElectricPurpleLutWheel(
     val shader = remember { KnurledCylinderWheelShader.createRuntimeShaderOrNull() }
     val shaderBrush = remember(shader) { shader?.let(::ShaderBrush) }
 
-    fun checkDetentCrossing(angleRad: Float) {
+    fun checkDetentCrossing(angleRad: Float, velocityNormalized: Float = 0.28f) {
         val nextIdx = CameraMotionTokens.wheelAngleToDetentIndex(
             angleRad = angleRad,
             detentStepRad = CameraMotionTokens.PURPLE_WHEEL_DETENT_RAD,
@@ -211,7 +212,7 @@ internal fun ProElectricPurpleLutWheel(
             val delta = nextIdx - lastDetentIndex
             lastDetentIndex = nextIdx
             onStepStyle(if (delta > 0) 1 else -1)
-            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.62f)
+            tactile.playKnurledWheelTick(velocityNormalized)
         }
     }
 
@@ -237,7 +238,11 @@ internal fun ProElectricPurpleLutWheel(
                         // 维护本地累计角度避免高刷下并发 snapTo 读取旧值导致竞态发涩
                         dragAngle += deltaRad
                         val targetAngle = dragAngle
-                        checkDetentCrossing(targetAngle)
+                        val normVel = TactileAcousticContract.normalizeDragVelocity(
+                            velocityMagnitude = dragAmount * 60f,
+                            referenceMax = 1800f,
+                        )
+                        checkDetentCrossing(targetAngle, normVel)
                         scope.launch {
                             wheelAngleAnim.snapTo(targetAngle)
                         }
@@ -251,7 +256,11 @@ internal fun ProElectricPurpleLutWheel(
                                     initialVelocity = initialRadVel,
                                     animationSpec = CameraMotionTokens.WheelFlingDecay,
                                 ) {
-                                    checkDetentCrossing(value)
+                                    val decayVelNorm = TactileAcousticContract.normalizeDragVelocity(
+                                        velocityMagnitude = velocity,
+                                        referenceMax = 14f,
+                                    )
+                                    checkDetentCrossing(value, decayVelNorm)
                                 }
                             }
                             val snapped = CameraMotionTokens.snapWheelAngleToDetent(
@@ -262,7 +271,7 @@ internal fun ProElectricPurpleLutWheel(
                                 targetValue = snapped,
                                 animationSpec = CameraMotionTokens.WheelDetentSnapSpring,
                             ) {
-                                checkDetentCrossing(value)
+                                checkDetentCrossing(value, 0.22f)
                             }
                             activeGlowAnim.animateTo(0.18f, tween(180))
                             onScrollActiveChanged(false)
@@ -393,7 +402,7 @@ internal fun ProAmberVerticalExposureWheel(
     val shader = remember { KnurledCylinderWheelShader.createRuntimeShaderOrNull() }
     val shaderBrush = remember(shader) { shader?.let(::ShaderBrush) }
 
-    fun checkDetentCrossing(angleRad: Float) {
+    fun checkDetentCrossing(angleRad: Float, velocityNormalized: Float = 0.30f) {
         val nextIdx = CameraMotionTokens.wheelAngleToDetentIndex(
             angleRad = angleRad,
             detentStepRad = CameraMotionTokens.AMBER_WHEEL_DETENT_RAD,
@@ -404,7 +413,7 @@ internal fun ProAmberVerticalExposureWheel(
             // 向上滑增加曝光，向下滑降低曝光
             val step = if (delta < 0) 1 else -1
             if (onStepExposure(step)) {
-                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.65f)
+                tactile.playKnurledWheelTick(velocityNormalized)
             }
         }
     }
@@ -431,7 +440,11 @@ internal fun ProAmberVerticalExposureWheel(
                         // 维护本地累计角度避免高刷下并发 snapTo 读取旧值导致竞态发涩
                         dragAngle += deltaRad
                         val targetAngle = dragAngle
-                        checkDetentCrossing(targetAngle)
+                        val normVel = TactileAcousticContract.normalizeDragVelocity(
+                            velocityMagnitude = dy * 60f,
+                            referenceMax = 1600f,
+                        )
+                        checkDetentCrossing(targetAngle, normVel)
                         scope.launch {
                             wheelAngleAnim.snapTo(targetAngle)
                         }
@@ -445,7 +458,11 @@ internal fun ProAmberVerticalExposureWheel(
                                     initialVelocity = initialRadVel,
                                     animationSpec = CameraMotionTokens.WheelFlingDecay,
                                 ) {
-                                    checkDetentCrossing(value)
+                                    val decayVelNorm = TactileAcousticContract.normalizeDragVelocity(
+                                        velocityMagnitude = velocity,
+                                        referenceMax = 14f,
+                                    )
+                                    checkDetentCrossing(value, decayVelNorm)
                                 }
                             }
                             val snapped = CameraMotionTokens.snapWheelAngleToDetent(
@@ -456,7 +473,7 @@ internal fun ProAmberVerticalExposureWheel(
                                 targetValue = snapped,
                                 animationSpec = CameraMotionTokens.WheelDetentSnapSpring,
                             ) {
-                                checkDetentCrossing(value)
+                                checkDetentCrossing(value, 0.24f)
                             }
                             activeGlowAnim.animateTo(0.36f, tween(180))
                             onScrollActiveChanged(false)
@@ -908,10 +925,14 @@ internal fun ProVerticalZoomSlider(
                                 maxZoom = activeRange.endInclusive,
                             )
                             scope.launch { slideAnim.snapTo(nextProgress) }
+                            val zoomVelNorm = TactileAcousticContract.normalizeDragVelocity(
+                                velocityMagnitude = delta.y * 60f,
+                                referenceMax = 1400f,
+                            )
                             if (ProZoomSliderContract.didCrossKeyDetent(lastAppliedRatio, nextRatio)) {
-                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.62f)
+                                tactile.playKnurledWheelTick((zoomVelNorm + 0.35f).coerceIn(0.45f, 1f))
                             } else if (ProZoomSliderContract.didCrossTactileTick(lastAppliedRatio, nextRatio)) {
-                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.45f)
+                                tactile.playKnurledWheelTick(zoomVelNorm)
                             }
                             lastAppliedRatio = nextRatio
                             latestOnZoomChange(nextRatio)
@@ -1641,7 +1662,11 @@ internal fun ProManualFocusGearOverlay(
                                 val toothIdx = (nextAngle / (2.0 * PI / 24.0)).roundToInt()
                                 if (toothIdx != lastToothIndex) {
                                     lastToothIndex = toothIdx
-                                    tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.42f)
+                                    val focusVelNorm = TactileAcousticContract.normalizeDragVelocity(
+                                        velocityMagnitude = delta * 60f,
+                                        referenceMax = 12f,
+                                    )
+                                    tactile.playKnurledWheelTick(focusVelNorm)
                                 }
                             }
                         }

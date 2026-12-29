@@ -221,10 +221,11 @@ fun DualFormCameraHost(
             scope.launch {
                 val copied = withContext(Dispatchers.IO) { PhotoStorage.copyFromUri(context, uri) }
                 if (copied != null) {
-                    tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK)
                     if (isProInteractive) {
+                        tactile.playProLeafShutter()
                         playProShutterPulse(shutterCurtainAlpha, viewfinderPulseAlpha)
                     } else {
+                        tactile.playPicoShutter()
                         playPicoShutterPulse(shutterCurtainAlpha, viewfinderPulseAlpha)
                     }
                     tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.85f)
@@ -528,7 +529,11 @@ fun DualFormCameraHost(
         }
 
         if (session.hasActiveHardwareCapture()) {
-            tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.HEAVY_THUD)
+            if (inPro) {
+                tactile.playProLeafShutter()
+            } else {
+                tactile.playPicoShutter()
+            }
             val pulseJob = scope.launch {
                 if (inPro) {
                     playProShutterPulse(shutterCurtainAlpha, viewfinderPulseAlpha)

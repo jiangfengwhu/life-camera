@@ -414,7 +414,8 @@ fun DarkroomContactSheetDrawer(
                                     if (target <= 0.01f) {
                                         onDismiss()
                                     } else {
-                                        tactile.haptic(HapticCue.TICK)
+                                        val isExpandedLatch = target >= ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - 0.05f
+                                        tactile.playDarkroomDrawerLatch(expanded = isExpandedLatch)
                                         sheetFractionAnim.animateTo(
                                             targetValue = target,
                                             animationSpec = ContactSheetDrawerPhysics.DrawerSpring,
@@ -432,6 +433,8 @@ fun DarkroomContactSheetDrawer(
                                     if (target <= 0.01f) {
                                         onDismiss()
                                     } else {
+                                        val isExpandedLatch = target >= ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - 0.05f
+                                        tactile.playDarkroomDrawerLatch(expanded = isExpandedLatch)
                                         sheetFractionAnim.animateTo(
                                             targetValue = target,
                                             animationSpec = ContactSheetDrawerPhysics.DrawerSpring,

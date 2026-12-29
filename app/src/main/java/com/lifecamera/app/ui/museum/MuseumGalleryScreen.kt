@@ -231,7 +231,7 @@ fun MuseumGalleryScreen(
         val changed = clampedTarget != safeIndex
         settlingTargetIndex = clampedTarget
         if (changed) {
-            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.78f)
+            tactile.playDeckCardDetent()
             onCurrentIndexChange(clampedTarget)
         }
         activeSnapJob?.cancel()
