@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -59,6 +60,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
+import com.lifecamera.app.LifeCameraApplication
 import com.lifecamera.app.camera.ViewfinderAspectContract
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PhotoRarity
@@ -884,8 +888,18 @@ fun MuseumArtworkFrame(
                 } else {
                     null
                 }
+                val frameContext = LocalContext.current
+                val decodePx = LifeCameraApplication.activeCacheBudget.maxDisplayDecodePx
+                val artworkRequest = remember(record.photoPath, decodePx) {
+                    ImageRequest.Builder(frameContext)
+                        .data(File(record.photoPath))
+                        .size(decodePx)
+                        .precision(Precision.INEXACT)
+                        .crossfade(false)
+                        .build()
+                }
                 AsyncImage(
-                    model = File(record.photoPath),
+                    model = artworkRequest,
                     contentDescription = "相框照片",
                     contentScale = ContentScale.Crop,
                     colorFilter = developColorFilter,

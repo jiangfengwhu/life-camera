@@ -5414,6 +5414,106 @@ class LifeCameraUnitTest {
         }
     }
 
+    @Test
+    fun round25ImageCacheBudgetAndPrefetchContractCoversTiersBoundariesAndTrimLevels() {
+        val contract = com.lifecamera.app.data.ImageCacheBudgetContract
+
+        // 1. 低内存设备（isLowRamDevice = true 或 memoryClassMb <= 192）自动收紧至 0.15 / 32MB / 1440px
+        val lowRamByFlag = contract.computeCacheBudget(memoryClassMb = 512, isLowRamDevice = true)
+        assertEquals(0.15, lowRamByFlag.memoryCachePercent, 1e-6)
+        assertEquals(32L * 1024L * 1024L, lowRamByFlag.diskCacheMaxBytes)
+        assertEquals(1440, lowRamByFlag.maxDisplayDecodePx)
+
+        val lowRamByClass = contract.computeCacheBudget(memoryClassMb = 192, isLowRamDevice = false)
+        assertEquals(lowRamByFlag, lowRamByClass)
+
+        // 2. 异常 / 零 / 负数 memoryClassMb 安全兜底至低内存保守档位
+        for (invalidMb in listOf(0, -1, -256, Int.MIN_VALUE)) {
+            val fallback = contract.computeCacheBudget(memoryClassMb = invalidMb, isLowRamDevice = false)
+            assertEquals("异常 memoryClassMb=$invalidMb 必须兜底至低内存预算", lowRamByFlag, fallback)
+        }
+
+        // 3. 标准内存档位（193..383MB）介于低内存与旗舰之间
+        val standard = contract.computeCacheBudget(memoryClassMb = 256, isLowRamDevice = false)
+        assertTrue(standard.memoryCachePercent in 0.15..0.22)
+        assertTrue(standard.diskCacheMaxBytes in (32L * 1024L * 1024L)..(64L * 1024L * 1024L))
+        assertTrue(standard.maxDisplayDecodePx in 1440..2048)
+
+        // 4. 旗舰设备（>= 384MB）开放至 0.22 / 64MB / 2048px
+        val flagship384 = contract.computeCacheBudget(memoryClassMb = 384, isLowRamDevice = false)
+        assertEquals(0.22, flagship384.memoryCachePercent, 1e-6)
+        assertEquals(64L * 1024L * 1024L, flagship384.diskCacheMaxBytes)
+        assertEquals(2048, flagship384.maxDisplayDecodePx)
+        assertEquals(flagship384, contract.computeCacheBudget(memoryClassMb = 1024, isLowRamDevice = false))
+
+        // 5. 3D 星海卡组 ±2 邻近预取顺序（+1, -1, +2, -2）与全边界覆盖
+        assertEquals(listOf(4, 2, 5, 1), contract.computeDeckPrefetchIndices(currentIndex = 3, totalCount = 10))
+        assertEquals(listOf(1, 2), contract.computeDeckPrefetchIndices(currentIndex = 0, totalCount = 5))
+        assertEquals(listOf(3, 2), contract.computeDeckPrefetchIndices(currentIndex = 4, totalCount = 5))
+        assertEquals(listOf(2, 0), contract.computeDeckPrefetchIndices(currentIndex = 1, totalCount = 3))
+        assertTrue(contract.computeDeckPrefetchIndices(currentIndex = 0, totalCount = 1).isEmpty())
+        assertTrue(contract.computeDeckPrefetchIndices(currentIndex = 0, totalCount = 0).isEmpty())
+        assertTrue(contract.computeDeckPrefetchIndices(currentIndex = -1, totalCount = 5).isEmpty())
+        assertTrue(contract.computeDeckPrefetchIndices(currentIndex = 5, totalCount = 5).isEmpty())
+        assertTrue(contract.computeDeckPrefetchIndices(currentIndex = 2, totalCount = 5, radius = 0).isEmpty())
+        assertTrue(contract.computeDeckPrefetchIndices(currentIndex = 2, totalCount = 5, radius = -2).isEmpty())
+
+        // 6. onTrimMemory 分级释放动作映射
+        val trimNone = com.lifecamera.app.data.CacheTrimAction.NONE
+        val trimHalf = com.lifecamera.app.data.CacheTrimAction.TRIM_HALF
+        val trimClear = com.lifecamera.app.data.CacheTrimAction.CLEAR_MEMORY_CACHE
+        assertEquals(trimNone, contract.resolveTrimMemoryAction(-1))
+        assertEquals(trimNone, contract.resolveTrimMemoryAction(0))
+        assertEquals(trimNone, contract.resolveTrimMemoryAction(contract.TRIM_MEMORY_RUNNING_MODERATE))
+        assertEquals(trimHalf, contract.resolveTrimMemoryAction(contract.TRIM_MEMORY_RUNNING_LOW))
+        assertEquals(trimHalf, contract.resolveTrimMemoryAction(contract.TRIM_MEMORY_UI_HIDDEN))
+        assertEquals(trimHalf, contract.resolveTrimMemoryAction(contract.TRIM_MEMORY_BACKGROUND))
+        assertEquals(trimClear, contract.resolveTrimMemoryAction(contract.TRIM_MEMORY_RUNNING_CRITICAL))
+        assertEquals(trimClear, contract.resolveTrimMemoryAction(contract.TRIM_MEMORY_MODERATE))
+        assertEquals(trimClear, contract.resolveTrimMemoryAction(contract.TRIM_MEMORY_COMPLETE))
+    }
+
+    @Test
+    fun round25ColdStartManifestThemeAndDeckPrefetchWiringAudit() {
+        val manifestSrc = File("src/main/AndroidManifest.xml").readText()
+        val themesSrc = File("src/main/res/values/themes.xml").readText()
+        val appSrc = File("src/main/java/com/lifecamera/app/LifeCameraApplication.kt").readText()
+        val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+        val frameSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
+
+        assertTrue(
+            "AndroidManifest.xml 必须注册 .LifeCameraApplication",
+            manifestSrc.contains("android:name=\".LifeCameraApplication\""),
+        )
+        assertTrue(
+            "themes.xml 冷启动 windowBackground 必须为纯黑 #010102 防白闪",
+            themesSrc.contains("android:windowBackground") && themesSrc.contains("#010102"),
+        )
+        assertTrue(
+            "LifeCameraApplication 必须实现 ImageLoaderFactory 并接入 ImageCacheBudgetContract、onTrimMemory 与 onLowMemory",
+            appSrc.contains("ImageLoaderFactory") &&
+                appSrc.contains("ImageCacheBudgetContract.computeCacheBudget") &&
+                appSrc.contains("ImageCacheBudgetContract.DISK_CACHE_DIR_NAME") &&
+                appSrc.contains("respectCacheHeaders(false)") &&
+                appSrc.contains("override fun onTrimMemory") &&
+                appSrc.contains("override fun onLowMemory"),
+        )
+        assertTrue(
+            "MuseumGalleryScreen.kt 必须接入 3D 卡组 ±2 静默预取与 imageLoader.enqueue",
+            gallerySrc.contains("ImageCacheBudgetContract.computeDeckPrefetchIndices") &&
+                gallerySrc.contains("imageLoader.enqueue("),
+        )
+        assertTrue(
+            "MuseumArtworkFrame.kt 必须与预取管线对齐 maxDisplayDecodePx",
+            frameSrc.contains("LifeCameraApplication.activeCacheBudget.maxDisplayDecodePx"),
+        )
+        for (src in listOf(appSrc, gallerySrc, frameSrc)) {
+            for (forbidden in listOf("fadeIn(", "fadeOut(", "Crossfade(")) {
+                assertFalse("严禁出现 $forbidden", src.contains(forbidden))
+            }
+        }
+    }
+
     /** 提取以指定 `{` 索引开始的配对大括号代码块，用于静态审计绘制热路径零分配。 */
     private fun extractBraceBlock(source: String, openBraceIndex: Int): String {
         var depth = 0
