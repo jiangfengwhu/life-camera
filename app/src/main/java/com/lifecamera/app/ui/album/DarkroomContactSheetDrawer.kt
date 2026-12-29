@@ -48,6 +48,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -79,6 +80,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -103,6 +111,7 @@ import com.lifecamera.app.data.LocalAlbumBucket
 import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.LocalAlbumRepository
 import com.lifecamera.app.data.ThumbnailDecodeSize
+import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.camera.DualCameraResilienceContract
 import com.lifecamera.app.ui.camera.PermissionUiState
 import com.lifecamera.app.ui.theme.LifeFonts
@@ -979,21 +988,35 @@ private fun DarkroomDrawerHeader(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .clip(PillShape)
-                        .background(SheetChipBg)
-                        .border(0.75.dp, SheetHairline, PillShape)
+                        .minimumInteractiveComponentSize()
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            contentDescription = "打开系统相册选择照片"
+                            onClick(label = DarkroomCopyContract.SYSTEM_PICKER_SHORT) {
+                                onLaunchSystemPicker()
+                                true
+                            }
+                        }
                         .pointerInput(Unit) {
                             detectTapGestures { onLaunchSystemPicker() }
-                        }
-                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                        },
                 ) {
-                    Text(
-                        text = DarkroomCopyContract.SYSTEM_PICKER_SHORT,
-                        color = SheetTitleInk.copy(alpha = 0.88f),
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp,
-                        letterSpacing = 0.3.sp,
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(PillShape)
+                            .background(SheetChipBg)
+                            .border(0.75.dp, SheetHairline, PillShape)
+                            .padding(horizontal = 13.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = DarkroomCopyContract.SYSTEM_PICKER_SHORT,
+                            color = SheetTitleInk.copy(alpha = 0.88f),
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp,
+                            letterSpacing = 0.3.sp,
+                        )
+                    }
                 }
             }
         }
@@ -1047,41 +1070,58 @@ private fun DarkroomAlbumBucketBar(
                 animationSpec = BucketColorSpring,
                 label = "bucket_count_${bucket.id}",
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            val bucketDesc = "${bucket.displayName}相簿，共 ${bucket.count} 张，${if (active) "当前已选中" else "点击筛选"}"
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .graphicsLayer {
-                        scaleX = chipScale
-                        scaleY = chipScale
+                    .minimumInteractiveComponentSize()
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Tab
+                        selected = active
+                        contentDescription = bucketDesc
+                        stateDescription = if (active) "已选中" else "未选中"
+                        onClick(label = "筛选${bucket.displayName}") {
+                            onSelectBucket(bucket.id)
+                            true
+                        }
                     }
-                    .clip(PillShape)
-                    .background(bg)
-                    .border(if (active) 0.75.dp else 0.5.dp, borderCol, PillShape)
                     .pointerInput(bucket.id) {
                         detectTapGestures { onSelectBucket(bucket.id) }
-                    }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    },
             ) {
-                Text(
-                    text = bucket.displayName,
-                    color = textCol,
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                    fontSize = 11.5.sp,
-                    letterSpacing = 0.2.sp,
-                )
-                Text(
-                    text = bucket.count.toString(),
-                    color = countCol,
-                    style = TextStyle(
-                        fontFamily = LifeFonts.TechMono,
-                        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
-                        fontSize = 10.sp,
-                        letterSpacing = 0.3.sp,
-                        fontFeatureSettings = "tnum",
-                    ),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = chipScale
+                            scaleY = chipScale
+                        }
+                        .clip(PillShape)
+                        .background(bg)
+                        .border(if (active) 0.75.dp else 0.5.dp, borderCol, PillShape)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = bucket.displayName,
+                        color = textCol,
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        fontSize = 11.5.sp,
+                        letterSpacing = 0.2.sp,
+                    )
+                    Text(
+                        text = bucket.count.toString(),
+                        color = countCol,
+                        style = TextStyle(
+                            fontFamily = LifeFonts.TechMono,
+                            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.3.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
+                    )
+                }
             }
         }
     }
@@ -1111,21 +1151,35 @@ private fun DarkroomPartialAccessBanner(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .clip(PillShape)
-                .background(SheetChipActiveBg)
-                .border(0.5.dp, SheetTopRimHighlight.copy(alpha = 0.24f), PillShape)
+                .minimumInteractiveComponentSize()
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = "管理已授权的照片范围"
+                    onClick(label = DarkroomCopyContract.PARTIAL_ACCESS_ACTION) {
+                        onManageMore()
+                        true
+                    }
+                }
                 .pointerInput(Unit) {
                     detectTapGestures { onManageMore() }
-                }
-                .padding(horizontal = 11.dp, vertical = 4.5.dp),
+                },
         ) {
-            Text(
-                text = DarkroomCopyContract.PARTIAL_ACCESS_ACTION,
-                color = SheetTitleInk,
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Medium,
-                fontSize = 11.sp,
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(PillShape)
+                    .background(SheetChipActiveBg)
+                    .border(0.5.dp, SheetTopRimHighlight.copy(alpha = 0.24f), PillShape)
+                    .padding(horizontal = 11.dp, vertical = 4.5.dp),
+            ) {
+                Text(
+                    text = DarkroomCopyContract.PARTIAL_ACCESS_ACTION,
+                    color = SheetTitleInk,
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.sp,
+                )
+            }
         }
     }
 }
@@ -1181,28 +1235,47 @@ private fun GridDensityToggleChip(
     columnCount: Int,
     onToggle: () -> Unit,
 ) {
+    val densityDesc = AccessibilitySemanticsContract.buildCameraControlDescription(
+        controlName = "暗房网格密度",
+        stateLabel = "当前每行 $columnCount 列，点击切换",
+    )
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .clip(PillShape)
-            .background(SheetChipBg)
-            .border(0.75.dp, SheetHairline, PillShape)
+            .minimumInteractiveComponentSize()
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = densityDesc
+                stateDescription = "$columnCount 列"
+                onClick(label = "切换网格列数") {
+                    onToggle()
+                    true
+                }
+            }
             .pointerInput(columnCount) {
                 detectTapGestures { onToggle() }
-            }
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            },
     ) {
-        Text(
-            text = if (columnCount == 3) "3 列" else "4 列",
-            color = SheetMutedInk,
-            style = TextStyle(
-                fontFamily = LifeFonts.TechMono,
-                fontWeight = FontWeight.Medium,
-                fontSize = 10.5.sp,
-                letterSpacing = 0.45.sp,
-                fontFeatureSettings = "tnum",
-            ),
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .clip(PillShape)
+                .background(SheetChipBg)
+                .border(0.75.dp, SheetHairline, PillShape)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+        ) {
+            Text(
+                text = if (columnCount == 3) "3 列" else "4 列",
+                color = SheetMutedInk,
+                style = TextStyle(
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 10.5.sp,
+                    letterSpacing = 0.45.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+            )
+        }
     }
 }
 
@@ -1278,6 +1351,13 @@ private fun ContactSheetPhotoTile(
             .crossfade(false)
             .build()
     }
+    val tileAccessibilityDesc = remember(photo.dateTakenMillis, photo.bucketName, isImported) {
+        val dateText = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+            .format(java.util.Date(photo.dateTakenMillis))
+        val bucketPart = photo.bucketName.takeIf { it.isNotBlank() }?.let { "，$it" }.orEmpty()
+        val importStatus = if (isImported) "已加入画廊" else "点击导入画廊"
+        "相册底片，$dateText$bucketPart，$importStatus"
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1289,6 +1369,14 @@ private fun ContactSheetPhotoTile(
             }
             .clip(ContactSheetTileShape)
             .background(ContactSheetTileSlotBg)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = tileAccessibilityDesc
+                onClick(label = if (isImported) "重新导入底片" else "导入画廊") {
+                    onClick()
+                    true
+                }
+            }
             .pointerInput(photo.mediaId) {
                 detectTapGestures(
                     onPress = {
@@ -1306,7 +1394,7 @@ private fun ContactSheetPhotoTile(
     ) {
         AsyncImage(
             model = request,
-            contentDescription = "相册底片",
+            contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
@@ -1428,8 +1516,17 @@ private fun DarkroomPermissionPrompt(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(PillShape)
                     .background(Color(0xFFF2F4FA))
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = primaryCtaText
+                        onClick(label = primaryCtaText) {
+                            if (isPermanentlyDenied) onOpenAppSettings() else onRequestPermission()
+                            true
+                        }
+                    }
                     .pointerInput(isPermanentlyDenied) {
                         detectTapGestures {
                             if (isPermanentlyDenied) onOpenAppSettings() else onRequestPermission()
@@ -1450,9 +1547,18 @@ private fun DarkroomPermissionPrompt(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(PillShape)
                     .background(SheetChipBg)
                     .border(0.75.dp, SheetHairline, PillShape)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = DarkroomCopyContract.PERMISSION_SECONDARY_CTA
+                        onClick(label = DarkroomCopyContract.PERMISSION_SECONDARY_CTA) {
+                            onLaunchSystemPicker()
+                            true
+                        }
+                    }
                     .pointerInput(Unit) {
                         detectTapGestures { onLaunchSystemPicker() }
                     }
@@ -1522,8 +1628,17 @@ private fun DarkroomEmptyAlbumState(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(PillShape)
                         .background(Color(0xFFF2F4FA))
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            contentDescription = DarkroomCopyContract.EMPTY_SHOW_ALL_CTA
+                            onClick(label = DarkroomCopyContract.EMPTY_SHOW_ALL_CTA) {
+                                onShowAllBuckets()
+                                true
+                            }
+                        }
                         .pointerInput(Unit) {
                             detectTapGestures { onShowAllBuckets() }
                         }
@@ -1543,9 +1658,18 @@ private fun DarkroomEmptyAlbumState(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(PillShape)
                     .background(SheetChipActiveBg)
                     .border(0.75.dp, SheetTopRimHighlight.copy(alpha = 0.24f), PillShape)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = DarkroomCopyContract.EMPTY_PICKER_CTA
+                        onClick(label = DarkroomCopyContract.EMPTY_PICKER_CTA) {
+                            onLaunchSystemPicker()
+                            true
+                        }
+                    }
                     .pointerInput(Unit) {
                         detectTapGestures { onLaunchSystemPicker() }
                     }

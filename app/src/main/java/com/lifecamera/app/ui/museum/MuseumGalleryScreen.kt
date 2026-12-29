@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +72,13 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -95,6 +103,7 @@ import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import com.lifecamera.app.shaders.museumSpotlightBackground
 import com.lifecamera.app.shaders.photoAmbientAuraOverlay
 import com.lifecamera.app.shaders.starlightHeadlinerBackground
+import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.album.DarkroomFilmRailHandleVisual
 import com.lifecamera.app.ui.theme.LifeFonts
@@ -698,6 +707,27 @@ fun MuseumGalleryScreen(
                             val plaqueAlpha = (1f - absDelta * 1.15f).coerceIn(0f, 1f)
                             val isDeveloping = record.id == developingRecordId && !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)
                             val isCenterSlot = slotIndex == centerSlot && absDelta < 0.28f
+                            val cardAccessibilityDesc = remember(
+                                slotIndex,
+                                memories.size,
+                                record.title,
+                                record.rating?.resolvedRarity(),
+                                record.stampText,
+                                record.timestampMillis,
+                            ) {
+                                val rarityLabel = record.rating?.resolvedRarity()?.displayName ?: "评定中"
+                                val dateLabel = record.stampText.ifBlank {
+                                    java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+                                        .format(java.util.Date(record.timestampMillis))
+                                }
+                                AccessibilitySemanticsContract.buildDeckCardDescription(
+                                    index = slotIndex,
+                                    totalCount = memories.size,
+                                    title = record.title,
+                                    rarityLabel = rarityLabel,
+                                    dateLabel = dateLabel,
+                                )
+                            }
 
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -705,6 +735,50 @@ fun MuseumGalleryScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .zIndex(z)
+                                    .then(
+                                        if (isCenterSlot) {
+                                            Modifier.semantics(mergeDescendants = true) {
+                                                contentDescription = cardAccessibilityDesc
+                                                role = Role.Button
+                                                onClick(label = AccessibilitySemanticsContract.ACTION_OPEN_EXHIBIT_DETAIL) {
+                                                    onSelectExhibit(record)
+                                                    true
+                                                }
+                                                customActions = buildList {
+                                                    if (slotIndex > 0) {
+                                                        add(
+                                                            CustomAccessibilityAction(
+                                                                label = AccessibilitySemanticsContract.ACTION_PREVIOUS_CARD,
+                                                            ) {
+                                                                animateToSlot(slotIndex - 1)
+                                                                true
+                                                            },
+                                                        )
+                                                    }
+                                                    if (slotIndex < memories.lastIndex) {
+                                                        add(
+                                                            CustomAccessibilityAction(
+                                                                label = AccessibilitySemanticsContract.ACTION_NEXT_CARD,
+                                                            ) {
+                                                                animateToSlot(slotIndex + 1)
+                                                                true
+                                                            },
+                                                        )
+                                                    }
+                                                    add(
+                                                        CustomAccessibilityAction(
+                                                            label = AccessibilitySemanticsContract.ACTION_OPEN_EXHIBIT_DETAIL,
+                                                        ) {
+                                                            onSelectExhibit(record)
+                                                            true
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
                                     .graphicsLayer {
                                         cameraDistance = PhotoDeckPhysics.CAMERA_DISTANCE_FACTOR * density.density
                                         translationX = tx + if (memories.size <= 1) singleOverscrollX.value else 0f
@@ -816,6 +890,14 @@ fun MuseumGalleryScreen(
                                     .width(48.dp)
                                     .fillMaxHeight()
                                     .zIndex(25f)
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = AccessibilitySemanticsContract.ACTION_PREVIOUS_CARD
+                                        onClick(label = AccessibilitySemanticsContract.ACTION_PREVIOUS_CARD) {
+                                            animateToSlot(centerSlot - 1)
+                                            true
+                                        }
+                                    }
                                     .pointerInput(centerSlot) {
                                         detectTapGestures { animateToSlot(centerSlot - 1) }
                                     },
@@ -828,6 +910,14 @@ fun MuseumGalleryScreen(
                                     .width(48.dp)
                                     .fillMaxHeight()
                                     .zIndex(25f)
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = AccessibilitySemanticsContract.ACTION_NEXT_CARD
+                                        onClick(label = AccessibilitySemanticsContract.ACTION_NEXT_CARD) {
+                                            animateToSlot(centerSlot + 1)
+                                            true
+                                        }
+                                    }
                                     .pointerInput(centerSlot, memories.size) {
                                         detectTapGestures { animateToSlot(centerSlot + 1) }
                                     },
@@ -850,7 +940,16 @@ fun MuseumGalleryScreen(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(16.dp))
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = "打开暗房底片库，上滑或点击查看本地相册"
+                        onClick(label = "打开暗房底片库") {
+                            onTriggerPullUpAlbum()
+                            true
+                        }
+                    }
                     .pointerInput(Unit) {
                         detectTapGestures { onTriggerPullUpAlbum() }
                     }
@@ -1026,6 +1125,14 @@ private fun MuseumEmptyStarlightStage(
                 translationX = overscrollX
                 rotationY = clampedTiltX * 2.4f
                 rotationX = -clampedTiltY * 2.0f
+            }
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = "${GalleryEmptyStateContract.HEADLINE_TEXT}，${GalleryEmptyStateContract.SUBTITLE_TEXT}"
+                onClick(label = "开启相机") {
+                    onOpenCamera()
+                    true
+                }
             }
             .pointerInput(Unit) {
                 detectTapGestures { onOpenCamera() }
@@ -1239,7 +1346,16 @@ private fun MuseumTopPullHandle(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(16.dp))
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = "开启相机，下拉或点击拍照"
+                onClick(label = "开启相机") {
+                    onClick()
+                    true
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures { onClick() }
             }

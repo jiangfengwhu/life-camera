@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -96,6 +97,12 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -118,6 +125,7 @@ import com.lifecamera.app.shaders.CncWellChamferShader
 import com.lifecamera.app.shaders.OpticalLensTransitionShader
 import com.lifecamera.app.shaders.PicoAnodizedChassisShader
 import com.lifecamera.app.shaders.cncObsidianChassis
+import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.components.IrisShutterOverlay
 import com.lifecamera.app.ui.theme.LifeFonts
@@ -1361,10 +1369,15 @@ fun DualFormCameraHost(
                         },
                 )
 
-                // 下半区迷你卡片机 Pico 三联控制排（严格锚定至 picoControlRowTopYDp，全程随手势 1:1 同步显现与移动）
+                // 下半区迷你卡片机 Pico 三联控制排（严格锚定至 picoControlRowTopYDp，补偿 48dp 隐形热区增量使中心与 CNC 基坑 0dp 精准对齐）
+                val picoSideTouchExpansionHalfDp =
+                    ((AccessibilitySemanticsContract.MIN_TOUCH_TARGET_DP.dp - picoSideBtnDp).coerceAtLeast(0.dp)) * 0.5f
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(
+                        (28.dp - picoSideTouchExpansionHalfDp).coerceAtLeast(8.dp),
+                        Alignment.CenterHorizontally,
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = picoControlRowTopYDp, start = 20.dp, end = 20.dp)
@@ -1516,6 +1529,8 @@ fun DualFormCameraHost(
                             enabled = isProInteractive,
                             tiltX = tiltX,
                             tiltY = tiltY,
+                            accessibilityLabel = "返回随身相机",
+                            accessibilityState = "点击收起专业机身",
                             onClick = {
                                 if (!session.isCapturing) {
                                     tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
@@ -1551,6 +1566,8 @@ fun DualFormCameraHost(
                             enabled = isProInteractive,
                             tiltX = tiltX,
                             tiltY = tiltY,
+                            accessibilityLabel = "拍摄模式",
+                            accessibilityState = if (session.isManualMode) "当前手动模式" else "当前自动模式",
                             onClick = {
                                 tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
                                 session.toggleManualMode()
@@ -1745,6 +1762,19 @@ fun DualFormCameraHost(
                         val enterP = DualFormMorphChoreography.proControlStaggeredProgress(morphP, 0.06f)
                         alpha = enterP
                         translationY = (1f - enterP) * -8.dp.toPx()
+                    }
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                            controlName = "收起专业相机",
+                            stateLabel = "下拉或点击返回随身模式",
+                        )
+                        if (isProInteractive) {
+                            onClick(label = "返回随身模式") {
+                                onCollapseToPico()
+                                true
+                            }
+                        }
                     }
                     .pointerInput(isProInteractive, onCollapseToPico, onClose, screenHPx) {
                         if (!isProInteractive) return@pointerInput
@@ -2710,6 +2740,30 @@ fun DualFormCameraHost(
                     scaleX = targetScale
                     scaleY = targetScale
                 }
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    val shutterState = when {
+                        session.isCapturing -> "正在拍摄"
+                        proExpandAnim.value >= 0.5f -> "专业模式就绪"
+                        else -> "随身模式就绪"
+                    }
+                    contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                        controlName = "快门",
+                        stateLabel = shutterState,
+                    )
+                    stateDescription = shutterState
+                    if (isProInteractive || isPicoInteractive) {
+                        onClick(label = "拍照") {
+                            val canFire = isProInteractive || picoOpenAnim.value >= 0.92f
+                            if (canFire && session.canAcceptShutterTap()) {
+                                triggerCapture()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    }
+                }
                 .pointerInput(isProInteractive, isPicoInteractive) {
                     if (!isProInteractive && !isPicoInteractive) return@pointerInput
                     detectTapGestures(
@@ -2871,8 +2925,21 @@ private fun SharedViewfinderFallback(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(pillShape)
                     .background(Color(0xFFF2F4FA))
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = primaryCta
+                        onClick(label = primaryCta) {
+                            when {
+                                isCameraUnavailable -> onOpenGallery()
+                                isPermanentlyDenied -> onOpenAppSettings()
+                                else -> onRequestPermission()
+                            }
+                            true
+                        }
+                    }
                     .pointerInput(permissionUiState) {
                         detectTapGestures {
                             when {
@@ -2897,9 +2964,18 @@ private fun SharedViewfinderFallback(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(pillShape)
                         .background(Color(0xFF0C0D12))
                         .border(DualCameraResilienceContract.GALLERY_CARD_BORDER_DP.dp, coldMetalBorder, pillShape)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            contentDescription = copy.CAMERA_FALLBACK_GALLERY_CTA
+                            onClick(label = copy.CAMERA_FALLBACK_GALLERY_CTA) {
+                                onOpenGallery()
+                                true
+                            }
+                        }
                         .pointerInput(Unit) {
                             detectTapGestures { onOpenGallery() }
                         }

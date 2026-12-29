@@ -16,6 +16,7 @@ import com.lifecamera.app.data.PhotoRating
 import com.lifecamera.app.data.PhotoRatingDimensions
 import com.lifecamera.app.data.PhotoRatingEngine
 import com.lifecamera.app.data.SceneVisualFeatures
+import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.museum.VerticalCuratorialLayout
 import com.lifecamera.app.shaders.BrushedMetalShader
@@ -5512,6 +5513,173 @@ class LifeCameraUnitTest {
                 assertFalse("严禁出现 $forbidden", src.contains(forbidden))
             }
         }
+    }
+
+    @Test
+    fun round26AccessibilityTouchTargetExpansionAndCompliance() {
+        assertEquals(48f, AccessibilitySemanticsContract.MIN_TOUCH_TARGET_DP, 1e-4f)
+        assertEquals("上一张", AccessibilitySemanticsContract.ACTION_PREVIOUS_CARD)
+        assertEquals("下一张", AccessibilitySemanticsContract.ACTION_NEXT_CARD)
+        assertEquals("查看展品详情", AccessibilitySemanticsContract.ACTION_OPEN_EXHIBIT_DETAIL)
+
+        // 24x20dp 网格微钮 -> 每侧水平扩 12dp、垂直扩 14dp
+        val (hGrid, vGrid) = AccessibilitySemanticsContract.computeTouchTargetExpansionDp(24f, 20f)
+        assertEquals(12f, hGrid, 1e-4f)
+        assertEquals(14f, vGrid, 1e-4f)
+
+        // 28x28dp 画框色票 -> 每侧扩 10dp
+        val (hSwatch, vSwatch) = AccessibilitySemanticsContract.computeTouchTargetExpansionDp(28f, 28f)
+        assertEquals(10f, hSwatch, 1e-4f)
+        assertEquals(10f, vSwatch, 1e-4f)
+
+        // 35x35dp Pico 侧键 -> 每侧扩 6.5dp
+        val (hPico, vPico) = AccessibilitySemanticsContract.computeTouchTargetExpansionDp(35f, 35f)
+        assertEquals(6.5f, hPico, 1e-4f)
+        assertEquals(6.5f, vPico, 1e-4f)
+
+        // >= 48dp 无需再扩张
+        assertEquals(0f to 0f, AccessibilitySemanticsContract.computeTouchTargetExpansionDp(48f, 48f))
+        assertEquals(0f to 0f, AccessibilitySemanticsContract.computeTouchTargetExpansionDp(60f, 52f))
+
+        // 非有限/负值异常边界安全兜底为 0 视觉尺寸（单侧扩展 24dp）
+        assertEquals(24f to 24f, AccessibilitySemanticsContract.computeTouchTargetExpansionDp(-10f, Float.NaN))
+        assertEquals(24f to 24f, AccessibilitySemanticsContract.computeTouchTargetExpansionDp(Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY))
+
+        // 合规判定
+        assertTrue(AccessibilitySemanticsContract.isCompliantTouchTarget(48f, 48f))
+        assertTrue(AccessibilitySemanticsContract.isCompliantTouchTarget(56f, 48f))
+        assertFalse(AccessibilitySemanticsContract.isCompliantTouchTarget(47.5f, 48f))
+        assertFalse(AccessibilitySemanticsContract.isCompliantTouchTarget(28f, 28f))
+        assertFalse(AccessibilitySemanticsContract.isCompliantTouchTarget(Float.NaN, 48f))
+        assertFalse(AccessibilitySemanticsContract.isCompliantTouchTarget(48f, Float.POSITIVE_INFINITY))
+    }
+
+    @Test
+    fun round26AccessibilitySemanticsContractChineseDescriptions() {
+        // 3D 卡组朗读文案
+        val deckDesc = AccessibilitySemanticsContract.buildDeckCardDescription(
+            index = 2,
+            totalCount = 12,
+            title = "黄昏海风",
+            rarityLabel = "卓越",
+            dateLabel = "2026-12-29",
+        )
+        assertEquals("第 3 张，共 12 张，黄昏海风，稀有度：卓越，2026-12-29", deckDesc)
+
+        // 空标题与越界索引安全兜底
+        val clampedLow = AccessibilitySemanticsContract.buildDeckCardDescription(
+            index = -5,
+            totalCount = 3,
+            title = "   ",
+            rarityLabel = "典雅",
+            dateLabel = "",
+        )
+        assertTrue(clampedLow.startsWith("第 1 张，共 3 张，未命名照片"))
+        assertTrue(clampedLow.contains("稀有度：典雅"))
+
+        val clampedHigh = AccessibilitySemanticsContract.buildDeckCardDescription(
+            index = 99,
+            totalCount = 0,
+            title = "晚霞",
+            rarityLabel = "",
+            dateLabel = "",
+        )
+        assertEquals("第 1 张，共 1 张，晚霞", clampedHigh)
+
+        // 相机控件朗读文案
+        assertEquals(
+            "闪光灯，已开启",
+            AccessibilitySemanticsContract.buildCameraControlDescription("闪光灯", "已开启"),
+        )
+        assertEquals(
+            "焦距滑块，当前倍率，2.0x",
+            AccessibilitySemanticsContract.buildCameraControlDescription("焦距滑块", "当前倍率", "2.0x"),
+        )
+        assertEquals(
+            "相机控件",
+            AccessibilitySemanticsContract.buildCameraControlDescription("  ", "", null),
+        )
+
+        // 画框材质色票朗读文案
+        assertEquals(
+            "黑胡桃木画框，当前已选中",
+            AccessibilitySemanticsContract.buildFrameSwatchDescription("黑胡桃木", isSelected = true),
+        )
+        assertEquals(
+            "拉丝青铜画框，点击切换",
+            AccessibilitySemanticsContract.buildFrameSwatchDescription("拉丝青铜", isSelected = false),
+        )
+        assertEquals(
+            "哑光黑曜石画框，当前已选中",
+            AccessibilitySemanticsContract.buildFrameSwatchDescription("哑光黑曜石画框", isSelected = true),
+        )
+
+        // 7 阶评级与白话评语合并朗读（并自动过滤意外传入的百分制斜杠分数）
+        assertEquals(
+            "珍藏档，色彩层次极具胶片呼吸感",
+            AccessibilitySemanticsContract.buildRatingSummaryDescription("珍藏", "色彩层次极具胶片呼吸感"),
+        )
+        val sanitizedRating = AccessibilitySemanticsContract.buildRatingSummaryDescription(
+            rarityLabel = "卓越",
+            comment = "光影通透 92/100 富有层次",
+        )
+        assertFalse("朗读文案绝不可暴露 /100 分制", sanitizedRating.contains("/100"))
+        assertTrue(sanitizedRating.startsWith("卓越档，"))
+        assertEquals("照片评级", AccessibilitySemanticsContract.buildRatingSummaryDescription("", "  "))
+    }
+
+    @Test
+    fun round26AllTargetUiScreensWireAccessibilitySemanticsAndTouchTargets() {
+        val contractFile = File("src/main/java/com/lifecamera/app/ui/accessibility/AccessibilitySemanticsContract.kt")
+        val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+        val detailSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
+        val proSrc = File("src/main/java/com/lifecamera/app/ui/camera/NotBoringCameraScreen.kt").readText()
+        val picoSrc = File("src/main/java/com/lifecamera/app/ui/camera/PicoCamPortableOverlay.kt").readText()
+        val dualOverlaySrc = File("src/main/java/com/lifecamera/app/ui/camera/DualCameraViewfinderOverlay.kt").readText()
+        val hostSrc = File("src/main/java/com/lifecamera/app/ui/camera/DualFormCameraHost.kt").readText()
+        val darkroomSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
+
+        assertTrue("AccessibilitySemanticsContract.kt 必须存在", contractFile.exists())
+
+        // 1. 画廊 3D 扑克卡组：语义合并 + 自定义上一张/下一张/查看展品详情动作 + 48dp 热区
+        assertTrue("MuseumGalleryScreen 需接入 AccessibilitySemanticsContract", gallerySrc.contains("AccessibilitySemanticsContract"))
+        assertTrue("MuseumGalleryScreen 需声明 customActions", gallerySrc.contains("customActions"))
+        assertTrue("MuseumGalleryScreen 需绑定 ACTION_PREVIOUS_CARD", gallerySrc.contains("ACTION_PREVIOUS_CARD"))
+        assertTrue("MuseumGalleryScreen 需绑定 ACTION_NEXT_CARD", gallerySrc.contains("ACTION_NEXT_CARD"))
+        assertTrue("MuseumGalleryScreen 需绑定 ACTION_OPEN_EXHIBIT_DETAIL", gallerySrc.contains("ACTION_OPEN_EXHIBIT_DETAIL"))
+        assertTrue("MuseumGalleryScreen 需使用 buildDeckCardDescription", gallerySrc.contains("buildDeckCardDescription"))
+        assertTrue("MuseumGalleryScreen 需应用 minimumInteractiveComponentSize", gallerySrc.contains("minimumInteractiveComponentSize()"))
+
+        // 2. 展品详情页：7 阶评级合并朗读 + 材质色票 48dp 热区 + 导出分享 48dp 热区
+        assertTrue("MuseumExhibitDetailScreen 需接入 AccessibilitySemanticsContract", detailSrc.contains("AccessibilitySemanticsContract"))
+        assertTrue("MuseumExhibitDetailScreen 需使用 buildRatingSummaryDescription", detailSrc.contains("buildRatingSummaryDescription"))
+        assertTrue("MuseumExhibitDetailScreen 需使用 buildFrameSwatchDescription", detailSrc.contains("buildFrameSwatchDescription"))
+        assertTrue("MuseumExhibitDetailScreen 需使用 semantics(mergeDescendants = true)", detailSrc.contains("semantics(mergeDescendants = true)"))
+        assertTrue("MuseumExhibitDetailScreen 需应用 minimumInteractiveComponentSize", detailSrc.contains("minimumInteractiveComponentSize()"))
+
+        // 3. Pro 专业相机控件：滚轮/滑块/拨杆/构图线微钮语义与 48dp 热区
+        assertTrue("NotBoringCameraScreen 需接入 AccessibilitySemanticsContract", proSrc.contains("AccessibilitySemanticsContract"))
+        assertTrue("NotBoringCameraScreen 需使用 buildCameraControlDescription", proSrc.contains("buildCameraControlDescription"))
+        assertTrue("NotBoringCameraScreen 需应用 minimumInteractiveComponentSize", proSrc.contains("minimumInteractiveComponentSize()"))
+
+        // 4. Pico Cam 便携机身：闪光灯/镜头切换隐形语义与 48dp 热区（零可见提示文字）
+        assertTrue("PicoCamPortableOverlay 需接入 AccessibilitySemanticsContract", picoSrc.contains("AccessibilitySemanticsContract"))
+        assertTrue("PicoCamPortableOverlay 需使用 buildCameraControlDescription", picoSrc.contains("buildCameraControlDescription"))
+        assertTrue("PicoCamPortableOverlay 需应用 minimumInteractiveComponentSize", picoSrc.contains("minimumInteractiveComponentSize()"))
+
+        // 5. 双摄取景浮层：双摄开关/PiP 副窗/分屏互换/形态胶囊语义与 48dp 热区
+        assertTrue("DualCameraViewfinderOverlay 需接入 AccessibilitySemanticsContract", dualOverlaySrc.contains("AccessibilitySemanticsContract"))
+        assertTrue("DualCameraViewfinderOverlay 需使用 buildCameraControlDescription", dualOverlaySrc.contains("buildCameraControlDescription"))
+        assertTrue("DualCameraViewfinderOverlay 需应用 minimumInteractiveComponentSize", dualOverlaySrc.contains("minimumInteractiveComponentSize()"))
+
+        // 6. 双形态相机宿主：快门/顶部按钮/下拉把柄语义
+        assertTrue("DualFormCameraHost 需接入 AccessibilitySemanticsContract", hostSrc.contains("AccessibilitySemanticsContract"))
+        assertTrue("DualFormCameraHost 需使用 buildCameraControlDescription", hostSrc.contains("buildCameraControlDescription"))
+
+        // 7. 暗房底片抽屉：分桶胶囊/底片卡片/网格切换/权限 CTA 语义与 48dp 热区
+        assertTrue("DarkroomContactSheetDrawer 需接入 AccessibilitySemanticsContract", darkroomSrc.contains("AccessibilitySemanticsContract"))
+        assertTrue("DarkroomContactSheetDrawer 需使用 buildCameraControlDescription", darkroomSrc.contains("buildCameraControlDescription"))
+        assertTrue("DarkroomContactSheetDrawer 需应用 minimumInteractiveComponentSize", darkroomSrc.contains("minimumInteractiveComponentSize()"))
     }
 
     /** 提取以指定 `{` 索引开始的配对大括号代码块，用于静态审计绘制热路径零分配。 */

@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,6 +79,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +105,7 @@ import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.PhotoRating
 import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.starlightHeadlinerBackground
+import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1052,9 +1061,19 @@ fun MuseumExhibitDetailScreen(
                         scaleX = s
                         scaleY = s
                     }
+                    .minimumInteractiveComponentSize()
                     .clip(badgeShape)
                     .background(Color(0xFF0A0B0F).copy(alpha = 0.88f))
                     .border(0.5.dp, GalleryCoolMetalRim.copy(alpha = 0.34f), badgeShape)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = "当前放大倍率 ${ExhibitLoupeContract.formatZoomLabel(loupeScale.value)}，点击恢复原尺寸"
+                        onClick(label = "恢复原尺寸") {
+                            tactile.haptic(HapticCue.TICK)
+                            resetLoupe()
+                            true
+                        }
+                    }
                     .pointerInput(Unit) {
                         detectTapGestures {
                             tactile.haptic(HapticCue.TICK)
@@ -1143,7 +1162,16 @@ private fun MuseumExhibitTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .clip(RoundedCornerShape(4.dp))
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = if (isEditing) "取消编辑" else "返回画廊"
+                    onClick(label = if (isEditing) "取消编辑" else "返回画廊") {
+                        onBack()
+                        true
+                    }
+                }
                 .pointerInput(isEditing) {
                     detectTapGestures { onBack() }
                 }
@@ -1183,28 +1211,42 @@ private fun MuseumExhibitTopBar(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .clip(actionShape)
-                .then(
-                    if (isEditing) {
-                        Modifier.background(AccentSunOrange)
-                    } else {
-                        Modifier
-                            .background(Color(0xFF0F1015))
-                            .border(1.dp, Color(0xFF2B2D36), actionShape)
+                .minimumInteractiveComponentSize()
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = if (isEditing) "完成并保存编辑" else "编辑照片手记"
+                    onClick(label = if (isEditing) "完成编辑" else "编辑照片手记") {
+                        onToggleEdit()
+                        true
                     }
-                )
+                }
                 .pointerInput(isEditing) {
                     detectTapGestures { onToggleEdit() }
-                }
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                },
         ) {
-            Text(
-                text = if (isEditing) "完成" else "编辑",
-                color = if (isEditing) Color.White else InkTitle,
-                fontWeight = FontWeight.Medium,
-                fontSize = 13.sp,
-                letterSpacing = 0.4.sp,
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(actionShape)
+                    .then(
+                        if (isEditing) {
+                            Modifier.background(AccentSunOrange)
+                        } else {
+                            Modifier
+                                .background(Color(0xFF0F1015))
+                                .border(1.dp, Color(0xFF2B2D36), actionShape)
+                        }
+                    )
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = if (isEditing) "完成" else "编辑",
+                    color = if (isEditing) Color.White else InkTitle,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp,
+                    letterSpacing = 0.4.sp,
+                )
+            }
         }
     }
 }
@@ -1268,21 +1310,37 @@ private fun SegmentedOptionChip(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .clip(chipShape)
-            .background(bgColor)
-            .border(0.8.dp, borderColor, chipShape)
+            .minimumInteractiveComponentSize()
+            .semantics(mergeDescendants = true) {
+                role = Role.RadioButton
+                this.selected = selected
+                contentDescription = "${label}排版"
+                stateDescription = if (selected) "当前已选中" else "点击切换"
+                onClick(label = "切换为${label}排版") {
+                    onClick()
+                    true
+                }
+            }
             .pointerInput(selected) {
                 detectTapGestures { onClick() }
-            }
-            .padding(horizontal = 13.dp, vertical = 4.dp),
+            },
     ) {
-        Text(
-            text = label,
-            color = textColor,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            fontSize = 12.sp,
-            letterSpacing = 0.4.sp,
-        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .clip(chipShape)
+                .background(bgColor)
+                .border(0.8.dp, borderColor, chipShape)
+                .padding(horizontal = 13.dp, vertical = 4.dp),
+        ) {
+            Text(
+                text = label,
+                color = textColor,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                fontSize = 12.sp,
+                letterSpacing = 0.4.sp,
+            )
+        }
     }
 }
 
@@ -1328,6 +1386,16 @@ private fun PhotoRatingScaleSection(
 
     val containerShape = RoundedCornerShape(14.dp)
     val dimCardShape = RoundedCornerShape(10.dp)
+    val ratingSummaryDescription = remember(rarity, rating?.comment) {
+        if (rating != null && rarity != null) {
+            AccessibilitySemanticsContract.buildRatingSummaryDescription(
+                rarityLabel = rarity.displayName,
+                comment = rating.comment,
+            )
+        } else {
+            "照片评级，评定中"
+        }
+    }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
@@ -1352,6 +1420,18 @@ private fun PhotoRatingScaleSection(
                 ),
                 shape = containerShape,
             )
+            .semantics(mergeDescendants = true) {
+                contentDescription = ratingSummaryDescription
+                if (rating != null) {
+                    role = Role.Button
+                    stateDescription = if (expanded) "已展开四维评价" else "点击展开四维评价"
+                    onClick(label = if (expanded) "收起四维评价" else "展开四维评价") {
+                        tactile.haptic(HapticCue.TICK)
+                        expanded = !expanded
+                        true
+                    }
+                }
+            }
             .pointerInput(rating != null) {
                 detectTapGestures {
                     if (rating != null) {
@@ -1599,7 +1679,7 @@ private fun ExhibitFrameMaterialSwatchRow(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             ExhibitMatTheme.entries.forEach { theme ->
                 val selected = theme == selectedTheme
@@ -1609,15 +1689,26 @@ private fun ExhibitFrameMaterialSwatchRow(
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
                     label = "frame_swatch_ring_${theme.key}",
                 )
+                val swatchDesc = remember(theme.materialLabel, selected) {
+                    AccessibilitySemanticsContract.buildFrameSwatchDescription(
+                        materialName = theme.materialLabel,
+                        isSelected = selected,
+                    )
+                }
 
+                // 外层 48dp 隐形热区容器包裹精确 28dp 视觉色票，兼顾视觉克制与无障碍易点性
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(28.dp)
-                        .graphicsLayer {
-                            val s = pressScale.value
-                            scaleX = s
-                            scaleY = s
+                        .minimumInteractiveComponentSize()
+                        .semantics(mergeDescendants = true) {
+                            role = Role.RadioButton
+                            this.selected = selected
+                            contentDescription = swatchDesc
+                            onClick(label = "切换为${theme.materialLabel}画框") {
+                                onSelectTheme(theme)
+                                true
+                            }
                         }
                         .pointerInput(theme.key, selected) {
                             detectTapGestures(
@@ -1634,7 +1725,15 @@ private fun ExhibitFrameMaterialSwatchRow(
                             )
                         },
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
+                    Canvas(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .graphicsLayer {
+                                val s = pressScale.value
+                                scaleX = s
+                                scaleY = s
+                            },
+                    ) {
                         val center = Offset(size.width * 0.5f, size.height * 0.5f)
                         val coreRadius = 9.5.dp.toPx()
 
@@ -1768,16 +1867,27 @@ private fun ExhibitDeliveryMicroButton(
     val itemShape = RoundedCornerShape(999.dp)
     val contentAlpha = if (enabled) 0.92f else 0.50f
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    val actionDesc = if (isShareIcon) {
+        if (enabled) "分享照片原图" else "正在准备分享照片原图"
+    } else {
+        if (enabled) "保存照片原图到系统相册" else "正在保存照片原图到系统相册"
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
-            .graphicsLayer {
-                val s = pressScale.value
-                scaleX = s
-                scaleY = s
-            }
+            .minimumInteractiveComponentSize()
             .clip(itemShape)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = actionDesc
+                if (enabled) {
+                    onClick(label = label) {
+                        onClick()
+                        true
+                    }
+                }
+            }
             .pointerInput(enabled, onClick) {
                 if (!enabled) return@pointerInput
                 detectTapGestures(
@@ -1792,9 +1902,19 @@ private fun ExhibitDeliveryMicroButton(
                         if (released) onClick()
                     },
                 )
-            }
-            .padding(horizontal = 12.dp, vertical = 5.dp),
+            },
     ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier
+                .graphicsLayer {
+                    val s = pressScale.value
+                    scaleX = s
+                    scaleY = s
+                }
+                .padding(horizontal = 12.dp, vertical = 5.dp),
+        ) {
         Canvas(modifier = Modifier.size(12.dp)) {
             val stroke = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             val tint = GalleryCoolMetalRim.copy(alpha = contentAlpha)
@@ -1830,6 +1950,7 @@ private fun ExhibitDeliveryMicroButton(
             letterSpacing = 0.45.sp,
             maxLines = 1,
         )
+        }
     }
 }
 
@@ -2529,8 +2650,17 @@ private fun MuseumExhibitEditorCard(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
+                .minimumInteractiveComponentSize()
                 .clip(RoundedCornerShape(999.dp))
                 .background(AccentSunOrange)
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = "保存照片手记"
+                    onClick(label = "保存照片手记") {
+                        onDone()
+                        true
+                    }
+                }
                 .pointerInput(Unit) {
                     detectTapGestures { onDone() }
                 }
@@ -2552,6 +2682,7 @@ private fun MuseumExhibitEditorCard(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
                     .clip(deleteShape)
                     .background(
                         if (confirmDeleteArmed) Color(0xFF3A151B) else Color(0xFF0F1014),
@@ -2561,6 +2692,19 @@ private fun MuseumExhibitEditorCard(
                         color = if (confirmDeleteArmed) Color(0xFFFF6B5B) else Color(0xFF2B242A),
                         shape = deleteShape,
                     )
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = if (confirmDeleteArmed) "确认移除这张照片" else "移除照片"
+                        onClick(label = if (confirmDeleteArmed) "确认移除" else "移除照片") {
+                            if (confirmDeleteArmed) {
+                                onDelete()
+                            } else {
+                                tactile.haptic(HapticCue.TICK)
+                                confirmDeleteArmed = true
+                            }
+                            true
+                        }
+                    }
                     .pointerInput(confirmDeleteArmed, onDelete) {
                         detectTapGestures {
                             if (confirmDeleteArmed) {

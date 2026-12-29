@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +62,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -70,6 +78,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
+import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -103,32 +112,28 @@ internal fun DualViewfinderToggleButton(
     val scope = rememberCoroutineScope()
     val btnSize = if (compact) 28.dp else 34.dp
     val cornerDp = if (compact) 8.dp else 10.dp
+    val dualStateText = if (enabled) "当前已开启" else "当前已关闭"
 
+    // 外层 48dp 隐形热区包裹精确视觉按键，保持取景器右上角视觉紧凑且易点
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(btnSize)
-            .graphicsLayer {
-                val p = pressAnim.value.coerceIn(0f, 1f)
-                val activeRecess = if (enabled) 0.03f else 0f
-                val s = 1f - activeRecess - 0.06f * p
-                scaleX = s
-                scaleY = s
-                translationY = (if (enabled) 0.8.dp.toPx() else 0f) + p * 1.2.dp.toPx()
+            .minimumInteractiveComponentSize()
+            .semantics(mergeDescendants = true) {
+                role = Role.Switch
+                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                    controlName = "前后双摄同框",
+                    stateLabel = dualStateText,
+                )
+                stateDescription = dualStateText
+                if (interactive) {
+                    onClick(label = if (enabled) "关闭双摄同框" else "开启双摄同框") {
+                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.75f)
+                        onToggle()
+                        true
+                    }
+                }
             }
-            .clip(RoundedCornerShape(cornerDp))
-            .background(if (enabled) DualObsidianPressed.copy(alpha = 0.86f) else DualObsidianBg.copy(alpha = 0.72f))
-            .border(
-                width = 0.9.dp,
-                brush = Brush.verticalGradient(
-                    colors = if (enabled) {
-                        listOf(DualAmberLed.copy(alpha = 0.78f), DualMetalBottom.copy(alpha = 0.65f))
-                    } else {
-                        listOf(DualMetalTop.copy(alpha = 0.42f), DualMetalBottom.copy(alpha = 0.35f))
-                    },
-                ),
-                shape = RoundedCornerShape(cornerDp),
-            )
             .pointerInput(interactive, enabled) {
                 if (!interactive) return@pointerInput
                 detectTapGestures(
@@ -148,6 +153,32 @@ internal fun DualViewfinderToggleButton(
                 )
             },
     ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(btnSize)
+                .graphicsLayer {
+                    val p = pressAnim.value.coerceIn(0f, 1f)
+                    val activeRecess = if (enabled) 0.03f else 0f
+                    val s = 1f - activeRecess - 0.06f * p
+                    scaleX = s
+                    scaleY = s
+                    translationY = (if (enabled) 0.8.dp.toPx() else 0f) + p * 1.2.dp.toPx()
+                }
+                .clip(RoundedCornerShape(cornerDp))
+                .background(if (enabled) DualObsidianPressed.copy(alpha = 0.86f) else DualObsidianBg.copy(alpha = 0.72f))
+                .border(
+                    width = 0.9.dp,
+                    brush = Brush.verticalGradient(
+                        colors = if (enabled) {
+                            listOf(DualAmberLed.copy(alpha = 0.78f), DualMetalBottom.copy(alpha = 0.65f))
+                        } else {
+                            listOf(DualMetalTop.copy(alpha = 0.42f), DualMetalBottom.copy(alpha = 0.35f))
+                        },
+                    ),
+                    shape = RoundedCornerShape(cornerDp),
+                ),
+        ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
@@ -207,6 +238,7 @@ internal fun DualViewfinderToggleButton(
                     center = ledCenter,
                 )
             }
+        }
         }
     }
 }
@@ -522,6 +554,18 @@ internal fun DualSecondaryPipWindow(
                 spotColor = Color.Black.copy(alpha = 0.90f),
             )
             .clip(pipShape)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                    controlName = "双摄画中画副窗",
+                    stateLabel = "轻点互换主副镜头，双击切换窗形",
+                )
+                onClick(label = "互换主副镜头") {
+                    tactile.playKnurledWheelTick(0.52f)
+                    onSwapPrimarySecondary()
+                    true
+                }
+            }
             .pointerInput(shape, containerWidthPx, containerHeightPx, safeTopPx, safeBottomPx, safeSidePx) {
                 detectTapGestures(
                     onTap = {
@@ -702,43 +746,23 @@ internal fun DualSplitDividerSwapButton(
     val pressAnim = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
 
+    // 外层 48dp 隐形热区包裹 32dp 精密金属互换圆钮
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(32.dp)
-            .graphicsLayer {
-                val p = pressAnim.value.coerceIn(0f, 1f)
-                val s = 1f - 0.09f * p
-                scaleX = s
-                scaleY = s
+            .minimumInteractiveComponentSize()
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                    controlName = "分屏镜头互换",
+                    stateLabel = if (isHorizontalSplit) "左右分屏" else "上下分屏",
+                )
+                onClick(label = "互换主副镜头") {
+                    tactile.playKnurledWheelTick(0.56f)
+                    onSwap()
+                    true
+                }
             }
-            .shadow(
-                elevation = 6.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = 0.72f),
-                spotColor = Color.Black.copy(alpha = 0.86f),
-            )
-            .clip(CircleShape)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFF0A0A0E),
-                        Color(0xFF15161B),
-                        Color(0xFF22232B),
-                    ),
-                ),
-            )
-            .border(
-                width = 0.5.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        DualCoolSilverRim.copy(alpha = 0.64f),
-                        DualAnodizedGold.copy(alpha = 0.28f),
-                        Color(0xFF09090C).copy(alpha = 0.85f),
-                    ),
-                ),
-                shape = CircleShape,
-            )
             .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = {
@@ -753,6 +777,44 @@ internal fun DualSplitDividerSwapButton(
                 )
             },
     ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(32.dp)
+                .graphicsLayer {
+                    val p = pressAnim.value.coerceIn(0f, 1f)
+                    val s = 1f - 0.09f * p
+                    scaleX = s
+                    scaleY = s
+                }
+                .shadow(
+                    elevation = 6.dp,
+                    shape = CircleShape,
+                    ambientColor = Color.Black.copy(alpha = 0.72f),
+                    spotColor = Color.Black.copy(alpha = 0.86f),
+                )
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF0A0A0E),
+                            Color(0xFF15161B),
+                            Color(0xFF22232B),
+                        ),
+                    ),
+                )
+                .border(
+                    width = 0.5.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            DualCoolSilverRim.copy(alpha = 0.64f),
+                            DualAnodizedGold.copy(alpha = 0.28f),
+                            Color(0xFF09090C).copy(alpha = 0.85f),
+                        ),
+                    ),
+                    shape = CircleShape,
+                ),
+        ) {
         val arrowPath1 = remember { Path() }
         val arrowPath2 = remember { Path() }
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -820,6 +882,7 @@ internal fun DualSplitDividerSwapButton(
                 arrowPath2.lineTo(x2 + head, cy + span - head)
                 drawPath(arrowPath2, arrowColor, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
+        }
         }
     }
 }
@@ -934,11 +997,32 @@ internal fun DualLayoutShapeCapsuleBar(
         ) {
             for (shape in DualLayoutShape.entries) {
                 val active = shape == selectedShape
+                val shapeLabel = when (shape) {
+                    DualLayoutShape.CIRCLE -> "圆形画中画"
+                    DualLayoutShape.SQUIRCLE -> "圆角方窗画中画"
+                    DualLayoutShape.CAPSULE -> "胶囊画中画"
+                    DualLayoutShape.SPLIT_VERTICAL -> "上下分屏"
+                    DualLayoutShape.SPLIT_HORIZONTAL -> "左右分屏"
+                }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(slotSizeDp)
                         .clip(CircleShape)
+                        .semantics(mergeDescendants = true) {
+                            role = Role.RadioButton
+                            selected = active
+                            contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                                controlName = "双摄形态",
+                                stateLabel = shapeLabel,
+                                valueLabel = if (active) "当前已选中" else "点击切换",
+                            )
+                            onClick(label = "切换为$shapeLabel") {
+                                tactile.playKnurledWheelTick(0.58f)
+                                onSelectShape(shape)
+                                true
+                            }
+                        }
                         .pointerInput(shape) {
                             detectTapGestures {
                                 tactile.playKnurledWheelTick(0.58f)
