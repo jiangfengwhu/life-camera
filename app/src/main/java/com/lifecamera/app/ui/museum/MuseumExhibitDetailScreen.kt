@@ -310,6 +310,7 @@ fun MuseumExhibitDetailScreen(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onSaveRecord: (MemoryRecord) -> Unit,
+    onDeleteRecord: ((MemoryRecord) -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -554,6 +555,14 @@ fun MuseumExhibitDetailScreen(
                         onStampTextChange = { draftStamp = it },
                         currentLayout = currentLayout,
                         onDone = { commitEdits() },
+                        onDelete = if (onDeleteRecord != null) {
+                            {
+                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
+                                onDeleteRecord(record)
+                            }
+                        } else {
+                            null
+                        },
                     )
                 } else if (currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL) {
                     // 竖排模式：日韩小众杂志竖排内页
@@ -1480,8 +1489,10 @@ private fun MuseumExhibitEditorCard(
     onStampTextChange: (String) -> Unit,
     currentLayout: String,
     onDone: () -> Unit,
+    onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    var confirmDeleteArmed by remember { mutableStateOf(false) }
     val cardShape = RoundedCornerShape(16.dp)
     val layoutLabel = if (currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL) {
         "竖版手账"
@@ -1617,6 +1628,37 @@ private fun MuseumExhibitEditorCard(
                 fontSize = 14.sp,
                 letterSpacing = 0.6.sp,
             )
+        }
+
+        if (onDelete != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(
+                        if (confirmDeleteArmed) Color(0xFFFFEFEA) else Color.Transparent,
+                    )
+                    .pointerInput(confirmDeleteArmed, onDelete) {
+                        detectTapGestures {
+                            if (confirmDeleteArmed) {
+                                onDelete()
+                            } else {
+                                confirmDeleteArmed = true
+                            }
+                        }
+                    }
+                    .padding(vertical = 9.dp),
+            ) {
+                Text(
+                    text = if (confirmDeleteArmed) "再点一次移除这张照片" else "移除照片",
+                    color = if (confirmDeleteArmed) Color(0xFFD93B2B) else InkMuted,
+                    fontWeight = if (confirmDeleteArmed) FontWeight.SemiBold else FontWeight.Medium,
+                    fontSize = 12.sp,
+                    letterSpacing = 0.4.sp,
+                )
+            }
         }
     }
 }

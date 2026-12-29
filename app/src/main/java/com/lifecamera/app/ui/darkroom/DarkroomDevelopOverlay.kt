@@ -1,6 +1,5 @@
 package com.lifecamera.app.ui.darkroom
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -45,7 +44,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,7 +64,6 @@ import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.shaders.DarkroomDevelopShader
 import com.lifecamera.app.shaders.cottonPaperBackground
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
-import com.lifecamera.app.ui.components.BrassIngotButton
 import com.lifecamera.app.ui.motion.LifeCameraMotion
 import com.lifecamera.app.ui.theme.LifeColors
 import com.lifecamera.app.ui.theme.LifeFonts
@@ -75,11 +72,33 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * 拍立得/富士胶片日光显影浮层（零文本输入，保持纯粹轻快的拍照仪式）：
+ * 拍立得日光显影自动挂墙契约（零多余点击，支持 JVM 单元测试校验）：
+ * - 显影波时长：950ms（`正在显影…` → `冲印好啦 ✨`）
+ * - 成品展示驻留：`550ms`
+ * - 驻留结束后自动顺滑退场并挂上主照片墙，零手动确认按钮与零重拍打断
+ */
+internal object DarkroomAutoMountContract {
+    const val DEVELOP_WAVE_DURATION_MS: Int = DarkroomDevelopShader.SILVER_HALIDE_DEVELOP_DURATION_MS
+    const val POST_DEVELOP_SHOWCASE_DELAY_MS: Long = 550L
+    const val EXIT_ANIM_DURATION_MS: Int = 260
+    const val AUTO_MOUNT_ENABLED: Boolean = true
+    const val SHOW_MANUAL_CONFIRM_BUTTON: Boolean = false
+    const val SHOW_RETAKE_BUTTON: Boolean = false
+
+    fun headerTitle(isReadyToMount: Boolean): String =
+        if (isReadyToMount) "冲印好啦 ✨" else "正在显影…"
+
+    fun shouldTriggerAutoMount(developProgress: Float, elapsedAfterDevelopMs: Long): Boolean =
+        AUTO_MOUNT_ENABLED &&
+            DarkroomDevelopShader.clampProgress(developProgress) >= 0.999f &&
+            elapsedAfterDevelopMs >= POST_DEVELOP_SHOWCASE_DELAY_MS
+}
+
+/**
+ * 拍立得/富士胶片日光显影浮层（零多余点击、显影完成自动挂上主照片墙）：
  * - 背景：清爽现代日光奶油白棉纸底纹（cottonPaperBackground）+ 柔和日光柔晕
- * - 显影仪式：相片吐片后在 950ms 内执行 AGSL 日光胶片显影波（从清爽奶白/淡青暖潜影柔和显影出鲜活照片）
- * - 把玩手感：显影完成后的拍立得相纸支持手指轻拖 3D 倾角把玩，松手物理弹簧归位
- * - 按钮体系：顶栏清爽白瓷描边「重拍」胶囊 + 底部利落炭黑多巴胺点缀「挂上墙～」主钮
+ * - 显影仪式：相片吐片后在 950ms 内执行 AGSL 日光胶片显影波（`正在显影…` → `冲印好啦 ✨`）
+ * - 自动挂墙：显影波完成后短暂展示约 550ms 成品美感，随即自动顺滑退场并直接挂上主照片墙
  */
 @Composable
 fun DarkroomDevelopOverlay(
@@ -88,8 +107,7 @@ fun DarkroomDevelopOverlay(
     tactile: TactileEngine,
     tiltX: Float,
     tiltY: Float,
-    onDiscard: () -> Unit,
-    onCollectToAlbum: () -> Unit,
+    onAutoMountToWall: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -111,26 +129,7 @@ fun DarkroomDevelopOverlay(
 
     var isDetached by remember(photoFile.absolutePath) { mutableStateOf(false) }
     var isReadyToMount by remember(photoFile.absolutePath) { mutableStateOf(false) }
-    var isDismissing by remember(photoFile.absolutePath) { mutableStateOf(false) }
     var isCollecting by remember(photoFile.absolutePath) { mutableStateOf(false) }
-
-    fun dismissWithAnimation() {
-        // 防重入锁：正在挂墙或正在退出时禁止重拍与重复删除文件
-        if (isDismissing || isCollecting) return
-        isDismissing = true
-        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-        scope.launch {
-            entryAnim.animateTo(
-                0f,
-                spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
-            )
-            onDiscard()
-        }
-    }
-
-    BackHandler(enabled = !isDismissing && !isCollecting) {
-        dismissWithAnimation()
-    }
 
     val darkroomShader = remember { DarkroomDevelopShader.createRuntimeShader() }
     val darkroomBrush = remember(darkroomShader) { ShaderBrush(darkroomShader) }
@@ -145,7 +144,6 @@ fun DarkroomDevelopOverlay(
     LaunchedEffect(photoFile.absolutePath) {
         isDetached = false
         isReadyToMount = false
-        isDismissing = false
         isCollecting = false
         slotOpen.snapTo(0f)
         feedProgress.snapTo(0f)
@@ -170,7 +168,7 @@ fun DarkroomDevelopOverlay(
             developProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
-                    durationMillis = DarkroomDevelopShader.SILVER_HALIDE_DEVELOP_DURATION_MS,
+                    durationMillis = DarkroomAutoMountContract.DEVELOP_WAVE_DURATION_MS,
                     easing = FastOutSlowInEasing,
                 ),
             )
@@ -215,9 +213,25 @@ fun DarkroomDevelopOverlay(
         detachProgress.animateTo(1f, CameraMotionTokens.PolaroidReleaseSnapSpring)
         devJob.join()
 
-        // 显影完成：弹出利落现代「挂上墙～」主钮
+        // 阶段 4：显影完成，短暂展示 550ms 成品美感后自动顺滑挂上主照片墙（零多余点击）
         isReadyToMount = true
-        actionPresence.animateTo(1f, LifeCameraMotion.BadgeHeroScaleSpring)
+        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK, volume = 0.72f)
+        launch {
+            actionPresence.animateTo(1f, LifeCameraMotion.BadgeHeroScaleSpring)
+        }
+        delay(DarkroomAutoMountContract.POST_DEVELOP_SHOWCASE_DELAY_MS)
+
+        if (!isCollecting) {
+            isCollecting = true
+            entryAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = DarkroomAutoMountContract.EXIT_ANIM_DURATION_MS,
+                    easing = FastOutSlowInEasing,
+                ),
+            )
+            onAutoMountToWall()
+        }
     }
 
     val slotFraction = slotOpen.value.coerceIn(0f, 1.15f)
@@ -272,37 +286,29 @@ fun DarkroomDevelopOverlay(
             verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxSize(),
         ) {
-            // 顶栏：清爽白瓷描边「重拍」胶囊 + 居中现代胶片显影标题
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
+            // 顶栏：居中极简现代胶片显影标题（无重拍按钮，零打断）
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
             ) {
-                DarkroomPorcelainPillButton(
-                    label = "重拍",
-                    onClick = { dismissWithAnimation() },
+                Text(
+                    text = DarkroomAutoMountContract.headerTitle(isReadyToMount),
+                    color = Color(0xFF1D1D1F),
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    letterSpacing = 0.6.sp,
                 )
-
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = if (isReadyToMount) "冲印好啦 ✨" else "正在显影…",
-                        color = Color(0xFF1D1D1F),
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 17.sp,
-                        letterSpacing = 0.6.sp,
-                    )
-                    Text(
-                        text = if (isReadyToMount) "INSTANT FILM · DONE" else "INSTANT FILM · 35MM",
-                        color = Color(0xFF8C8A84),
-                        fontFamily = LifeFonts.TechMono,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 9.sp,
-                        letterSpacing = 1.0.sp,
-                    )
-                }
-
-                Spacer(modifier = Modifier.size(66.dp, 1.dp))
+                Text(
+                    text = if (isReadyToMount) "INSTANT FILM · DONE" else "INSTANT FILM · 35MM",
+                    color = Color(0xFF8C8A84),
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 9.sp,
+                    letterSpacing = 1.0.sp,
+                )
             }
 
             // 中央顶部出片口黑槽 + 厚棉纸银盐显影相纸（支持 3D 拖拽把玩并弹簧归位）
@@ -365,8 +371,8 @@ fun DarkroomDevelopOverlay(
                             .widthIn(max = 304.dp)
                             .fillMaxWidth()
                             .aspectRatio(0.79f)
-                            .pointerInput(isDetached, isCollecting, isDismissing) {
-                                if (!isDetached || isCollecting || isDismissing) return@pointerInput
+                            .pointerInput(isDetached, isCollecting) {
+                                if (!isDetached || isCollecting) return@pointerInput
                                 detectDragGestures(
                                     onDragStart = {
                                         scope.launch {
@@ -511,94 +517,31 @@ fun DarkroomDevelopOverlay(
                 }
             }
 
-            // 底部年轻利落的现代炭黑多巴胺胶囊主钮「挂上墙～」
+            // 底部极简自动挂墙微提示（无手动确认按钮，零多余点击）
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(68.dp),
+                    .height(48.dp),
             ) {
                 if (isReadyToMount && actionPresence.value > 0.02f) {
-                    BrassIngotButton(
-                        label = if (isCollecting) "挂墙中…" else "挂上墙～",
-                        tiltX = tiltX,
-                        tiltY = tiltY,
-                        onClick = {
-                            if (isCollecting || isDismissing) return@BrassIngotButton
-                            isCollecting = true
-                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                            onCollectToAlbum()
-                        },
+                    Text(
+                        text = "正在挂上照片墙 ✨",
+                        color = Color(0xFF7B7872),
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
+                        letterSpacing = 0.6.sp,
                         modifier = Modifier.graphicsLayer {
-                            val pop = actionPresence.value.coerceIn(0f, 1.15f)
-                            scaleX = 0.82f + 0.18f * pop
-                            scaleY = 0.82f + 0.18f * pop
-                            translationY = (1f - pop) * 76f
+                            val pop = actionPresence.value.coerceIn(0f, 1.12f)
+                            scaleX = 0.90f + 0.10f * pop
+                            scaleY = 0.90f + 0.10f * pop
+                            translationY = (1f - pop) * 18f
+                            alpha = pop.coerceIn(0f, 1f)
                         },
                     )
                 }
             }
         }
-    }
-}
-
-/**
- * 顶栏清爽白瓷/浅奶油描边「重拍」胶囊按钮（日韩现代极简质感 + 按压物理弹簧）。
- */
-@Composable
-private fun DarkroomPorcelainPillButton(
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val press = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    val shape = RoundedCornerShape(999.dp)
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .graphicsLayer {
-                val s = 1f - press.value * 0.05f
-                scaleX = s
-                scaleY = s
-                translationY = press.value * 1.5f
-            }
-            .shadow(
-                elevation = (4f - press.value * 2f).dp,
-                shape = shape,
-                ambientColor = Color(0xFF1F2226).copy(alpha = 0.10f),
-                spotColor = Color(0xFF1F2226).copy(alpha = 0.08f),
-            )
-            .clip(shape)
-            .background(Color(0xFFFFFFFF))
-            .border(
-                width = 1.dp,
-                color = Color(0xFFE4DFD6),
-                shape = shape,
-            )
-            .pointerInput(onClick) {
-                detectTapGestures(
-                    onPress = {
-                        scope.launch {
-                            press.animateTo(1f, spring(stiffness = Spring.StiffnessHigh, dampingRatio = 0.72f))
-                        }
-                        val released = tryAwaitRelease()
-                        scope.launch {
-                            press.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.58f))
-                        }
-                        if (released) onClick()
-                    },
-                )
-            }
-            .padding(horizontal = 18.dp, vertical = 8.dp),
-    ) {
-        Text(
-            text = label,
-            color = Color(0xFF222224),
-            fontWeight = FontWeight.Medium,
-            fontSize = 13.sp,
-            letterSpacing = 0.6.sp,
-        )
     }
 }
