@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -286,7 +287,8 @@ fun DarkroomDevelopOverlay(
                     Text(
                         text = if (isReadyToMount) "冲印好啦 ✨" else "正在显影…",
                         color = Color(0xFF1D1D1F),
-                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Bold,
                         fontSize = 17.sp,
                         letterSpacing = 0.6.sp,
                     )

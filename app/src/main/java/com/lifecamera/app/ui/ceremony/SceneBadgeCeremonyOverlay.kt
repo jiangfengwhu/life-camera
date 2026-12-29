@@ -55,6 +55,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -513,9 +514,10 @@ fun SceneBadgeCeremonyOverlay(
             Text(
                 text = scene.title,
                 color = Color(0xFFFAF6EE),
+                fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Bold,
                 fontSize = 28.sp,
-                letterSpacing = 1.2.sp,
+                letterSpacing = 1.0.sp,
                 textAlign = TextAlign.Center,
             )
             if (scene.subtitle.isNotBlank()) {

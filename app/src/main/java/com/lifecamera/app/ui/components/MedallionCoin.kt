@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -60,6 +61,11 @@ import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
+
+/**
+ * 生成 3D 徽章翻面后的统一中文标识前缀（与整机年轻中文语境保持一致，零古风词）。
+ */
+fun formatMedallionBackHeader(rarity: BadgeRarity): String = "人生相机 · ${rarity.displayName}"
 
 /**
  * 进程级 PBR 徽章位图缓存（避免 16 套 Albedo/Normal 贴图重复解码）。
@@ -164,13 +170,14 @@ fun MedallionCoin(
         label = "medallion_phase",
     )
 
-    // 7 级稀有度外金属环渐变
+    // 7 级稀有度轻 3D 珠宝糖果外金属环渐变（增强日光奶油白底上的边缘高光反射对比度）
     val rimBrush = remember(rarity) {
         Brush.linearGradient(
-            colors = listOf(
-                rarity.highlightRim,
-                rarity.metalBase,
-                rarity.shadowEdge,
+            colorStops = arrayOf(
+                0.00f to lerp(rarity.highlightRim, Color.White, 0.42f),
+                0.28f to rarity.highlightRim,
+                0.68f to rarity.metalBase,
+                1.00f to lerp(rarity.shadowEdge, Color(0xFF1A1816), 0.14f),
             )
         )
     }
@@ -228,12 +235,12 @@ fun MedallionCoin(
                     elevation = elevationDp.dp,
                     shape = CircleShape,
                     clip = false,
-                    ambientColor = LifeColors.InkCharcoal.copy(alpha = 0.42f),
-                    spotColor = rarity.shadowEdge.copy(alpha = 0.58f),
+                    ambientColor = Color(0xFF2A2622).copy(alpha = 0.28f),
+                    spotColor = rarity.shadowEdge.copy(alpha = 0.50f),
                 )
                 .clip(CircleShape)
                 .border(
-                    width = 1.8.dp,
+                    width = 2.0.dp,
                     brush = rimBrush,
                     shape = CircleShape,
                 )
@@ -335,13 +342,13 @@ private fun MedallionEngravedBackFace(
                 radius = r,
                 center = center,
             )
-            // 耦合旋转角的斜向金属高光扫带
+            // 耦合旋转角的斜向金属高光扫带（强化日光下的通透珠宝光泽）
             val bandCenter = (0.5f + sweepShift * 0.36f + tiltX * 0.14f).coerceIn(0.08f, 0.92f)
             drawCircle(
                 brush = Brush.linearGradient(
                     colorStops = arrayOf(
                         (bandCenter - 0.24f).coerceIn(0f, 1f) to Color.Transparent,
-                        bandCenter to rarity.highlightRim.copy(alpha = 0.34f),
+                        bandCenter to lerp(rarity.highlightRim, Color.White, 0.32f).copy(alpha = 0.42f),
                         (bandCenter + 0.24f).coerceIn(0f, 1f) to Color.Transparent,
                     ),
                     start = Offset(0f, 0f),
@@ -381,20 +388,22 @@ private fun MedallionEngravedBackFace(
             modifier = Modifier.padding(horizontal = 18.dp),
         ) {
             Text(
-                text = "LIFE CAMERA · ${rarity.displayName}",
-                color = inkColor.copy(alpha = 0.78f),
-                fontWeight = FontWeight.Medium,
+                text = formatMedallionBackHeader(rarity),
+                color = inkColor.copy(alpha = 0.80f),
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 10.sp,
-                letterSpacing = 1.0.sp,
+                letterSpacing = 0.8.sp,
                 textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = moment.title,
                 color = inkColor,
-                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Bold,
                 fontSize = 17.sp,
-                letterSpacing = 0.8.sp,
+                letterSpacing = 0.6.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
             )

@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -204,7 +205,8 @@ fun AstrolabeWatchOverlay(
                         Text(
                             text = "小设置",
                             color = SettingsInkPrimary,
-                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Bold,
                             fontSize = 23.sp,
                             letterSpacing = 0.6.sp,
                         )

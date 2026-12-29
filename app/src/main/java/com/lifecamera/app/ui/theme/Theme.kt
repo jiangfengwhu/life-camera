@@ -13,12 +13,15 @@ import androidx.compose.ui.unit.sp
 import com.lifecamera.app.R
 
 /**
- * 离线高定三套字体家族：
- * - DisplaySerif: 霞鹜文楷（LXGW WenKai），用于「人生相机」、徽章名、诗意手记与卡片标题
- * - EditorialSerif: Cormorant Garamond，用于杂志级大号日期与装饰英文细字
+ * 字体家族体系：
+ * - ModernSans: 清爽年轻的现代无衬线字体，用于全 App 主标题、按钮、手记与卡片排版
+ * - DisplaySerif: 霞鹜文楷（保留兼容引用）
+ * - EditorialSerif: Cormorant Garamond（保留兼容引用）
  * - TechMono: JetBrains Mono，用于相机变焦 `1.0×`、曝光 `EV +0.0`、日期钢印 `2026.12.28`
  */
 object LifeFonts {
+    val ModernSans: FontFamily = FontFamily.SansSerif
+
     val DisplaySerif: FontFamily = FontFamily(
         Font(R.font.lxgw_wenkai, FontWeight.Normal),
         Font(R.font.lxgw_wenkai, FontWeight.Medium),
@@ -53,14 +56,14 @@ object LifeColors {
     val StudioWarmApricot = Color(0xFFFBEAD2)
     val StudioWarmHoney = Color(0xFFF2D8B5)
     val CeramicShell = Color(0xFFFCFBF8)
-    val MuseumTrayStone = Color(0xFFECEEF2)
-    val MuseumWellBoard = Color(0xFFE9EBF0)
+    val MuseumTrayStone = Color(0xFFF6F4EF)
+    val MuseumWellBoard = Color(0xFFF4F2EC)
     val PorcelainWhite = Color(0xFFFAF8F4)
     val WarmLinen = Color(0xFFF3EFE8)
     val PureGalleryWhite = Color(0xFFFFFFFF)
     val StoneHairline = Color(0xFFE5DFD4)
     val DockHairline = Color(0xFFE4DDD1)
-    val TrayRecess = Color(0xFFE9EBF0)
+    val TrayRecess = Color(0xFFF3F0E9)
 
     // 精密 CNC 暖象牙铝与光学深墨硬件
     val IvoryChassis = Color(0xFFF6F4EE)
@@ -152,40 +155,40 @@ private val LifeGalleryColorScheme = lightColorScheme(
 
 val LifeCameraTypography = Typography(
     displaySmall = TextStyle(
-        fontFamily = LifeFonts.EditorialSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 32.sp,
-        letterSpacing = 0.5.sp,
+        fontFamily = LifeFonts.ModernSans,
+        fontWeight = FontWeight.Bold,
+        fontSize = 30.sp,
+        letterSpacing = 0.4.sp,
     ),
     titleLarge = TextStyle(
-        fontFamily = LifeFonts.DisplaySerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 24.sp,
-        letterSpacing = 1.2.sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = LifeFonts.DisplaySerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 17.sp,
+        fontFamily = LifeFonts.ModernSans,
+        fontWeight = FontWeight.Bold,
+        fontSize = 23.sp,
         letterSpacing = 0.6.sp,
     ),
+    titleMedium = TextStyle(
+        fontFamily = LifeFonts.ModernSans,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 17.sp,
+        letterSpacing = 0.4.sp,
+    ),
     bodyLarge = TextStyle(
-        fontFamily = LifeFonts.DisplaySerif,
+        fontFamily = LifeFonts.ModernSans,
         fontWeight = FontWeight.Normal,
         fontSize = 16.sp,
         lineHeight = 24.sp,
     ),
     bodyMedium = TextStyle(
-        fontFamily = LifeFonts.DisplaySerif,
+        fontFamily = LifeFonts.ModernSans,
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
         lineHeight = 20.sp,
     ),
     labelMedium = TextStyle(
-        fontFamily = LifeFonts.DisplaySerif,
+        fontFamily = LifeFonts.ModernSans,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
-        letterSpacing = 0.6.sp,
+        letterSpacing = 0.4.sp,
     ),
     labelSmall = TextStyle(
         fontFamily = LifeFonts.TechMono,
