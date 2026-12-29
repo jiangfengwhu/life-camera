@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -74,6 +75,7 @@ import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PhotoAmbientColorExtractor
 import com.lifecamera.app.data.PhotoRarity
+import com.lifecamera.app.shaders.PhotoAmbientAuraShader
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import com.lifecamera.app.shaders.photoAmbientAuraOverlay
 import com.lifecamera.app.shaders.starlightHeadlinerBackground
@@ -146,6 +148,7 @@ fun MuseumGalleryScreen(
     var activeSnapJob by remember { mutableStateOf<Job?>(null) }
     var settlingTargetIndex by remember { mutableStateOf<Int?>(null) }
     var isHorizontalDragging by remember { mutableStateOf(false) }
+    var deckDragVelocitySlotsPerSec by remember { mutableFloatStateOf(0f) }
     var stageWidthPx by remember { mutableFloatStateOf(1080f) }
     var rootTopYInRoot by remember { mutableFloatStateOf(0f) }
     var stageTopYInRoot by remember { mutableFloatStateOf(0f) }
@@ -256,6 +259,34 @@ fun MuseumGalleryScreen(
         }
     }
 
+    // 3D 照片卡组滑动视差漂移与速度滞后平滑传递给光色氛围层（克制幅度，remember 缓存弹簧零分配）
+    val rawDeckParallaxDelta = if (memories.size <= 1) {
+        (singleOverscrollX.value / 22f) * 0.28f
+    } else {
+        scrollPosition.value - safeIndex.toFloat()
+    }
+    val auraParallaxSpring = remember {
+        spring<Float>(dampingRatio = 0.86f, stiffness = 210f)
+    }
+    val auraVelocitySpring = remember {
+        spring<Float>(dampingRatio = 0.88f, stiffness = 180f)
+    }
+    val smoothAuraParallaxOffset by animateFloatAsState(
+        targetValue = PhotoAmbientAuraShader.computeClampedParallaxOffset(rawDeckParallaxDelta),
+        animationSpec = auraParallaxSpring,
+        label = "ambient_aura_parallax_offset",
+    )
+    val rawAuraSwipeVelocity = if (isHorizontalDragging) {
+        deckDragVelocitySlotsPerSec
+    } else {
+        scrollPosition.velocity
+    }
+    val smoothAuraSwipeVelocity by animateFloatAsState(
+        targetValue = PhotoAmbientAuraShader.computeClampedSwipeVelocity(rawAuraSwipeVelocity),
+        animationSpec = auraVelocitySpring,
+        label = "ambient_aura_swipe_velocity",
+    )
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -269,7 +300,7 @@ fun MuseumGalleryScreen(
                 dimAmount = dimAmount,
                 developGlow = activeDevelopGlow,
             )
-            // 照片主色环境光晕背景层（叠于纯黑劳斯莱斯星空顶之上、3D 扇形照片卡组之下，随当前照片平滑流动）
+            // 照片主色环境光晕视差散射层（叠于纯黑劳斯莱斯星空顶之上、3D 扇形照片卡组之下，y < 0.24 严格归零）
             .photoAmbientAuraOverlay(
                 timeSeconds = timeSeconds,
                 primaryColor = animatedAuraPrimary,
@@ -278,7 +309,9 @@ fun MuseumGalleryScreen(
                 tiltY = tiltY,
                 dimAmount = dimAmount,
                 developGlow = activeDevelopGlow,
-                auraIntensity = if (memories.isEmpty()) 0.52f else 0.90f,
+                auraIntensity = if (memories.isEmpty()) 0.48f else 0.88f,
+                parallaxOffset = smoothAuraParallaxOffset,
+                swipeVelocity = smoothAuraSwipeVelocity,
             )
             // 统一 touchSlop 方向锁定手势调度（Initial 通道）：
             // - 手指按下与未超过 touchSlop 的短按绝不消费事件，确保中央画框/铭牌/侧边/徽章胶囊 100% 灵敏点击；
@@ -312,6 +345,7 @@ fun MuseumGalleryScreen(
                             when (lockedAxis) {
                                 GalleryGestureAxis.HORIZONTAL_DECK -> {
                                     isHorizontalDragging = false
+                                    deckDragVelocitySlotsPerSec = 0f
                                     val count = latestMemoriesSize
                                     if (count <= 1) {
                                         scope.launch {
@@ -393,6 +427,7 @@ fun MuseumGalleryScreen(
                                         if (PhotoDeckPhysics.didCrossSwitchThreshold(prevPos, dragPos, count)) {
                                             tactile.haptic(HapticCue.TICK)
                                         }
+                                        deckDragVelocitySlotsPerSec = (dragPos - prevPos) * 60f
                                         val targetPos = dragPos
                                         scope.launch { scrollPosition.snapTo(targetPos) }
                                     }
@@ -408,6 +443,7 @@ fun MuseumGalleryScreen(
                                 val count = latestMemoriesSize
                                 if (count <= 1) {
                                     val damped = (totalDx * 0.14f).coerceIn(-22f, 22f)
+                                    deckDragVelocitySlotsPerSec = 0f
                                     scope.launch { singleOverscrollX.snapTo(damped) }
                                 } else {
                                     val dragStepPx = (stageWidthPx * PhotoDeckPhysics.DRAG_STEP_WIDTH_RATIO)
@@ -422,6 +458,7 @@ fun MuseumGalleryScreen(
                                     if (PhotoDeckPhysics.didCrossSwitchThreshold(prevPos, dragPos, count)) {
                                         tactile.haptic(HapticCue.TICK)
                                     }
+                                    deckDragVelocitySlotsPerSec = (dragPos - prevPos) * 60f
                                     val targetPos = dragPos
                                     scope.launch { scrollPosition.snapTo(targetPos) }
                                 }
