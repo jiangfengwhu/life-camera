@@ -23,16 +23,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -72,6 +71,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -107,6 +107,7 @@ import com.lifecamera.app.shaders.starlightHeadlinerBackground
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.album.DarkroomFilmRailHandleVisual
+import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.ui.theme.MuseumTypographyTokens
@@ -534,8 +535,21 @@ fun MuseumGalleryScreen(
     ) {
         val viewportWidthDp = maxWidth.value
         val viewportHeightDp = maxHeight.value
-        val topSafeInsetDp = with(density) { WindowInsets.statusBars.getTop(this).toDp().value }
-        val bottomSafeInsetDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp().value }
+        val layoutDirection = LocalLayoutDirection.current
+        val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp().value }
+        val displayCutoutTopDp = with(density) { WindowInsets.displayCutout.getTop(this).toDp().value }
+        val cutoutStartDp = with(density) { WindowInsets.displayCutout.getLeft(this, layoutDirection).toDp().value }
+        val cutoutEndDp = with(density) { WindowInsets.displayCutout.getRight(this, layoutDirection).toDp().value }
+        val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp().value }
+        val safeArea = EdgeToEdgeInsetsContract.computeSafeAreaInsetsDp(
+            statusBarTopDp = statusBarTopDp,
+            displayCutoutTopDp = displayCutoutTopDp,
+            navigationBarBottomDp = navBarBottomDp,
+            cutoutStartDp = cutoutStartDp,
+            cutoutEndDp = cutoutEndDp,
+        )
+        val topSafeInsetDp = safeArea.topDp
+        val bottomSafeInsetDp = safeArea.bottomDp
         val baseResponsiveLayout = remember(viewportWidthDp, viewportHeightDp, topSafeInsetDp, bottomSafeInsetDp) {
             MuseumResponsiveLayoutContract.computeLayoutMetrics(
                 viewportWidthDp = viewportWidthDp,
@@ -567,8 +581,12 @@ fun MuseumGalleryScreen(
                 .graphicsLayer {
                     translationY = pullDownOffsetYPx
                 }
-                .statusBarsPadding()
-                .navigationBarsPadding(),
+                .padding(
+                    top = safeArea.topDp.dp,
+                    bottom = safeArea.bottomDp.dp,
+                    start = safeArea.startDp.dp,
+                    end = safeArea.endDp.dp,
+                ),
         ) {
             // 1. 顶部居中星银「下拉拉手（Pull Handle）」与克制轻柔呼吸引导（充裕垂直留白，绝不拥挤）
             MuseumTopPullHandle(

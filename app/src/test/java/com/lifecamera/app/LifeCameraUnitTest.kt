@@ -37,6 +37,8 @@ import com.lifecamera.app.shaders.WalnutDeskShader
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.components.RiveMechanicalState
 import com.lifecamera.app.ui.components.computeTriggersToFire
+import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
+import com.lifecamera.app.ui.layout.NavigationBarMode
 import com.lifecamera.app.ui.motion.LifeCameraMotion
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import kotlinx.serialization.encodeToString
@@ -5802,6 +5804,112 @@ class LifeCameraUnitTest {
         assertTrue("DarkroomContactSheetDrawer 需接入 MuseumTypographyTokens", darkroomSrc.contains("MuseumTypographyTokens"))
         assertTrue("DarkroomContactSheetDrawer 需启用 tnum 等宽数字", darkroomSrc.contains("fontFeatureSettings = \"tnum\""))
         assertFalse("DarkroomContactSheetDrawer 不得保留低对比 0.65f 透明计数", darkroomSrc.contains("SheetMutedInk.copy(alpha = 0.65f)"))
+    }
+
+    @Test
+    fun round28EdgeToEdgeInsetsContractMathAndSystemBarLock() {
+        // 1. 顶部安全区：精确取 max(statusBar, displayCutout) + 合法余量，且防御负数/NaN/Infinity/异常大值
+        assertEquals(36f, EdgeToEdgeInsetsContract.computeSafeTopInsetDp(28f, 36f), 1e-4f)
+        assertEquals(32f, EdgeToEdgeInsetsContract.computeSafeTopInsetDp(32f, 24f), 1e-4f)
+        assertEquals(44f, EdgeToEdgeInsetsContract.computeSafeTopInsetDp(28f, 36f, extraClearanceDp = 8f), 1e-4f)
+        assertEquals(0f, EdgeToEdgeInsetsContract.computeSafeTopInsetDp(-10f, Float.NaN, Float.NEGATIVE_INFINITY), 1e-4f)
+        assertEquals(
+            EdgeToEdgeInsetsContract.MAX_TOP_INSET_DP,
+            EdgeToEdgeInsetsContract.computeSafeTopInsetDp(500f, 36f, 20f),
+            1e-4f,
+        )
+
+        // 2. 导航栏模式分类：<= 2dp 无底栏，(2dp, 34dp] 手势小白条，> 34dp 经典三键导航栏
+        assertEquals(NavigationBarMode.NONE, EdgeToEdgeInsetsContract.classifyNavigationBarMode(0f))
+        assertEquals(NavigationBarMode.NONE, EdgeToEdgeInsetsContract.classifyNavigationBarMode(2f))
+        assertEquals(NavigationBarMode.NONE, EdgeToEdgeInsetsContract.classifyNavigationBarMode(-4f))
+        assertEquals(NavigationBarMode.NONE, EdgeToEdgeInsetsContract.classifyNavigationBarMode(Float.NaN))
+        assertEquals(NavigationBarMode.GESTURE_BAR, EdgeToEdgeInsetsContract.classifyNavigationBarMode(16f))
+        assertEquals(NavigationBarMode.GESTURE_BAR, EdgeToEdgeInsetsContract.classifyNavigationBarMode(24f))
+        assertEquals(NavigationBarMode.GESTURE_BAR, EdgeToEdgeInsetsContract.classifyNavigationBarMode(34f))
+        assertEquals(NavigationBarMode.THREE_BUTTON, EdgeToEdgeInsetsContract.classifyNavigationBarMode(48f))
+
+        // 3. 底部安全区：精确取 max(navBar, ime) 杜绝键盘弹出时与三键导航栏双倍叠加留白
+        assertEquals(48f, EdgeToEdgeInsetsContract.computeSafeBottomInsetDp(navigationBarBottomDp = 48f, imeBottomDp = 0f), 1e-4f)
+        assertEquals(310f, EdgeToEdgeInsetsContract.computeSafeBottomInsetDp(navigationBarBottomDp = 48f, imeBottomDp = 310f), 1e-4f)
+        assertEquals(322f, EdgeToEdgeInsetsContract.computeSafeBottomInsetDp(navigationBarBottomDp = 48f, imeBottomDp = 310f, extraClearanceDp = 12f), 1e-4f)
+        assertEquals(0f, EdgeToEdgeInsetsContract.computeSafeBottomInsetDp(Float.NaN, -20f, Float.POSITIVE_INFINITY), 1e-4f)
+        assertEquals(
+            EdgeToEdgeInsetsContract.MAX_BOTTOM_INSET_DP,
+            EdgeToEdgeInsetsContract.computeSafeBottomInsetDp(48f, 999f, 16f),
+            1e-4f,
+        )
+
+        // 4. 左右安全边距：兼顾竖屏零挖孔与横屏/侧边打孔曲面屏
+        val portraitHorizontal = EdgeToEdgeInsetsContract.computeSafeHorizontalInsetsDp(0f, 0f, 20f)
+        assertEquals(20f, portraitHorizontal.first, 1e-4f)
+        assertEquals(20f, portraitHorizontal.second, 1e-4f)
+        val landscapeCutout = EdgeToEdgeInsetsContract.computeSafeHorizontalInsetsDp(36f, 12f, 16f)
+        assertEquals(52f, landscapeCutout.first, 1e-4f)
+        assertEquals(28f, landscapeCutout.second, 1e-4f)
+        val sanitizedHorizontal = EdgeToEdgeInsetsContract.computeSafeHorizontalInsetsDp(Float.NaN, -8f, Float.NEGATIVE_INFINITY)
+        assertEquals(0f, sanitizedHorizontal.first, 1e-4f)
+        assertEquals(0f, sanitizedHorizontal.second, 1e-4f)
+
+        // 5. 四边组合 SafeAreaInsetsDp
+        val combined = EdgeToEdgeInsetsContract.computeSafeAreaInsetsDp(
+            statusBarTopDp = 28f,
+            displayCutoutTopDp = 42f,
+            navigationBarBottomDp = 48f,
+            imeBottomDp = 280f,
+            cutoutStartDp = 24f,
+            cutoutEndDp = 0f,
+            extraTopClearanceDp = 4f,
+            extraBottomClearanceDp = 8f,
+            baseHorizontalPaddingDp = 12f,
+        )
+        assertEquals(46f, combined.topDp, 1e-4f)
+        assertEquals(288f, combined.bottomDp, 1e-4f)
+        assertEquals(36f, combined.startDp, 1e-4f)
+        assertEquals(12f, combined.endDp, 1e-4f)
+
+        // 6. 系统栏外观锁定：纯黑画廊始终锁定浅色状态栏/导航栏图标并关闭导航栏对比度遮罩
+        val darkAppearance = EdgeToEdgeInsetsContract.resolveSystemBarAppearance()
+        assertTrue("深色画廊必须锁定浅色状态栏图标", darkAppearance.useLightStatusBarIcons)
+        assertTrue("深色画廊必须锁定浅色导航栏图标", darkAppearance.useLightNavigationBarIcons)
+        assertFalse("必须禁用系统三键导航栏对比度遮罩", darkAppearance.isNavigationBarContrastEnforced)
+    }
+
+    @Test
+    fun round28MainActivityAndCoreScreensWireEdgeToEdgeSafeAreaInsets() {
+        val contractFile = File("src/main/java/com/lifecamera/app/ui/layout/EdgeToEdgeInsetsContract.kt")
+        val mainActivitySrc = File("src/main/java/com/lifecamera/app/MainActivity.kt").readText()
+        val themesXml = File("src/main/res/values/themes.xml").readText()
+        val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+        val detailSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
+        val cameraHostSrc = File("src/main/java/com/lifecamera/app/ui/camera/DualFormCameraHost.kt").readText()
+        val darkroomSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
+
+        assertTrue("EdgeToEdgeInsetsContract.kt 必须存在", contractFile.exists())
+
+        // MainActivity & themes.xml：强锁定暗色透明系统栏、禁用导航栏对比度遮罩与挖孔区铺满
+        assertTrue("MainActivity 需配置 SystemBarStyle.dark", mainActivitySrc.contains("SystemBarStyle.dark"))
+        assertTrue("MainActivity 需配置 isNavigationBarContrastEnforced", mainActivitySrc.contains("isNavigationBarContrastEnforced"))
+        assertTrue("MainActivity 需配置 LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES", mainActivitySrc.contains("LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES"))
+        assertTrue("MainActivity 需接入 EdgeToEdgeInsetsContract.resolveSystemBarAppearance", mainActivitySrc.contains("EdgeToEdgeInsetsContract.resolveSystemBarAppearance"))
+        assertTrue("themes.xml 需禁用导航栏对比度遮罩", themesXml.contains("android:enforceNavigationBarContrast"))
+        assertTrue("themes.xml 需配置挖孔区短边铺满", themesXml.contains("android:windowLayoutInDisplayCutoutMode"))
+
+        // 核心页面全链路接入 EdgeToEdgeInsetsContract 与 WindowInsets.displayCutout
+        assertTrue("MuseumGalleryScreen 需接入 EdgeToEdgeInsetsContract", gallerySrc.contains("EdgeToEdgeInsetsContract"))
+        assertTrue("MuseumGalleryScreen 需读取 WindowInsets.displayCutout", gallerySrc.contains("WindowInsets.displayCutout"))
+
+        assertTrue("MuseumExhibitDetailScreen 需接入 EdgeToEdgeInsetsContract", detailSrc.contains("EdgeToEdgeInsetsContract"))
+        assertTrue("MuseumExhibitDetailScreen 需读取 WindowInsets.displayCutout", detailSrc.contains("WindowInsets.displayCutout"))
+        assertTrue("MuseumExhibitDetailScreen 需读取 WindowInsets.ime 合并避让", detailSrc.contains("WindowInsets.ime"))
+        assertFalse("MuseumExhibitDetailScreen 不得串联 navigationBarsPadding + imePadding 造成双倍留白", detailSrc.contains(".navigationBarsPadding()\n                .imePadding()"))
+
+        assertTrue("DualFormCameraHost 需接入 EdgeToEdgeInsetsContract", cameraHostSrc.contains("EdgeToEdgeInsetsContract"))
+        assertTrue("DualFormCameraHost 需读取 WindowInsets.displayCutout", cameraHostSrc.contains("WindowInsets.displayCutout"))
+
+        assertTrue("DarkroomContactSheetDrawer 需接入 EdgeToEdgeInsetsContract", darkroomSrc.contains("EdgeToEdgeInsetsContract"))
+        assertTrue("DarkroomContactSheetDrawer 需读取 WindowInsets.displayCutout", darkroomSrc.contains("WindowInsets.displayCutout"))
+        assertTrue("DarkroomContactSheetDrawer 需通过 computeSafeBottomInsetDp 动态计算底部网格 contentPadding", darkroomSrc.contains("computeSafeBottomInsetDp"))
     }
 
     /** 提取以指定 `{` 索引开始的配对大括号代码块，用于静态审计绘制热路径零分配。 */

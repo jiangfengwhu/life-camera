@@ -4,7 +4,9 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -55,6 +57,7 @@ import com.lifecamera.app.ui.camera.DualFormCollapsedContract
 import com.lifecamera.app.ui.camera.TwoStagePullDownContract
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.camera.rememberCameraHardwareSession
+import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
 import com.lifecamera.app.ui.motion.NavigationDebounceGuard
 import com.lifecamera.app.ui.motion.SharedElementTransitionContract
 import com.lifecamera.app.ui.museum.MuseumExhibitDetailScreen
@@ -78,6 +81,18 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
+        // 锁定纯黑星空画廊深色系统栏外观，彻底免疫系统浅色/深色主题切换与三键导航栏半透明灰白条
+        val barAppearance = EdgeToEdgeInsetsContract.resolveSystemBarAppearance(isDarkGallerySurface = true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = barAppearance.isNavigationBarContrastEnforced
+        }
+        window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !barAppearance.useLightStatusBarIcons
+            isAppearanceLightNavigationBars = !barAppearance.useLightNavigationBarIcons
+        }
         setContent {
             LifeCameraTheme {
                 LifeCameraRoot()
@@ -150,14 +165,18 @@ fun LifeCameraRoot() {
     val isAlbumDrawerOpen = albumDrawerAnim.value > 0.02f
     val museumDimAmount = (picoOpenAnim.value.coerceIn(0f, 1f) * 0.24f)
 
-    // Android 15 Edge-to-Edge 全局深邃星空暗主题：始终保持浅色系统栏图标
+    // Android 15/16 Edge-to-Edge 全局深邃星空暗主题：始终锁定浅色系统栏图标并禁用三键导航栏对比度遮罩
     val hostView = LocalView.current
     DisposableEffect(hostView) {
         val window = hostView.context.findActivity()?.window
         if (window != null) {
+            val appearance = EdgeToEdgeInsetsContract.resolveSystemBarAppearance(isDarkGallerySurface = true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isNavigationBarContrastEnforced = appearance.isNavigationBarContrastEnforced
+            }
             val controller = WindowInsetsControllerCompat(window, hostView)
-            controller.isAppearanceLightStatusBars = false
-            controller.isAppearanceLightNavigationBars = false
+            controller.isAppearanceLightStatusBars = !appearance.useLightStatusBarIcons
+            controller.isAppearanceLightNavigationBars = !appearance.useLightNavigationBarIcons
         }
         onDispose { }
     }

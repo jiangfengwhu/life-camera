@@ -28,18 +28,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -79,6 +83,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -106,6 +111,7 @@ import com.lifecamera.app.data.PhotoRating
 import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.starlightHeadlinerBackground
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
+import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.ui.theme.MuseumTypographyTokens
@@ -370,7 +376,33 @@ fun MuseumExhibitDetailScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
     val scrollState = rememberScrollState()
+    val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp().value }
+    val imeBottomDp = with(density) { WindowInsets.ime.getBottom(this).toDp().value }
+    val safeArea = EdgeToEdgeInsetsContract.computeSafeAreaInsetsDp(
+        statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp().value },
+        displayCutoutTopDp = with(density) { WindowInsets.displayCutout.getTop(this).toDp().value },
+        navigationBarBottomDp = navBarBottomDp,
+        imeBottomDp = 0f,
+        cutoutStartDp = with(density) { WindowInsets.displayCutout.getLeft(this, layoutDirection).toDp().value },
+        cutoutEndDp = with(density) { WindowInsets.displayCutout.getRight(this, layoutDirection).toDp().value },
+    )
+    // 合并 navBar 与 ime 取最大值（由 windowInsetsPadding 消费基础安全区后接 imePadding()，杜绝双倍垫高）
+    val mergedBottomSafeDp = EdgeToEdgeInsetsContract.computeSafeBottomInsetDp(
+        navigationBarBottomDp = navBarBottomDp,
+        imeBottomDp = imeBottomDp,
+    )
+    val safeBarAndCutoutInsets = WindowInsets(
+        left = safeArea.startDp.dp,
+        top = safeArea.topDp.dp,
+        right = safeArea.endDp.dp,
+        bottom = if (imeBottomDp > navBarBottomDp) {
+            (mergedBottomSafeDp - imeBottomDp).coerceAtLeast(0f).dp
+        } else {
+            safeArea.bottomDp.dp
+        },
+    )
 
     var isEditing by remember(record.id) { mutableStateOf(false) }
     var draftTitle by remember(record.id) { mutableStateOf(record.title) }
@@ -749,8 +781,7 @@ fun MuseumExhibitDetailScreen(
                     scaleY = pullDismissFeedback.scale
                 }
                 .nestedScroll(pullDismissNestedScroll)
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .windowInsetsPadding(safeBarAndCutoutInsets)
                 .imePadding(),
         ) {
             // 顶部极简策展工具栏（缩放检视态顺滑上移淡退让出暗房视野）
@@ -1054,8 +1085,10 @@ fun MuseumExhibitDetailScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 14.dp, end = 20.dp)
+                    .padding(
+                        top = (safeArea.topDp + 14f).dp,
+                        end = (safeArea.endDp + 20f).dp,
+                    )
                     .zIndex(20f)
                     .graphicsLayer {
                         alpha = curatorialRetreat
@@ -1106,8 +1139,7 @@ fun MuseumExhibitDetailScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 56.dp)
+                    .padding(top = (safeArea.topDp + 56f).dp)
                     .zIndex(24f)
                     .graphicsLayer {
                         alpha = savedToastProgress.value.coerceIn(0f, 1f)
