@@ -1731,10 +1731,10 @@ class LifeCameraUnitTest {
     fun inFrameDevelopContractAndRepositoryAttachBadgeSupportZeroPopupDevelop() {
         val contract = com.lifecamera.app.InFrameDevelopContract
         assertFalse("拍完瞬间直回星空首页，禁止再弹出独立暗房弹窗", contract.shouldShowLegacyDarkroomOverlay)
-        assertEquals(1800, contract.DEVELOP_DURATION_MS)
+        assertEquals(2200, contract.DEVELOP_DURATION_MS)
         assertEquals(80L, contract.DEVELOP_START_DELAY_MS)
         assertEquals(0f, contract.computeDevelopGlow(0f), 0.001f)
-        assertTrue("两幕交界能量核处外围呼应光晕应显著亮起", contract.computeDevelopGlow(0.46f) > 0.70f)
+        assertTrue("两幕交界能量核处外围呼应光晕应显著亮起", contract.computeDevelopGlow(0.44f) > 0.70f)
         assertEquals(0f, contract.computeDevelopGlow(0.999f), 0.001f)
         assertEquals(0f, contract.computeDevelopGlow(1f), 0.001f)
         assertTrue(contract.isComplete(0.999f))
@@ -1988,18 +1988,18 @@ class LifeCameraUnitTest {
     fun photoDissolveRebuildTwoActProgressAndZeroResidueContractsPass() {
         val shader = com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 
-        // 1. 总时长 1800ms、两幕分界 0.46f（Act 1 ~828ms 消融粒子流 / Act 2 ~972ms 光束散景再重建）
-        assertEquals(1800, shader.TOTAL_DURATION_MS)
-        assertEquals(0.46f, shader.ACT1_END_PROGRESS, 0.0001f)
+        // 1. 总时长 2200ms、两幕分界 0.44f（Act 1 ~968ms 漏斗像素针 / Act 2 ~1232ms 35mm 琥珀胶片齿孔体积光显影）
+        assertEquals(2200, shader.TOTAL_DURATION_MS)
+        assertEquals(0.44f, shader.ACT1_END_PROGRESS, 0.0001f)
         assertEquals(0f, shader.computeAct1Progress(0f), 0.0001f)
-        assertEquals(1f, shader.computeAct1Progress(0.46f), 0.0001f)
-        assertEquals(0f, shader.computeAct2Progress(0.46f), 0.0001f)
+        assertEquals(1f, shader.computeAct1Progress(0.44f), 0.0001f)
+        assertEquals(0f, shader.computeAct2Progress(0.44f), 0.0001f)
         assertEquals(1f, shader.computeAct2Progress(1f), 0.0001f)
 
-        // 2. 第一幕消融粒子流在 [0.035, 0.40] 活跃，第二幕光束散景在 [0.50, 0.88] 活跃，能量核在 0.46 达峰
+        // 2. 第一幕漏斗像素针在 [0.032, 0.39] 活跃，第二幕 35mm 胶片显影在 [0.48, 0.90] 活跃，能量奇点在 0.44 达峰
         assertTrue(shader.computeAct1Intensity(0.22f) > 0.90f)
         assertEquals(0f, shader.computeAct1Intensity(0.60f), 0.001f)
-        assertEquals(1.0f, shader.computeEnergyCoreIntensity(0.46f), 0.001f)
+        assertEquals(1.0f, shader.computeEnergyCoreIntensity(0.44f), 0.001f)
         assertTrue(shader.computeAct2RebuildIntensity(0.68f) > 0.90f)
         assertEquals(0f, shader.computeAct2RebuildIntensity(0.20f), 0.001f)
 
@@ -2349,12 +2349,12 @@ class LifeCameraUnitTest {
                 ContactSheetDrawerPhysics.computeHandleToTitleGapDp(0.58f),
         )
 
-        // 4. PhotoDissolveRebuildShader 第一幕强化（1800ms、0.46f 分界、四色棱镜色散与径向引力汇聚拖尾）
+        // 4. PhotoDissolveRebuildShader 两幕式 35mm 胶片显影时长校验（2200ms、0.44f 分界，Act 1 ~968ms / Act 2 ~1232ms）
         val shader = com.lifecamera.app.shaders.PhotoDissolveRebuildShader
         val act1DurationMs = shader.TOTAL_DURATION_MS * shader.ACT1_END_PROGRESS
         val act2DurationMs = shader.TOTAL_DURATION_MS * (1f - shader.ACT1_END_PROGRESS)
-        assertTrue("第一幕时长应在 800..860ms 左右，实际=$act1DurationMs", act1DurationMs in 800f..860f)
-        assertTrue("第二幕时长应在 940..1000ms 左右，实际=$act2DurationMs", act2DurationMs in 940f..1000f)
+        assertTrue("第一幕时长应在 940..1000ms 左右，实际=$act1DurationMs", act1DurationMs in 940f..1000f)
+        assertTrue("第二幕时长应在 1200..1260ms 左右，实际=$act2DurationMs", act2DurationMs in 1200f..1260f)
         val src = shader.SOURCE
         assertTrue("第一幕应包含径向引力汇聚色散拖尾 radialTrail", src.contains("radialTrailColor") && src.contains("radialPulse"))
         assertTrue("应严格包含 p >= 0.999 零残留早退", src.contains("if (p >= 0.999)"))
@@ -2620,6 +2620,79 @@ class LifeCameraUnitTest {
         val frameSource = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
         assertFalse("MuseumArtworkFrame 不得再硬编码 .aspectRatio(0.79f)", frameSource.contains(".aspectRatio(0.79f)"))
         assertTrue("MuseumArtworkFrame 应使用动态比例 .aspectRatio(frameAspectRatio)", frameSource.contains(".aspectRatio(frameAspectRatio)"))
+    }
+
+    @Test
+    fun photoDissolveRebuildShaderMatchesReferenceVideoTwoActFilmstripArchitecture() {
+        val shader = com.lifecamera.app.shaders.PhotoDissolveRebuildShader
+        val src = shader.SOURCE
+
+        // 1. 时长与两幕分界契约：2200ms，Act 1 = 0.44f (~968ms)，Act 2 = 0.56f (~1232ms)
+        assertEquals(2200, shader.TOTAL_DURATION_MS)
+        assertEquals(0.44f, shader.ACT1_END_PROGRESS, 0.0001f)
+        assertEquals(2200, com.lifecamera.app.InFrameDevelopContract.DEVELOP_DURATION_MS)
+
+        // 2. AGSL 源码核心两幕视觉架构契约（逐帧对应 docs/照片动画.mp4）
+        assertTrue("第一幕应包含漏斗收束映射 funnelPinch", src.contains("funnelPinch"))
+        assertTrue("第一幕应包含高锐度垂直 RGB 像素针 pixelNeedle", src.contains("pixelNeedle"))
+        assertTrue("第二幕应包含 35mm 电影胶片局部坐标系 filmUV 与琥珀基底 amberFilmColor", src.contains("filmUV") && src.contains("amberFilmColor"))
+        assertTrue("第二幕应使用 Inigo Quilez sdRoundedBox 雕刻 35mm 上下双排齿孔 sprocket", src.contains("sdRoundedBox") && src.contains("sprocket"))
+        assertTrue("第二幕应包含屏幕空间齿孔体积丁达尔光束 sprocketGodRays", src.contains("sprocketGodRays"))
+        assertTrue("第二幕应包含前景/背景失焦模糊副胶片带 bgFilmstrip / fgFilmstrip", src.contains("bgFilmstrip") && src.contains("fgFilmstrip"))
+        assertTrue("第二幕应包含浅景深圆形散景光斑 circularBokeh", src.contains("circularBokeh"))
+        assertTrue("第二幕应包含暖白显影光波 developWash", src.contains("developWash"))
+
+        // 3. Android 13+ AGSL 生产红线：零 dFdx/dFdy、p >= 0.999 零残留早退、严格 Premultiplied Alpha、0.018 暗部抖动
+        assertFalse("AGSL 严禁 dFdx", src.contains("dFdx"))
+        assertFalse("AGSL 严禁 dFdy", src.contains("dFdy"))
+        assertTrue("必须包含 p >= 0.999 早退归零", src.contains("if (p >= 0.999)"))
+        assertTrue("必须严格输出 Premultiplied Alpha", src.contains("premulRgb"))
+        assertTrue("必须保留 0.018 OLED 暗部抖动防色带", src.contains("0.018"))
+
+        // 4. Kotlin 侧各阶段进度、强度与画框协同函数单调性与边界值 100% 验证
+        val act1Samples = listOf(0.0f, 0.11f, 0.22f, 0.33f, 0.44f).map { shader.computeAct1Progress(it) }
+        for (i in 0 until act1Samples.lastIndex) {
+            assertTrue("Act1 进度必须单调递增: $act1Samples", act1Samples[i] < act1Samples[i + 1])
+        }
+        assertEquals(0f, act1Samples.first(), 0.0001f)
+        assertEquals(1f, act1Samples.last(), 0.0001f)
+
+        val act2Samples = listOf(0.44f, 0.58f, 0.72f, 0.86f, 1.0f).map { shader.computeAct2Progress(it) }
+        for (i in 0 until act2Samples.lastIndex) {
+            assertTrue("Act2 进度必须单调递增: $act2Samples", act2Samples[i] < act2Samples[i + 1])
+        }
+        assertEquals(0f, act2Samples.first(), 0.0001f)
+        assertEquals(1f, act2Samples.last(), 0.0001f)
+
+        // 35mm 胶片倾角从 -26° 单调归正至 0°
+        val tiltStart = shader.computeFilmstripTiltDeg(0.44f)
+        val tiltMid = shader.computeFilmstripTiltDeg(0.75f)
+        val tiltEnd = shader.computeFilmstripTiltDeg(1.0f)
+        assertEquals(-26f, tiltStart, 0.01f)
+        assertTrue("第二幕中段倾角应向 0° 收敛: $tiltMid", tiltMid in -16f..-1f)
+        assertEquals(0f, tiltEnd, 0.01f)
+
+        // 第一幕画框微弱 3D 捏缩，首尾严格复原 1.0f
+        assertEquals(1f, shader.computeFramePinchScale(0f), 0.0001f)
+        assertTrue("第一幕中段画框应有克制 3D 微捏缩", shader.computeFramePinchScale(0.28f) in 0.97f..0.99f)
+        assertEquals(1f, shader.computeFramePinchScale(0.999f), 0.0001f)
+        assertEquals(1f, shader.computeFramePinchScale(1f), 0.0001f)
+
+        // 显影光波照片清晰度单调递增，在 p >= 0.999 严格为 1.0f
+        val revealSamples = listOf(0.44f, 0.76f, 0.84f, 0.92f, 0.999f).map { shader.computeDevelopWashReveal(it) }
+        for (i in 0 until revealSamples.lastIndex) {
+            assertTrue("显影清晰度必须单调不减: $revealSamples", revealSamples[i] <= revealSamples[i + 1])
+        }
+        assertEquals(0f, revealSamples.first(), 0.0001f)
+        assertTrue("显影波中段应显著显影", shader.computeDevelopWashReveal(0.86f) in 0.25f..0.90f)
+        assertEquals(1f, shader.computeDevelopWashReveal(0.999f), 0.0001f)
+
+        // 边界零残留检查
+        assertEquals(0f, shader.computeAct1Intensity(0.999f), 0.0001f)
+        assertEquals(0f, shader.computeEnergyCoreIntensity(0.999f), 0.0001f)
+        assertEquals(0f, shader.computeAct2RebuildIntensity(0.999f), 0.0001f)
+        assertEquals(0f, shader.computeOuterAuraHaloIntensity(0.999f), 0.0001f)
+        assertTrue(shader.isCompleteAndZeroed(0.999f))
     }
 }
 

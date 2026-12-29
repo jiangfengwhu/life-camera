@@ -52,7 +52,7 @@
 | **District** | 机械光圈快门帘幕与 3D 空间推入转场 | https://60fps.design/apps/district | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6b2a803d0775a9b97bbef0ed/main.mp4 |
 | **Baristro** | 3D 金属旋钮物理弹簧阻尼与刻度吸附 | https://60fps.design/apps/baristro | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6b005eb6c442db95b94578c4/main.mp4 |
 | **(Not Boring) Vibes** | 深邃暗空方向光影、连续 3D 景深推进沉浸转场与物理弹簧景深切换 | 应用主页：https://60fps.design/apps/not-boring-vibes<br>物理弹簧能量滑切：https://60fps.design/shots/not-boring-vibes-energy-swipe | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66b8e62f9672bd0f1452bd5d/main.mp4 |
-| **相机到相框入框动效（仓库参考视频）** | 两幕式「自底向上 RGB 色散粒子流汇聚暖白/琥珀金能量光核 → 暖金斜向体积光束扫光与漂浮散景光斑再重建」相机到相框电影级入框动效 | 仓库内置视觉参考：`docs/照片动画.mp4` | 本地参考文件：`docs/照片动画.mp4` |
+| **相机到相框入框动效（仓库参考视频）** | 逐帧拆解（`00:01–00:20`）两幕式电影级入框动效：<br>1. **第一幕（`00:01–00:07`）**：自底向上瓦解并沿水平漏斗收束（`funnelPinch`），高锐度垂直 RGB 像素针（红 `#FF4242` / 琥珀 `#FFB84D` / 冰白 `#FFF8E7` / 青 `#48E5FF` / 电蓝 `#3D6BFF`）吸入底部奇点（`0.50, 0.90`）并爆发全宽扇形棱镜虹光与底缘彩色散景；<br>2. **第二幕（`00:08–00:20`）**：3D 暗空中倾斜归正（`-26° -> -3° -> 0°`）的半透明 35mm 琥珀电影胶片（`#E06D18` / `#F79B34`），暖金背光穿透上下双排圆角矩形齿孔投射物理丁达尔体积光束，伴随前景/背景失焦副胶片带与浅景深圆形散景，最后由暖白显影光波（`developWash`）横扫显影为全彩正片并在 `progress >= 0.999` 零残留归零 | 仓库内置视觉参考：`docs/照片动画.mp4` | 本地参考文件：`docs/照片动画.mp4` |
 | **MD Vinyl** | 拉丝金属唱臂摆动与唱片径向各向异性反光 | https://60fps.design/apps/md-vinyl | https://video.gumlet.io/66b49d08225b7b88f78b7b44/675678ae5222d1a7afd8c4d0/main.mp4 |
 | **Cassette** | 实体磁带盒滑入机械卡槽的连续动效 | https://60fps.design/apps/cassette | https://video.gumlet.io/66b49d08225b7b88f78b7b44/68b82a35b93575e68ecb2562/main.mp4 |
 
@@ -126,7 +126,8 @@
 | **ismnoiet/border-beam-android** | 极细流光描边扫光与低侵入高阶边界光晕实现 | https://github.com/ismnoiet/border-beam-android | 传说/神话画框极细流光内衬边（绝不遮挡照片主体） |
 | **google/filament (PBR)** | 物理渲染（PBR）微表面高光、Schlick Fresnel（`F0 = 0.04` 光学玻璃）与各向异性金属参数 | https://github.com/google/filament | 博物馆低眩光学玻璃 Schlick Fresnel 边缘掠射反光与 CNC 金属高光 |
 | **Maxime Heckel — Thin-Film Iridescence** | 薄膜干涉光学色散与低饱和珍珠母贝（Nacre）视角微变虹彩 | https://blog.maximeheckel.com/ | Lv.7 神话级极细内衬升级为 `380nm–520nm` 冷月白 → 淡青 → 微薰衣草 → 微粉金珍珠母贝微光折射 |
-| **Inigo Quilez — 2D SDF & Cosine Palettes** | 2D 正六边形有向距离场 `sdHexagon` 与解析余弦调色板 `a + b·cos(2π(ct+d))` | https://iquilezles.org/articles/distfunctions2d/<br>https://iquilezles.org/articles/palettes/ | `PhotoDissolveRebuildShader` 六边形球差散景光斑（Spherical Aberration Ring）与 `PhotoRarity` 薄膜干涉调色板 |
+| **Inigo Quilez — 2D SDF & Cosine Palettes** | 2D 圆角矩形 `sdRoundedBox`、正六边形 `sdHexagon` 有向距离场与解析余弦调色板 `a + b·cos(2π(ct+d))` | https://iquilezles.org/articles/distfunctions2d/<br>https://iquilezles.org/articles/palettes/ | `PhotoDissolveRebuildShader` 35mm 电影胶片上下双排圆角矩形齿孔（`sdRoundedBox`）、六边形球差散景光斑（`sdHexagon`）与 `PhotoRarity` 薄膜干涉调色板 |
+| **Shadertoy — Screen-Space Volumetric God Rays** | 屏幕空间轻量定长射线步进（4–6 步径向遮挡透射积分）实时体积丁达尔光束 | https://www.shadertoy.com/results?query=volumetric+god+rays | `PhotoDissolveRebuildShader` 第二幕 `sprocketGodRays`：5 步定长零分支爆炸射线步进采样 35mm 胶片齿孔透光率，60fps 实时投射穿透齿孔的暖金物理丁达尔光束 |
 | **Poly Haven** | 黑胡桃实木（Walnut）与古典雕刻画框 PBR 反照率/粗糙度/微纹参考 | https://polyhaven.com/textures | 3D 实体装裱画框胡桃木纹与斜接拼角微影精修 |
 | **ambientCG** | 同心圆拉丝铝（Anisotropic Radial Brushed Metal）与拉丝黄铜 PBR 材质参考 | https://ambientcg.com/ | CNC 黑曜石、石墨圆帽车削同心纹与金属描边质感 |
 | **Rive Android State Machines** | 原生 `RiveAnimationView` 状态机驱动机械交互与优雅回退架构 | https://github.com/rive-app/rive-android | `RiveMechanicalView` 状态机触发器差分与零崩溃 AGSL/Canvas 回退 |
