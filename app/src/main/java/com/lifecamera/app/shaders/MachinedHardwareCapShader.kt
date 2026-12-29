@@ -1,33 +1,84 @@
 package com.lifecamera.app.shaders
 
 import android.graphics.RuntimeShader
+import android.os.Build
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
 import org.intellij.lang.annotations.Language
 
 /**
- * 精密车削哑光石墨圆帽按键 AGSL 着色器：
- * - 用于左上双圆键、右上闪光灯滑钮、左下变焦滑钮
- * - 微凸球面明暗（#4D4A4F → #38353A）+ 极克制同心精密车削微纹（Lathe Micro-Rings）
- * - 左上 1.5px 锐利微倒角高光环（支持激活态琥珀金边高亮）与顶沿清漆捕光
- * - 井内向下实体投影（随 uPressed 动态收紧，营造真实 3mm 物理键程下沉感）
- * - 零屏幕空间偏导，0.018 OLED 暗部防色带抖动，输出严格 Premultiplied Alpha
+ * 精密车削哑光石墨金属盖帽/端盖 AGSL PBR 着色器 v2（Android 13+，`minSdk = 33`）：
+ * - 用于左上双圆键、右上闪光灯滑钮、左下变焦滑钮；
+ * - 升级为**同心圆 CNC 车削微刀纹（Concentric Lathe Micro-Grooves）** + 切空间法线微扰；
+ * - 引入 **Google Filament GGX 各向异性旋光高光（`ggxAnisotropic` / `anisoRadialHighlight`）**，随陀螺仪微倾（`uTilt`）呈现真实车床拉丝蝴蝶结扫光；
+ * - 强化精密 45° 外沿倒角冷银捕光（`chamferRim`，激活态平滑切换为琥珀金边 `#FCAF03`）与底部装配槽深邃接触 AO（`slotContactAO`）；
+ * - 井内向下实体投影随 `uPressed` 动态收紧，营造真实 3mm 物理键程下沉感；
+ * - 接入 `0.018` TPDF OLED 暗部防色带抖动，零屏幕空间偏导，严格 Premultiplied Alpha 输出与 API 33 安全回退。
  */
 object MachinedGraphiteCapShader {
+
+    const val OLED_DITHER_AMPLITUDE: Float = 0.018f
+    const val MIN_AGSL_SDK_INT: Int = 33
 
     @Language("AGSL")
     const val SOURCE: String = """
         uniform float2 uResolution;
         uniform float uPressed;      // 0.0..1.0 按压键程下沉进度
-        uniform float uHighlighted;  // 0.0..1.0 激活态金边高亮（如 M 模式）
+        uniform float uHighlighted;  // 0.0..1.0 激活态金边高亮（如 M 模式 / 变焦拖拽）
+        uniform float2 uTilt;        // -1.0..1.0 陀螺仪微倾角（驱动旋光高光与倒角捕光）
 
         float hash21(float2 p) {
             p = fract(p * float2(127.1, 311.7));
             p += dot(p, p + 34.53);
             return fract(p.x * p.y);
+        }
+
+        // Google Filament GGX 各向异性微表面高光（同心圆拉丝金属旋光）
+        float3 ggxAnisotropic(
+            float3 N,
+            float3 T,
+            float3 B,
+            float3 V,
+            float3 L,
+            float roughT,
+            float roughB,
+            float3 F0
+        ) {
+            float3 H = normalize(L + V);
+            float NoH = max(dot(N, H), 0.0);
+            float NoV = max(dot(N, V), 0.001);
+            float NoL = max(dot(N, L), 0.0);
+            float VoH = max(dot(V, H), 0.0);
+            float ToH = dot(T, H);
+            float BoH = dot(B, H);
+
+            float at = clamp(roughT * roughT, 0.022, 0.96);
+            float ab = clamp(roughB * roughB, 0.022, 0.96);
+            float a2 = at * ab;
+
+            float3 v = float3(ab * ToH, at * BoH, a2 * NoH);
+            float v2 = max(dot(v, v), 0.0001);
+            float w2 = a2 / v2;
+            float D = a2 * w2 * w2 * 0.31830989;
+
+            float lambdaV = NoL * length(float3(at * dot(T, V), ab * dot(B, V), NoV));
+            float lambdaL = NoV * length(float3(at * dot(T, L), ab * dot(B, L), NoL));
+            float Vterm = 0.5 / max(lambdaV + lambdaL, 0.001);
+
+            float om = clamp(1.0 - VoH, 0.0, 1.0);
+            float pow5 = om * om * om * om * om;
+            float3 F = F0 + (float3(1.0) - F0) * pow5;
+
+            return D * Vterm * F * NoL;
         }
 
         half4 main(float2 fragCoord) {
@@ -37,12 +88,13 @@ object MachinedGraphiteCapShader {
             float capRadius = minDim * 0.44;
             float press = clamp(uPressed, 0.0, 1.0);
             float highlight = clamp(uHighlighted, 0.0, 1.0);
+            float2 tilt = clamp(uTilt, float2(-1.0, -1.0), float2(1.0, 1.0));
 
             // 1. 井内向下实体投影（按压时投影距离与扩散同步收紧）
             float shadowShiftY = mix(minDim * 0.068, minDim * 0.020, press);
             float2 shadowVec = fragCoord - (center + float2(0.0, shadowShiftY));
             float shadowDist = length(shadowVec) - capRadius * 0.99;
-            float shadowAlpha = (1.0 - smoothstep(-1.0, minDim * 0.072, shadowDist)) * mix(0.80, 0.58, press);
+            float shadowAlpha = (1.0 - smoothstep(-1.0, minDim * 0.072, shadowDist)) * mix(0.82, 0.60, press);
 
             // 2. 石墨圆帽本体（按压时略微下移）
             float2 capCenter = center + float2(0.0, press * minDim * 0.028);
@@ -52,42 +104,73 @@ object MachinedGraphiteCapShader {
 
             float capAlpha = 1.0 - smoothstep(capRadius - 0.9, capRadius + 0.9, r);
 
-            // 微凸球面法线与左上主光
-            float domeZ = sqrt(max(1.0 - clamp(normR * normR, 0.0, 0.96) * 0.48, 0.12));
-            float2 nXY = (r > 0.001) ? (rel / max(capRadius, 1.0)) * 0.42 : float2(0.0);
-            float3 normal = normalize(float3(nXY, domeZ));
-            float3 lightDir = normalize(float3(-0.46, -0.74, 0.49));
-            float ndotl = clamp(dot(normal, lightDir), 0.0, 1.0);
+            // 微凸球面正交切空间（capN 法线, capT 同心圆切向拉丝方向, capB 径向刀纹方向）
+            float domeZ = sqrt(max(1.0 - clamp(normR * normR, 0.0, 0.96) * 0.46, 0.14));
+            float2 radialDir = (r > 0.001) ? (rel / r) : float2(0.0, -1.0);
+            float2 tangentDir = float2(-radialDir.y, radialDir.x);
+            float2 nXY = (r > 0.001) ? (rel / max(capRadius, 1.0)) * 0.40 : float2(0.0);
 
-            float3 graphiteLit = float3(0.314, 0.304, 0.328);   // #504D54
-            float3 graphiteDark = float3(0.204, 0.196, 0.214);  // #343237
-            float3 capCol = mix(graphiteDark, graphiteLit, clamp(0.26 + ndotl * 0.74, 0.0, 1.0));
-
-            // 极克制同心精密车削微纹（改用物理像素频率消除低密度屏摩尔纹）
+            // 同心圆 CNC 车削微刀纹（保留物理像素频率 sin(r * 1.45) 消除低密度屏摩尔纹，叠加高频车削微沟）
             float latheRings = sin(r * 1.45) * 0.5 + 0.5;
-            float ringMask = smoothstep(0.14, 0.88, normR) * (1.0 - smoothstep(0.90, 0.99, normR));
-            capCol += float3((latheRings - 0.5) * 0.020 * ringMask);
+            float fineGroove = sin(r * 3.10 + 0.6) * 0.5;
+            float ringMask = smoothstep(0.10, 0.86, normR) * (1.0 - smoothstep(0.88, 0.98, normR));
+            float latheMicroGrooves = ((latheRings - 0.5) * 0.72 + fineGroove * 0.28) * ringMask;
+            float grooveSlope = cos(r * 1.45) * 0.085 * ringMask;
 
-            // 顶部中心柔和棚拍漫反射
-            float topSheen = pow(clamp(ndotl, 0.0, 1.0), 4.2) * (1.0 - 0.32 * press);
-            capCol += float3(0.105, 0.102, 0.116) * topSheen;
+            float3 capN = normalize(float3(nXY + radialDir * grooveSlope, domeZ));
+            float3 capT = normalize(float3(tangentDir, 0.0));
+            float3 capB = normalize(cross(capN, capT));
 
-            // 左上与顶沿 1.5px 锐利微倒角捕光环
-            float rimBand = smoothstep(capRadius - 2.3, capRadius - 1.1, r) *
-                (1.0 - smoothstep(capRadius - 0.5, capRadius + 0.6, r));
-            float2 rimDir = (r > 0.001) ? (rel / r) : float2(0.0, -1.0);
-            float topLeftArc = pow(clamp(dot(rimDir, normalize(float2(-0.36, -0.93))), 0.0, 1.0), 1.38);
+            // 陀螺仪微倾驱动方向主光与视线
+            float3 viewDir = normalize(float3(tilt.x * 0.12, tilt.y * 0.12, 1.0));
+            float3 lightDir = normalize(float3(-0.44 + tilt.x * 0.24, -0.72 + tilt.y * 0.20, 0.53));
+            float ndotl = clamp(dot(capN, lightDir), 0.0, 1.0);
+            float wrapDiffuse = clamp((dot(capN, lightDir) + 0.34) / 1.34, 0.0, 1.0);
+
+            // 精工石墨阳极金属基色（#524F57 -> #312F35）
+            float3 graphiteLit = float3(0.322, 0.312, 0.340);   // #524F57
+            float3 graphiteDark = float3(0.192, 0.184, 0.204);  // #312F35
+            float3 capCol = mix(graphiteDark, graphiteLit, clamp(0.24 + wrapDiffuse * 0.76, 0.0, 1.0));
+
+            // 叠合同心车削微刀纹反照率起伏
+            capCol += float3(latheMicroGrooves * 0.036);
+
+            // Google Filament GGX 各向异性旋光高光（沿同心切线平滑、径向粗糙，自然形成车床旋光蝴蝶结）
+            float roughT = clamp(0.19 + 0.05 * press, 0.14, 0.42);
+            float roughB = clamp(0.56 + 0.08 * ringMask, 0.34, 0.78);
+            float3 f0Graphite = mix(float3(0.46, 0.45, 0.50), float3(0.68, 0.58, 0.36), highlight * 0.45);
+            float3 anisoRadialHighlight = ggxAnisotropic(capN, capT, capB, viewDir, lightDir, roughT, roughB, f0Graphite);
+            capCol += anisoRadialHighlight * float3(0.84, 0.85, 0.92) * (0.58 * (1.0 - 0.30 * press));
+
+            // 顶部中心柔和棚拍漫反射与菲涅尔掠射微光
+            float topSheen = pow(clamp(ndotl, 0.0, 1.0), 4.0) * (1.0 - 0.32 * press);
+            float fresnel = pow(clamp(1.0 - max(dot(capN, viewDir), 0.0), 0.0, 1.0), 3.2);
+            capCol += float3(0.095, 0.094, 0.108) * topSheen;
+            capCol += float3(0.22, 0.23, 0.27) * (fresnel * 0.24 * (1.0 - 0.25 * press));
+
+            // 精密 45° 外沿倒角冷银捕光（chamferRim，激活态切换为琥珀金边 #FCAF03）
+            float rimBand = smoothstep(capRadius - 2.4, capRadius - 1.05, r) *
+                (1.0 - smoothstep(capRadius - 0.45, capRadius + 0.65, r));
+            float2 catchLightDir = normalize(float2(-0.36 + tilt.x * 0.22, -0.93 + tilt.y * 0.18));
+            float topLeftArc = pow(clamp(dot(radialDir, catchLightDir), 0.0, 1.0), 1.35);
             float3 rimColor = mix(
-                float3(0.94, 0.93, 0.97),
-                float3(0.988, 0.686, 0.012), // 激活态琥珀金边 #FCAF03
+                float3(0.92, 0.93, 0.98),       // 冷银倒角捕光
+                float3(0.988, 0.686, 0.012),    // 激活态琥珀金边 #FCAF03
                 highlight
             );
-            capCol += rimColor * (rimBand * (0.30 + 0.58 * topLeftArc) * (1.0 - 0.28 * press));
+            float chamferRim = rimBand * (0.32 + 0.62 * topLeftArc) * (1.0 - 0.26 * press);
+            capCol += rimColor * chamferRim;
 
-            // 按压时整体略收暗 8% 增强入坑深度
+            // 底部装配槽接触环境光遮蔽（slotContactAO：边缘沉入 CNC 孔位且按压时收紧压暗）
+            float bottomSeatDir = clamp(dot(radialDir, normalize(float2(0.24, 0.97))), 0.0, 1.0);
+            float edgeSeat = smoothstep(0.80, 1.0, normR);
+            float slotContactAO = clamp(edgeSeat * (0.28 + 0.44 * bottomSeatDir) * mix(0.75, 1.15, press), 0.0, 0.85);
+            capCol *= (1.0 - slotContactAO * 0.48);
+
+            // 按压时整体略收暗 8% 增强入坑键程深度
             capCol *= (1.0 - 0.08 * press);
 
-            // 0.018 OLED 三角形抖动防色带
+            // 0.018 TPDF OLED 暗部防色带抖动
             float n1 = hash21(floor(fragCoord) + float2(7.0, 19.0));
             float n2 = hash21(floor(fragCoord) + float2(31.0, 11.0));
             capCol = clamp(capCol + float3((n1 - n2) * (0.018 * 0.25)), 0.0, 1.0);
@@ -99,7 +182,20 @@ object MachinedGraphiteCapShader {
         }
     """
 
+    /**
+     * 判断当前系统版本是否支持 AGSL `RuntimeShader`（Android 13 / API 33+）。
+     */
+    fun isAgslSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean = sdkInt >= MIN_AGSL_SDK_INT
+
     fun createRuntimeShader(): RuntimeShader = RuntimeShader(SOURCE)
+
+    /**
+     * API 33 以下安全回退构造入口：不支持时返回 `null` 由调用方优雅回退至原生 Canvas 绘制。
+     */
+    fun createRuntimeShaderOrNull(sdkInt: Int = Build.VERSION.SDK_INT): RuntimeShader? {
+        if (!isAgslSupported(sdkInt)) return null
+        return runCatching { RuntimeShader(SOURCE) }.getOrNull()
+    }
 }
 
 /**
@@ -195,6 +291,11 @@ object FlameAcrylicFlashCavityShader {
     """
 
     fun createRuntimeShader(): RuntimeShader = RuntimeShader(SOURCE)
+
+    fun createRuntimeShaderOrNull(sdkInt: Int = Build.VERSION.SDK_INT): RuntimeShader? {
+        if (!MachinedGraphiteCapShader.isAgslSupported(sdkInt)) return null
+        return runCatching { RuntimeShader(SOURCE) }.getOrNull()
+    }
 }
 
 /**
@@ -304,55 +405,110 @@ object CeramicShutterDomeShader {
     """
 
     fun createRuntimeShader(): RuntimeShader = RuntimeShader(SOURCE)
-}
 
-/**
- * 精密车削哑光石墨圆帽按键修饰符。
- */
-fun Modifier.machinedGraphiteCap(
-    pressedProvider: () -> Float = { 0f },
-    highlighted: Boolean = false,
-): Modifier = composed {
-    val shader = remember { MachinedGraphiteCapShader.createRuntimeShader() }
-    val brush = remember(shader) { ShaderBrush(shader) }
-    drawBehind {
-        shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-        shader.setFloatUniform("uPressed", pressedProvider().coerceIn(0f, 1f))
-        shader.setFloatUniform("uHighlighted", if (highlighted) 1f else 0f)
-        drawRect(brush = brush)
+    fun createRuntimeShaderOrNull(sdkInt: Int = Build.VERSION.SDK_INT): RuntimeShader? {
+        if (!MachinedGraphiteCapShader.isAgslSupported(sdkInt)) return null
+        return runCatching { RuntimeShader(SOURCE) }.getOrNull()
     }
 }
 
 /**
- * 右上闪光灯烈焰橙亚克力次表面散射内腔修饰符。
+ * 精密车削哑光石墨圆帽按键修饰符（零每帧分配复用 `RuntimeShader`，支持陀螺仪 `uTilt` 与 API 33 以下安全回退）。
+ */
+fun Modifier.machinedGraphiteCap(
+    pressedProvider: () -> Float = { 0f },
+    highlighted: Boolean = false,
+    tiltX: Float = 0f,
+    tiltY: Float = 0f,
+): Modifier = composed {
+    val shader = remember { MachinedGraphiteCapShader.createRuntimeShaderOrNull() }
+    val brush = remember(shader) { shader?.let(::ShaderBrush) }
+    drawBehind {
+        val w = size.width.coerceAtLeast(1f)
+        val h = size.height.coerceAtLeast(1f)
+        if (shader != null && brush != null) {
+            shader.setFloatUniform("uResolution", w, h)
+            shader.setFloatUniform("uPressed", pressedProvider().coerceIn(0f, 1f))
+            shader.setFloatUniform("uHighlighted", if (highlighted) 1f else 0f)
+            shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
+            drawRect(brush = brush)
+        } else {
+            val radius = size.minDimension * 0.44f
+            val center = Offset(w * 0.5f, h * 0.5f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF524F57), Color(0xFF312F35)),
+                    center = Offset(center.x - radius * 0.25f, center.y - radius * 0.25f),
+                    radius = radius * 1.4f,
+                ),
+                radius = radius,
+                center = center,
+            )
+            drawCircle(
+                color = if (highlighted) Color(0xFFFCAF03) else Color(0xFFEBEAF2).copy(alpha = 0.45f),
+                radius = radius,
+                center = center,
+                style = Stroke(width = 1.dp.toPx()),
+            )
+        }
+    }
+}
+
+/**
+ * 右上闪光灯烈焰橙亚克力次表面散射内腔修饰符（支持 API 33 以下安全回退）。
  */
 fun Modifier.flameAcrylicFlashCavity(
     flashOnProgressProvider: () -> Float,
     puckCenterYFractionProvider: () -> Float,
 ): Modifier = composed {
-    val shader = remember { FlameAcrylicFlashCavityShader.createRuntimeShader() }
-    val brush = remember(shader) { ShaderBrush(shader) }
+    val shader = remember { FlameAcrylicFlashCavityShader.createRuntimeShaderOrNull() }
+    val brush = remember(shader) { shader?.let(::ShaderBrush) }
     drawBehind {
-        shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-        shader.setFloatUniform("uFlashOnProgress", flashOnProgressProvider().coerceIn(0f, 1f))
-        shader.setFloatUniform("uPuckCenterY", puckCenterYFractionProvider().coerceIn(0f, 1f))
-        drawRect(brush = brush)
+        val w = size.width.coerceAtLeast(1f)
+        val h = size.height.coerceAtLeast(1f)
+        if (shader != null && brush != null) {
+            shader.setFloatUniform("uResolution", w, h)
+            shader.setFloatUniform("uFlashOnProgress", flashOnProgressProvider().coerceIn(0f, 1f))
+            shader.setFloatUniform("uPuckCenterY", puckCenterYFractionProvider().coerceIn(0f, 1f))
+            drawRect(brush = brush)
+        } else {
+            val onProg = flashOnProgressProvider().coerceIn(0f, 1f)
+            val corner = CornerRadius(minOf(w, h) * 0.5f, minOf(w, h) * 0.5f)
+            drawRoundRect(
+                color = if (onProg > 0.5f) Color(0xFFFF4B16) else Color(0xFF08070B),
+                cornerRadius = corner,
+            )
+        }
     }
 }
 
 /**
- * 底部居中超大陶瓷白 `+` 快门瓷釉穹顶修饰符。
+ * 底部居中超大陶瓷白 `+` 快门瓷釉穹顶修饰符（支持 API 33 以下安全回退）。
  */
 fun Modifier.ceramicShutterDome(
     pressedProvider: () -> Float = { 0f },
     amberGlowProvider: () -> Float = { 0.68f },
 ): Modifier = composed {
-    val shader = remember { CeramicShutterDomeShader.createRuntimeShader() }
-    val brush = remember(shader) { ShaderBrush(shader) }
+    val shader = remember { CeramicShutterDomeShader.createRuntimeShaderOrNull() }
+    val brush = remember(shader) { shader?.let(::ShaderBrush) }
     drawBehind {
-        shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-        shader.setFloatUniform("uPressed", pressedProvider().coerceIn(0f, 1f))
-        shader.setFloatUniform("uAmberGlow", amberGlowProvider().coerceIn(0f, 1.35f))
-        drawRect(brush = brush)
+        val w = size.width.coerceAtLeast(1f)
+        val h = size.height.coerceAtLeast(1f)
+        if (shader != null && brush != null) {
+            shader.setFloatUniform("uResolution", w, h)
+            shader.setFloatUniform("uPressed", pressedProvider().coerceIn(0f, 1f))
+            shader.setFloatUniform("uAmberGlow", amberGlowProvider().coerceIn(0f, 1.35f))
+            drawRect(brush = brush)
+        } else {
+            val radius = size.minDimension * 0.465f
+            val center = Offset(w * 0.5f, h * 0.5f)
+            drawCircle(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFFF3F4F6), Color(0xFFE5E3E8), Color(0xFFC9C7CE)),
+                ),
+                radius = radius,
+                center = center,
+            )
+        }
     }
 }

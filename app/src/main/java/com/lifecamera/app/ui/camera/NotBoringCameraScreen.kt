@@ -65,6 +65,7 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileAcousticContract
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.shaders.FocusGearRingShader
+import com.lifecamera.app.shaders.FocusOpticalScaleContract
 import com.lifecamera.app.shaders.KnurledCylinderWheelShader
 import com.lifecamera.app.shaders.ceramicShutterDome
 import com.lifecamera.app.shaders.cncRecessedWell
@@ -133,6 +134,8 @@ internal fun ProGraphiteCircleButton(
     enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    tiltX: Float = 0f,
+    tiltY: Float = 0f,
     content: @Composable () -> Unit,
 ) {
     val pressAnim = remember { Animatable(0f) }
@@ -169,6 +172,8 @@ internal fun ProGraphiteCircleButton(
                 .machinedGraphiteCap(
                     pressedProvider = { pressAnim.value },
                     highlighted = highlighted,
+                    tiltX = tiltX,
+                    tiltY = tiltY,
                 ),
         ) {
             content()
@@ -554,6 +559,8 @@ internal fun ProMechanicalFlashSwitch(
     tactile: TactileEngine,
     onToggle: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    tiltX: Float = 0f,
+    tiltY: Float = 0f,
 ) {
     val knobAnim = remember { Animatable(if (enabled) 1f else 0f) }
     var lastPos by remember { mutableFloatStateOf(if (enabled) 1f else 0f) }
@@ -672,7 +679,10 @@ internal fun ProMechanicalFlashSwitch(
                     val pos = knobAnim.value.coerceIn(-0.04f, 1.04f)
                     translationY = topY + (bottomY - topY) * pos
                 }
-                .machinedGraphiteCap(),
+                .machinedGraphiteCap(
+                    tiltX = tiltX,
+                    tiltY = tiltY,
+                ),
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val r = size.minDimension * 0.435f
@@ -822,6 +832,8 @@ internal fun ProVerticalZoomSlider(
     extraTouchEnd: Dp = ProZoomSliderContract.TOUCH_HOTZONE_EXTRA_END_DP.dp,
     extraTouchVertical: Dp = ProZoomSliderContract.TOUCH_HOTZONE_EXTRA_VERTICAL_DP.dp,
     modifier: Modifier = Modifier,
+    tiltX: Float = 0f,
+    tiltY: Float = 0f,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -987,7 +999,11 @@ internal fun ProVerticalZoomSlider(
                         scaleX = sx
                         scaleY = sy
                     }
-                    .machinedGraphiteCap(highlighted = isDragging),
+                    .machinedGraphiteCap(
+                        highlighted = isDragging,
+                        tiltX = tiltX,
+                        tiltY = tiltY,
+                    ),
             ) {
                 Text(
                     text = zoomLabel,
@@ -1542,6 +1558,8 @@ internal fun ProManualFocusGearOverlay(
     onFocusNormalizedChanged: (Float) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    tiltX: Float = 0f,
+    tiltY: Float = 0f,
 ) {
     val scope = rememberCoroutineScope()
     val scaleLabelAnim = remember { Animatable(0f) }
@@ -1550,11 +1568,12 @@ internal fun ProManualFocusGearOverlay(
     val ringAngleAnim = remember { Animatable(initialFocusNormalized * (4.0 * PI / 3.0).toFloat()) }
     var lastToothIndex by remember { mutableIntStateOf(0) }
     var distanceLabel by remember {
-        mutableStateOf(CameraMotionTokens.formatFocusDistanceLabel(initialFocusNormalized))
+        mutableStateOf(FocusOpticalScaleContract.formatDistanceLabel(initialFocusNormalized))
     }
 
-    val shader = remember { FocusGearRingShader.createRuntimeShader() }
-    val shaderBrush = remember(shader) { ShaderBrush(shader) }
+    // 零每帧分配缓存复用 RuntimeShader 与 ShaderBrush，API < 33 安全回退至原生 Canvas 绘制
+    val shader = remember { FocusGearRingShader.createRuntimeShaderOrNull() }
+    val shaderBrush = remember(shader) { shader?.let(::ShaderBrush) }
 
     LaunchedEffect(visible) {
         if (visible) {
@@ -1588,7 +1607,7 @@ internal fun ProManualFocusGearOverlay(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier,
     ) {
-        // 顶弧刻度 `1.4m — ∞`
+        // 顶弧光学对焦刻度 `0.15m — 实时读数 — ∞`（等宽数字 tnum 杜绝旋转抖动）
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1601,15 +1620,18 @@ internal fun ProManualFocusGearOverlay(
                     alpha = p
                 }
                 .clip(RoundedCornerShape(999.dp))
-                .background(ProPalette.CncWellDeep.copy(alpha = 0.85f))
+                .background(ProPalette.CncWellDeep.copy(alpha = 0.88f))
                 .border(0.8.dp, ProPalette.CoralFocusRing.copy(alpha = 0.85f), RoundedCornerShape(999.dp))
                 .padding(horizontal = 10.dp, vertical = 3.dp),
         ) {
             Text(
-                text = "1.4m",
+                text = FocusOpticalScaleContract.MIN_DISTANCE_LABEL,
                 color = Color.White.copy(alpha = 0.55f),
                 fontFamily = LifeFonts.TechMono,
                 fontSize = 9.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                softWrap = false,
             )
             Text(
                 text = distanceLabel,
@@ -1617,12 +1639,18 @@ internal fun ProManualFocusGearOverlay(
                 fontFamily = LifeFonts.TechMono,
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                softWrap = false,
             )
             Text(
-                text = "∞",
+                text = FocusOpticalScaleContract.INFINITY_LABEL,
                 color = Color.White.copy(alpha = 0.55f),
                 fontFamily = LifeFonts.TechMono,
                 fontSize = 10.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                softWrap = false,
             )
         }
 
@@ -1639,6 +1667,7 @@ internal fun ProManualFocusGearOverlay(
                         val cx = size.width * 0.5f
                         val cy = size.height * 0.5f
                         var prevAngle = atan2(down.position.y - cy, down.position.x - cx)
+                        var dragAngle = ringAngleAnim.value
                         var moved = false
                         while (true) {
                             val event = awaitPointerEvent()
@@ -1653,10 +1682,11 @@ internal fun ProManualFocusGearOverlay(
                                 change.consume()
                                 prevAngle = currAngle
                                 val maxSpan = (4.0 * PI / 3.0).toFloat()
-                                val nextAngle = (ringAngleAnim.value + delta).coerceIn(0f, maxSpan)
+                                dragAngle = (dragAngle + delta).coerceIn(0f, maxSpan)
+                                val nextAngle = dragAngle
                                 scope.launch { ringAngleAnim.snapTo(nextAngle) }
                                 val norm = CameraMotionTokens.focusAngleToDistanceNormalized(nextAngle)
-                                distanceLabel = CameraMotionTokens.formatFocusDistanceLabel(norm)
+                                distanceLabel = FocusOpticalScaleContract.formatDistanceLabel(norm)
                                 onFocusNormalizedChanged(norm)
 
                                 val toothIdx = (nextAngle / (2.0 * PI / 24.0)).roundToInt()
@@ -1679,11 +1709,22 @@ internal fun ProManualFocusGearOverlay(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val ringScale = ringScaleAnim.value
                 if (ringScale > 0.01f) {
-                    shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-                    shader.setFloatUniform("uRingAngleRad", ringAngleAnim.value)
-                    shader.setFloatUniform("uToothExtrusion", toothExtrudeAnim.value)
-                    shader.setFloatUniform("uRingScale", ringScale)
-                    drawRect(brush = shaderBrush)
+                    if (shader != null && shaderBrush != null) {
+                        shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+                        shader.setFloatUniform("uRingAngleRad", ringAngleAnim.value)
+                        shader.setFloatUniform("uToothExtrusion", toothExtrudeAnim.value)
+                        shader.setFloatUniform("uRingScale", ringScale)
+                        shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
+                        drawRect(brush = shaderBrush)
+                    } else {
+                        val ringRadius = size.minDimension * 0.37f * ringScale
+                        drawCircle(
+                            color = ProPalette.CoralFocusRing,
+                            radius = ringRadius,
+                            center = Offset(size.width * 0.5f, size.height * 0.5f),
+                            style = Stroke(width = size.minDimension * 0.11f * ringScale),
+                        )
+                    }
                 }
             }
         }
