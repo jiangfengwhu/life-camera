@@ -546,10 +546,13 @@ fun DarkroomContactSheetDrawer(
     LaunchedEffect(canReadPhotos, reloadNonce) {
         if (canReadPhotos) {
             isLoading = true
-            val page = LocalAlbumRepository.loadPhotosPage(context, offset = 0, limit = 180)
-            photos = DarkroomBucketContract.deduplicatePhotos(page)
-            hasMore = page.size >= 180
-            isLoading = false
+            try {
+                val page = LocalAlbumRepository.loadPhotosPage(context, offset = 0, limit = 180)
+                photos = DarkroomBucketContract.deduplicatePhotos(page)
+                hasMore = page.size >= 180
+            } finally {
+                isLoading = false
+            }
         }
     }
 
@@ -592,18 +595,21 @@ fun DarkroomContactSheetDrawer(
     LaunchedEffect(shouldLoadMore) {
         if (shouldLoadMore && canReadPhotos) {
             isLoading = true
-            val nextPage = LocalAlbumRepository.loadPhotosPage(
-                context = context,
-                offset = photos.size,
-                limit = 180,
-            )
-            if (nextPage.isEmpty()) {
-                hasMore = false
-            } else {
-                photos = DarkroomBucketContract.deduplicatePhotos(photos + nextPage)
-                hasMore = nextPage.size >= 180
+            try {
+                val nextPage = LocalAlbumRepository.loadPhotosPage(
+                    context = context,
+                    offset = photos.size,
+                    limit = 180,
+                )
+                if (nextPage.isEmpty()) {
+                    hasMore = false
+                } else {
+                    photos = DarkroomBucketContract.deduplicatePhotos(photos + nextPage)
+                    hasMore = nextPage.size >= 180
+                }
+            } finally {
+                isLoading = false
             }
-            isLoading = false
         }
     }
 

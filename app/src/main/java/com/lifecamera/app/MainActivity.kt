@@ -37,6 +37,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
@@ -47,6 +50,7 @@ import com.lifecamera.app.data.MemoryRepository
 import com.lifecamera.app.data.PersistedStore
 import com.lifecamera.app.data.PhotoRatingEngine
 import com.lifecamera.app.data.PhotoStorage
+import com.lifecamera.app.data.runSuspendCatching
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.album.DarkroomContactSheetDrawer
@@ -122,6 +126,7 @@ internal object InFrameDevelopContract {
 @Composable
 fun LifeCameraRoot() {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
     val repository = remember { MemoryRepository.create(context) }
@@ -130,8 +135,23 @@ fun LifeCameraRoot() {
     val tactile = remember { TactileEngine(context) }
     val cameraSession = rememberCameraHardwareSession(context)
 
-    DisposableEffect(tactile) {
+    DisposableEffect(tactile, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> tactile.onResume()
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP,
+                -> tactile.onPause()
+                Lifecycle.Event.ON_DESTROY -> {
+                    cameraSession.releaseCurrentBinding()
+                    tactile.release()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             cameraSession.releaseCurrentBinding()
             tactile.release()
         }
@@ -202,7 +222,7 @@ fun LifeCameraRoot() {
                     if (!file.exists()) continue
                     val hour = Calendar.getInstance().apply { timeInMillis = record.timestampMillis }
                         .get(Calendar.HOUR_OF_DAY)
-                    val rating = runCatching {
+                    val rating = runSuspendCatching {
                         PhotoRatingEngine.rateFromFile(
                             file = file,
                             meta = CaptureSceneMeta(hourOfDay = hour),
@@ -279,7 +299,7 @@ fun LifeCameraRoot() {
 
     fun launchSilentPhotoRating(recordId: String, photoFile: File, meta: CaptureSceneMeta) {
         scope.launch(Dispatchers.Default) {
-            val rating = runCatching {
+            val rating = runSuspendCatching {
                 PhotoRatingEngine.rateFromFile(photoFile, meta)
             }.getOrNull() ?: return@launch
             val updated = repository.updateRatingAsync(recordId, rating)

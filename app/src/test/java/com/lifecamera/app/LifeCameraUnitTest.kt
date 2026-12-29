@@ -6,6 +6,7 @@ import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.AppSettings
 import com.lifecamera.app.data.CaptureSceneMeta
 import com.lifecamera.app.data.ContactSheetContract
+import com.lifecamera.app.data.IdempotentResourceGuard
 import com.lifecamera.app.data.ImageFeatureExtractor
 import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.MemoryRecord
@@ -15,7 +16,12 @@ import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.PhotoRating
 import com.lifecamera.app.data.PhotoRatingDimensions
 import com.lifecamera.app.data.PhotoRatingEngine
+import com.lifecamera.app.data.ResourceLifecycleController
+import com.lifecamera.app.data.ResourceLifecyclePhase
 import com.lifecamera.app.data.SceneVisualFeatures
+import com.lifecamera.app.data.StructuredConcurrencyContract
+import com.lifecamera.app.data.runCancellableCatching
+import com.lifecamera.app.data.runSuspendCatching
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.museum.VerticalCuratorialLayout
@@ -5910,6 +5916,163 @@ class LifeCameraUnitTest {
         assertTrue("DarkroomContactSheetDrawer 需接入 EdgeToEdgeInsetsContract", darkroomSrc.contains("EdgeToEdgeInsetsContract"))
         assertTrue("DarkroomContactSheetDrawer 需读取 WindowInsets.displayCutout", darkroomSrc.contains("WindowInsets.displayCutout"))
         assertTrue("DarkroomContactSheetDrawer 需通过 computeSafeBottomInsetDp 动态计算底部网格 contentPadding", darkroomSrc.contains("computeSafeBottomInsetDp"))
+    }
+
+    @Test
+    fun round29StructuredConcurrencyContractRethrowsCancellationAndGuardsIdempotentRelease() {
+        // 1. 普通异常安全包装为 Result.failure，绝不崩溃
+        val businessFailure = kotlinx.coroutines.runBlocking {
+            runSuspendCatching<String> {
+                throw IllegalStateException("模拟磁盘临时错误")
+            }
+        }
+        assertTrue("普通异常应返回 Result.failure", businessFailure.isFailure)
+        assertTrue(
+            "失败异常类型应保持原样",
+            businessFailure.exceptionOrNull() is IllegalStateException,
+        )
+
+        val successVal = kotlinx.coroutines.runBlocking {
+            runCancellableCatching { "ok-29" }
+        }
+        assertEquals("ok-29", successVal.getOrNull())
+
+        // 2. CancellationException 必须严格重新抛出，绝不可被吞掉
+        var caughtCancellation = false
+        try {
+            kotlinx.coroutines.runBlocking {
+                runSuspendCatching {
+                    throw kotlinx.coroutines.CancellationException("页面已退出取消任务")
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            caughtCancellation = true
+            assertTrue(StructuredConcurrencyContract.isCancellationThrowable(e))
+        }
+        assertTrue("runSuspendCatching 必须严格重新抛出 CancellationException", caughtCancellation)
+
+        // 3. IdempotentResourceGuard 串行多次与 100 线程并发调用 releaseOnce 精确仅执行一次
+        val serialGuard = IdempotentResourceGuard()
+        assertFalse(serialGuard.isReleased)
+        var serialCount = 0
+        assertTrue(serialGuard.releaseOnce { serialCount++ })
+        assertTrue(serialGuard.isReleased)
+        repeat(10) {
+            assertFalse("重复释放必须短路返回 false", serialGuard.releaseOnce { serialCount++ })
+        }
+        assertEquals("串行重复释放回调必须精确只执行 1 次", 1, serialCount)
+
+        val concurrentGuard = IdempotentResourceGuard()
+        val executionCounter = java.util.concurrent.atomic.AtomicInteger(0)
+        val successCounter = java.util.concurrent.atomic.AtomicInteger(0)
+        val threadCount = 100
+        val startLatch = java.util.concurrent.CountDownLatch(1)
+        val doneLatch = java.util.concurrent.CountDownLatch(threadCount)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(16)
+        try {
+            repeat(threadCount) {
+                pool.execute {
+                    try {
+                        startLatch.await()
+                        if (concurrentGuard.releaseOnce { executionCounter.incrementAndGet() }) {
+                            successCounter.incrementAndGet()
+                        }
+                    } finally {
+                        doneLatch.countDown()
+                    }
+                }
+            }
+            startLatch.countDown()
+            assertTrue("并发幂等释放测试应在 5 秒内完成", doneLatch.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        } finally {
+            pool.shutdownNow()
+        }
+        assertTrue(concurrentGuard.isReleased)
+        assertEquals("100 线程并发调用 releaseOnce 底层清理回调必须精确仅执行 1 次", 1, executionCounter.get())
+        assertEquals("100 线程并发调用 releaseOnce 仅能有 1 个线程返回 true", 1, successCounter.get())
+
+        // 4. ResourceLifecycleController 状态机：ACTIVE <-> PAUSED -> DISPOSED 幂等防重入且终态不可逆
+        val controller = ResourceLifecycleController()
+        assertEquals(ResourceLifecyclePhase.ACTIVE, controller.phase)
+        assertTrue(StructuredConcurrencyContract.canTransition(ResourceLifecyclePhase.ACTIVE, ResourceLifecyclePhase.PAUSED))
+        assertTrue(StructuredConcurrencyContract.canTransition(ResourceLifecyclePhase.PAUSED, ResourceLifecyclePhase.ACTIVE))
+        assertFalse(StructuredConcurrencyContract.canTransition(ResourceLifecyclePhase.DISPOSED, ResourceLifecyclePhase.ACTIVE))
+
+        var transientReleases = 0
+        var restores = 0
+        var fullReleases = 0
+        assertTrue(controller.onPause { transientReleases++ })
+        assertFalse("重复 onPause 必须幂等防重入", controller.onPause { transientReleases++ })
+        assertEquals(ResourceLifecyclePhase.PAUSED, controller.phase)
+        assertEquals(1, transientReleases)
+
+        assertTrue(controller.onResume { restores++ })
+        assertFalse("重复 onResume 必须幂等防重入", controller.onResume { restores++ })
+        assertEquals(ResourceLifecyclePhase.ACTIVE, controller.phase)
+        assertEquals(1, restores)
+
+        assertTrue(controller.onDispose { fullReleases++ })
+        assertFalse("重复 onDispose 必须幂等防重入", controller.onDispose { fullReleases++ })
+        assertFalse("DISPOSED 终态严禁再 onPause", controller.onPause { transientReleases++ })
+        assertFalse("DISPOSED 终态严禁再 onResume 复活", controller.onResume { restores++ })
+        assertTrue(controller.isDisposed)
+        assertEquals(ResourceLifecyclePhase.DISPOSED, controller.phase)
+        assertEquals(1, fullReleases)
+    }
+
+    @Test
+    fun round29StaticSourceAuditZeroGlobalScopeAndDeterministicResourceRelease() {
+        val mainJavaDir = File("src/main/java")
+        assertTrue("src/main/java 目录必须存在", mainJavaDir.exists())
+        val allKotlinFiles = mainJavaDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .toList()
+        assertTrue("应扫描到主源码 Kotlin 文件", allKotlinFiles.isNotEmpty())
+
+        for (file in allKotlinFiles) {
+            val src = file.readText()
+            assertFalse(
+                "严禁使用非结构化 GlobalScope（发现于 ${file.name}）",
+                src.contains("GlobalScope"),
+            )
+            assertFalse(
+                "严禁在业务代码中直接构造孤立未绑定生命周期的 CoroutineScope(Dispatchers...)（发现于 ${file.name}）",
+                src.contains("CoroutineScope(Dispatchers."),
+            )
+        }
+
+        // 核查核心音频/相机/存储/仓库源码均已接入结构化并发与幂等确定性释放守卫
+        val tactileSrc = File("src/main/java/com/lifecamera/app/audio/TactileEngine.kt").readText()
+        val cameraSessionSrc = File("src/main/java/com/lifecamera/app/ui/camera/CameraHardwareSession.kt").readText()
+        val cameraHostSrc = File("src/main/java/com/lifecamera/app/ui/camera/DualFormCameraHost.kt").readText()
+        val mainActivitySrc = File("src/main/java/com/lifecamera/app/MainActivity.kt").readText()
+        val localAlbumSrc = File("src/main/java/com/lifecamera/app/data/LocalAlbumRepository.kt").readText()
+        val photoStorageSrc = File("src/main/java/com/lifecamera/app/data/PhotoStorage.kt").readText()
+        val memoryRepoSrc = File("src/main/java/com/lifecamera/app/data/MemoryRepository.kt").readText()
+        val darkroomSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
+
+        assertTrue("TactileEngine 必须接入 IdempotentResourceGuard", tactileSrc.contains("IdempotentResourceGuard"))
+        assertTrue("TactileEngine 必须接入 ResourceLifecycleController", tactileSrc.contains("ResourceLifecycleController"))
+        assertTrue("TactileEngine 必须通过 releaseOnce 幂等保护 release()", tactileSrc.contains("releaseGuard.releaseOnce"))
+
+        assertTrue("CameraHardwareSession 必须接入 runSuspendCatching 避免吞取消", cameraSessionSrc.contains("runSuspendCatching"))
+        assertTrue("CameraHardwareSession 必须接入 StructuredConcurrencyContract.rethrowIfCancellation", cameraSessionSrc.contains("rethrowIfCancellation"))
+        assertTrue("CameraHardwareSession.captureToFileSuspend 必须注册 invokeOnCancellation", cameraSessionSrc.contains("invokeOnCancellation"))
+
+        assertTrue("DualFormCameraHost 必须为 DisposableEffect 接入 IdempotentResourceGuard", cameraHostSrc.contains("IdempotentResourceGuard"))
+        assertTrue("DualFormCameraHost 必须在预演协程中使用 runSuspendCatching", cameraHostSrc.contains("runSuspendCatching"))
+
+        assertTrue("MainActivity 必须在后台评分链路接入 runSuspendCatching", mainActivitySrc.contains("runSuspendCatching"))
+        assertTrue("MainActivity 必须在生命周期退后台联动 tactile.onPause()", mainActivitySrc.contains("tactile.onPause()"))
+
+        assertTrue("LocalAlbumRepository 必须使用 .use 关闭 MediaStore Cursor", localAlbumSrc.contains(")?.use { cursor ->"))
+        assertTrue("LocalAlbumRepository 必须使用 runSuspendCatching 与 ensureActive()", localAlbumSrc.contains("runSuspendCatching") && localAlbumSrc.contains("ensureActive()"))
+
+        assertTrue("PhotoStorage 必须在挂起导出与分享链路使用 runSuspendCatching", photoStorageSrc.contains("runSuspendCatching"))
+        assertTrue("PhotoStorage 必须在异常路径放行 CancellationException", photoStorageSrc.contains("rethrowIfCancellation"))
+
+        assertTrue("MemoryRepository 挂起持久化接口必须校验 coroutineContext.ensureActive()", memoryRepoSrc.contains("coroutineContext.ensureActive()"))
+        assertTrue("DarkroomContactSheetDrawer 异步加载必须使用 finally 复位 isLoading", darkroomSrc.contains("finally {\n                isLoading = false"))
     }
 
     /** 提取以指定 `{` 索引开始的配对大括号代码块，用于静态审计绘制热路径零分配。 */

@@ -119,8 +119,10 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.camera.ViewfinderAspectContract
+import com.lifecamera.app.data.IdempotentResourceGuard
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PhotoStorage
+import com.lifecamera.app.data.runSuspendCatching
 import com.lifecamera.app.shaders.CncWellChamferShader
 import com.lifecamera.app.shaders.OpticalLensTransitionShader
 import com.lifecamera.app.shaders.PicoAnodizedChassisShader
@@ -451,10 +453,13 @@ fun DualFormCameraHost(
                 else -> Unit
             }
         }
+        val orientationDisposeGuard = IdempotentResourceGuard()
         lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
         onDispose {
-            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
-            runCatching { orientationListener.disable() }
+            orientationDisposeGuard.releaseOnce {
+                lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+                runCatching { orientationListener.disable() }
+            }
         }
     }
 
@@ -504,12 +509,15 @@ fun DualFormCameraHost(
                 else -> Unit
             }
         }
+        val cameraDisposeGuard = IdempotentResourceGuard()
         lifecycleOwner.lifecycle.addObserver(observer)
 
         onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            session.unbindSurface(CameraSurfaceOwner.SHARED)
-            session.cleanupDualTempBuffers(context.cacheDir)
+            cameraDisposeGuard.releaseOnce {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                session.unbindSurface(CameraSurfaceOwner.SHARED)
+                session.cleanupDualTempBuffers(context.cacheDir)
+            }
         }
     }
 
@@ -540,7 +548,7 @@ fun DualFormCameraHost(
         ) {
             val pv = previewViewRef
             if (pv != null && pv.width > 0 && pv.height > 0 && !session.isCapturing) {
-                val snap = runCatching { pv.bitmap }.getOrNull()
+                val snap = runSuspendCatching { pv.bitmap }.getOrNull()
                 if (snap != null) {
                     liveMirrorRefBitmap = snap
                 }
@@ -753,6 +761,7 @@ fun DualFormCameraHost(
             } else {
                 session.takePicture(
                     context = context,
+                    scope = scope,
                     onSaved = { outFile ->
                         scope.launch {
                             pulseJob.join()
