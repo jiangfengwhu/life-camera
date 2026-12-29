@@ -961,7 +961,37 @@ private fun PhotoRatingScaleSection(
             )
         }
 
-        // 展开态：4 维极净深暗磨砂指标卡（0.5.dp 冷金属边线）+ Mubi 策展级一句话摄影短评
+        // 灵动策展短评：默认自然呈现于 7 段标尺下方（Mubi / Glass 呼吸留白 + 左侧极细分级微光竖线，零百分制冗余）
+        if (rating != null && rating.comment.isNotBlank()) {
+            Spacer(modifier = Modifier.height(11.dp))
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .padding(horizontal = 2.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(1.5.dp)
+                        .fillMaxHeight()
+                        .padding(vertical = 3.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(accentColor.copy(alpha = 0.62f)),
+                )
+                Text(
+                    text = rating.comment,
+                    color = InkBody.copy(alpha = 0.92f),
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 12.5.sp,
+                    lineHeight = 20.5.sp,
+                    letterSpacing = 0.35.sp,
+                )
+            }
+        }
+
+        // 展开态：轻触标尺卡平滑展开 4 维极净深暗磨砂指标卡（0.5.dp 冷金属边线）
         if (expandProgress > 0.01f && rating != null) {
             Column(
                 modifier = Modifier
@@ -970,7 +1000,7 @@ private fun PhotoRatingScaleSection(
                         alpha = expandProgress
                         translationY = (1f - expandProgress) * (-6f)
                     }
-                    .padding(top = (14f * expandProgress).dp),
+                    .padding(top = (12f * expandProgress).dp),
             ) {
                 // 4 维指标独立深暗磨砂层 + 0.5.dp 冷金属边线
                 val dimRows = listOf(
@@ -1047,34 +1077,6 @@ private fun PhotoRatingScaleSection(
                                 )
                             }
                         }
-                    }
-                }
-
-                // Mubi 策展级一句话摄影短评（呼吸留白 + 左侧极细冷金属引用线）
-                if (rating.comment.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Row(
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Min)
-                            .padding(horizontal = 2.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .fillMaxHeight()
-                                .padding(vertical = 3.dp)
-                                .background(accentColor.copy(alpha = 0.55f)),
-                        )
-                        Text(
-                            text = rating.comment,
-                            color = InkBody.copy(alpha = 0.90f),
-                            fontSize = 12.sp,
-                            lineHeight = 20.sp,
-                            letterSpacing = 0.35.sp,
-                        )
                     }
                 }
             }
