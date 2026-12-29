@@ -19,7 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import com.lifecamera.app.R
-import com.lifecamera.app.data.BadgeRarity
+import com.lifecamera.app.data.PhotoRarity
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
@@ -103,10 +103,10 @@ class TactileEngine(context: Context) {
     }
 
     /**
-     * 播放 7 级稀有度专属程序化金属钟磐泛音和弦（零音频资源依赖，基于 AudioTrack MODE_STATIC）
-     * 并协同 Android 13+ VibrationEffect.Composition 多段复合触觉（蓄力微震 → 破壳重击 → 高阶星芒余震）。
+     * 播放 7 级照片评级专属程序化金属钟磐泛音和弦（零音频资源依赖，基于 AudioTrack MODE_STATIC）
+     * 并协同 Android 13+ VibrationEffect.Composition 多段复合触觉。
      */
-    fun playRarityCeremonyCue(rarity: BadgeRarity) {
+    fun playRatingChimeCue(rarity: PhotoRarity) {
         if (hapticsEnabled) {
             playRarityHapticComposition(rarity)
         }
@@ -121,24 +121,21 @@ class TactileEngine(context: Context) {
         }
     }
 
-    private fun playRarityHapticComposition(rarity: BadgeRarity) {
+    private fun playRarityHapticComposition(rarity: PhotoRarity) {
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
         runCatching {
             val comp = VibrationEffect.startComposition()
-            // 1. 蓄力微震
             comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.42f, 0)
-            // 2. 破壳重击（强度随稀有度递增）
             val impactScale = (0.68f + rarity.ordinal * 0.05f).coerceIn(0.68f, 1.0f)
             comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, impactScale, 42)
-            // 3. 中高阶追加清脆金属余震与星芒上升波
-            if (rarity.ordinal >= BadgeRarity.RARE.ordinal) {
+            if (rarity.ordinal >= PhotoRarity.RARE.ordinal) {
                 comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.52f, 95)
             }
-            if (rarity.ordinal >= BadgeRarity.EPIC.ordinal) {
+            if (rarity.ordinal >= PhotoRarity.EPIC.ordinal) {
                 comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.58f, 80)
             }
-            if (rarity.ordinal >= BadgeRarity.LEGENDARY.ordinal) {
+            if (rarity.ordinal >= PhotoRarity.LEGENDARY.ordinal) {
                 comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.44f, 110)
             }
             v.vibrate(comp.compose())
@@ -202,35 +199,35 @@ class TactileEngine(context: Context) {
          * - LEGENDARY：鎏金错峰琶音钟磐
          * - MYTHIC：极光全泛音拍频颤音共鸣
          */
-        internal fun synthesizeMetallicChordPcm(rarity: BadgeRarity): ShortArray {
+        internal fun synthesizeMetallicChordPcm(rarity: PhotoRarity): ShortArray {
             val durationSec = when (rarity) {
-                BadgeRarity.COMMON -> 0.56f
-                BadgeRarity.UNCOMMON -> 0.68f
-                BadgeRarity.RARE -> 0.80f
-                BadgeRarity.ARTIFACT -> 0.92f
-                BadgeRarity.EPIC -> 1.04f
-                BadgeRarity.LEGENDARY -> 1.18f
-                BadgeRarity.MYTHIC -> 1.36f
+                PhotoRarity.COMMON -> 0.56f
+                PhotoRarity.UNCOMMON -> 0.68f
+                PhotoRarity.RARE -> 0.80f
+                PhotoRarity.ARTIFACT -> 0.92f
+                PhotoRarity.EPIC -> 1.04f
+                PhotoRarity.LEGENDARY -> 1.18f
+                PhotoRarity.MYTHIC -> 1.36f
             }
             val notesHz = when (rarity) {
-                BadgeRarity.COMMON -> doubleArrayOf(523.25) // C5 精钢单音
-                BadgeRarity.UNCOMMON -> doubleArrayOf(523.25, 783.99) // C5 + G5 古铜五度
-                BadgeRarity.RARE -> doubleArrayOf(523.25, 659.25, 783.99) // C5 + E5 + G5
-                BadgeRarity.ARTIFACT -> doubleArrayOf(523.25, 659.25, 783.99, 987.77) // Cmaj7
-                BadgeRarity.EPIC -> doubleArrayOf(261.63, 392.00, 587.33, 659.25, 987.77) // Cmaj9
-                BadgeRarity.LEGENDARY -> doubleArrayOf(261.63, 392.00, 523.25, 659.25, 783.99, 1174.66)
-                BadgeRarity.MYTHIC -> doubleArrayOf(261.63, 392.00, 523.25, 659.25, 783.99, 987.77, 1318.51, 1567.98)
+                PhotoRarity.COMMON -> doubleArrayOf(523.25) // C5 精钢单音
+                PhotoRarity.UNCOMMON -> doubleArrayOf(523.25, 783.99) // C5 + G5 古铜五度
+                PhotoRarity.RARE -> doubleArrayOf(523.25, 659.25, 783.99) // C5 + E5 + G5
+                PhotoRarity.ARTIFACT -> doubleArrayOf(523.25, 659.25, 783.99, 987.77) // Cmaj7
+                PhotoRarity.EPIC -> doubleArrayOf(261.63, 392.00, 587.33, 659.25, 987.77) // Cmaj9
+                PhotoRarity.LEGENDARY -> doubleArrayOf(261.63, 392.00, 523.25, 659.25, 783.99, 1174.66)
+                PhotoRarity.MYTHIC -> doubleArrayOf(261.63, 392.00, 523.25, 659.25, 783.99, 987.77, 1318.51, 1567.98)
             }
             val staggerSec = when (rarity) {
-                BadgeRarity.COMMON -> 0.0
-                BadgeRarity.UNCOMMON -> 0.022
-                BadgeRarity.RARE -> 0.028
-                BadgeRarity.ARTIFACT -> 0.032
-                BadgeRarity.EPIC -> 0.036
-                BadgeRarity.LEGENDARY -> 0.040
-                BadgeRarity.MYTHIC -> 0.038
+                PhotoRarity.COMMON -> 0.0
+                PhotoRarity.UNCOMMON -> 0.022
+                PhotoRarity.RARE -> 0.028
+                PhotoRarity.ARTIFACT -> 0.032
+                PhotoRarity.EPIC -> 0.036
+                PhotoRarity.LEGENDARY -> 0.040
+                PhotoRarity.MYTHIC -> 0.038
             }
-            val shimmerDepth = if (rarity == BadgeRarity.MYTHIC) 0.16 else if (rarity == BadgeRarity.LEGENDARY) 0.08 else 0.0
+            val shimmerDepth = if (rarity == PhotoRarity.MYTHIC) 0.16 else if (rarity == PhotoRarity.LEGENDARY) 0.08 else 0.0
 
             val totalSamples = (SYNTH_SAMPLE_RATE * durationSec).roundToInt().coerceAtLeast(1)
             val out = ShortArray(totalSamples)
@@ -273,7 +270,7 @@ class TactileEngine(context: Context) {
 
 /**
  * Provides smoothed normalized device tilt (-1..1, -1..1) from SensorManager gravity/accelerometer
- * to drive AGSL specular lighting on desk, brushed metal, and medallions.
+ * to drive AGSL specular lighting on frames and camera hardware.
  */
 @Composable
 fun rememberGyroTilt(enabled: Boolean): State<Offset> {

@@ -70,7 +70,42 @@
 
 ---
 
+## 6. 克制照片稀有度/评级表现（Restrained Photo Rating & Tier Craft）
+
+| 应用 / 交互案例 | 核心参考点 | 参考页面与溯源 | 备注 |
+| --- | --- | --- | --- |
+| **Glass** | 暗色纯黑摄影社区画廊、无干扰照片边框留白、极细摄影信息排印 | App Store / 60fps.design | 暗色摄影画廊留白标杆 |
+| **Darkroom** | 专业暗房灰黑界面、极细评级刻度指示与低饱和色标体系 | https://60fps.design/apps/darkroom | 暗房级专业克制质感 |
+| **Halide Mark II** | 精密光学刻度线、低对比暗色微标与触感反馈语言 | https://60fps.design/apps/halide-mark-ii | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66be40a0131e88d4acae0b7b/main.mp4 |
+| **VSCO** | 纯净暗色摄影流、零冗余浮窗与克制单色元信息 | App Store / 摄影画廊标杆 | 极简影像主体优先 |
+| **RNI Films** | 银盐胶片级低饱和矿物色阶与暗房专业标签 | App Store / 胶片摄影标杆 | 暗房矿物/贵金属调色灵感 |
+| **AgBr** | 模拟银盐底片暗房视觉秩序与极简无打扰信息呈现 | 暗房摄影应用标杆 | 银盐暗房克制美学 |
+| **Plasma Card Tier Switch** | 卡片级分级色彩切换与克制细边质感跃迁 | 60fps.design 交互案例 | 分级视觉语言参考 |
+| **Opal Border Glow** | 高阶卡片微弱内衬边光与克制呼吸光晕（零荧光溢光） | 60fps.design 交互案例 | 传说/神话细边流动扫光参考 |
+| **Spielwerk 3D Card Shimmer** | 细微表面金属扫光节奏与倾角微光呼应 | 60fps.design 交互案例 | 6s/8s 慢扫光节奏参考 |
+| **Marathon Ratings** | 极简分段刻度评级条与可展开维度说明 | 60fps.design 交互案例 | 详情页 7 段等宽微细刻度条参考 |
+| **Mubi** | 暗色策展级影评短评排印与高呼吸感图文节奏 | App Store / 策展排印标杆 | 简洁生动的一句话摄影短评风格 |
+
+---
+
+## 7. 底部上滑暗房接触印相相册抽屉（Darkroom Contact Sheet Drawer）
+
+| 应用 / 交互案例 | 核心参考点 | 参考页面与溯源 | 备注 |
+| --- | --- | --- | --- |
+| **Darkroom** | 深炭黑暗房相册网格、紧凑低缝隙 3:4 底片比例与相册桶筛选 | https://60fps.design/apps/darkroom | 暗房印样网格视觉标杆 |
+| **Apple Photos** | 原生相册丝滑跟手手势、日期分组与列数密度切换 | https://60fps.design/apps/photos | https://video.gumlet.io/66b49d08225b7b88f78b7b44/67601ea84d77f4a9e921b093/main.mp4 |
+| **Retro** | 暗色空间内底部上拉选片与无割裂入框节奏 | https://60fps.design/apps/retro | 照片卡组退让与入框衔接 |
+| **Lapse** | 暗房底片卷感、极简日期边码与轻快选片反馈 | App Store / 胶片社交标杆 | 胶片暗房选片情绪 |
+| **Roll Camera** | 胶片暗房装卷与接触印样（Contact Sheet）秩序感 | https://60fps.design/apps/roll-camera | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6a016437347cfac89d934611/main.mp4 |
+| **Plasma Duo Style Bottom Sheet** | 半屏快选（58%）↔ 全屏灯箱（92%）两段式高阻尼弹簧抽屉 | 60fps.design 交互案例 | 两段式抽屉弹簧阻尼参考 |
+| **Recollect Bottom Sheet** | 深色磨砂抽屉顶边 0.5dp 银色高光描边与背景微缩退让 | 60fps.design 交互案例 | `scale 1.0 -> 0.94` 退让联动参考 |
+| **Super Story Slides Picker** | 暗色多列网格选片与极简状态角标点缀 | 60fps.design 交互案例 | 已导入底片 `5dp` 白点标记参考 |
+| **Pool Grid to Screenshot Morph** | 网格选中底片后干脆收起并衔接主舞台焦点呈现 | 60fps.design 交互案例 | 选中即收起并入框显影节奏 |
+| **MD Vinyl Grid to 3D Transition** | 平面选片网格到首页 3D 立体陈列的无缝过渡 | https://60fps.design/apps/md-vinyl | https://video.gumlet.io/66b49d08225b7b88f78b7b44/675678ae5222d1a7afd8c4d0/main.mp4 |
+
+---
+
 ## 增量更新说明
 
-- 后续每轮创意与交互调研如新增标杆参考，请直接按上述五个分类追加记录至对应表格中。
+- 后续每轮创意与交互调研如新增标杆参考，请直接按上述分类追加记录至对应表格中。
 - 严禁向仓库提交 `.mp4` / `.mov` 等大体积视频二进制文件，确保所有条目均保留可溯源的来源页面链接与可直接访问的视频直链。

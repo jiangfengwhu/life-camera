@@ -71,17 +71,18 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
-import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.data.PhotoAmbientColorExtractor
+import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import com.lifecamera.app.shaders.photoAmbientAuraOverlay
 import com.lifecamera.app.shaders.starlightHeadlinerBackground
+import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
+import com.lifecamera.app.ui.album.DarkroomFilmRailHandleVisual
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -91,39 +92,36 @@ import kotlin.math.sin
  *   叠合 `PhotoAmbientAuraShader`（随当前焦点照片主色平滑流动呼吸的柔雾环境光晕）；
  * - 顶部栏区：
  *   - 顶部居中：极简星银「下拉拍一张～」拉手，支持点击或向下拖拽 1:1 跟手无缝唤起迷你朱红 Pico Cam
- *   - 左上：「人生相机」标识与清透状态副标
- *   - 右上：深空星光玻璃徽章胶囊（`徽章 N`）进入我的徽章
+ *   - 左上：「人生相机」标识与清透状态副标（顶栏极度纯净，零冗余按钮）
+ * - 底部安全区上方：极简暗房胶片光轨把手，支持上滑或轻触呼出「暗房接触印相抽屉」导入本地相册照片
  * - 中央展品区：3D 立体叠放扇形照片卡组（`PhotoDeckPhysics`，对标 Retro / Cosmos / Not Boring Vibes）
- *   - 焦点 3D 装裱画框居中满尺寸（`scale = 1.0f`）清晰呈现；左右相邻画框以 `scale ≈ 0.885`、`rotationZ ≈ ±5.5°`
- *     自然扇形错位露边衬于后方景深层 + 柔和压层暗角（零假墙面）；
- *   - 左右跟手拖拽带自然微倾角与物理弹簧阻尼，越过切换阈值实时触发 `HapticCue.TICK`，边缘带橡皮筋回弹；
- *   - 拍照后新照片直接在居中 3D 画框内播放两幕式「消融粒子流 → 光束散景再重建」动效（零弹窗中断）。
+ *   - 画框外底边正下方 10.dp 居中呈现克制 7 级稀有度微色点（画框内零遮挡）；
+ *   - 抽屉升起时中央 3D 画框柔和微缩退让（`scale 1.0 -> 0.94`）。
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun MuseumGalleryScreen(
     memories: List<MemoryRecord>,
-    catalogById: Map<String, MomentDefinition>,
-    unlockedBadgeCount: Int,
     currentIndex: Int,
     onCurrentIndexChange: (Int) -> Unit,
     dimAmount: Float,
     tactile: TactileEngine,
     tiltX: Float,
     tiltY: Float,
-    onOpenRelicBox: () -> Unit,
     onSelectExhibit: (MemoryRecord) -> Unit,
     onTriggerPullDownCamera: () -> Unit,
     onPullDownDragDelta: (deltaPx: Float) -> Unit,
     onPullDownDragEnd: (velocityY: Float) -> Unit,
+    onTriggerPullUpAlbum: () -> Unit,
+    onPullUpDragDelta: (deltaPx: Float) -> Unit,
+    onPullUpDragEnd: (velocityY: Float) -> Unit,
     modifier: Modifier = Modifier,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
-    onBrassBadgeAnchorChanged: (Offset) -> Unit = {},
-    brassBadgePulseNonce: Int = 0,
     developingRecordId: String? = null,
     developProgress: Float = 1f,
     pullDownOffsetYPx: Float = 0f,
+    albumDrawerFraction: Float = 0f,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -154,6 +152,8 @@ fun MuseumGalleryScreen(
     val latestMemoriesSize by rememberUpdatedState(memories.size)
     val latestOnPullDownDragDelta by rememberUpdatedState(onPullDownDragDelta)
     val latestOnPullDownDragEnd by rememberUpdatedState(onPullDownDragEnd)
+    val latestOnPullUpDragDelta by rememberUpdatedState(onPullUpDragDelta)
+    val latestOnPullUpDragEnd by rememberUpdatedState(onPullUpDragEnd)
 
     // 照片主色环境光晕提取与平滑插值（按 memoryId 缓存，空画廊回退至极暗香槟金/深夜微光）
     val focusedDeckIndex = if (memories.isEmpty()) {
@@ -314,6 +314,10 @@ fun MuseumGalleryScreen(
                                     val vy = if (pressedCount >= 2) 0f else velocityTracker.calculateVelocity().y
                                     latestOnPullDownDragEnd(vy)
                                 }
+                                GalleryGestureAxis.VERTICAL_PULL_UP -> {
+                                    val vy = if (pressedCount >= 2) 0f else velocityTracker.calculateVelocity().y
+                                    latestOnPullUpDragEnd(vy)
+                                }
                                 GalleryGestureAxis.NONE, GalleryGestureAxis.IGNORED -> Unit
                             }
                             break
@@ -367,6 +371,8 @@ fun MuseumGalleryScreen(
                                     }
                                 } else if (lockedAxis == GalleryGestureAxis.VERTICAL_PULL_DOWN) {
                                     latestOnPullDownDragDelta(delta.y)
+                                } else if (lockedAxis == GalleryGestureAxis.VERTICAL_PULL_UP) {
+                                    latestOnPullUpDragDelta(delta.y)
                                 }
                             }
                         } else {
@@ -394,6 +400,8 @@ fun MuseumGalleryScreen(
                                 }
                             } else if (lockedAxis == GalleryGestureAxis.VERTICAL_PULL_DOWN) {
                                 latestOnPullDownDragDelta(delta.y)
+                            } else if (lockedAxis == GalleryGestureAxis.VERTICAL_PULL_UP) {
+                                latestOnPullUpDragDelta(delta.y)
                             }
                         }
                     }
@@ -419,10 +427,10 @@ fun MuseumGalleryScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // 2. 星空展厅顶栏（左上「人生相机」+ 右上「徽章 N」星光玻璃胶囊，双层纯黑曜石星点安全衬底防撞字）
+            // 2. 极度纯净星空展厅顶栏（仅聚焦「人生相机」极简标题与作品本身，零冗余按钮）
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.Start,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 22.dp, vertical = 4.dp),
@@ -474,42 +482,22 @@ fun MuseumGalleryScreen(
                         letterSpacing = if (memories.isEmpty()) 0.35.sp else 0.9.sp,
                     )
                 }
-
-                // 右上角：深空星光玻璃徽章胶囊（`徽章 N`）
-                MuseumHeaderBrassBadgePill(
-                    unlockedCount = unlockedBadgeCount,
-                    pulseNonce = brassBadgePulseNonce,
-                    onClick = onOpenRelicBox,
-                    modifier = Modifier
-                        .drawBehind {
-                            val haloR = maxOf(size.width * 0.85f, size.height * 1.45f)
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        Color(0xFF010102).copy(alpha = 0.72f),
-                                        Color(0xFF010102).copy(alpha = 0.28f),
-                                        Color.Transparent,
-                                    ),
-                                    center = center,
-                                    radius = haloR,
-                                ),
-                                radius = haloR,
-                                center = center,
-                            )
-                        }
-                        .onGloballyPositioned { coords ->
-                            onBrassBadgeAnchorChanged(coords.boundsInRoot().center)
-                        },
-                )
             }
 
-            // 3. 展厅中央 3D 立体叠放扇形照片卡组（最多渲染左/中/右 3 帧，零假墙面，零 fadeIn/fadeOut/Crossfade）
+            // 3. 展厅中央 3D 立体叠放扇形照片卡组（暗房抽屉升起时柔和微缩退让 scale 1.0 -> 0.94）
+            val stageYieldScale = ContactSheetDrawerPhysics.computeGalleryYieldScale(albumDrawerFraction)
+            val stageYieldShiftUpDp = ContactSheetDrawerPhysics.computeGalleryYieldShiftUpDp(albumDrawerFraction)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(bottom = 22.dp)
+                    .padding(bottom = 14.dp)
+                    .graphicsLayer {
+                        scaleX = stageYieldScale
+                        scaleY = stageYieldScale
+                        translationY = -stageYieldShiftUpDp.dp.toPx()
+                    }
                     .onGloballyPositioned { coords ->
                         stageWidthPx = coords.size.width.toFloat().coerceAtLeast(1f)
                         val b = coords.boundsInRoot()
@@ -539,7 +527,6 @@ fun MuseumGalleryScreen(
                         Spacer(modifier = Modifier.height(20.dp))
                         MuseumBrassPlaque(
                             record = null,
-                            moment = null,
                             tiltX = tiltX,
                             tiltY = tiltY,
                             onClick = onTriggerPullDownCamera,
@@ -551,7 +538,6 @@ fun MuseumGalleryScreen(
 
                     for (slotIndex in visibleSlots) {
                         val record = memories[slotIndex]
-                        val moment = record.badgeId?.let { catalogById[it] }
                         val delta = slotIndex - scrollPosition.value
                         val absDelta = abs(delta)
 
@@ -589,7 +575,6 @@ fun MuseumGalleryScreen(
                                 modifier = Modifier
                                     .drawWithContent {
                                         drawContent()
-                                        // 后方叠放卡组柔和景深压层暗角（焦点居中卡片严格 0，零假墙面）
                                         if (dimAlpha > 0.005f) {
                                             drawRect(
                                                 color = PhotoDeckPhysics.DEPTH_DIM_COLOR.copy(alpha = dimAlpha),
@@ -620,7 +605,14 @@ fun MuseumGalleryScreen(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(20.dp))
+                            // 画框外底边正下方 10.dp 居中极克制 7 级稀有度微色点（评分中银灰微呼吸，零弹窗）
+                            Spacer(modifier = Modifier.height(PhotoRarity.FRAME_BOTTOM_DOT_OFFSET_DP.dp))
+                            PhotoRarityMicroDot(
+                                rating = record.rating,
+                                timeSeconds = timeSeconds,
+                                modifier = Modifier.graphicsLayer { alpha = plaqueAlpha },
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
 
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -628,7 +620,6 @@ fun MuseumGalleryScreen(
                                     alpha = plaqueAlpha
                                 },
                             ) {
-                                // 消融重建期间在画框下方呈现轻盈星银微标「正在显影 ✨」，完成后无痕退去并显现照片铭牌（零 fadeIn/fadeOut/Crossfade）
                                 val developBadgeVis = if (isDeveloping) {
                                     (1f - ((developProgress - 0.86f) / 0.14f).coerceIn(0f, 1f))
                                 } else {
@@ -641,7 +632,6 @@ fun MuseumGalleryScreen(
                                 }
                                 MuseumBrassPlaque(
                                     record = record,
-                                    moment = moment,
                                     tiltX = if (isCenterSlot) tiltX else 0f,
                                     tiltY = if (isCenterSlot) tiltY else 0f,
                                     onClick = {
@@ -699,14 +689,26 @@ fun MuseumGalleryScreen(
                 }
             }
 
-            // 4. 底部星空玻璃胶片序号胶囊（仅多张照片时显现，零底栏纯粹感）
+            // 4. 底部星空玻璃胶片序号胶囊（仅多张照片时显现）+ 暗房胶片光轨把手（上滑或点击呼出本地相册底片库）
             if (memories.size > 1) {
                 val activeDotIndex = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
                 MuseumBrassDotPagination(
                     totalCount = memories.size,
                     currentIndex = activeDotIndex,
-                    modifier = Modifier.padding(bottom = 12.dp),
+                    modifier = Modifier.padding(bottom = 8.dp),
                 )
+            }
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .pointerInput(Unit) {
+                        detectTapGestures { onTriggerPullUpAlbum() }
+                    }
+                    .padding(horizontal = 28.dp, vertical = 10.dp),
+            ) {
+                DarkroomFilmRailHandleVisual()
             }
         }
     }
@@ -859,128 +861,6 @@ private fun MuseumTopPullHandle(
 }
 
 /**
- * 顶部展墙右上角：深空星光玻璃徽章胶囊（`徽章 N` + 轻快按压微弹跳与星星旋转反馈）。
- */
-@Composable
-private fun MuseumHeaderBrassBadgePill(
-    unlockedCount: Int,
-    pulseNonce: Int,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val shape = RoundedCornerShape(999.dp)
-    val scope = rememberCoroutineScope()
-    val pulseScale = remember { Animatable(1f) }
-    val pressScale = remember { Animatable(1f) }
-    val starSpin = remember { Animatable(0f) }
-    val pulseGlow = remember { Animatable(0f) }
-
-    // 仪式徽章飞入到达徽章胶囊瞬间触发一次微弹跳与柔光脉冲
-    LaunchedEffect(pulseNonce) {
-        if (pulseNonce > 0) {
-            launch {
-                pulseScale.animateTo(1.18f, spring(dampingRatio = 0.45f, stiffness = 920f))
-                pulseScale.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 420f))
-            }
-            launch {
-                starSpin.animateTo(starSpin.value + 90f, spring(dampingRatio = 0.52f, stiffness = 360f))
-            }
-            launch {
-                pulseGlow.snapTo(1f)
-                pulseGlow.animateTo(0f, tween(durationMillis = 420))
-            }
-        }
-    }
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = modifier
-            .graphicsLayer {
-                val s = pulseScale.value * pressScale.value
-                scaleX = s
-                scaleY = s
-            }
-            .clip(shape)
-            .drawBehind {
-                val r = size.height * 0.5f
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF16171C).copy(alpha = 0.92f),
-                            Color(0xFF0B0C10).copy(alpha = 0.94f),
-                        ),
-                    ),
-                    cornerRadius = CornerRadius(r, r),
-                )
-                val glow = pulseGlow.value.coerceIn(0f, 1f)
-                if (glow > 0.01f) {
-                    drawRoundRect(
-                        color = Color(0xFFFF6B3D).copy(alpha = 0.36f * glow),
-                        cornerRadius = CornerRadius(r, r),
-                    )
-                }
-                drawRoundRect(
-                    color = if (glow > 0.05f) Color(0xFFFF7A45).copy(alpha = 0.85f) else Color(0xFF2B2D36),
-                    cornerRadius = CornerRadius(r, r),
-                    style = Stroke(width = 1.dp.toPx()),
-                )
-            }
-            .pointerInput(onClick) {
-                detectTapGestures(
-                    onPress = {
-                        scope.launch {
-                            pressScale.animateTo(0.92f, spring(dampingRatio = 0.72f, stiffness = 1200f))
-                        }
-                        scope.launch {
-                            starSpin.animateTo(starSpin.value + 45f, spring(dampingRatio = 0.60f, stiffness = 520f))
-                        }
-                        val released = tryAwaitRelease()
-                        scope.launch {
-                            pressScale.animateTo(1f, spring(dampingRatio = 0.52f, stiffness = 480f))
-                        }
-                        if (released) onClick()
-                    },
-                )
-            }
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Canvas(
-            modifier = Modifier
-                .size(11.dp)
-                .graphicsLayer { rotationZ = starSpin.value },
-        ) {
-            val cx = size.width * 0.5f
-            val cy = size.height * 0.5f
-            val rOuter = size.minDimension * 0.48f
-            val rInner = size.minDimension * 0.20f
-            val star = Path().apply {
-                for (i in 0 until 8) {
-                    val a = -PI / 2.0 + i * (PI / 4.0)
-                    val r = if (i % 2 == 0) rOuter else rInner
-                    val x = cx + (cos(a) * r).toFloat()
-                    val y = cy + (sin(a) * r).toFloat()
-                    if (i == 0) moveTo(x, y) else lineTo(x, y)
-                }
-                close()
-            }
-            drawPath(
-                path = star,
-                color = Color(0xFFFF6B3D),
-            )
-        }
-        Text(
-            text = "徽章 $unlockedCount",
-            color = Color(0xFFF6F7FB),
-            fontFamily = LifeFonts.TechMono,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 11.sp,
-            letterSpacing = 0.4.sp,
-        )
-    }
-}
-
-/**
  * 显影期间悬浮于画框正下方的轻盈星银微标：`正在显影 ✨`（随显影进度呼吸微亮，完成后无痕退去）。
  */
 @Composable
@@ -1041,12 +921,14 @@ private fun DevelopingStarlightBadge(
  * 3D 立体叠放照片卡组 touchSlop 方向锁定协议（支持 JVM 单元测试校验）：
  * - 手指按下及总位移未超过 `touchSlopPx` 时返回 `NONE`（绝不消费，让中央画框与铭牌短按 100% 穿透）；
  * - 超过 `touchSlopPx` 且 `|dx| > |dy|`（在卡组舞台区域内）锁定 `HORIZONTAL_DECK` 驱动 3D 扇形照片卡组滑动；
- * - 超过 `touchSlopPx` 且 `dy > 0`、`|dy| > |dx|` 锁定 `VERTICAL_PULL_DOWN` 驱动顶部下拉迷你 Pico Cam。
+ * - 超过 `touchSlopPx` 且 `dy > 0`、`|dy| > |dx|` 锁定 `VERTICAL_PULL_DOWN` 驱动顶部下拉迷你 Pico Cam；
+ * - 超过 `touchSlopPx` 且 `dy < 0`、`|dy| > |dx|` 锁定 `VERTICAL_PULL_UP` 驱动底部上滑暗房接触印相抽屉。
  */
 internal enum class GalleryGestureAxis {
     NONE,
     HORIZONTAL_DECK,
     VERTICAL_PULL_DOWN,
+    VERTICAL_PULL_UP,
     IGNORED,
 }
 
@@ -1068,7 +950,7 @@ internal object GalleryGestureLockContract {
                 if (allowHorizontal) GalleryGestureAxis.HORIZONTAL_DECK else GalleryGestureAxis.IGNORED
             }
             totalDy > slop && absDy > absDx -> GalleryGestureAxis.VERTICAL_PULL_DOWN
-            absDy > slop && absDy >= absDx -> GalleryGestureAxis.IGNORED
+            totalDy < -slop && absDy > absDx -> GalleryGestureAxis.VERTICAL_PULL_UP
             else -> GalleryGestureAxis.NONE
         }
     }
