@@ -96,8 +96,8 @@ fun PicoCamPortableOverlay(
 internal fun PicoOliveFlashButton(
     enabled: Boolean,
     interactive: Boolean = true,
-    diameter: Dp = 36.dp,
     dischargePhaseProvider: () -> Float = { 0f },
+    buttonSize: Dp = 35.dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -107,7 +107,7 @@ internal fun PicoOliveFlashButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(diameter)
+            .size(buttonSize)
             .graphicsLayer {
                 val p = press.value.coerceIn(0f, 1f)
                 val s = 1f - 0.07f * p
@@ -418,7 +418,7 @@ internal fun PicoOrangeShutterCap(
 @Composable
 internal fun PicoSilkscreenFlipButton(
     interactive: Boolean = true,
-    diameter: Dp = 36.dp,
+    buttonSize: Dp = 35.dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -428,7 +428,7 @@ internal fun PicoSilkscreenFlipButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(diameter)
+            .size(buttonSize)
             .graphicsLayer {
                 val p = press.value.coerceIn(0f, 1f)
                 val s = 1f - 0.07f * p

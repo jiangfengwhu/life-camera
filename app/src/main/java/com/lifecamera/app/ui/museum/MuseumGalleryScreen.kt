@@ -10,9 +10,9 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,10 +39,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -55,6 +58,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
@@ -65,29 +69,32 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MomentDefinition
-import com.lifecamera.app.shaders.MuseumSpotlightShader
-import com.lifecamera.app.shaders.museumSpotlightBackground
+import com.lifecamera.app.shaders.starlightHeadlinerBackground
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * 沉浸式艺术博物馆展厅主空间（全 App 零底部导航栏）：
- * - 背景：AGSL `MuseumSpotlightShader` 手工石灰泥展墙 + 挂画轨 + 护墙板 + 顶置体积锥形射灯 + 漂浮微尘 + 陀螺仪微视差
+ * 劳斯莱斯星空顶 3D 圆柱弧形画廊展厅主空间（全 App 零底部导航栏）：
+ * - 背景：AGSL `StarlightHeadlinerShader` 深邃丝绒午夜星空顶（3 层光纤星点微呼吸 + 陀螺仪微视差 + 显影星光涟漪）
  * - 顶部栏区：
- *   - 顶部居中：极简「下拉拍一张～」拉手，支持点击或向下拖拽唤起上半屏朱红 Pico Cam
- *   - 左上：「人生相机」标识与清爽状态副标
- *   - 右上：1 枚奶白亚克力徽章胶囊（仅显示已收集数）进入我的徽章
- * - 中央展品区：6 层 3D 实体装裱画框 + 黄铜展品铭牌
- * - 日光画廊视差滑移（Daylight Parallax Glide）：左右滑动或边缘轻触通过纯 `graphicsLayer` 3D 景深微倾（±6°）+ 微缩（1.0f → 0.93f）+ 柔和奶油白空气透视雾感与低阻尼弹簧落位切换展品，全程明亮清透零黑帧
+ *   - 顶部居中：极简星银「下拉拍一张～」拉手，支持点击或向下拖拽 1:1 跟手无缝唤起迷你朱红 Pico Cam
+ *   - 左上：「人生相机」标识与清透状态副标
+ *   - 右上：深空星光玻璃徽章胶囊（`徽章 N`）进入我的徽章
+ * - 中央展品区：3D 圆柱弧形环绕画廊墙（`CylindricalWallPhysics`）
+ *   - 同时渲染最多 3 张实体装裱画框（左/中/右），左右相邻画框沿圆柱弧面内弯透视、硬件虚化并微露 14%–18% 边缘
+ *   - 左右拖动 1:1 连续旋转圆柱画廊墙，松手弹簧吸合 + `HapticCue.TICK`；轻触左右虚化边缘自动旋转切换
+ *   - 拍照后新照片直接在居中 3D 画框内播放 AGSL 显影水波纹（零弹窗中断）
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -107,15 +114,18 @@ fun MuseumGalleryScreen(
     onPullDownDragDelta: (deltaPx: Float) -> Unit,
     onPullDownDragEnd: (velocityY: Float) -> Unit,
     modifier: Modifier = Modifier,
-    cameraRevealOffsetPx: Float = 0f,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onBrassBadgeAnchorChanged: (Offset) -> Unit = {},
     brassBadgePulseNonce: Int = 0,
+    developingRecordId: String? = null,
+    developProgress: Float = 1f,
+    pullDownOffsetYPx: Float = 0f,
 ) {
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
 
-    // 连续时间轴驱动体积射灯空气浮尘微粒
+    // 连续时间轴驱动劳斯莱斯星空顶光纤星点微呼吸与画框内显影水波纹
     var timeSeconds by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         val startNanos = withFrameNanos { it }
@@ -127,256 +137,240 @@ fun MuseumGalleryScreen(
     }
 
     val safeIndex = if (memories.isEmpty()) 0 else currentIndex.coerceIn(0, memories.lastIndex)
-    val currentRecord = memories.getOrNull(safeIndex)
-    val currentMoment = currentRecord?.badgeId?.let { catalogById[it] }
 
-    // 依据展品氛围色偏好或序号轮换 3 种日韩画廊画框与卡纸材质
-    val defaultFrameStyle = remember(currentRecord?.id, safeIndex) {
-        if (currentRecord == null) {
-            MuseumFrameStyle.WALNUT
-        } else {
-            val styles = MuseumFrameStyle.entries
-            styles[safeIndex % styles.size]
-        }
-    }
-    val resolvedMatTheme = remember(currentRecord?.matTheme, defaultFrameStyle) {
-        if (currentRecord == null) {
-            ExhibitMatTheme.CREAM_OAK
-        } else {
-            ExhibitMatTheme.resolve(currentRecord.matTheme, defaultFrameStyle)
-        }
-    }
-    val frameStyle = resolvedMatTheme.frameStyle
-
-    // 日光画廊视差滑移（Daylight Parallax Glide）物理状态：全程明亮清透，零黑幕遮罩、零 fadeIn/fadeOut/Crossfade
-    val glideOffset = remember { Animatable(0f) }
+    // 3D 圆柱弧形画廊墙连续旋转位置状态（0f .. memories.lastIndex）
+    val scrollPosition = remember { Animatable(safeIndex.toFloat()) }
     val singleOverscrollX = remember { Animatable(0f) }
-    var isTransitioning by remember { mutableStateOf(false) }
+    var isHorizontalDragging by remember { mutableStateOf(false) }
     var stageWidthPx by remember { mutableFloatStateOf(1080f) }
+    var rootTopYInRoot by remember { mutableFloatStateOf(0f) }
+    var stageTopYInRoot by remember { mutableFloatStateOf(0f) }
+    var stageBottomYInRoot by remember { mutableFloatStateOf(Float.MAX_VALUE) }
 
-    val glideExitEasing = remember { CubicBezierEasing(0.32f, 0.0f, 0.67f, 1.0f) }
+    val latestMemoriesSize by rememberUpdatedState(memories.size)
+    val latestOnPullDownDragDelta by rememberUpdatedState(onPullDownDragDelta)
+    val latestOnPullDownDragEnd by rememberUpdatedState(onPullDownDragEnd)
 
-    fun triggerDaylightParallaxSwitch(step: Int) {
-        if (isTransitioning) return
-        if (memories.size <= 1) {
-            // 单张或空展厅态：克制微弹性反馈
-            scope.launch {
-                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.35f)
-                singleOverscrollX.animateTo(
-                    targetValue = if (step > 0) -18f else 18f,
-                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 900f),
-                )
-                singleOverscrollX.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.58f, stiffness = 420f),
-                )
-            }
-            return
-        }
-
-        val count = memories.size
-        val nextIndex = ((safeIndex + step) % count + count) % count
-        val exitTarget = if (step > 0) -1f else 1f
-        val entryStart = -exitTarget
-        isTransitioning = true
-        scope.launch {
-            // 1. 离场画框随滑动方向轻盈滑出（克制 ±6° 3D 景深微倾 + 0.93× 微缩 + 奶油白空气透视雾感）
-            glideOffset.animateTo(
-                targetValue = exitTarget,
-                animationSpec = tween(
-                    durationMillis = DaylightParallaxGlide.EXIT_DURATION_MS,
-                    easing = glideExitEasing,
-                ),
+    // 外部索引变更（例如拍照新挂画至 index 0 或删除照片）时平滑同步圆柱位置
+    LaunchedEffect(safeIndex, memories.size) {
+        if (memories.isEmpty()) {
+            scrollPosition.snapTo(0f)
+        } else if (!isHorizontalDragging && abs(scrollPosition.value - safeIndex.toFloat()) > 0.005f) {
+            scrollPosition.animateTo(
+                targetValue = safeIndex.toFloat(),
+                animationSpec = CylindricalWallPhysics.SnapSpring,
             )
-            // 2. 切换展品并触发清脆触觉微震，瞬间切换至对侧入场起点（全程奶油白空气雾感衔接，零黑帧）
-            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.80f)
-            onCurrentIndexChange(nextIndex)
-            glideOffset.snapTo(entryStart)
-            // 3. 入场画框从对侧以低阻尼丝滑弹簧（DampingRatioNoBouncy / StiffnessMediumLow）落位展墙中央
-            glideOffset.animateTo(
-                targetValue = 0f,
-                animationSpec = DaylightParallaxGlide.EntrySpring,
-            )
-            isTransitioning = false
         }
     }
 
-    val density = LocalDensity.current
-    val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
-    val railBelowHeaderOffsetPx = with(density) { 12.dp.toPx() }
-    var rootHeightPx by remember { mutableFloatStateOf(1f) }
-    var contentOriginInRoot by remember { mutableStateOf(Offset.Zero) }
-    var headerBottomInRoot by remember { mutableFloatStateOf(0f) }
-    var frameLeftInRoot by remember { mutableFloatStateOf(0f) }
-    var frameTopInRoot by remember { mutableFloatStateOf(0f) }
-    var frameWidthPx by remember { mutableFloatStateOf(0f) }
+    fun animateToSlot(targetIndex: Int) {
+        if (memories.isEmpty()) return
+        val clampedTarget = targetIndex.coerceIn(0, memories.lastIndex)
+        val changed = clampedTarget != safeIndex
+        if (changed) {
+            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.78f)
+            onCurrentIndexChange(clampedTarget)
+        }
+        scope.launch {
+            scrollPosition.animateTo(
+                targetValue = clampedTarget.toFloat(),
+                animationSpec = CylindricalWallPhysics.SnapSpring,
+            )
+        }
+    }
 
-    val statusBarFraction = (statusBarTopPx / rootHeightPx.coerceAtLeast(1f)).coerceIn(0f, 0.25f)
-    val pictureRailBaseFraction = MuseumSpotlightShader.computePictureRailFraction(
-        headerBottomPx = headerBottomInRoot - contentOriginInRoot.y,
-        frameTopPx = frameTopInRoot - contentOriginInRoot.y,
-        rootHeightPx = rootHeightPx,
-        offsetBelowHeaderPx = railBelowHeaderOffsetPx,
-        fallbackStatusBarFraction = statusBarFraction,
-    )
-    val railYFraction = pictureRailBaseFraction + tiltY * 0.004f
+    val latestAnimateToSlot by rememberUpdatedState(::animateToSlot)
+
+    val activeDevelopGlow = remember(developingRecordId, developProgress) {
+        if (developingRecordId == null) {
+            0f
+        } else {
+            sin(developProgress.coerceIn(0f, 1f) * PI).toFloat().coerceIn(0f, 1f)
+        }
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
-                rootHeightPx = coords.size.height.toFloat().coerceAtLeast(1f)
+                rootTopYInRoot = coords.positionInRoot().y
             }
-            .museumSpotlightBackground(
+            .starlightHeadlinerBackground(
                 timeSeconds = timeSeconds,
                 tiltX = tiltX,
                 tiltY = tiltY,
                 dimAmount = dimAmount,
-                statusBarFraction = statusBarFraction,
-                pictureRailFraction = pictureRailBaseFraction,
+                developGlow = activeDevelopGlow,
             )
-            // 展墙任意空白区双向拖拽实时跟手拉出/推回迷你朱红 Pico Cam，并接入松手速度决策
+            // 统一 touchSlop 方向锁定手势调度（Initial 通道）：
+            // - 手指按下与未超过 touchSlop 的短按绝不消费事件，确保中央画框/铭牌/侧边/徽章胶囊 100% 灵敏点击；
+            // - |dx| > touchSlop && |dx| > |dy|（在 3D 展墙区域内）锁定横向 3D 圆柱旋转；
+            // - dy > touchSlop && |dy| > |dx| 锁定纵向 1:1 实时跟手下拉迷你朱红 Pico Cam。
             .pointerInput(Unit) {
-                val velocityTracker = VelocityTracker()
-                detectVerticalDragGestures(
-                    onDragStart = { velocityTracker.resetTracking() },
-                    onVerticalDrag = { change, dragAmount ->
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        onPullDownDragDelta(dragAmount)
-                    },
-                    onDragEnd = {
-                        val vy = velocityTracker.calculateVelocity().y
-                        onPullDownDragEnd(vy)
-                    },
-                    onDragCancel = { onPullDownDragEnd(0f) },
-                )
-            },
-    ) {
-        // 前景展墙内容容器：随朱红 Pico 机身底边 1:1 向下避让同步位移（背景日光墙体与手势接收容器不动，零黑缝零抖动）
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    translationY = cameraRevealOffsetPx
-                }
-                .onGloballyPositioned { coords ->
-                    contentOriginInRoot = coords.positionInRoot()
-                },
-        ) {
-        // 顶部挂画轨垂落至画框上缘的两条极细哑金/深灰双钢丝挂绳（增强博物馆真实空间纵深）
-        if (frameWidthPx > 1f) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val railY = railYFraction * size.height
-                val frameTopY = (frameTopInRoot - contentOriginInRoot.y).coerceAtLeast(railY)
-                if (frameTopY > railY + 4f) {
-                    val glideVal = glideOffset.value
-                    val shiftX = singleOverscrollX.value +
-                        DaylightParallaxGlide.computeTranslationXPx(glideVal, stageWidthPx)
-                    val wireFade = (1f - abs(glideVal) * 0.78f).coerceIn(0.18f, 1f)
-                    val leftWireX = (frameLeftInRoot - contentOriginInRoot.x) + frameWidthPx * 0.22f + shiftX
-                    val rightWireX = (frameLeftInRoot - contentOriginInRoot.x) + frameWidthPx * 0.78f + shiftX
-                    val wireWidth = 0.85.dp.toPx()
-                    val wireShadowShift = (-tiltX * 3.5f + 1.8f).dp.toPx()
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial,
+                    )
+                    val downRootY = rootTopYInRoot + down.position.y
+                    val startedInStage = downRootY in stageTopYInRoot..stageBottomYInRoot
 
-                    for (wx in listOf(leftWireX, rightWireX)) {
-                        // 极细拉丝银灰钢丝投射于日光白墙的微弱细影
-                        drawLine(
-                            color = Color(0xFF282A2E).copy(alpha = 0.08f * wireFade),
-                            start = Offset(wx + wireShadowShift, railY),
-                            end = Offset(wx + wireShadowShift, frameTopY),
-                            strokeWidth = wireWidth * 1.1f,
-                        )
-                        // 极细雾银画廊钢丝本体
-                        drawLine(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color(0xFFA8A59E).copy(alpha = 0.55f * wireFade),
-                                    Color(0xFFC5C1B8).copy(alpha = 0.48f * wireFade),
-                                    Color(0xFF918E87).copy(alpha = 0.58f * wireFade),
-                                ),
-                                startY = railY,
-                                endY = frameTopY,
-                            ),
-                            start = Offset(wx, railY),
-                            end = Offset(wx, frameTopY),
-                            strokeWidth = wireWidth,
-                        )
-                        // 挂画轨现代雾银小挂钩（扣于轨道上方，轻盈精致）
-                        val hookW = 5.2.dp.toPx()
-                        val hookH = 4.0.dp.toPx()
-                        drawRoundRect(
-                            color = Color(0xFF282A2E).copy(alpha = 0.14f),
-                            topLeft = Offset(wx - hookW * 0.5f + 0.5.dp.toPx(), railY - hookH * 0.42f + 0.9.dp.toPx()),
-                            size = androidx.compose.ui.geometry.Size(hookW, hookH),
-                            cornerRadius = CornerRadius(1.6.dp.toPx(), 1.6.dp.toPx()),
-                        )
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color(0xFFF6F4EF),
-                                    Color(0xFFDCD8CE),
-                                    Color(0xFFB5B0A5),
-                                ),
-                                startY = railY - hookH * 0.5f,
-                                endY = railY + hookH * 0.5f,
-                            ),
-                            topLeft = Offset(wx - hookW * 0.5f, railY - hookH * 0.5f),
-                            size = androidx.compose.ui.geometry.Size(hookW, hookH),
-                            cornerRadius = CornerRadius(1.6.dp.toPx(), 1.6.dp.toPx()),
-                        )
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.85f),
-                            radius = 0.95.dp.toPx(),
-                            center = Offset(wx, railY - 0.5.dp.toPx()),
-                        )
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var lockedAxis = GalleryGestureAxis.NONE
+                    val velocityTracker = VelocityTracker().apply {
+                        addPosition(down.uptimeMillis, down.position)
+                    }
+
+                    while (true) {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                        val pressedCount = event.changes.count { it.pressed }
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null || !change.pressed || pressedCount >= 2) {
+                            when (lockedAxis) {
+                                GalleryGestureAxis.HORIZONTAL_CYLINDER -> {
+                                    isHorizontalDragging = false
+                                    val count = latestMemoriesSize
+                                    if (count <= 1) {
+                                        scope.launch {
+                                            singleOverscrollX.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                    stiffness = 460f,
+                                                ),
+                                            )
+                                        }
+                                    } else {
+                                        val vx = if (pressedCount >= 2) 0f else velocityTracker.calculateVelocity().x
+                                        val targetIdx = CylindricalWallPhysics.resolveTargetIndex(
+                                            currentPos = scrollPosition.value,
+                                            velocityPxPerSec = vx,
+                                            itemCount = count,
+                                        )
+                                        latestAnimateToSlot(targetIdx)
+                                    }
+                                }
+                                GalleryGestureAxis.VERTICAL_PULL_DOWN -> {
+                                    val vy = if (pressedCount >= 2) 0f else velocityTracker.calculateVelocity().y
+                                    latestOnPullDownDragEnd(vy)
+                                }
+                                GalleryGestureAxis.NONE, GalleryGestureAxis.IGNORED -> Unit
+                            }
+                            break
+                        }
+
+                        val delta = change.position - change.previousPosition
+                        totalDx += delta.x
+                        totalDy += delta.y
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+
+                        if (lockedAxis == GalleryGestureAxis.NONE) {
+                            val resolved = GalleryGestureLockContract.resolveAxis(
+                                totalDx = totalDx,
+                                totalDy = totalDy,
+                                touchSlopPx = touchSlop,
+                                allowHorizontal = startedInStage,
+                            )
+                            if (resolved == GalleryGestureAxis.IGNORED) {
+                                // 非目标方向（例如向上滑动）：不消费事件直接退出
+                                break
+                            }
+                            if (resolved != GalleryGestureAxis.NONE) {
+                                lockedAxis = resolved
+                                if (lockedAxis == GalleryGestureAxis.HORIZONTAL_CYLINDER) {
+                                    isHorizontalDragging = true
+                                }
+                                change.consume()
+                                // 首次锁定时平滑衔接已累计的位移
+                                if (lockedAxis == GalleryGestureAxis.HORIZONTAL_CYLINDER) {
+                                    val count = latestMemoriesSize
+                                    if (count <= 1) {
+                                        val damped = (totalDx * 0.14f).coerceIn(-22f, 22f)
+                                        scope.launch { singleOverscrollX.snapTo(damped) }
+                                    } else {
+                                        val dragStepPx = (stageWidthPx * CylindricalWallPhysics.DRAG_STEP_WIDTH_RATIO)
+                                            .coerceAtLeast(1f)
+                                        val nextPos = (scrollPosition.value - delta.x / dragStepPx)
+                                            .coerceIn(-0.22f, (count - 1) + 0.22f)
+                                        scope.launch { scrollPosition.snapTo(nextPos) }
+                                    }
+                                } else if (lockedAxis == GalleryGestureAxis.VERTICAL_PULL_DOWN) {
+                                    latestOnPullDownDragDelta(delta.y)
+                                }
+                            }
+                        } else {
+                            change.consume()
+                            if (lockedAxis == GalleryGestureAxis.HORIZONTAL_CYLINDER) {
+                                val count = latestMemoriesSize
+                                if (count <= 1) {
+                                    val damped = (totalDx * 0.14f).coerceIn(-22f, 22f)
+                                    scope.launch { singleOverscrollX.snapTo(damped) }
+                                } else {
+                                    val dragStepPx = (stageWidthPx * CylindricalWallPhysics.DRAG_STEP_WIDTH_RATIO)
+                                        .coerceAtLeast(1f)
+                                    val nextPos = (scrollPosition.value - delta.x / dragStepPx)
+                                        .coerceIn(-0.22f, (count - 1) + 0.22f)
+                                    scope.launch { scrollPosition.snapTo(nextPos) }
+                                }
+                            } else if (lockedAxis == GalleryGestureAxis.VERTICAL_PULL_DOWN) {
+                                latestOnPullDownDragDelta(delta.y)
+                            }
+                        }
                     }
                 }
-            }
-        }
-
+            },
+    ) {
+        // 内部展厅内容随迷你 Pico Cam 底缘 1:1 同步下移（零割裂空隙、背景星空不动零抖动）
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    translationY = pullDownOffsetYPx
+                }
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
-            // 1. 顶部居中拉丝黄铜/哑光黑「下拉拉手（Pull Handle）」与轻柔提示
+            // 1. 顶部居中星银「下拉拉手（Pull Handle）」与轻柔提示
             MuseumTopPullHandle(
                 onClick = onTriggerPullDownCamera,
                 modifier = Modifier.padding(top = 6.dp),
             )
 
-            // 2. 博物馆展墙策展铭牌顶栏（左上标识 + 右上奶白亚克力徽章胶囊）
+            // 2. 星空展厅顶栏（左上「人生相机」+ 右上「徽章 N」星光玻璃胶囊）
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onGloballyPositioned { coords ->
-                        headerBottomInRoot = coords.boundsInRoot().bottom
-                    }
                     .padding(horizontal = 22.dp, vertical = 6.dp),
             ) {
                 Column {
                     Text(
                         text = "人生相机",
-                        color = Color(0xFF1C1C1E),
+                        color = Color(0xFFF6F7FB),
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.Bold,
                         fontSize = 22.sp,
                         letterSpacing = 0.8.sp,
                     )
                     Spacer(modifier = Modifier.height(2.dp))
+                    val activeDisplayIndex = if (memories.isEmpty()) {
+                        0
+                    } else {
+                        scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
+                    }
                     val gallerySubLabel = if (memories.isEmpty()) {
                         "今天还没拍照哦 ✨"
                     } else {
-                        val idxStr = (safeIndex + 1).toString().padStart(2, '0')
+                        val idxStr = (activeDisplayIndex + 1).toString().padStart(2, '0')
                         "NO.$idxStr · 35MM"
                     }
                     Text(
                         text = gallerySubLabel,
-                        color = Color(0xFF88857E),
+                        color = Color(0xFFA5AEBE),
                         fontFamily = if (memories.isEmpty()) FontFamily.SansSerif else LifeFonts.TechMono,
                         fontWeight = FontWeight.Medium,
                         fontSize = if (memories.isEmpty()) 11.sp else 10.sp,
@@ -384,7 +378,7 @@ fun MuseumGalleryScreen(
                     )
                 }
 
-                // 右上角：现代画廊奶白亚克力徽章胶囊（仅显示已收集数，并回传真实根坐标供仪式飞入）
+                // 右上角：深空星光玻璃徽章胶囊（`徽章 N`）
                 MuseumHeaderBrassBadgePill(
                     unlockedCount = unlockedBadgeCount,
                     pulseNonce = brassBadgePulseNonce,
@@ -395,205 +389,218 @@ fun MuseumGalleryScreen(
                 )
             }
 
-            // 3. 展厅中央主角区（6 层 3D 立体画框 + 拍立得展签 + 日光画廊视差滑移）
+            // 3. 展厅中央 3D 圆柱弧形环绕画廊墙（最多渲染左/中/右 3 帧，零 fadeIn/fadeOut/Crossfade）
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(bottom = 26.dp)
+                    .padding(bottom = 22.dp)
                     .onGloballyPositioned { coords ->
                         stageWidthPx = coords.size.width.toFloat().coerceAtLeast(1f)
-                    }
-                    .pointerInput(memories.size, safeIndex, isTransitioning) {
-                        var totalDragX = 0f
-                        val velocityTracker = VelocityTracker()
-                        detectHorizontalDragGestures(
-                            onDragStart = {
-                                totalDragX = 0f
-                                velocityTracker.resetTracking()
-                            },
-                            onHorizontalDrag = { change, dragAmount ->
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                totalDragX += dragAmount
-                                if (memories.size <= 1) {
-                                    // 单张或空展厅：极克制微弹性阻尼偏移
-                                    val damped = (totalDragX * 0.14f).coerceIn(-22f, 22f)
-                                    scope.launch { singleOverscrollX.snapTo(damped) }
-                                } else if (!isTransitioning) {
-                                    // 多图态：跟手轻盈视差偏移（带柔顺阻尼上限 ±0.45）
-                                    val liveOffset = (totalDragX / (stageWidthPx * 0.65f).coerceAtLeast(1f))
-                                        .coerceIn(-0.45f, 0.45f)
-                                    scope.launch { glideOffset.snapTo(liveOffset) }
-                                }
-                            },
-                            onDragEnd = {
-                                if (memories.size <= 1) {
-                                    scope.launch {
-                                        singleOverscrollX.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = spring(
-                                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                                stiffness = 460f,
-                                            ),
-                                        )
-                                    }
-                                } else {
-                                    val vx = velocityTracker.calculateVelocity().x
-                                    if (abs(totalDragX) > 48f || abs(vx) > 550f) {
-                                        val dirStep = if (totalDragX < 0f || (totalDragX == 0f && vx < 0f)) 1 else -1
-                                        triggerDaylightParallaxSwitch(dirStep)
-                                    } else if (!isTransitioning) {
-                                        scope.launch {
-                                            glideOffset.animateTo(0f, DaylightParallaxGlide.EntrySpring)
-                                        }
-                                    }
-                                }
-                                totalDragX = 0f
-                            },
-                            onDragCancel = {
-                                totalDragX = 0f
-                                scope.launch {
-                                    singleOverscrollX.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 460f))
-                                    if (!isTransitioning) {
-                                        glideOffset.animateTo(0f, DaylightParallaxGlide.EntrySpring)
-                                    }
-                                }
-                            },
-                        )
+                        val b = coords.boundsInRoot()
+                        stageTopYInRoot = b.top
+                        stageBottomYInRoot = b.bottom
                     },
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    // 画框本体：纯 graphicsLayer 3D 景深微倾（±6°）+ 微缩（1.0f → 0.93f）+ 柔和奶油白空气透视雾感（绝不发黑）
-                    Box(
-                        contentAlignment = Alignment.Center,
+                if (memories.isEmpty()) {
+                    // 空展厅：中央悬浮星空邀请画框
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                         modifier = Modifier
+                            .fillMaxWidth()
                             .graphicsLayer {
-                                val offsetVal = glideOffset.value
-                                cameraDistance = 16f * density.density
-                                translationX = singleOverscrollX.value +
-                                    DaylightParallaxGlide.computeTranslationXPx(offsetVal, stageWidthPx)
-                                rotationY = DaylightParallaxGlide.computeRotationYDeg(offsetVal)
-                                val scale = DaylightParallaxGlide.computeScale(offsetVal)
-                                scaleX = scale
-                                scaleY = scale
-                                alpha = DaylightParallaxGlide.computeContentAlpha(offsetVal)
-                            }
-                            .drawWithContent {
-                                drawContent()
-                                val mistAlpha = DaylightParallaxGlide.computeCreamMistAlpha(glideOffset.value)
-                                if (mistAlpha > 0.005f) {
-                                    drawRect(
-                                        color = DaylightParallaxGlide.CREAM_MIST_COLOR.copy(alpha = mistAlpha),
-                                    )
-                                }
+                                translationX = singleOverscrollX.value
                             },
                     ) {
                         MuseumArtworkFrame(
-                            record = currentRecord,
-                            frameStyle = frameStyle,
+                            record = null,
+                            frameStyle = MuseumFrameStyle.WALNUT,
                             tiltX = tiltX,
                             tiltY = tiltY,
                             onEmptyFrameClick = onTriggerPullDownCamera,
-                            matTintColor = if (currentRecord != null) resolvedMatTheme.matTint else null,
-                            matWarmth = if (currentRecord != null) resolvedMatTheme.matWarmth else 0.06f,
-                            onArtworkClick = onSelectExhibit,
-                            sharedTransitionScope = sharedTransitionScope,
-                            animatedVisibilityScope = animatedVisibilityScope,
-                            modifier = Modifier.onGloballyPositioned { coords ->
-                                val b = coords.boundsInRoot()
-                                frameLeftInRoot = b.left
-                                frameTopInRoot = b.top
-                                frameWidthPx = b.width
-                            },
+                            widthFraction = CylindricalWallPhysics.FRAME_WIDTH_FRACTION,
                         )
-                    }
-
-                    Spacer(modifier = Modifier.height(22.dp))
-
-                    // 底部拍立得胶片展签：轻盈视差错速跟随位移，全程明亮清透
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .graphicsLayer {
-                                val offsetVal = glideOffset.value
-                                translationX = singleOverscrollX.value * 1.1f +
-                                    DaylightParallaxGlide.computePlaqueTranslationXPx(offsetVal, stageWidthPx)
-                                val s = DaylightParallaxGlide.computeScale(offsetVal * 0.65f)
-                                scaleX = s
-                                scaleY = s
-                                alpha = DaylightParallaxGlide.computeContentAlpha(offsetVal)
-                            }
-                            .drawWithContent {
-                                drawContent()
-                                val mistAlpha = DaylightParallaxGlide.computeCreamMistAlpha(glideOffset.value) * 0.72f
-                                if (mistAlpha > 0.005f) {
-                                    drawRect(
-                                        color = DaylightParallaxGlide.CREAM_MIST_COLOR.copy(alpha = mistAlpha),
-                                    )
-                                }
-                            },
-                    ) {
+                        Spacer(modifier = Modifier.height(20.dp))
                         MuseumBrassPlaque(
-                            record = currentRecord,
-                            moment = currentMoment,
+                            record = null,
+                            moment = null,
                             tiltX = tiltX,
                             tiltY = tiltY,
+                            onClick = onTriggerPullDownCamera,
                         )
                     }
-                }
+                } else {
+                    val centerSlot = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
+                    val visibleSlots = ((centerSlot - 1)..(centerSlot + 1)).filter { it in memories.indices }
 
-                // 左右边缘独立轻触切展热区（位于画框外缘上层，避免被画框点击手势拦截）
-                if (memories.size > 1) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .width(48.dp)
-                            .fillMaxHeight()
-                            .pointerInput(memories.size, safeIndex, isTransitioning) {
-                                detectTapGestures {
-                                    if (!isTransitioning) triggerDaylightParallaxSwitch(-1)
+                    for (slotIndex in visibleSlots) {
+                        val record = memories[slotIndex]
+                        val moment = record.badgeId?.let { catalogById[it] }
+                        val delta = slotIndex - scrollPosition.value
+                        val absDelta = abs(delta)
+
+                        val styles = MuseumFrameStyle.entries
+                        val defaultStyle = styles[slotIndex % styles.size]
+                        val matTheme = ExhibitMatTheme.resolve(record.matTheme, defaultStyle)
+
+                        val tx = CylindricalWallPhysics.computeTranslationXPx(delta, stageWidthPx)
+                        val rotY = CylindricalWallPhysics.computeRotationYDeg(delta)
+                        val scale = CylindricalWallPhysics.computeScale(delta)
+                        val blurDp = CylindricalWallPhysics.computeBlurDp(delta)
+                        val dimAlpha = CylindricalWallPhysics.computeDepthDimAlpha(delta)
+                        val z = CylindricalWallPhysics.computeZIndex(delta)
+                        val plaqueAlpha = (1f - absDelta * 0.85f).coerceIn(0f, 1f)
+                        val isDeveloping = record.id == developingRecordId && developProgress < 0.999f
+                        val isCenterSlot = slotIndex == centerSlot && absDelta < 0.28f
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(z)
+                                .graphicsLayer {
+                                    cameraDistance = CylindricalWallPhysics.CAMERA_DISTANCE_FACTOR * density.density
+                                    translationX = tx + if (memories.size <= 1) singleOverscrollX.value else 0f
+                                    rotationY = rotY
+                                    scaleX = scale
+                                    scaleY = scale
                                 }
-                            },
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .width(48.dp)
-                            .fillMaxHeight()
-                            .pointerInput(memories.size, safeIndex, isTransitioning) {
-                                detectTapGestures {
-                                    if (!isTransitioning) triggerDaylightParallaxSwitch(1)
+                                .then(
+                                    if (blurDp > 0.1f) {
+                                        Modifier.blur(
+                                            radius = blurDp.dp,
+                                            edgeTreatment = BlurredEdgeTreatment.Unbounded,
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.drawWithContent {
+                                    drawContent()
+                                    if (dimAlpha > 0.005f) {
+                                        drawRect(
+                                            color = CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = dimAlpha),
+                                        )
+                                    }
+                                },
+                            ) {
+                                MuseumArtworkFrame(
+                                    record = record,
+                                    frameStyle = matTheme.frameStyle,
+                                    tiltX = if (isCenterSlot) tiltX else 0f,
+                                    tiltY = if (isCenterSlot) tiltY else 0f,
+                                    onEmptyFrameClick = onTriggerPullDownCamera,
+                                    widthFraction = CylindricalWallPhysics.FRAME_WIDTH_FRACTION,
+                                    matTintColor = matTheme.matTint,
+                                    matWarmth = matTheme.matWarmth,
+                                    developProgress = if (isDeveloping) developProgress else 1f,
+                                    developTimeSeconds = timeSeconds,
+                                    onArtworkClick = { clicked ->
+                                        if (isCenterSlot) {
+                                            onSelectExhibit(clicked)
+                                        } else {
+                                            animateToSlot(slotIndex)
+                                        }
+                                    },
+                                    sharedTransitionScope = if (isCenterSlot) sharedTransitionScope else null,
+                                    animatedVisibilityScope = if (isCenterSlot) animatedVisibilityScope else null,
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(20.dp))
+
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.graphicsLayer {
+                                    alpha = plaqueAlpha
+                                },
+                            ) {
+                                // 显影期间在画框下方呈现轻盈星银微标「正在显影 ✨」，完成后无痕退去并显现照片铭牌（零 fadeIn/fadeOut/Crossfade）
+                                val developBadgeVis = if (isDeveloping) {
+                                    (1f - ((developProgress - 0.86f) / 0.14f).coerceIn(0f, 1f))
+                                } else {
+                                    0f
                                 }
-                            },
-                    )
+                                val plaqueVis = if (isDeveloping) {
+                                    ((developProgress - 0.82f) / 0.18f).coerceIn(0f, 1f)
+                                } else {
+                                    1f
+                                }
+                                MuseumBrassPlaque(
+                                    record = record,
+                                    moment = moment,
+                                    tiltX = if (isCenterSlot) tiltX else 0f,
+                                    tiltY = if (isCenterSlot) tiltY else 0f,
+                                    onClick = {
+                                        if (isCenterSlot) {
+                                            onSelectExhibit(record)
+                                        } else {
+                                            animateToSlot(slotIndex)
+                                        }
+                                    },
+                                    modifier = Modifier.graphicsLayer {
+                                        alpha = plaqueVis
+                                        translationY = (1f - plaqueVis) * 6.dp.toPx()
+                                    },
+                                )
+                                if (developBadgeVis > 0.005f) {
+                                    DevelopingStarlightBadge(
+                                        progress = developProgress,
+                                        modifier = Modifier.graphicsLayer {
+                                            alpha = developBadgeVis
+                                            translationY = -(1f - developBadgeVis) * 6.dp.toPx()
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 左右微露边缘轻触旋转热区（点击左侧/右侧虚化画框边缘即自动旋转至该画框）
+                    if (memories.size > 1) {
+                        if (centerSlot > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .width(52.dp)
+                                    .fillMaxHeight()
+                                    .zIndex(20f)
+                                    .pointerInput(centerSlot) {
+                                        detectTapGestures { animateToSlot(centerSlot - 1) }
+                                    },
+                            )
+                        }
+                        if (centerSlot < memories.lastIndex) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .width(52.dp)
+                                    .fillMaxHeight()
+                                    .zIndex(20f)
+                                    .pointerInput(centerSlot, memories.size) {
+                                        detectTapGestures { animateToSlot(centerSlot + 1) }
+                                    },
+                            )
+                        }
+                    }
                 }
             }
 
-            // 4. 底部护墙板上方轻透奶白亚克力胶片序号胶囊（同步轻盈跟随切图位移）
+            // 4. 底部星空玻璃胶片序号胶囊（仅多张照片时显现，零底栏纯粹感）
             if (memories.size > 1) {
+                val activeDotIndex = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
                 MuseumBrassDotPagination(
                     totalCount = memories.size,
-                    currentIndex = safeIndex,
-                    modifier = Modifier
-                        .padding(bottom = 12.dp)
-                        .graphicsLayer {
-                            val offsetVal = glideOffset.value
-                            translationX = DaylightParallaxGlide.computePaginationTranslationXPx(
-                                offsetFraction = offsetVal,
-                                maxShiftPx = 12.dp.toPx(),
-                            )
-                            val pulse = 1f + 0.03f * abs(offsetVal).coerceIn(0f, 1f)
-                            scaleX = pulse
-                            scaleY = pulse
-                        },
+                    currentIndex = activeDotIndex,
+                    modifier = Modifier.padding(bottom = 12.dp),
                 )
             }
-        }
         }
     }
 }
@@ -629,14 +636,14 @@ private fun MuseumBrassDotPagination(
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFFFFFFFF).copy(alpha = 0.92f),
-                            Color(0xFFFAF8F4).copy(alpha = 0.88f),
+                            Color(0xFF171F32).copy(alpha = 0.88f),
+                            Color(0xFF0E1320).copy(alpha = 0.86f),
                         ),
                     ),
                     cornerRadius = CornerRadius(r, r),
                 )
                 drawRoundRect(
-                    color = Color(0xFFE5DFD4).copy(alpha = 0.90f),
+                    color = Color(0xFF2D3854).copy(alpha = 0.85f),
                     cornerRadius = CornerRadius(r, r),
                     style = Stroke(width = 0.9.dp.toPx()),
                 )
@@ -645,7 +652,7 @@ private fun MuseumBrassDotPagination(
     ) {
         Text(
             text = "NO.$filmNumber",
-            color = Color(0xFF6E6C66),
+            color = Color(0xFFA5AEBE),
             fontFamily = LifeFonts.TechMono,
             fontWeight = FontWeight.SemiBold,
             fontSize = 9.5.sp,
@@ -682,7 +689,7 @@ private fun MuseumBrassDotPagination(
                         )
                     } else {
                         drawCircle(
-                            color = Color(0xFFC8C4BC).copy(alpha = 0.72f),
+                            color = Color(0xFF47536E).copy(alpha = 0.82f),
                             radius = size.minDimension * 0.46f,
                         )
                     }
@@ -693,7 +700,7 @@ private fun MuseumBrassDotPagination(
 }
 
 /**
- * 现代画廊顶部居中极简「下拉拉手（Pull Handle）」与轻柔提示。
+ * 星空展厅顶部居中极简「下拉拉手（Pull Handle）」与轻柔提示。
  */
 @Composable
 private fun MuseumTopPullHandle(
@@ -709,11 +716,11 @@ private fun MuseumTopPullHandle(
             }
             .padding(horizontal = 24.dp, vertical = 5.dp),
     ) {
-        // 极简现代雾银下拉横条
+        // 极简星银下拉横条
         Canvas(modifier = Modifier.size(width = 40.dp, height = 4.dp)) {
             val r = size.height * 0.5f
             drawRoundRect(
-                color = Color(0xFFC8C5BE),
+                color = Color(0xFF4E5975),
                 cornerRadius = CornerRadius(r, r),
             )
         }
@@ -724,7 +731,7 @@ private fun MuseumTopPullHandle(
         ) {
             Text(
                 text = "下拉拍一张～",
-                color = Color(0xFF8C8A84),
+                color = Color(0xFFA5AEBE),
                 fontSize = 10.sp,
                 letterSpacing = 0.6.sp,
             )
@@ -745,7 +752,7 @@ private fun MuseumTopPullHandle(
 }
 
 /**
- * 顶部展墙右上角：清爽奶白亚克力徽章胶囊（仅显示已收集数 + 轻快按压微弹跳与星星旋转反馈）。
+ * 顶部展墙右上角：深空星光玻璃徽章胶囊（`徽章 N` + 轻快按压微弹跳与星星旋转反馈）。
  */
 @Composable
 private fun MuseumHeaderBrassBadgePill(
@@ -793,8 +800,8 @@ private fun MuseumHeaderBrassBadgePill(
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFFFFFFFF).copy(alpha = 0.96f),
-                            Color(0xFFF8F6F1).copy(alpha = 0.94f),
+                            Color(0xFF192236).copy(alpha = 0.92f),
+                            Color(0xFF101625).copy(alpha = 0.92f),
                         ),
                     ),
                     cornerRadius = CornerRadius(r, r),
@@ -802,12 +809,12 @@ private fun MuseumHeaderBrassBadgePill(
                 val glow = pulseGlow.value.coerceIn(0f, 1f)
                 if (glow > 0.01f) {
                     drawRoundRect(
-                        color = Color(0xFFFFD8C2).copy(alpha = 0.50f * glow),
+                        color = Color(0xFFFF6B3D).copy(alpha = 0.36f * glow),
                         cornerRadius = CornerRadius(r, r),
                     )
                 }
                 drawRoundRect(
-                    color = if (glow > 0.05f) Color(0xFFFF7A45).copy(alpha = 0.65f) else Color(0xFFE3DDD2),
+                    color = if (glow > 0.05f) Color(0xFFFF7A45).copy(alpha = 0.85f) else Color(0xFF313D5A),
                     cornerRadius = CornerRadius(r, r),
                     style = Stroke(width = 1.dp.toPx()),
                 )
@@ -829,7 +836,7 @@ private fun MuseumHeaderBrassBadgePill(
                     },
                 )
             }
-            .padding(horizontal = 11.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Canvas(
             modifier = Modifier
@@ -856,13 +863,192 @@ private fun MuseumHeaderBrassBadgePill(
             )
         }
         Text(
-            text = "$unlockedCount 枚",
-            color = Color(0xFF1E1F22),
+            text = "徽章 $unlockedCount",
+            color = Color(0xFFF6F7FB),
             fontFamily = LifeFonts.TechMono,
             fontWeight = FontWeight.SemiBold,
             fontSize = 11.sp,
             letterSpacing = 0.4.sp,
         )
+    }
+}
+
+/**
+ * 显影期间悬浮于画框正下方的轻盈星银微标：`正在显影 ✨`（随显影进度呼吸微亮，完成后无痕退去）。
+ */
+@Composable
+private fun DevelopingStarlightBadge(
+    progress: Float,
+    modifier: Modifier = Modifier,
+) {
+    val pillShape = RoundedCornerShape(999.dp)
+    val pulse = sin(progress.coerceIn(0f, 1f) * PI * 2.0).toFloat().let { 0.5f + 0.5f * it }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = modifier
+            .clip(pillShape)
+            .drawBehind {
+                val r = size.height * 0.5f
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF1A243A).copy(alpha = 0.90f),
+                            Color(0xFF101727).copy(alpha = 0.92f),
+                        ),
+                    ),
+                    cornerRadius = CornerRadius(r, r),
+                )
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xFFCFE4FF).copy(alpha = 0.36f + 0.24f * pulse),
+                            Color(0xFFFFE4A8).copy(alpha = 0.42f + 0.22f * pulse),
+                            Color(0xFFCFE4FF).copy(alpha = 0.36f + 0.24f * pulse),
+                        ),
+                    ),
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+            }
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    ) {
+        Canvas(modifier = Modifier.size(6.dp)) {
+            drawCircle(
+                color = Color(0xFFCFE4FF).copy(alpha = 0.65f + 0.35f * pulse),
+                radius = size.minDimension * 0.5f,
+            )
+        }
+        Text(
+            text = "正在显影 ✨",
+            color = Color(0xFFEAF2FF),
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.5.sp,
+            letterSpacing = 0.6.sp,
+        )
+    }
+}
+
+/**
+ * 3D 圆柱画廊 touchSlop 方向锁定协议（支持 JVM 单元测试校验）：
+ * - 手指按下及总位移未超过 `touchSlopPx` 时返回 `NONE`（绝不消费，让中央画框与铭牌短按 100% 穿透）；
+ * - 超过 `touchSlopPx` 且 `|dx| > |dy|`（在展墙区域内）锁定 `HORIZONTAL_CYLINDER` 驱动 3D 圆柱旋转；
+ * - 超过 `touchSlopPx` 且 `dy > 0`、` |dy| > |dx|` 锁定 `VERTICAL_PULL_DOWN` 驱动顶部下拉迷你 Pico Cam。
+ */
+internal enum class GalleryGestureAxis {
+    NONE,
+    HORIZONTAL_CYLINDER,
+    VERTICAL_PULL_DOWN,
+    IGNORED,
+}
+
+internal object GalleryGestureLockContract {
+    fun resolveAxis(
+        totalDx: Float,
+        totalDy: Float,
+        touchSlopPx: Float,
+        allowHorizontal: Boolean = true,
+    ): GalleryGestureAxis {
+        val slop = touchSlopPx.coerceAtLeast(1f)
+        val absDx = abs(totalDx)
+        val absDy = abs(totalDy)
+        if (absDx <= slop && absDy <= slop) {
+            return GalleryGestureAxis.NONE
+        }
+        return when {
+            absDx > slop && absDx > absDy -> {
+                if (allowHorizontal) GalleryGestureAxis.HORIZONTAL_CYLINDER else GalleryGestureAxis.IGNORED
+            }
+            totalDy > slop && absDy > absDx -> GalleryGestureAxis.VERTICAL_PULL_DOWN
+            absDy > slop && absDy >= absDx -> GalleryGestureAxis.IGNORED
+            else -> GalleryGestureAxis.NONE
+        }
+    }
+
+    fun shouldPassThroughTap(totalDx: Float, totalDy: Float, touchSlopPx: Float): Boolean =
+        resolveAxis(totalDx, totalDy, touchSlopPx, allowHorizontal = true) == GalleryGestureAxis.NONE
+}
+
+/**
+ * 3D 圆柱弧形环绕画廊墙纯数学与物理契约（支持 JVM 单元测试校验）：
+ * - 相邻展品沿圆柱弧面分布，角距 `THETA_STEP_DEG = 36f`；
+ * - 左右相邻画框在屏幕边缘精准露出 `14%–18%`（约 `16.0%` W），伴随内弯 3D 透视（`rotationY = -angleDeg * 0.85f`）、
+ *   微缩（`1.0f -> 0.82f`）、景深硬件虚化（`0dp -> 8dp`）与柔和深空景深压暗（`0f -> 0.34f`）；
+ * - 支持 1:1 连续横向拖拽旋转圆柱并带速度预测与平滑弹簧吸合。
+ */
+internal object CylindricalWallPhysics {
+    const val THETA_STEP_DEG: Float = 36f
+    const val ROTATION_Y_FACTOR: Float = 0.85f
+    const val SIDE_SCALE: Float = 0.82f
+    const val MAX_BLUR_DP: Float = 8f
+    const val MAX_DEPTH_DIM_ALPHA: Float = 0.34f
+    const val FRAME_WIDTH_FRACTION: Float = 0.76f
+    const val CYLINDER_RADIUS_WIDTH_RATIO: Float = 1.035f
+    const val DRAG_STEP_WIDTH_RATIO: Float = 0.62f
+    const val CAMERA_DISTANCE_FACTOR: Float = 14f
+    const val FLING_VELOCITY_THRESHOLD_PX: Float = 480f
+
+    val DEPTH_DIM_COLOR: Color = Color(0xFF070910)
+
+    val SnapSpring = spring<Float>(
+        dampingRatio = 0.82f,
+        stiffness = 320f,
+    )
+
+    fun computeAngleDeg(delta: Float): Float = delta * THETA_STEP_DEG
+
+    fun computeTranslationXPx(delta: Float, stageWidthPx: Float): Float {
+        val radiusPx = stageWidthPx.coerceAtLeast(1f) * CYLINDER_RADIUS_WIDTH_RATIO
+        val angleRad = Math.toRadians(computeAngleDeg(delta).toDouble())
+        return (sin(angleRad) * radiusPx).toFloat()
+    }
+
+    fun computeRotationYDeg(delta: Float): Float = -computeAngleDeg(delta) * ROTATION_Y_FACTOR
+
+    fun computeScale(delta: Float): Float {
+        val t = abs(delta).coerceIn(0f, 1.25f)
+        return (1f - (1f - SIDE_SCALE) * t).coerceIn(0.72f, 1f)
+    }
+
+    fun computeBlurDp(delta: Float): Float {
+        val t = abs(delta).coerceIn(0f, 1.25f)
+        return (t * MAX_BLUR_DP).coerceAtLeast(0f)
+    }
+
+    fun computeDepthDimAlpha(delta: Float): Float {
+        val t = abs(delta).coerceIn(0f, 1.25f)
+        return (t * MAX_DEPTH_DIM_ALPHA).coerceIn(0f, 0.45f)
+    }
+
+    fun computeZIndex(delta: Float): Float = 10f - abs(delta)
+
+    /**
+     * 计算 `delta = ±1` 时左右相邻画框在屏幕边缘露出的宽度占屏幕总宽度的比例（设计目标严格落入 `14%–18%`）。
+     */
+    fun computeExposedSideEdgeFraction(stageWidthPx: Float = 1000f): Float {
+        val w = stageWidthPx.coerceAtLeast(1f)
+        val tx = abs(computeTranslationXPx(1f, w))
+        val rotRad = Math.toRadians(abs(computeRotationYDeg(1f)).toDouble())
+        val projectedHalfFrameW = 0.5f * (w * FRAME_WIDTH_FRACTION) * computeScale(1f) * cos(rotRad).toFloat()
+        val innerEdgeFromCenter = tx - projectedHalfFrameW
+        val exposedPx = (0.5f * w - innerEdgeFromCenter).coerceAtLeast(0f)
+        return exposedPx / w
+    }
+
+    fun resolveTargetIndex(
+        currentPos: Float,
+        velocityPxPerSec: Float,
+        itemCount: Int,
+    ): Int {
+        if (itemCount <= 1) return 0
+        val baseIndex = currentPos.roundToInt()
+        val target = when {
+            velocityPxPerSec < -FLING_VELOCITY_THRESHOLD_PX -> kotlin.math.floor(currentPos + 0.85f).toInt()
+            velocityPxPerSec > FLING_VELOCITY_THRESHOLD_PX -> kotlin.math.ceil(currentPos - 0.85f).toInt()
+            else -> baseIndex
+        }
+        return target.coerceIn(0, itemCount - 1)
     }
 }
 
