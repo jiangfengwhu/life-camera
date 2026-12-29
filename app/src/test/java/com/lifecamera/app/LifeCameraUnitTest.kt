@@ -2743,6 +2743,56 @@ class LifeCameraUnitTest {
         assertTrue("MuseumBrassPlaque 应启用等宽数字排印 fontFeatureSettings = \"tnum\"", frameSource.contains("fontFeatureSettings = \"tnum\""))
         assertTrue("MuseumArtworkFrame 应保留 7 级克制微标点 PhotoRarityMicroDot 与菱形微标点", frameSource.contains("fun PhotoRarityMicroDot") && frameSource.contains("isDiamondDot"))
     }
+
+    @Test
+    fun picoAnodizedChassisAndDomeButtonShadersFollowPbrContracts() {
+        val shader = com.lifecamera.app.shaders.PicoAnodizedChassisShader
+        val chassisSrc = shader.CHASSIS_SOURCE
+        val domeSrc = shader.DOME_BUTTON_SOURCE
+
+        // 1. CHASSIS_SOURCE 缎面朱红实体机身 PBR 契约：细珠喷砂、陀螺仪倾角、微倒角捕光、衔接槽暗影、防色带抖动与 Premultiplied Alpha
+        assertTrue("CHASSIS_SOURCE 应声明 uResolution", chassisSrc.contains("uniform float2 uResolution;"))
+        assertTrue("CHASSIS_SOURCE 应声明 uTiltX 与 uTiltY", chassisSrc.contains("uniform float uTiltX;") && chassisSrc.contains("uniform float uTiltY;"))
+        assertTrue("CHASSIS_SOURCE 应包含微米级细珠喷砂 microBeadGrain", chassisSrc.contains("microBeadGrain"))
+        assertTrue("CHASSIS_SOURCE 应包含外壳微倒角捕光 bevelRimLight", chassisSrc.contains("bevelRimLight"))
+        assertTrue("CHASSIS_SOURCE 应包含底部托盘衔接槽接触暗影 seamAO", chassisSrc.contains("seamAO"))
+        assertTrue("CHASSIS_SOURCE 应包含 0.018 OLED 三角形抖动防色带", chassisSrc.contains("0.018"))
+        assertTrue("CHASSIS_SOURCE 应严格输出 Premultiplied Alpha", chassisSrc.contains("premulRgb"))
+        assertTrue("CHASSIS_SOURCE 应定义 half4 main(float2", chassisSrc.contains("half4 main(float2"))
+
+        // 2. DOME_BUTTON_SOURCE 3D 球冠微件 PBR 契约：半球法线、GGX Clearcoat、次表面暖光边缘与橄榄亚克力焦散
+        assertTrue("DOME_BUTTON_SOURCE 应声明 uResolution", domeSrc.contains("uniform float2 uResolution;"))
+        assertTrue("DOME_BUTTON_SOURCE 应声明 uButtonKind", domeSrc.contains("uniform float uButtonKind;"))
+        assertTrue("DOME_BUTTON_SOURCE 应声明 uPressed 与 uActive", domeSrc.contains("uniform float uPressed;") && domeSrc.contains("uniform float uActive;"))
+        assertTrue("DOME_BUTTON_SOURCE 应包含解析半球面 3D 法线 domeNormal", domeSrc.contains("domeNormal"))
+        assertTrue("DOME_BUTTON_SOURCE 应包含 GGX 清漆高光 ggxSpecular 与 clearcoatSpec", domeSrc.contains("ggxSpecular") && domeSrc.contains("clearcoatSpec"))
+        assertTrue("DOME_BUTTON_SOURCE 应包含次表面暖光边缘透射 subsurfaceRim", domeSrc.contains("subsurfaceRim"))
+        assertTrue("DOME_BUTTON_SOURCE 应包含橄榄亚克力内部折射焦散 acrylicCaustic", domeSrc.contains("acrylicCaustic"))
+        assertTrue("DOME_BUTTON_SOURCE 应包含 0.018 OLED 三角形抖动防色带", domeSrc.contains("0.018"))
+        assertTrue("DOME_BUTTON_SOURCE 应严格输出 Premultiplied Alpha", domeSrc.contains("premulRgb"))
+        assertTrue("DOME_BUTTON_SOURCE 应定义 half4 main(float2", domeSrc.contains("half4 main(float2"))
+
+        // 3. 严格满足零 dFdx / dFdy 生产红线与纯 Kotlin 契约常量
+        for (src in listOf(chassisSrc, domeSrc)) {
+            assertFalse("AGSL 生产着色器严禁 dFdx", src.contains("dFdx"))
+            assertFalse("AGSL 生产着色器严禁 dFdy", src.contains("dFdy"))
+        }
+        assertEquals(0f, shader.BUTTON_KIND_SHUTTER, 0.0001f)
+        assertEquals(1f, shader.BUTTON_KIND_FLASH, 0.0001f)
+        assertEquals(0.018f, shader.OLED_DITHER_AMPLITUDE, 0.0001f)
+        assertFalse("API 32 应安全回退", shader.isAgslSupported(32))
+        assertTrue("API 33+ 应启用 AGSL", shader.isAgslSupported(33))
+
+        // 4. DualFormCameraHost.kt 与 PicoCamPortableOverlay.kt 接入验证及 1:1 比例契约保护
+        val hostSource = File("src/main/java/com/lifecamera/app/ui/camera/DualFormCameraHost.kt").readText()
+        assertTrue("DualFormCameraHost.kt 必须接入 PicoAnodizedChassisShader", hostSource.contains("PicoAnodizedChassisShader"))
+        assertTrue("DualFormCameraHost.kt 必须保持 1:1 取景比例契约", hostSource.contains("ViewfinderAspectContract.PICO_ASPECT_RATIO"))
+        assertTrue("DualFormCameraHost.kt 应包含 1.dp 装配暗缝 AO 与 0.5.dp 蓝宝石/镀膜微高光", hostSource.contains("1.dp.toPx()") && hostSource.contains("0.5.dp.toPx()"))
+
+        val overlaySource = File("src/main/java/com/lifecamera/app/ui/camera/PicoCamPortableOverlay.kt").readText()
+        assertTrue("PicoCamPortableOverlay.kt 必须接入 PicoAnodizedChassisShader", overlaySource.contains("PicoAnodizedChassisShader"))
+        assertTrue("PicoCamPortableOverlay.kt 必须分别驱动快门与闪光灯球冠模式", overlaySource.contains("BUTTON_KIND_SHUTTER") && overlaySource.contains("BUTTON_KIND_FLASH"))
+    }
 }
 
 /**

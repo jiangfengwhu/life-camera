@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
+import com.lifecamera.app.shaders.PicoAnodizedChassisShader
 import com.lifecamera.app.ui.motion.LifeCameraMotion
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.delay
@@ -98,11 +100,15 @@ internal fun PicoOliveFlashButton(
     interactive: Boolean = true,
     dischargePhaseProvider: () -> Float = { 0f },
     buttonSize: Dp = 35.dp,
+    tiltX: Float = 0f,
+    tiltY: Float = 0f,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val press = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
+    val domeShader = remember { PicoAnodizedChassisShader.createDomeButtonRuntimeShader() }
+    val domeBrush = remember(domeShader) { domeShader?.let(::ShaderBrush) }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -135,15 +141,9 @@ internal fun PicoOliveFlashButton(
             val r = size.minDimension * 0.5f
             val center = Offset(size.width * 0.5f, size.height * 0.5f)
             val discharge = dischargePhaseProvider().coerceIn(0f, 1f)
+            val pressValue = press.value.coerceIn(0f, 1f)
 
-            // 同色相深红柔影（#961D1A）
-            drawCircle(
-                color = PicoPalette.DeepShadowRed.copy(alpha = 0.62f),
-                radius = r,
-                center = Offset(center.x, center.y + 3.dp.toPx()),
-            )
-
-            // 开启态或放电瞬态外圈柔光辉光
+            // 开启态或放电瞬态外圈暖琥珀柔光辉光
             if (enabled) {
                 val glowAlpha = if (discharge > 0.35f) {
                     ((discharge - 0.35f) / 0.65f * 0.58f).coerceIn(0.18f, 0.58f)
@@ -164,73 +164,74 @@ internal fun PicoOliveFlashButton(
                 )
             }
 
-            // 半透明橄榄绿亚克力球顶：中心 #54461D → 边缘 #3B3113（开启放电时叠加三段变色）
-            val coreColor = when {
-                enabled && discharge > 0.5f -> lerpColor(
-                    PicoPalette.FlashCooldownCrimson,
-                    PicoPalette.FlashDischargeGold,
-                    (discharge - 0.5f) * 2f,
-                )
-                enabled && discharge > 0.01f -> lerpColor(
-                    PicoPalette.OliveCore,
-                    PicoPalette.FlashCooldownCrimson,
-                    discharge * 2f,
-                )
-                enabled -> lerpColor(PicoPalette.OliveCore, PicoPalette.OliveRimHighlight, 0.22f)
-                else -> PicoPalette.OliveCore
-            }
-            val innerHighlight = if (enabled && discharge > 0.5f) {
-                Color.White.copy(alpha = 0.90f)
-            } else if (enabled) {
-                PicoPalette.OliveRimHighlight.copy(alpha = 0.85f)
+            if (domeShader != null && domeBrush != null) {
+                // Android 13+ 物理 PBR 橄榄透光亚克力球冠（内部折射焦散 + 开启态中心暖金灯丝辉光）
+                domeShader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+                domeShader.setFloatUniform("uButtonKind", PicoAnodizedChassisShader.BUTTON_KIND_FLASH)
+                domeShader.setFloatUniform("uPressed", pressValue)
+                domeShader.setFloatUniform("uActive", if (enabled) 1f else 0f)
+                domeShader.setFloatUniform("uPulse", discharge)
+                domeShader.setFloatUniform("uTiltX", tiltX.coerceIn(-1f, 1f))
+                domeShader.setFloatUniform("uTiltY", tiltY.coerceIn(-1f, 1f))
+                drawRect(brush = domeBrush)
             } else {
-                PicoPalette.OliveRimOuter.copy(alpha = 0.62f)
+                // API 33 以下安全 Canvas 回退
+                drawCircle(
+                    color = PicoPalette.DeepShadowRed.copy(alpha = 0.62f),
+                    radius = r,
+                    center = Offset(center.x, center.y + 3.dp.toPx()),
+                )
+                val coreColor = when {
+                    enabled && discharge > 0.5f -> lerpColor(
+                        PicoPalette.FlashCooldownCrimson,
+                        PicoPalette.FlashDischargeGold,
+                        (discharge - 0.5f) * 2f,
+                    )
+                    enabled && discharge > 0.01f -> lerpColor(
+                        PicoPalette.OliveCore,
+                        PicoPalette.FlashCooldownCrimson,
+                        discharge * 2f,
+                    )
+                    enabled -> lerpColor(PicoPalette.OliveCore, PicoPalette.OliveRimHighlight, 0.22f)
+                    else -> PicoPalette.OliveCore
+                }
+                val innerHighlight = if (enabled && discharge > 0.5f) {
+                    Color.White.copy(alpha = 0.90f)
+                } else if (enabled) {
+                    PicoPalette.OliveRimHighlight.copy(alpha = 0.85f)
+                } else {
+                    PicoPalette.OliveRimOuter.copy(alpha = 0.62f)
+                }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            innerHighlight,
+                            coreColor,
+                            PicoPalette.OliveEdge,
+                        ),
+                        center = Offset(center.x - r * 0.22f, center.y - r * 0.26f),
+                        radius = r * 1.18f,
+                    ),
+                    radius = r,
+                    center = center,
+                )
             }
 
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        innerHighlight,
-                        coreColor,
-                        PicoPalette.OliveEdge,
-                    ),
-                    center = Offset(center.x - r * 0.22f, center.y - r * 0.26f),
-                    radius = r * 1.18f,
-                ),
-                radius = r,
-                center = center,
-            )
-
-            // 半透明亚克力球冠柔和顶缘反光
-            drawArc(
-                color = if (enabled) {
-                    PicoPalette.FlashDischargeGold.copy(alpha = 0.42f)
-                } else {
-                    PicoPalette.OliveRimHighlight.copy(alpha = 0.46f)
-                },
-                startAngle = 210f,
-                sweepAngle = 120f,
-                useCenter = false,
-                topLeft = Offset(3.dp.toPx(), 3.dp.toPx()),
-                size = Size(size.width - 6.dp.toPx(), size.height - 6.dp.toPx()),
-                style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round),
-            )
-
-            // 外圈 #9E8C44 / #7A6A30 柔光高光环
+            // 外圈精密金属倒角高光环（与亚克力球冠自然收边）
             drawCircle(
                 brush = Brush.verticalGradient(
                     colors = if (enabled) {
-                        listOf(PicoPalette.FlashDischargeGold.copy(alpha = 0.88f), PicoPalette.OliveRimOuter)
+                        listOf(PicoPalette.FlashDischargeGold.copy(alpha = 0.82f), PicoPalette.OliveRimOuter)
                     } else {
-                        listOf(PicoPalette.OliveRimHighlight, PicoPalette.OliveRimOuter)
+                        listOf(PicoPalette.OliveRimHighlight.copy(alpha = 0.78f), PicoPalette.OliveRimOuter.copy(alpha = 0.85f))
                     },
                 ),
-                radius = r - 0.9.dp.toPx(),
+                radius = r * 0.91f,
                 center = center,
-                style = Stroke(width = 1.7.dp.toPx()),
+                style = Stroke(width = 1.25.dp.toPx()),
             )
 
-            // 内部清晰闪电图标（默认深橄榄/暗黑；开启时亮 #FFE082 暖金高光）
+            // 内部清晰闪电图标（默认深橄榄蚀刻；开启时亮 #FFE082 暖金高光）
             val boltColor = when {
                 enabled && discharge > 0.5f -> Color.White
                 enabled -> PicoPalette.FlashDischargeGold
@@ -253,8 +254,9 @@ internal fun PicoOliveFlashButton(
 }
 
 /**
- * 中键：3D 橘橙球冠快门帽（用于 Pico 形态与 180° Coin-Flip 正面）：
- * - 按压 33–50ms 下沉至 0.935× + +2.5dp，装配缝隙收窄
+ * 中键：3D 橘橙釉面球冠快门帽（用于 Pico 形态与 180° Coin-Flip 正面）：
+ * - 接入 `PicoAnodizedChassisShader.DOME_BUTTON_SOURCE` 实现精确半球面法线、GGX Clearcoat 清漆高光与次表面暖光边缘
+ * - 按压 33–50ms 下沉至 0.918× + 3.4dp，槽底接触阴影同步收紧加深
  * - +33ms 键帽内部爆出 #FFCE6B 径向暖白频闪核心（峰值 0.85f → 110ms 衰减）
  */
 @Composable
@@ -262,8 +264,13 @@ internal fun PicoOrangeShutterCap(
     pressProgressProvider: () -> Float,
     strobeIntensityProvider: () -> Float,
     baseRingScaleProvider: () -> Float = { 1f },
+    tiltX: Float = 0f,
+    tiltY: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
+    val domeShader = remember { PicoAnodizedChassisShader.createDomeButtonRuntimeShader() }
+    val domeBrush = remember(domeShader) { domeShader?.let(::ShaderBrush) }
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier,
@@ -298,7 +305,7 @@ internal fun PicoOrangeShutterCap(
             )
         }
 
-        // 橘橙釉面球冠穹顶（Ø 77dp / 90dp ≈ 0.855f）+ 精密金属外环 + 顶部弧面高光月牙 + 物理沉降
+        // 橘橙釉面球冠穹顶（Ø 77dp / 90dp ≈ 0.855f）+ 精密暗金属 CNC 外环 + 物理 PBR 球冠着色器
         Canvas(
             modifier = Modifier
                 .fillMaxSize(0.855f)
@@ -328,92 +335,89 @@ internal fun PicoOrangeShutterCap(
                 radius = r,
                 center = center,
             )
-            // 精密金属外环顶沿高光微棱
+            // 精密金属外环顶沿 0.5dp 高光微棱
             drawCircle(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFFFFD8A8).copy(alpha = 0.45f),
+                        Color(0xFFFFD8A8).copy(alpha = 0.50f),
                         Color.Transparent,
-                        Color(0xFF140B04).copy(alpha = 0.55f),
+                        Color(0xFF140B04).copy(alpha = 0.58f),
                     ),
                 ),
                 radius = r - 0.7.dp.toPx(),
                 center = center,
-                style = Stroke(width = 1.1.dp.toPx()),
+                style = Stroke(width = 1.0.dp.toPx()),
             )
 
-            // 2. 橘橙釉面立体穹顶（左上偏心径向渐变 + 底部温润反光，媲美 Pro 陶瓷白穹顶把玩质感）
-            val domeR = (r - bezelRingW).coerceAtLeast(1f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.0f to Color(0xFFFFB24A),
-                        0.34f to PicoPalette.ShutterOrangeTop,
-                        0.72f to PicoPalette.ShutterOrange,
-                        0.94f to Color(0xFFC84D00),
-                        1.0f to Color(0xFF9F3900),
-                    ),
-                    center = Offset(center.x - domeR * 0.20f, center.y - domeR * 0.28f),
-                    radius = domeR * 1.24f,
-                ),
-                radius = domeR,
-                center = center,
-            )
-
-            // 3. 顶部弧面高光月牙（Glaze Specular Crescent，按压时轻微柔和内收）
-            val crescentAlpha = (0.48f - 0.14f * press).coerceIn(0.24f, 0.52f)
-            drawArc(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFFFFF5DC).copy(alpha = crescentAlpha),
-                        Color(0xFFFFD99B).copy(alpha = crescentAlpha * 0.22f),
-                        Color.Transparent,
-                    ),
-                    startY = center.y - domeR,
-                    endY = center.y - domeR * 0.12f,
-                ),
-                startAngle = 212f,
-                sweepAngle = 116f,
-                useCenter = false,
-                topLeft = Offset(center.x - domeR + 4.dp.toPx(), center.y - domeR + 3.2.dp.toPx()),
-                size = Size((domeR - 4.dp.toPx()) * 2f, (domeR - 3.2.dp.toPx()) * 1.55f),
-                style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round),
-            )
-            // 底部微弱朱红机身漫反射回光弧
-            drawArc(
-                color = Color(0xFFFFAE52).copy(alpha = 0.24f),
-                startAngle = 38f,
-                sweepAngle = 104f,
-                useCenter = false,
-                topLeft = Offset(center.x - domeR + 2.5.dp.toPx(), center.y - domeR + 2.5.dp.toPx()),
-                size = Size((domeR - 2.5.dp.toPx()) * 2f, (domeR - 2.5.dp.toPx()) * 2f),
-                style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round),
-            )
-
-            // 4. +33ms 键帽内部径向暖白频闪核心（#FFCE6B，峰值 0.85f）
-            if (strobe > 0.01f) {
+            // 2. 橘橙釉面立体穹顶（Android 13+ AGSL GGX Clearcoat + 次表面暖光边缘；API < 33 Canvas 安全回退）
+            if (domeShader != null && domeBrush != null) {
+                domeShader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+                domeShader.setFloatUniform("uButtonKind", PicoAnodizedChassisShader.BUTTON_KIND_SHUTTER)
+                domeShader.setFloatUniform("uPressed", press)
+                domeShader.setFloatUniform("uActive", 1f)
+                domeShader.setFloatUniform("uPulse", strobe)
+                domeShader.setFloatUniform("uTiltX", tiltX.coerceIn(-1f, 1f))
+                domeShader.setFloatUniform("uTiltY", tiltY.coerceIn(-1f, 1f))
+                drawRect(brush = domeBrush)
+            } else {
+                val domeR = (r - bezelRingW).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = (strobe * 0.92f).coerceIn(0f, 0.92f)),
-                            PicoPalette.ShutterStrobeWarmGold.copy(alpha = strobe.coerceIn(0f, 0.88f)),
-                            Color.Transparent,
+                        colorStops = arrayOf(
+                            0.0f to Color(0xFFFFB24A),
+                            0.34f to PicoPalette.ShutterOrangeTop,
+                            0.72f to PicoPalette.ShutterOrange,
+                            0.94f to Color(0xFFC84D00),
+                            1.0f to Color(0xFF9F3900),
                         ),
-                        center = center,
-                        radius = domeR * 0.92f,
+                        center = Offset(center.x - domeR * 0.20f, center.y - domeR * 0.28f),
+                        radius = domeR * 1.24f,
                     ),
                     radius = domeR,
                     center = center,
                 )
+                val crescentAlpha = (0.48f - 0.14f * press).coerceIn(0.24f, 0.52f)
+                drawArc(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFFFFF5DC).copy(alpha = crescentAlpha),
+                            Color(0xFFFFD99B).copy(alpha = crescentAlpha * 0.22f),
+                            Color.Transparent,
+                        ),
+                        startY = center.y - domeR,
+                        endY = center.y - domeR * 0.12f,
+                    ),
+                    startAngle = 212f,
+                    sweepAngle = 116f,
+                    useCenter = false,
+                    topLeft = Offset(center.x - domeR + 4.dp.toPx(), center.y - domeR + 3.2.dp.toPx()),
+                    size = Size((domeR - 4.dp.toPx()) * 2f, (domeR - 3.2.dp.toPx()) * 1.55f),
+                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round),
+                )
+                if (strobe > 0.01f) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = (strobe * 0.92f).coerceIn(0f, 0.92f)),
+                                PicoPalette.ShutterStrobeWarmGold.copy(alpha = strobe.coerceIn(0f, 0.88f)),
+                                Color.Transparent,
+                            ),
+                            center = center,
+                            radius = domeR * 0.92f,
+                        ),
+                        radius = domeR,
+                        center = center,
+                    )
+                }
             }
         }
     }
 }
 
 /**
- * 右键：翻转镜头暗色阳极氧化 CNC 凹槽物理按键（Ø 48dp，与左侧闪光灯键完全同源材质与体量）：
- * - 含同色深红底部投影、暗色阳极氧化 CNC 立体键帽、内倒角高光弧与按压缩放物理触感
- * - 中央清晰暖象牙色双旋转镜头符号，左右双键视觉重量完全平衡
+ * 右键：精密激光微丝印翻转按钮（CNC Recessed Flip Ring）：
+ * - 与朱红缎面机身融为一体的微凹圆槽，顶部槽壁承接深红 AO 阴影，下沿自带 0.5dp 受光微高光
+ * - 中央精准细线激光微丝印双旋转镜头符号，按压时呈现微凹沉降与触觉回弹
  */
 @Composable
 internal fun PicoSilkscreenFlipButton(
@@ -431,10 +435,10 @@ internal fun PicoSilkscreenFlipButton(
             .size(buttonSize)
             .graphicsLayer {
                 val p = press.value.coerceIn(0f, 1f)
-                val s = 1f - 0.07f * p
+                val s = 1f - 0.065f * p
                 scaleX = s
                 scaleY = s
-                translationY = p * 1.6.dp.toPx()
+                translationY = p * 1.4.dp.toPx()
             }
             .pointerInput(interactive) {
                 if (!interactive) return@pointerInput
@@ -457,58 +461,71 @@ internal fun PicoSilkscreenFlipButton(
             val center = Offset(size.width * 0.5f, size.height * 0.5f)
             val p = press.value.coerceIn(0f, 1f)
 
-            // 1. 与左侧闪光灯键完全同源的深红底部立体落影（按压时微收）
-            drawCircle(
-                color = PicoPalette.DeepShadowRed.copy(alpha = 0.62f * (1f - p * 0.35f)),
-                radius = r,
-                center = Offset(center.x, center.y + (3.0f - p * 1.4f).dp.toPx()),
-            )
-
-            // 2. 暗色阳极氧化 CNC 键帽主体（与左键暗橄榄同色温系，深暖石墨青铜）
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFF534A3B),
-                        Color(0xFF3A3329),
-                        Color(0xFF231F1A),
-                    ),
-                    center = Offset(center.x - r * 0.22f, center.y - r * 0.26f),
-                    radius = r * 1.18f,
-                ),
-                radius = r,
-                center = center,
-            )
-
-            // 3. CNC 内倒角受光高光弧
-            drawArc(
-                color = Color(0xFFB5A47A).copy(alpha = 0.44f),
-                startAngle = 210f,
-                sweepAngle = 120f,
-                useCenter = false,
-                topLeft = Offset(3.dp.toPx(), 3.dp.toPx()),
-                size = Size(size.width - 6.dp.toPx(), size.height - 6.dp.toPx()),
-                style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round),
-            )
-
-            // 4. 外圈阳极氧化金属倒角环（与左键高光环视觉重量完全对齐）
+            // 1. 与朱红机身同源的精密 CNC 微凹圆槽基底（上深下浅形成真实内陷感）
             drawCircle(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF9F9065),
-                        Color(0xFF6B5F41),
+                        Color(0xFF9E1813),
+                        PicoPalette.ToggleRecessRed,
+                        Color(0xFFEB2F28),
                     ),
+                    startY = center.y - r,
+                    endY = center.y + r,
                 ),
-                radius = r - 0.9.dp.toPx(),
+                radius = r,
                 center = center,
-                style = Stroke(width = 1.7.dp.toPx()),
             )
 
-            // 5. 内部精致双旋转镜头箭头（暖象牙金高对比度）
-            val glyphColor = Color(0xFFF0E4CA)
-            val stroke = 1.65.dp.toPx()
-            val arcInset = size.minDimension * 0.29f
+            // 2. 上沿深红槽壁 AO 阴影弧（按压时微幅加深）
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color(0xFF560A06).copy(alpha = 0.34f + 0.16f * p),
+                    ),
+                    center = Offset(center.x, center.y + r * 0.24f),
+                    radius = r * 1.05f,
+                ),
+                radius = r,
+                center = center,
+            )
+
+            // 3. CNC 微凹圆环外圈：上沿装配暗影 + 下沿 0.5dp 细腻受光微高光唇
+            drawCircle(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF5C0B06).copy(alpha = 0.76f),
+                        Color(0xFFA81D16).copy(alpha = 0.32f),
+                        Color(0xFFFFDDD0).copy(alpha = 0.56f * (1f - 0.25f * p)),
+                    ),
+                    startY = center.y - r,
+                    endY = center.y + r,
+                ),
+                radius = r - 0.7.dp.toPx(),
+                center = center,
+                style = Stroke(width = 1.25.dp.toPx()),
+            )
+            // 下沿 0.5dp 精准捕光弧（CNC Recessed Catch-Light）
+            drawArc(
+                color = Color(0xFFFFE7DC).copy(alpha = 0.58f * (1f - 0.2f * p)),
+                startAngle = 36f,
+                sweepAngle = 108f,
+                useCenter = false,
+                topLeft = Offset(1.0.dp.toPx(), 1.0.dp.toPx()),
+                size = Size(size.width - 2.0.dp.toPx(), size.height - 2.0.dp.toPx()),
+                style = Stroke(width = 0.5.dp.toPx(), cap = StrokeCap.Round),
+            )
+
+            // 4. 精准细线激光微丝印双旋转镜头箭头（暖奶白丝印 + 底部极细凹印微影）
+            val stroke = 1.45.dp.toPx()
+            val arcInset = size.minDimension * 0.28f
             val arcSize = Size(size.width - arcInset * 2f, size.height - arcInset * 2f)
             val arcTopLeft = Offset(arcInset, arcInset)
+            val glyphColor = Color(0xFFFFEFE6).copy(alpha = 0.94f)
+            val arrowLen = 3.4.dp.toPx()
+            val topTip = Offset(arcTopLeft.x + arcSize.width * 0.90f, arcTopLeft.y + arcSize.height * 0.26f)
+            val bottomTip = Offset(arcTopLeft.x + arcSize.width * 0.10f, arcTopLeft.y + arcSize.height * 0.74f)
+
             drawArc(
                 color = glyphColor,
                 startAngle = 205f,
@@ -527,8 +544,6 @@ internal fun PicoSilkscreenFlipButton(
                 size = arcSize,
                 style = Stroke(width = stroke, cap = StrokeCap.Round),
             )
-            val arrowLen = 3.6.dp.toPx()
-            val topTip = Offset(arcTopLeft.x + arcSize.width * 0.90f, arcTopLeft.y + arcSize.height * 0.26f)
             drawLine(
                 glyphColor,
                 topTip,
@@ -543,7 +558,6 @@ internal fun PicoSilkscreenFlipButton(
                 stroke,
                 cap = StrokeCap.Round,
             )
-            val bottomTip = Offset(arcTopLeft.x + arcSize.width * 0.10f, arcTopLeft.y + arcSize.height * 0.74f)
             drawLine(
                 glyphColor,
                 bottomTip,
@@ -563,7 +577,7 @@ internal fun PicoSilkscreenFlipButton(
 }
 
 /**
- * 半屏朱红机身底沿正中微小拉手横条（支持继续向下拖拽无缝展开为全屏专业机身）。
+ * 半屏朱红机身底沿正中拉丝金属微反光指示条（无任何提示文字，支持继续向下拖拽无缝展开为全屏专业机身）。
  */
 @Composable
 internal fun PicoBottomPullBar(
@@ -571,15 +585,31 @@ internal fun PicoBottomPullBar(
 ) {
     Canvas(modifier = modifier.size(width = 40.dp, height = 4.dp)) {
         val r = size.height * 0.5f
+        // 槽底微阴影
         drawRoundRect(
-            color = PicoPalette.DebossMaroon.copy(alpha = 0.45f),
+            color = PicoPalette.DebossMaroon.copy(alpha = 0.52f),
+            topLeft = Offset(0f, 0.5.dp.toPx()),
+            size = Size(size.width, size.height),
             cornerRadius = CornerRadius(r, r),
         )
+        // 横向拉丝金属质感指示条
         drawRoundRect(
-            color = Color.White.copy(alpha = 0.24f),
-            topLeft = Offset(0f, size.height * 0.55f),
-            size = Size(size.width, size.height * 0.45f),
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    Color(0xFFFFD8CC).copy(alpha = 0.36f),
+                    Color(0xFFFFF5EE).copy(alpha = 0.68f),
+                    Color(0xFFFFD8CC).copy(alpha = 0.36f),
+                ),
+            ),
             cornerRadius = CornerRadius(r, r),
+        )
+        // 顶沿 0.5dp 极细拉丝反光
+        drawLine(
+            color = Color.White.copy(alpha = 0.45f),
+            start = Offset(r, 0.5.dp.toPx()),
+            end = Offset(size.width - r, 0.5.dp.toPx()),
+            strokeWidth = 0.5.dp.toPx(),
+            cap = StrokeCap.Round,
         )
     }
 }
