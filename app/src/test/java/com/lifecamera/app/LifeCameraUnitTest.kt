@@ -3719,6 +3719,140 @@ class LifeCameraUnitTest {
         assertFalse("MuseumGalleryScreen 严禁调用 fadeOut(", gallerySrc.contains("fadeOut("))
         assertFalse("MuseumGalleryScreen 严禁调用 Crossfade(", gallerySrc.contains("Crossfade("))
     }
+
+    @Test
+    fun round14DarkroomDrawer120fpsBucketsDecodeSizeAndNestedScrollContractsPass() {
+        val bucketContract = com.lifecamera.app.data.DarkroomBucketContract
+
+        // 1. 相册分桶聚合、去重、异常桶过滤、排序与计数准确性
+        val t1 = 1_798_400_000_000L
+        val t2 = 1_798_500_000_000L
+        val t3 = 1_798_600_000_000L
+        val rawPhotos = listOf(
+            LocalAlbumPhoto(101L, "content://media/101", t3, "b_cam", "Camera", 3000, 4000),
+            LocalAlbumPhoto(102L, "content://media/102", t2, "b_cam", "Camera", 3000, 4000),
+            LocalAlbumPhoto(103L, "content://media/103", t1, "b_cam", "Camera", 3000, 4000),
+            // 重复 mediaId 应自动去重，不重复计数
+            LocalAlbumPhoto(101L, "content://media/101", t3, "b_cam", "Camera", 3000, 4000),
+            // 数量相同的两个分桶：最新时间靠前者（Favorites）应排在 Screenshots 之前
+            LocalAlbumPhoto(201L, "content://media/201", t3, "b_fav", "Favorites", 2000, 2666),
+            LocalAlbumPhoto(202L, "content://media/202", t1, "b_fav", "Favorites", 2000, 2666),
+            LocalAlbumPhoto(301L, "content://media/301", t2, "b_shot", "Screenshots", 1080, 2400),
+            LocalAlbumPhoto(302L, "content://media/302", t1, "b_shot", "Screenshots", 1080, 2400),
+            // 空名、纯空白、隐藏目录 .thumbnails 与空 bucketId 异常桶应自动过滤，不出现在独立分桶胶囊中
+            LocalAlbumPhoto(401L, "content://media/401", t3, "b_empty", "   ", 1000, 1000),
+            LocalAlbumPhoto(402L, "content://media/402", t3, "b_hidden", ".thumbnails", 256, 256),
+            LocalAlbumPhoto(403L, "content://media/403", t3, "", "NoIdBucket", 1000, 1000),
+        )
+
+        val buckets = bucketContract.aggregateBuckets(rawPhotos)
+        assertEquals("应输出 全部底片 + 3 个合法真实相册桶", 4, buckets.size)
+        assertEquals(bucketContract.ALL_BUCKET_ID, buckets[0].id)
+        assertEquals("全部底片", buckets[0].displayName)
+        assertEquals("去重后全量底片总数应为 10", 10, buckets[0].count)
+
+        assertEquals("b_cam", buckets[1].id)
+        assertEquals("Camera", buckets[1].displayName)
+        assertEquals(3, buckets[1].count)
+
+        assertEquals("同数量分桶应按最新拍摄时间降序排在前面", "b_fav", buckets[2].id)
+        assertEquals(2, buckets[2].count)
+        assertEquals("b_shot", buckets[3].id)
+        assertEquals(2, buckets[3].count)
+
+        assertFalse("异常隐藏桶不应出现在分桶栏", buckets.any { it.displayName.startsWith(".") || it.displayName.isBlank() })
+        assertEquals(3, bucketContract.filterPhotosByBucket(rawPhotos, "b_cam").size)
+        assertEquals(10, bucketContract.filterPhotosByBucket(rawPhotos, bucketContract.ALL_BUCKET_ID).size)
+        assertEquals("b_fav", bucketContract.resolveActiveBucketId(buckets, "b_fav"))
+        assertEquals(bucketContract.ALL_BUCKET_ID, bucketContract.resolveActiveBucketId(buckets, "deleted_bucket"))
+
+        // 2. 网格缩略图目标解码像素尺寸边界（紧凑屏 / 标准屏 / 高 DPI 折叠屏 / 异常输入均位于安全清晰区间 <= 512px）
+        val compact3Col = bucketContract.computeThumbnailDecodeSize(screenWidthDp = 320f, density = 2.0f, columnCount = 3)
+        val standard3Col = bucketContract.computeThumbnailDecodeSize(screenWidthDp = 390f, density = 3.0f, columnCount = 3)
+        val standard4Col = bucketContract.computeThumbnailDecodeSize(screenWidthDp = 390f, density = 3.0f, columnCount = 4)
+        val highDpiFold = bucketContract.computeThumbnailDecodeSize(screenWidthDp = 640f, density = 3.5f, columnCount = 3)
+        val invalidInput = bucketContract.computeThumbnailDecodeSize(screenWidthDp = Float.NaN, density = -1f, columnCount = 0)
+
+        for (sz in listOf(compact3Col, standard3Col, standard4Col, highDpiFold, invalidInput)) {
+            assertTrue("缩略图宽度应 >= ${bucketContract.MIN_THUMBNAIL_WIDTH_PX}: $sz", sz.widthPx >= bucketContract.MIN_THUMBNAIL_WIDTH_PX)
+            assertTrue("缩略图高度应 >= ${bucketContract.MIN_THUMBNAIL_HEIGHT_PX}: $sz", sz.heightPx >= bucketContract.MIN_THUMBNAIL_HEIGHT_PX)
+            assertTrue("缩略图宽度不得超过安全上限 512px: $sz", sz.widthPx <= bucketContract.MAX_THUMBNAIL_EDGE_PX)
+            assertTrue("缩略图高度不得超过安全上限 512px: $sz", sz.heightPx <= bucketContract.MAX_THUMBNAIL_EDGE_PX)
+        }
+        assertTrue("同屏宽下 3 列缩略图解码宽度应大于 4 列", standard3Col.widthPx > standard4Col.widthPx)
+        assertEquals("高 DPI 宽屏长边应被严格钳位至 512px 防 OOM", 512, highDpiFold.heightPx)
+
+        // 3. 权限闭环（含 Android 14+ 部分照片授权）契约校验
+        val permContract = com.lifecamera.app.ui.album.DarkroomPermissionContract
+        assertEquals(com.lifecamera.app.ui.album.DarkroomMediaAccessState.FULL, permContract.resolveAccessState(true, false))
+        assertEquals(com.lifecamera.app.ui.album.DarkroomMediaAccessState.PARTIAL_SELECTED, permContract.resolveAccessState(false, true))
+        assertEquals(com.lifecamera.app.ui.album.DarkroomMediaAccessState.DENIED, permContract.resolveAccessState(false, false))
+        assertTrue(permContract.canReadLocalPhotos(com.lifecamera.app.ui.album.DarkroomMediaAccessState.FULL))
+        assertTrue(permContract.canReadLocalPhotos(com.lifecamera.app.ui.album.DarkroomMediaAccessState.PARTIAL_SELECTED))
+        assertFalse(permContract.canReadLocalPhotos(com.lifecamera.app.ui.album.DarkroomMediaAccessState.DENIED))
+
+        // 4. 抽屉 58% ↔ 92% 与内部网格嵌套滚动仲裁契约校验
+        val nested = com.lifecamera.app.ui.album.DarkroomNestedScrollContract
+        assertTrue(
+            "半屏 58% 向上滑应优先展开抽屉",
+            nested.shouldDrawerConsumePreScroll(deltaY = -24f, currentFraction = 0.58f, isGridAtTop = true),
+        )
+        assertFalse(
+            "已达全屏 92% 后向上滑应交还网格自由滚动",
+            nested.shouldDrawerConsumePreScroll(deltaY = -24f, currentFraction = 0.92f, isGridAtTop = true),
+        )
+        assertTrue(
+            "网格位于顶部时向下滑应由抽屉接管平滑收起",
+            nested.shouldDrawerConsumePreScroll(deltaY = 24f, currentFraction = 0.92f, isGridAtTop = true),
+        )
+        assertFalse(
+            "网格尚未回顶时向下滑应先回滚网格，绝不误收抽屉",
+            nested.shouldDrawerConsumePreScroll(deltaY = 24f, currentFraction = 0.92f, isGridAtTop = false),
+        )
+        assertEquals(
+            0.58f,
+            nested.computeNextFractionFromDrag(currentFraction = 0.58f, deltaY = 0f, screenHeightPx = 2400f),
+            0.0001f,
+        )
+        assertTrue(
+            "网格顶部向下甩滑应由抽屉拦截执行阻尼吸附",
+            nested.shouldDrawerInterceptFling(currentFraction = 0.92f, velocityY = 950f, isGridAtTop = true, wasDraggingDrawer = false),
+        )
+        assertFalse(
+            "全屏 92% 网格中段滚动甩滑不应被抽屉抢占",
+            nested.shouldDrawerInterceptFling(currentFraction = 0.92f, velocityY = 950f, isGridAtTop = false, wasDraggingDrawer = false),
+        )
+
+        // 5. 暗房抽屉全部年轻中文文案红线扫描
+        val forbiddenTerms = listOf(
+            "第一次", "初次", "首次", "/100",
+            "岁月", "光阴", "乌丝栏", "宣纸", "古韵", "沧桑", "朱砂",
+            "藏印", "跋文", "展签", "入馆", "合匣", "徽章匣", "待发掘", "拾光", "墨韵", "钤印", "雅鉴", "图鉴",
+        )
+        for (text in com.lifecamera.app.ui.album.DarkroomCopyContract.allUiTexts()) {
+            assertTrue("暗房文案不应为空", text.isNotBlank())
+            for (term in forbiddenTerms) {
+                assertFalse("暗房文案严禁包含禁用词 '$term': $text", text.contains(term))
+            }
+        }
+
+        // 6. 源码级 120fps 性能、稳定 key/contentType、IO Cursor 释放与入框显影衔接契约校验
+        val drawerSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
+        val repoSrc = File("src/main/java/com/lifecamera/app/data/LocalAlbumRepository.kt").readText()
+        val mainSrc = File("src/main/java/com/lifecamera/app/MainActivity.kt").readText()
+
+        assertTrue("暗房网格日期头必须绑定稳定 key 与 contentType", drawerSrc.contains("contentType = ContactSheetItemContentType.DATE_HEADER"))
+        assertTrue("暗房网格底片项必须绑定稳定 key 与 contentType", drawerSrc.contains("contentType = { ContactSheetItemContentType.PHOTO_TILE }"))
+        assertTrue("暗房缩略图加载必须接入 DarkroomBucketContract.computeThumbnailDecodeSize", drawerSrc.contains("DarkroomBucketContract.computeThumbnailDecodeSize("))
+        assertTrue("暗房抽屉必须接入 NestedScrollConnection 嵌套滑动仲裁", drawerSrc.contains(".nestedScroll(nestedScrollConnection)"))
+        assertTrue("暗房相册分桶胶囊必须启用等宽数字 tnum", drawerSrc.contains("DarkroomAlbumBucketBar(") && drawerSrc.contains("fontFeatureSettings = \"tnum\""))
+        assertFalse("DarkroomContactSheetDrawer 严禁调用 fadeIn(", drawerSrc.contains("fadeIn("))
+        assertFalse("DarkroomContactSheetDrawer 严禁调用 fadeOut(", drawerSrc.contains("fadeOut("))
+        assertFalse("DarkroomContactSheetDrawer 严禁调用 Crossfade(", drawerSrc.contains("Crossfade("))
+
+        assertTrue("LocalAlbumRepository 必须在 Dispatchers.IO 中执行查询并严格 use {} 释放 Cursor", repoSrc.contains("withContext(Dispatchers.IO)") && repoSrc.contains(")?.use { cursor ->"))
+        assertTrue("MainActivity 本地导入链路必须衔接方向/EXIF 规范化与 2200ms 入框显影", mainSrc.contains("normalizeImportedPhotoOrientationAndExif(") && mainSrc.contains("triggerInFrameDevelop(recordId)"))
+    }
 }
 
 /**

@@ -52,6 +52,71 @@ object PhotoStorage {
     }
 
     /**
+     * 安全规范化从本地相册导入的照片方向与 EXIF 元数据：
+     * - 若源图带有非正常 EXIF 旋转/翻转角，则旋正烘焙像素后原子覆盖，无损保留摄影/机身/GPS EXIF 并写回 `ORIENTATION_NORMAL`；
+     * - 若源图本身已为正向，则零重编码直通，完整保留原始画质并极速入框显影。
+     */
+    fun normalizeImportedPhotoOrientationAndExif(
+        file: File,
+        fallbackTimestampMillis: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (!file.exists() || file.length() <= 0L) return false
+        return runCatching {
+            val originalExif = runCatching { ExifInterface(file.absolutePath) }.getOrNull()
+            val orientation = originalExif?.getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            ) ?: ExifInterface.ORIENTATION_NORMAL
+            val needsRotationFix = orientation != ExifInterface.ORIENTATION_NORMAL &&
+                orientation != ExifInterface.ORIENTATION_UNDEFINED
+            if (!needsRotationFix) return true
+
+            val preservedAttributes = readPreservedExifAttributes(file)
+            val decoded = BitmapFactory.decodeFile(
+                file.absolutePath,
+                BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 },
+            ) ?: return false
+
+            val upright = try {
+                applyExifOrientation(decoded, orientation)
+            } catch (t: Throwable) {
+                if (!decoded.isRecycled) decoded.recycle()
+                throw t
+            }
+            if (upright !== decoded && !decoded.isRecycled) {
+                decoded.recycle()
+            }
+
+            val tempFile = File(file.parentFile ?: file.absoluteFile.parentFile, "${file.name}.orient.tmp")
+            val compressed = try {
+                tempFile.outputStream().use { out ->
+                    upright.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                }
+            } finally {
+                if (!upright.isRecycled) upright.recycle()
+            }
+
+            if (!compressed || !tempFile.exists() || tempFile.length() <= 0L) {
+                runCatching { tempFile.delete() }
+                return false
+            }
+
+            writeExifAttributes(
+                targetFile = tempFile,
+                attributes = normalizePreservedExifAttributes(
+                    sourceAttributes = preservedAttributes,
+                    fallbackTimestampMillis = fallbackTimestampMillis,
+                ),
+            )
+            if (!tempFile.renameTo(file)) {
+                tempFile.copyTo(file, overwrite = true)
+                runCatching { tempFile.delete() }
+            }
+            file.exists() && file.length() > 0L
+        }.getOrDefault(false)
+    }
+
+    /**
      * 提取已导入本地照片的真实 EXIF 拍摄时间与 35mm 等效焦段，缺失时优雅回退至 fallbackTimestampMillis 与 35MM。
      */
     fun extractImportedMeta(file: File, fallbackTimestampMillis: Long = System.currentTimeMillis()): ImportedPhotoMeta {

@@ -1,23 +1,24 @@
 package com.lifecamera.app.ui.album
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.RuntimeShader
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,13 +35,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -64,6 +66,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -73,20 +78,24 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.ContactSheetContract
+import com.lifecamera.app.data.DarkroomBucketContract
+import com.lifecamera.app.data.LocalAlbumBucket
 import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.LocalAlbumRepository
+import com.lifecamera.app.data.ThumbnailDecodeSize
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 
 /**
  * 暗房接触印相抽屉（Darkroom Contact Sheet Drawer）物理弹簧与两段展开契约（支持 JVM 单测校验）：
@@ -174,6 +183,126 @@ object ContactSheetDrawerPhysics {
     }
 }
 
+/**
+ * 暗房接触印相网格项稳定 `contentType` 枚举（保障 LazyVerticalGrid 120fps 节点复用零抖动）。
+ */
+internal enum class ContactSheetItemContentType {
+    DATE_HEADER,
+    PHOTO_TILE,
+}
+
+/**
+ * 暗房底片库媒体访问权限状态（覆盖 Android 14+ 部分授权 Selected Photos Access 闭环）。
+ */
+enum class DarkroomMediaAccessState {
+    FULL,
+    PARTIAL_SELECTED,
+    DENIED,
+}
+
+/**
+ * 暗房权限状态纯 Kotlin 契约（支持 JVM 单测）。
+ */
+object DarkroomPermissionContract {
+    fun resolveAccessState(
+        hasFullAccess: Boolean,
+        hasSelectedAccess: Boolean,
+    ): DarkroomMediaAccessState = when {
+        hasFullAccess -> DarkroomMediaAccessState.FULL
+        hasSelectedAccess -> DarkroomMediaAccessState.PARTIAL_SELECTED
+        else -> DarkroomMediaAccessState.DENIED
+    }
+
+    fun canReadLocalPhotos(state: DarkroomMediaAccessState): Boolean {
+        return state == DarkroomMediaAccessState.FULL || state == DarkroomMediaAccessState.PARTIAL_SELECTED
+    }
+}
+
+/**
+ * 暗房抽屉（58% ↔ 92%）与内部 `LazyVerticalGrid` 的嵌套滑动仲裁纯 Kotlin 契约（支持 JVM 单测）：
+ * - 抽屉未展开至 92% 时，向上滑动优先展开抽屉，平滑过渡至全屏灯箱态后再滚动网格；
+ * - 网格处于顶部且继续向下滑动时，交由抽屉接管平滑收起，绝不卡死或误触；
+ * - 网格已向下滚动时，向下滑动优先回滚网格内容，触顶后再无缝衔接抽屉下拉。
+ */
+object DarkroomNestedScrollContract {
+    const val EXPANDED_EPSILON: Float = 0.005f
+
+    fun shouldDrawerConsumePreScroll(
+        deltaY: Float,
+        currentFraction: Float,
+        isGridAtTop: Boolean,
+    ): Boolean {
+        if (!deltaY.isFinite() || deltaY == 0f) return false
+        return when {
+            deltaY < 0f -> currentFraction < ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - EXPANDED_EPSILON
+            deltaY > 0f -> isGridAtTop
+            else -> false
+        }
+    }
+
+    fun computeNextFractionFromDrag(
+        currentFraction: Float,
+        deltaY: Float,
+        screenHeightPx: Float,
+    ): Float {
+        val safeHeight = if (screenHeightPx.isFinite() && screenHeightPx > 1f) screenHeightPx else 1f
+        val safeDelta = if (deltaY.isFinite()) deltaY else 0f
+        return (currentFraction - safeDelta / safeHeight)
+            .coerceIn(ContactSheetDrawerPhysics.CLOSED_FRACTION, ContactSheetDrawerPhysics.FULL_SHEET_FRACTION)
+    }
+
+    fun shouldDrawerInterceptFling(
+        currentFraction: Float,
+        velocityY: Float,
+        isGridAtTop: Boolean,
+        wasDraggingDrawer: Boolean,
+    ): Boolean {
+        if (wasDraggingDrawer) return true
+        if (!velocityY.isFinite()) return false
+        val notFull = currentFraction < ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - 0.01f
+        if (notFull && velocityY < 0f) return true
+        if (isGridAtTop && velocityY > 0f) return true
+        return false
+    }
+}
+
+/**
+ * 暗房抽屉灵动年轻中文文案契约（支持 JVM 单测全量红线扫描，严守零古风/老人味词、零禁用词）。
+ */
+object DarkroomCopyContract {
+    const val DRAWER_TITLE: String = "暗房底片库"
+    const val SYSTEM_PICKER_SHORT: String = "系统选图"
+    const val PERMISSION_TITLE: String = "打开相册底片库"
+    const val PERMISSION_BODY: String = "授权后就能按日期胶片印样快速挑片，轻点直接显影进画框。"
+    const val PERMISSION_PRIMARY_CTA: String = "开启相册底片库"
+    const val PERMISSION_SECONDARY_CTA: String = "直接从系统相册挑"
+    const val PARTIAL_ACCESS_HINT: String = "已选部分底片 · 可继续补充"
+    const val PARTIAL_ACCESS_ACTION: String = "增选照片"
+    const val EMPTY_ALL_TITLE: String = "底片槽还是空的"
+    const val EMPTY_ALL_BODY: String = "拍下眼前这一刻，或者从系统相册挑一张喜欢的照片装框吧。"
+    const val EMPTY_BUCKET_TITLE: String = "这个相册里暂时空空的"
+    const val EMPTY_BUCKET_BODY: String = "换个相册分桶看看，或直接从系统相册挑一张。"
+    const val EMPTY_SHOW_ALL_CTA: String = "切回全部底片"
+    const val EMPTY_PICKER_CTA: String = "从系统相册挑一张"
+
+    fun allUiTexts(): List<String> = listOf(
+        DRAWER_TITLE,
+        SYSTEM_PICKER_SHORT,
+        PERMISSION_TITLE,
+        PERMISSION_BODY,
+        PERMISSION_PRIMARY_CTA,
+        PERMISSION_SECONDARY_CTA,
+        PARTIAL_ACCESS_HINT,
+        PARTIAL_ACCESS_ACTION,
+        EMPTY_ALL_TITLE,
+        EMPTY_ALL_BODY,
+        EMPTY_BUCKET_TITLE,
+        EMPTY_BUCKET_BODY,
+        EMPTY_SHOW_ALL_CTA,
+        EMPTY_PICKER_CTA,
+    )
+}
+
 private val SheetSurfaceBg = Color(0xFF0B0B0F)
 private val SheetTopRimHighlight = Color(0xFFF2F6FF)
 private val SheetTopRimColor = Color(0xFFE6EAF5).copy(alpha = 0.22f)
@@ -181,8 +310,17 @@ private val SheetHairline = Color(0xFF23252E)
 private val SheetTitleInk = Color(0xFFF3F5FA)
 private val SheetMutedInk = Color(0xFF8C92A3)
 private val SheetChipBg = Color(0xFF15161D)
-private val SheetChipActiveBg = Color(0xFF232632)
+private val SheetChipActiveBg = Color(0xFF252936)
+private val SheetGlassCardBg = Color(0xFF12141B)
+private val SheetGlassCardRim = Color(0xFFE6EAF5).copy(alpha = 0.14f)
 private val ContactSheetFilmFrameBorder = Color.White.copy(alpha = 0.08f)
+private val ContactSheetTileSlotBg = Color(0xFF14151B)
+private val ContactSheetTileShape = RoundedCornerShape(4.dp)
+private val SheetTopRoundedShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+private val PillShape = RoundedCornerShape(999.dp)
+private val GlassCardShape = RoundedCornerShape(20.dp)
+private val BucketChipSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 460f)
+private val BucketColorSpring = spring<Color>(dampingRatio = 0.86f, stiffness = 440f)
 
 /**
  * 暗房接触印相抽屉磨砂黑曜石玻璃着色器（AGSL）：
@@ -230,13 +368,43 @@ internal object DarkroomSurfaceDitherShader {
     fun createRuntimeShader(): RuntimeShader = RuntimeShader(SOURCE)
 }
 
+private fun queryCurrentMediaAccessState(context: Context): DarkroomMediaAccessState {
+    val hasFull = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.READ_MEDIA_IMAGES,
+    ) == PackageManager.PERMISSION_GRANTED
+    val hasSelected = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+        ) == PackageManager.PERMISSION_GRANTED
+    } else {
+        false
+    }
+    return DarkroomPermissionContract.resolveAccessState(
+        hasFullAccess = hasFull,
+        hasSelectedAccess = hasSelected,
+    )
+}
+
+private fun requiredMediaPermissions(): Array<String> {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+        )
+    } else {
+        arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+    }
+}
+
 /**
  * 暗房接触印相抽屉（Darkroom Contact Sheet Drawer）：
- * - 深炭黑磨砂层 `#0B0B0F`（顶边 `0.5.dp` 银色高光描边、顶部大圆角 `28.dp`）；
- * - 真实 `MediaStore.Images.Media` 分页异步读取 + `READ_MEDIA_IMAGES` 权限闭环 + 零权限 `PickVisualMedia` 备选入口；
- * - 顶部极简相册桶胶囊（`全部照片` / 具体相册桶）+ 3 列 / 4 列接触印相密度切换；
- * - 按日期分组展示胶片边码日期头（`2026 · 12 · 29` + 细暗线 + `N FRAMES`）与 `3:4` 紧凑暗房网格；
- * - 已导入画廊的底片右上角仅点缀一颗 `5.dp` 克制实心白点防重复导入。
+ * - 深炭黑磨砂层 `#0B0B0F`（`DarkroomSurfaceDitherShader` + 顶边 `0.5.dp` 冷白高光描边、顶部大圆角 `28.dp`）；
+ * - 真实 `MediaStore.Images.Media` 分页异步读取 + Android 14+ 全量/部分照片授权闭环 + 零权限 `PickVisualMedia` 备选入口；
+ * - 顶部磨砂相册分桶胶囊条（`全部底片` + 真实相册分桶 + `tnum` 计数微标 + 弹簧选中指示）+ 3 列 / 4 列接触印相密度切换；
+ * - 120fps `LazyVerticalGrid` 全量绑定稳定 `key` 与 `contentType`，精确按物理槽位像素采样缩略图（`<= 512px`）零卡顿解码；
+ * - 抽屉 58% ↔ 92% 拖动手势与内部网格通过 `NestedScrollConnection` 无缝仲裁，已导入底片右上角点缀暗房冷白光点防重复导入。
  */
 @Composable
 fun DarkroomContactSheetDrawer(
@@ -253,25 +421,24 @@ fun DarkroomContactSheetDrawer(
     val configuration = LocalConfiguration.current
     val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
 
-    var hasMediaPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.READ_MEDIA_IMAGES,
-            ) == PackageManager.PERMISSION_GRANTED,
-        )
-    }
+    var accessState by remember { mutableStateOf(queryCurrentMediaAccessState(context)) }
+    val canReadPhotos = DarkroomPermissionContract.canReadLocalPhotos(accessState)
+    var reloadNonce by remember { mutableIntStateOf(0) }
 
     var photos by remember { mutableStateOf<List<LocalAlbumPhoto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var hasMore by remember { mutableStateOf(true) }
-    var selectedBucketId by remember { mutableStateOf(ContactSheetContract.BUCKET_ALL_ID) }
+    var selectedBucketId by remember { mutableStateOf(DarkroomBucketContract.ALL_BUCKET_ID) }
     var columnCount by remember { mutableIntStateOf(3) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        hasMediaPermission = granted
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { _ ->
+        val updated = queryCurrentMediaAccessState(context)
+        accessState = updated
+        if (DarkroomPermissionContract.canReadLocalPhotos(updated)) {
+            reloadNonce++
+        }
     }
 
     val systemPickerLauncher = rememberLauncherForActivityResult(
@@ -290,24 +457,50 @@ fun DarkroomContactSheetDrawer(
         )
     }
 
-    // 抽屉打开且具备权限时异步加载首批相册底片
-    LaunchedEffect(hasMediaPermission) {
-        if (hasMediaPermission && photos.isEmpty()) {
+    fun requestMediaAccess() {
+        tactile.haptic(HapticCue.TICK)
+        permissionLauncher.launch(requiredMediaPermissions())
+    }
+
+    // 抽屉打开且具备相册读取权限（全量或部分授权）时异步加载首批底片
+    LaunchedEffect(canReadPhotos, reloadNonce) {
+        if (canReadPhotos) {
             isLoading = true
             val page = LocalAlbumRepository.loadPhotosPage(context, offset = 0, limit = 180)
-            photos = page
+            photos = DarkroomBucketContract.deduplicatePhotos(page)
             hasMore = page.size >= 180
             isLoading = false
         }
     }
 
-    val buckets = remember(photos) { ContactSheetContract.buildBuckets(photos) }
-    val filteredPhotos = remember(photos, selectedBucketId) {
-        ContactSheetContract.filterByBucket(photos, selectedBucketId)
+    val buckets = remember(photos) { DarkroomBucketContract.aggregateBuckets(photos) }
+    val activeBucketId = remember(buckets, selectedBucketId) {
+        DarkroomBucketContract.resolveActiveBucketId(buckets, selectedBucketId)
+    }
+    LaunchedEffect(activeBucketId) {
+        if (selectedBucketId != activeBucketId) {
+            selectedBucketId = activeBucketId
+        }
+    }
+    val filteredPhotos = remember(photos, activeBucketId) {
+        DarkroomBucketContract.filterPhotosByBucket(photos, activeBucketId)
     }
     val dateGroups = remember(filteredPhotos) { ContactSheetContract.groupByDate(filteredPhotos) }
+    val thumbnailDecodeSize = remember(configuration.screenWidthDp, density.density, columnCount) {
+        DarkroomBucketContract.computeThumbnailDecodeSize(
+            screenWidthDp = configuration.screenWidthDp.toFloat(),
+            density = density.density,
+            columnCount = columnCount,
+        )
+    }
 
     val gridState = rememberLazyGridState()
+    LaunchedEffect(activeBucketId) {
+        if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
+            gridState.scrollToItem(0)
+        }
+    }
+
     val shouldLoadMore by remember(hasMore, isLoading, photos.size) {
         derivedStateOf {
             if (!hasMore || isLoading || photos.isEmpty()) return@derivedStateOf false
@@ -317,7 +510,7 @@ fun DarkroomContactSheetDrawer(
         }
     }
     LaunchedEffect(shouldLoadMore) {
-        if (shouldLoadMore && hasMediaPermission) {
+        if (shouldLoadMore && canReadPhotos) {
             isLoading = true
             val nextPage = LocalAlbumRepository.loadPhotosPage(
                 context = context,
@@ -327,272 +520,224 @@ fun DarkroomContactSheetDrawer(
             if (nextPage.isEmpty()) {
                 hasMore = false
             } else {
-                val existingIds = photos.asSequence().map { it.mediaId }.toHashSet()
-                val merged = photos + nextPage.filterNot { it.mediaId in existingIds }
-                photos = merged
+                photos = DarkroomBucketContract.deduplicatePhotos(photos + nextPage)
                 hasMore = nextPage.size >= 180
             }
             isLoading = false
         }
     }
 
-    val currentFraction = sheetFractionAnim.value.coerceIn(0f, 1f)
+    fun settleDrawer(velocityY: Float) {
+        val target = ContactSheetDrawerPhysics.resolveSnapFraction(
+            currentFraction = sheetFractionAnim.value,
+            velocityYPxPerSec = velocityY,
+        )
+        scope.launch {
+            if (target <= 0.01f) {
+                onDismiss()
+            } else {
+                val isExpandedLatch = target >= ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - 0.05f
+                tactile.playDarkroomDrawerLatch(expanded = isExpandedLatch)
+                sheetFractionAnim.animateTo(
+                    targetValue = target,
+                    animationSpec = ContactSheetDrawerPhysics.DrawerSpring,
+                )
+            }
+        }
+    }
+
+    // 抽屉 58% ↔ 92% 拖动手势与内部 LazyVerticalGrid 滚动的嵌套滑动仲裁连接器
+    val nestedScrollConnection = remember(screenHeightPx, gridState, scope) {
+        var isDraggingDrawer = false
+        object : NestedScrollConnection {
+            private fun isGridAtTop(): Boolean {
+                return gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
+            }
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val deltaY = available.y
+                if (source != NestedScrollSource.UserInput || deltaY == 0f) return Offset.Zero
+                val current = sheetFractionAnim.value
+                val shouldConsume = DarkroomNestedScrollContract.shouldDrawerConsumePreScroll(
+                    deltaY = deltaY,
+                    currentFraction = current,
+                    isGridAtTop = isGridAtTop(),
+                )
+                if (!shouldConsume) return Offset.Zero
+
+                isDraggingDrawer = true
+                val next = DarkroomNestedScrollContract.computeNextFractionFromDrag(
+                    currentFraction = current,
+                    deltaY = deltaY,
+                    screenHeightPx = screenHeightPx,
+                )
+                scope.launch { sheetFractionAnim.snapTo(next) }
+                return Offset(0f, deltaY)
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                val deltaY = available.y
+                if (source != NestedScrollSource.UserInput || deltaY <= 0f) return Offset.Zero
+                isDraggingDrawer = true
+                val next = DarkroomNestedScrollContract.computeNextFractionFromDrag(
+                    currentFraction = sheetFractionAnim.value,
+                    deltaY = deltaY,
+                    screenHeightPx = screenHeightPx,
+                )
+                scope.launch { sheetFractionAnim.snapTo(next) }
+                return Offset(0f, deltaY)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val intercept = DarkroomNestedScrollContract.shouldDrawerInterceptFling(
+                    currentFraction = sheetFractionAnim.value,
+                    velocityY = available.y,
+                    isGridAtTop = isGridAtTop(),
+                    wasDraggingDrawer = isDraggingDrawer,
+                )
+                isDraggingDrawer = false
+                if (!intercept) return Velocity.Zero
+                settleDrawer(available.y)
+                return available
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (isDraggingDrawer) {
+                    isDraggingDrawer = false
+                    settleDrawer(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
     val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp().value }
-    val dynamicHeaderTopPaddingDp = ContactSheetDrawerPhysics.computeHeaderTopPaddingDp(
-        sheetFraction = currentFraction,
-        statusBarTopDp = statusBarTopDp,
-    )
-    val dynamicHandleToTitleGapDp = ContactSheetDrawerPhysics.computeHandleToTitleGapDp(currentFraction)
-    val scrimAlpha = ContactSheetDrawerPhysics.computeScrimAlpha(currentFraction)
     val sheetHeightDp = with(density) { (screenHeightPx * ContactSheetDrawerPhysics.FULL_SHEET_FRACTION).toDp() }
-    val sheetOffsetYPx = ((ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - currentFraction) * screenHeightPx)
-        .coerceAtLeast(0f)
+    val ditherShader = remember { DarkroomSurfaceDitherShader.createRuntimeShader() }
+    val ditherBrush = remember(ditherShader) { ShaderBrush(ditherShader) }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // 外部暗幕遮罩（轻触顺滑收回）
+        // 外部暗幕遮罩（动画值读取下沉至 drawBehind，拖拽抽屉零整树重组）
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF010102).copy(alpha = scrimAlpha))
+                .drawBehind {
+                    val currentFraction = sheetFractionAnim.value.coerceIn(0f, 1f)
+                    val scrimAlpha = ContactSheetDrawerPhysics.computeScrimAlpha(currentFraction)
+                    drawRect(Color(0xFF010102).copy(alpha = scrimAlpha))
+                }
                 .pointerInput(Unit) {
                     detectTapGestures { onDismiss() }
                 },
         )
 
-        // 暗房接触印相抽屉主体（AGSL 0.018 高频噪声微抖动底板消除 OLED 暗灰 8-bit 色带）
-        val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-        val ditherShader = remember { DarkroomSurfaceDitherShader.createRuntimeShader() }
-        val ditherBrush = remember(ditherShader) { ShaderBrush(ditherShader) }
+        // 暗房接触印相抽屉主体（AGSL 0.018 高频噪声微抖动底板 + drawWithCache 零每帧对象分配）
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .height(sheetHeightDp)
                 .graphicsLayer {
-                    translationY = sheetOffsetYPx
+                    val currentFraction = sheetFractionAnim.value.coerceIn(0f, 1f)
+                    translationY = ((ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - currentFraction) * screenHeightPx)
+                        .coerceAtLeast(0f)
                 }
-                .clip(sheetShape)
+                .clip(SheetTopRoundedShape)
                 .background(SheetSurfaceBg)
-                .drawBehind {
-                    ditherShader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-                    drawRect(brush = ditherBrush)
+                .drawWithCache {
+                    val w = size.width.coerceAtLeast(1f)
+                    val h = size.height.coerceAtLeast(1f)
+                    ditherShader.setFloatUniform("uResolution", w, h)
                     val r = 28.dp.toPx()
-                    // 0.5.dp 冷白高光顶沿（顶部冷白掠射高光沿圆角柔和衰减至深暗）
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.00f to SheetTopRimHighlight.copy(alpha = 0.42f),
-                                0.035f to SheetTopRimColor,
-                                0.14f to SheetTopRimHighlight.copy(alpha = 0.05f),
-                                1.00f to Color.Transparent,
-                            ),
-                            startY = 0f,
-                            endY = size.height,
+                    val rimTopLeft = Offset(0.5.dp.toPx(), 0.25.dp.toPx())
+                    val rimSize = Size(w - 1.dp.toPx(), h)
+                    val rimCorner = CornerRadius(r, r)
+                    val rimStroke = Stroke(width = DarkroomSurfaceDitherShader.TOP_RIM_HIGHLIGHT_DP.dp.toPx())
+                    val rimBrush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to SheetTopRimHighlight.copy(alpha = 0.42f),
+                            0.035f to SheetTopRimColor,
+                            0.14f to SheetTopRimHighlight.copy(alpha = 0.05f),
+                            1.00f to Color.Transparent,
                         ),
-                        topLeft = Offset(0.5.dp.toPx(), 0.25.dp.toPx()),
-                        size = Size(size.width - 1.dp.toPx(), size.height),
-                        cornerRadius = CornerRadius(r, r),
-                        style = Stroke(width = DarkroomSurfaceDitherShader.TOP_RIM_HIGHLIGHT_DP.dp.toPx()),
+                        startY = 0f,
+                        endY = h,
                     )
+                    onDrawBehind {
+                        drawRect(brush = ditherBrush)
+                        // 0.5.dp 冷白高光顶沿（顶部冷白掠射高光沿圆角柔和衰减至深暗）
+                        drawRoundRect(
+                            brush = rimBrush,
+                            topLeft = rimTopLeft,
+                            size = rimSize,
+                            cornerRadius = rimCorner,
+                            style = rimStroke,
+                        )
+                    }
                 }
+                .nestedScroll(nestedScrollConnection)
                 .navigationBarsPadding(),
         ) {
-            // 顶部拖拽把手与标题操作栏（支持半屏 58% ↔ 全屏 92% 顺滑拖拽切换或向下收回）
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pointerInput(screenHeightPx) {
-                        var velocityY = 0f
-                        detectVerticalDragGestures(
-                            onDragEnd = {
-                                val target = ContactSheetDrawerPhysics.resolveSnapFraction(
-                                    currentFraction = sheetFractionAnim.value,
-                                    velocityYPxPerSec = velocityY,
-                                )
-                                scope.launch {
-                                    if (target <= 0.01f) {
-                                        onDismiss()
-                                    } else {
-                                        val isExpandedLatch = target >= ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - 0.05f
-                                        tactile.playDarkroomDrawerLatch(expanded = isExpandedLatch)
-                                        sheetFractionAnim.animateTo(
-                                            targetValue = target,
-                                            animationSpec = ContactSheetDrawerPhysics.DrawerSpring,
-                                        )
-                                    }
-                                }
-                                velocityY = 0f
-                            },
-                            onDragCancel = {
-                                val target = ContactSheetDrawerPhysics.resolveSnapFraction(
-                                    currentFraction = sheetFractionAnim.value,
-                                    velocityYPxPerSec = 0f,
-                                )
-                                scope.launch {
-                                    if (target <= 0.01f) {
-                                        onDismiss()
-                                    } else {
-                                        val isExpandedLatch = target >= ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - 0.05f
-                                        tactile.playDarkroomDrawerLatch(expanded = isExpandedLatch)
-                                        sheetFractionAnim.animateTo(
-                                            targetValue = target,
-                                            animationSpec = ContactSheetDrawerPhysics.DrawerSpring,
-                                        )
-                                    }
-                                }
-                                velocityY = 0f
-                            },
-                            onVerticalDrag = { change, dragAmount ->
-                                change.consume()
-                                velocityY = dragAmount * 60f
-                                val next = (sheetFractionAnim.value - dragAmount / screenHeightPx)
-                                    .coerceIn(0f, ContactSheetDrawerPhysics.FULL_SHEET_FRACTION)
-                                scope.launch { sheetFractionAnim.snapTo(next) }
-                            },
-                        )
-                    }
-                    .padding(top = dynamicHeaderTopPaddingDp.dp, bottom = 10.dp),
-            ) {
-                // 极简暗房胶片光轨把手
-                DarkroomFilmRailHandleVisual()
+            // 顶部拖拽把手与标题操作栏（仅局部读取展开比例，不触发下方网格重组）
+            DarkroomDrawerHeader(
+                sheetFractionProvider = { sheetFractionAnim.value.coerceIn(0f, 1f) },
+                statusBarTopDp = statusBarTopDp,
+                screenHeightPx = screenHeightPx,
+                canReadPhotos = canReadPhotos,
+                totalPhotosEmpty = photos.isEmpty(),
+                filteredPhotoCount = filteredPhotos.size,
+                columnCount = columnCount,
+                onToggleColumns = {
+                    tactile.haptic(HapticCue.TICK)
+                    columnCount = if (columnCount == 3) 4 else 3
+                },
+                onLaunchSystemPicker = { launchSystemPicker() },
+                onDragDelta = { dragAmount ->
+                    val next = DarkroomNestedScrollContract.computeNextFractionFromDrag(
+                        currentFraction = sheetFractionAnim.value,
+                        deltaY = dragAmount,
+                        screenHeightPx = screenHeightPx,
+                    )
+                    scope.launch { sheetFractionAnim.snapTo(next) }
+                },
+                onDragSettle = { velocityY -> settleDrawer(velocityY) },
+            )
 
-                Spacer(modifier = Modifier.height(dynamicHandleToTitleGapDp.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                ) {
-                    Column {
-                        Text(
-                            text = "暗房底片库",
-                            color = SheetTitleInk,
-                            fontFamily = FontFamily.SansSerif,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp,
-                            letterSpacing = 0.5.sp,
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = if (hasMediaPermission && photos.isNotEmpty()) {
-                                "CONTACT SHEET · ${ContactSheetContract.formatFramesLabel(filteredPhotos.size)}"
-                            } else {
-                                "CONTACT SHEET · 35MM"
-                            },
-                            color = SheetMutedInk,
-                            style = TextStyle(
-                                fontFamily = LifeFonts.TechMono,
-                                fontSize = 9.5.sp,
-                                letterSpacing = 0.95.sp,
-                                fontFeatureSettings = "tnum",
-                            ),
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    ) {
-                        // 3 列 / 4 列网格密度切换极简按钮
-                        if (hasMediaPermission && photos.isNotEmpty()) {
-                            GridDensityToggleChip(
-                                columnCount = columnCount,
-                                onToggle = {
-                                    tactile.haptic(HapticCue.TICK)
-                                    columnCount = if (columnCount == 3) 4 else 3
-                                },
-                            )
+            // 顶部相册分桶磨砂胶囊筛选条（真实设备相册分桶 + 弹簧选中高亮 + tnum 计数）
+            if (canReadPhotos && buckets.size > 1) {
+                DarkroomAlbumBucketBar(
+                    buckets = buckets,
+                    selectedBucketId = activeBucketId,
+                    onSelectBucket = { bucketId ->
+                        if (selectedBucketId != bucketId) {
+                            tactile.haptic(HapticCue.TICK)
+                            selectedBucketId = bucketId
                         }
-
-                        // 零权限系统照片选择器快捷入口
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(SheetChipBg)
-                                .border(0.75.dp, SheetHairline, RoundedCornerShape(999.dp))
-                                .pointerInput(Unit) {
-                                    detectTapGestures { launchSystemPicker() }
-                                }
-                                .padding(horizontal = 13.dp, vertical = 7.dp),
-                        ) {
-                            Text(
-                                text = "系统选图",
-                                color = SheetTitleInk.copy(alpha = 0.88f),
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 11.sp,
-                                letterSpacing = 0.3.sp,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 顶部极简相册桶胶囊条（仅已授权且存在多个相册桶时显示）
-            if (hasMediaPermission && buckets.size > 1) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 4.dp),
-                ) {
-                    buckets.forEach { bucket ->
-                        val active = bucket.id == selectedBucketId
-                        val bg by animateColorAsState(
-                            targetValue = if (active) SheetChipActiveBg else SheetChipBg,
-                            animationSpec = tween(220, easing = FastOutSlowInEasing),
-                            label = "bucket_bg_${bucket.id}",
-                        )
-                        val borderCol by animateColorAsState(
-                            targetValue = if (active) Color(0xFFE6EAF5).copy(alpha = 0.34f) else SheetHairline,
-                            animationSpec = tween(220, easing = FastOutSlowInEasing),
-                            label = "bucket_border_${bucket.id}",
-                        )
-                        val textCol by animateColorAsState(
-                            targetValue = if (active) SheetTitleInk else SheetMutedInk,
-                            animationSpec = tween(220, easing = FastOutSlowInEasing),
-                            label = "bucket_text_${bucket.id}",
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(bg)
-                                .border(0.75.dp, borderCol, RoundedCornerShape(999.dp))
-                                .pointerInput(bucket.id) {
-                                    detectTapGestures {
-                                        if (selectedBucketId != bucket.id) {
-                                            tactile.haptic(HapticCue.TICK)
-                                            selectedBucketId = bucket.id
-                                        }
-                                    }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 5.5.dp),
-                        ) {
-                            Text(
-                                text = bucket.displayName,
-                                color = textCol,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                fontSize = 11.5.sp,
-                                letterSpacing = 0.25.sp,
-                            )
-                        }
-                    }
-                }
+                    },
+                )
                 Spacer(modifier = Modifier.height(6.dp))
             }
 
-            // 主体内容区：未授权态 / 空相册态 / 接触印相日期分组网格
+            // Android 14+ 部分授权（Selected Photos Access）克制磨砂增选提示条
+            if (accessState == DarkroomMediaAccessState.PARTIAL_SELECTED) {
+                DarkroomPartialAccessBanner(
+                    onManageMore = { requestMediaAccess() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
+
+            // 主体内容区：未授权态 / 空相册或空分桶态 / 120fps 接触印相日期分组网格
             when {
-                !hasMediaPermission -> {
+                !canReadPhotos -> {
                     DarkroomPermissionPrompt(
-                        onRequestPermission = {
-                            tactile.haptic(HapticCue.TICK)
-                            permissionLauncher.launch(Manifest.permission.READ_MEDIA_IMAGES)
-                        },
+                        onRequestPermission = { requestMediaAccess() },
                         onLaunchSystemPicker = { launchSystemPicker() },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -600,7 +745,13 @@ fun DarkroomContactSheetDrawer(
                     )
                 }
                 !isLoading && filteredPhotos.isEmpty() -> {
+                    val isSpecificBucket = activeBucketId != DarkroomBucketContract.ALL_BUCKET_ID
                     DarkroomEmptyAlbumState(
+                        isSpecificBucket = isSpecificBucket,
+                        onShowAllBuckets = {
+                            tactile.haptic(HapticCue.TICK)
+                            selectedBucketId = DarkroomBucketContract.ALL_BUCKET_ID
+                        },
                         onLaunchSystemPicker = { launchSystemPicker() },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -622,6 +773,7 @@ fun DarkroomContactSheetDrawer(
                             item(
                                 key = "header_${group.dateKey}",
                                 span = { GridItemSpan(maxLineSpan) },
+                                contentType = ContactSheetItemContentType.DATE_HEADER,
                             ) {
                                 ContactSheetDateHeaderRow(
                                     filmEdgeHeader = group.filmEdgeHeader,
@@ -631,6 +783,7 @@ fun DarkroomContactSheetDrawer(
                             items(
                                 items = group.photos,
                                 key = { it.mediaId },
+                                contentType = { ContactSheetItemContentType.PHOTO_TILE },
                             ) { photo ->
                                 val imported = ContactSheetContract.isAlreadyImported(
                                     contentUri = photo.contentUri,
@@ -638,6 +791,7 @@ fun DarkroomContactSheetDrawer(
                                 )
                                 ContactSheetPhotoTile(
                                     photo = photo,
+                                    decodeSize = thumbnailDecodeSize,
                                     isImported = imported,
                                     onClick = {
                                         tactile.haptic(HapticCue.TICK)
@@ -649,6 +803,257 @@ fun DarkroomContactSheetDrawer(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DarkroomDrawerHeader(
+    sheetFractionProvider: () -> Float,
+    statusBarTopDp: Float,
+    screenHeightPx: Float,
+    canReadPhotos: Boolean,
+    totalPhotosEmpty: Boolean,
+    filteredPhotoCount: Int,
+    columnCount: Int,
+    onToggleColumns: () -> Unit,
+    onLaunchSystemPicker: () -> Unit,
+    onDragDelta: (Float) -> Unit,
+    onDragSettle: (Float) -> Unit,
+) {
+    val currentFraction = sheetFractionProvider()
+    val dynamicHeaderTopPaddingDp = ContactSheetDrawerPhysics.computeHeaderTopPaddingDp(
+        sheetFraction = currentFraction,
+        statusBarTopDp = statusBarTopDp,
+    )
+    val dynamicHandleToTitleGapDp = ContactSheetDrawerPhysics.computeHandleToTitleGapDp(currentFraction)
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(screenHeightPx) {
+                var velocityY = 0f
+                detectVerticalDragGestures(
+                    onDragEnd = {
+                        val finalVelocity = velocityY
+                        velocityY = 0f
+                        onDragSettle(finalVelocity)
+                    },
+                    onDragCancel = {
+                        velocityY = 0f
+                        onDragSettle(0f)
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        velocityY = dragAmount * 60f
+                        onDragDelta(dragAmount)
+                    },
+                )
+            }
+            .padding(top = dynamicHeaderTopPaddingDp.dp, bottom = 10.dp),
+    ) {
+        // 极简暗房胶片光轨把手
+        DarkroomFilmRailHandleVisual()
+
+        Spacer(modifier = Modifier.height(dynamicHandleToTitleGapDp.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+        ) {
+            Column {
+                Text(
+                    text = DarkroomCopyContract.DRAWER_TITLE,
+                    color = SheetTitleInk,
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp,
+                    letterSpacing = 0.5.sp,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (canReadPhotos && !totalPhotosEmpty) {
+                        "CONTACT SHEET · ${ContactSheetContract.formatFramesLabel(filteredPhotoCount)}"
+                    } else {
+                        "CONTACT SHEET · 35MM"
+                    },
+                    color = SheetMutedInk,
+                    style = TextStyle(
+                        fontFamily = LifeFonts.TechMono,
+                        fontSize = 9.5.sp,
+                        letterSpacing = 0.95.sp,
+                        fontFeatureSettings = "tnum",
+                    ),
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                // 3 列 / 4 列网格密度切换极简按钮
+                if (canReadPhotos && !totalPhotosEmpty) {
+                    GridDensityToggleChip(
+                        columnCount = columnCount,
+                        onToggle = onToggleColumns,
+                    )
+                }
+
+                // 零权限系统照片选择器快捷入口
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(PillShape)
+                        .background(SheetChipBg)
+                        .border(0.75.dp, SheetHairline, PillShape)
+                        .pointerInput(Unit) {
+                            detectTapGestures { onLaunchSystemPicker() }
+                        }
+                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        text = DarkroomCopyContract.SYSTEM_PICKER_SHORT,
+                        color = SheetTitleInk.copy(alpha = 0.88f),
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.3.sp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 顶部相册分桶磨砂胶囊筛选栏：
+ * - 支持水平流畅滑动、平滑物理弹簧选中高亮与等宽 `tnum` 数量微标；
+ * - 零硬编码假数据，全部由设备真实 MediaStore 分桶聚合而来。
+ */
+@Composable
+private fun DarkroomAlbumBucketBar(
+    buckets: List<LocalAlbumBucket>,
+    selectedBucketId: String,
+    onSelectBucket: (String) -> Unit,
+) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        items(
+            items = buckets,
+            key = { it.id },
+            contentType = { "darkroom_bucket_chip" },
+        ) { bucket ->
+            val active = bucket.id == selectedBucketId
+            val chipScale by animateFloatAsState(
+                targetValue = if (active) 1.0f else 0.97f,
+                animationSpec = BucketChipSpring,
+                label = "bucket_scale_${bucket.id}",
+            )
+            val bg by animateColorAsState(
+                targetValue = if (active) SheetChipActiveBg else SheetChipBg,
+                animationSpec = BucketColorSpring,
+                label = "bucket_bg_${bucket.id}",
+            )
+            val borderCol by animateColorAsState(
+                targetValue = if (active) SheetTopRimHighlight.copy(alpha = 0.36f) else SheetHairline,
+                animationSpec = BucketColorSpring,
+                label = "bucket_border_${bucket.id}",
+            )
+            val textCol by animateColorAsState(
+                targetValue = if (active) SheetTitleInk else SheetMutedInk,
+                animationSpec = BucketColorSpring,
+                label = "bucket_text_${bucket.id}",
+            )
+            val countCol by animateColorAsState(
+                targetValue = if (active) SheetTopRimHighlight.copy(alpha = 0.78f) else SheetMutedInk.copy(alpha = 0.65f),
+                animationSpec = BucketColorSpring,
+                label = "bucket_count_${bucket.id}",
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .graphicsLayer {
+                        scaleX = chipScale
+                        scaleY = chipScale
+                    }
+                    .clip(PillShape)
+                    .background(bg)
+                    .border(if (active) 0.75.dp else 0.5.dp, borderCol, PillShape)
+                    .pointerInput(bucket.id) {
+                        detectTapGestures { onSelectBucket(bucket.id) }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = bucket.displayName,
+                    color = textCol,
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    fontSize = 11.5.sp,
+                    letterSpacing = 0.2.sp,
+                )
+                Text(
+                    text = bucket.count.toString(),
+                    color = countCol,
+                    style = TextStyle(
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.3.sp,
+                        fontFeatureSettings = "tnum",
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DarkroomPartialAccessBanner(
+    onManageMore: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(SheetGlassCardBg)
+            .border(0.5.dp, SheetGlassCardRim, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+    ) {
+        Text(
+            text = DarkroomCopyContract.PARTIAL_ACCESS_HINT,
+            color = SheetMutedInk,
+            fontFamily = FontFamily.SansSerif,
+            fontSize = 11.5.sp,
+            letterSpacing = 0.2.sp,
+        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .clip(PillShape)
+                .background(SheetChipActiveBg)
+                .border(0.5.dp, SheetTopRimHighlight.copy(alpha = 0.24f), PillShape)
+                .pointerInput(Unit) {
+                    detectTapGestures { onManageMore() }
+                }
+                .padding(horizontal = 11.dp, vertical = 4.5.dp),
+        ) {
+            Text(
+                text = DarkroomCopyContract.PARTIAL_ACCESS_ACTION,
+                color = SheetTitleInk,
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.sp,
+            )
         }
     }
 }
@@ -707,9 +1112,9 @@ private fun GridDensityToggleChip(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(PillShape)
             .background(SheetChipBg)
-            .border(0.75.dp, SheetHairline, RoundedCornerShape(999.dp))
+            .border(0.75.dp, SheetHairline, PillShape)
             .pointerInput(columnCount) {
                 detectTapGestures { onToggle() }
             }
@@ -728,6 +1133,14 @@ private fun GridDensityToggleChip(
         )
     }
 }
+
+private val DateHeaderDividerBrush = Brush.horizontalGradient(
+    colors = listOf(
+        Color(0xFF333847).copy(alpha = 0.72f),
+        Color(0xFF282B36).copy(alpha = 0.90f),
+        Color(0xFF333847).copy(alpha = 0.45f),
+    ),
+)
 
 @Composable
 private fun ContactSheetDateHeaderRow(
@@ -756,15 +1169,7 @@ private fun ContactSheetDateHeaderRow(
             modifier = Modifier
                 .weight(1f)
                 .height(0.5.dp)
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(
-                            Color(0xFF333847).copy(alpha = 0.72f),
-                            Color(0xFF282B36).copy(alpha = 0.90f),
-                            Color(0xFF333847).copy(alpha = 0.45f),
-                        ),
-                    ),
-                ),
+                .background(DateHeaderDividerBrush),
         )
         Text(
             text = framesLabel,
@@ -783,22 +1188,24 @@ private fun ContactSheetDateHeaderRow(
 @Composable
 private fun ContactSheetPhotoTile(
     photo: LocalAlbumPhoto,
+    decodeSize: ThumbnailDecodeSize,
     isImported: Boolean,
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val pressScale = remember(photo.mediaId) { Animatable(1f) }
-    val request = remember(photo.contentUri) {
+    val request = remember(photo.contentUri, decodeSize.widthPx, decodeSize.heightPx) {
         ImageRequest.Builder(context)
             .data(photo.contentUri)
-            .size(320, 426)
+            .size(decodeSize.widthPx, decodeSize.heightPx)
+            .precision(Precision.INEXACT)
+            .bitmapConfig(Bitmap.Config.RGB_565)
             .memoryCachePolicy(CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.DISABLED)
             .crossfade(false)
             .build()
     }
-    val tileShape = RoundedCornerShape(4.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -808,8 +1215,8 @@ private fun ContactSheetPhotoTile(
                 scaleX = s
                 scaleY = s
             }
-            .clip(tileShape)
-            .background(Color(0xFF14151B))
+            .clip(ContactSheetTileShape)
+            .background(ContactSheetTileSlotBg)
             .pointerInput(photo.mediaId) {
                 detectTapGestures(
                     onPress = {
@@ -838,48 +1245,39 @@ private fun ContactSheetPhotoTile(
                 .border(
                     width = DarkroomSurfaceDitherShader.FILM_TILE_BORDER_DP.dp,
                     color = ContactSheetFilmFrameBorder,
-                    shape = tileShape,
+                    shape = ContactSheetTileShape,
                 ),
         )
-        // 已导入画廊的本地照片：右上角极克制暗房光点角标（微暗底托 + 冷白光核微晕）
+        // 已导入画廊的本地照片：右上角极克制暗房光点角标（drawWithCache 缓存径向画刷零每帧分配）
         if (isImported) {
-            Canvas(
+            Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(5.dp)
-                    .size(9.dp),
-            ) {
-                val c = Offset(size.width * 0.5f, size.height * 0.5f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.55f),
-                            Color.Transparent,
-                        ),
-                        center = c,
-                        radius = size.minDimension * 0.50f,
-                    ),
-                    radius = size.minDimension * 0.50f,
-                    center = c,
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFFF6F9FF).copy(alpha = 0.42f),
-                            Color.Transparent,
-                        ),
-                        center = c,
-                        radius = size.minDimension * 0.44f,
-                    ),
-                    radius = size.minDimension * 0.44f,
-                    center = c,
-                )
-                drawCircle(
-                    color = Color(0xFFF7FAFF).copy(alpha = 0.94f),
-                    radius = 2.1.dp.toPx(),
-                    center = c,
-                )
-            }
+                    .size(9.dp)
+                    .drawWithCache {
+                        val c = Offset(size.width * 0.5f, size.height * 0.5f)
+                        val shadowR = size.minDimension * 0.50f
+                        val haloR = size.minDimension * 0.44f
+                        val coreR = 2.1.dp.toPx()
+                        val shadowBrush = Brush.radialGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent),
+                            center = c,
+                            radius = shadowR,
+                        )
+                        val haloBrush = Brush.radialGradient(
+                            colors = listOf(Color(0xFFF6F9FF).copy(alpha = 0.42f), Color.Transparent),
+                            center = c,
+                            radius = haloR,
+                        )
+                        val coreColor = Color(0xFFF7FAFF).copy(alpha = 0.94f)
+                        onDrawBehind {
+                            drawCircle(brush = shadowBrush, radius = shadowR, center = c)
+                            drawCircle(brush = haloBrush, radius = haloR, center = c)
+                            drawCircle(color = coreColor, radius = coreR, center = c)
+                        }
+                    },
+            )
         }
     }
 }
@@ -890,113 +1288,171 @@ private fun DarkroomPermissionPrompt(
     onLaunchSystemPicker: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = modifier.padding(horizontal = 32.dp),
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.padding(horizontal = 24.dp),
     ) {
-        Text(
-            text = "打开本地暗房底片库",
-            color = SheetTitleInk,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 16.sp,
-            letterSpacing = 0.4.sp,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "授权后可按胶片日期接触印相浏览相册照片，点选即可直接显影装裱上墙。",
-            color = SheetMutedInk,
-            fontSize = 12.5.sp,
-            lineHeight = 19.sp,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(20.dp))
-        Box(
-            contentAlignment = Alignment.Center,
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(Color(0xFFF2F4FA))
-                .pointerInput(Unit) {
-                    detectTapGestures { onRequestPermission() }
-                }
-                .padding(horizontal = 24.dp, vertical = 11.dp),
+                .fillMaxWidth()
+                .clip(GlassCardShape)
+                .background(SheetGlassCardBg)
+                .border(0.5.dp, SheetGlassCardRim, GlassCardShape)
+                .padding(horizontal = 24.dp, vertical = 28.dp),
         ) {
             Text(
-                text = "开启相册底片库",
-                color = Color(0xFF0B0B0F),
+                text = DarkroomCopyContract.PERMISSION_TITLE,
+                color = SheetTitleInk,
+                fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 13.5.sp,
+                fontSize = 16.sp,
                 letterSpacing = 0.4.sp,
+                textAlign = TextAlign.Center,
             )
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(SheetChipBg)
-                .border(0.75.dp, SheetHairline, RoundedCornerShape(999.dp))
-                .pointerInput(Unit) {
-                    detectTapGestures { onLaunchSystemPicker() }
-                }
-                .padding(horizontal = 20.dp, vertical = 9.dp),
-        ) {
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "从系统相册直接挑选",
-                color = SheetTitleInk.copy(alpha = 0.86f),
-                fontWeight = FontWeight.Medium,
+                text = DarkroomCopyContract.PERMISSION_BODY,
+                color = SheetMutedInk,
+                fontFamily = FontFamily.SansSerif,
                 fontSize = 12.5.sp,
-                letterSpacing = 0.3.sp,
+                lineHeight = 19.sp,
+                textAlign = TextAlign.Center,
             )
+            Spacer(modifier = Modifier.height(22.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(PillShape)
+                    .background(Color(0xFFF2F4FA))
+                    .pointerInput(Unit) {
+                        detectTapGestures { onRequestPermission() }
+                    }
+                    .padding(horizontal = 24.dp, vertical = 11.dp),
+            ) {
+                Text(
+                    text = DarkroomCopyContract.PERMISSION_PRIMARY_CTA,
+                    color = Color(0xFF0B0B0F),
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.5.sp,
+                    letterSpacing = 0.35.sp,
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(PillShape)
+                    .background(SheetChipBg)
+                    .border(0.75.dp, SheetHairline, PillShape)
+                    .pointerInput(Unit) {
+                        detectTapGestures { onLaunchSystemPicker() }
+                    }
+                    .padding(horizontal = 20.dp, vertical = 9.dp),
+            ) {
+                Text(
+                    text = DarkroomCopyContract.PERMISSION_SECONDARY_CTA,
+                    color = SheetTitleInk.copy(alpha = 0.86f),
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.5.sp,
+                    letterSpacing = 0.25.sp,
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun DarkroomEmptyAlbumState(
+    isSpecificBucket: Boolean,
+    onShowAllBuckets: () -> Unit,
     onLaunchSystemPicker: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = modifier.padding(horizontal = 32.dp),
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.padding(horizontal = 24.dp),
     ) {
-        Text(
-            text = "底片库里还没有照片",
-            color = SheetTitleInk,
-            fontWeight = FontWeight.Medium,
-            fontSize = 15.sp,
-            letterSpacing = 0.4.sp,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "也可以直接从系统相册挑选任意照片装进画框。",
-            color = SheetMutedInk,
-            fontSize = 12.5.sp,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(18.dp))
-        Box(
-            contentAlignment = Alignment.Center,
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(SheetChipActiveBg)
-                .border(0.75.dp, Color(0xFFE6EAF5).copy(alpha = 0.28f), RoundedCornerShape(999.dp))
-                .pointerInput(Unit) {
-                    detectTapGestures { onLaunchSystemPicker() }
-                }
-                .padding(horizontal = 20.dp, vertical = 9.dp),
+                .fillMaxWidth()
+                .clip(GlassCardShape)
+                .background(SheetGlassCardBg)
+                .border(0.5.dp, SheetGlassCardRim, GlassCardShape)
+                .padding(horizontal = 24.dp, vertical = 26.dp),
         ) {
             Text(
-                text = "打开系统照片选择器",
+                text = if (isSpecificBucket) {
+                    DarkroomCopyContract.EMPTY_BUCKET_TITLE
+                } else {
+                    DarkroomCopyContract.EMPTY_ALL_TITLE
+                },
                 color = SheetTitleInk,
+                fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Medium,
-                fontSize = 12.5.sp,
-                letterSpacing = 0.3.sp,
+                fontSize = 15.sp,
+                letterSpacing = 0.35.sp,
+                textAlign = TextAlign.Center,
             )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = if (isSpecificBucket) {
+                    DarkroomCopyContract.EMPTY_BUCKET_BODY
+                } else {
+                    DarkroomCopyContract.EMPTY_ALL_BODY
+                },
+                color = SheetMutedInk,
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 12.5.sp,
+                lineHeight = 19.sp,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(20.dp))
+            if (isSpecificBucket) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(PillShape)
+                        .background(Color(0xFFF2F4FA))
+                        .pointerInput(Unit) {
+                            detectTapGestures { onShowAllBuckets() }
+                        }
+                        .padding(horizontal = 22.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        text = DarkroomCopyContract.EMPTY_SHOW_ALL_CTA,
+                        color = Color(0xFF0B0B0F),
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        letterSpacing = 0.3.sp,
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(PillShape)
+                    .background(SheetChipActiveBg)
+                    .border(0.75.dp, SheetTopRimHighlight.copy(alpha = 0.24f), PillShape)
+                    .pointerInput(Unit) {
+                        detectTapGestures { onLaunchSystemPicker() }
+                    }
+                    .padding(horizontal = 20.dp, vertical = 9.dp),
+            ) {
+                Text(
+                    text = DarkroomCopyContract.EMPTY_PICKER_CTA,
+                    color = SheetTitleInk,
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.5.sp,
+                    letterSpacing = 0.25.sp,
+                )
+            }
         }
     }
 }

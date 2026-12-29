@@ -318,10 +318,16 @@ fun LifeCameraRoot() {
     }
 
     fun handleAlbumPhotoSelected(uri: Uri, dateTakenMillis: Long) {
+        tactile.playDarkroomDrawerLatch(expanded = false)
         closeAlbumDrawer()
         scope.launch {
             val copied = withContext(Dispatchers.IO) {
-                PhotoStorage.copyFromUri(context, uri)
+                val file = PhotoStorage.copyFromUri(context, uri) ?: return@withContext null
+                PhotoStorage.normalizeImportedPhotoOrientationAndExif(
+                    file = file,
+                    fallbackTimestampMillis = dateTakenMillis,
+                )
+                file
             } ?: return@launch
             val importedMeta = withContext(Dispatchers.IO) {
                 PhotoStorage.extractImportedMeta(copied, fallbackTimestampMillis = dateTakenMillis)
@@ -343,13 +349,16 @@ fun LifeCameraRoot() {
             // 同享主页 3D 画框内 2200ms 两幕式 35mm 胶片显影入框动效
             triggerInFrameDevelop(recordId)
 
-            // 后台静默触发照片评级
+            // 后台静默触发照片评级（透传真实 EXIF 等效焦段与拍摄时段）
             val hour = Calendar.getInstance().apply { timeInMillis = importedMeta.timestampMillis }
                 .get(Calendar.HOUR_OF_DAY)
             launchSilentPhotoRating(
                 recordId = recordId,
                 photoFile = copied,
-                meta = CaptureSceneMeta(hourOfDay = hour),
+                meta = CaptureSceneMeta(
+                    hourOfDay = hour,
+                    focalLengthMm = importedMeta.focalLengthMm,
+                ),
             )
         }
     }
