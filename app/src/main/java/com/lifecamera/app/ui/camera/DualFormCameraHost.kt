@@ -1372,7 +1372,7 @@ fun DualFormCameraHost(
                         }
                     }
 
-                    // 顶部电光紫 10 齿横向滚轮（0.40f -> 1.00f 浮现入槽 + 1.5 齿距自转）
+                    // 顶部电光紫 10 齿横向滚轮（0.40f -> 1.00f 浮现入槽 + 1.5 齿距自转 + 陀螺仪各向异性高光）
                     ProElectricPurpleLutWheel(
                         width = layoutMetrics.proPurpleWheelWidthDp,
                         height = layoutMetrics.proPurpleWheelHeightDp,
@@ -1384,6 +1384,8 @@ fun DualFormCameraHost(
                         tactile = tactile,
                         onStepStyle = { delta -> session.stepStyle(delta) },
                         onScrollActiveChanged = { active -> handleStyleScrollActive(active) },
+                        tiltX = tiltX,
+                        tiltY = tiltY,
                         modifier = Modifier.graphicsLayer {
                             val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                             val enterP = DualFormMorphChoreography.proControlStaggeredProgress(morphP, 0.00f)
@@ -1483,6 +1485,8 @@ fun DualFormCameraHost(
                         tactile = tactile,
                         onStepExposure = { step -> session.stepExposure(step) },
                         onScrollActiveChanged = { active -> handleExposureScrollActive(active) },
+                        tiltX = tiltX,
+                        tiltY = tiltY,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(end = deckSideInsetDp)
@@ -1802,6 +1806,26 @@ fun DualFormCameraHost(
                     cornerRadius = CornerRadius(outerCorner, outerCorner),
                 )
 
+                // Pro 3:4 取景窗外沿 1.dp 内陷装配暗缝与 0.5.dp CNC 倒角微捕光
+                if (wellReveal > 0.01f) {
+                    val proSeamPad = 1.dp.toPx()
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFF010103).copy(alpha = 0.90f * wellReveal),
+                                Color(0xFF07070A).copy(alpha = 0.72f * wellReveal),
+                                Color(0xFF22242C).copy(alpha = 0.52f * wellReveal),
+                            ),
+                            startY = top - proSeamPad,
+                            endY = top + outerH + proSeamPad,
+                        ),
+                        topLeft = Offset(left - proSeamPad, top - proSeamPad),
+                        size = Size(outerW + proSeamPad * 2f, outerH + proSeamPad * 2f),
+                        cornerRadius = CornerRadius(outerCorner + proSeamPad, outerCorner + proSeamPad),
+                        style = Stroke(width = 1.dp.toPx()),
+                    )
+                }
+
                 // Pico 1:1 双层光学取景器外壳精密工艺：
                 // 1) 外缘 1.dp 真实内陷装配暗缝 AO；2) 1.8dp 微凸朱红唇边；3) 顶沿 0.5.dp 蓝宝石微高光
                 if (redShadowAlpha > 0.01f) {
@@ -2078,9 +2102,10 @@ fun DualFormCameraHost(
                         )
                     }
 
-                    // 左上角极微弱对角光学玻璃反光（alpha = 0.045f 渐变至透明）
+                    // Pro 3:4 光学取景玻璃极微弱对角天光反光（alpha = 0.045f）+ 0.5.dp 内沿玻璃微高光描边
                     if (morphP > 0.35f) {
-                        val sheenAlpha = 0.045f * CameraMotionTokens.segmentProgress(morphP, 0.35f, 1f)
+                        val proGlassVis = CameraMotionTokens.segmentProgress(morphP, 0.35f, 1f)
+                        val sheenAlpha = 0.045f * proGlassVis
                         drawRect(
                             brush = Brush.linearGradient(
                                 colors = listOf(
@@ -2091,6 +2116,27 @@ fun DualFormCameraHost(
                                 start = Offset.Zero,
                                 end = Offset(size.width * 0.65f, size.height * 0.55f),
                             ),
+                        )
+                        val proGlassStroke = 0.5.dp.toPx()
+                        val proCornerPx = 9.dp.toPx()
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFFE4ECFF).copy(alpha = 0.26f * proGlassVis),
+                                    Color(0xFFA8B4CC).copy(alpha = 0.06f * proGlassVis),
+                                    Color.Transparent,
+                                    Color(0xFFD6DCE8).copy(alpha = 0.14f * proGlassVis),
+                                ),
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height),
+                            ),
+                            topLeft = Offset(proGlassStroke, proGlassStroke),
+                            size = Size(
+                                (size.width - proGlassStroke * 2f).coerceAtLeast(1f),
+                                (size.height - proGlassStroke * 2f).coerceAtLeast(1f),
+                            ),
+                            cornerRadius = CornerRadius((proCornerPx - proGlassStroke).coerceAtLeast(1f), (proCornerPx - proGlassStroke).coerceAtLeast(1f)),
+                            style = Stroke(width = 0.5.dp.toPx()),
                         )
                     }
 
