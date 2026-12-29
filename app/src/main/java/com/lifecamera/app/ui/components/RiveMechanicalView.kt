@@ -58,13 +58,35 @@ internal fun computeTriggersToFire(
 }
 
 /**
+ * 清洗 Rive 状态机输入：过滤空白键名，并将 `NaN`/`Infinity` 数值安全归零，防止原生 JNI 异常或崩溃。
+ */
+internal fun sanitizeRiveMechanicalState(state: RiveMechanicalState): RiveMechanicalState {
+    val cleanBooleans = state.booleans.filterKeys { it.isNotBlank() }
+    val cleanNumbers = buildMap {
+        for ((name, value) in state.numbers) {
+            if (name.isNotBlank()) {
+                put(name, if (value.isFinite()) value else 0f)
+            }
+        }
+    }
+    val cleanTriggers = state.triggers.filterKeys { it.isNotBlank() }
+    return RiveMechanicalState(
+        booleans = cleanBooleans,
+        numbers = cleanNumbers,
+        triggers = cleanTriggers,
+    )
+}
+
+/**
  * Resolves an optional `res/raw/<rawName>.riv` resource ID at runtime without requiring
  * a compile-time `R.raw.*` reference when designers have not yet bundled the `.riv` asset.
  */
 @Suppress("DiscouragedApi")
 fun resolveRawRiveResId(context: Context, rawName: String): Int? {
     if (rawName.isBlank()) return null
-    val id = context.resources.getIdentifier(rawName, "raw", context.packageName)
+    val id = runCatching {
+        context.resources.getIdentifier(rawName, "raw", context.packageName)
+    }.getOrDefault(0)
     return id.takeIf { it != 0 }
 }
 
@@ -134,11 +156,18 @@ fun RiveMechanicalView(
         }
     }
 
+    val sanitizedInputs = remember(inputs) { sanitizeRiveMechanicalState(inputs) }
+
     Box(modifier = modifier) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
-                RiveAnimationView(context).also { view ->
+                val created = runCatching { RiveAnimationView(context) }.getOrNull()
+                if (created == null) {
+                    loadFailed = true
+                    return@AndroidView android.view.View(context)
+                }
+                created.also { view ->
                     riveViewRef = view
                     runCatching {
                         view.setRiveResource(
@@ -155,7 +184,8 @@ fun RiveMechanicalView(
                     }
                 }
             },
-            update = { view ->
+            update = { rawView ->
+                val view = rawView as? RiveAnimationView ?: return@AndroidView
                 riveViewRef = view
                 if (loadFailed) return@AndroidView
 
@@ -165,26 +195,27 @@ fun RiveMechanicalView(
 
                     val smName = stateMachineName
                     if (!smName.isNullOrBlank()) {
-                        inputs.booleans.forEach { (name, value) ->
+                        sanitizedInputs.booleans.forEach { (name, value) ->
                             view.setBooleanState(smName, name, value)
                         }
-                        inputs.numbers.forEach { (name, value) ->
+                        sanitizedInputs.numbers.forEach { (name, value) ->
                             view.setNumberState(smName, name, value)
                         }
                         val triggersToFire = computeTriggersToFire(
                             previous = firedTriggerCounts,
-                            current = inputs.triggers,
+                            current = sanitizedInputs.triggers,
                         )
                         triggersToFire.forEach { triggerName ->
                             view.fireState(smName, triggerName)
-                            firedTriggerCounts[triggerName] = inputs.triggers[triggerName] ?: 0
+                            firedTriggerCounts[triggerName] = sanitizedInputs.triggers[triggerName] ?: 0
                         }
                     }
                 }.onFailure {
                     loadFailed = true
                 }
             },
-            onRelease = { view ->
+            onRelease = { rawView ->
+                val view = rawView as? RiveAnimationView ?: return@AndroidView
                 runCatching { view.stop() }
                 if (riveViewRef === view) {
                     riveViewRef = null

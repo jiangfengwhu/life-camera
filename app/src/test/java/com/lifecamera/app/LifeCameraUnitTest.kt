@@ -5014,6 +5014,169 @@ class LifeCameraUnitTest {
         assertTrue("DualFormCameraHost 必须接入 ProGridModeToggleButton 与对焦曝光联动", hostSrc.contains("ProGridModeToggleButton(") && hostSrc.contains("evAdjustGeneration = evAdjustGeneration"))
     }
 
+    // =========================================================================
+    // 第 23 轮：Pico Cam 物理微交互、快门压感行程、闪光灯充能脉冲与全区域上滑收起手势仲裁
+    // =========================================================================
+
+    @Test
+    fun round23PicoCameraPhysicsContractShutterFlashAndFullAreaDismissPass() {
+        val contract = com.lifecamera.app.ui.camera.PicoCameraPhysicsContract
+        val bodyH = 1000f
+        val slop = 24f
+
+        // 1. 全区域上滑收起仲裁：点击死区绝不误触，严格放行给取景窗对焦/快门/功能键
+        assertEquals(
+            com.lifecamera.app.ui.camera.PicoDismissGestureDecision.TAP_PASSTHROUGH,
+            contract.evaluateFullAreaSwipeUpDismiss(dragUpPx = 0f, velocityUpPxPerSec = 0f, containerHeightPx = bodyH, touchSlopPx = slop),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.PicoDismissGestureDecision.TAP_PASSTHROUGH,
+            contract.evaluateFullAreaSwipeUpDismiss(dragUpPx = 24f, velocityUpPxPerSec = 900f, containerHeightPx = bodyH, touchSlopPx = slop),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.PicoDismissGestureDecision.TAP_PASSTHROUGH,
+            contract.evaluateFullAreaSwipeUpDismiss(dragUpPx = -50f, velocityUpPxPerSec = 600f, containerHeightPx = bodyH, touchSlopPx = slop),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.PicoDismissGestureDecision.TAP_PASSTHROUGH,
+            contract.evaluateFullAreaSwipeUpDismiss(dragUpPx = Float.NaN, velocityUpPxPerSec = Float.NaN, containerHeightPx = bodyH, touchSlopPx = slop),
+        )
+
+        // 2. 短促上甩：超过死区且向上速度 >= 420px/s 即触发 DISMISS_FLICK
+        assertEquals(
+            com.lifecamera.app.ui.camera.PicoDismissGestureDecision.DISMISS_FLICK,
+            contract.evaluateFullAreaSwipeUpDismiss(dragUpPx = 40f, velocityUpPxPerSec = 420f, containerHeightPx = bodyH, touchSlopPx = slop),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.PicoDismissGestureDecision.DISMISS_FLICK,
+            contract.evaluateFullAreaSwipeUpDismiss(dragUpPx = 60f, velocityUpPxPerSec = 1100f, containerHeightPx = bodyH, touchSlopPx = slop),
+        )
+
+        // 3. 慢速上拖：行程达到 0.18f 机身高度即触发 DISMISS_DRAG，未达阈值或明显反向下滑则 SNAP_BACK
+        assertEquals(0.18f, contract.DISMISS_HEIGHT_RATIO_THRESHOLD, 0.0001f)
+        assertEquals(
+            com.lifecamera.app.ui.camera.PicoDismissGestureDecision.DISMISS_DRAG,
+            contract.evaluateFullAreaSwipeUpDismiss(dragUpPx = 180f, velocityUpPxPerSec = 30f, containerHeightPx = bodyH, touchSlopPx = slop),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.PicoDismissGestureDecision.SNAP_BACK,
+            contract.evaluateFullAreaSwipeUpDismiss(dragUpPx = 120f, velocityUpPxPerSec = 50f, containerHeightPx = bodyH, touchSlopPx = slop),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.PicoDismissGestureDecision.SNAP_BACK,
+            contract.evaluateFullAreaSwipeUpDismiss(dragUpPx = 260f, velocityUpPxPerSec = -320f, containerHeightPx = bodyH, touchSlopPx = slop),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.PicoDismissGestureDecision.SNAP_BACK,
+            contract.evaluateFullAreaSwipeUpDismiss(dragUpPx = 220f, velocityUpPxPerSec = 0f, containerHeightPx = 0f, touchSlopPx = slop),
+        )
+
+        // 4. tanh 上滑橡皮筋阻尼映射：严格单调、位于 0f..1f，NaN/负值/非法高度安全归零
+        assertEquals(0f, contract.computeSwipeUpRubberBandProgress(0f, bodyH), 0.0001f)
+        assertEquals(0f, contract.computeSwipeUpRubberBandProgress(-120f, bodyH), 0.0001f)
+        assertEquals(0f, contract.computeSwipeUpRubberBandProgress(Float.NaN, bodyH), 0.0001f)
+        assertEquals(0f, contract.computeSwipeUpRubberBandProgress(Float.POSITIVE_INFINITY, bodyH), 0.0001f)
+        assertEquals(0f, contract.computeSwipeUpRubberBandProgress(200f, 0f), 0.0001f)
+        assertEquals(0f, contract.computeSwipeUpRubberBandProgress(200f, Float.NaN), 0.0001f)
+
+        var prevRubber = -1f
+        for (drag in listOf(0f, 60f, 180f, 400f, 800f, 2000f)) {
+            val r = contract.computeSwipeUpRubberBandProgress(drag, bodyH)
+            assertTrue("橡皮筋进度必须有限且在 0..1: $r", r.isFinite() && r in 0f..1f)
+            assertTrue("橡皮筋进度应随上滑位移严格单调递增: prev=$prevRubber cur=$r", r > prevRubber)
+            prevRubber = r
+        }
+
+        // 5. 双段快门压感行程：2.5dp 满行程下陷、单调阴影压缩与高光偏移、NaN 安全归零
+        val rest = contract.computeShutterTravelMetrics(0f)
+        val full = contract.computeShutterTravelMetrics(1f)
+        val nanMetrics = contract.computeShutterTravelMetrics(Float.NaN)
+        assertEquals(0f, rest.travelRatio, 0.0001f)
+        assertEquals(0f, rest.sinkDp, 0.0001f)
+        assertEquals(1f, rest.scale, 0.0001f)
+        assertEquals(1f, rest.shadowCompression, 0.0001f)
+        assertEquals(0f, rest.specularShiftX, 0.0001f)
+        assertEquals(0f, rest.specularShiftY, 0.0001f)
+        assertEquals(rest, nanMetrics)
+
+        assertEquals(1f, full.travelRatio, 0.0001f)
+        assertEquals(2.5f, full.sinkDp, 0.0001f)
+        assertEquals(contract.MIN_SHUTTER_PRESS_SCALE, full.scale, 0.0001f)
+        assertEquals(contract.MIN_SHADOW_COMPRESSION, full.shadowCompression, 0.0001f)
+        assertEquals(contract.MAX_SPECULAR_SHIFT_X, full.specularShiftX, 0.0001f)
+        assertEquals(contract.MAX_SPECULAR_SHIFT_Y, full.specularShiftY, 0.0001f)
+
+        var prevTravel = contract.computeShutterTravelMetrics(0f)
+        for (step in listOf(0.15f, 0.35f, 0.55f, 0.80f, 1.0f)) {
+            val cur = contract.computeShutterTravelMetrics(step)
+            assertTrue("travelRatio 必须严格单调递增", cur.travelRatio > prevTravel.travelRatio)
+            assertTrue("sinkDp 必须严格单调递增", cur.sinkDp > prevTravel.sinkDp)
+            assertTrue("scale 必须严格单调递减", cur.scale < prevTravel.scale)
+            assertTrue("shadowCompression 必须严格单调递减", cur.shadowCompression < prevTravel.shadowCompression)
+            assertTrue("specularShiftX 必须严格单调递增", cur.specularShiftX > prevTravel.specularShiftX)
+            assertTrue("specularShiftY 必须严格单调递增", cur.specularShiftY > prevTravel.specularShiftY)
+            prevTravel = cur
+        }
+
+        // 6. 橄榄亚克力闪光灯电容充能微脉冲：快起缓落、边界精确归零与异常输入安全
+        assertEquals(0f, contract.computeFlashChargePulse(0f), 0.0001f)
+        assertEquals(0f, contract.computeFlashChargePulse(320f), 0.0001f)
+        assertEquals(0f, contract.computeFlashChargePulse(-15f), 0.0001f)
+        assertEquals(0f, contract.computeFlashChargePulse(500f), 0.0001f)
+        assertEquals(0f, contract.computeFlashChargePulse(Float.NaN), 0.0001f)
+        assertEquals(0f, contract.computeFlashChargePulse(Float.POSITIVE_INFINITY), 0.0001f)
+        assertEquals(0f, contract.computeFlashChargePulse(100f, durationMs = 0f), 0.0001f)
+        assertEquals(0f, contract.computeFlashChargePulse(100f, durationMs = -50f), 0.0001f)
+
+        val peakMs = contract.FLASH_CHARGE_DURATION_MS * contract.FLASH_CHARGE_PEAK_FRACTION
+        val earlyRise = contract.computeFlashChargePulse(peakMs * 0.5f)
+        val peakVal = contract.computeFlashChargePulse(peakMs)
+        val midFall = contract.computeFlashChargePulse(160f)
+        val lateFall = contract.computeFlashChargePulse(260f)
+        assertTrue("充能脉冲前半程应迅速抬升: early=$earlyRise peak=$peakVal", earlyRise in 0.5f..0.85f && peakVal >= 0.99f)
+        assertTrue("充能脉冲后半程应单调缓落: peak=$peakVal mid=$midFall late=$lateFall", peakVal > midFall && midFall > lateFall && lateFall > 0f)
+
+        // 7. Rive 状态机安全兜底：清洗空白键名与 NaN/Infinity 数值输入
+        val dirtyRive = RiveMechanicalState(
+            booleans = mapOf("isOpen" to true, "  " to false),
+            numbers = mapOf("closure" to 0.5f, "badNaN" to Float.NaN, "badInf" to Float.POSITIVE_INFINITY, "" to 1f),
+            triggers = mapOf("snap" to 2, "" to 1),
+        )
+        val cleanRive = com.lifecamera.app.ui.components.sanitizeRiveMechanicalState(dirtyRive)
+        assertEquals(mapOf("isOpen" to true), cleanRive.booleans)
+        assertEquals(mapOf("closure" to 0.5f, "badNaN" to 0f, "badInf" to 0f), cleanRive.numbers)
+        assertEquals(mapOf("snap" to 2), cleanRive.triggers)
+    }
+
+    @Test
+    fun round23PicoCamStaticRedlinesZeroFadeZeroHintTextAndContractWiringPass() {
+        val overlayFile = File("src/main/java/com/lifecamera/app/ui/camera/PicoCamPortableOverlay.kt")
+        val hostFile = File("src/main/java/com/lifecamera/app/ui/camera/DualFormCameraHost.kt")
+        val overlaySrc = overlayFile.readText()
+        val hostSrc = hostFile.readText()
+        val domeSrc = com.lifecamera.app.shaders.PicoAnodizedChassisShader.DOME_BUTTON_SOURCE
+
+        // 1. PicoCamPortableOverlay.kt 零 fadeIn/fadeOut/Crossfade 与零提示文案污染
+        for (forbidden in listOf("fadeIn(", "fadeOut(", "Crossfade(")) {
+            assertFalse("PicoCamPortableOverlay.kt 严禁出现 $forbidden", overlaySrc.contains(forbidden))
+        }
+        assertFalse("PicoCamPortableOverlay.kt 严禁出现任何 Text( 提示文案", overlaySrc.contains("Text("))
+        for (hint in listOf("闪光灯已开启", "闪光灯已关闭", "点击对焦", "上滑收起", "下拉展开", "专业模式")) {
+            assertFalse("PicoCamPortableOverlay.kt 严禁包含提示文案 '$hint'", overlaySrc.contains(hint))
+        }
+
+        // 2. 全链路接入 PicoCameraPhysicsContract 与着色器高光位移/充能脉冲
+        assertTrue("PicoCamPortableOverlay.kt 必须接入 PicoCameraPhysicsContract.computeShutterTravelMetrics", overlaySrc.contains("PicoCameraPhysicsContract.computeShutterTravelMetrics"))
+        assertTrue("PicoCamPortableOverlay.kt 必须支持 chargePulseProvider 闪光灯充能脉冲", overlaySrc.contains("chargePulseProvider"))
+        assertTrue("DualFormCameraHost.kt 必须接入 evaluateFullAreaSwipeUpDismiss", hostSrc.contains("PicoCameraPhysicsContract.evaluateFullAreaSwipeUpDismiss"))
+        assertTrue("DualFormCameraHost.kt 必须接入 computeSwipeUpRubberBandProgress", hostSrc.contains("PicoCameraPhysicsContract.computeSwipeUpRubberBandProgress"))
+        assertTrue("DualFormCameraHost.kt 必须接入 computeFlashChargePulse", hostSrc.contains("PicoCameraPhysicsContract.computeFlashChargePulse"))
+
+        assertTrue("DOME_BUTTON_SOURCE 必须声明 uChargePulse 与 uSpecularShift", domeSrc.contains("uniform float uChargePulse;") && domeSrc.contains("uniform float2 uSpecularShift;"))
+        assertFalse("DOME_BUTTON_SOURCE 严禁 dFdx", domeSrc.contains("dFdx"))
+        assertFalse("DOME_BUTTON_SOURCE 严禁 dFdy", domeSrc.contains("dFdy"))
+    }
+
     /** 提取以指定 `{` 索引开始的配对大括号代码块，用于静态审计绘制热路径零分配。 */
     private fun extractBraceBlock(source: String, openBraceIndex: Int): String {
         var depth = 0
