@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
+import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.data.UnlockedBadge
 import com.lifecamera.app.shaders.MetalFinish
@@ -80,11 +81,46 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+internal object BadgeInspectorContract {
+    fun resolveLinkedMemoryId(
+        badge: UnlockedBadge,
+        memories: List<MemoryRecord>,
+    ): String? {
+        if (memories.isEmpty()) return null
+        if (badge.memoryId.isNotBlank() && memories.any { it.id == badge.memoryId }) {
+            return badge.memoryId
+        }
+        return memories.firstOrNull { it.badgeId == badge.badgeId }?.id
+    }
+
+    fun resolveStoryCopy(moment: MomentDefinition): String {
+        val raw = moment.poeticInscription.trim()
+        if (raw.isNotEmpty()) return raw
+        return "这一瞬的光影和心情，都被这枚「${moment.title}」徽章悄悄珍藏好啦 ✨"
+    }
+
+    fun normalizeAngleDeg(rotYDeg: Float): Int {
+        val mod = ((rotYDeg % 360f) + 360f) % 360f
+        return mod.roundToInt() % 360
+    }
+
+    fun formatRotationAngleLabel(rotYDeg: Float): String {
+        val angle = normalizeAngleDeg(rotYDeg)
+        val face = if (LifeCameraMotion.isBadgeBackFaceVisible(rotYDeg)) "背面铭文" else "正面浮雕"
+        return "360° 检视 · $face · ${angle}°"
+    }
+}
 
 private data class CollectedBadgeEntry(
     val moment: MomentDefinition,
     val inscriptionYear: String,
+    val linkedMemoryId: String?,
 )
 
 private fun formatUnlockYear(timestampMillis: Long): String {
@@ -110,6 +146,8 @@ fun RelicBoxOverlay(
     tiltX: Float,
     tiltY: Float,
     onClose: () -> Unit,
+    memories: List<MemoryRecord> = emptyList(),
+    onViewPhoto: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current.density
@@ -133,8 +171,8 @@ fun RelicBoxOverlay(
         }
     }
 
-    // 严格按 badgeId 去重，并绑定真实解锁年份用于 3D 背面铭文镌刻
-    val collectedEntries = remember(unlockedBadges, catalogById) {
+    // 严格按 badgeId 去重，并绑定真实解锁年份与对应照片 ID 用于 3D 检视与直达原片
+    val collectedEntries = remember(unlockedBadges, catalogById, memories) {
         unlockedBadges
             .distinctBy { it.badgeId }
             .mapNotNull { badge ->
@@ -142,6 +180,7 @@ fun RelicBoxOverlay(
                 CollectedBadgeEntry(
                     moment = moment,
                     inscriptionYear = formatUnlockYear(badge.unlockedAtMillis),
+                    linkedMemoryId = BadgeInspectorContract.resolveLinkedMemoryId(badge, memories),
                 )
             }
     }
@@ -518,17 +557,24 @@ fun RelicBoxOverlay(
             }
         }
 
-        // 3D 徽章赏析浮层
+        // 3D 纯黑星空 360° 徽章检视台
         val activeInspect = inspectingEntry
         if (activeInspect != null && inspectAnim.value > 0.01f) {
             MedallionInspectorOverlay(
                 moment = activeInspect.moment,
                 inscriptionYear = activeInspect.inscriptionYear,
+                linkedMemoryId = activeInspect.linkedMemoryId,
+                timeSeconds = timeSeconds,
                 liftProgress = inspectAnim.value,
                 gyroTiltX = tiltX,
                 gyroTiltY = tiltY,
                 tactile = tactile,
                 onDismiss = { dismissInspector() },
+                onViewPhoto = { memoryId ->
+                    inspectingEntry = null
+                    scope.launch { inspectAnim.snapTo(0f) }
+                    onViewPhoto(memoryId)
+                },
             )
         }
     }
@@ -707,24 +753,33 @@ private fun MuseumBrassCountPlaque(
 }
 
 /**
- * 3D 金属徽章赏析浮层（对标 Apple Fitness + Any Distance）：
- * - 打开瞬间以 cameraDistance = 12f * density 执行 0° → 360° Y 轴翻转（BadgeRevealSpinSpring）
- * - 支持手指横向/斜向自由 3D 拨动甩转，以及双击直接 180° 平滑翻面查看背面篆刻年份与铭文
+ * 纯黑星空 3D 360° 徽章检视台（对标 Apple Fitness + Any Distance 顶级收藏品赏析体验）：
+ * - 打开瞬间弹簧丝滑弹出，并以 cameraDistance = 12f * density 执行 0° → 360° Y 轴金属展转
+ * - 背景采用纯黑劳斯莱斯星空顶（#010102）+ 7 档稀有度专属光效光晕与轨道星芒
+ * - 支持手指 360° 自由拨动旋转、惯性甩转与双击 180° 翻面（跨过正反面触发精致触觉刻度）
+ * - 展示活泼有趣的场景故事文案，并提供「看看这张照片 →」一键直达对应照片详情页
  */
 @Composable
 private fun MedallionInspectorOverlay(
     moment: MomentDefinition,
     inscriptionYear: String,
+    linkedMemoryId: String?,
+    timeSeconds: Float,
     liftProgress: Float,
     gyroTiltX: Float,
     gyroTiltY: Float,
     tactile: TactileEngine,
     onDismiss: () -> Unit,
+    onViewPhoto: (String) -> Unit,
 ) {
     val density = LocalDensity.current.density
     val scope = rememberCoroutineScope()
     val rotYAnim = remember { Animatable(0f) }
     val rotXAnim = remember { Animatable(0f) }
+    val inspectRarity = remember(moment.rarity) { moment.resolvedRarity() }
+    val storyCopy = remember(moment.id, moment.poeticInscription, moment.title) {
+        BadgeInspectorContract.resolveStoryCopy(moment)
+    }
 
     // 入场瞬间执行 0° → 360° Y 轴翻转（+580ms 约 +6° 过冲，+720ms 稳定定格）
     LaunchedEffect(moment.id) {
@@ -737,8 +792,9 @@ private fun MedallionInspectorOverlay(
     }
 
     val currentRotY = rotYAnim.value
-    val currentRotX = (rotXAnim.value - gyroTiltY * 10f).coerceIn(-22f, 22f)
+    val currentRotX = (rotXAnim.value - gyroTiltY * 10f).coerceIn(-28f, 28f)
     val sweepBoost = LifeCameraMotion.computeBadgeSweepBoost(currentRotY)
+    val tierRatio = inspectRarity.ordinal / 6f
 
     Box(
         contentAlignment = Alignment.Center,
@@ -752,121 +808,252 @@ private fun MedallionInspectorOverlay(
                 scaleX = s
                 scaleY = s
             }
-            .starlightHeadlinerBackground(tiltX = gyroTiltX, tiltY = gyroTiltY, dimAmount = 0.04f)
+            .starlightHeadlinerBackground(
+                timeSeconds = timeSeconds,
+                tiltX = gyroTiltX,
+                tiltY = gyroTiltY,
+                dimAmount = 0.02f,
+            )
             .pointerInput(Unit) {
                 detectTapGestures(onTap = { onDismiss() })
             }
-            .padding(28.dp),
+            .padding(horizontal = 24.dp, vertical = 20.dp),
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
             modifier = Modifier
+                .fillMaxWidth()
                 .pointerInput(moment.id) {
                     // 消费卡片区域点击，避免误触背景关闭
                     detectTapGestures { }
                 },
         ) {
+            // 顶部实时 360° 旋转状态微标
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(236.dp)
-                    .pointerInput(moment.id) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                tactile.haptic(HapticCue.TICK)
-                                scope.launch {
-                                    val snapped = LifeCameraMotion.snapBadgeAngleToNearestFace(rotYAnim.value)
-                                    rotYAnim.animateTo(
-                                        targetValue = snapped + 180f,
-                                        animationSpec = LifeCameraMotion.BadgeFlingSnapSpring,
-                                    )
-                                }
-                            },
-                        )
-                    }
-                    .pointerInput(moment.id) {
-                        val velocityTracker = VelocityTracker()
-                        detectDragGestures(
-                            onDragStart = {
-                                velocityTracker.resetTracking()
-                                scope.launch {
-                                    rotYAnim.stop()
-                                    rotXAnim.stop()
-                                }
-                            },
-                            onDragEnd = {
-                                val velocityPx = velocityTracker.calculateVelocity().x
-                                val velocityDp = velocityPx / density
-                                val badgeWidthPx = size.width.coerceAtLeast(1).toFloat()
-                                val angularVelocityDegPerSec = (velocityPx / badgeWidthPx) * 210f
-
-                                scope.launch {
-                                    if (abs(velocityDp) > LifeCameraMotion.BadgeFlingThresholdDp) {
-                                        tactile.haptic(HapticCue.TICK)
-                                        rotYAnim.animateDecay(
-                                            initialVelocity = angularVelocityDegPerSec,
-                                            animationSpec = exponentialDecay(
-                                                frictionMultiplier = LifeCameraMotion.BadgeFlingFriction,
-                                            ),
-                                        )
-                                    }
-                                    val snapped = LifeCameraMotion.snapBadgeAngleToNearestFace(rotYAnim.value)
-                                    rotYAnim.animateTo(
-                                        targetValue = snapped,
-                                        animationSpec = LifeCameraMotion.BadgeFlingSnapSpring,
-                                    )
-                                }
-                                scope.launch {
-                                    rotXAnim.animateTo(
-                                        targetValue = 0f,
-                                        animationSpec = LifeCameraMotion.BadgeFlingSnapSpring,
-                                    )
-                                }
-                            },
-                            onDragCancel = {
-                                scope.launch {
-                                    val snapped = LifeCameraMotion.snapBadgeAngleToNearestFace(rotYAnim.value)
-                                    rotYAnim.animateTo(snapped, LifeCameraMotion.BadgeFlingSnapSpring)
-                                }
-                                scope.launch {
-                                    rotXAnim.animateTo(0f, LifeCameraMotion.BadgeFlingSnapSpring)
-                                }
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                val badgeWidthPx = size.width.coerceAtLeast(1).toFloat()
-                                val badgeHeightPx = size.height.coerceAtLeast(1).toFloat()
-                                val deltaYDeg = (dragAmount.x / badgeWidthPx) * 210f
-                                val deltaXDeg = (-dragAmount.y / badgeHeightPx) * 36f
-                                scope.launch {
-                                    rotYAnim.snapTo(rotYAnim.value + deltaYDeg)
-                                    rotXAnim.snapTo((rotXAnim.value + deltaXDeg).coerceIn(-18f, 18f))
-                                }
-                            },
-                        )
-                    },
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFF0A0B10).copy(alpha = 0.86f))
+                    .border(
+                        width = 0.9.dp,
+                        color = inspectRarity.plaqueBorder.copy(alpha = 0.46f),
+                        shape = RoundedCornerShape(999.dp),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
-                MedallionCoin(
-                    moment = moment,
-                    tiltX = gyroTiltX,
-                    tiltY = gyroTiltY,
-                    elevationDp = 24f,
-                    rotationYDeg = currentRotY,
-                    rotationXDeg = currentRotX,
-                    sweepBoost = sweepBoost,
-                    inscriptionYear = inscriptionYear,
-                    modifier = Modifier.fillMaxSize(),
+                Text(
+                    text = BadgeInspectorContract.formatRotationAngleLabel(currentRotY),
+                    color = Color(0xFFB5BAC6),
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.9.sp,
                 )
             }
 
-            val inspectRarity = remember(moment.rarity) { moment.resolvedRarity() }
+            // 3D 360° 纯黑星空检视舞台：7 档稀有度专属光环、星芒与底座浮光 + 可自由旋转实体徽章
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(276.dp),
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width * 0.5f
+                    val cy = size.height * 0.48f
+                    val baseR = size.minDimension * 0.46f
+                    val breath = 0.5f + 0.5f * sin(timeSeconds * 1.9f)
+                    val auraAlpha = (0.20f + 0.24f * tierRatio) * (0.86f + 0.14f * breath)
+
+                    // 1. 7 档稀有度专属主光晕（中心柔光 → 外缘自然融入 #010102 纯黑星空）
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                inspectRarity.auraPrimary.copy(alpha = auraAlpha),
+                                inspectRarity.auraSecondary.copy(alpha = auraAlpha * 0.52f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(cx, cy),
+                            radius = baseR * 1.18f,
+                        ),
+                        radius = baseR * 1.18f,
+                        center = Offset(cx, cy),
+                    )
+
+                    // 2. 轨道星光光环（随时间与手指旋转缓慢流转）
+                    val orbitR = baseR * 0.94f
+                    val orbitStroke = (1.1f + 0.8f * tierRatio).dp.toPx()
+                    drawCircle(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                inspectRarity.highlightRim.copy(alpha = 0.18f + 0.34f * tierRatio),
+                                inspectRarity.sparkleColor.copy(alpha = 0.30f + 0.42f * tierRatio),
+                                Color.Transparent,
+                                inspectRarity.auraPrimary.copy(alpha = 0.16f + 0.24f * tierRatio),
+                                Color.Transparent,
+                            ),
+                            center = Offset(cx, cy),
+                        ),
+                        radius = orbitR,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = orbitStroke),
+                    )
+
+                    // 3. 高阶稀有度专属放射星芒与环绕星尘粒子
+                    val rayCount = 6 + inspectRarity.ordinal * 2
+                    val spinRad = (timeSeconds * (0.22f + 0.28f * tierRatio)) +
+                        (currentRotY * (PI.toFloat() / 180f) * 0.28f)
+                    for (i in 0 until rayCount) {
+                        val theta = spinRad + (i.toFloat() / rayCount) * (2f * PI.toFloat())
+                        val twinkle = 0.45f + 0.55f * sin(timeSeconds * 2.6f + i * 1.3f)
+                        val innerR = baseR * 0.78f
+                        val outerR = baseR * (0.96f + 0.14f * tierRatio * twinkle)
+                        drawLine(
+                            color = inspectRarity.sparkleColor.copy(
+                                alpha = (0.08f + 0.22f * tierRatio) * twinkle,
+                            ),
+                            start = Offset(cx + cos(theta) * innerR, cy + sin(theta) * innerR),
+                            end = Offset(cx + cos(theta) * outerR, cy + sin(theta) * outerR),
+                            strokeWidth = (0.9f + 0.5f * inspectRarity.prismFactor).dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+                        if (inspectRarity.prismFactor >= 0.25f) {
+                            val dotR = baseR * (0.92f + 0.09f * sin(timeSeconds * 1.7f + i * 2.1f))
+                            drawCircle(
+                                color = inspectRarity.sparkleColor.copy(alpha = 0.48f * twinkle),
+                                radius = (1.3f + 1.1f * inspectRarity.prismFactor).dp.toPx(),
+                                center = Offset(cx + cos(theta + 0.18f) * dotR, cy + sin(theta + 0.18f) * dotR),
+                            )
+                        }
+                    }
+
+                    // 4. 底部悬空底座柔光投影（强化实体金属徽章在纯黑空间中的悬浮感）
+                    val pedestalW = baseR * 1.24f
+                    val pedestalH = 18.dp.toPx()
+                    drawOval(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                inspectRarity.auraPrimary.copy(alpha = 0.26f + 0.18f * tierRatio),
+                                Color.Black.copy(alpha = 0.42f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(cx, size.height - pedestalH * 0.65f),
+                            radius = pedestalW * 0.55f,
+                        ),
+                        topLeft = Offset(cx - pedestalW * 0.5f, size.height - pedestalH * 1.15f),
+                        size = Size(pedestalW, pedestalH),
+                    )
+                }
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(236.dp)
+                        .pointerInput(moment.id) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    tactile.haptic(HapticCue.TICK)
+                                    scope.launch {
+                                        val snapped = LifeCameraMotion.snapBadgeAngleToNearestFace(rotYAnim.value)
+                                        rotYAnim.animateTo(
+                                            targetValue = snapped + 180f,
+                                            animationSpec = LifeCameraMotion.BadgeFlingSnapSpring,
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                        .pointerInput(moment.id) {
+                            val velocityTracker = VelocityTracker()
+                            var lastBackFace = LifeCameraMotion.isBadgeBackFaceVisible(rotYAnim.value)
+                            detectDragGestures(
+                                onDragStart = {
+                                    velocityTracker.resetTracking()
+                                    lastBackFace = LifeCameraMotion.isBadgeBackFaceVisible(rotYAnim.value)
+                                    scope.launch {
+                                        rotYAnim.stop()
+                                        rotXAnim.stop()
+                                    }
+                                },
+                                onDragEnd = {
+                                    val velocityPx = velocityTracker.calculateVelocity().x
+                                    val velocityDp = velocityPx / density
+                                    val badgeWidthPx = size.width.coerceAtLeast(1).toFloat()
+                                    val angularVelocityDegPerSec = (velocityPx / badgeWidthPx) * 210f
+
+                                    scope.launch {
+                                        if (abs(velocityDp) > LifeCameraMotion.BadgeFlingThresholdDp) {
+                                            tactile.haptic(HapticCue.TICK)
+                                            rotYAnim.animateDecay(
+                                                initialVelocity = angularVelocityDegPerSec,
+                                                animationSpec = exponentialDecay(
+                                                    frictionMultiplier = LifeCameraMotion.BadgeFlingFriction,
+                                                ),
+                                            )
+                                        }
+                                        val snapped = LifeCameraMotion.snapBadgeAngleToNearestFace(rotYAnim.value)
+                                        rotYAnim.animateTo(
+                                            targetValue = snapped,
+                                            animationSpec = LifeCameraMotion.BadgeFlingSnapSpring,
+                                        )
+                                    }
+                                    scope.launch {
+                                        rotXAnim.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = LifeCameraMotion.BadgeFlingSnapSpring,
+                                        )
+                                    }
+                                },
+                                onDragCancel = {
+                                    scope.launch {
+                                        val snapped = LifeCameraMotion.snapBadgeAngleToNearestFace(rotYAnim.value)
+                                        rotYAnim.animateTo(snapped, LifeCameraMotion.BadgeFlingSnapSpring)
+                                    }
+                                    scope.launch {
+                                        rotXAnim.animateTo(0f, LifeCameraMotion.BadgeFlingSnapSpring)
+                                    }
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    val badgeWidthPx = size.width.coerceAtLeast(1).toFloat()
+                                    val badgeHeightPx = size.height.coerceAtLeast(1).toFloat()
+                                    val deltaYDeg = (dragAmount.x / badgeWidthPx) * 225f
+                                    val deltaXDeg = (-dragAmount.y / badgeHeightPx) * 44f
+                                    val nextRotY = rotYAnim.value + deltaYDeg
+                                    val nowBackFace = LifeCameraMotion.isBadgeBackFaceVisible(nextRotY)
+                                    if (nowBackFace != lastBackFace) {
+                                        lastBackFace = nowBackFace
+                                        tactile.haptic(HapticCue.TICK)
+                                    }
+                                    scope.launch {
+                                        rotYAnim.snapTo(nextRotY)
+                                        rotXAnim.snapTo((rotXAnim.value + deltaXDeg).coerceIn(-28f, 28f))
+                                    }
+                                },
+                            )
+                        },
+                ) {
+                    MedallionCoin(
+                        moment = moment,
+                        tiltX = gyroTiltX,
+                        tiltY = gyroTiltY,
+                        elevationDp = 24f,
+                        rotationYDeg = currentRotY,
+                        rotationXDeg = currentRotX,
+                        sweepBoost = sweepBoost,
+                        inscriptionYear = inscriptionYear,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
+                        .background(inspectRarity.auraPrimary.copy(alpha = 0.14f))
                         .border(1.1.dp, inspectRarity.plaqueBorder, RoundedCornerShape(999.dp))
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                 ) {
@@ -888,33 +1075,76 @@ private fun MedallionInspectorOverlay(
                     fontSize = 24.sp,
                     letterSpacing = 0.6.sp,
                 )
-                if (moment.poeticInscription.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = moment.poeticInscription,
-                        color = Color(0xFFA5AEBE),
-                        fontSize = 13.sp,
-                        lineHeight = 21.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "划一划或双击翻面看看哦 ✨",
+                    text = storyCopy,
+                    color = Color(0xFFC5CCD9),
+                    fontSize = 13.5.sp,
+                    lineHeight = 21.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "自由 360° 划动旋转 · 双击快速翻面 ✨",
                     color = Color(0xFF848690),
                     fontSize = 11.sp,
                     letterSpacing = 0.5.sp,
                 )
             }
 
-            TactileDarkPillButton(
-                label = "返回",
-                onClick = {
-                    tactile.haptic(HapticCue.CLICK)
-                    onDismiss()
-                },
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (linkedMemoryId != null) {
+                    val photoBtnShape = RoundedCornerShape(999.dp)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(photoBtnShape)
+                            .background(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        inspectRarity.auraPrimary.copy(alpha = 0.30f),
+                                        inspectRarity.auraSecondary.copy(alpha = 0.22f),
+                                    ),
+                                ),
+                            )
+                            .border(
+                                width = 1.15.dp,
+                                color = inspectRarity.highlightRim.copy(alpha = 0.82f),
+                                shape = photoBtnShape,
+                            )
+                            .pointerInput(linkedMemoryId) {
+                                detectTapGestures(
+                                    onTap = {
+                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                        onViewPhoto(linkedMemoryId)
+                                    },
+                                )
+                            }
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = "看看这张照片 →",
+                            color = Color(0xFFFDFDFE),
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            letterSpacing = 0.4.sp,
+                        )
+                    }
+                }
+
+                TactileDarkPillButton(
+                    label = "返回",
+                    onClick = {
+                        tactile.haptic(HapticCue.CLICK)
+                        onDismiss()
+                    },
+                )
+            }
         }
     }
 }

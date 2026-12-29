@@ -157,10 +157,12 @@ fun DualFormCameraHost(
     val styleHudAnim = remember { Animatable(0f) }
     val evHudAnim = remember { Animatable(0f) }
     val zoomHudAnim = remember { Animatable(0f) }
+    val zoomCapsuleAnim = remember { Animatable(0f) }
     val gridDimAnim = remember { Animatable(1f) }
     var styleHideJob by remember { mutableStateOf<Job?>(null) }
     var evHideJob by remember { mutableStateOf<Job?>(null) }
     var zoomHideJob by remember { mutableStateOf<Job?>(null) }
+    var zoomCapsuleHideJob by remember { mutableStateOf<Job?>(null) }
 
     // 取景器机械黑幕、频闪、镜头光学微弹与橄榄闪光灯放电状态
     val shutterCurtainAlpha = remember { Animatable(0f) }
@@ -400,27 +402,56 @@ fun DualFormCameraHost(
         }
     }
 
-    // 左侧焦段滑槽变焦刻度尺显隐联动
+    // 左侧焦段滑槽变焦刻度尺与中央悬浮变焦胶囊显隐联动（胶囊松手柔和驻留 900ms 再纯缩放/位移收隐）
     fun handleZoomScrollActive(active: Boolean) {
         zoomScrollActive = active
         zoomHideJob?.cancel()
+        zoomCapsuleHideJob?.cancel()
         if (active) {
             scope.launch {
-                zoomHudAnim.animateTo(1f, tween(50, easing = CameraMotionTokens.HudSnapInEasing))
+                launch { zoomHudAnim.animateTo(1f, tween(50, easing = CameraMotionTokens.HudSnapInEasing)) }
+                launch { zoomCapsuleAnim.animateTo(1f, tween(70, easing = CameraMotionTokens.HudSnapInEasing)) }
             }
         } else {
+            session.flushPendingZoom()
             zoomHideJob = scope.launch {
                 delay(CameraMotionTokens.HUD_HOLD_AFTER_STOP_MS)
                 zoomHudAnim.animateTo(0f, tween(CameraMotionTokens.HUD_FADE_OUT_MS, easing = CameraMotionTokens.HudFadeOutEasing))
             }
+            zoomCapsuleHideJob = scope.launch {
+                delay(ProZoomSliderContract.ZOOM_CAPSULE_HOLD_AFTER_STOP_MS)
+                zoomCapsuleAnim.animateTo(
+                    0f,
+                    tween(
+                        durationMillis = ProZoomSliderContract.ZOOM_CAPSULE_HIDE_DURATION_MS,
+                        easing = CameraMotionTokens.HudFadeOutEasing,
+                    ),
+                )
+            }
         }
     }
 
-    // 焦段切换触发取景玻璃光学微弹（放大 1.0→1.035→1.0 / 缩小 1.0→0.97→1.0）
+    // 点按切档时同步浮显焦段胶囊并柔和驻留 900ms，方便用户清晰确认当前焦段
+    fun pulseZoomCapsuleAfterStep() {
+        zoomCapsuleHideJob?.cancel()
+        zoomCapsuleHideJob = scope.launch {
+            zoomCapsuleAnim.animateTo(1f, tween(70, easing = CameraMotionTokens.HudSnapInEasing))
+            delay(ProZoomSliderContract.ZOOM_CAPSULE_HOLD_AFTER_STOP_MS)
+            zoomCapsuleAnim.animateTo(
+                0f,
+                tween(
+                    durationMillis = ProZoomSliderContract.ZOOM_CAPSULE_HIDE_DURATION_MS,
+                    easing = CameraMotionTokens.HudFadeOutEasing,
+                ),
+            )
+        }
+    }
+
+    // 焦段切换触发克制取景玻璃光学微弹（温和幅度避免 PreviewView 贴图跳闪）
     fun triggerOpticalLensBounce(direction: Int) {
         scope.launch {
-            val peak = if (direction >= 0) 1.035f else 0.97f
-            lensBounceScale.animateTo(peak, tween(55, easing = CameraMotionTokens.HudSnapInEasing))
+            val peak = if (direction >= 0) 1.018f else 0.986f
+            lensBounceScale.animateTo(peak, tween(50, easing = CameraMotionTokens.HudSnapInEasing))
             lensBounceScale.animateTo(1f, CameraMotionTokens.OpticalLensBounceSpring)
         }
     }
@@ -732,13 +763,15 @@ fun DualFormCameraHost(
             if (shadowVis > 0.01f) {
                 val cornerPx = DualFormMorphChoreography.chassisBottomCornerDp(morphP).dp.toPx()
                 val bodyH = DualFormMorphChoreography.chassisHeightPx(picoBodyHeightPx, size.height, morphP)
-                for (layer in 3 downTo 1) {
-                    val dy = layer * 6.5.dp.toPx()
-                    val alpha = (0.12f * (4 - layer) * shadowVis).coerceIn(0f, 0.36f)
+                for (layer in 5 downTo 1) {
+                    val t = layer / 5f
+                    val dy = (2.5f + layer * 3.0f).dp.toPx()
+                    val insetX = (layer * 1.6f).dp.toPx()
+                    val alpha = (0.14f * (1.15f - t * 0.78f) * shadowVis).coerceIn(0f, 0.22f)
                     drawRoundRect(
-                        color = Color(0xFF1E0B09).copy(alpha = alpha),
-                        topLeft = Offset(4.dp.toPx(), dy),
-                        size = Size(size.width - 8.dp.toPx(), bodyH),
+                        color = Color(0xFF0A0302).copy(alpha = alpha),
+                        topLeft = Offset(insetX, dy),
+                        size = Size((size.width - insetX * 2f).coerceAtLeast(1f), bodyH),
                         cornerRadius = CornerRadius(cornerPx, cornerPx),
                     )
                 }
@@ -800,28 +833,55 @@ fun DualFormCameraHost(
                 val picoFinishAlpha = (1f - colorBlend).coerceIn(0f, 1f)
                 if (picoFinishAlpha > 0.01f) {
                     val curH = DualFormMorphChoreography.chassisHeightPx(picoBodyHeightPx, size.height, morphP)
+                    val cornerPx = DualFormMorphChoreography.chassisBottomCornerDp(morphP).dp.toPx()
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                PicoPalette.HighlightRed.copy(alpha = 0.42f * picoFinishAlpha),
+                                PicoPalette.HighlightRed.copy(alpha = 0.36f * picoFinishAlpha),
                                 Color.Transparent,
                             ),
                             startY = 0f,
                             endY = 26.dp.toPx(),
                         ),
                     )
-                    val bottomLipH = 14.dp.toPx()
+                    // 朱红机身底沿 CNC 阳极氧化弧面倒角：柔和暗红曲率渐变 + 极克制微香槟珊瑚内倒角过渡，杜绝生硬亮线
+                    val bottomLipH = 22.dp.toPx()
+                    val lipTop = (curH - bottomLipH).coerceAtLeast(0f)
                     drawRect(
                         brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                PicoPalette.DeepShadowRed.copy(alpha = 0.26f * picoFinishAlpha),
+                            colorStops = arrayOf(
+                                0.00f to Color.Transparent,
+                                0.55f to PicoPalette.DeepShadowRed.copy(alpha = 0.14f * picoFinishAlpha),
+                                0.88f to Color(0xFF6E1109).copy(alpha = 0.32f * picoFinishAlpha),
+                                1.00f to Color(0xFF450804).copy(alpha = 0.44f * picoFinishAlpha),
                             ),
-                            startY = (curH - bottomLipH).coerceAtLeast(0f),
+                            startY = lipTop,
                             endY = curH,
                         ),
-                        topLeft = Offset(0f, (curH - bottomLipH).coerceAtLeast(0f)),
+                        topLeft = Offset(0f, lipTop),
                         size = Size(size.width, bottomLipH),
+                    )
+                    // 贴合圆角底沿的 CNC 阳极氧化微倒角柔光棱线（内缩 1.2dp，低饱和柔和过渡）
+                    val bevelInset = 1.1.dp.toPx()
+                    val bevelCorner = (cornerPx - bevelInset).coerceAtLeast(0f)
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.00f to Color.Transparent,
+                                0.72f to Color.Transparent,
+                                0.92f to Color(0xFFFFD8C8).copy(alpha = 0.18f * picoFinishAlpha),
+                                1.00f to Color(0xFF540A05).copy(alpha = 0.36f * picoFinishAlpha),
+                            ),
+                            startY = 0f,
+                            endY = curH,
+                        ),
+                        topLeft = Offset(bevelInset, -bevelCorner),
+                        size = Size(
+                            (size.width - bevelInset * 2f).coerceAtLeast(1f),
+                            (curH + bevelCorner - bevelInset).coerceAtLeast(1f),
+                        ),
+                        cornerRadius = CornerRadius(bevelCorner, bevelCorner),
+                        style = Stroke(width = 0.9.dp.toPx()),
                     )
                 }
             }
@@ -872,32 +932,33 @@ fun DualFormCameraHost(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.5.dp),
                         modifier = Modifier.padding(top = 2.dp),
                     ) {
+                        // 克制精致的香槟金微丝印定位点 + 暖奶白丝印字标（高质感低饱和，清晰不刺眼）
                         Box(
                             modifier = Modifier
-                                .size(3.dp)
+                                .size(3.2.dp)
                                 .clip(CircleShape)
-                                .background(PicoPalette.DebossMaroon.copy(alpha = 0.72f)),
+                                .background(Color(0xFFEAD1AC).copy(alpha = 0.88f)),
                         )
                         Box {
                             Text(
                                 text = "PICO · 35MM",
-                                color = Color(0xFFFFD8C8).copy(alpha = 0.24f),
+                                color = Color(0xFF5A0D07).copy(alpha = 0.42f),
                                 fontFamily = LifeFonts.TechMono,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 fontSize = 8.5.sp,
-                                letterSpacing = 2.2.sp,
+                                letterSpacing = 2.3.sp,
                                 modifier = Modifier.graphicsLayer { translationY = 0.6.dp.toPx() },
                             )
                             Text(
                                 text = "PICO · 35MM",
-                                color = PicoPalette.DebossMaroon.copy(alpha = 0.74f),
+                                color = Color(0xFFF6E7D4).copy(alpha = 0.86f),
                                 fontFamily = LifeFonts.TechMono,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 fontSize = 8.5.sp,
-                                letterSpacing = 2.2.sp,
+                                letterSpacing = 2.3.sp,
                             )
                         }
                     }
@@ -1274,6 +1335,7 @@ fun DualFormCameraHost(
                             val nextZoom = session.cycleZoomPreset(dir)
                             val actualDir = if (nextZoom >= prevZoom) 1 else -1
                             triggerOpticalLensBounce(actualDir)
+                            pulseZoomCapsuleAfterStep()
                             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
                         },
                         onDragActiveChanged = { active -> handleZoomScrollActive(active) },
@@ -1683,6 +1745,7 @@ fun DualFormCameraHost(
                             PreviewView(ctx).apply {
                                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                                 scaleType = PreviewView.ScaleType.FILL_CENTER
+                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
                                 isClickable = false
                                 isFocusable = false
                                 setOnTouchListener { _, _ -> false }
@@ -1809,7 +1872,7 @@ fun DualFormCameraHost(
                     )
                 }
 
-                // 左侧竖向瞬态变焦刻度尺 + 底部居中实时变焦倍率与等效焦距胶囊（焦段滑槽拖拽时平滑浮现，松手自然隐藏）
+                // 左侧竖向瞬态变焦刻度尺（焦段滑槽拖拽时平滑浮现）
                 if (zoomScrollActive || zoomHudAnim.value > 0.01f) {
                     ProVerticalZoomRulerHud(
                         zoomRatio = session.zoomRatio,
@@ -1820,10 +1883,14 @@ fun DualFormCameraHost(
                             .align(Alignment.CenterStart)
                             .padding(start = 10.dp),
                     )
+                }
+
+                // 底部居中实时变焦倍率与等效焦距胶囊（停止拖动后柔和驻留 900ms 再纯缩放/位移收隐，方便清晰确认焦段）
+                if (zoomScrollActive || zoomCapsuleAnim.value > 0.01f) {
                     ProFloatingZoomCapsuleHud(
                         zoomRatio = session.zoomRatio,
                         zoomLabel = session.currentZoomLabel(),
-                        progressProvider = { zoomHudAnim.value },
+                        progressProvider = { zoomCapsuleAnim.value },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 44.dp),

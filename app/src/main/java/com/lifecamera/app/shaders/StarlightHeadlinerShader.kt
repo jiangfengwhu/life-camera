@@ -164,12 +164,21 @@ object StarlightHeadlinerShader {
                 27.91
             );
 
+            // 2D. 顶栏文字与徽章胶囊安全星光衰减遮罩（仅衰减星点亮度，完全保持纯黑 #010102 曜石基底）
+            float2 leftTitleDelta = (uv - float2(0.21, 0.095)) / float2(0.24, 0.056);
+            float leftTitleMask = 1.0 - 0.88 * exp(-dot(leftTitleDelta, leftTitleDelta) * 1.45);
+            float2 rightPillDelta = (uv - float2(0.83, 0.095)) / float2(0.18, 0.048);
+            float rightPillMask = 1.0 - 0.85 * exp(-dot(rightPillDelta, rightPillDelta) * 1.55);
+            float2 centerHandleDelta = (uv - float2(0.50, 0.052)) / float2(0.16, 0.036);
+            float centerHandleMask = 1.0 - 0.68 * exp(-dot(centerHandleDelta, centerHandleDelta) * 1.65);
+            float headerStarSafeMask = clamp(leftTitleMask * rightPillMask * centerHandleMask, 0.10, 1.0);
+
             float3 starAccum = float3(0.0);
             starAccum += sampleStarColor(primaryStar.y) * (primaryStar.x * 1.28);
             starAccum += sampleStarColor(secondaryStar.y) * (secondaryStar.x * 0.74);
             starAccum += sampleStarColor(microFiber.y) * (microFiber.x * 0.40);
 
-            col += starAccum * canopyWeight * starEdgeKeep * (1.0 + devBoost * 0.22);
+            col += starAccum * canopyWeight * starEdgeKeep * headerStarSafeMask * (1.0 + devBoost * 0.22);
 
             // 3. 下拉相机时的自然压暗 + 8-bit 有序微抖动
             float dim = clamp(uDimAmount, 0.0, 0.65);

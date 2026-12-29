@@ -364,21 +364,40 @@ fun MuseumGalleryScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
-            // 1. 顶部居中星银「下拉拉手（Pull Handle）」与轻柔提示
+            // 1. 顶部居中星银「下拉拉手（Pull Handle）」与克制轻柔提示（充裕垂直留白，绝不拥挤）
             MuseumTopPullHandle(
                 onClick = onTriggerPullDownCamera,
-                modifier = Modifier.padding(top = 6.dp),
+                modifier = Modifier.padding(top = 4.dp),
             )
 
-            // 2. 星空展厅顶栏（左上「人生相机」+ 右上「徽章 N」星光玻璃胶囊）
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // 2. 星空展厅顶栏（左上「人生相机」+ 右上「徽章 N」星光玻璃胶囊，双层纯黑曜石星点安全衬底防撞字）
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 22.dp, vertical = 6.dp),
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
             ) {
-                Column {
+                Column(
+                    modifier = Modifier.drawBehind {
+                        val haloR = maxOf(size.width * 0.78f, size.height * 1.35f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color(0xFF010102).copy(alpha = 0.76f),
+                                    Color(0xFF010102).copy(alpha = 0.36f),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(size.width * 0.44f, size.height * 0.50f),
+                                radius = haloR,
+                            ),
+                            radius = haloR,
+                            center = Offset(size.width * 0.44f, size.height * 0.50f),
+                        )
+                    },
+                ) {
                     Text(
                         text = "人生相机",
                         color = Color(0xFFF6F7FB),
@@ -414,9 +433,26 @@ fun MuseumGalleryScreen(
                     unlockedCount = unlockedBadgeCount,
                     pulseNonce = brassBadgePulseNonce,
                     onClick = onOpenRelicBox,
-                    modifier = Modifier.onGloballyPositioned { coords ->
-                        onBrassBadgeAnchorChanged(coords.boundsInRoot().center)
-                    },
+                    modifier = Modifier
+                        .drawBehind {
+                            val haloR = maxOf(size.width * 0.85f, size.height * 1.45f)
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color(0xFF010102).copy(alpha = 0.72f),
+                                        Color(0xFF010102).copy(alpha = 0.28f),
+                                        Color.Transparent,
+                                    ),
+                                    center = center,
+                                    radius = haloR,
+                                ),
+                                radius = haloR,
+                                center = center,
+                            )
+                        }
+                        .onGloballyPositioned { coords ->
+                            onBrassBadgeAnchorChanged(coords.boundsInRoot().center)
+                        },
                 )
             }
 
@@ -477,11 +513,13 @@ fun MuseumGalleryScreen(
                         val matTheme = ExhibitMatTheme.resolve(record.matTheme, defaultStyle)
 
                         val tx = CylindricalWallPhysics.computeTranslationXPx(delta, stageWidthPx)
+                        val tyDp = CylindricalWallPhysics.computeVerticalArcOffsetDp(delta)
                         val rotY = CylindricalWallPhysics.computeRotationYDeg(delta)
                         val scale = CylindricalWallPhysics.computeScale(delta)
                         val blurDp = CylindricalWallPhysics.computeBlurDp(delta)
                         val dimAlpha = CylindricalWallPhysics.computeDepthDimAlpha(delta)
                         val rimGlowAlpha = CylindricalWallPhysics.computeSideRimGlowAlpha(delta)
+                        val wallContactShadowAlpha = CylindricalWallPhysics.computeWallContactShadowAlpha(delta)
                         val z = CylindricalWallPhysics.computeZIndex(delta)
                         val plaqueAlpha = (1f - absDelta * 0.85f).coerceIn(0f, 1f)
                         val isDeveloping = record.id == developingRecordId && developProgress < 0.999f
@@ -496,8 +534,8 @@ fun MuseumGalleryScreen(
                                 .graphicsLayer {
                                     cameraDistance = CylindricalWallPhysics.CAMERA_DISTANCE_FACTOR * density.density
                                     translationX = tx + if (memories.size <= 1) singleOverscrollX.value else 0f
-                                    // 沿环形弯曲墙面自然下沉少许透视弧度，让左右画框紧密贴合弯曲展墙
-                                    translationY = absDelta * absDelta * 7.dp.toPx()
+                                    // 沿环形弯曲墙面自然下沉透视弧度，让左右画框紧密贴合弯曲展墙
+                                    translationY = tyDp.dp.toPx()
                                     rotationY = rotY
                                     scaleX = scale
                                     scaleY = scale
@@ -515,71 +553,111 @@ fun MuseumGalleryScreen(
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.drawWithContent {
-                                    drawContent()
-                                    if (dimAlpha > 0.005f) {
-                                        // 方向性 3D 圆柱景深暗角：外侧退后缘更深、朝向观众的露边内缘更通透
-                                        val nearAlpha = (dimAlpha * 0.72f).coerceIn(0f, 0.45f)
-                                        val farAlpha = (dimAlpha * 1.18f).coerceIn(0f, 0.52f)
-                                        val dimColors = if (delta < 0f) {
-                                            listOf(
-                                                CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = farAlpha),
-                                                CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = dimAlpha),
-                                                CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = nearAlpha),
-                                            )
-                                        } else {
-                                            listOf(
-                                                CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = nearAlpha),
-                                                CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = dimAlpha),
-                                                CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = farAlpha),
+                                modifier = Modifier
+                                    .drawBehind {
+                                        // 贴合环形曲墙的定向深暗贴墙投影（外侧退后墙缝方向加厚压深，令画框“钉”在曲墙上而非悬浮卡片）
+                                        if (wallContactShadowAlpha > 0.005f) {
+                                            val shiftDir = if (delta < 0f) -1f else 1f
+                                            val padX = 14.dp.toPx()
+                                            val padY = 10.dp.toPx()
+                                            val shadowOffsetX = shiftDir * 12.dp.toPx() * absDelta.coerceAtMost(1.1f)
+                                            val shadowOffsetY = 6.dp.toPx() * absDelta.coerceAtMost(1.1f)
+                                            val shadowBrush = if (delta < 0f) {
+                                                Brush.horizontalGradient(
+                                                    colorStops = arrayOf(
+                                                        0.00f to Color(0xFF010102).copy(alpha = wallContactShadowAlpha),
+                                                        0.36f to Color(0xFF010102).copy(alpha = wallContactShadowAlpha * 0.72f),
+                                                        0.78f to Color(0xFF010102).copy(alpha = wallContactShadowAlpha * 0.24f),
+                                                        1.00f to Color.Transparent,
+                                                    ),
+                                                )
+                                            } else {
+                                                Brush.horizontalGradient(
+                                                    colorStops = arrayOf(
+                                                        0.00f to Color.Transparent,
+                                                        0.22f to Color(0xFF010102).copy(alpha = wallContactShadowAlpha * 0.24f),
+                                                        0.64f to Color(0xFF010102).copy(alpha = wallContactShadowAlpha * 0.72f),
+                                                        1.00f to Color(0xFF010102).copy(alpha = wallContactShadowAlpha),
+                                                    ),
+                                                )
+                                            }
+                                            drawRoundRect(
+                                                brush = shadowBrush,
+                                                topLeft = Offset(shadowOffsetX - padX * 0.5f, shadowOffsetY - padY * 0.25f),
+                                                size = androidx.compose.ui.geometry.Size(
+                                                    size.width + padX,
+                                                    size.height + padY,
+                                                ),
+                                                cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
                                             )
                                         }
-                                        drawRect(
-                                            brush = Brush.horizontalGradient(colors = dimColors),
-                                        )
                                     }
-                                    if (rimGlowAlpha > 0.005f) {
-                                        // 弯曲退后画框朝向观众一侧的极细微星银漫反射边光
-                                        val rimColor = Color(0xFFCFE4FF).copy(alpha = rimGlowAlpha)
-                                        val rimBrush = if (delta < 0f) {
-                                            Brush.horizontalGradient(
-                                                colorStops = arrayOf(
-                                                    0.00f to Color.Transparent,
-                                                    0.78f to Color.Transparent,
-                                                    0.94f to rimColor.copy(alpha = rimGlowAlpha * 0.45f),
-                                                    1.00f to rimColor,
-                                                ),
-                                            )
-                                        } else {
-                                            Brush.horizontalGradient(
-                                                colorStops = arrayOf(
-                                                    0.00f to rimColor,
-                                                    0.06f to rimColor.copy(alpha = rimGlowAlpha * 0.45f),
-                                                    0.22f to Color.Transparent,
-                                                    1.00f to Color.Transparent,
-                                                ),
+                                    .drawWithContent {
+                                        drawContent()
+                                        if (dimAlpha > 0.005f) {
+                                            // 方向性 3D 圆柱曲率景深暗角：贴墙外侧缘重度压暗融入弯曲墙影，朝向观众的内侧露边保持通透
+                                            val nearAlpha = (dimAlpha * 0.62f).coerceIn(0f, 0.40f)
+                                            val midAlpha = (dimAlpha * 1.05f).coerceIn(0f, 0.48f)
+                                            val farAlpha = (dimAlpha * 1.62f).coerceIn(0f, 0.68f)
+                                            val dimColors = if (delta < 0f) {
+                                                listOf(
+                                                    CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = farAlpha),
+                                                    CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = midAlpha),
+                                                    CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = nearAlpha),
+                                                )
+                                            } else {
+                                                listOf(
+                                                    CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = nearAlpha),
+                                                    CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = midAlpha),
+                                                    CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = farAlpha),
+                                                )
+                                            }
+                                            drawRect(
+                                                brush = Brush.horizontalGradient(colors = dimColors),
                                             )
                                         }
-                                        drawRect(brush = rimBrush)
-                                    }
-                                    // 居中 3D 画框承接穹顶射灯锥形聚光：顶部边框倒角极细腻暖白受光微辉
-                                    val centerSpotlightWeight = (1f - absDelta * 2.2f).coerceIn(0f, 1f)
-                                    if (centerSpotlightWeight > 0.01f) {
-                                        val topGlintH = (size.height * 0.14f).coerceAtLeast(12.dp.toPx())
-                                        drawRect(
-                                            brush = Brush.verticalGradient(
-                                                colors = listOf(
-                                                    Color(0xFFFFF6E8).copy(alpha = 0.095f * centerSpotlightWeight),
-                                                    Color(0xFFFFF6E8).copy(alpha = 0.024f * centerSpotlightWeight),
-                                                    Color.Transparent,
+                                        if (rimGlowAlpha > 0.005f) {
+                                            // 弯曲退后画框朝向观众一侧的极细微星银漫反射边光
+                                            val rimColor = Color(0xFFCFE4FF).copy(alpha = rimGlowAlpha)
+                                            val rimBrush = if (delta < 0f) {
+                                                Brush.horizontalGradient(
+                                                    colorStops = arrayOf(
+                                                        0.00f to Color.Transparent,
+                                                        0.78f to Color.Transparent,
+                                                        0.94f to rimColor.copy(alpha = rimGlowAlpha * 0.45f),
+                                                        1.00f to rimColor,
+                                                    ),
+                                                )
+                                            } else {
+                                                Brush.horizontalGradient(
+                                                    colorStops = arrayOf(
+                                                        0.00f to rimColor,
+                                                        0.06f to rimColor.copy(alpha = rimGlowAlpha * 0.45f),
+                                                        0.22f to Color.Transparent,
+                                                        1.00f to Color.Transparent,
+                                                    ),
+                                                )
+                                            }
+                                            drawRect(brush = rimBrush)
+                                        }
+                                        // 居中 3D 画框承接穹顶射灯锥形聚光：顶部边框倒角极细腻暖白受光微辉
+                                        val centerSpotlightWeight = (1f - absDelta * 2.2f).coerceIn(0f, 1f)
+                                        if (centerSpotlightWeight > 0.01f) {
+                                            val topGlintH = (size.height * 0.14f).coerceAtLeast(12.dp.toPx())
+                                            drawRect(
+                                                brush = Brush.verticalGradient(
+                                                    colors = listOf(
+                                                        Color(0xFFFFF6E8).copy(alpha = 0.095f * centerSpotlightWeight),
+                                                        Color(0xFFFFF6E8).copy(alpha = 0.024f * centerSpotlightWeight),
+                                                        Color.Transparent,
+                                                    ),
+                                                    startY = 0f,
+                                                    endY = topGlintH,
                                                 ),
-                                                startY = 0f,
-                                                endY = topGlintH,
-                                            ),
-                                            size = androidx.compose.ui.geometry.Size(size.width, topGlintH),
-                                        )
-                                    }
-                                },
+                                                size = androidx.compose.ui.geometry.Size(size.width, topGlintH),
+                                            )
+                                        }
+                                    },
                             ) {
                                 MuseumArtworkFrame(
                                     record = record,
@@ -805,37 +883,37 @@ private fun MuseumTopPullHandle(
             .pointerInput(Unit) {
                 detectTapGestures { onClick() }
             }
-            .padding(horizontal = 24.dp, vertical = 5.dp),
+            .padding(horizontal = 24.dp, vertical = 4.dp),
     ) {
         // 极简星银下拉横条
-        Canvas(modifier = Modifier.size(width = 40.dp, height = 4.dp)) {
+        Canvas(modifier = Modifier.size(width = 34.dp, height = 3.5.dp)) {
             val r = size.height * 0.5f
             drawRoundRect(
-                color = Color(0xFF4C4F5A),
+                color = Color(0xFF565A66).copy(alpha = 0.88f),
                 cornerRadius = CornerRadius(r, r),
             )
         }
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(4.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.5.dp),
         ) {
             Text(
                 text = "下拉拍一张～",
-                color = Color(0xFFA5AEBE),
-                fontSize = 10.sp,
-                letterSpacing = 0.6.sp,
+                color = Color(0xFF8C94A6).copy(alpha = 0.86f),
+                fontSize = 9.5.sp,
+                letterSpacing = 0.75.sp,
             )
-            Canvas(modifier = Modifier.size(width = 7.dp, height = 4.5.dp)) {
+            Canvas(modifier = Modifier.size(width = 6.5.dp, height = 4.dp)) {
                 val p = Path().apply {
-                    moveTo(0.8.dp.toPx(), 1.dp.toPx())
-                    lineTo(size.width * 0.5f, size.height - 1.dp.toPx())
-                    lineTo(size.width - 0.8.dp.toPx(), 1.dp.toPx())
+                    moveTo(0.8.dp.toPx(), 0.8.dp.toPx())
+                    lineTo(size.width * 0.5f, size.height - 0.8.dp.toPx())
+                    lineTo(size.width - 0.8.dp.toPx(), 0.8.dp.toPx())
                 }
                 drawPath(
                     path = p,
-                    color = Color(0xFFFF6B3D),
-                    style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    color = Color(0xFFFF6B3D).copy(alpha = 0.82f),
+                    style = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             }
         }
@@ -1075,11 +1153,13 @@ internal object CylindricalWallPhysics {
     const val MAX_BLUR_DP: Float = 8f
     const val MAX_DEPTH_DIM_ALPHA: Float = 0.34f
     const val MAX_SIDE_RIM_GLOW_ALPHA: Float = 0.22f
+    const val MAX_WALL_CONTACT_SHADOW_ALPHA: Float = 0.58f
+    const val MAX_VERTICAL_ARC_OFFSET_DP: Float = 10f
     const val MAX_OVERSCROLL_SLOTS: Float = 0.22f
     const val FRAME_WIDTH_FRACTION: Float = 0.76f
     const val CYLINDER_RADIUS_WIDTH_RATIO: Float = 1.035f
     const val DRAG_STEP_WIDTH_RATIO: Float = 0.62f
-    const val CAMERA_DISTANCE_FACTOR: Float = 14f
+    const val CAMERA_DISTANCE_FACTOR: Float = 8.5f
     const val FLING_VELOCITY_THRESHOLD_PX: Float = 480f
 
     val DEPTH_DIM_COLOR: Color = Color(0xFF020204)
@@ -1107,7 +1187,24 @@ internal object CylindricalWallPhysics {
 
     fun computeScale(delta: Float): Float {
         val t = abs(delta).coerceIn(0f, 1.25f)
-        return (1f - (1f - SIDE_SCALE) * t).coerceIn(0.72f, 1f)
+        // 非线性圆柱景深缩放：居中保持充沛张力，沿弧面弯折至两侧加速收深（t = 1 时严格落位 SIDE_SCALE = 0.82f）
+        val curved = t * (0.62f + 0.38f * t.coerceAtMost(1f))
+        return (1f - (1f - SIDE_SCALE) * curved).coerceIn(0.70f, 1f)
+    }
+
+    /** 侧框沿环形弯曲墙面自然下沉的垂直弧度偏移（dp），增强贴墙弧面透视感。 */
+    fun computeVerticalArcOffsetDp(delta: Float): Float {
+        val t = abs(delta).coerceIn(0f, 1.25f)
+        return (t * t * MAX_VERTICAL_ARC_OFFSET_DP).coerceIn(0f, 16f)
+    }
+
+    /** 侧框外侧边缘贴合曲墙的定向深暗投影强度（居中严格为 0，随弯折深度平滑增强）。 */
+    fun computeWallContactShadowAlpha(delta: Float): Float {
+        val absD = abs(delta)
+        if (absD <= 0.05f) return 0f
+        val norm = ((absD - 0.05f) / 0.95f).coerceIn(0f, 1f)
+        val smooth = norm * (0.40f + 0.60f * norm)
+        return (smooth * MAX_WALL_CONTACT_SHADOW_ALPHA).coerceIn(0f, MAX_WALL_CONTACT_SHADOW_ALPHA)
     }
 
     fun computeBlurDp(delta: Float): Float {

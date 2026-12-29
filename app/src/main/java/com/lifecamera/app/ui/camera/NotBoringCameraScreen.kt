@@ -630,6 +630,29 @@ internal object ProZoomSliderContract {
     const val TOUCH_HOTZONE_EXTRA_END_DP: Float = 14f
     const val TOUCH_HOTZONE_EXTRA_VERTICAL_DP: Float = 8f
 
+    /** 变焦浮显胶囊松手后柔和驻留时长（900ms）与纯缩放/位移收隐时长（严禁透明渐隐） */
+    const val ZOOM_CAPSULE_HOLD_AFTER_STOP_MS: Long = 900L
+    const val ZOOM_CAPSULE_HIDE_DURATION_MS: Int = 220
+
+    /** CameraX 底层硬件变焦派发节流阈值：防止 120Hz 拖动高频抢占多摄切换管线导致预览闪暗 */
+    const val HARDWARE_ZOOM_THROTTLE_MS: Long = 24L
+    const val HARDWARE_ZOOM_MIN_DELTA: Float = 0.06f
+    const val HARDWARE_ZOOM_EPSILON: Float = 0.004f
+
+    fun shouldDispatchHardwareZoom(
+        lastDispatchedRatio: Float,
+        targetRatio: Float,
+        elapsedMs: Long,
+        force: Boolean = false,
+    ): Boolean {
+        if (lastDispatchedRatio.isNaN()) return true
+        val delta = abs(targetRatio - lastDispatchedRatio)
+        if (delta < HARDWARE_ZOOM_EPSILON) return false
+        if (force) return true
+        if (elapsedMs >= HARDWARE_ZOOM_THROTTLE_MS) return true
+        return delta >= HARDWARE_ZOOM_MIN_DELTA && elapsedMs >= HARDWARE_ZOOM_THROTTLE_MS / 2L
+    }
+
     fun progressFromRatio(
         ratio: Float,
         minZoom: Float,
@@ -1300,9 +1323,9 @@ internal fun ProVerticalZoomRulerHud(
 }
 
 /**
- * 拖拽变焦时浮现的高对比度实时变焦倍率与等效焦距胶囊（例如 `2.4× · 58mm`）：
+ * 拖拽或点按变焦时浮现的高对比度实时变焦倍率与等效焦距胶囊（例如 `2.4× · 58mm`）：
  * - 纯黑曜石磨砂底色 + 暖琥珀金属微描边，确保在任意明暗取景画面下 100% 清晰可读；
- * - 由 `zoomHudAnim` 物理弹簧/曲线直驱 `graphicsLayer` 缩放与位移浮现，松手后自然收隐（零 fadeIn/fadeOut）。
+ * - 停止操作后柔和驻留 900ms，全程由 `zoomCapsuleAnim` 直驱 `graphicsLayer` 纯缩放与位移物理进出场（零渐隐）。
  */
 @Composable
 internal fun ProFloatingZoomCapsuleHud(
@@ -1318,16 +1341,17 @@ internal fun ProFloatingZoomCapsuleHud(
         modifier = modifier
             .graphicsLayer {
                 val p = progressProvider().coerceIn(0f, 1f)
-                val s = 0.88f + 0.12f * p
+                // 纯缩放/位移物理过渡：尾段自然收束至 0 比例彻底隐匿，严禁透明度渐隐
+                val tailCollapse = (p / 0.16f).coerceIn(0f, 1f)
+                val s = (0.72f + 0.28f * p) * tailCollapse
                 scaleX = s
                 scaleY = s
-                translationY = (1f - p) * 14f
-                alpha = p
+                translationY = (1f - p) * 18.dp.toPx()
             }
             .clip(RoundedCornerShape(999.dp))
-            .background(Color(0xFF06070A).copy(alpha = 0.92f))
-            .border(0.9.dp, ProPalette.AmberGoldHud.copy(alpha = 0.80f), RoundedCornerShape(999.dp))
-            .padding(horizontal = 13.dp, vertical = 6.dp),
+            .background(Color(0xFF06070A).copy(alpha = 0.94f))
+            .border(0.95.dp, ProPalette.AmberGoldHud.copy(alpha = 0.84f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 14.dp, vertical = 6.5.dp),
     ) {
         Box(
             modifier = Modifier

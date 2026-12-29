@@ -149,6 +149,8 @@ class CameraHardwareSession(
     private var imageCapture: ImageCapture? = null
     private var boundProvider: ProcessCameraProvider? = null
     private var bindGeneration: Long = 0L
+    private var lastDispatchedHwZoom: Float = Float.NaN
+    private var lastZoomDispatchAtMs: Long = 0L
 
     val currentStyle: FilmStyle
         get() = FilmStyle.entries[styleIndex.coerceIn(0, FilmStyle.entries.lastIndex)]
@@ -223,15 +225,42 @@ class CameraHardwareSession(
         }
         zoomRange = uiMin..uiMax
         zoomRatio = zoomRatio.coerceIn(zoomRange.start, zoomRange.endInclusive)
+        lastDispatchedHwZoom = Float.NaN
+        lastZoomDispatchAtMs = 0L
         val hwClamped = zoomRatio.coerceIn(hardwareZoomRange.start, hardwareZoomRange.endInclusive)
-        runCatching { boundCamera?.cameraControl?.setZoomRatio(hwClamped) }
+        dispatchHardwareZoom(hwClamped, force = true)
     }
 
-    fun updateZoom(ratio: Float) {
+    fun updateZoom(ratio: Float, forceHardwareSync: Boolean = false) {
         val clamped = ratio.coerceIn(zoomRange.start, zoomRange.endInclusive)
         zoomRatio = clamped
         val hwClamped = clamped.coerceIn(hardwareZoomRange.start, hardwareZoomRange.endInclusive)
-        runCatching { boundCamera?.cameraControl?.setZoomRatio(hwClamped) }
+        dispatchHardwareZoom(hwClamped, force = forceHardwareSync)
+    }
+
+    /** 拖拽结束时强制同步最终硬件焦段，确保松手定格 100% 精准。 */
+    fun flushPendingZoom() {
+        val hwClamped = zoomRatio.coerceIn(hardwareZoomRange.start, hardwareZoomRange.endInclusive)
+        dispatchHardwareZoom(hwClamped, force = true)
+    }
+
+    private fun dispatchHardwareZoom(hwClamped: Float, force: Boolean) {
+        val cam = boundCamera ?: return
+        val nowMs = runCatching { android.os.SystemClock.elapsedRealtime() }
+            .getOrElse { System.currentTimeMillis() }
+        val elapsedMs = if (lastZoomDispatchAtMs == 0L) Long.MAX_VALUE else (nowMs - lastZoomDispatchAtMs).coerceAtLeast(0L)
+        if (!ProZoomSliderContract.shouldDispatchHardwareZoom(
+                lastDispatchedRatio = lastDispatchedHwZoom,
+                targetRatio = hwClamped,
+                elapsedMs = elapsedMs,
+                force = force,
+            )
+        ) {
+            return
+        }
+        lastDispatchedHwZoom = hwClamped
+        lastZoomDispatchAtMs = nowMs
+        runCatching { cam.cameraControl.setZoomRatio(hwClamped) }
     }
 
     /**
@@ -256,7 +285,7 @@ class CameraHardwareSession(
         val step = if (direction >= 0) 1 else -1
         val nextIdx = ((nearestIdx + step) % effectivePresets.size + effectivePresets.size) % effectivePresets.size
         val target = effectivePresets[nextIdx]
-        updateZoom(target)
+        updateZoom(target, forceHardwareSync = true)
         return zoomRatio
     }
 
@@ -444,6 +473,8 @@ class CameraHardwareSession(
         boundCamera = null
         imageCapture = null
         boundOwner = CameraSurfaceOwner.NONE
+        lastDispatchedHwZoom = Float.NaN
+        lastZoomDispatchAtMs = 0L
     }
 
     fun takePicture(
