@@ -15,6 +15,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -66,14 +71,22 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
@@ -82,10 +95,12 @@ import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.PhotoRating
 import com.lifecamera.app.shaders.starlightHeadlinerBackground
 import com.lifecamera.app.ui.theme.LifeFonts
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.hypot
 import kotlin.math.sin
 
 private val GalleryPaperBg = Color(0xFF010103)
@@ -111,6 +126,7 @@ private val AccentSakuraPink = Color(0xFFF2A2B4)
 enum class ExhibitMatTheme(
     val key: String,
     val displayLabel: String,
+    val materialLabel: String,
     val frameStyle: MuseumFrameStyle,
     val swatchColor: Color,
     val matTint: Color,
@@ -121,6 +137,7 @@ enum class ExhibitMatTheme(
     CREAM_OAK(
         key = MemoryRecord.MAT_THEME_CREAM_OAK,
         displayLabel = "星夜胡桃木",
+        materialLabel = "黑胡桃实木",
         frameStyle = MuseumFrameStyle.WALNUT,
         swatchColor = Color(0xFF8C6440),
         matTint = Color(0xFF161417),
@@ -131,8 +148,9 @@ enum class ExhibitMatTheme(
     PURE_MINIMAL(
         key = MemoryRecord.MAT_THEME_PURE_MINIMAL,
         displayLabel = "极简冷白卡纸",
+        materialLabel = "哑光黑曜石",
         frameStyle = MuseumFrameStyle.MATTE_EBONY,
-        swatchColor = Color(0xFFE6ECF5),
+        swatchColor = Color(0xFF2B2D34),
         matTint = Color(0xFFF2F5FA),
         matWarmth = 0.0f,
         pageTint = Color(0xFF050507),
@@ -141,8 +159,9 @@ enum class ExhibitMatTheme(
     MINT_SALT(
         key = MemoryRecord.MAT_THEME_MINT_SALT,
         displayLabel = "月光薄荷",
+        materialLabel = "拉丝香槟青铜",
         frameStyle = MuseumFrameStyle.BRUSHED_BRONZE,
-        swatchColor = Color(0xFF4BE3C1),
+        swatchColor = Color(0xFFBAA68A),
         matTint = Color(0xFF10191B),
         matWarmth = -0.02f,
         pageTint = Color(0xFF040809),
@@ -158,6 +177,20 @@ enum class ExhibitMatTheme(
                 MuseumFrameStyle.MATTE_EBONY -> PURE_MINIMAL
                 MuseumFrameStyle.BRUSHED_BRONZE -> MINT_SALT
             }
+        }
+
+        fun fromFrameStyleKey(frameStyleKey: String?): ExhibitMatTheme? {
+            return when (frameStyleKey?.trim()?.uppercase(Locale.US)) {
+                MemoryRecord.FRAME_STYLE_WALNUT -> CREAM_OAK
+                MemoryRecord.FRAME_STYLE_MATTE_EBONY -> PURE_MINIMAL
+                MemoryRecord.FRAME_STYLE_BRUSHED_BRONZE -> MINT_SALT
+                else -> null
+            }
+        }
+
+        fun resolveForRecord(record: MemoryRecord, fallbackFrame: MuseumFrameStyle): ExhibitMatTheme {
+            fromFrameStyleKey(record.frameStyle)?.let { return it }
+            return resolve(record.matTheme, fallbackFrame)
         }
     }
 }
@@ -319,6 +352,10 @@ fun MuseumExhibitDetailScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val scrollState = rememberScrollState()
+
     var isEditing by remember(record.id) { mutableStateOf(false) }
     var draftTitle by remember(record.id) { mutableStateOf(record.title) }
     var draftNote by remember(record.id) { mutableStateOf(record.note) }
@@ -339,11 +376,58 @@ fun MuseumExhibitDetailScreen(
         )
     }
     var currentMatTheme by remember(record.id, frameStyle) {
-        mutableStateOf(ExhibitMatTheme.resolve(record.matTheme, frameStyle))
+        mutableStateOf(ExhibitMatTheme.resolveForRecord(record, frameStyle))
+    }
+
+    // 光学放大镜状态（双指捏合 1.0×~3.5× + 双击触点锚点 1.0×↔2.25× + 边界钳位平移）
+    val loupeScale = remember(record.id) { Animatable(ExhibitLoupeContract.MIN_SCALE) }
+    val loupeOffsetX = remember(record.id) { Animatable(0f) }
+    val loupeOffsetY = remember(record.id) { Animatable(0f) }
+    var artworkSizePx by remember(record.id) { mutableStateOf(IntSize.Zero) }
+    val isLoupeZoomed = loupeScale.value > ExhibitLoupeContract.ZOOM_ACTIVE_THRESHOLD
+
+    // 顶部下拉弹性退回画廊物理状态（仅未放大、非编辑且滚动归顶时激活）
+    val pullDismissDragPx = remember(record.id) { Animatable(0f) }
+    val dismissThresholdPx = with(density) { ExhibitLoupeContract.DEFAULT_DISMISS_THRESHOLD_DP.dp.toPx() }
+    val pullDismissFeedback = ExhibitLoupeContract.computePullToDismissFeedback(
+        dragDownPx = pullDismissDragPx.value,
+        thresholdPx = dismissThresholdPx,
+        isZoomed = isLoupeZoomed || isEditing,
+        isAtScrollTop = scrollState.value == 0,
+    )
+
+    // 保存成功物理弹簧微反馈（纯 graphicsLayer，零 fadeIn/fadeOut）
+    val savedToastProgress = remember(record.id) { Animatable(0f) }
+
+    fun animateLoupeTo(target: ExhibitLoupeState) {
+        val loupeSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 390f)
+        scope.launch { loupeScale.animateTo(target.scale, loupeSpring) }
+        scope.launch { loupeOffsetX.animateTo(target.offsetX, loupeSpring) }
+        scope.launch { loupeOffsetY.animateTo(target.offsetY, loupeSpring) }
+    }
+
+    fun resetLoupe() {
+        animateLoupeTo(ExhibitLoupeState(ExhibitLoupeContract.MIN_SCALE, 0f, 0f))
+    }
+
+    // 进入编辑态时自动退出放大检视与下拉退回偏移，避免键盘与手势冲突
+    LaunchedEffect(isEditing) {
+        if (isEditing) {
+            resetLoupe()
+            pullDismissDragPx.snapTo(0f)
+        }
     }
 
     // 当外部持久化记录刷新时，在非编辑态同步草稿状态
-    LaunchedEffect(record.title, record.note, record.stampText, record.editorialLayout, record.matTheme, isEditing) {
+    LaunchedEffect(
+        record.title,
+        record.note,
+        record.stampText,
+        record.editorialLayout,
+        record.matTheme,
+        record.frameStyle,
+        isEditing,
+    ) {
         if (!isEditing) {
             draftTitle = record.title
             draftNote = record.note
@@ -355,7 +439,7 @@ fun MuseumExhibitDetailScreen(
             } else {
                 MemoryRecord.EDITORIAL_LAYOUT_HORIZONTAL
             }
-            currentMatTheme = ExhibitMatTheme.resolve(record.matTheme, frameStyle)
+            currentMatTheme = ExhibitMatTheme.resolveForRecord(record, frameStyle)
         }
     }
 
@@ -366,10 +450,16 @@ fun MuseumExhibitDetailScreen(
             stampText = draftStamp.trim(),
             editorialLayout = currentLayout,
             matTheme = currentMatTheme.key,
+            frameStyle = currentMatTheme.frameStyle.name,
         )
         onSaveRecord(updated)
         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.82f)
         isEditing = false
+        scope.launch {
+            savedToastProgress.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 460f))
+            delay(1300L)
+            savedToastProgress.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 360f))
+        }
     }
 
     fun switchEditorialLayout(nextLayout: String) {
@@ -383,10 +473,15 @@ fun MuseumExhibitDetailScreen(
 
     fun switchMatTheme(nextTheme: ExhibitMatTheme) {
         if (currentMatTheme == nextTheme) return
-        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.72f)
+        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.76f)
         currentMatTheme = nextTheme
         if (!isEditing) {
-            onSaveRecord(record.copy(matTheme = nextTheme.key))
+            onSaveRecord(
+                record.copy(
+                    matTheme = nextTheme.key,
+                    frameStyle = nextTheme.frameStyle.name,
+                ),
+            )
         }
     }
 
@@ -405,10 +500,83 @@ fun MuseumExhibitDetailScreen(
         isEditing = false
     }
 
-    // 编辑态按系统返回键丢弃草稿并退出编辑态（与左上角「取消」一致），鉴赏态返回由宿主平滑飞回展墙原位
-    BackHandler(enabled = isEditing) {
-        cancelEdits()
+    // 系统返回键逐级回退：编辑态先取消编辑，放大检视态先复位 1.0×，再由宿主平滑飞回展墙原位
+    BackHandler(enabled = isEditing || isLoupeZoomed) {
+        when {
+            isEditing -> cancelEdits()
+            isLoupeZoomed -> {
+                tactile.haptic(HapticCue.TICK)
+                resetLoupe()
+            }
+        }
     }
+
+    // 顶部下拉弹性退回画廊嵌套滚动仲裁（仅未放大、非编辑且滚动归顶时承接下拉）
+    val pullDismissNestedScroll = remember(record.id, dismissThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (isLoupeZoomed || isEditing) {
+                    if (pullDismissDragPx.value > 0f) {
+                        scope.launch { pullDismissDragPx.snapTo(0f) }
+                    }
+                    return Offset.Zero
+                }
+                // 已经处于下拉退回状态时，手指上滑先平滑回收下拉偏移再滚动列表
+                if (pullDismissDragPx.value > 0f && available.y < 0f) {
+                    val next = (pullDismissDragPx.value + available.y).coerceAtLeast(0f)
+                    val consumedY = next - pullDismissDragPx.value
+                    scope.launch { pullDismissDragPx.snapTo(next) }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                if (isLoupeZoomed || isEditing || scrollState.value != 0) return Offset.Zero
+                if (available.y > 0f) {
+                    val next = (pullDismissDragPx.value + available.y).coerceAtLeast(0f)
+                    scope.launch { pullDismissDragPx.snapTo(next) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val currentDrag = pullDismissDragPx.value
+                if (currentDrag <= 0.5f) return Velocity.Zero
+                val feedback = ExhibitLoupeContract.computePullToDismissFeedback(
+                    dragDownPx = currentDrag,
+                    thresholdPx = dismissThresholdPx,
+                    isZoomed = isLoupeZoomed || isEditing,
+                    isAtScrollTop = scrollState.value == 0,
+                )
+                val fastDownFlick = available.y > 900f && currentDrag > dismissThresholdPx * 0.45f
+                if (feedback.shouldDismiss || fastDownFlick) {
+                    pullDismissDragPx.snapTo(0f)
+                    onBack()
+                } else {
+                    pullDismissDragPx.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                    )
+                }
+                return available
+            }
+        }
+    }
+
+    // 缩放态策展信息物理退让系数（> 1.02× 时顺滑退隐让出纯黑暗房视野，零 fadeIn/fadeOut）
+    val curatorialRetreat by animateFloatAsState(
+        targetValue = ExhibitLoupeContract.computeCuratorialChromeRetreat(loupeScale.value),
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+        label = "detail_loupe_curatorial_retreat",
+    )
 
     val plateHeader = remember(exhibitNumber, record.stampText, record.timestampMillis, draftStamp, isEditing) {
         VerticalCuratorialLayout.formatPlateHeader(
@@ -479,31 +647,42 @@ fun MuseumExhibitDetailScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            // 劳斯莱斯星空顶丝绒暗幕 + 氛围色柔和洗色
+            // 劳斯莱斯星空顶丝绒暗幕 + 氛围色柔和洗色 + 放大检视时自动压暗进入纯黑暗房视野
             .starlightHeadlinerBackground(
                 timeSeconds = timeSeconds,
                 tiltX = tiltX,
                 tiltY = tiltY,
-                dimAmount = 0.06f,
+                dimAmount = (0.06f + curatorialRetreat * 0.42f + pullDismissFeedback.progress * 0.14f)
+                    .coerceIn(0f, 0.62f),
             )
             .drawBehind {
-                drawRect(color = animatedPageTint.copy(alpha = 0.16f))
+                val pageTintAlpha = (0.16f * (1f - curatorialRetreat * 0.75f)).coerceAtLeast(0.02f)
+                drawRect(color = animatedPageTint.copy(alpha = pageTintAlpha))
             },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    translationY = pullDismissFeedback.dampedTranslationYPx
+                    scaleX = pullDismissFeedback.scale
+                    scaleY = pullDismissFeedback.scale
+                }
+                .nestedScroll(pullDismissNestedScroll)
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
-            // 顶部极简策展工具栏（左：展厅 / 取消；中：横排/竖排机械分段切换；右：编辑 / 完成）
+            // 顶部极简策展工具栏（缩放检视态顺滑上移淡退让出暗房视野）
             MuseumExhibitTopBar(
                 currentLayout = currentLayout,
                 isEditing = isEditing,
                 onBack = {
                     if (isEditing) {
                         cancelEdits()
+                    } else if (isLoupeZoomed) {
+                        tactile.haptic(HapticCue.TICK)
+                        resetLoupe()
                     } else {
                         onBack()
                     }
@@ -517,113 +696,345 @@ fun MuseumExhibitDetailScreen(
                         isEditing = true
                     }
                 },
+                modifier = Modifier.graphicsLayer {
+                    alpha = (1f - curatorialRetreat).coerceIn(0f, 1f)
+                    translationY = -curatorialRetreat * 18.dp.toPx()
+                },
             )
 
             // 顶部极细清透分割线
-            EditorialHairlineDivider(modifier = Modifier.padding(horizontal = 24.dp))
+            EditorialHairlineDivider(
+                modifier = Modifier
+                    .padding(horizontal = 24.dp)
+                    .graphicsLayer {
+                        alpha = (1f - curatorialRetreat).coerceIn(0f, 1f)
+                    },
+            )
 
-            // 展品主体与高雅图文排版区
+            // 展品主体与高雅图文排版区（放大检视态锁定页面纵向滚动，零手势冲突）
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scrollState, enabled = !isLoupeZoomed)
                     .padding(horizontal = 24.dp),
             ) {
                 Spacer(modifier = Modifier.height(animatedTopSpacerDp))
 
-                // Shared Element 承接的博物馆 3D 装裱画框（key 与展墙完全一致）
-                MuseumArtworkFrame(
-                    record = record,
-                    frameStyle = currentMatTheme.frameStyle,
-                    tiltX = tiltX,
-                    tiltY = tiltY,
-                    onEmptyFrameClick = {},
-                    widthFraction = animatedFrameWidthFraction,
-                    matTintColor = animatedMatTint,
-                    matWarmth = animatedMatWarmth,
-                    developTimeSeconds = timeSeconds,
-                    sharedTransitionScope = sharedTransitionScope,
-                    animatedVisibilityScope = animatedVisibilityScope,
-                )
+                // 光学放大镜容器：承接双指捏合（1.0×~3.5×）、双击锚点缩放（1.0×↔2.25×）与边界钳位阻尼拖拽
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(if (isLoupeZoomed) 12f else 1f)
+                        .onSizeChanged { artworkSizePx = it }
+                        .pointerInput(record.id, isEditing) {
+                            if (isEditing) return@pointerInput
+                            detectTapGestures(
+                                onDoubleTap = { tapOffset ->
+                                    val w = artworkSizePx.width.toFloat().coerceAtLeast(1f)
+                                    val h = artworkSizePx.height.toFloat().coerceAtLeast(1f)
+                                    val target = ExhibitLoupeContract.computeDoubleTapTarget(
+                                        tapX = tapOffset.x,
+                                        tapY = tapOffset.y,
+                                        contentWidth = w,
+                                        contentHeight = h,
+                                        currentScale = loupeScale.value,
+                                    )
+                                    tactile.haptic(HapticCue.TICK)
+                                    animateLoupeTo(target)
+                                },
+                            )
+                        }
+                        .pointerInput(record.id, isEditing) {
+                            if (isEditing) return@pointerInput
+                            val touchSlop = viewConfiguration.touchSlop
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var gestureActive = false
+                                var panAccumX = 0f
+                                var panAccumY = 0f
+                                var currentS = loupeScale.value
+                                var currentX = loupeOffsetX.value
+                                var currentY = loupeOffsetY.value
 
-                if (!isEditing) {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    // 照片下方干净优雅展示：7 格等宽极细评级刻度标尺 + 右侧极简等级名，轻触柔和展开 4 维微光条与简评
-                    PhotoRatingScaleSection(
-                        rating = record.rating,
-                        timeSeconds = timeSeconds,
-                        tactile = tactile,
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    // 一键切换 3 款星夜质感画框/卡纸氛围色
-                    ExhibitMatThemeSelectorRow(
-                        selectedTheme = currentMatTheme,
-                        onSelectTheme = { switchMatTheme(it) },
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                } else {
-                    Spacer(modifier = Modifier.height(22.dp))
-                }
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressedChanges = event.changes.filter { it.pressed }
+                                    if (pressedChanges.isEmpty()) {
+                                        if (gestureActive) {
+                                            val w = artworkSizePx.width.toFloat().coerceAtLeast(1f)
+                                            val h = artworkSizePx.height.toFloat().coerceAtLeast(1f)
+                                            val snapTarget = ExhibitLoupeContract.computeReleaseSnapTarget(
+                                                scale = currentS,
+                                                offsetX = currentX,
+                                                offsetY = currentY,
+                                                contentWidth = w,
+                                                contentHeight = h,
+                                            )
+                                            animateLoupeTo(snapTarget)
+                                        }
+                                        break
+                                    }
 
-                if (isEditing) {
-                    // 克制高雅的就地编辑卡片（无弹窗、无蓝色系统下划线）
-                    MuseumExhibitEditorCard(
-                        title = draftTitle,
-                        onTitleChange = { draftTitle = it },
-                        note = draftNote,
-                        onNoteChange = { draftNote = it },
-                        stampText = draftStamp,
-                        onStampTextChange = { draftStamp = it },
-                        currentLayout = currentLayout,
-                        onDone = { commitEdits() },
-                        onDelete = if (onDeleteRecord != null) {
-                            {
-                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
-                                onDeleteRecord(record)
+                                    val w = artworkSizePx.width.toFloat().coerceAtLeast(1f)
+                                    val h = artworkSizePx.height.toFloat().coerceAtLeast(1f)
+
+                                    if (pressedChanges.size >= 2) {
+                                        // 双指捏合：独占事件，同步缩放与质心平移
+                                        gestureActive = true
+                                        val zoomChange = event.calculateZoom()
+                                        val pan = event.calculatePan()
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+                                        val updated = ExhibitLoupeContract.computePinchUpdate(
+                                            currentScale = currentS,
+                                            currentOffsetX = currentX,
+                                            currentOffsetY = currentY,
+                                            zoomChange = zoomChange,
+                                            panX = pan.x,
+                                            panY = pan.y,
+                                            centroidX = centroid.x,
+                                            centroidY = centroid.y,
+                                            contentWidth = w,
+                                            contentHeight = h,
+                                        )
+                                        currentS = updated.scale
+                                        currentX = updated.offsetX
+                                        currentY = updated.offsetY
+                                        event.changes.forEach { it.consume() }
+                                        scope.launch {
+                                            loupeScale.snapTo(currentS)
+                                            loupeOffsetX.snapTo(currentX)
+                                            loupeOffsetY.snapTo(currentY)
+                                        }
+                                    } else if (currentS > ExhibitLoupeContract.ZOOM_ACTIVE_THRESHOLD) {
+                                        // 已放大态单指拖拽平移：越过 touchSlop 后独占拖拽，不干扰双击
+                                        val pan = event.calculatePan()
+                                        panAccumX += pan.x
+                                        panAccumY += pan.y
+                                        if (!gestureActive && hypot(panAccumX, panAccumY) > touchSlop) {
+                                            gestureActive = true
+                                        }
+                                        if (gestureActive) {
+                                            val updated = ExhibitLoupeContract.computePinchUpdate(
+                                                currentScale = currentS,
+                                                currentOffsetX = currentX,
+                                                currentOffsetY = currentY,
+                                                zoomChange = 1f,
+                                                panX = pan.x,
+                                                panY = pan.y,
+                                                centroidX = w * 0.5f,
+                                                centroidY = h * 0.5f,
+                                                contentWidth = w,
+                                                contentHeight = h,
+                                            )
+                                            currentX = updated.offsetX
+                                            currentY = updated.offsetY
+                                            event.changes.forEach { it.consume() }
+                                            scope.launch {
+                                                loupeOffsetX.snapTo(currentX)
+                                                loupeOffsetY.snapTo(currentY)
+                                            }
+                                        }
+                                    }
+                                    // 未放大且单指时绝不消费事件，完整放行页面纵向滚动与顶部下拉弹性退回
+                                }
                             }
-                        } else {
-                            null
+                        }
+                        .graphicsLayer {
+                            scaleX = loupeScale.value
+                            scaleY = loupeScale.value
+                            translationX = loupeOffsetX.value
+                            translationY = loupeOffsetY.value
                         },
-                    )
-                } else if (currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL) {
-                    // 竖排模式：日韩小众杂志竖排内页
-                    VerticalExhibitEditorialSection(
-                        plateHeader = plateHeader,
-                        title = record.title,
-                        note = record.note,
-                        colophon = VerticalCuratorialLayout.formatVerticalColophon(
-                            stampText = record.stampText,
-                            timestampMillis = record.timestampMillis,
-                        ),
-                        matTheme = currentMatTheme,
-                        animatedRibbonColors = animatedRibbonColors,
-                        animatedPageTint = animatedPageTint,
-                        animatedMatTint = animatedMatTint,
-                        onRequestEdit = {
-                            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
-                            isEditing = true
-                        },
-                    )
-                } else {
-                    // 横排模式：首尔/东京小众画册横排内页
-                    HorizontalExhibitEditorialSection(
-                        plateHeader = plateHeader,
-                        title = record.title,
-                        note = record.note,
-                        stampText = record.stampText.ifBlank {
-                            SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(record.timestampMillis))
-                        },
-                        animatedRibbonColors = animatedRibbonColors,
-                        onRequestEdit = {
-                            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
-                            isEditing = true
-                        },
+                ) {
+                    // Shared Element 承接的博物馆 3D 装裱画框（key 与展墙完全一致）
+                    MuseumArtworkFrame(
+                        record = record,
+                        frameStyle = currentMatTheme.frameStyle,
+                        tiltX = if (isLoupeZoomed) 0f else tiltX,
+                        tiltY = if (isLoupeZoomed) 0f else tiltY,
+                        onEmptyFrameClick = {},
+                        widthFraction = animatedFrameWidthFraction,
+                        matTintColor = animatedMatTint,
+                        matWarmth = animatedMatWarmth,
+                        developTimeSeconds = timeSeconds,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope,
                     )
                 }
 
-                Spacer(modifier = Modifier.height(36.dp))
+                // 下方策展区：缩放倍率 > 1.02× 时顺滑物理下移淡退，让出纯黑暗房视野
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = (1f - curatorialRetreat).coerceIn(0f, 1f)
+                            translationY = curatorialRetreat * 32.dp.toPx()
+                        },
+                ) {
+                    if (!isEditing) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        // 3 枚精巧 3D 实体画框 PBR 材质圆钮（黑胡桃实木 / 哑光黑曜石 / 拉丝香槟青铜），轻点即时切换并持久化
+                        ExhibitFrameMaterialSwatchRow(
+                            selectedTheme = currentMatTheme,
+                            onSelectTheme = { switchMatTheme(it) },
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        // 照片下方干净优雅展示：7 格等宽极细评级刻度标尺 + 右侧极简等级名，轻触柔和展开 4 维微光条与简评
+                        PhotoRatingScaleSection(
+                            rating = record.rating,
+                            timeSeconds = timeSeconds,
+                            tactile = tactile,
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                    } else {
+                        Spacer(modifier = Modifier.height(22.dp))
+                    }
+
+                    if (isEditing) {
+                        // 克制高雅的就地编辑卡片（无弹窗、无蓝色系统下划线，含删除二次确认触觉护栏）
+                        MuseumExhibitEditorCard(
+                            recordId = record.id,
+                            title = draftTitle,
+                            onTitleChange = { draftTitle = it },
+                            note = draftNote,
+                            onNoteChange = { draftNote = it },
+                            stampText = draftStamp,
+                            onStampTextChange = { draftStamp = it },
+                            currentLayout = currentLayout,
+                            tactile = tactile,
+                            onDone = { commitEdits() },
+                            onDelete = if (onDeleteRecord != null) {
+                                {
+                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
+                                    onDeleteRecord(record)
+                                }
+                            } else {
+                                null
+                            },
+                        )
+                    } else if (currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL) {
+                        // 竖排模式：日韩小众杂志竖排内页
+                        VerticalExhibitEditorialSection(
+                            plateHeader = plateHeader,
+                            title = record.title,
+                            note = record.note,
+                            colophon = VerticalCuratorialLayout.formatVerticalColophon(
+                                stampText = record.stampText,
+                                timestampMillis = record.timestampMillis,
+                            ),
+                            matTheme = currentMatTheme,
+                            animatedRibbonColors = animatedRibbonColors,
+                            animatedPageTint = animatedPageTint,
+                            animatedMatTint = animatedMatTint,
+                            onRequestEdit = {
+                                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
+                                isEditing = true
+                            },
+                        )
+                    } else {
+                        // 横排模式：首尔/东京小众画册横排内页
+                        HorizontalExhibitEditorialSection(
+                            plateHeader = plateHeader,
+                            title = record.title,
+                            note = record.note,
+                            stampText = record.stampText.ifBlank {
+                                SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(record.timestampMillis))
+                            },
+                            animatedRibbonColors = animatedRibbonColors,
+                            onRequestEdit = {
+                                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
+                                isEditing = true
+                            },
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(36.dp))
+                }
+            }
+        }
+
+        // 光学放大镜倍率微标（仅放大检视态物理弹簧浮现，轻点一键复位 1.0×，等宽数字 tnum）
+        if (curatorialRetreat > 0.02f) {
+            val badgeShape = RoundedCornerShape(999.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 14.dp, end = 20.dp)
+                    .zIndex(20f)
+                    .graphicsLayer {
+                        alpha = curatorialRetreat
+                        val s = 0.88f + 0.12f * curatorialRetreat
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .clip(badgeShape)
+                    .background(Color(0xFF0A0B0F).copy(alpha = 0.88f))
+                    .border(0.5.dp, GalleryCoolMetalRim.copy(alpha = 0.34f), badgeShape)
+                    .pointerInput(Unit) {
+                        detectTapGestures {
+                            tactile.haptic(HapticCue.TICK)
+                            resetLoupe()
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Canvas(modifier = Modifier.size(5.dp)) {
+                    drawCircle(AccentSoftMint)
+                }
+                Text(
+                    text = ExhibitLoupeContract.formatZoomLabel(loupeScale.value),
+                    color = InkTitle,
+                    style = TextStyle(
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.8.sp,
+                        fontFeatureSettings = "tnum",
+                    ),
+                )
+            }
+        }
+
+        // 轻盈物理弹簧「已保存」微反馈胶囊（纯 graphicsLayer，零弹窗、零 fadeIn/fadeOut）
+        if (savedToastProgress.value > 0.02f) {
+            val toastShape = RoundedCornerShape(999.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp)
+                    .zIndex(24f)
+                    .graphicsLayer {
+                        alpha = savedToastProgress.value.coerceIn(0f, 1f)
+                        translationY = (1f - savedToastProgress.value) * (-10.dp.toPx())
+                        val s = 0.92f + 0.08f * savedToastProgress.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .clip(toastShape)
+                    .background(Color(0xFF10131A).copy(alpha = 0.92f))
+                    .border(0.5.dp, AccentSoftMint.copy(alpha = 0.45f), toastShape)
+                    .padding(horizontal = 13.dp, vertical = 6.dp),
+            ) {
+                Canvas(modifier = Modifier.size(5.dp)) {
+                    drawCircle(AccentSoftMint)
+                }
+                Text(
+                    text = "已收进画册",
+                    color = InkTitle,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.5.sp,
+                    letterSpacing = 0.4.sp,
+                )
             }
         }
     }
@@ -1085,88 +1496,137 @@ private fun PhotoRatingScaleSection(
 }
 
 /**
- * 日韩小众咖啡馆摄影画册：3 款画框/卡纸氛围色一键切换条（原木奶油 / 纯白极简 / 薄荷海盐）。
+ * 3D 实体画框 PBR 材质实时切换微圆钮条（黑胡桃实木 / 哑光黑曜石 / 拉丝香槟青铜）：
+ * - 3 枚精巧物理材质圆钮（直径 22.dp 核心 + 0.5.dp 冷金属描边 + 物理弹簧选中光环）；
+ * - 右侧极克制展示当前材质名，点击即时切换 `MuseumFramePbrShader` 材质并落盘同步至首页 3D 星海卡组。
  */
 @Composable
-private fun ExhibitMatThemeSelectorRow(
+private fun ExhibitFrameMaterialSwatchRow(
     selectedTheme: ExhibitMatTheme,
     onSelectTheme: (ExhibitMatTheme) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
+    val containerShape = RoundedCornerShape(999.dp)
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier
+            .clip(containerShape)
+            .background(Color(0xFF090A0E).copy(alpha = 0.88f))
+            .border(width = 0.5.dp, color = GalleryCoolMetalRim.copy(alpha = 0.16f), shape = containerShape)
+            .padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
     ) {
-        ExhibitMatTheme.entries.forEach { theme ->
-            val selected = theme == selectedTheme
-            val pressScale = remember(theme.key) { Animatable(1f) }
-            val chipShape = RoundedCornerShape(999.dp)
-            val chipBg by animateColorAsState(
-                targetValue = if (selected) Color(0xFF16171D) else Color(0xFF090A0D).copy(alpha = 0.94f),
-                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-                label = "theme_chip_bg_${theme.key}",
-            )
-            val chipBorder by animateColorAsState(
-                targetValue = if (selected) AccentSoftMint.copy(alpha = 0.85f) else GalleryHairline,
-                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-                label = "theme_chip_border_${theme.key}",
-            )
-            val chipText by animateColorAsState(
-                targetValue = if (selected) InkTitle else InkMuted,
-                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-                label = "theme_chip_text_${theme.key}",
-            )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ExhibitMatTheme.entries.forEach { theme ->
+                val selected = theme == selectedTheme
+                val pressScale = remember(theme.key) { Animatable(1f) }
+                val ringProgress by animateFloatAsState(
+                    targetValue = if (selected) 1f else 0f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                    label = "frame_swatch_ring_${theme.key}",
+                )
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .graphicsLayer {
-                        val s = pressScale.value
-                        scaleX = s
-                        scaleY = s
-                    }
-                    .clip(chipShape)
-                    .background(chipBg)
-                    .border(
-                        width = if (selected) 1.2.dp else 0.8.dp,
-                        color = chipBorder,
-                        shape = chipShape,
-                    )
-                    .pointerInput(theme.key, selected) {
-                        detectTapGestures(
-                            onPress = {
-                                scope.launch {
-                                    pressScale.animateTo(0.93f, spring(dampingRatio = 0.72f, stiffness = 1200f))
-                                }
-                                val released = tryAwaitRelease()
-                                scope.launch {
-                                    pressScale.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 480f))
-                                }
-                                if (released) onSelectTheme(theme)
-                            },
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .graphicsLayer {
+                            val s = pressScale.value
+                            scaleX = s
+                            scaleY = s
+                        }
+                        .pointerInput(theme.key, selected) {
+                            detectTapGestures(
+                                onPress = {
+                                    scope.launch {
+                                        pressScale.animateTo(0.88f, spring(dampingRatio = 0.72f, stiffness = 1200f))
+                                    }
+                                    val released = tryAwaitRelease()
+                                    scope.launch {
+                                        pressScale.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 480f))
+                                    }
+                                    if (released) onSelectTheme(theme)
+                                },
+                            )
+                        },
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                        val coreRadius = 9.5.dp.toPx()
+
+                        // 物理选中金属光环（纯弹簧插值缩放与描边强度）
+                        if (ringProgress > 0.02f) {
+                            val ringRadius = coreRadius + (3.2f * ringProgress).dp.toPx()
+                            drawCircle(
+                                color = theme.frameStyle.ridgeHighlight.copy(alpha = 0.20f * ringProgress),
+                                radius = ringRadius + 1.4.dp.toPx(),
+                                center = center,
+                            )
+                            drawCircle(
+                                color = GalleryCoolMetalRim.copy(alpha = 0.85f * ringProgress),
+                                radius = ringRadius,
+                                center = center,
+                                style = Stroke(width = 1.0.dp.toPx()),
+                            )
+                        }
+
+                        // 实体 PBR 画框微材质核心（黑胡桃木纹 / 哑光黑曜石 / 拉丝香槟青铜）
+                        drawCircle(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    theme.frameStyle.ridgeHighlight.copy(alpha = 0.90f),
+                                    theme.frameStyle.litFace,
+                                    theme.frameStyle.midFace,
+                                    theme.frameStyle.shadeFace,
+                                ),
+                                start = Offset(center.x - coreRadius, center.y - coreRadius),
+                                end = Offset(center.x + coreRadius, center.y + coreRadius),
+                            ),
+                            radius = coreRadius,
+                            center = center,
+                        )
+
+                        // 材质表面极细光泽纹理线
+                        drawLine(
+                            color = Color.White.copy(alpha = if (theme == ExhibitMatTheme.PURE_MINIMAL) 0.14f else 0.24f),
+                            start = Offset(center.x - coreRadius * 0.55f, center.y - coreRadius * 0.42f),
+                            end = Offset(center.x + coreRadius * 0.42f, center.y - coreRadius * 0.55f),
+                            strokeWidth = 0.8.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
+
+                        // 0.5.dp 精密金属描边
+                        drawCircle(
+                            color = GalleryCoolMetalRim.copy(alpha = if (selected) 0.55f else 0.26f),
+                            radius = coreRadius,
+                            center = center,
+                            style = Stroke(width = 0.5.dp.toPx()),
                         )
                     }
-                    .padding(horizontal = 11.dp, vertical = 5.5.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(theme.swatchColor)
-                        .border(0.9.dp, Color.White.copy(alpha = 0.45f), CircleShape),
-                )
-                Text(
-                    text = theme.displayLabel,
-                    color = chipText,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    fontSize = 11.sp,
-                    letterSpacing = 0.3.sp,
-                )
+                }
             }
         }
+
+        // 极细竖向分隔线 + 当前实体材质名称
+        Box(
+            modifier = Modifier
+                .width(0.6.dp)
+                .height(12.dp)
+                .background(GalleryHairline),
+        )
+        Text(
+            text = selectedTheme.materialLabel,
+            color = InkBody.copy(alpha = 0.90f),
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp,
+            letterSpacing = 0.45.sp,
+            maxLines = 1,
+        )
     }
 }
 
@@ -1731,6 +2191,7 @@ fun VerticalCuratorialText(
  */
 @Composable
 private fun MuseumExhibitEditorCard(
+    recordId: String,
     title: String,
     onTitleChange: (String) -> Unit,
     note: String,
@@ -1738,11 +2199,12 @@ private fun MuseumExhibitEditorCard(
     stampText: String,
     onStampTextChange: (String) -> Unit,
     currentLayout: String,
+    tactile: TactileEngine,
     onDone: () -> Unit,
     onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    var confirmDeleteArmed by remember { mutableStateOf(false) }
+    var confirmDeleteArmed by remember(recordId) { mutableStateOf(false) }
     val cardShape = RoundedCornerShape(16.dp)
     val layoutLabel = if (currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL) {
         "竖版手账"
@@ -1901,6 +2363,7 @@ private fun MuseumExhibitEditorCard(
                             if (confirmDeleteArmed) {
                                 onDelete()
                             } else {
+                                tactile.haptic(HapticCue.TICK)
                                 confirmDeleteArmed = true
                             }
                         }

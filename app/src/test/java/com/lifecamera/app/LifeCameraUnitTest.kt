@@ -4125,6 +4125,156 @@ class LifeCameraUnitTest {
             assertFalse("NotBoringCameraScreen 严禁使用 $token", proSrc.contains(token))
         }
     }
+
+    @Test
+    fun round17ExhibitLoupeFrameMaterialAndPullDismissContractsPass() {
+        val loupe = com.lifecamera.app.ui.museum.ExhibitLoupeContract
+
+        // 1. 放大镜倍率与边界钳位契约（1.0× 严格归零、2.25×/3.5× 严防黑边撕裂、NaN/负尺寸安全兜底）
+        assertEquals(1.0f, loupe.MIN_SCALE, 0.0001f)
+        assertEquals(2.25f, loupe.DOUBLE_TAP_SCALE, 0.0001f)
+        assertEquals(3.5f, loupe.MAX_SCALE, 0.0001f)
+
+        val (z1x, z1y) = loupe.clampOffset(offsetX = 180f, offsetY = -240f, scale = 1.0f, contentWidth = 400f, contentHeight = 500f)
+        assertEquals("1.0× 偏移必须严格归零", 0f, z1x, 0.0001f)
+        assertEquals("1.0× 偏移必须严格归零", 0f, z1y, 0.0001f)
+
+        val (z225x, z225y) = loupe.clampOffset(offsetX = 999f, offsetY = -999f, scale = 2.25f, contentWidth = 400f, contentHeight = 500f)
+        assertEquals("2.25× 最大 X 偏移应严格等于 w*(s-1)/2", 400f * 1.25f * 0.5f, z225x, 0.01f)
+        assertEquals("2.25× 最大 Y 偏移应严格等于 -h*(s-1)/2", -500f * 1.25f * 0.5f, z225y, 0.01f)
+
+        val (z35x, z35y) = loupe.clampOffset(offsetX = -9999f, offsetY = 9999f, scale = 5.0f, contentWidth = 400f, contentHeight = 500f)
+        assertEquals("超上限倍率应先钳位至 3.5× 再限制 X 边界", -400f * 2.5f * 0.5f, z35x, 0.01f)
+        assertEquals("超上限倍率应先钳位至 3.5× 再限制 Y 边界", 500f * 2.5f * 0.5f, z35y, 0.01f)
+
+        // NaN / Infinity / 负尺寸与零尺寸安全兜底
+        val (nanX, nanY) = loupe.clampOffset(Float.NaN, Float.POSITIVE_INFINITY, 2.25f, 400f, 500f)
+        assertEquals(0f, nanX, 0.0001f)
+        assertEquals(0f, nanY, 0.0001f)
+        val (negX, negY) = loupe.clampOffset(120f, -80f, 2.25f, -400f, 0f)
+        assertEquals(0f, negX, 0.0001f)
+        assertEquals(0f, negY, 0.0001f)
+
+        // 2. 双击锚点缩放与二次双击优雅复位对称性
+        val zoomedFromTopLeft = loupe.computeDoubleTapTarget(
+            tapX = 80f,
+            tapY = 100f,
+            contentWidth = 400f,
+            contentHeight = 500f,
+            currentScale = 1.0f,
+        )
+        assertEquals(2.25f, zoomedFromTopLeft.scale, 0.0001f)
+        assertTrue("双击左上角时偏移应向右下正方向移动以锚定点击点", zoomedFromTopLeft.offsetX > 0f && zoomedFromTopLeft.offsetY > 0f)
+        assertTrue("双击后状态应处于放大检视态", zoomedFromTopLeft.isZoomed)
+        assertTrue("放大后偏移不得越出安全边界", zoomedFromTopLeft.offsetX <= 400f * 1.25f * 0.5f + 0.01f)
+        assertTrue("放大后偏移不得越出安全边界", zoomedFromTopLeft.offsetY <= 500f * 1.25f * 0.5f + 0.01f)
+
+        val resetOnSecondDoubleTap = loupe.computeDoubleTapTarget(
+            tapX = 320f,
+            tapY = 400f,
+            contentWidth = 400f,
+            contentHeight = 500f,
+            currentScale = zoomedFromTopLeft.scale,
+        )
+        assertEquals("二次双击应优雅复位至 1.0×", 1.0f, resetOnSecondDoubleTap.scale, 0.0001f)
+        assertEquals(0f, resetOnSecondDoubleTap.offsetX, 0.0001f)
+        assertEquals(0f, resetOnSecondDoubleTap.offsetY, 0.0001f)
+        assertFalse("复位后应退出放大态", resetOnSecondDoubleTap.isZoomed)
+
+        // 策展信息物理退让系数与等宽倍率标签
+        assertEquals(0f, loupe.computeCuratorialChromeRetreat(1.0f), 0.0001f)
+        assertEquals(0f, loupe.computeCuratorialChromeRetreat(1.02f), 0.0001f)
+        assertTrue(loupe.computeCuratorialChromeRetreat(1.5f) == 1.0f)
+        assertEquals("2.25×", loupe.formatZoomLabel(2.25f))
+
+        // 3. 顶部下拉弹性退回阈值与「放大态 / 非顶部禁用下拉退回」防冲突契约
+        val halfPull = loupe.computePullToDismissFeedback(
+            dragDownPx = 100f,
+            thresholdPx = 200f,
+            isZoomed = false,
+            isAtScrollTop = true,
+        )
+        assertEquals(0.5f, halfPull.progress, 0.001f)
+        assertTrue("半程下拉应有柔和阻尼位移且微缩于 (0.88, 1.0)", halfPull.dampedTranslationYPx > 0f && halfPull.scale in 0.88f..0.99f)
+        assertFalse("未达阈值不得触发退回", halfPull.shouldDismiss)
+
+        val fullPull = loupe.computePullToDismissFeedback(
+            dragDownPx = 220f,
+            thresholdPx = 200f,
+            isZoomed = false,
+            isAtScrollTop = true,
+        )
+        assertEquals(1.0f, fullPull.progress, 0.001f)
+        assertEquals(loupe.MIN_DISMISS_SCALE, fullPull.scale, 0.001f)
+        assertTrue("达到阈值应触发弹性退回", fullPull.shouldDismiss)
+        assertTrue("阻尼位移应随下拉距离单调递增", fullPull.dampedTranslationYPx > halfPull.dampedTranslationYPx)
+
+        // 放大态严格禁用下拉退回
+        val zoomedPull = loupe.computePullToDismissFeedback(
+            dragDownPx = 300f,
+            thresholdPx = 200f,
+            isZoomed = true,
+            isAtScrollTop = true,
+        )
+        assertEquals(0f, zoomedPull.progress, 0.0001f)
+        assertEquals(0f, zoomedPull.dampedTranslationYPx, 0.0001f)
+        assertEquals(1.0f, zoomedPull.scale, 0.0001f)
+        assertFalse("放大态严禁触发下拉退回", zoomedPull.shouldDismiss)
+
+        // 未滚动归顶严格禁用下拉退回
+        val scrolledPull = loupe.computePullToDismissFeedback(
+            dragDownPx = 300f,
+            thresholdPx = 200f,
+            isZoomed = false,
+            isAtScrollTop = false,
+        )
+        assertFalse("未归顶严禁触发下拉退回", scrolledPull.shouldDismiss)
+        assertEquals(0f, scrolledPull.progress, 0.0001f)
+
+        // 4. 3 种 3D 画框 PBR 材质切换持久化往返（round-trip）与向后兼容校验
+        val fakePrefs = InMemorySharedPreferences()
+        val repo = MemoryRepository(fakePrefs)
+        val baseRecord = MemoryRecord(
+            id = "frame_rt_1",
+            photoPath = "/tmp/frame_rt_1.jpg",
+            note = "晚霞把画框边染成了暖金色",
+            location = "",
+            timestampMillis = 1_798_500_000_000L,
+            stampText = "2026.12.29 · 35MM",
+        )
+        repo.addMemory(baseRecord)
+
+        val materialPairs = listOf(
+            Triple(MemoryRecord.FRAME_STYLE_WALNUT, MemoryRecord.MAT_THEME_CREAM_OAK, com.lifecamera.app.ui.museum.MuseumFrameStyle.WALNUT),
+            Triple(MemoryRecord.FRAME_STYLE_MATTE_EBONY, MemoryRecord.MAT_THEME_PURE_MINIMAL, com.lifecamera.app.ui.museum.MuseumFrameStyle.MATTE_EBONY),
+            Triple(MemoryRecord.FRAME_STYLE_BRUSHED_BRONZE, MemoryRecord.MAT_THEME_MINT_SALT, com.lifecamera.app.ui.museum.MuseumFrameStyle.BRUSHED_BRONZE),
+        )
+        for ((frameKey, matKey, expectedStyle) in materialPairs) {
+            repo.updateFrameStyle(baseRecord.id, frameStyle = frameKey, matTheme = matKey)
+            val reloaded = repo.load().memories.first { it.id == baseRecord.id }
+            assertEquals("frameStyle 必须持久化往返一致", frameKey, reloaded.frameStyle)
+            assertEquals("matTheme 必须持久化往返一致", matKey, reloaded.matTheme)
+            val resolved = com.lifecamera.app.ui.museum.ExhibitMatTheme.resolveForRecord(
+                record = reloaded,
+                fallbackFrame = com.lifecamera.app.ui.museum.MuseumFrameStyle.WALNUT,
+            )
+            assertEquals("解析后的 MuseumFrameStyle 必须与持久化材质严格匹配", expectedStyle, resolved.frameStyle)
+        }
+
+        // 5. 展品详情页源码级接入与红线扫描（零 fadeIn/fadeOut/Crossfade、零禁用文案、imePadding 与等宽 tnum）
+        val detailSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
+        val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+
+        assertTrue("详情页必须接入 ExhibitLoupeContract", detailSrc.contains("ExhibitLoupeContract.computeDoubleTapTarget("))
+        assertTrue("详情页必须接入 ExhibitLoupeContract.computePullToDismissFeedback", detailSrc.contains("ExhibitLoupeContract.computePullToDismissFeedback("))
+        assertTrue("详情页必须接入 3 枚微型实体材质圆钮 ExhibitFrameMaterialSwatchRow", detailSrc.contains("ExhibitFrameMaterialSwatchRow("))
+        assertTrue("详情页必须保留 imePadding() 键盘避让", detailSrc.contains(".imePadding()"))
+        assertTrue("首页 3D 卡组必须同步读取持久化画框材质 resolveForRecord", gallerySrc.contains("ExhibitMatTheme.resolveForRecord("))
+
+        for (forbidden in listOf("fadeIn(", "fadeOut(", "Crossfade(", "/100", "第一次", "初次", "首次", "墨韵", "钤印", "雅鉴")) {
+            assertFalse("MuseumExhibitDetailScreen 严禁出现禁用标记或文案: $forbidden", detailSrc.contains(forbidden))
+        }
+    }
 }
 
 /**

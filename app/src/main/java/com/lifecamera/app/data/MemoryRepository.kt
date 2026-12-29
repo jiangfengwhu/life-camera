@@ -21,6 +21,8 @@ data class MemoryRecord(
     val editorialLayout: String = EDITORIAL_LAYOUT_HORIZONTAL,
     /** 画框与卡纸氛围色偏好："CREAM_OAK" / "PURE_MINIMAL" / "MINT_SALT"（空串时按默认规则匹配） */
     val matTheme: String = "",
+    /** 3D 实体画框 PBR 材质偏好："WALNUT" / "MATTE_EBONY" / "BRUSHED_BRONZE"（向后兼容默认空串） */
+    val frameStyle: String = "",
     /** 后台 decision 模型 7 级稀有度摄影评分结果（老照片兼容默认为 null，按需后台静默补评） */
     val rating: PhotoRating? = null,
     /** 相册导入来源 MediaStore URI，用于在接触印相网格标记已导入底片防重复 */
@@ -32,6 +34,9 @@ data class MemoryRecord(
         const val MAT_THEME_CREAM_OAK = "CREAM_OAK"
         const val MAT_THEME_PURE_MINIMAL = "PURE_MINIMAL"
         const val MAT_THEME_MINT_SALT = "MINT_SALT"
+        const val FRAME_STYLE_WALNUT = "WALNUT"
+        const val FRAME_STYLE_MATTE_EBONY = "MATTE_EBONY"
+        const val FRAME_STYLE_BRUSHED_BRONZE = "BRUSHED_BRONZE"
     }
 }
 
@@ -91,6 +96,24 @@ class MemoryRepository(
             }
         } else {
             current.memories
+        }
+        val next = current.copy(memories = updatedMemories)
+        save(next)
+        return next
+    }
+
+    /**
+     * 实时切换并持久化单张展品的 3D 实体画框 PBR 材质与对应卡纸氛围色。
+     */
+    fun updateFrameStyle(memoryId: String, frameStyle: String, matTheme: String): PersistedStore {
+        val current = load()
+        if (current.memories.none { it.id == memoryId }) return current
+        val updatedMemories = current.memories.map { existing ->
+            if (existing.id == memoryId) {
+                existing.copy(frameStyle = frameStyle, matTheme = matTheme)
+            } else {
+                existing
+            }
         }
         val next = current.copy(memories = updatedMemories)
         save(next)
