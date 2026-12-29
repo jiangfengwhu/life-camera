@@ -19,8 +19,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lifecamera.app.R
 import com.lifecamera.app.data.PhotoRarity
+import com.lifecamera.app.ui.motion.GyroTiltFilterContract
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -1039,15 +1043,19 @@ class TactileEngine(context: Context) {
 }
 
 /**
- * Provides smoothed normalized device tilt (-1..1, -1..1) from SensorManager gravity/accelerometer
- * to drive AGSL specular lighting on frames and camera hardware.
+ * 提供经过帧率无关指数低通滤波与微抖死区抑制的归一化设备倾角（`-1f..1f`），用于驱动全仓 AGSL PBR 高光与微倾视差：
+ * - 接入 [GyroTiltFilterContract] 实现 60Hz/90Hz/120Hz 一致阻尼曲线与 `0.004f` 静止死区防抖；
+ * - 绑定 [LocalLifecycleOwner]：宿主进入 `ON_PAUSE` / `ON_STOP` 立即反注册 `SensorEventListener` 并归零，
+ *   `ON_RESUME` 自动恢复注册，杜绝后台电量泄漏与发热；
+ * - 在不支持重力/加速度传感器的设备上优雅零崩溃保持归零。
  */
 @Composable
 fun rememberGyroTilt(enabled: Boolean): State<Offset> {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val tiltState = remember { mutableStateOf(Offset.Zero) }
 
-    DisposableEffect(context, enabled) {
+    DisposableEffect(context, lifecycleOwner, enabled) {
         if (!enabled) {
             tiltState.value = Offset.Zero
             return@DisposableEffect onDispose { }
@@ -1057,26 +1065,84 @@ fun rememberGyroTilt(enabled: Boolean): State<Offset> {
             ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
         if (sensorManager == null || sensor == null) {
+            tiltState.value = Offset.Zero
             return@DisposableEffect onDispose { }
         }
 
-        var smoothX = 0f
-        var smoothY = 0f
+        var filtered = GyroTiltFilterContract.resetOnLifecyclePause()
+        var lastTimestampNs = 0L
+        var isRegistered = false
+
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
-                val nx = (-event.values[0] / 9.81f).coerceIn(-1f, 1f)
-                val ny = ((event.values[1] - 4.5f) / 9.81f).coerceIn(-1f, 1f)
-                smoothX += (nx - smoothX) * 0.14f
-                smoothY += (ny - smoothY) * 0.14f
-                tiltState.value = Offset(smoothX, smoothY)
+                val values = event.values
+                if (values.size < 2) return
+                val nowNs = event.timestamp
+                val dtMs = if (lastTimestampNs > 0L && nowNs > lastTimestampNs) {
+                    (nowNs - lastTimestampNs) / 1_000_000f
+                } else {
+                    16.67f
+                }
+                lastTimestampNs = nowNs
+
+                val rawTarget = GyroTiltFilterContract.normalizeGravitySensor(
+                    rawX = values[0],
+                    rawY = values[1],
+                )
+                val next = GyroTiltFilterContract.step(
+                    current = filtered,
+                    rawTarget = rawTarget,
+                    dtMs = dtMs,
+                )
+                if (next != filtered) {
+                    filtered = next
+                    tiltState.value = Offset(next.x, next.y)
+                }
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
 
-        sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+        fun registerSensorIfNeeded() {
+            if (!isRegistered) {
+                lastTimestampNs = 0L
+                val ok = runCatching {
+                    sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+                }.getOrDefault(false)
+                isRegistered = ok
+            }
+        }
+
+        fun unregisterSensorAndReset() {
+            if (isRegistered) {
+                runCatching { sensorManager.unregisterListener(listener) }
+                isRegistered = false
+            }
+            lastTimestampNs = 0L
+            filtered = GyroTiltFilterContract.resetOnLifecyclePause()
+            if (tiltState.value != Offset.Zero) {
+                tiltState.value = Offset.Zero
+            }
+        }
+
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> registerSensorIfNeeded()
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP,
+                -> unregisterSensorAndReset()
+                else -> Unit
+            }
+        }
+
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            registerSensorIfNeeded()
+        }
+
         onDispose {
-            sensorManager.unregisterListener(listener)
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            unregisterSensorAndReset()
         }
     }
 

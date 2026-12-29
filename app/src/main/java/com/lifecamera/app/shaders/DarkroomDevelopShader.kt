@@ -1,15 +1,19 @@
 package com.lifecamera.app.shaders
 
 import android.graphics.RuntimeShader
+import android.os.Build
 import org.intellij.lang.annotations.Language
 
 /**
- * AGSL 拍立得/富士胶片日光显影与取景微胶片着色器（minSdk = 33，零 dFdx/dFdy，严格 Premultiplied Alpha）：
+ * AGSL 拍立得/富士胶片日光显影与取景微胶片着色器（minSdk = 33，零屏幕空间偏导，严格 Premultiplied Alpha，0.018 TPDF OLED 防色带抖动）：
  * - Mode 0：取景框轻透日光胶片颗粒、柔和曝光微调与极克制光学暗角。
  * - Mode 1：950ms 拍立得/富士胶片日光显影波（从清爽奶白与淡青暖潜影自上而下柔和显影出鲜活照片，
  *   类似富士 Instax / Dazz Cam 吐片显影感；完成态 uProgress >= 0.999 严格早退返回全透明零残留）。
  */
 object DarkroomDevelopShader {
+
+    /** Google Filament 标准 0.018 TPDF OLED 暗部防色带抖动幅度。 */
+    const val OLED_TPDF_DITHER_AMPLITUDE: Float = AgslRuntimeGuard.OLED_TPDF_DITHER_AMPLITUDE
 
     /** 胶片日光显影标准时长（毫秒）。 */
     const val SILVER_HALIDE_DEVELOP_DURATION_MS: Int = 950
@@ -56,8 +60,11 @@ object DarkroomDevelopShader {
             float2 centered = uv - float2(0.5, 0.5);
             float dist = length(centered);
 
-            // 细腻胶片微颗粒
+            // 细腻胶片微颗粒与 0.018 TPDF（三角形概率密度分布）OLED 暗部防色带抖动
             float grain = hash12(fragCoord + fract(uTime * 17.3) * 193.0) - 0.5;
+            float tpdfA = hash12(floor(fragCoord) + float2(13.0, 29.0));
+            float tpdfB = hash12(floor(fragCoord) + float2(47.0, 19.0));
+            float tpdfDither = (tpdfA - tpdfB) * (0.018 * 0.25);
 
             if (uMode < 0.5) {
                 // 取景框轻透胶片层（严格 Premultiplied Alpha）
@@ -66,7 +73,7 @@ object DarkroomDevelopShader {
                 float expLift = clamp(uExposure * 0.11, 0.0, 0.30);
 
                 float3 veilColor = mix(float3(0.08, 0.10, 0.16), float3(1.0, 0.97, 0.90), step(0.0, uExposure));
-                veilColor += float3(grain * 0.12);
+                veilColor += float3(grain * 0.12 + tpdfDither);
 
                 float alpha = clamp(vignette * 0.18 + expDim + expLift * 0.42 + abs(grain) * 0.04, 0.0, 0.58);
                 float3 premulRgb = clamp(veilColor, 0.0, 1.0) * alpha;
@@ -122,7 +129,7 @@ object DarkroomDevelopShader {
                 );
 
                 // 严格 Premultiplied Alpha 输出，杜绝半透明区域 RGB 溢出色偏
-                float3 premulRgb = clamp(emulsionColor, 0.0, 1.0) * finalAlpha;
+                float3 premulRgb = clamp(emulsionColor + float3(tpdfDither), 0.0, 1.0) * finalAlpha;
                 return half4(half3(premulRgb), half(finalAlpha));
             } else {
                 // Mode 2：星空画框内月光洗片显影波（自底部 uv.y = 1.0 向顶部 uv.y = 0.0 柔和升起，前沿叠加极细腻星光柔辉扫光线）
@@ -186,7 +193,7 @@ object DarkroomDevelopShader {
                 blendedColor += float3(grain * 0.032, grain * 0.032, grain * 0.038);
 
                 // 严格 Premultiplied Alpha 输出
-                float3 premulRgb = clamp(blendedColor, 0.0, 1.0) * finalAlpha;
+                float3 premulRgb = clamp(blendedColor + float3(tpdfDither), 0.0, 1.0) * finalAlpha;
                 return half4(half3(premulRgb), half(finalAlpha));
             }
         }
@@ -227,5 +234,13 @@ object DarkroomDevelopShader {
         return t * t * (3f - 2f * t)
     }
 
+    /** 判断当前系统版本是否支持 AGSL `RuntimeShader`（Android 13 / API 33+）。 */
+    fun isAgslSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        AgslRuntimeGuard.isAgslSupported(sdkInt)
+
     fun createRuntimeShader(): RuntimeShader = RuntimeShader(SOURCE)
+
+    /** API 33 以下安全回退构造入口：不支持时返回 `null`。 */
+    fun createRuntimeShaderOrNull(sdkInt: Int = Build.VERSION.SDK_INT): RuntimeShader? =
+        AgslRuntimeGuard.createRuntimeShaderOrNull(SOURCE, sdkInt)
 }

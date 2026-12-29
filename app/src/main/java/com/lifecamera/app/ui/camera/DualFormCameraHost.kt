@@ -1785,8 +1785,8 @@ fun DualFormCameraHost(
                 },
         ) {
             // 3A. 外光学黑壳与 CNC 铣削深槽倒角（Pico 薄黑框 22dp 圆角 → Pro cncRecessedWell depth = 0.9f）
-            val viewfinderWellShader = remember { CncWellChamferShader.createRuntimeShader() }
-            val viewfinderWellBrush = remember(viewfinderWellShader) { ShaderBrush(viewfinderWellShader) }
+            val viewfinderWellShader = remember { CncWellChamferShader.createRuntimeShaderOrNull() }
+            val viewfinderWellBrush = remember(viewfinderWellShader) { viewfinderWellShader?.let(::ShaderBrush) }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                 val vfP = DualFormMorphChoreography.viewfinderMorphProgress(morphP)
@@ -1819,7 +1819,7 @@ fun DualFormCameraHost(
 
                 // Pro 形态外圈 CNC 铣削深槽倒角（CncWellChamferShader，depth = 0.9f）
                 val wellReveal = DualFormMorphChoreography.proControlsEnterProgress(morphP)
-                if (wellReveal > 0.01f) {
+                if (wellReveal > 0.01f && viewfinderWellShader != null && viewfinderWellBrush != null) {
                     val lipPad = 2.4.dp.toPx()
                     val wellW = (outerW + lipPad * 2f).coerceAtLeast(1f)
                     val wellH = (outerH + lipPad * 2f).coerceAtLeast(1f)

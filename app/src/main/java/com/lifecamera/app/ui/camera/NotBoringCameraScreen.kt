@@ -635,33 +635,31 @@ internal fun ProMechanicalFlashSwitch(
                     },
                 ),
         ) {
+            val flashBoltPath = remember { Path() }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val knobPos = knobAnim.value
                 val bx = size.width * 0.5f
+                flashBoltPath.reset()
                 if (knobPos >= CameraMotionTokens.FLASH_FLAME_IGNITE_THRESHOLD) {
                     val by = size.height * 0.25f
-                    val bolt = Path().apply {
-                        moveTo(bx + 2.2.dp.toPx(), by - 9.5.dp.toPx())
-                        lineTo(bx - 5.2.dp.toPx(), by + 1.2.dp.toPx())
-                        lineTo(bx, by + 1.2.dp.toPx())
-                        lineTo(bx - 2.2.dp.toPx(), by + 9.5.dp.toPx())
-                        lineTo(bx + 5.2.dp.toPx(), by - 1.2.dp.toPx())
-                        lineTo(bx, by - 1.2.dp.toPx())
-                        close()
-                    }
-                    drawPath(path = bolt, color = Color.White)
+                    flashBoltPath.moveTo(bx + 2.2.dp.toPx(), by - 9.5.dp.toPx())
+                    flashBoltPath.lineTo(bx - 5.2.dp.toPx(), by + 1.2.dp.toPx())
+                    flashBoltPath.lineTo(bx, by + 1.2.dp.toPx())
+                    flashBoltPath.lineTo(bx - 2.2.dp.toPx(), by + 9.5.dp.toPx())
+                    flashBoltPath.lineTo(bx + 5.2.dp.toPx(), by - 1.2.dp.toPx())
+                    flashBoltPath.lineTo(bx, by - 1.2.dp.toPx())
+                    flashBoltPath.close()
+                    drawPath(path = flashBoltPath, color = Color.White)
                 } else {
                     val by = size.height * 0.74f
-                    val bolt = Path().apply {
-                        moveTo(bx + 1.6.dp.toPx(), by - 6.5.dp.toPx())
-                        lineTo(bx - 3.8.dp.toPx(), by + 0.6.dp.toPx())
-                        lineTo(bx, by + 0.6.dp.toPx())
-                        lineTo(bx - 1.6.dp.toPx(), by + 6.5.dp.toPx())
-                        lineTo(bx + 3.8.dp.toPx(), by - 0.6.dp.toPx())
-                        lineTo(bx, by - 0.6.dp.toPx())
-                        close()
-                    }
-                    drawPath(path = bolt, color = Color.White.copy(alpha = 0.24f))
+                    flashBoltPath.moveTo(bx + 1.6.dp.toPx(), by - 6.5.dp.toPx())
+                    flashBoltPath.lineTo(bx - 3.8.dp.toPx(), by + 0.6.dp.toPx())
+                    flashBoltPath.lineTo(bx, by + 0.6.dp.toPx())
+                    flashBoltPath.lineTo(bx - 1.6.dp.toPx(), by + 6.5.dp.toPx())
+                    flashBoltPath.lineTo(bx + 3.8.dp.toPx(), by - 0.6.dp.toPx())
+                    flashBoltPath.lineTo(bx, by - 0.6.dp.toPx())
+                    flashBoltPath.close()
+                    drawPath(path = flashBoltPath, color = Color.White.copy(alpha = 0.24f))
                 }
             }
         }

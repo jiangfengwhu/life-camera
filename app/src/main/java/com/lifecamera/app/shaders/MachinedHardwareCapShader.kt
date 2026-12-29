@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -423,33 +424,41 @@ fun Modifier.machinedGraphiteCap(
 ): Modifier = composed {
     val shader = remember { MachinedGraphiteCapShader.createRuntimeShaderOrNull() }
     val brush = remember(shader) { shader?.let(::ShaderBrush) }
-    drawBehind {
+    drawWithCache {
         val w = size.width.coerceAtLeast(1f)
         val h = size.height.coerceAtLeast(1f)
-        if (shader != null && brush != null) {
-            shader.setFloatUniform("uResolution", w, h)
-            shader.setFloatUniform("uPressed", pressedProvider().coerceIn(0f, 1f))
-            shader.setFloatUniform("uHighlighted", if (highlighted) 1f else 0f)
-            shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
-            drawRect(brush = brush)
+        val radius = size.minDimension * 0.44f
+        val center = Offset(w * 0.5f, h * 0.5f)
+        val fallbackBrush = if (brush == null) {
+            Brush.radialGradient(
+                colors = listOf(Color(0xFF524F57), Color(0xFF312F35)),
+                center = Offset(center.x - radius * 0.25f, center.y - radius * 0.25f),
+                radius = radius * 1.4f,
+            )
         } else {
-            val radius = size.minDimension * 0.44f
-            val center = Offset(w * 0.5f, h * 0.5f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF524F57), Color(0xFF312F35)),
-                    center = Offset(center.x - radius * 0.25f, center.y - radius * 0.25f),
-                    radius = radius * 1.4f,
-                ),
-                radius = radius,
-                center = center,
-            )
-            drawCircle(
-                color = if (highlighted) Color(0xFFFCAF03) else Color(0xFFEBEAF2).copy(alpha = 0.45f),
-                radius = radius,
-                center = center,
-                style = Stroke(width = 1.dp.toPx()),
-            )
+            null
+        }
+        val rimStroke = Stroke(width = 1.dp.toPx())
+        onDrawBehind {
+            if (shader != null && brush != null) {
+                shader.setFloatUniform("uResolution", w, h)
+                shader.setFloatUniform("uPressed", pressedProvider().coerceIn(0f, 1f))
+                shader.setFloatUniform("uHighlighted", if (highlighted) 1f else 0f)
+                shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
+                drawRect(brush = brush)
+            } else if (fallbackBrush != null) {
+                drawCircle(
+                    brush = fallbackBrush,
+                    radius = radius,
+                    center = center,
+                )
+                drawCircle(
+                    color = if (highlighted) Color(0xFFFCAF03) else Color(0xFFEBEAF2).copy(alpha = 0.45f),
+                    radius = radius,
+                    center = center,
+                    style = rimStroke,
+                )
+            }
         }
     }
 }
@@ -491,24 +500,31 @@ fun Modifier.ceramicShutterDome(
 ): Modifier = composed {
     val shader = remember { CeramicShutterDomeShader.createRuntimeShaderOrNull() }
     val brush = remember(shader) { shader?.let(::ShaderBrush) }
-    drawBehind {
+    drawWithCache {
         val w = size.width.coerceAtLeast(1f)
         val h = size.height.coerceAtLeast(1f)
-        if (shader != null && brush != null) {
-            shader.setFloatUniform("uResolution", w, h)
-            shader.setFloatUniform("uPressed", pressedProvider().coerceIn(0f, 1f))
-            shader.setFloatUniform("uAmberGlow", amberGlowProvider().coerceIn(0f, 1.35f))
-            drawRect(brush = brush)
-        } else {
-            val radius = size.minDimension * 0.465f
-            val center = Offset(w * 0.5f, h * 0.5f)
-            drawCircle(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFFF3F4F6), Color(0xFFE5E3E8), Color(0xFFC9C7CE)),
-                ),
-                radius = radius,
-                center = center,
+        val radius = size.minDimension * 0.465f
+        val center = Offset(w * 0.5f, h * 0.5f)
+        val fallbackBrush = if (brush == null) {
+            Brush.verticalGradient(
+                colors = listOf(Color(0xFFF3F4F6), Color(0xFFE5E3E8), Color(0xFFC9C7CE)),
             )
+        } else {
+            null
+        }
+        onDrawBehind {
+            if (shader != null && brush != null) {
+                shader.setFloatUniform("uResolution", w, h)
+                shader.setFloatUniform("uPressed", pressedProvider().coerceIn(0f, 1f))
+                shader.setFloatUniform("uAmberGlow", amberGlowProvider().coerceIn(0f, 1.35f))
+                drawRect(brush = brush)
+            } else if (fallbackBrush != null) {
+                drawCircle(
+                    brush = fallbackBrush,
+                    radius = radius,
+                    center = center,
+                )
+            }
         }
     }
 }

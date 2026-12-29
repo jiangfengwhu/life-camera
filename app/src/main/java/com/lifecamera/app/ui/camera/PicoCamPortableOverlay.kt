@@ -109,6 +109,7 @@ internal fun PicoOliveFlashButton(
     val scope = rememberCoroutineScope()
     val domeShader = remember { PicoAnodizedChassisShader.createDomeButtonRuntimeShader() }
     val domeBrush = remember(domeShader) { domeShader?.let(::ShaderBrush) }
+    val flashBoltPath = remember { Path() }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -239,16 +240,15 @@ internal fun PicoOliveFlashButton(
             }
             val w = size.width
             val h = size.height
-            val bolt = Path().apply {
-                moveTo(w * 0.55f, h * 0.23f)
-                lineTo(w * 0.35f, h * 0.53f)
-                lineTo(w * 0.50f, h * 0.53f)
-                lineTo(w * 0.44f, h * 0.77f)
-                lineTo(w * 0.66f, h * 0.47f)
-                lineTo(w * 0.51f, h * 0.47f)
-                close()
-            }
-            drawPath(path = bolt, color = boltColor)
+            flashBoltPath.reset()
+            flashBoltPath.moveTo(w * 0.55f, h * 0.23f)
+            flashBoltPath.lineTo(w * 0.35f, h * 0.53f)
+            flashBoltPath.lineTo(w * 0.50f, h * 0.53f)
+            flashBoltPath.lineTo(w * 0.44f, h * 0.77f)
+            flashBoltPath.lineTo(w * 0.66f, h * 0.47f)
+            flashBoltPath.lineTo(w * 0.51f, h * 0.47f)
+            flashBoltPath.close()
+            drawPath(path = flashBoltPath, color = boltColor)
         }
     }
 }

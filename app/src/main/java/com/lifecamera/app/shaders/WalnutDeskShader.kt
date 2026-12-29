@@ -1,20 +1,26 @@
 package com.lifecamera.app.shaders
 
 import android.graphics.RuntimeShader
+import android.os.Build
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import org.intellij.lang.annotations.Language
 
 /**
- * 温暖明亮的日光画室桌面 AGSL 着色器：
+ * 温暖明亮的日光画室桌面 AGSL 着色器（PBR v2 标准对齐：零屏幕空间偏导、0.018 TPDF OLED 防色带抖动、严格 Premultiplied Alpha 与 API 33 安全回退）：
  * - 底色：左上暖奶油阳光 (#FFF5E6) → 中部暖杏 (#FBEAD2) → 底部微暖蜜糖 (#F2D8B5)，明暗与暖色跨度约 12–14%
  * - 左上 40° 斜射清晨阳光柔影与柔和暖光晕（随陀螺仪轻轻流动）
- * - 细腻可见的美术纸/木桌微颗粒，让白色相纸与 3D 硬件托盘弹出强烈立体层次
+ * - 细腻可见的美术纸/木桌微颗粒 + 0.018 TPDF 防色带抖动
  */
 object WalnutDeskShader {
+
+    /** Google Filament 标准 0.018 TPDF OLED 防色带抖动幅度。 */
+    const val OLED_TPDF_DITHER_AMPLITUDE: Float = AgslRuntimeGuard.OLED_TPDF_DITHER_AMPLITUDE
 
     @Language("AGSL")
     const val SOURCE: String = """
@@ -57,26 +63,52 @@ object WalnutDeskShader {
             float vignette = smoothstep(0.35, 1.35, length((uv - float2(0.35, 0.30)) * float2(1.0, 1.15)));
             lit *= (1.0 - vignette * 0.048);
 
-            // 细腻可见的暖调画室微颗粒
+            // 细腻可见的暖调画室微颗粒 + 0.018 TPDF OLED 防色带抖动
             float fineGrain = (hash21(fragCoord * 0.75) - 0.5) * 0.022;
-            lit += float3(fineGrain, fineGrain * 0.96, fineGrain * 0.88);
+            float tpdfA = hash21(floor(fragCoord) + float2(17.0, 31.0));
+            float tpdfB = hash21(floor(fragCoord) + float2(59.0, 13.0));
+            float tpdfDither = (tpdfA - tpdfB) * (0.018 * 0.25);
+            lit += float3(fineGrain + tpdfDither, fineGrain * 0.96 + tpdfDither, fineGrain * 0.88 + tpdfDither);
 
-            return half4(half3(clamp(lit, 0.0, 1.0)), half(1.0));
+            // 严格 Premultiplied Alpha 输出
+            float3 premulRgb = clamp(lit, 0.0, 1.0);
+            return half4(half3(premulRgb), half(1.0));
         }
     """
 
+    /** 判断当前系统版本是否支持 AGSL `RuntimeShader`（Android 13 / API 33+）。 */
+    fun isAgslSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        AgslRuntimeGuard.isAgslSupported(sdkInt)
+
     fun createRuntimeShader(): RuntimeShader = RuntimeShader(SOURCE)
+
+    /** API 33 以下安全回退构造入口：不支持时返回 `null`。 */
+    fun createRuntimeShaderOrNull(sdkInt: Int = Build.VERSION.SDK_INT): RuntimeShader? =
+        AgslRuntimeGuard.createRuntimeShaderOrNull(SOURCE, sdkInt)
 }
 
 fun Modifier.walnutDeskBackground(
     tiltX: Float = 0f,
     tiltY: Float = 0f,
 ): Modifier = composed {
-    val shader = remember { WalnutDeskShader.createRuntimeShader() }
-    val brush = remember(shader) { ShaderBrush(shader) }
-    drawBehind {
-        shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-        shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
-        drawRect(brush = brush)
+    val shader = remember { WalnutDeskShader.createRuntimeShaderOrNull() }
+    val brush = remember(shader) { shader?.let(::ShaderBrush) }
+    drawWithCache {
+        val fallbackBrush = if (brush == null) {
+            Brush.verticalGradient(
+                colors = listOf(Color(0xFFFFF5E6), Color(0xFFFBEAD2), Color(0xFFF2D8B5)),
+            )
+        } else {
+            null
+        }
+        onDrawBehind {
+            if (shader != null && brush != null) {
+                shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+                shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
+                drawRect(brush = brush)
+            } else if (fallbackBrush != null) {
+                drawRect(brush = fallbackBrush)
+            }
+        }
     }
 }
