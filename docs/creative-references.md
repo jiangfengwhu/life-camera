@@ -124,12 +124,13 @@
 | **chrisbanes/haze** | Jetpack Compose 暗色磨砂材质层次、边缘细描边与零闪烁渲染管线 | https://github.com/chrisbanes/haze | 双摄黑曜石磨砂形态胶囊条与暗房抽屉质感层次 |
 | **feice11/mochi-compose** | Compose 物理弹簧触感控件、微凹按压形变与连贯非渐隐动效 | https://github.com/feice11/mochi-compose | 机械双窗开关微凹下沉与物理弹簧状态切换 |
 | **ismnoiet/border-beam-android** | 极细流光描边扫光与低侵入高阶边界光晕实现 | https://github.com/ismnoiet/border-beam-android | 传说/神话画框极细流光内衬边（绝不遮挡照片主体） |
-| **google/filament (PBR)** | 物理渲染（PBR）微表面高光、Schlick Fresnel（`F0 = 0.04` 光学玻璃）与各向异性金属参数 | https://github.com/google/filament | 博物馆低眩光学玻璃 Schlick Fresnel 边缘掠射反光与 CNC 金属高光 |
+| **google/filament (PBR)** | 物理渲染（PBR）微表面高光（GGX + Smith + Schlick Fresnel）、解析 3D 截面法线与各向异性金属参数 | https://github.com/google/filament | `MuseumFramePbrShader` 解析 3D 铣削截面法线（`profileNormal`）与 GGX 微表面高光（`ggxSpecular`）、博物馆低眩光学玻璃 Schlick Fresnel（`F0 = 0.04`）掠射反光与 CNC 金属高光 |
 | **Maxime Heckel — Thin-Film Iridescence** | 薄膜干涉光学色散与低饱和珍珠母贝（Nacre）视角微变虹彩 | https://blog.maximeheckel.com/ | Lv.7 神话级极细内衬升级为 `380nm–520nm` 冷月白 → 淡青 → 微薰衣草 → 微粉金珍珠母贝微光折射 |
 | **Inigo Quilez — 2D SDF & Cosine Palettes** | 2D 圆角矩形 `sdRoundedBox`、正六边形 `sdHexagon` 有向距离场与解析余弦调色板 `a + b·cos(2π(ct+d))` | https://iquilezles.org/articles/distfunctions2d/<br>https://iquilezles.org/articles/palettes/ | `PhotoDissolveRebuildShader` 35mm 电影胶片上下双排圆角矩形齿孔（`sdRoundedBox`）、六边形球差散景光斑（`sdHexagon`）与 `PhotoRarity` 薄膜干涉调色板 |
 | **Shadertoy — Screen-Space Volumetric God Rays** | 屏幕空间轻量定长射线步进（4–6 步径向遮挡透射积分）实时体积丁达尔光束 | https://www.shadertoy.com/results?query=volumetric+god+rays | `PhotoDissolveRebuildShader` 第二幕 `sprocketGodRays`：5 步定长零分支爆炸射线步进采样 35mm 胶片齿孔透光率，60fps 实时投射穿透齿孔的暖金物理丁达尔光束 |
-| **Poly Haven** | 黑胡桃实木（Walnut）与古典雕刻画框 PBR 反照率/粗糙度/微纹参考 | https://polyhaven.com/textures | 3D 实体装裱画框胡桃木纹与斜接拼角微影精修 |
-| **ambientCG** | 同心圆拉丝铝（Anisotropic Radial Brushed Metal）与拉丝黄铜 PBR 材质参考 | https://ambientcg.com/ | CNC 黑曜石、石墨圆帽车削同心纹与金属描边质感 |
+| **Poly Haven** | 黑胡桃实木（American Black Walnut）与古典雕刻画框 PBR 反照率/粗糙度/导管微纹参考 | https://polyhaven.com/textures | `MuseumFramePbrShader` Domain-Warped fBm 程序化黑胡桃实木年轮与导管细孔 + 缎面清漆 Clearcoat + 45° 斜接拼角（`miterSeam`）四边独立纹向与物理内槽 `rabbetAO` |
+| **ambientCG** | 径向/线性拉丝青铜（Anisotropic Brushed Bronze）与喷砂阳极氧化黑曜石 PBR 材质参考 | https://ambientcg.com/ | `MuseumFramePbrShader` 高频各向异性拉丝香槟青铜、细喷砂阳极氧化黑曜石倒角棱线捕光及 CNC 石墨圆帽车削同心纹 |
+| **Tru Vue Optium Museum Acrylic** | 博物馆级低眩防反射光学镀膜玻璃（<1% 极低反射率、高透光无发灰、内唇极细折光边） | https://tru-vue.com/solution/optium-museum-acrylic/ | `MuseumArtworkFrame` 光学玻璃层采用 Schlick Fresnel（`F0 = 0.04`）极淡冷微青对角天光掠射反光 + `0.5dp` 内唇精密倒角捕光，保持照片通透如宝石 |
 | **Rive Android State Machines** | 原生 `RiveAnimationView` 状态机驱动机械交互与优雅回退架构 | https://github.com/rive-app/rive-android | `RiveMechanicalView` 状态机触发器差分与零崩溃 AGSL/Canvas 回退 |
 
 ---
