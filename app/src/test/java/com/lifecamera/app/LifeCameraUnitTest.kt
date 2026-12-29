@@ -1711,10 +1711,10 @@ class LifeCameraUnitTest {
     fun inFrameDevelopContractAndRepositoryAttachBadgeSupportZeroPopupDevelop() {
         val contract = com.lifecamera.app.InFrameDevelopContract
         assertFalse("拍完瞬间直回星空首页，禁止再弹出独立暗房弹窗", contract.shouldShowLegacyDarkroomOverlay)
-        assertEquals(1650, contract.DEVELOP_DURATION_MS)
+        assertEquals(1800, contract.DEVELOP_DURATION_MS)
         assertEquals(80L, contract.DEVELOP_START_DELAY_MS)
         assertEquals(0f, contract.computeDevelopGlow(0f), 0.001f)
-        assertTrue("两幕交界能量核处外围呼应光晕应显著亮起", contract.computeDevelopGlow(0.42f) > 0.70f)
+        assertTrue("两幕交界能量核处外围呼应光晕应显著亮起", contract.computeDevelopGlow(0.46f) > 0.70f)
         assertEquals(0f, contract.computeDevelopGlow(0.999f), 0.001f)
         assertEquals(0f, contract.computeDevelopGlow(1f), 0.001f)
         assertTrue(contract.isComplete(0.999f))
@@ -1722,7 +1722,13 @@ class LifeCameraUnitTest {
 
         // 校验 AGSL 两幕式「消融粒子流 → 光束散景再重建」着色器红线：零 dFdx/dFdy 且严格 Premultiplied Alpha
         val dissolveSrc = com.lifecamera.app.shaders.PhotoDissolveRebuildShader.SOURCE
-        assertTrue("应包含 RGB 色散粒子流计算", dissolveSrc.contains("prismRedOrange") && dissolveSrc.contains("prismCyanBlue"))
+        assertTrue(
+            "应包含四色 RGB 棱镜色散粒子流计算",
+            dissolveSrc.contains("prismCrimson") &&
+                dissolveSrc.contains("prismAmber") &&
+                dissolveSrc.contains("prismCyan") &&
+                dissolveSrc.contains("prismElectricBlue"),
+        )
         assertTrue("应包含暖白/琥珀金能量光核计算", dissolveSrc.contains("coreBright") && dissolveSrc.contains("coreAmber"))
         assertTrue("应包含暖金斜向体积光束与漂浮散景光斑", dissolveSrc.contains("sweepVolumetric") && dissolveSrc.contains("bokehDisc"))
         assertTrue("应严格在 p >= 0.999 早退归零", dissolveSrc.contains("if (p >= 0.999)"))
@@ -1962,18 +1968,18 @@ class LifeCameraUnitTest {
     fun photoDissolveRebuildTwoActProgressAndZeroResidueContractsPass() {
         val shader = com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 
-        // 1. 总时长 1650ms、两幕分界 0.42f（Act 1 ~700ms 消融粒子流 / Act 2 ~950ms 光束散景再重建）
-        assertEquals(1650, shader.TOTAL_DURATION_MS)
-        assertEquals(0.42f, shader.ACT1_END_PROGRESS, 0.0001f)
+        // 1. 总时长 1800ms、两幕分界 0.46f（Act 1 ~828ms 消融粒子流 / Act 2 ~972ms 光束散景再重建）
+        assertEquals(1800, shader.TOTAL_DURATION_MS)
+        assertEquals(0.46f, shader.ACT1_END_PROGRESS, 0.0001f)
         assertEquals(0f, shader.computeAct1Progress(0f), 0.0001f)
-        assertEquals(1f, shader.computeAct1Progress(0.42f), 0.0001f)
-        assertEquals(0f, shader.computeAct2Progress(0.42f), 0.0001f)
+        assertEquals(1f, shader.computeAct1Progress(0.46f), 0.0001f)
+        assertEquals(0f, shader.computeAct2Progress(0.46f), 0.0001f)
         assertEquals(1f, shader.computeAct2Progress(1f), 0.0001f)
 
-        // 2. 第一幕消融粒子流在 [0.04, 0.36] 活跃，第二幕光束散景在 [0.46, 0.88] 活跃，能量核在 0.42 达峰
-        assertTrue(shader.computeAct1Intensity(0.20f) > 0.90f)
+        // 2. 第一幕消融粒子流在 [0.035, 0.40] 活跃，第二幕光束散景在 [0.50, 0.88] 活跃，能量核在 0.46 达峰
+        assertTrue(shader.computeAct1Intensity(0.22f) > 0.90f)
         assertEquals(0f, shader.computeAct1Intensity(0.60f), 0.001f)
-        assertEquals(1.0f, shader.computeEnergyCoreIntensity(0.42f), 0.001f)
+        assertEquals(1.0f, shader.computeEnergyCoreIntensity(0.46f), 0.001f)
         assertTrue(shader.computeAct2RebuildIntensity(0.68f) > 0.90f)
         assertEquals(0f, shader.computeAct2RebuildIntensity(0.20f), 0.001f)
 
@@ -2256,6 +2262,85 @@ class LifeCameraUnitTest {
         assertTrue(drawerDitherSrc.contains("premulRgb"))
         assertFalse(drawerDitherSrc.contains("dFdx"))
         assertFalse(drawerDitherSrc.contains("dFdy"))
+    }
+
+    @Test
+    fun cycle2Round6GalleryExifHeaderSpacingDarkroomSafeTopAndShaderAct1ContractsPass() {
+        // 1. 首页左上角副标真实 EXIF 焦段实时同步与优雅回退 35MM
+        val header = com.lifecamera.app.ui.museum.GalleryHeaderContract
+        assertEquals("85MM", header.resolveFocalLengthLabel("2026.12.29 · 85MM"))
+        assertEquals("28MM", header.resolveFocalLengthLabel("2026.12.29 · 28MM · FUJI"))
+        assertEquals("50MM", header.resolveFocalLengthLabel("2026.12.29 · 50mm · WES"))
+        assertEquals("18MM", header.resolveFocalLengthLabel("2026.12.29 · 18MM"))
+        assertEquals("35MM", header.resolveFocalLengthLabel(""))
+        assertEquals("35MM", header.resolveFocalLengthLabel(null))
+        assertEquals("35MM", header.resolveFocalLengthLabel("2026.12.29"))
+        assertEquals("35MM", header.resolveFocalLengthLabel("2026.12.29 · 999MM"))
+
+        val shot85 = MemoryRecord(
+            id = "r6_1",
+            photoPath = "/tmp/r6_1.jpg",
+            note = "",
+            location = "",
+            timestampMillis = 1_798_531_200_000L,
+            stampText = "2026.12.29 · 85MM",
+        )
+        val shot28 = MemoryRecord(
+            id = "r6_2",
+            photoPath = "/tmp/r6_2.jpg",
+            note = "",
+            location = "",
+            timestampMillis = 1_798_531_260_000L,
+            stampText = "2026.12.29 · 28MM · CLASSIC",
+        )
+        val shotNoExif = MemoryRecord(
+            id = "r6_3",
+            photoPath = "/tmp/r6_3.jpg",
+            note = "",
+            location = "",
+            timestampMillis = 1_798_531_320_000L,
+            stampText = "",
+        )
+        assertEquals("NO.01 · 85MM", header.formatHeaderSubLabel(0, shot85, isEmpty = false))
+        assertEquals("NO.02 · 28MM", header.formatHeaderSubLabel(1, shot28, isEmpty = false))
+        assertEquals("NO.03 · 35MM", header.formatHeaderSubLabel(2, shotNoExif, isEmpty = false))
+        assertEquals("今天还没拍照哦 ✨", header.formatHeaderSubLabel(0, null, isEmpty = true))
+
+        // 2. 首页底部页码胶囊与暗房胶片光轨把手呼吸间距（较旧版 8.dp 拉开 12..16dp）
+        val addedGapDp = header.PAGINATION_TO_RAIL_GAP_DP - 8f
+        assertTrue("底部页码胶囊与光轨把手净增留白应在 12..16dp 区间，实际=$addedGapDp", addedGapDp in 12f..16f)
+        assertTrue("中央画框舞台底部应适度抬升（>= 20.dp）", header.STAGE_BOTTOM_LIFT_DP >= 20f)
+
+        // 3. 暗房底片库全屏灯箱态（92%）顶部安全区动态留白平滑补足
+        assertEquals(0f, ContactSheetDrawerPhysics.computeFullExpandProgress(0.58f), 0.0001f)
+        assertEquals(0.5f, ContactSheetDrawerPhysics.computeFullExpandProgress(0.75f), 0.001f)
+        assertEquals(1f, ContactSheetDrawerPhysics.computeFullExpandProgress(0.92f), 0.0001f)
+        val halfTopPad = ContactSheetDrawerPhysics.computeHeaderTopPaddingDp(0.58f, statusBarTopDp = 48f)
+        val fullTopPadNoStatus = ContactSheetDrawerPhysics.computeHeaderTopPaddingDp(0.92f, statusBarTopDp = 0f)
+        val fullTopPadWithStatus = ContactSheetDrawerPhysics.computeHeaderTopPaddingDp(0.92f, statusBarTopDp = 48f)
+        assertEquals(10f, halfTopPad, 0.001f)
+        assertEquals(20f, fullTopPadNoStatus, 0.001f)
+        assertTrue(
+            "全屏灯箱态应叠加约 10dp 呼吸距与状态栏安全距，实际=$fullTopPadWithStatus",
+            fullTopPadWithStatus > fullTopPadNoStatus && fullTopPadWithStatus >= 34f,
+        )
+        assertTrue(
+            ContactSheetDrawerPhysics.computeHandleToTitleGapDp(0.92f) >
+                ContactSheetDrawerPhysics.computeHandleToTitleGapDp(0.58f),
+        )
+
+        // 4. PhotoDissolveRebuildShader 第一幕强化（1800ms、0.46f 分界、四色棱镜色散与径向引力汇聚拖尾）
+        val shader = com.lifecamera.app.shaders.PhotoDissolveRebuildShader
+        val act1DurationMs = shader.TOTAL_DURATION_MS * shader.ACT1_END_PROGRESS
+        val act2DurationMs = shader.TOTAL_DURATION_MS * (1f - shader.ACT1_END_PROGRESS)
+        assertTrue("第一幕时长应在 800..860ms 左右，实际=$act1DurationMs", act1DurationMs in 800f..860f)
+        assertTrue("第二幕时长应在 940..1000ms 左右，实际=$act2DurationMs", act2DurationMs in 940f..1000f)
+        val src = shader.SOURCE
+        assertTrue("第一幕应包含径向引力汇聚色散拖尾 radialTrail", src.contains("radialTrailColor") && src.contains("radialPulse"))
+        assertTrue("应严格包含 p >= 0.999 零残留早退", src.contains("if (p >= 0.999)"))
+        assertTrue("应严格采用 Premultiplied Alpha 输出", src.contains("premulRgb"))
+        assertFalse(src.contains("dFdx"))
+        assertFalse(src.contains("dFdy"))
     }
 
     @Test

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -99,11 +101,39 @@ object ContactSheetDrawerPhysics {
     const val SPRING_DAMPING_RATIO: Float = 0.88f
     const val SPRING_STIFFNESS: Float = 380f
     const val FLING_VELOCITY_THRESHOLD_PX: Float = 680f
+    const val BASE_HEADER_TOP_PADDING_DP: Float = 10f
+    const val FULL_SHEET_EXTRA_TOP_PADDING_DP: Float = 10f
+    const val FULL_SHEET_STATUS_BAR_RATIO: Float = 0.35f
+    const val BASE_HANDLE_TO_TITLE_GAP_DP: Float = 12f
+    const val FULL_SHEET_HANDLE_TO_TITLE_EXTRA_DP: Float = 2f
 
     val DrawerSpring = spring<Float>(
         dampingRatio = SPRING_DAMPING_RATIO,
         stiffness = SPRING_STIFFNESS,
     )
+
+    /** 计算由半屏（58%）向全屏灯箱态（92%）过渡的归一化展开进度（`0f..1f`）。 */
+    fun computeFullExpandProgress(sheetFraction: Float): Float {
+        val span = (FULL_SHEET_FRACTION - HALF_SHEET_FRACTION).coerceAtLeast(0.01f)
+        return ((sheetFraction - HALF_SHEET_FRACTION) / span).coerceIn(0f, 1f)
+    }
+
+    /**
+     * 计算抽屉顶栏动态安全内距（dp）：
+     * - 半屏态（<= 58%）保持紧致利落的 `10.dp`；
+     * - 展开至全屏灯箱态（92%）时平滑叠加约 `10.dp` 顶部呼吸留白与状态栏比例安全距，彻底避开系统状态栏。
+     */
+    fun computeHeaderTopPaddingDp(sheetFraction: Float, statusBarTopDp: Float): Float {
+        val t = computeFullExpandProgress(sheetFraction)
+        val safeStatusBarDp = statusBarTopDp.coerceAtLeast(0f)
+        return BASE_HEADER_TOP_PADDING_DP + (FULL_SHEET_EXTRA_TOP_PADDING_DP + safeStatusBarDp * FULL_SHEET_STATUS_BAR_RATIO) * t
+    }
+
+    /** 计算胶片光轨把手与「暗房底片库」标题之间的动态垂直留白（dp）。 */
+    fun computeHandleToTitleGapDp(sheetFraction: Float): Float {
+        val t = computeFullExpandProgress(sheetFraction)
+        return BASE_HANDLE_TO_TITLE_GAP_DP + FULL_SHEET_HANDLE_TO_TITLE_EXTRA_DP * t
+    }
 
     /** 计算抽屉展开进度对应的画廊中央 3D 画框微缩比例（`1.0f -> 0.94f`）。 */
     fun computeGalleryYieldScale(sheetFraction: Float): Float {
@@ -291,6 +321,12 @@ fun DarkroomContactSheetDrawer(
     }
 
     val currentFraction = sheetFractionAnim.value.coerceIn(0f, 1f)
+    val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp().value }
+    val dynamicHeaderTopPaddingDp = ContactSheetDrawerPhysics.computeHeaderTopPaddingDp(
+        sheetFraction = currentFraction,
+        statusBarTopDp = statusBarTopDp,
+    )
+    val dynamicHandleToTitleGapDp = ContactSheetDrawerPhysics.computeHandleToTitleGapDp(currentFraction)
     val scrimAlpha = ContactSheetDrawerPhysics.computeScrimAlpha(currentFraction)
     val sheetHeightDp = with(density) { (screenHeightPx * ContactSheetDrawerPhysics.FULL_SHEET_FRACTION).toDp() }
     val sheetOffsetYPx = ((ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - currentFraction) * screenHeightPx)
@@ -387,12 +423,12 @@ fun DarkroomContactSheetDrawer(
                             },
                         )
                     }
-                    .padding(top = 10.dp, bottom = 10.dp),
+                    .padding(top = dynamicHeaderTopPaddingDp.dp, bottom = 10.dp),
             ) {
                 // 极简暗房胶片光轨把手
                 DarkroomFilmRailHandleVisual()
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(dynamicHandleToTitleGapDp.dp))
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -426,7 +462,7 @@ fun DarkroomContactSheetDrawer(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
                     ) {
                         // 3 列 / 4 列网格密度切换极简按钮
                         if (hasMediaPermission && photos.isNotEmpty()) {
@@ -449,7 +485,7 @@ fun DarkroomContactSheetDrawer(
                                 .pointerInput(Unit) {
                                     detectTapGestures { launchSystemPicker() }
                                 }
-                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                                .padding(horizontal = 13.dp, vertical = 7.dp),
                         ) {
                             Text(
                                 text = "系统选图",
@@ -645,7 +681,7 @@ private fun GridDensityToggleChip(
             .pointerInput(columnCount) {
                 detectTapGestures { onToggle() }
             }
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
     ) {
         Text(
             text = if (columnCount == 3) "3 列" else "4 列",

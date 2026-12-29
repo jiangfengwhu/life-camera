@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity() {
 /**
  * 拍照/导入后主页 3D 画框内直出 AGSL 两幕式「消融粒子流 → 光束散景再重建」契约（支持 JVM 单测校验）：
  * - 不弹出独立暗房浮层（`shouldShowLegacyDarkroomOverlay = false`），也不弹出任何打断式弹窗；
- * - 拍摄或从本地相册导入后立即落盘并挂入首页 3D 照片卡组中心（index 0），延迟 80ms 启播 1650ms 两幕式消融再重建动效；
+ * - 拍摄或从本地相册导入后立即落盘并挂入首页 3D 照片卡组中心（index 0），延迟 80ms 启播 1800ms 两幕式消融再重建动效；
  * - 后台静默并发执行端侧 `decision` 照片评级模型，完成后无缝刷新微标点与衬边微光。
  */
 internal object InFrameDevelopContract {
@@ -308,7 +308,7 @@ fun LifeCameraRoot() {
         selectedExhibitId = null
         closeAllCameraForms()
 
-        // 2. 在主页 3D 画框内直出 1650ms 两幕式消融再重建动效（零弹窗）
+        // 2. 在主页 3D 画框内直出 1800ms 两幕式消融再重建动效（零弹窗）
         triggerInFrameDevelop(recordId)
 
         // 3. 后台非阻塞静默运行端侧 decision 照片评级模型并无感回写
