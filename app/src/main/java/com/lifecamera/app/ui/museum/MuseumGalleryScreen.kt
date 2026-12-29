@@ -17,17 +17,21 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,6 +73,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -291,7 +296,7 @@ fun MuseumGalleryScreen(
         label = "ambient_aura_swipe_velocity",
     )
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
@@ -317,10 +322,11 @@ fun MuseumGalleryScreen(
                 parallaxOffset = smoothAuraParallaxOffset,
                 swipeVelocity = smoothAuraSwipeVelocity,
             )
-            // 统一 touchSlop 方向锁定手势调度（Initial 通道）：
-            // - 手指按下与未超过 touchSlop 的短按绝不消费事件，确保中央画框/铭牌/侧边/徽章胶囊 100% 灵敏点击；
-            // - |dx| > touchSlop && |dx| > |dy|（在 3D 卡组区域内）锁定横向 3D 扇形照片卡组滑动；
-            // - dy > touchSlop && |dy| > |dx| 锁定纵向 1:1 实时跟手下拉迷你朱红 Pico Cam。
+            // 三向手势物理方向仲裁（Initial 通道，带死区与夹角滞回，锁轴后同周期绝不串台）：
+            // - 位移未超过 touchSlop 或尚处滞回灰区绝不消费事件，确保中央画框/铭牌/拉手 100% 灵敏点击；
+            // - 水平主导（|dx| >= |dy| * 1.18f，且起手位于 3D 卡组舞台）锁定 HORIZONTAL_DECK 独占 3D 卡组切卡；
+            // - 向下主导（dy > 0 且 |dy| > |dx| * 1.25f）锁定 PULL_DOWN_CAMERA 驱动顶部下拉相机；
+            // - 向上主导（dy < 0 且 |dy| > |dx| * 1.25f）锁定 PULL_UP_DARKROOM 驱动底部暗房底片库。
             .pointerInput(Unit) {
                 val touchSlop = viewConfiguration.touchSlop
                 awaitEachGesture {
@@ -336,7 +342,7 @@ fun MuseumGalleryScreen(
                     var dragPos = scrollPosition.value
                     var dragStartIndex = scrollPosition.value.roundToInt()
                         .coerceIn(0, (latestMemoriesSize - 1).coerceAtLeast(0))
-                    var lockedAxis = GalleryGestureAxis.NONE
+                    var lockedAxis = GalleryGestureLock.UNDECIDED
                     val velocityTracker = VelocityTracker().apply {
                         addPosition(down.uptimeMillis, down.position)
                     }
@@ -347,7 +353,7 @@ fun MuseumGalleryScreen(
                         val change = event.changes.firstOrNull { it.id == down.id }
                         if (change == null || !change.pressed || pressedCount >= 2) {
                             when (lockedAxis) {
-                                GalleryGestureAxis.HORIZONTAL_DECK -> {
+                                GalleryGestureLock.HORIZONTAL_DECK -> {
                                     isHorizontalDragging = false
                                     deckDragVelocitySlotsPerSec = 0f
                                     val count = latestMemoriesSize
@@ -372,15 +378,15 @@ fun MuseumGalleryScreen(
                                         latestAnimateToSlot(targetIdx)
                                     }
                                 }
-                                GalleryGestureAxis.VERTICAL_PULL_DOWN -> {
+                                GalleryGestureLock.PULL_DOWN_CAMERA -> {
                                     val vy = if (pressedCount >= 2) 0f else velocityTracker.calculateVelocity().y
                                     latestOnPullDownDragEnd(vy)
                                 }
-                                GalleryGestureAxis.VERTICAL_PULL_UP -> {
+                                GalleryGestureLock.PULL_UP_DARKROOM -> {
                                     val vy = if (pressedCount >= 2) 0f else velocityTracker.calculateVelocity().y
                                     latestOnPullUpDragEnd(vy)
                                 }
-                                GalleryGestureAxis.NONE, GalleryGestureAxis.IGNORED -> Unit
+                                GalleryGestureLock.UNDECIDED -> Unit
                             }
                             break
                         }
@@ -390,20 +396,17 @@ fun MuseumGalleryScreen(
                         totalDy += delta.y
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
 
-                        if (lockedAxis == GalleryGestureAxis.NONE) {
-                            val resolved = GalleryGestureLockContract.resolveAxis(
-                                totalDx = totalDx,
-                                totalDy = totalDy,
+                        if (lockedAxis == GalleryGestureLock.UNDECIDED) {
+                            val resolved = GalleryGestureArbitrationContract.resolveLockedAxis(
+                                dx = totalDx,
+                                dy = totalDy,
                                 touchSlopPx = touchSlop,
+                                currentLock = lockedAxis,
                                 allowHorizontal = startedInStage,
                             )
-                            if (resolved == GalleryGestureAxis.IGNORED) {
-                                // 非目标方向（例如向上滑动）：不消费事件直接退出
-                                break
-                            }
-                            if (resolved != GalleryGestureAxis.NONE) {
+                            if (resolved != GalleryGestureLock.UNDECIDED) {
                                 lockedAxis = resolved
-                                if (lockedAxis == GalleryGestureAxis.HORIZONTAL_DECK) {
+                                if (lockedAxis == GalleryGestureLock.HORIZONTAL_DECK) {
                                     isHorizontalDragging = true
                                     activeSnapJob?.cancel()
                                     settlingTargetIndex = null
@@ -412,8 +415,8 @@ fun MuseumGalleryScreen(
                                         .coerceIn(0, (latestMemoriesSize - 1).coerceAtLeast(0))
                                 }
                                 change.consume()
-                                // 首次锁定时平滑衔接已累计的位移
-                                if (lockedAxis == GalleryGestureAxis.HORIZONTAL_DECK) {
+                                // 锁轴瞬间平滑衔接当前增量，避免跳帧
+                                if (lockedAxis == GalleryGestureLock.HORIZONTAL_DECK) {
                                     val count = latestMemoriesSize
                                     if (count <= 1) {
                                         val damped = (totalDx * 0.14f).coerceIn(-22f, 22f)
@@ -435,15 +438,16 @@ fun MuseumGalleryScreen(
                                         val targetPos = dragPos
                                         scope.launch { scrollPosition.snapTo(targetPos) }
                                     }
-                                } else if (lockedAxis == GalleryGestureAxis.VERTICAL_PULL_DOWN) {
+                                } else if (lockedAxis == GalleryGestureLock.PULL_DOWN_CAMERA) {
                                     latestOnPullDownDragDelta(delta.y)
-                                } else if (lockedAxis == GalleryGestureAxis.VERTICAL_PULL_UP) {
+                                } else if (lockedAxis == GalleryGestureLock.PULL_UP_DARKROOM) {
                                     latestOnPullUpDragDelta(delta.y)
                                 }
                             }
                         } else {
+                            // 锁轴后同一次手势周期内严格独占该方向，绝不中途串台
                             change.consume()
-                            if (lockedAxis == GalleryGestureAxis.HORIZONTAL_DECK) {
+                            if (lockedAxis == GalleryGestureLock.HORIZONTAL_DECK) {
                                 val count = latestMemoriesSize
                                 if (count <= 1) {
                                     val damped = (totalDx * 0.14f).coerceIn(-22f, 22f)
@@ -466,9 +470,9 @@ fun MuseumGalleryScreen(
                                     val targetPos = dragPos
                                     scope.launch { scrollPosition.snapTo(targetPos) }
                                 }
-                            } else if (lockedAxis == GalleryGestureAxis.VERTICAL_PULL_DOWN) {
+                            } else if (lockedAxis == GalleryGestureLock.PULL_DOWN_CAMERA) {
                                 latestOnPullDownDragDelta(delta.y)
-                            } else if (lockedAxis == GalleryGestureAxis.VERTICAL_PULL_UP) {
+                            } else if (lockedAxis == GalleryGestureLock.PULL_UP_DARKROOM) {
                                 latestOnPullUpDragDelta(delta.y)
                             }
                         }
@@ -476,6 +480,19 @@ fun MuseumGalleryScreen(
                 }
             },
     ) {
+        val viewportWidthDp = maxWidth.value
+        val viewportHeightDp = maxHeight.value
+        val topSafeInsetDp = with(density) { WindowInsets.statusBars.getTop(this).toDp().value }
+        val bottomSafeInsetDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp().value }
+        val baseResponsiveLayout = remember(viewportWidthDp, viewportHeightDp, topSafeInsetDp, bottomSafeInsetDp) {
+            MuseumResponsiveLayoutContract.computeLayoutMetrics(
+                viewportWidthDp = viewportWidthDp,
+                viewportHeightDp = viewportHeightDp,
+                topSafeInsetDp = topSafeInsetDp,
+                bottomSafeInsetDp = bottomSafeInsetDp,
+                photoAspectRatio = GalleryEmptyStateContract.FRAME_ASPECT_RATIO,
+            )
+        }
         // 空态星海展厅顶置体积聚光灯（叠于纯黑劳斯莱斯星空顶之上，remember 缓存零每帧分配）
         if (memories.isEmpty()) {
             Box(
@@ -509,7 +526,7 @@ fun MuseumGalleryScreen(
                 modifier = Modifier.padding(top = 4.dp),
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(baseResponsiveLayout.topStarlightBreathDp.dp))
 
             // 2. 极度纯净星空展厅顶栏（仅聚焦「人生相机」极简标题与作品本身，零冗余按钮）
             Row(
@@ -517,7 +534,7 @@ fun MuseumGalleryScreen(
                 horizontalArrangement = Arrangement.Start,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                    .padding(horizontal = 22.dp, vertical = baseResponsiveLayout.headerVerticalPaddingDp.dp),
             ) {
                 Column(
                     modifier = Modifier.drawBehind {
@@ -570,7 +587,7 @@ fun MuseumGalleryScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(bottom = GalleryHeaderContract.STAGE_BOTTOM_LIFT_DP.dp)
+                    .padding(bottom = baseResponsiveLayout.stageBottomLiftDp.dp)
                     .graphicsLayer {
                         scaleX = stageYieldScale
                         scaleY = stageYieldScale
@@ -591,6 +608,7 @@ fun MuseumGalleryScreen(
                         tiltY = tiltY,
                         overscrollX = singleOverscrollX.value,
                         onOpenCamera = onTriggerPullDownCamera,
+                        frameWidthDp = baseResponsiveLayout.frameWidthDp.dp,
                     )
                 } else {
                     val centerSlot = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
@@ -607,8 +625,30 @@ fun MuseumGalleryScreen(
                             val styles = MuseumFrameStyle.entries
                             val defaultStyle = styles[slotIndex % styles.size]
                             val matTheme = ExhibitMatTheme.resolve(record.matTheme, defaultStyle)
+                            val slotPhotoAspect = remember(record.photoPath) {
+                                resolveArtworkFrameAspectRatio(record.photoPath)
+                            }
+                            val slotLayout = remember(
+                                viewportWidthDp,
+                                viewportHeightDp,
+                                topSafeInsetDp,
+                                bottomSafeInsetDp,
+                                slotPhotoAspect,
+                            ) {
+                                MuseumResponsiveLayoutContract.computeLayoutMetrics(
+                                    viewportWidthDp = viewportWidthDp,
+                                    viewportHeightDp = viewportHeightDp,
+                                    topSafeInsetDp = topSafeInsetDp,
+                                    bottomSafeInsetDp = bottomSafeInsetDp,
+                                    photoAspectRatio = slotPhotoAspect,
+                                )
+                            }
 
-                            val tx = PhotoDeckPhysics.computeTranslationXPx(delta, stageWidthPx)
+                            val tx = PhotoDeckPhysics.computeTranslationXPx(
+                                delta = delta,
+                                stageWidthPx = stageWidthPx,
+                                sidePeekOffsetRatio = slotLayout.sidePeekOffsetRatio,
+                            )
                             val tyDp = PhotoDeckPhysics.computeTranslationYDp(delta)
                             val rotZ = PhotoDeckPhysics.computeRotationZDeg(delta)
                             val scale = PhotoDeckPhysics.computeScale(delta)
@@ -653,7 +693,8 @@ fun MuseumGalleryScreen(
                                         tiltX = if (isCenterSlot) tiltX else 0f,
                                         tiltY = if (isCenterSlot) tiltY else 0f,
                                         onEmptyFrameClick = onTriggerPullDownCamera,
-                                        widthFraction = PhotoDeckPhysics.FRAME_WIDTH_FRACTION,
+                                        widthFraction = slotLayout.frameWidthFraction,
+                                        explicitWidthDp = slotLayout.frameWidthDp.dp,
                                         matTintColor = matTheme.matTint,
                                         matWarmth = matTheme.matWarmth,
                                         developProgress = if (isDeveloping) developProgress else 1f,
@@ -677,7 +718,7 @@ fun MuseumGalleryScreen(
                                     timeSeconds = timeSeconds,
                                     modifier = Modifier.graphicsLayer { alpha = plaqueAlpha },
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(slotLayout.plaqueGapDp.dp))
 
                                 Box(
                                     contentAlignment = Alignment.Center,
@@ -761,7 +802,7 @@ fun MuseumGalleryScreen(
                 MuseumBrassDotPagination(
                     totalCount = memories.size,
                     currentIndex = activeDotIndex,
-                    modifier = Modifier.padding(bottom = GalleryHeaderContract.PAGINATION_TO_RAIL_GAP_DP.dp),
+                    modifier = Modifier.padding(bottom = baseResponsiveLayout.paginationToRailGapDp.dp),
                 )
             }
 
@@ -921,17 +962,23 @@ private fun MuseumEmptyStarlightStage(
     tiltY: Float,
     overscrollX: Float,
     onOpenCamera: () -> Unit,
+    frameWidthDp: Dp? = null,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
     val breathPulse = GalleryEmptyStateContract.computeBreathingPulse(timeSeconds)
     val clampedTiltX = tiltX.coerceIn(-1f, 1f)
     val clampedTiltY = tiltY.coerceIn(-1f, 1f)
+    val emptyWidthModifier = if (frameWidthDp != null) {
+        Modifier.width(frameWidthDp)
+    } else {
+        Modifier.fillMaxWidth(PhotoDeckPhysics.FRAME_WIDTH_FRACTION)
+    }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .fillMaxWidth(PhotoDeckPhysics.FRAME_WIDTH_FRACTION)
+            .then(emptyWidthModifier)
             .aspectRatio(GalleryEmptyStateContract.FRAME_ASPECT_RATIO)
             .graphicsLayer {
                 cameraDistance = 14f * density.density
@@ -1327,212 +1374,6 @@ internal object GalleryEmptyStateContract {
     /** 底部「上滑打开暗房底片库」向上轻柔呼吸位移（`[-MAX_BREATH_OFFSET_DP, 0f]`）。 */
     fun computeBottomGuideOffsetDp(timeSeconds: Float): Float =
         -computeBreathingPulse(timeSeconds) * MAX_BREATH_OFFSET_DP
-}
-
-/**
- * 3D 立体叠放照片卡组 touchSlop 方向锁定协议（支持 JVM 单元测试校验）：
- * - 手指按下及总位移未超过 `touchSlopPx` 时返回 `NONE`（绝不消费，让中央画框与铭牌短按 100% 穿透）；
- * - 超过 `touchSlopPx` 且 `|dx| > |dy|`（在卡组舞台区域内）锁定 `HORIZONTAL_DECK` 驱动 3D 扇形照片卡组滑动；
- * - 超过 `touchSlopPx` 且 `dy > 0`、`|dy| > |dx|` 锁定 `VERTICAL_PULL_DOWN` 驱动顶部下拉迷你 Pico Cam；
- * - 超过 `touchSlopPx` 且 `dy < 0`、`|dy| > |dx|` 锁定 `VERTICAL_PULL_UP` 驱动底部上滑暗房接触印相抽屉。
- */
-internal enum class GalleryGestureAxis {
-    NONE,
-    HORIZONTAL_DECK,
-    VERTICAL_PULL_DOWN,
-    VERTICAL_PULL_UP,
-    IGNORED,
-}
-
-internal object GalleryGestureLockContract {
-    fun resolveAxis(
-        totalDx: Float,
-        totalDy: Float,
-        touchSlopPx: Float,
-        allowHorizontal: Boolean = true,
-    ): GalleryGestureAxis {
-        val slop = touchSlopPx.coerceAtLeast(1f)
-        val absDx = abs(totalDx)
-        val absDy = abs(totalDy)
-        if (absDx <= slop && absDy <= slop) {
-            return GalleryGestureAxis.NONE
-        }
-        return when {
-            absDx > slop && absDx > absDy -> {
-                if (allowHorizontal) GalleryGestureAxis.HORIZONTAL_DECK else GalleryGestureAxis.IGNORED
-            }
-            totalDy > slop && absDy > absDx -> GalleryGestureAxis.VERTICAL_PULL_DOWN
-            totalDy < -slop && absDy > absDx -> GalleryGestureAxis.VERTICAL_PULL_UP
-            else -> GalleryGestureAxis.NONE
-        }
-    }
-
-    fun shouldPassThroughTap(totalDx: Float, totalDy: Float, touchSlopPx: Float): Boolean =
-        resolveAxis(totalDx, totalDy, touchSlopPx, allowHorizontal = true) == GalleryGestureAxis.NONE
-}
-
-/**
- * 3D 立体叠放照片卡组 / 景深视差扇形滑动切换物理契约（对标 Retro / Cosmos / Not Boring Vibes，支持 JVM 单测校验）：
- * - 当前焦点画框居中满尺寸（`scale = 1.0f`、`rotationZ = 0°`、`zIndex = 20f`）；
- * - 左右相邻画框以精致的立体叠放扇形卡组衬于后方景深层：
- *   - 缩放 `SIDE_SCALE = 0.885f`（位于 `0.87–0.90` 区间）
- *   - 扇形物理倾角 `SIDE_FAN_ROTATION_Z_DEG = 5.5f`（左 `-5.5°` / 右 `+5.5°`，位于 `±4.5°–6.5°` 区间）
- *   - 适度水平错位露边 + 轻微垂直景深落差 + 柔和景深暗化压层（无任何假墙面）
- * - 左右跟手拖动时，焦点画框带自然跟手微倾角弧线滑离，下一张画框从后方景深层优雅升至前景中心（`zIndex` 于 `|delta| = 0.5` 平滑交接），
- *   越过切换阈值实时触发 `HapticCue.TICK`，首尾边缘带细腻橡皮筋回弹阻尼。
- */
-internal object PhotoDeckPhysics {
-    const val FRAME_WIDTH_FRACTION: Float = 0.78f
-    const val SIDE_SCALE: Float = 0.885f
-    const val SIDE_FAN_ROTATION_Z_DEG: Float = 5.5f
-    const val DRAG_TILT_BOOST_DEG: Float = 2.0f
-    const val SIDE_PEEK_OFFSET_RATIO: Float = 0.235f
-    const val SWIPE_FAN_ARC_RATIO: Float = 0.16f
-    const val SIDE_VERTICAL_DROP_DP: Float = 14f
-    const val MAX_DEPTH_DIM_ALPHA: Float = 0.42f
-    const val MAX_OVERSCROLL_SLOTS: Float = 0.24f
-    const val DRAG_STEP_WIDTH_RATIO: Float = 0.58f
-    const val CAMERA_DISTANCE_FACTOR: Float = 12f
-    const val FLING_VELOCITY_THRESHOLD_PX: Float = 460f
-    const val LOW_VELOCITY_SWITCH_THRESHOLD: Float = 0.35f
-
-    val DEPTH_DIM_COLOR: Color = Color(0xFF010102)
-
-    val SnapSpring = spring<Float>(
-        dampingRatio = 0.80f,
-        stiffness = 360f,
-    )
-
-    /** 越界橡皮筋回弹专用无回弹阻尼弹簧，确保首尾边界干脆收敛不抖动。 */
-    val BoundaryReturnSpring = spring<Float>(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 440f,
-    )
-
-    /**
-     * 计算卡组水平错位与拖拽扇形弧线位移（px）：
-     * - `delta = 0`：严格居中 `0f`；
-     * - `0 < |delta| < 1`：跟手划出柔和扇形滑离弧线，为后方新卡升格让出通透视野；
-     * - `delta = ±1`：收束至 `±0.235 * stageWidthPx` 精致扇形露边叠放位。
-     */
-    fun computeTranslationXPx(delta: Float, stageWidthPx: Float): Float {
-        val w = stageWidthPx.coerceAtLeast(1f)
-        val sign = if (delta >= 0f) 1f else -1f
-        val absD = abs(delta).coerceAtMost(1.5f)
-        val baseOffset = SIDE_PEEK_OFFSET_RATIO * absD
-        val swipeArc = sin(absD.coerceAtMost(1f) * PI).toFloat() * SWIPE_FAN_ARC_RATIO
-        return sign * w * (baseOffset + swipeArc)
-    }
-
-    /** 后方叠放卡组轻微垂直下沉偏移（dp），强化前景焦点与后景卡组的立体层次。 */
-    fun computeTranslationYDp(delta: Float): Float {
-        val absD = abs(delta).coerceIn(0f, 1.5f)
-        return (SIDE_VERTICAL_DROP_DP * absD * (0.55f + 0.45f * absD.coerceAtMost(1f))).coerceIn(0f, 22f)
-    }
-
-    /**
-     * 物理扇形倾角（`rotationZ`，单位：度）：
-     * - `delta = 0`：严格 `0°`；
-     * - `delta = ±1`：严格 `±5.5°`（落在 `±4.5°–6.5°` 区间）；
-     * - 拖拽中段叠合柔和跟手微倾角增强触觉真实感。
-     */
-    fun computeRotationZDeg(delta: Float): Float {
-        val sign = if (delta >= 0f) 1f else -1f
-        val absD = abs(delta).coerceIn(0f, 1.4f)
-        val dragBoost = sin(absD.coerceAtMost(1f) * PI).toFloat() * DRAG_TILT_BOOST_DEG
-        return sign * (SIDE_FAN_ROTATION_Z_DEG * absD + dragBoost)
-    }
-
-    /** 景深缩放：焦点卡严格 `1.0f`，左右邻卡精准落位 `SIDE_SCALE = 0.885f`。 */
-    fun computeScale(delta: Float): Float {
-        val absD = abs(delta).coerceIn(0f, 1.4f)
-        return (1f - (1f - SIDE_SCALE) * absD).coerceIn(0.80f, 1f)
-    }
-
-    /** 后方卡组柔和景深压层暗角透明度（焦点卡严格 `0f`，邻卡平滑压暗突出前景焦点）。 */
-    fun computeDepthDimAlpha(delta: Float): Float {
-        val t = abs(delta).coerceIn(0f, 1.3f)
-        return (t * t * MAX_DEPTH_DIM_ALPHA).coerceIn(0f, 0.55f)
-    }
-
-    /** 景深渲染层级：在 `|delta| = 0.5` 处平滑交接，确保升格新卡自然浮至最前层。 */
-    fun computeZIndex(delta: Float): Float = 20f - abs(delta) * 10f
-
-    /** 检测拖拽是否实时跨越了卡片切换阈值（用于即时触发 `HapticCue.TICK` 触觉反馈）。 */
-    fun didCrossSwitchThreshold(previousPos: Float, currentPos: Float, itemCount: Int): Boolean {
-        if (itemCount <= 1) return false
-        val maxIdx = itemCount - 1
-        val prevIdx = previousPos.roundToInt().coerceIn(0, maxIdx)
-        val currIdx = currentPos.roundToInt().coerceIn(0, maxIdx)
-        return prevIdx != currIdx
-    }
-
-    /**
-     * 对横向拖拽增量施加首尾边界橡皮筋阻尼：
-     * - 合法槽位 `[0, itemCount - 1]` 内 1:1 丝滑跟手；
-     * - 越过首尾边界时施加渐进弹性阻尼，严格钳位在 `[-MAX_OVERSCROLL_SLOTS, lastIndex + MAX_OVERSCROLL_SLOTS]`。
-     */
-    fun applyDragDelta(
-        currentPos: Float,
-        deltaX: Float,
-        dragStepPx: Float,
-        itemCount: Int,
-    ): Float {
-        if (itemCount <= 1) return 0f
-        val maxIndex = (itemCount - 1).toFloat()
-        val step = -deltaX / dragStepPx.coerceAtLeast(1f)
-        val pushingPastStart = currentPos <= 0f && step < 0f
-        val pushingPastEnd = currentPos >= maxIndex && step > 0f
-        val effectiveStep = if (pushingPastStart || pushingPastEnd) {
-            val overshoot = if (pushingPastStart) (-currentPos).coerceAtLeast(0f) else (currentPos - maxIndex).coerceAtLeast(0f)
-            val resistance = (0.34f * (1f - (overshoot / MAX_OVERSCROLL_SLOTS).coerceIn(0f, 0.88f))).coerceIn(0.04f, 0.34f)
-            step * resistance
-        } else {
-            step
-        }
-        return (currentPos + effectiveStep).coerceIn(-MAX_OVERSCROLL_SLOTS, maxIndex + MAX_OVERSCROLL_SLOTS)
-    }
-
-    fun resolveTargetIndex(
-        currentPos: Float,
-        velocityPxPerSec: Float,
-        itemCount: Int,
-        dragStartIndex: Int? = null,
-    ): Int {
-        if (itemCount <= 1) return 0
-        val lastIndex = itemCount - 1
-        val startIdx = (dragStartIndex ?: currentPos.roundToInt()).coerceIn(0, lastIndex)
-        val clampedPos = currentPos.coerceIn(0f, lastIndex.toFloat())
-        val target = when {
-            velocityPxPerSec < -FLING_VELOCITY_THRESHOLD_PX -> {
-                if (clampedPos < startIdx.toFloat() - 0.05f) {
-                    maxOf(startIdx, kotlin.math.floor(clampedPos).toInt() + 1)
-                } else {
-                    maxOf(startIdx + 1, kotlin.math.floor(clampedPos).toInt() + 1)
-                }
-            }
-            velocityPxPerSec > FLING_VELOCITY_THRESHOLD_PX -> {
-                if (clampedPos > startIdx.toFloat() + 0.05f) {
-                    minOf(startIdx, kotlin.math.ceil(clampedPos).toInt() - 1)
-                } else {
-                    minOf(startIdx - 1, kotlin.math.ceil(clampedPos).toInt() - 1)
-                }
-            }
-            else -> {
-                if (dragStartIndex == null) {
-                    clampedPos.roundToInt()
-                } else {
-                    val delta = clampedPos - startIdx.toFloat()
-                    when {
-                        delta >= LOW_VELOCITY_SWITCH_THRESHOLD -> maxOf(startIdx + 1, clampedPos.roundToInt())
-                        delta <= -LOW_VELOCITY_SWITCH_THRESHOLD -> minOf(startIdx - 1, clampedPos.roundToInt())
-                        else -> startIdx
-                    }
-                }
-            }
-        }
-        return target.coerceIn(0, lastIndex)
-    }
 }
 
 /**

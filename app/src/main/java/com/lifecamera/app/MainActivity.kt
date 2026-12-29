@@ -57,6 +57,7 @@ import com.lifecamera.app.ui.camera.rememberCameraHardwareSession
 import com.lifecamera.app.ui.museum.MuseumExhibitDetailScreen
 import com.lifecamera.app.ui.museum.MuseumFrameStyle
 import com.lifecamera.app.ui.museum.MuseumGalleryScreen
+import com.lifecamera.app.ui.museum.MuseumResponsiveLayoutContract
 import com.lifecamera.app.ui.theme.LifeCameraTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -387,14 +388,21 @@ fun LifeCameraRoot() {
         }
     }
 
+    val screenDensity = remember(context) {
+        context.resources.displayMetrics.density.coerceAtLeast(1f)
+    }
     val screenHeightPx = remember(context) {
         context.resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(1f)
     }
-    val pullRangePx = remember(context) {
-        (context.resources.displayMetrics.heightPixels * 0.415f).coerceAtLeast(240f)
+    val screenWidthPx = remember(context) {
+        context.resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(1f)
     }
-    val screenDensity = remember(context) {
-        context.resources.displayMetrics.density.coerceAtLeast(1f)
+    val pullRangePx = remember(screenWidthPx, screenHeightPx, screenDensity) {
+        val picoRatio = MuseumResponsiveLayoutContract.computePicoHeightRatio(
+            viewportWidthDp = screenWidthPx / screenDensity,
+            viewportHeightDp = screenHeightPx / screenDensity,
+        )
+        (screenHeightPx * picoRatio).coerceAtLeast(240f)
     }
     val galleryPullDownOffsetYPx = DualFormCollapsedContract.computeGalleryFollowOffsetYPx(
         revealProgress = picoOpenAnim.value,
