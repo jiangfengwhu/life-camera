@@ -77,6 +77,7 @@ import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.shaders.starlightHeadlinerBackground
 import com.lifecamera.app.ui.theme.LifeFonts
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -141,6 +142,7 @@ fun MuseumGalleryScreen(
     // 3D 圆柱弧形画廊墙连续旋转位置状态（0f .. memories.lastIndex）
     val scrollPosition = remember { Animatable(safeIndex.toFloat()) }
     val singleOverscrollX = remember { Animatable(0f) }
+    var activeSnapJob by remember { mutableStateOf<Job?>(null) }
     var isHorizontalDragging by remember { mutableStateOf(false) }
     var stageWidthPx by remember { mutableFloatStateOf(1080f) }
     var rootTopYInRoot by remember { mutableFloatStateOf(0f) }
@@ -154,27 +156,34 @@ fun MuseumGalleryScreen(
     // 外部索引变更（例如拍照新挂画至 index 0 或删除照片）时平滑同步圆柱位置
     LaunchedEffect(safeIndex, memories.size) {
         if (memories.isEmpty()) {
+            activeSnapJob?.cancel()
             scrollPosition.snapTo(0f)
         } else if (!isHorizontalDragging && abs(scrollPosition.value - safeIndex.toFloat()) > 0.005f) {
-            scrollPosition.animateTo(
-                targetValue = safeIndex.toFloat(),
-                animationSpec = CylindricalWallPhysics.SnapSpring,
-            )
+            val fromOverscroll = scrollPosition.value < 0f || scrollPosition.value > memories.lastIndex.toFloat()
+            activeSnapJob?.cancel()
+            activeSnapJob = scope.launch {
+                scrollPosition.animateTo(
+                    targetValue = safeIndex.toFloat(),
+                    animationSpec = if (fromOverscroll) CylindricalWallPhysics.BoundaryReturnSpring else CylindricalWallPhysics.SnapSpring,
+                )
+            }
         }
     }
 
     fun animateToSlot(targetIndex: Int) {
         if (memories.isEmpty()) return
         val clampedTarget = targetIndex.coerceIn(0, memories.lastIndex)
+        val fromOverscroll = scrollPosition.value < 0f || scrollPosition.value > memories.lastIndex.toFloat()
         val changed = clampedTarget != safeIndex
         if (changed) {
             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.78f)
             onCurrentIndexChange(clampedTarget)
         }
-        scope.launch {
+        activeSnapJob?.cancel()
+        activeSnapJob = scope.launch {
             scrollPosition.animateTo(
                 targetValue = clampedTarget.toFloat(),
-                animationSpec = CylindricalWallPhysics.SnapSpring,
+                animationSpec = if (fromOverscroll) CylindricalWallPhysics.BoundaryReturnSpring else CylindricalWallPhysics.SnapSpring,
             )
         }
     }
@@ -218,6 +227,7 @@ fun MuseumGalleryScreen(
 
                     var totalDx = 0f
                     var totalDy = 0f
+                    var dragPos = scrollPosition.value
                     var lockedAxis = GalleryGestureAxis.NONE
                     val velocityTracker = VelocityTracker().apply {
                         addPosition(down.uptimeMillis, down.position)
@@ -281,6 +291,8 @@ fun MuseumGalleryScreen(
                                 lockedAxis = resolved
                                 if (lockedAxis == GalleryGestureAxis.HORIZONTAL_CYLINDER) {
                                     isHorizontalDragging = true
+                                    activeSnapJob?.cancel()
+                                    dragPos = scrollPosition.value
                                 }
                                 change.consume()
                                 // 首次锁定时平滑衔接已累计的位移
@@ -292,9 +304,14 @@ fun MuseumGalleryScreen(
                                     } else {
                                         val dragStepPx = (stageWidthPx * CylindricalWallPhysics.DRAG_STEP_WIDTH_RATIO)
                                             .coerceAtLeast(1f)
-                                        val nextPos = (scrollPosition.value - delta.x / dragStepPx)
-                                            .coerceIn(-0.22f, (count - 1) + 0.22f)
-                                        scope.launch { scrollPosition.snapTo(nextPos) }
+                                        dragPos = CylindricalWallPhysics.applyDragDelta(
+                                            currentPos = dragPos,
+                                            deltaX = delta.x,
+                                            dragStepPx = dragStepPx,
+                                            itemCount = count,
+                                        )
+                                        val targetPos = dragPos
+                                        scope.launch { scrollPosition.snapTo(targetPos) }
                                     }
                                 } else if (lockedAxis == GalleryGestureAxis.VERTICAL_PULL_DOWN) {
                                     latestOnPullDownDragDelta(delta.y)
@@ -310,9 +327,14 @@ fun MuseumGalleryScreen(
                                 } else {
                                     val dragStepPx = (stageWidthPx * CylindricalWallPhysics.DRAG_STEP_WIDTH_RATIO)
                                         .coerceAtLeast(1f)
-                                    val nextPos = (scrollPosition.value - delta.x / dragStepPx)
-                                        .coerceIn(-0.22f, (count - 1) + 0.22f)
-                                    scope.launch { scrollPosition.snapTo(nextPos) }
+                                    dragPos = CylindricalWallPhysics.applyDragDelta(
+                                        currentPos = dragPos,
+                                        deltaX = delta.x,
+                                        dragStepPx = dragStepPx,
+                                        itemCount = count,
+                                    )
+                                    val targetPos = dragPos
+                                    scope.launch { scrollPosition.snapTo(targetPos) }
                                 }
                             } else if (lockedAxis == GalleryGestureAxis.VERTICAL_PULL_DOWN) {
                                 latestOnPullDownDragDelta(delta.y)
@@ -450,6 +472,7 @@ fun MuseumGalleryScreen(
                         val scale = CylindricalWallPhysics.computeScale(delta)
                         val blurDp = CylindricalWallPhysics.computeBlurDp(delta)
                         val dimAlpha = CylindricalWallPhysics.computeDepthDimAlpha(delta)
+                        val rimGlowAlpha = CylindricalWallPhysics.computeSideRimGlowAlpha(delta)
                         val z = CylindricalWallPhysics.computeZIndex(delta)
                         val plaqueAlpha = (1f - absDelta * 0.85f).coerceIn(0f, 1f)
                         val isDeveloping = record.id == developingRecordId && developProgress < 0.999f
@@ -484,9 +507,49 @@ fun MuseumGalleryScreen(
                                 modifier = Modifier.drawWithContent {
                                     drawContent()
                                     if (dimAlpha > 0.005f) {
+                                        // 方向性 3D 圆柱景深暗角：外侧退后缘更深、朝向观众的露边内缘更通透
+                                        val nearAlpha = (dimAlpha * 0.72f).coerceIn(0f, 0.45f)
+                                        val farAlpha = (dimAlpha * 1.18f).coerceIn(0f, 0.52f)
+                                        val dimColors = if (delta < 0f) {
+                                            listOf(
+                                                CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = farAlpha),
+                                                CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = dimAlpha),
+                                                CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = nearAlpha),
+                                            )
+                                        } else {
+                                            listOf(
+                                                CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = nearAlpha),
+                                                CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = dimAlpha),
+                                                CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = farAlpha),
+                                            )
+                                        }
                                         drawRect(
-                                            color = CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = dimAlpha),
+                                            brush = Brush.horizontalGradient(colors = dimColors),
                                         )
+                                    }
+                                    if (rimGlowAlpha > 0.005f) {
+                                        // 弯曲退后画框朝向观众一侧的极细微星银漫反射边光
+                                        val rimColor = Color(0xFFCFE4FF).copy(alpha = rimGlowAlpha)
+                                        val rimBrush = if (delta < 0f) {
+                                            Brush.horizontalGradient(
+                                                colorStops = arrayOf(
+                                                    0.00f to Color.Transparent,
+                                                    0.78f to Color.Transparent,
+                                                    0.94f to rimColor.copy(alpha = rimGlowAlpha * 0.45f),
+                                                    1.00f to rimColor,
+                                                ),
+                                            )
+                                        } else {
+                                            Brush.horizontalGradient(
+                                                colorStops = arrayOf(
+                                                    0.00f to rimColor,
+                                                    0.06f to rimColor.copy(alpha = rimGlowAlpha * 0.45f),
+                                                    0.22f to Color.Transparent,
+                                                    1.00f to Color.Transparent,
+                                                ),
+                                            )
+                                        }
+                                        drawRect(brush = rimBrush)
                                     }
                                 },
                             ) {
@@ -983,6 +1046,8 @@ internal object CylindricalWallPhysics {
     const val SIDE_SCALE: Float = 0.82f
     const val MAX_BLUR_DP: Float = 8f
     const val MAX_DEPTH_DIM_ALPHA: Float = 0.34f
+    const val MAX_SIDE_RIM_GLOW_ALPHA: Float = 0.22f
+    const val MAX_OVERSCROLL_SLOTS: Float = 0.22f
     const val FRAME_WIDTH_FRACTION: Float = 0.76f
     const val CYLINDER_RADIUS_WIDTH_RATIO: Float = 1.035f
     const val DRAG_STEP_WIDTH_RATIO: Float = 0.62f
@@ -992,8 +1057,14 @@ internal object CylindricalWallPhysics {
     val DEPTH_DIM_COLOR: Color = Color(0xFF070910)
 
     val SnapSpring = spring<Float>(
-        dampingRatio = 0.82f,
-        stiffness = 320f,
+        dampingRatio = 0.86f,
+        stiffness = 340f,
+    )
+
+    /** 越界弹性拉回专用无回弹阻尼弹簧，确保首尾边界零抖动收口。 */
+    val BoundaryReturnSpring = spring<Float>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 420f,
     )
 
     fun computeAngleDeg(delta: Float): Float = delta * THETA_STEP_DEG
@@ -1018,7 +1089,43 @@ internal object CylindricalWallPhysics {
 
     fun computeDepthDimAlpha(delta: Float): Float {
         val t = abs(delta).coerceIn(0f, 1.25f)
-        return (t * MAX_DEPTH_DIM_ALPHA).coerceIn(0f, 0.45f)
+        val smooth = t * (0.45f + 0.55f * t.coerceAtMost(1f))
+        return (smooth * MAX_DEPTH_DIM_ALPHA).coerceIn(0f, 0.45f)
+    }
+
+    /** 计算左右弯曲退后画框朝向观众一侧的星银漫反射边光透明度（居中画框严格为 0）。 */
+    fun computeSideRimGlowAlpha(delta: Float): Float {
+        val absD = abs(delta)
+        if (absD <= 0.08f) return 0f
+        val norm = ((absD - 0.08f) / 0.92f).coerceIn(0f, 1f)
+        val smooth = norm * norm * (3f - 2f * norm)
+        return (smooth * MAX_SIDE_RIM_GLOW_ALPHA).coerceIn(0f, MAX_SIDE_RIM_GLOW_ALPHA)
+    }
+
+    /**
+     * 对横向拖拽增量施加边界橡胶弹性阻尼：
+     * - 在合法槽位 `[0, itemCount - 1]` 内保持 1:1 丝滑跟手；
+     * - 越过首尾边界时施加渐进弹性阻尼，严格钳位在 `[-MAX_OVERSCROLL_SLOTS, lastIndex + MAX_OVERSCROLL_SLOTS]` 零越界。
+     */
+    fun applyDragDelta(
+        currentPos: Float,
+        deltaX: Float,
+        dragStepPx: Float,
+        itemCount: Int,
+    ): Float {
+        if (itemCount <= 1) return 0f
+        val maxIndex = (itemCount - 1).toFloat()
+        val step = -deltaX / dragStepPx.coerceAtLeast(1f)
+        val pushingPastStart = currentPos <= 0f && step < 0f
+        val pushingPastEnd = currentPos >= maxIndex && step > 0f
+        val effectiveStep = if (pushingPastStart || pushingPastEnd) {
+            val overshoot = if (pushingPastStart) (-currentPos).coerceAtLeast(0f) else (currentPos - maxIndex).coerceAtLeast(0f)
+            val resistance = (0.34f * (1f - (overshoot / MAX_OVERSCROLL_SLOTS).coerceIn(0f, 0.88f))).coerceIn(0.04f, 0.34f)
+            step * resistance
+        } else {
+            step
+        }
+        return (currentPos + effectiveStep).coerceIn(-MAX_OVERSCROLL_SLOTS, maxIndex + MAX_OVERSCROLL_SLOTS)
     }
 
     fun computeZIndex(delta: Float): Float = 10f - abs(delta)
@@ -1057,7 +1164,7 @@ internal object CylindricalWallPhysics {
  * - 全程明亮清透，严禁黑色快门遮罩与 `fadeIn`/`fadeOut`/`Crossfade`；
  * - 离场画框随滑动方向轻盈横向移出，伴随克制 3D 景深微倾（`rotationY ∈ [-6°, 6°]`）、微缩（`1.0f -> 0.93f`）与柔和奶油白（`#F6F4EF`）空气透视雾感；
  * - 入场画框从对侧以低阻尼高回弹物理弹簧（`Spring.DampingRatioNoBouncy` / `Spring.StiffnessMediumLow`）丝滑落位展墙中央；
- * - 拍立得展签与底部 `NO.xx` 胶囊同步视差跟随。
+ * - 拍立得铭牌与底部 `NO.xx` 胶囊同步视差跟随。
  */
 internal object DaylightParallaxGlide {
     const val MAX_ROTATION_Y_DEG: Float = 6f
