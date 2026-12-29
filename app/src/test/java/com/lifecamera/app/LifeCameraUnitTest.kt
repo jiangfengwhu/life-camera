@@ -3619,6 +3619,106 @@ class LifeCameraUnitTest {
         assertTrue("MachinedHardwareCapShader Modifier 应通过 remember + createRuntimeShaderOrNull 零分配复用", capFileSrc.contains("MachinedGraphiteCapShader.createRuntimeShaderOrNull()"))
         assertTrue("DualFormCameraHost 应向手动对焦环与石墨盖帽透传 tiltX / tiltY", hostSrc.contains("ProManualFocusGearOverlay(") && hostSrc.contains("tiltX = tiltX"))
     }
+
+    @Test
+    fun round13GalleryEmptyStateAndRemainingPbrShadersV2ContractsPass() {
+        // 1. MuseumSpotlightShader v2（美术馆顶置体积聚光灯）AGSL 规范与 API 33 安全回退校验
+        val spotlightSrc = MuseumSpotlightShader.SOURCE
+        assertTrue("MuseumSpotlightShader 必须声明 uResolution", spotlightSrc.contains("uniform float2 uResolution;"))
+        assertTrue("MuseumSpotlightShader 必须声明 uTime", spotlightSrc.contains("uniform float uTime;"))
+        assertTrue("MuseumSpotlightShader 必须声明 uTilt", spotlightSrc.contains("uniform float2 uTilt;"))
+        assertTrue("MuseumSpotlightShader 必须声明 uDimAmount", spotlightSrc.contains("uniform float uDimAmount;"))
+        assertTrue("MuseumSpotlightShader 必须包含圆锥光学软衰减 conicalBeam", spotlightSrc.contains("conicalBeam"))
+        assertTrue("MuseumSpotlightShader 必须包含瑞利空气微散射 rayleighScatter 与 dustLayer", spotlightSrc.contains("rayleighScatter") && spotlightSrc.contains("dustLayer"))
+        assertTrue("MuseumSpotlightShader 必须严格保护顶部劳斯莱斯星空顶纯净度 topStarlightGuard", spotlightSrc.contains("topStarlightGuard"))
+        assertTrue("MuseumSpotlightShader 必须包含 0.018 TPDF OLED 防色带抖动", spotlightSrc.contains("0.018"))
+        assertTrue("MuseumSpotlightShader 必须严格输出 Premultiplied Alpha", spotlightSrc.contains("premulRgb"))
+        assertEquals(0.018f, MuseumSpotlightShader.OLED_DITHER_AMPLITUDE, 0.0001f)
+        assertFalse("MuseumSpotlightShader 在 API 32 应安全回退", MuseumSpotlightShader.isAgslSupported(32))
+        assertTrue("MuseumSpotlightShader 在 API 33+ 应启用 AGSL", MuseumSpotlightShader.isAgslSupported(33))
+        assertEquals(null, MuseumSpotlightShader.createRuntimeShaderOrNull(32))
+
+        // 2. BrushedMetalShader v2（各向异性拉丝金属 PBR）AGSL 规范与 API 33 安全回退校验
+        val metalSrc = BrushedMetalShader.SOURCE
+        assertTrue("BrushedMetalShader 必须声明 uResolution", metalSrc.contains("uniform float2 uResolution;"))
+        assertTrue("BrushedMetalShader 必须声明 uMetalMode", metalSrc.contains("uniform float uMetalMode;"))
+        assertTrue("BrushedMetalShader 必须声明 uLightOffset", metalSrc.contains("uniform float uLightOffset;"))
+        assertTrue("BrushedMetalShader 必须声明 uTilt", metalSrc.contains("uniform float2 uTilt;"))
+        assertTrue("BrushedMetalShader 必须包含高频各向异性微拉丝纹理 anisoBrushGrain", metalSrc.contains("anisoBrushGrain"))
+        assertTrue("BrushedMetalShader 必须包含 Filament GGX 各向异性高光 ggxAnisotropic", metalSrc.contains("ggxAnisotropic"))
+        assertTrue("BrushedMetalShader 必须包含 0.018 TPDF OLED 防色带抖动", metalSrc.contains("0.018"))
+        assertTrue("BrushedMetalShader 必须严格输出 Premultiplied Alpha", metalSrc.contains("premulRgb"))
+        assertEquals(0.018f, BrushedMetalShader.OLED_DITHER_AMPLITUDE, 0.0001f)
+        assertFalse("BrushedMetalShader 在 API 32 应安全回退", BrushedMetalShader.isAgslSupported(32))
+        assertTrue("BrushedMetalShader 在 API 33+ 应启用 AGSL", BrushedMetalShader.isAgslSupported(33))
+        assertEquals(null, BrushedMetalShader.createRuntimeShaderOrNull(32))
+
+        // 3. PaperFiberShader v2（博物馆无酸棉纸微纤维 PBR）AGSL 规范与 API 33 安全回退校验
+        val paperSrc = PaperFiberShader.SOURCE
+        assertTrue("PaperFiberShader 必须声明 uResolution", paperSrc.contains("uniform float2 uResolution;"))
+        assertTrue("PaperFiberShader 必须声明 uTilt", paperSrc.contains("uniform float2 uTilt;"))
+        assertTrue("PaperFiberShader 必须声明 uWarmth", paperSrc.contains("uniform float uWarmth;"))
+        assertTrue("PaperFiberShader 必须声明 uDeboss", paperSrc.contains("uniform float uDeboss;"))
+        assertTrue("PaperFiberShader 必须包含双频棉浆纤维网格 dualFreqCottonMesh", paperSrc.contains("dualFreqCottonMesh"))
+        assertTrue("PaperFiberShader 必须包含微表面斜向凹凸法线 paperNormal", paperSrc.contains("paperNormal"))
+        assertTrue("PaperFiberShader 必须包含 0.018 TPDF OLED 防色带抖动", paperSrc.contains("0.018"))
+        assertTrue("PaperFiberShader 必须严格输出 Premultiplied Alpha", paperSrc.contains("premulRgb"))
+        assertEquals(0.018f, PaperFiberShader.OLED_DITHER_AMPLITUDE, 0.0001f)
+        assertFalse("PaperFiberShader 在 API 32 应安全回退", PaperFiberShader.isAgslSupported(32))
+        assertTrue("PaperFiberShader 在 API 33+ 应启用 AGSL", PaperFiberShader.isAgslSupported(33))
+        assertEquals(null, PaperFiberShader.createRuntimeShaderOrNull(32))
+
+        // 4. 三枚着色器严守零 dFdx / dFdy 红线，且均通过 remember + createRuntimeShaderOrNull 零每帧分配缓存
+        for (src in listOf(spotlightSrc, metalSrc, paperSrc)) {
+            assertFalse("AGSL 生产着色器严禁 dFdx", src.contains("dFdx"))
+            assertFalse("AGSL 生产着色器严禁 dFdy", src.contains("dFdy"))
+        }
+        val spotlightFileSrc = File("src/main/java/com/lifecamera/app/shaders/MuseumSpotlightShader.kt").readText()
+        val metalFileSrc = File("src/main/java/com/lifecamera/app/shaders/BrushedMetalShader.kt").readText()
+        val paperFileSrc = File("src/main/java/com/lifecamera/app/shaders/PaperFiberShader.kt").readText()
+        assertTrue("MuseumSpotlightShader 必须通过 remember + createRuntimeShaderOrNull 缓存复用", spotlightFileSrc.contains("remember { MuseumSpotlightShader.createRuntimeShaderOrNull() }"))
+        assertTrue("BrushedMetalShader 必须通过 remember + createRuntimeShaderOrNull 缓存复用", metalFileSrc.contains("remember { BrushedMetalShader.createRuntimeShaderOrNull() }"))
+        assertTrue("PaperFiberShader 必须通过 remember + createRuntimeShaderOrNull 缓存复用", paperFileSrc.contains("remember { PaperFiberShader.createRuntimeShaderOrNull() }"))
+
+        // 5. 画廊空态星海展台契约与红线扫描（零假图、零首次类词、零 /100、零古风词、零 fadeIn/fadeOut/Crossfade）
+        val emptyContract = com.lifecamera.app.ui.museum.GalleryEmptyStateContract
+        assertEquals(0.5f, emptyContract.FRAME_HAIRLINE_DP, 0.0001f)
+        assertTrue("空态顶部引导应明确提示下拉开启相机", emptyContract.TOP_GUIDE_TEXT.contains("下拉"))
+        assertTrue("空态底部引导应明确提示上滑打开暗房底片库", emptyContract.BOTTOM_GUIDE_TEXT.contains("上滑"))
+
+        val forbiddenEmptyTerms = listOf(
+            "第一次", "初次", "首次", "/100",
+            "岁月", "光阴", "乌丝栏", "宣纸", "古韵", "沧桑", "朱砂",
+            "藏印", "跋文", "展签", "入馆", "合匣", "拾光", "墨韵", "钤印", "雅鉴", "图鉴",
+        )
+        for (text in emptyContract.allEmptyStateTexts()) {
+            assertTrue("空态展示文案不应为空", text.isNotBlank())
+            for (term in forbiddenEmptyTerms) {
+                assertFalse("画廊空态文案严禁包含禁用词 '$term': $text", text.contains(term))
+            }
+        }
+
+        // 6. 物理阻尼呼吸微引导数值边界与 NaN/Infinity 安全校验
+        assertEquals(0.5f, emptyContract.computeBreathingPulse(Float.NaN), 0.0001f)
+        assertEquals(0.5f, emptyContract.computeBreathingPulse(Float.POSITIVE_INFINITY), 0.0001f)
+        for (step in 0..40) {
+            val t = step * 0.15f
+            val pulse = emptyContract.computeBreathingPulse(t)
+            val topOff = emptyContract.computeTopGuideOffsetDp(t)
+            val botOff = emptyContract.computeBottomGuideOffsetDp(t)
+            assertTrue("呼吸脉冲应在 [0, 1] 内: $pulse", pulse in 0f..1f)
+            assertTrue("顶部引导应轻柔向下位移: $topOff", topOff in 0f..emptyContract.MAX_BREATH_OFFSET_DP)
+            assertTrue("底部引导应轻柔向上位移: $botOff", botOff in -emptyContract.MAX_BREATH_OFFSET_DP..0f)
+        }
+
+        // 7. MuseumGalleryScreen.kt 源码接入校验：体积聚光灯 + 空画框剪影 + 零 fadeIn/fadeOut/Crossfade
+        val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+        assertTrue("空态必须接入 museumSpotlightBackground 体积聚光灯", gallerySrc.contains(".museumSpotlightBackground("))
+        assertTrue("空态必须接入 MuseumEmptyStarlightStage 空画框微光学剪影", gallerySrc.contains("MuseumEmptyStarlightStage("))
+        assertFalse("MuseumGalleryScreen 严禁调用 fadeIn(", gallerySrc.contains("fadeIn("))
+        assertFalse("MuseumGalleryScreen 严禁调用 fadeOut(", gallerySrc.contains("fadeOut("))
+        assertFalse("MuseumGalleryScreen 严禁调用 Crossfade(", gallerySrc.contains("Crossfade("))
+    }
 }
 
 /**

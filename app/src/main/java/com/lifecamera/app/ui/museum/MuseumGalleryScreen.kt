@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,6 +51,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -66,6 +68,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -77,6 +80,7 @@ import com.lifecamera.app.data.PhotoAmbientColorExtractor
 import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.shaders.PhotoAmbientAuraShader
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
+import com.lifecamera.app.shaders.museumSpotlightBackground
 import com.lifecamera.app.shaders.photoAmbientAuraOverlay
 import com.lifecamera.app.shaders.starlightHeadlinerBackground
 import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
@@ -472,6 +476,20 @@ fun MuseumGalleryScreen(
                 }
             },
     ) {
+        // 空态星海展厅顶置体积聚光灯（叠于纯黑劳斯莱斯星空顶之上，remember 缓存零每帧分配）
+        if (memories.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .museumSpotlightBackground(
+                        timeSeconds = timeSeconds,
+                        tiltX = tiltX,
+                        tiltY = tiltY,
+                        dimAmount = dimAmount,
+                    ),
+            )
+        }
+
         // 内部展厅内容随迷你 Pico Cam 底缘 1:1 同步下移（零割裂空隙、背景星空不动零抖动）
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -483,9 +501,11 @@ fun MuseumGalleryScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
-            // 1. 顶部居中星银「下拉拉手（Pull Handle）」与克制轻柔提示（充裕垂直留白，绝不拥挤）
+            // 1. 顶部居中星银「下拉拉手（Pull Handle）」与克制轻柔呼吸引导（充裕垂直留白，绝不拥挤）
             MuseumTopPullHandle(
                 onClick = onTriggerPullDownCamera,
+                isEmptyGallery = memories.isEmpty(),
+                timeSeconds = timeSeconds,
                 modifier = Modifier.padding(top = 4.dp),
             )
 
@@ -564,32 +584,14 @@ fun MuseumGalleryScreen(
                     },
             ) {
                 if (memories.isEmpty()) {
-                    // 空展厅：中央悬浮星空邀请画框
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                translationX = singleOverscrollX.value
-                            },
-                    ) {
-                        MuseumArtworkFrame(
-                            record = null,
-                            frameStyle = MuseumFrameStyle.WALNUT,
-                            tiltX = tiltX,
-                            tiltY = tiltY,
-                            onEmptyFrameClick = onTriggerPullDownCamera,
-                            widthFraction = PhotoDeckPhysics.FRAME_WIDTH_FRACTION,
-                        )
-                        Spacer(modifier = Modifier.height(20.dp))
-                        MuseumBrassPlaque(
-                            record = null,
-                            tiltX = tiltX,
-                            tiltY = tiltY,
-                            onClick = onTriggerPullDownCamera,
-                        )
-                    }
+                    // 空展厅：私人暗房星海展台空画框微光学剪影（零假图，0.5dp 精密金属边线 + 微光学镀膜反光）
+                    MuseumEmptyStarlightStage(
+                        timeSeconds = timeSeconds,
+                        tiltX = tiltX,
+                        tiltY = tiltY,
+                        overscrollX = singleOverscrollX.value,
+                        onOpenCamera = onTriggerPullDownCamera,
+                    )
                 } else {
                     val centerSlot = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
                     val visibleSlots = ((centerSlot - 2)..(centerSlot + 2))
@@ -763,8 +765,8 @@ fun MuseumGalleryScreen(
                 )
             }
 
-            Box(
-                contentAlignment = Alignment.Center,
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .clip(RoundedCornerShape(16.dp))
                     .pointerInput(Unit) {
@@ -772,6 +774,40 @@ fun MuseumGalleryScreen(
                     }
                     .padding(horizontal = 28.dp, vertical = 10.dp),
             ) {
+                if (memories.isEmpty()) {
+                    val bottomBreathOffsetDp = GalleryEmptyStateContract.computeBottomGuideOffsetDp(timeSeconds)
+                    val breathPulse = GalleryEmptyStateContract.computeBreathingPulse(timeSeconds)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .graphicsLayer {
+                                translationY = bottomBreathOffsetDp.dp.toPx()
+                            }
+                            .padding(bottom = 7.dp),
+                    ) {
+                        Canvas(modifier = Modifier.size(width = 6.5.dp, height = 4.dp)) {
+                            val p = Path().apply {
+                                moveTo(0.8.dp.toPx(), size.height - 0.8.dp.toPx())
+                                lineTo(size.width * 0.5f, 0.8.dp.toPx())
+                                lineTo(size.width - 0.8.dp.toPx(), size.height - 0.8.dp.toPx())
+                            }
+                            drawPath(
+                                path = p,
+                                color = Color(0xFFE6CFA8).copy(alpha = 0.48f + 0.34f * breathPulse),
+                                style = Stroke(width = 1.05.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            )
+                        }
+                        Text(
+                            text = GalleryEmptyStateContract.BOTTOM_GUIDE_TEXT,
+                            color = Color(0xFFA6AEBF).copy(alpha = 0.62f + 0.24f * breathPulse),
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.65.sp,
+                        )
+                    }
+                }
                 DarkroomFilmRailHandleVisual()
             }
         }
@@ -873,13 +909,245 @@ private fun MuseumBrassDotPagination(
 }
 
 /**
- * 星空展厅顶部居中极简「下拉拉手（Pull Handle）」与轻柔提示。
+ * 画廊空态私人暗房「星海展台」微光学空画框剪影：
+ * - 严格零内置假照片；
+ * - 0.5.dp 冷银/香槟金精密金属边线 + 微光学镀膜斜向反光 + 深暗内槽微暗影 + 四角取景微角标；
+ * - 搭配清脆年轻的一句话邀请文案，轻触展框直接唤起相机，与上下滑动手势零冲突。
+ */
+@Composable
+private fun MuseumEmptyStarlightStage(
+    timeSeconds: Float,
+    tiltX: Float,
+    tiltY: Float,
+    overscrollX: Float,
+    onOpenCamera: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val breathPulse = GalleryEmptyStateContract.computeBreathingPulse(timeSeconds)
+    val clampedTiltX = tiltX.coerceIn(-1f, 1f)
+    val clampedTiltY = tiltY.coerceIn(-1f, 1f)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .fillMaxWidth(PhotoDeckPhysics.FRAME_WIDTH_FRACTION)
+            .aspectRatio(GalleryEmptyStateContract.FRAME_ASPECT_RATIO)
+            .graphicsLayer {
+                cameraDistance = 14f * density.density
+                translationX = overscrollX
+                rotationY = clampedTiltX * 2.4f
+                rotationX = -clampedTiltY * 2.0f
+            }
+            .pointerInput(Unit) {
+                detectTapGestures { onOpenCamera() }
+            },
+    ) {
+        // 空画框微光学镀膜剪影 + 0.5dp 冷银/香槟金精密金属边线 + 内槽微暗影
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val cornerR = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+            val hairlinePx = GalleryEmptyStateContract.FRAME_HAIRLINE_DP.dp.toPx()
+
+            // 1. 底部与外缘克制展台悬浮柔影
+            drawRoundRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF000000).copy(alpha = 0.56f),
+                        Color(0xFF000000).copy(alpha = 0.22f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(w * 0.5f, h * 0.54f),
+                    radius = maxOf(w, h) * 0.68f,
+                ),
+                cornerRadius = cornerR,
+            )
+
+            // 2. 深暗丝绒展框内腔底色（不发灰，与 #010102 星空自然融汇）
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF090B10).copy(alpha = 0.72f),
+                        Color(0xFF040508).copy(alpha = 0.80f),
+                        Color(0xFF020204).copy(alpha = 0.86f),
+                    ),
+                ),
+                cornerRadius = cornerR,
+            )
+
+            // 3. 微光学镀膜斜向反光（随陀螺仪轻柔滑移，克制透明度 <= 0.08）
+            val sheenShift = clampedTiltX * w * 0.16f
+            drawRoundRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color(0xFFCDE2FF).copy(alpha = 0.048f + 0.018f * breathPulse),
+                        Color(0xFFF3DEC0).copy(alpha = 0.032f + 0.012f * breathPulse),
+                        Color.Transparent,
+                    ),
+                    start = Offset(w * 0.08f + sheenShift, 0f),
+                    end = Offset(w * 0.84f + sheenShift, h * 0.72f),
+                ),
+                cornerRadius = cornerR,
+            )
+
+            // 4. 内槽微暗影（顶部与四周轻柔凹陷景深）
+            val insetShadowPx = 12.dp.toPx()
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF000000).copy(alpha = 0.52f),
+                        Color.Transparent,
+                    ),
+                    startY = 0f,
+                    endY = insetShadowPx * 1.8f,
+                ),
+                cornerRadius = cornerR,
+            )
+
+            // 5. 0.5dp 精密冷银/香槟金金属边线（随陀螺仪掠射微亮）
+            drawRoundRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFDCE4F4).copy(alpha = 0.52f + 0.16f * breathPulse),
+                        Color(0xFFE6CFA8).copy(alpha = 0.44f + 0.14f * breathPulse),
+                        Color(0xFF474E5E).copy(alpha = 0.34f),
+                        Color(0xFFC6D2E6).copy(alpha = 0.42f),
+                    ),
+                    start = Offset(w * (0.10f + clampedTiltX * 0.12f), 0f),
+                    end = Offset(w * (0.92f + clampedTiltX * 0.12f), h),
+                ),
+                cornerRadius = cornerR,
+                style = Stroke(width = hairlinePx),
+            )
+
+            // 6. 内嵌无酸装裱槽细线与四角微取景角标
+            val matInset = 14.dp.toPx()
+            val innerSize = Size(
+                (w - matInset * 2f).coerceAtLeast(1f),
+                (h - matInset * 2f).coerceAtLeast(1f),
+            )
+            val innerR = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+            drawRoundRect(
+                color = Color(0xFFE6CFA8).copy(alpha = 0.14f + 0.05f * breathPulse),
+                topLeft = Offset(matInset, matInset),
+                size = innerSize,
+                cornerRadius = innerR,
+                style = Stroke(width = hairlinePx),
+            )
+
+            val tickLen = 7.dp.toPx()
+            val tickStroke = 0.75.dp.toPx()
+            val tickColor = Color(0xFFDCE4F4).copy(alpha = 0.42f + 0.14f * breathPulse)
+            val left = matInset
+            val top = matInset
+            val right = w - matInset
+            val bottom = h - matInset
+            // 左上
+            drawLine(tickColor, Offset(left, top + tickLen), Offset(left, top), strokeWidth = tickStroke, cap = StrokeCap.Round)
+            drawLine(tickColor, Offset(left, top), Offset(left + tickLen, top), strokeWidth = tickStroke, cap = StrokeCap.Round)
+            // 右上
+            drawLine(tickColor, Offset(right - tickLen, top), Offset(right, top), strokeWidth = tickStroke, cap = StrokeCap.Round)
+            drawLine(tickColor, Offset(right, top), Offset(right, top + tickLen), strokeWidth = tickStroke, cap = StrokeCap.Round)
+            // 左下
+            drawLine(tickColor, Offset(left, bottom - tickLen), Offset(left, bottom), strokeWidth = tickStroke, cap = StrokeCap.Round)
+            drawLine(tickColor, Offset(left, bottom), Offset(left + tickLen, bottom), strokeWidth = tickStroke, cap = StrokeCap.Round)
+            // 右下
+            drawLine(tickColor, Offset(right - tickLen, bottom), Offset(right, bottom), strokeWidth = tickStroke, cap = StrokeCap.Round)
+            drawLine(tickColor, Offset(right, bottom - tickLen), Offset(right, bottom), strokeWidth = tickStroke, cap = StrokeCap.Round)
+        }
+
+        // 中央极简光学十字星微徽与清脆年轻邀请文案
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 28.dp),
+        ) {
+            Canvas(modifier = Modifier.size(30.dp)) {
+                val cx = size.width * 0.5f
+                val cy = size.height * 0.5f
+                val ringR = size.minDimension * 0.36f
+                val strokePx = 0.75.dp.toPx()
+                val accentColor = Color(0xFFE6CFA8).copy(alpha = 0.56f + 0.24f * breathPulse)
+                drawCircle(
+                    color = accentColor,
+                    radius = ringR,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = strokePx),
+                )
+                val arm = size.minDimension * 0.14f
+                val gap = ringR + 2.dp.toPx()
+                drawLine(accentColor, Offset(cx, cy - gap - arm), Offset(cx, cy - gap), strokeWidth = strokePx, cap = StrokeCap.Round)
+                drawLine(accentColor, Offset(cx, cy + gap), Offset(cx, cy + gap + arm), strokeWidth = strokePx, cap = StrokeCap.Round)
+                drawLine(accentColor, Offset(cx - gap - arm, cy), Offset(cx - gap, cy), strokeWidth = strokePx, cap = StrokeCap.Round)
+                drawLine(accentColor, Offset(cx + gap, cy), Offset(cx + gap + arm, cy), strokeWidth = strokePx, cap = StrokeCap.Round)
+                drawCircle(
+                    color = Color(0xFFF3F6FD).copy(alpha = 0.65f + 0.30f * breathPulse),
+                    radius = 1.4.dp.toPx(),
+                    center = Offset(cx, cy),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            Text(
+                text = GalleryEmptyStateContract.HEADLINE_TEXT,
+                color = Color(0xFFF3F5FA),
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 17.sp,
+                letterSpacing = 1.1.sp,
+                textAlign = TextAlign.Center,
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = GalleryEmptyStateContract.SUBTITLE_TEXT,
+                color = Color(0xFF9EA7BA).copy(alpha = 0.86f),
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Normal,
+                fontSize = 12.sp,
+                letterSpacing = 0.45.sp,
+                textAlign = TextAlign.Center,
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            Text(
+                text = GalleryEmptyStateContract.STAGE_CODE_LABEL,
+                color = Color(0xFF7B8396).copy(alpha = 0.78f),
+                fontFamily = LifeFonts.TechMono,
+                fontWeight = FontWeight.Medium,
+                fontSize = 9.5.sp,
+                letterSpacing = 1.6.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+/**
+ * 星空展厅顶部居中极简「下拉拉手（Pull Handle）」与轻柔物理呼吸引导。
  */
 @Composable
 private fun MuseumTopPullHandle(
     onClick: () -> Unit,
+    isEmptyGallery: Boolean = false,
+    timeSeconds: Float = 0f,
     modifier: Modifier = Modifier,
 ) {
+    val breathOffsetDp = if (isEmptyGallery) {
+        GalleryEmptyStateContract.computeTopGuideOffsetDp(timeSeconds)
+    } else {
+        0f
+    }
+    val breathPulse = if (isEmptyGallery) {
+        GalleryEmptyStateContract.computeBreathingPulse(timeSeconds)
+    } else {
+        0.5f
+    }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
@@ -893,7 +1161,7 @@ private fun MuseumTopPullHandle(
         Canvas(modifier = Modifier.size(width = 34.dp, height = 3.5.dp)) {
             val r = size.height * 0.5f
             drawRoundRect(
-                color = Color(0xFF565A66).copy(alpha = 0.88f),
+                color = Color(0xFF565A66).copy(alpha = if (isEmptyGallery) 0.72f + 0.22f * breathPulse else 0.88f),
                 cornerRadius = CornerRadius(r, r),
             )
         }
@@ -901,10 +1169,13 @@ private fun MuseumTopPullHandle(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+            modifier = Modifier.graphicsLayer {
+                translationY = breathOffsetDp.dp.toPx()
+            },
         ) {
             Text(
-                text = "下拉拍一张～",
-                color = Color(0xFF8C94A6).copy(alpha = 0.86f),
+                text = if (isEmptyGallery) GalleryEmptyStateContract.TOP_GUIDE_TEXT else "下拉拍一张～",
+                color = Color(0xFF9EA7BA).copy(alpha = if (isEmptyGallery) 0.68f + 0.24f * breathPulse else 0.86f),
                 fontSize = 9.5.sp,
                 letterSpacing = 0.75.sp,
             )
@@ -916,7 +1187,7 @@ private fun MuseumTopPullHandle(
                 }
                 drawPath(
                     path = p,
-                    color = Color(0xFFFF6B3D).copy(alpha = 0.82f),
+                    color = Color(0xFFFF6B3D).copy(alpha = if (isEmptyGallery) 0.62f + 0.30f * breathPulse else 0.82f),
                     style = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             }
@@ -1013,6 +1284,49 @@ internal object GalleryHeaderContract {
         val focalLabel = resolveFocalLengthLabel(record.stampText)
         return "NO.$idxStr · $focalLabel"
     }
+}
+
+/**
+ * 画廊零照片空态「星海展台」文案与物理呼吸微动效契约（支持 JVM 单元测试校验）：
+ * - 严格遵守零内置假照片与清脆年轻中文文案红线；
+ * - 物理阻尼谐波微呼吸引导（零渐隐切换），顶部向下、底部向上双向克制呼应。
+ */
+internal object GalleryEmptyStateContract {
+    const val FRAME_HAIRLINE_DP: Float = 0.5f
+    const val FRAME_ASPECT_RATIO: Float = 0.78f
+    const val MAX_BREATH_OFFSET_DP: Float = 2.4f
+    const val HEADLINE_TEXT: String = "这一帧，留给此刻"
+    const val SUBTITLE_TEXT: String = "轻点展框或下拉开启相机"
+    const val TOP_GUIDE_TEXT: String = "下拉开启相机"
+    const val BOTTOM_GUIDE_TEXT: String = "上滑打开暗房底片库"
+    const val STAGE_CODE_LABEL: String = "STARLIGHT GALLERY · 00"
+
+    /** 返回画廊空态全部展示文案列表，用于自动化红线扫描。 */
+    fun allEmptyStateTexts(): List<String> = listOf(
+        GalleryHeaderContract.EMPTY_GALLERY_SUB_LABEL,
+        HEADLINE_TEXT,
+        SUBTITLE_TEXT,
+        TOP_GUIDE_TEXT,
+        BOTTOM_GUIDE_TEXT,
+        STAGE_CODE_LABEL,
+    )
+
+    /** 计算柔和阻尼谐波呼吸脉冲（范围严格落在 `[0f, 1f]`，非有限值安全回退 `0.5f`）。 */
+    fun computeBreathingPulse(timeSeconds: Float): Float {
+        if (!timeSeconds.isFinite()) return 0.5f
+        val raw = 0.5 + 0.5 * sin(timeSeconds.toDouble() * 1.65 - PI * 0.5)
+        // 平滑二次缓动模拟轻微物理阻尼停顿感
+        val eased = raw * raw * (3.0 - 2.0 * raw)
+        return eased.toFloat().coerceIn(0f, 1f)
+    }
+
+    /** 顶部「下拉开启相机」向下轻柔呼吸位移（`[0f, MAX_BREATH_OFFSET_DP]`）。 */
+    fun computeTopGuideOffsetDp(timeSeconds: Float): Float =
+        computeBreathingPulse(timeSeconds) * MAX_BREATH_OFFSET_DP
+
+    /** 底部「上滑打开暗房底片库」向上轻柔呼吸位移（`[-MAX_BREATH_OFFSET_DP, 0f]`）。 */
+    fun computeBottomGuideOffsetDp(timeSeconds: Float): Float =
+        -computeBreathingPulse(timeSeconds) * MAX_BREATH_OFFSET_DP
 }
 
 /**
