@@ -1,5 +1,6 @@
 package com.lifecamera.app
 
+import androidx.compose.ui.unit.dp
 import com.lifecamera.app.data.AppSettings
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MomentDefinition
@@ -535,6 +536,7 @@ class LifeCameraUnitTest {
         assertTrue(wheelSrc.contains("uniform float3 uColorValley;"))
         assertTrue(wheelSrc.contains("asin(clampedAxis)"))
         assertTrue(wheelSrc.contains("cos(theta)"))
+        assertTrue(wheelSrc.contains("* uRibCount * 2.0"))
         assertTrue(wheelSrc.contains("half4 main(float2"))
 
         val ringSrc = FocusGearRingShader.SOURCE
@@ -544,5 +546,49 @@ class LifeCameraUnitTest {
         assertTrue(ringSrc.contains("uniform float uRingScale;"))
         assertTrue(ringSrc.contains("* 24.0"))
         assertTrue(ringSrc.contains("half4 main(float2"))
+    }
+
+    @Test
+    fun dualFormLayoutMetricsAlignPicoRowCoaxiallyAndKeepProTopDeckClear() {
+        val configs = listOf(
+            // Android 15 1080x2400 (420dpi, 带打孔状态栏)
+            Triple(411.4f.dp to 914.3f.dp, 52.dp, 24.dp),
+            // 标准 1080x2400 (480dpi)
+            Triple(360.dp to 800.dp, 32.dp, 24.dp),
+            // 紧凑 9:16 屏幕
+            Triple(360.dp to 640.dp, 24.dp, 16.dp),
+        )
+
+        for ((sizePair, statusBarTop, navBarBottom) in configs) {
+            val (screenW, screenH) = sizePair
+            val m = com.lifecamera.app.ui.camera.computeDualFormLayoutMetrics(
+                screenW = screenW,
+                screenH = screenH,
+                statusBarTopDp = statusBarTop,
+                navBarBottomDp = navBarBottom,
+            )
+
+            // 1. Pico 三联按钮中心 Y 严格同轴共线（0dp 偏差）
+            val sideButtonRowCenterY = m.picoControlRowTopYDp + m.picoShutterDiameterDp * 0.5f
+            assertEquals(m.picoShutterCenterYDp.value, sideButtonRowCenterY.value, 0.001f)
+
+            // 2. Pico 顶部光学黑框紧贴状态栏下方 ~10dp，宽 68-70% W，内玻璃 50% W
+            assertEquals((statusBarTop + 10.dp).value, m.picoTopPaddingDp.value, 0.001f)
+            assertEquals(screenW.value * 0.69f, m.picoOuterBezelDp.value, 0.01f)
+            assertEquals(screenW.value * 0.50f, m.picoInnerGlassDp.value, 0.01f)
+
+            // 3. Pro 顶部操控甲板底沿与 3:4 取景框顶沿恒定保留 12-16dp 黑曜石呼吸缝隙
+            val topGap = (m.proViewfinderTopDp - m.proTopDeckBottomYDp).value
+            assertTrue("顶部控件与取景框缝隙应在 12..16dp 内，实际=$topGap", topGap in 12f..16f)
+
+            // 4. Pro 紫色 3D 滚轮饱满高度（82-92dp）与陶瓷白快门直径（39-41% W，上限 164dp）
+            assertTrue(m.proPurpleWheelHeightDp.value in 82f..92f)
+            assertTrue(m.proShutterDiameterDp.value <= 164f)
+            assertEquals(
+                (screenW.value * 0.40f).coerceIn(124f, 164f),
+                m.proShutterDiameterDp.value,
+                0.01f,
+            )
+        }
     }
 }

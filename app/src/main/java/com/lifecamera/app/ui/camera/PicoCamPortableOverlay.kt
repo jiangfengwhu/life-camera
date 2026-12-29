@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -92,10 +93,10 @@ fun PicoCamPortableOverlay(
 }
 
 /**
- * 左键：透光橄榄亚克力闪光灯（Ø 48dp），支持快门触发时的放电冷却三段变色：
- * - dischargePhase == 0f：常驻态（开启 #54461D / 关闭深红）
- * - dischargePhase ∈ (0f, 0.5f]：#9E3121 暗红冷却 → 缓回 #54461D
- * - dischargePhase ∈ (0.5f, 1.0f]：#FFE082 放电闪亮 → #9E3121 暗红冷却
+ * 左键：半透明橄榄绿亚克力圆顶闪光灯（Ø 48dp），支持常驻/开启态与快门放电冷却三段变色：
+ * - 圆顶材质恒定为 `#54461D`（中心）→ `#3B3113`（边缘）半透明橄榄绿亚克力，外圈带 `#7A6A30` / `#9E8C44` 柔光高光环与同色深红落影
+ * - 关闭态内置清晰深橄榄/暗黑闪电标；开启态闪电标亮起 `#FFE082` 暖金高光并叠加内部暖光
+ * - 快门放电联动：`dischargePhase ∈ (0.5f, 1.0f]` 闪亮 `#FFE082` → `(0f, 0.5f]` 暗红冷却 `#9E3121` → 缓回 `#54461D`
  */
 @Composable
 internal fun PicoOliveFlashButton(
@@ -119,16 +120,20 @@ internal fun PicoOliveFlashButton(
             val center = Offset(size.width * 0.5f, size.height * 0.5f)
             val discharge = dischargePhaseProvider().coerceIn(0f, 1f)
 
-            // 同色相深红柔影
+            // 同色相深红柔影（#961D1A）
             drawCircle(
-                color = PicoPalette.DeepShadowRed.copy(alpha = 0.55f),
+                color = PicoPalette.DeepShadowRed.copy(alpha = 0.62f),
                 radius = r,
                 center = Offset(center.x, center.y + 3.dp.toPx()),
             )
 
-            // 放电瞬态外圈暖黄辉光
-            if (enabled && discharge > 0.35f) {
-                val glowAlpha = ((discharge - 0.35f) / 0.65f * 0.55f).coerceIn(0f, 0.55f)
+            // 开启态或放电瞬态外圈柔光辉光
+            if (enabled) {
+                val glowAlpha = if (discharge > 0.35f) {
+                    ((discharge - 0.35f) / 0.65f * 0.58f).coerceIn(0.18f, 0.58f)
+                } else {
+                    0.22f
+                }
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -143,90 +148,90 @@ internal fun PicoOliveFlashButton(
                 )
             }
 
-            // 半透橄榄亚克力球顶（联动放电闪亮 #FFE082 → 暗红冷却 #9E3121 → 缓回 #54461D）
-            val fillBrush = if (enabled) {
-                val coreColor = when {
-                    discharge > 0.5f -> lerpColor(
-                        PicoPalette.FlashCooldownCrimson,
-                        PicoPalette.FlashDischargeGold,
-                        (discharge - 0.5f) * 2f,
-                    )
-                    discharge > 0.01f -> lerpColor(
-                        PicoPalette.OliveCore,
-                        PicoPalette.FlashCooldownCrimson,
-                        discharge * 2f,
-                    )
-                    else -> PicoPalette.OliveCore
-                }
-                val topRimColor = if (discharge > 0.5f) {
-                    Color.White.copy(alpha = 0.92f)
-                } else {
-                    PicoPalette.OliveHighlightRim.copy(alpha = 0.92f)
-                }
-                Brush.radialGradient(
-                    colors = listOf(
-                        topRimColor,
-                        coreColor,
-                        PicoPalette.OliveWarmEdge,
-                    ),
-                    center = Offset(center.x - r * 0.25f, center.y - r * 0.28f),
-                    radius = r * 1.25f,
+            // 半透明橄榄绿亚克力球顶：中心 #54461D → 边缘 #3B3113（开启放电时叠加三段变色）
+            val coreColor = when {
+                enabled && discharge > 0.5f -> lerpColor(
+                    PicoPalette.FlashCooldownCrimson,
+                    PicoPalette.FlashDischargeGold,
+                    (discharge - 0.5f) * 2f,
                 )
+                enabled && discharge > 0.01f -> lerpColor(
+                    PicoPalette.OliveCore,
+                    PicoPalette.FlashCooldownCrimson,
+                    discharge * 2f,
+                )
+                enabled -> lerpColor(PicoPalette.OliveCore, PicoPalette.OliveRimHighlight, 0.22f)
+                else -> PicoPalette.OliveCore
+            }
+            val innerHighlight = if (enabled && discharge > 0.5f) {
+                Color.White.copy(alpha = 0.90f)
+            } else if (enabled) {
+                PicoPalette.OliveRimHighlight.copy(alpha = 0.85f)
             } else {
-                Brush.radialGradient(
+                PicoPalette.OliveRimOuter.copy(alpha = 0.62f)
+            }
+
+            drawCircle(
+                brush = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFF9C2E1F),
-                        Color(0xFF7B1F19),
-                        Color(0xFF5D1510),
+                        innerHighlight,
+                        coreColor,
+                        PicoPalette.OliveEdge,
                     ),
                     center = Offset(center.x - r * 0.22f, center.y - r * 0.26f),
-                    radius = r * 1.2f,
-                )
-            }
-            drawCircle(brush = fillBrush, radius = r, center = center)
+                    radius = r * 1.18f,
+                ),
+                radius = r,
+                center = center,
+            )
 
-            // 亚克力顶缘亮边
+            // 半透明亚克力球冠柔和顶缘反光
+            drawArc(
+                color = if (enabled) {
+                    PicoPalette.FlashDischargeGold.copy(alpha = 0.42f)
+                } else {
+                    PicoPalette.OliveRimHighlight.copy(alpha = 0.46f)
+                },
+                startAngle = 210f,
+                sweepAngle = 120f,
+                useCenter = false,
+                topLeft = Offset(3.dp.toPx(), 3.dp.toPx()),
+                size = Size(size.width - 6.dp.toPx(), size.height - 6.dp.toPx()),
+                style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round),
+            )
+
+            // 外圈 #9E8C44 / #7A6A30 柔光高光环
             drawCircle(
                 brush = Brush.verticalGradient(
                     colors = if (enabled) {
-                        listOf(PicoPalette.OliveHighlightRim, PicoPalette.OliveWarmEdge)
+                        listOf(PicoPalette.FlashDischargeGold.copy(alpha = 0.88f), PicoPalette.OliveRimOuter)
                     } else {
-                        listOf(PicoPalette.HighlightRed.copy(alpha = 0.55f), PicoPalette.DebossMaroon)
+                        listOf(PicoPalette.OliveRimHighlight, PicoPalette.OliveRimOuter)
                     },
                 ),
-                radius = r - 1.dp.toPx(),
+                radius = r - 0.9.dp.toPx(),
                 center = center,
-                style = Stroke(width = 1.6.dp.toPx()),
+                style = Stroke(width = 1.7.dp.toPx()),
             )
 
-            // 内部蚀刻闪电标
+            // 内部清晰闪电图标（默认深橄榄/暗黑；开启时亮 #FFE082 暖金高光）
             val boltColor = when {
                 enabled && discharge > 0.5f -> Color.White
-                enabled -> PicoPalette.OliveBoltEtch
-                else -> Color(0xFF3A0C08)
+                enabled -> PicoPalette.FlashDischargeGold
+                else -> PicoPalette.OliveBoltEtch
             }
             val w = size.width
             val h = size.height
             val bolt = Path().apply {
-                moveTo(w * 0.55f, h * 0.25f)
-                lineTo(w * 0.36f, h * 0.53f)
+                moveTo(w * 0.55f, h * 0.23f)
+                lineTo(w * 0.35f, h * 0.53f)
                 lineTo(w * 0.50f, h * 0.53f)
-                lineTo(w * 0.44f, h * 0.76f)
-                lineTo(w * 0.65f, h * 0.47f)
+                lineTo(w * 0.44f, h * 0.77f)
+                lineTo(w * 0.66f, h * 0.47f)
                 lineTo(w * 0.51f, h * 0.47f)
                 close()
             }
             drawPath(path = bolt, color = boltColor)
-
-            if (!enabled) {
-                drawLine(
-                    color = PicoPalette.BodyVermilion.copy(alpha = 0.85f),
-                    start = Offset(w * 0.28f, h * 0.28f),
-                    end = Offset(w * 0.72f, h * 0.72f),
-                    strokeWidth = 2.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
-            }
         }
     }
 }
@@ -500,6 +505,7 @@ internal fun PicoPolaroidTrayPanel(
                     size = Size(size.width, 6.dp.toPx()),
                 )
             }
+            .navigationBarsPadding()
             .padding(horizontal = 12.dp, vertical = 12.dp),
     ) {
         if (memories.isEmpty()) {
@@ -633,9 +639,10 @@ internal object PicoPalette {
     val OpticalBlack = Color(0xFF000000)
 
     val OliveCore = Color(0xFF54461D)
-    val OliveHighlightRim = Color(0xFF787B4B)
-    val OliveWarmEdge = Color(0xFFB67A4D)
-    val OliveBoltEtch = Color(0xFF3B2C14)
+    val OliveEdge = Color(0xFF3B3113)
+    val OliveRimOuter = Color(0xFF7A6A30)
+    val OliveRimHighlight = Color(0xFF9E8C44)
+    val OliveBoltEtch = Color(0xFF1D1708)
     val FlashDischargeGold = Color(0xFFFFE082)
     val FlashCooldownCrimson = Color(0xFF9E3121)
 

@@ -1,11 +1,15 @@
 package com.lifecamera.app
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -21,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
@@ -109,6 +114,17 @@ fun LifeCameraRoot() {
     var relicBoxOpen by remember { mutableStateOf(false) }
     var watchOpen by remember { mutableStateOf(false) }
     var pendingDevelop by remember { mutableStateOf<PendingDevelopSession?>(null) }
+
+    // 深色专业机身（#1F1C20）下状态栏图标自动切白，切回便携形态或桌面时恢复浅色背景对应的深色图标
+    val hostView = LocalView.current
+    val isProFullscreen = cameraMode == CameraFormMode.PRO_FULLSCREEN
+    DisposableEffect(hostView, isProFullscreen) {
+        val window = hostView.context.findActivity()?.window
+        if (window != null) {
+            WindowInsetsControllerCompat(window, hostView).isAppearanceLightStatusBars = !isProFullscreen
+        }
+        onDispose { }
+    }
 
     // 单一共享活 Surface 绑定门控：PICO 与 PRO 形态切换全程维持 SHARED 令牌，零解绑零黑帧
     LaunchedEffect(cameraMode, pendingDevelop != null) {
@@ -310,4 +326,10 @@ fun LifeCameraRoot() {
             )
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
