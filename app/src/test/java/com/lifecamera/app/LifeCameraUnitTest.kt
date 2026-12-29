@@ -1647,42 +1647,117 @@ class LifeCameraUnitTest {
     @Test
     fun twoStagePullDownContractEnforcesThresholdHapticCrossingAndMicroCopy() {
         val contract = com.lifecamera.app.ui.camera.TwoStagePullDownContract
-        // 1. 第二段切换专业模式阈值严格位于 110dp..130dp 区间（默认 120dp）
-        assertTrue(
-            "第二段切换阈值应在 110..130dp，实际=${contract.STAGE2_PRO_THRESHOLD_DP}",
-            contract.STAGE2_PRO_THRESHOLD_DP in 110f..130f,
-        )
+        // 1. 第二段切换专业模式阈值优化为更轻快顺手的 88dp，且支持轻快甩滑速度 > 850f
+        assertEquals(88f, contract.STAGE2_PRO_THRESHOLD_DP, 0.001f)
+        assertEquals(850f, contract.STAGE2_FLICK_VELOCITY_THRESHOLD_PX, 0.001f)
 
-        // 2. 低于阈值提示「继续下拉切专业相机」，达到/超过阈值切换为「松手进入专业相机 ✨」
+        // 2. 低于阈值提示「继续下拉切专业相机」，达到/超过 88dp 切换为「松手进入专业相机 ✨」
         assertFalse(contract.hasReachedProThreshold(0f))
-        assertFalse(contract.hasReachedProThreshold(119.5f))
-        assertEquals("继续下拉切专业相机", contract.computeHintText(60f))
+        assertFalse(contract.hasReachedProThreshold(87.5f))
+        assertEquals("继续下拉切专业相机", contract.computeHintText(44f))
+        assertEquals(0.5f, contract.computeThresholdRatio(44f), 0.001f)
 
-        assertTrue(contract.hasReachedProThreshold(120f))
-        assertTrue(contract.hasReachedProThreshold(165f))
-        assertEquals("松手进入专业相机 ✨", contract.computeHintText(120f))
+        assertTrue(contract.hasReachedProThreshold(88f))
+        assertTrue(contract.hasReachedProThreshold(140f))
+        assertEquals("松手进入专业相机 ✨", contract.computeHintText(88f))
+        assertEquals(1.0f, contract.computeThresholdRatio(120f), 0.001f)
 
-        // 3. 跨阈值触觉阻尼咔哒仅在穿越 120dp 时双向触发
-        assertFalse(contract.didCrossProThreshold(40f, 90f))
-        assertTrue(contract.didCrossProThreshold(110f, 122f))
-        assertTrue(contract.didCrossProThreshold(125f, 115f))
-        assertFalse(contract.didCrossProThreshold(130f, 160f))
+        // 3. 跨阈值触觉阻尼咔哒仅在穿越 88dp 时双向触发
+        assertFalse(contract.didCrossProThreshold(20f, 70f))
+        assertTrue(contract.didCrossProThreshold(80f, 90f))
+        assertTrue(contract.didCrossProThreshold(95f, 84f))
+        assertFalse(contract.didCrossProThreshold(96f, 130f))
 
         // 4. 下拉距离到 proExpandAnim 进度严格单调递增且处于 [0f, 1f]
         var prev = -1f
-        for (dp in listOf(0f, 40f, 80f, 120f, 200f, 360f, 480f)) {
+        for (dp in listOf(0f, 30f, 60f, 88f, 160f, 264f, 360f)) {
             val p = contract.computeProProgressFromPullDp(dp)
             assertTrue("进度应单调不减 (dp=$dp)", p >= prev)
             assertTrue("进度应在 [0,1] (dp=$dp)", p in 0f..1f)
             prev = p
         }
         assertEquals(0f, contract.computeProProgressFromPullDp(0f), 0.0001f)
-        assertEquals(1f, contract.computeProProgressFromPullDp(360f), 0.0001f)
+        assertEquals(1f, contract.computeProProgressFromPullDp(264f), 0.0001f)
 
-        // 5. 松手决策：未达阈值且速度平缓不切 Pro，达阈值或快速下拉切 Pro
-        assertFalse(contract.shouldExpandToPro(extraPullDp = 60f, currentProProgress = 0.16f, velocityY = 120f))
-        assertTrue(contract.shouldExpandToPro(extraPullDp = 120f, currentProProgress = 0.33f, velocityY = 0f))
-        assertTrue(contract.shouldExpandToPro(extraPullDp = 40f, currentProProgress = 0.11f, velocityY = 600f))
+        // 5. 松手决策：未达阈值且速度 <= 850f 不切 Pro，达 88dp 或甩滑 velocityY > 850f 切 Pro
+        assertFalse(contract.shouldExpandToPro(extraPullDp = 44f, currentProProgress = 0.16f, velocityY = 400f))
+        assertFalse(contract.shouldExpandToPro(extraPullDp = 60f, currentProProgress = 0.22f, velocityY = 850f))
+        assertTrue(contract.shouldExpandToPro(extraPullDp = 88f, currentProProgress = 0.33f, velocityY = 0f))
+        assertTrue(contract.shouldExpandToPro(extraPullDp = 24f, currentProProgress = 0.09f, velocityY = 860f))
+    }
+
+    @Test
+    fun dualFormCollapsedContractGuaranteesZeroStatusBarPeekWhenCollapsed() {
+        val contract = com.lifecamera.app.ui.camera.DualFormCollapsedContract
+        assertEquals(0.002f, contract.COLLAPSED_HIDE_THRESHOLD, 0.00001f)
+        assertEquals(48f, contract.COLLAPSED_SAFETY_MARGIN_DP, 0.001f)
+
+        // 1. revealProgress <= 0.002f 且未处于下拉手势中时彻底隐藏机身
+        assertTrue(contract.shouldHideCollapsedHost(revealProgress = 0f, proExpandProgress = 0f, isPullingDown = false))
+        assertTrue(contract.shouldHideCollapsedHost(revealProgress = 0.002f, proExpandProgress = 0f, isPullingDown = false))
+        assertFalse(contract.shouldHideCollapsedHost(revealProgress = 0.003f, proExpandProgress = 0f, isPullingDown = false))
+        assertFalse(contract.shouldHideCollapsedHost(revealProgress = 0f, proExpandProgress = 0f, isPullingDown = true))
+        assertFalse(contract.shouldHideCollapsedHost(revealProgress = 0f, proExpandProgress = 0.1f, isPullingDown = false))
+
+        // 2. 收起态平移量严格覆盖完整机身高度 + statusBarHeight + 48dp 安全余量
+        val picoH = 1296f
+        val statusBarH = 136f
+        val safetyMargin = 144f // 48dp @ 3x
+        val collapsedY = contract.computeCollapsedSafeTranslationYPx(
+            revealProgress = 0f,
+            proExpandProgress = 0f,
+            picoBodyHeightPx = picoH,
+            statusBarHeightPx = statusBarH,
+            safetyMarginPx = safetyMargin,
+        )
+        assertEquals(-(picoH + statusBarH + safetyMargin), collapsedY, 0.01f)
+        assertTrue("收起态底部必须严格位于屏幕顶缘上方安全余量外", collapsedY + picoH <= -(statusBarH + safetyMargin))
+
+        // 3. 完全展开（Pico 或 Pro）时位移归零
+        assertEquals(
+            0f,
+            contract.computeCollapsedSafeTranslationYPx(1f, 0f, picoH, statusBarH, safetyMargin),
+            0.01f,
+        )
+        assertEquals(
+            0f,
+            contract.computeCollapsedSafeTranslationYPx(0f, 1f, picoH, statusBarH, safetyMargin),
+            0.01f,
+        )
+    }
+
+    @Test
+    fun daylightParallaxGlidePhysicsStayBrightBoundedAndSmoothWithoutBlackCurtain() {
+        val glide = com.lifecamera.app.ui.museum.DaylightParallaxGlide
+
+        // 1. 入场物理弹簧严格符合 DampingRatioNoBouncy / StiffnessMediumLow
+        assertEquals(androidx.compose.animation.core.Spring.DampingRatioNoBouncy, glide.EntrySpring.dampingRatio, 0.0001f)
+        assertEquals(androidx.compose.animation.core.Spring.StiffnessMediumLow, glide.EntrySpring.stiffness, 0.0001f)
+
+        // 2. 3D 景深微倾严格收敛在 ±6° 内，微缩严格位于 [0.93f, 1.0f]
+        assertEquals(0f, glide.computeRotationYDeg(0f), 0.0001f)
+        assertEquals(6f, glide.computeRotationYDeg(1f), 0.0001f)
+        assertEquals(-6f, glide.computeRotationYDeg(-1f), 0.0001f)
+        assertEquals(6f, glide.computeRotationYDeg(2.5f), 0.0001f)
+
+        assertEquals(1.0f, glide.computeScale(0f), 0.0001f)
+        assertEquals(0.93f, glide.computeScale(1f), 0.0001f)
+        assertEquals(0.93f, glide.computeScale(-1f), 0.0001f)
+        assertTrue(glide.computeScale(0.5f) in 0.93f..1.0f)
+
+        // 3. 奶油白空气透视雾色（#F6F4EF）绝不发黑，且雾感从中心 0 单调上升
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF6F4EF), glide.CREAM_MIST_COLOR)
+        assertEquals(0f, glide.computeCreamMistAlpha(0f), 0.0001f)
+        assertTrue(glide.computeCreamMistAlpha(0.5f) > 0f)
+        assertTrue(glide.computeCreamMistAlpha(1f) > glide.computeCreamMistAlpha(0.5f))
+
+        // 4. 画框、展签与页码胶囊视差位移方向一致且展签具轻盈视差错速
+        val widthPx = 1080f
+        val frameDx = glide.computeTranslationXPx(-0.5f, widthPx)
+        val plaqueDx = glide.computePlaqueTranslationXPx(-0.5f, widthPx)
+        val pillDx = glide.computePaginationTranslationXPx(-0.5f, 36f)
+        assertTrue(frameDx < 0f && plaqueDx < frameDx)
+        assertEquals(-18f, pillDx, 0.01f)
     }
 
     @Test

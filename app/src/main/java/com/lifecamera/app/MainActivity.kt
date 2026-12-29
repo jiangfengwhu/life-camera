@@ -51,6 +51,7 @@ import com.lifecamera.app.data.SceneDecisionResult
 import com.lifecamera.app.ui.camera.CameraFormMode
 import com.lifecamera.app.ui.camera.CameraSurfaceOwner
 import com.lifecamera.app.ui.camera.DualFormCameraHost
+import com.lifecamera.app.ui.camera.DualFormCollapsedContract
 import com.lifecamera.app.ui.camera.TwoStagePullDownContract
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.camera.rememberCameraHardwareSession
@@ -372,7 +373,8 @@ fun LifeCameraRoot() {
                                 val finalStage2Dp = galleryStage2PullDp
                                 galleryStage2PullDp = 0f
                                 val shouldExpandPro = TwoStagePullDownContract.hasReachedProThreshold(finalStage2Dp) ||
-                                    proExpandAnim.value >= 0.33f
+                                    proExpandAnim.value >= 0.33f ||
+                                    (finalStage2Dp > 12f && velocityY > TwoStagePullDownContract.STAGE2_FLICK_VELOCITY_THRESHOLD_PX)
                                 val shouldOpenPico = velocityY > 520f || (velocityY > -360f && picoOpenAnim.value >= 0.22f)
                                 when {
                                     shouldExpandPro -> {
@@ -430,8 +432,13 @@ fun LifeCameraRoot() {
             }
         }
 
-        // 2. 顶部下拉半屏朱红 Pico Cam ↔ 全屏专业机身统一宿主
-        if (cameraMode != CameraFormMode.CLOSED || picoOpenAnim.value > 0.01f || proExpandAnim.value > 0.01f) {
+        // 2. 顶部下拉半屏朱红 Pico Cam ↔ 全屏专业机身统一宿主（严格遵循 0.002f 收起零探头契约）
+        val showCameraHost = !DualFormCollapsedContract.shouldHideCollapsedHost(
+            revealProgress = picoOpenAnim.value,
+            proExpandProgress = proExpandAnim.value,
+            isPullingDown = cameraMode != CameraFormMode.CLOSED || galleryStage2PullDp > 0.5f,
+        )
+        if (showCameraHost) {
             DualFormCameraHost(
                 cameraMode = cameraMode,
                 picoOpenAnim = picoOpenAnim,

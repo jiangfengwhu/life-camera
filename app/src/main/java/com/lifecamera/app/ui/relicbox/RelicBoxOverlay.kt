@@ -335,75 +335,22 @@ fun RelicBoxOverlay(
                         key = { index, entry -> entry?.moment?.id ?: "empty_well_$index" },
                     ) { _, entry ->
                         if (entry != null) {
-                            val moment = entry.moment
-                            val rarity = moment.resolvedRarity()
-                            // 已解锁场景徽章槽：下沉圆形展槽 + 7 级稀有度边框 + 1:1 真 PBR 3D 徽章 + 场景名与稀有度微标
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .pointerInput(moment.id) {
-                                        detectTapGestures {
-                                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.7f)
-                                            inspectingEntry = entry
-                                            scope.launch {
-                                                inspectAnim.snapTo(0f)
-                                                inspectAnim.animateTo(
-                                                    1f,
-                                                    LifeCameraMotion.BadgeHeroScaleSpring,
-                                                )
-                                            }
-                                        }
-                                    },
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(CircleShape)
-                                        .border(1.4.dp, rarity.plaqueBorder.copy(alpha = 0.85f), CircleShape),
-                                ) {
-                                    RecessedCircularWell(
-                                        wellPadding = 7.dp,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        MedallionCoin(
-                                            moment = moment,
-                                            tiltX = tiltX,
-                                            tiltY = tiltY,
-                                            elevationDp = 8f,
-                                            inscriptionYear = entry.inscriptionYear,
-                                            modifier = Modifier.fillMaxSize(),
+                            UnlockedBadgeSlotCard(
+                                entry = entry,
+                                tiltX = tiltX,
+                                tiltY = tiltY,
+                                onClick = {
+                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.7f)
+                                    inspectingEntry = entry
+                                    scope.launch {
+                                        inspectAnim.snapTo(0f)
+                                        inspectAnim.animateTo(
+                                            1f,
+                                            LifeCameraMotion.BadgeHeroScaleSpring,
                                         )
                                     }
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = moment.title,
-                                    color = LifeColors.InkCharcoal,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    textAlign = TextAlign.Center,
-                                )
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .border(0.9.dp, rarity.plaqueBorder, RoundedCornerShape(999.dp))
-                                        .padding(horizontal = 7.dp, vertical = 1.dp),
-                                ) {
-                                    Text(
-                                        text = rarity.displayName,
-                                        color = rarity.shadowEdge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 9.sp,
-                                        letterSpacing = 0.5.sp,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
+                                },
+                            )
                         } else {
                             // 未解锁空槽：雾面奶白下沉空槽 + 极简定位圆标 + 「等你发现」
                             Column(
@@ -527,6 +474,103 @@ fun RelicBoxOverlay(
                 gyroTiltY = tiltY,
                 tactile = tactile,
                 onDismiss = { dismissInspector() },
+            )
+        }
+    }
+}
+
+/**
+ * 已解锁徽章卡片：扩大点击响应区覆盖整枚徽章槽位、标题与稀有度微标，并补充轻快按压缩放回弹（0.95f -> 1.0f）。
+ */
+@Composable
+private fun UnlockedBadgeSlotCard(
+    entry: CollectedBadgeEntry,
+    tiltX: Float,
+    tiltY: Float,
+    onClick: () -> Unit,
+) {
+    val moment = entry.moment
+    val rarity = moment.resolvedRarity()
+    val pressScale = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                val s = pressScale.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(RoundedCornerShape(18.dp))
+            .pointerInput(moment.id) {
+                detectTapGestures(
+                    onPress = {
+                        scope.launch {
+                            pressScale.animateTo(
+                                targetValue = 0.95f,
+                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 1200f),
+                            )
+                        }
+                        val released = tryAwaitRelease()
+                        scope.launch {
+                            pressScale.animateTo(
+                                targetValue = 1.0f,
+                                animationSpec = spring(dampingRatio = 0.55f, stiffness = 480f),
+                            )
+                        }
+                        if (released) onClick()
+                    },
+                )
+            }
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .border(1.4.dp, rarity.plaqueBorder.copy(alpha = 0.85f), CircleShape),
+        ) {
+            RecessedCircularWell(
+                wellPadding = 7.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                MedallionCoin(
+                    moment = moment,
+                    tiltX = tiltX,
+                    tiltY = tiltY,
+                    elevationDp = 8f,
+                    inscriptionYear = entry.inscriptionYear,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = moment.title,
+            color = LifeColors.InkCharcoal,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.sp,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .border(0.9.dp, rarity.plaqueBorder, RoundedCornerShape(999.dp))
+                .padding(horizontal = 7.dp, vertical = 1.dp),
+        ) {
+            Text(
+                text = rarity.displayName,
+                color = rarity.shadowEdge,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 9.sp,
+                letterSpacing = 0.5.sp,
+                maxLines = 1,
             )
         }
     }
