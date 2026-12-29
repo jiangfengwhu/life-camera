@@ -133,6 +133,18 @@ object DualCameraContract {
     const val PIP_BORDER_DP: Float = 1.5f
     const val SPLIT_DIVIDER_DP: Float = 2.0f
 
+    /**
+     * PiP 双层光学镜框与分屏精密隔断契约（对标 AndroidLiquidGlass / DoubleTake / BeReal）：
+     * - 外层 `0.75.dp` 冷银金属掠射捕光 + 内层 `1.0.dp` 深暗装配缝；
+     * - 静止/拖起双层投影海拔平滑抬升（`8.dp -> 18.dp`）；
+     * - 50/50 分屏 `1.0.dp` 精密阳极氧化暗金/黑曜石隔断条。
+     */
+    const val PIP_OUTER_RIM_DP: Float = 0.75f
+    const val PIP_INNER_SEAM_DP: Float = 1.0f
+    const val PIP_REST_ELEVATION_DP: Float = 8.0f
+    const val PIP_DRAG_ELEVATION_DP: Float = 18.0f
+    const val SPLIT_OPTICAL_BAR_DP: Float = 1.0f
+
     /** 并发双摄单路分辨率上限（防 ISP 带宽超限导致绑定失败）。 */
     const val CONCURRENT_MAX_WIDTH: Int = 1280
     const val CONCURRENT_MAX_HEIGHT: Int = 960

@@ -2838,6 +2838,70 @@ class LifeCameraUnitTest {
         assertFalse("不得出现专业模式按钮文案", hostSource.contains("text = \"专业模式\"") || proScreenSource.contains("text = \"专业模式\""))
         assertFalse("不得出现设置页入口", hostSource.contains("SettingsScreen") || proScreenSource.contains("SettingsScreen"))
     }
+
+    @Test
+    fun dualCameraGlassCraftDarkroomDrawerAndDetailTypographyPassContracts() {
+        // 1. 双摄光学镜框与分屏隔断契约（AndroidLiquidGlass / DoubleTake / BeReal / haze）
+        val dualContract = com.lifecamera.app.ui.camera.DualCameraContract
+        assertEquals(0.75f, dualContract.PIP_OUTER_RIM_DP, 0.0001f)
+        assertEquals(1.0f, dualContract.PIP_INNER_SEAM_DP, 0.0001f)
+        assertEquals(1.0f, dualContract.SPLIT_OPTICAL_BAR_DP, 0.0001f)
+        assertEquals(1.04f, dualContract.PIP_DRAG_SCALE, 0.0001f)
+        assertTrue(
+            "拖起 PiP 时投影海拔必须高于静止态",
+            dualContract.PIP_DRAG_ELEVATION_DP > dualContract.PIP_REST_ELEVATION_DP,
+        )
+
+        val dualOverlaySrc = File("src/main/java/com/lifecamera/app/ui/camera/DualCameraViewfinderOverlay.kt").readText()
+        assertTrue("PiP 应包含外层 0.75dp 冷银镜框契约引用", dualOverlaySrc.contains("DualCameraContract.PIP_OUTER_RIM_DP"))
+        assertTrue("PiP 应包含内层 1dp 深暗装配缝契约引用", dualOverlaySrc.contains("DualCameraContract.PIP_INNER_SEAM_DP"))
+        assertTrue("PiP 应包含拖起海拔抬升与顶部边缘微光", dualOverlaySrc.contains("dragLiftProgress") && dualOverlaySrc.contains("ambientElevationDp") && dualOverlaySrc.contains("contactElevationDp"))
+        assertTrue("分屏互换圆钮应具备 0.5.dp 上沿高光与微投影", dualOverlaySrc.contains("0.5.dp") && dualOverlaySrc.contains("drawArc"))
+        assertTrue("双摄底部形态条应具备平滑弹簧位移高亮滑块", dualOverlaySrc.contains("dual_shape_capsule_spring_indicator") && dualOverlaySrc.contains("animatedSlotIndex"))
+
+        val dualHostSrc = File("src/main/java/com/lifecamera/app/ui/camera/DualFormCameraHost.kt").readText()
+        assertTrue("分屏分割线应升级为 1dp 阳极氧化暗金/黑曜石隔断条", dualHostSrc.contains("DualCameraContract.SPLIT_OPTICAL_BAR_DP.dp"))
+
+        // 2. 暗房接触印相抽屉材质、顶沿高光、底片微描边与等宽数字排印契约（Darkroom / Apple Photos / Lapse）
+        val drawerShader = com.lifecamera.app.ui.album.DarkroomSurfaceDitherShader
+        assertEquals(0.018f, drawerShader.DITHER_AMPLITUDE, 0.0001f)
+        assertEquals(0.5f, drawerShader.TOP_RIM_HIGHLIGHT_DP, 0.0001f)
+        assertEquals(0.5f, drawerShader.FILM_TILE_BORDER_DP, 0.0001f)
+        assertEquals(0.08f, drawerShader.FILM_TILE_BORDER_ALPHA, 0.0001f)
+        assertTrue("暗房着色器应包含顶缘自上而下漫射衰减 topDiffuseGlow", drawerShader.SOURCE.contains("topDiffuseGlow"))
+        assertTrue("暗房着色器应包含暗房微颗粒质感 darkroomMicroGrain", drawerShader.SOURCE.contains("darkroomMicroGrain"))
+        assertTrue("暗房着色器应严格输出 Premultiplied Alpha", drawerShader.SOURCE.contains("premulRgb"))
+        assertFalse("暗房着色器严禁 dFdx", drawerShader.SOURCE.contains("dFdx"))
+        assertFalse("暗房着色器严禁 dFdy", drawerShader.SOURCE.contains("dFdy"))
+
+        val drawerPhysics = com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
+        assertEquals(0.58f, drawerPhysics.HALF_SHEET_FRACTION, 0.0001f)
+        assertEquals(0.92f, drawerPhysics.FULL_SHEET_FRACTION, 0.0001f)
+        assertEquals(0.94f, drawerPhysics.GALLERY_MIN_SCALE, 0.0001f)
+
+        val drawerSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
+        assertTrue("暗房抽屉顶沿应使用 0.5dp 冷白高光渐变", drawerSrc.contains("SheetTopRimHighlight") && drawerSrc.contains("TOP_RIM_HIGHLIGHT_DP"))
+        assertTrue("底片网格单元应叠加 0.5dp rgba(255,255,255,0.08) 暗房胶片框描边", drawerSrc.contains("ContactSheetFilmFrameBorder") && drawerSrc.contains("Color.White.copy(alpha = 0.08f)"))
+        assertTrue("暗房日期分组与计数应启用等宽数字 tnum", drawerSrc.contains("fontFeatureSettings = \"tnum\""))
+
+        // 3. 展品详情页画框 PBR / 动态比例与 7 级策展排印红线校验（Glass / Mubi / Marathon Ratings）
+        val detailSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
+        val artworkFrameSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
+        assertTrue("展品详情页应接入 MuseumArtworkFrame（内置 MuseumFramePbrShader 与动态真实宽高比）", detailSrc.contains("MuseumArtworkFrame("))
+        assertTrue("MuseumArtworkFrame 应接入 MuseumFramePbrShader 与动态宽高比解析", artworkFrameSrc.contains("MuseumFramePbrShader") && artworkFrameSrc.contains("resolveArtworkFrameAspectRatio"))
+        assertEquals(7, PhotoRarity.SCALE_SEGMENT_COUNT)
+        assertEquals("普通", PhotoRarity.COMMON.displayName)
+        assertEquals("神话", PhotoRarity.MYTHIC.displayName)
+        assertTrue("详情页 7 级评级标尺与 4 维卡片应使用 0.5.dp 冷金属边线", detailSrc.contains("GalleryCoolMetalRim") && detailSrc.contains("width = 0.5.dp"))
+        assertTrue("详情页 4 维指标应完整覆盖构图/光影/情绪/叙事", detailSrc.contains("\"构图\"") && detailSrc.contains("\"光影\"") && detailSrc.contains("\"情绪\"") && detailSrc.contains("\"叙事\""))
+        assertTrue("详情页评级标尺与胶片编号应启用等宽数字 tnum", detailSrc.contains("fontFeatureSettings = \"tnum\""))
+
+        // 严格守住零 /100、零古风文案、零徽章图鉴红线
+        assertFalse("展品详情页严禁出现 /100 机械打分", detailSrc.contains("/100") || detailSrc.contains("分/100"))
+        for (archaic in listOf("墨韵", "钤印", "雅鉴", "藏品图鉴", "徽章图鉴")) {
+            assertFalse("展品详情页严禁出现老气古风或徽章图鉴文案: $archaic", detailSrc.contains(archaic))
+        }
+    }
 }
 
 /**
