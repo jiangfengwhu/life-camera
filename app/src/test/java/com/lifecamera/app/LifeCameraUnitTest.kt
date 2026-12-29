@@ -9,9 +9,14 @@ import com.lifecamera.app.data.MomentMatcher
 import com.lifecamera.app.data.PersistedStore
 import com.lifecamera.app.data.UnlockedBadge
 import com.lifecamera.app.shaders.BrushedMetalShader
+import com.lifecamera.app.shaders.CeramicShutterDomeShader
+import com.lifecamera.app.shaders.CncChassisShader
+import com.lifecamera.app.shaders.CncWellChamferShader
 import com.lifecamera.app.shaders.DarkroomDevelopShader
+import com.lifecamera.app.shaders.FlameAcrylicFlashCavityShader
 import com.lifecamera.app.shaders.FocusGearRingShader
 import com.lifecamera.app.shaders.KnurledCylinderWheelShader
+import com.lifecamera.app.shaders.MachinedGraphiteCapShader
 import com.lifecamera.app.shaders.MedallionShader
 import com.lifecamera.app.shaders.MetalFinish
 import com.lifecamera.app.shaders.MuseumSpotlightShader
@@ -622,5 +627,65 @@ class LifeCameraUnitTest {
         assertTrue(lensSrc.contains("octagonalIrisRadius"))
         assertTrue(lensSrc.contains("barrelK"))
         assertTrue(lensSrc.contains("caOffset"))
+    }
+
+    @Test
+    fun cncHardwareAgslShaderSuiteFollowsProductionContracts() {
+        val chassisSrc = CncChassisShader.SOURCE
+        assertTrue(chassisSrc.contains("uniform float2 uResolution;"))
+        assertTrue(chassisSrc.contains("uniform float4 uAmberWellRect;"))
+        assertTrue(chassisSrc.contains("uniform float uAmberGlowIntensity;"))
+        assertTrue(chassisSrc.contains("half4 main(float2"))
+        assertTrue(chassisSrc.contains("beadGrain"))
+        assertTrue(chassisSrc.contains("castShadow"))
+
+        val wellSrc = CncWellChamferShader.SOURCE
+        assertTrue(wellSrc.contains("uniform float2 uResolution;"))
+        assertTrue(wellSrc.contains("uniform float uCornerRadius;"))
+        assertTrue(wellSrc.contains("uniform float uDepth;"))
+        assertTrue(wellSrc.contains("uniform float uWarmBounce;"))
+        assertTrue(wellSrc.contains("half4 main(float2"))
+        assertTrue(wellSrc.contains("sdRoundBox"))
+        assertTrue(wellSrc.contains("premulRgb"))
+
+        val wheelV2Src = KnurledCylinderWheelShader.SOURCE
+        assertTrue(wheelV2Src.contains("cylZ"))
+        assertTrue(wheelV2Src.contains("barrelCrownHalf"))
+        assertTrue(wheelV2Src.contains("fluteMask"))
+        assertTrue(wheelV2Src.contains("trapRib"))
+        assertTrue(wheelV2Src.contains("serrationAmp"))
+        assertTrue(wheelV2Src.contains("goldRim"))
+        assertTrue(wheelV2Src.contains("premulRgb"))
+
+        val graphiteSrc = MachinedGraphiteCapShader.SOURCE
+        assertTrue(graphiteSrc.contains("uniform float2 uResolution;"))
+        assertTrue(graphiteSrc.contains("uniform float uPressed;"))
+        assertTrue(graphiteSrc.contains("uniform float uHighlighted;"))
+        assertTrue(graphiteSrc.contains("latheRings"))
+        assertTrue(graphiteSrc.contains("premulRgb"))
+        assertTrue(graphiteSrc.contains("half4 main(float2"))
+
+        val flashSrc = FlameAcrylicFlashCavityShader.SOURCE
+        assertTrue(flashSrc.contains("uniform float2 uResolution;"))
+        assertTrue(flashSrc.contains("uniform float uFlashOnProgress;"))
+        assertTrue(flashSrc.contains("uniform float uPuckCenterY;"))
+        assertTrue(flashSrc.contains("castShadow"))
+        assertTrue(flashSrc.contains("premulRgb"))
+        assertTrue(flashSrc.contains("half4 main(float2"))
+
+        val ceramicSrc = CeramicShutterDomeShader.SOURCE
+        assertTrue(ceramicSrc.contains("uniform float2 uResolution;"))
+        assertTrue(ceramicSrc.contains("uniform float uPressed;"))
+        assertTrue(ceramicSrc.contains("ceramicHighlight"))
+        assertTrue(ceramicSrc.contains("amberBounceFacing"))
+        assertTrue(ceramicSrc.contains("premulRgb"))
+        assertTrue(ceramicSrc.contains("half4 main(float2"))
+
+        // Android 13+ AGSL 生产红线：严禁使用 dFdx / dFdy
+        val cncSuite = listOf(chassisSrc, wellSrc, wheelV2Src, graphiteSrc, flashSrc, ceramicSrc)
+        for (src in cncSuite) {
+            assertFalse("AGSL 生产着色器严禁 dFdx", src.contains("dFdx"))
+            assertFalse("AGSL 生产着色器严禁 dFdy", src.contains("dFdy"))
+        }
     }
 }

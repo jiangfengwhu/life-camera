@@ -62,14 +62,19 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -85,6 +90,8 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PhotoStorage
+import com.lifecamera.app.shaders.CncWellChamferShader
+import com.lifecamera.app.shaders.cncObsidianChassis
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.Dispatchers
@@ -162,6 +169,11 @@ fun DualFormCameraHost(
     val seatAmberSpinAnim = remember { Animatable(0f) }
     val seatAmberGlowAnim = remember { Animatable(0f) }
     val seatBottomHudAnim = remember { Animatable(0f) }
+
+    // 右下琥珀滚轮相对根机身的真实屏幕矩形与全局漫反射 GI Bounce 强度
+    var chassisRootOffset by remember { mutableStateOf(Offset.Zero) }
+    var amberWellRect by remember { mutableStateOf(Rect.Zero) }
+    val amberChassisGlowAnim = remember { Animatable(0.68f) }
 
     val isProInteractive = cameraMode == CameraFormMode.PRO_FULLSCREEN
     val isPicoInteractive = cameraMode == CameraFormMode.PICO_PORTABLE
@@ -349,16 +361,18 @@ fun DualFormCameraHost(
         }
     }
 
-    // 琥珀曝光滚轮 EV 刻度尺显隐
+    // 琥珀曝光滚轮 EV 刻度尺显隐与整机琥珀 GI Bounce 强度联动
     fun handleExposureScrollActive(active: Boolean) {
         exposureScrollActive = active
         evHideJob?.cancel()
         if (active) {
             scope.launch {
-                evHudAnim.animateTo(1f, tween(50, easing = CameraMotionTokens.HudSnapInEasing))
+                launch { evHudAnim.animateTo(1f, tween(50, easing = CameraMotionTokens.HudSnapInEasing)) }
+                launch { amberChassisGlowAnim.animateTo(1.12f, tween(70, easing = CameraMotionTokens.HudSnapInEasing)) }
             }
         } else {
             evHideJob = scope.launch {
+                launch { amberChassisGlowAnim.animateTo(0.68f, tween(220, easing = CameraMotionTokens.HudFadeOutEasing)) }
                 delay(CameraMotionTokens.HUD_HOLD_AFTER_STOP_MS)
                 evHudAnim.animateTo(0f, tween(CameraMotionTokens.HUD_FADE_OUT_MS, easing = CameraMotionTokens.HudFadeOutEasing))
             }
@@ -611,6 +625,9 @@ fun DualFormCameraHost(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onGloballyPositioned { coords ->
+                    chassisRootOffset = coords.positionInRoot()
+                }
                 .graphicsLayer {
                     val p = proExpandAnim.value.coerceIn(0f, 1.05f)
                     val s = 0.96f + 0.04f * p
@@ -620,26 +637,12 @@ fun DualFormCameraHost(
                     shape = proDeckClipShape
                     alpha = if (p > 0.005f) 1f else 0f
                 }
-                .background(ProPalette.ObsidianBody)
-                .drawBehind {
-                    val step = 14.dp.toPx()
-                    val r = 0.55.dp.toPx()
-                    var y = step
-                    var row = 0
-                    while (y < size.height) {
-                        var x = if (row % 2 == 0) step else step * 0.5f
-                        while (x < size.width) {
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.018f),
-                                radius = r,
-                                center = Offset(x, y),
-                            )
-                            x += step
-                        }
-                        y += step
-                        row++
-                    }
-                }
+                .cncObsidianChassis(
+                    amberWellRectProvider = { amberWellRect },
+                    amberGlowIntensityProvider = {
+                        seatAmberGlowAnim.value * amberChassisGlowAnim.value * proExpandAnim.value.coerceIn(0f, 1f)
+                    },
+                )
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
@@ -682,15 +685,15 @@ fun DualFormCameraHost(
                                 translationY = (1f - p) * -22.dp.toPx()
                             },
                         ) {
-                            Canvas(modifier = Modifier.size(18.dp)) {
-                                val stroke = 1.6.dp.toPx()
+                            Canvas(modifier = Modifier.size(19.dp)) {
+                                val stroke = 1.8.dp.toPx()
                                 val c = ProPalette.TopIconLight
-                                val y1 = size.height * 0.32f
-                                val y2 = size.height * 0.68f
+                                val y1 = size.height * 0.30f
+                                val y2 = size.height * 0.70f
                                 drawLine(c, Offset(0f, y1), Offset(size.width, y1), stroke, cap = StrokeCap.Round)
-                                drawCircle(c, radius = 2.6.dp.toPx(), center = Offset(size.width * 0.34f, y1))
+                                drawCircle(c, radius = 2.8.dp.toPx(), center = Offset(size.width * 0.32f, y1))
                                 drawLine(c, Offset(0f, y2), Offset(size.width, y2), stroke, cap = StrokeCap.Round)
-                                drawCircle(c, radius = 2.6.dp.toPx(), center = Offset(size.width * 0.68f, y2))
+                                drawCircle(c, radius = 2.8.dp.toPx(), center = Offset(size.width * 0.68f, y2))
                             }
                         }
 
@@ -717,8 +720,8 @@ fun DualFormCameraHost(
                                 text = if (session.isManualMode) "M" else "A",
                                 color = if (session.isManualMode) ProPalette.AmberGoldHud else ProPalette.ModeLetterLight,
                                 fontFamily = LifeFonts.TechMono,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 20.sp,
                             )
                         }
                     }
@@ -810,14 +813,24 @@ fun DualFormCameraHost(
                         tactile = tactile,
                         onStepExposure = { step -> session.stepExposure(step) },
                         onScrollActiveChanged = { active -> handleExposureScrollActive(active) },
-                        modifier = Modifier.graphicsLayer {
-                            val p = seatBottomSideAnim.value.coerceIn(0f, 1.15f)
-                            val s = 0.76f + 0.24f * p
-                            scaleX = s
-                            scaleY = s
-                            translationX = (1f - p) * 26.dp.toPx()
-                            translationY = (1f - p) * 20.dp.toPx()
-                        },
+                        modifier = Modifier
+                            .onGloballyPositioned { coords ->
+                                val b = coords.boundsInRoot()
+                                amberWellRect = Rect(
+                                    left = b.left - chassisRootOffset.x,
+                                    top = b.top - chassisRootOffset.y,
+                                    right = b.right - chassisRootOffset.x,
+                                    bottom = b.bottom - chassisRootOffset.y,
+                                )
+                            }
+                            .graphicsLayer {
+                                val p = seatBottomSideAnim.value.coerceIn(0f, 1.15f)
+                                val s = 0.76f + 0.24f * p
+                                scaleX = s
+                                scaleY = s
+                                translationX = (1f - p) * 26.dp.toPx()
+                                translationY = (1f - p) * 20.dp.toPx()
+                            },
                     )
                 }
             }
@@ -1156,7 +1169,9 @@ fun DualFormCameraHost(
                     translationY = centerY - size.height * 0.5f
                 },
         ) {
-            // 3A. 外光学黑壳与同色深红柔影（Pico 外框 48.5dp / 黑框 77px → Pro CNC 齐平 9dp / 0dp）
+            // 3A. 外光学黑壳与 CNC 铣削深槽倒角（Pico 外框 48.5dp / 黑框 77px → Pro cncRecessedWell depth = 0.9f）
+            val viewfinderWellShader = remember { CncWellChamferShader.createRuntimeShader() }
+            val viewfinderWellBrush = remember(viewfinderWellShader) { ShaderBrush(viewfinderWellShader) }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val openP = picoOpenAnim.value.coerceIn(0f, 1f)
                 val morphP = proExpandAnim.value.coerceIn(0f, 1f)
@@ -1193,6 +1208,23 @@ fun DualFormCameraHost(
                     )
                 }
 
+                // Pro 形态外圈 CNC 铣削深槽倒角（CncWellChamferShader，depth = 0.9f）
+                if (morphP > 0.25f) {
+                    val lipPad = 2.4.dp.toPx()
+                    val wellW = (outerW + lipPad * 2f).coerceAtLeast(1f)
+                    val wellH = (outerH + lipPad * 2f).coerceAtLeast(1f)
+                    viewfinderWellShader.setFloatUniform("uResolution", wellW, wellH)
+                    viewfinderWellShader.setFloatUniform("uCornerRadius", outerCorner)
+                    viewfinderWellShader.setFloatUniform("uDepth", 0.9f * morphP)
+                    viewfinderWellShader.setFloatUniform("uWarmBounce", 0f)
+                    translate(left = left - lipPad, top = top - lipPad) {
+                        drawRect(
+                            brush = viewfinderWellBrush,
+                            size = Size(wellW, wellH),
+                        )
+                    }
+                }
+
                 // 外光学黑壳体（#000000）
                 drawRoundRect(
                     color = PicoPalette.OpticalBlack,
@@ -1201,7 +1233,7 @@ fun DualFormCameraHost(
                     cornerRadius = CornerRadius(outerCorner, outerCorner),
                 )
 
-                // Pico 1.8dp 微凸红塑料唇边 → Pro 1dp CNC 齐平倒角边线
+                // Pico 1.8dp 微凸红塑料唇边
                 if (redShadowAlpha > 0.01f) {
                     drawRoundRect(
                         brush = Brush.verticalGradient(
@@ -1215,21 +1247,6 @@ fun DualFormCameraHost(
                         size = Size(outerW, outerH),
                         cornerRadius = CornerRadius(outerCorner, outerCorner),
                         style = Stroke(width = 1.8.dp.toPx()),
-                    )
-                }
-                if (morphP > 0.2f) {
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black,
-                                Color(0xFF141116),
-                                Color.White.copy(alpha = 0.14f * morphP),
-                            ),
-                        ),
-                        topLeft = Offset(left, top),
-                        size = Size(outerW, outerH),
-                        cornerRadius = CornerRadius(outerCorner, outerCorner),
-                        style = Stroke(width = 1.dp.toPx()),
                     )
                 }
             }
@@ -1298,7 +1315,7 @@ fun DualFormCameraHost(
                     )
                 }
 
-                // 实时胶片色调 + Pro 3×3 九宫格构图线（紫轮滚动柔隐、快门黑幕瞬灭）+ 自动对焦准星
+                // 实时胶片色调 + 左上角对角光学玻璃反光（alpha = 0.045f）+ 精确 1px 物理像素 3×3 九宫格构图线（alpha = 0.26f）+ 自动对焦准星
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val style = session.currentStyle
                     if (style.overlayAlpha > 0.005f) {
@@ -1307,13 +1324,30 @@ fun DualFormCameraHost(
 
                     val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                     val curtainAlpha = shutterCurtainAlpha.value
-                    // 仅在 Pro 态展开后显现 3×3 构图线；快门黑幕闭合瞬间瞬灭
+
+                    // 左上角极微弱对角光学玻璃反光（alpha = 0.045f 渐变至透明）
+                    if (morphP > 0.35f) {
+                        val sheenAlpha = 0.045f * CameraMotionTokens.segmentProgress(morphP, 0.35f, 1f)
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = sheenAlpha),
+                                    Color.White.copy(alpha = sheenAlpha * 0.32f),
+                                    Color.Transparent,
+                                ),
+                                start = Offset.Zero,
+                                end = Offset(size.width * 0.65f, size.height * 0.55f),
+                            ),
+                        )
+                    }
+
+                    // 仅在 Pro 态展开后显现精确 1px 物理像素 3×3 九宫格构图线（alpha = 0.26f）；快门黑幕闭合瞬间瞬灭
                     val gridAlpha = (CameraMotionTokens.segmentProgress(morphP, 0.55f, 1f) *
                         gridDimAnim.value *
-                        (if (curtainAlpha > 0.15f) 0f else 1f) * 0.45f).coerceIn(0f, 0.45f)
+                        (if (curtainAlpha > 0.15f) 0f else 1f) * 0.26f).coerceIn(0f, 0.26f)
                     if (gridAlpha > 0.01f) {
-                        val gridColor = ProPalette.GridLine.copy(alpha = gridAlpha)
-                        val sw = 1f
+                        val gridColor = Color.White.copy(alpha = gridAlpha)
+                        val sw = 1f // 精确 1px 物理像素
                         val w3 = size.width / 3f
                         val h3 = size.height / 3f
                         drawLine(gridColor, Offset(w3, 0f), Offset(w3, size.height), sw)
@@ -1617,8 +1651,8 @@ internal fun computeDualFormLayoutMetrics(
     val proTopDeckTopPaddingDp = 10.dp
     val proTopDeckHeightDp = 112.dp
     val proSideColWidthDp = 60.dp
-    val proPurpleWheelWidthDp = screenW * 0.395f
-    val proPurpleWheelHeightDp = 88.dp
+    val proPurpleWheelWidthDp = screenW * 0.405f
+    val proPurpleWheelHeightDp = 90.dp
 
     val proTopDeckBottomYDp = statusBarTopDp + proTopDeckTopPaddingDp + proTopDeckHeightDp
     val proTopDeckToViewfinderGapDp = 14.dp

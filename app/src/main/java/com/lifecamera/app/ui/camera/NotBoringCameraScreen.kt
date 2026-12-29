@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -63,6 +64,10 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.shaders.FocusGearRingShader
 import com.lifecamera.app.shaders.KnurledCylinderWheelShader
+import com.lifecamera.app.shaders.ceramicShutterDome
+import com.lifecamera.app.shaders.cncRecessedWell
+import com.lifecamera.app.shaders.flameAcrylicFlashCavity
+import com.lifecamera.app.shaders.machinedGraphiteCap
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.delay
@@ -115,7 +120,7 @@ fun NotBoringCameraScreen(
 }
 
 /**
- * 哑光石墨圆帽按键（嵌入 #020003 CNC 深凹井槽 + 顶缘 1px 受光 + 底部落影）。
+ * 哑光石墨圆帽按键（嵌入 CNC 铣削深槽 `cncRecessedWell` + 精密车削石墨圆帽 `machinedGraphiteCap`）。
  */
 @Composable
 internal fun ProGraphiteCircleButton(
@@ -133,6 +138,7 @@ internal fun ProGraphiteCircleButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(size)
+            .cncRecessedWell(isCircle = true, depth = 1.0f)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 detectTapGestures(
@@ -143,42 +149,26 @@ internal fun ProGraphiteCircleButton(
                         if (released) onClick()
                     },
                 )
-            }
-            .graphicsLayer {
-                val p = pressAnim.value
-                val s = 1f - 0.06f * p
-                scaleX = s
-                scaleY = s
-                translationY = p * 1.5.dp.toPx()
             },
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val r = this.size.minDimension * 0.5f
-            val center = Offset(this.size.width * 0.5f, this.size.height * 0.5f)
-            drawCircle(color = ProPalette.CncWellDeep, radius = r, center = center)
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.85f),
-                radius = r * 0.86f,
-                center = Offset(center.x, center.y + 2.5.dp.toPx()),
-            )
-            drawCircle(
-                brush = Brush.verticalGradient(
-                    colors = listOf(ProPalette.GraphiteTop, ProPalette.GraphiteBase),
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize(0.92f)
+                .graphicsLayer {
+                    val p = pressAnim.value
+                    val s = 1f - 0.055f * p
+                    scaleX = s
+                    scaleY = s
+                    translationY = p * 1.4.dp.toPx()
+                }
+                .machinedGraphiteCap(
+                    pressedProvider = { pressAnim.value },
+                    highlighted = highlighted,
                 ),
-                radius = r * 0.84f,
-                center = center,
-            )
-            drawArc(
-                color = if (highlighted) ProPalette.AmberGoldHud.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.24f),
-                startAngle = 210f,
-                sweepAngle = 120f,
-                useCenter = false,
-                topLeft = Offset(r * 0.18f, r * 0.18f),
-                size = Size(r * 1.64f, r * 1.64f),
-                style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round),
-            )
+        ) {
+            content()
         }
-        content()
     }
 }
 
@@ -223,6 +213,7 @@ internal fun ProElectricPurpleLutWheel(
     Box(
         modifier = modifier
             .size(width = width, height = height)
+            .cncRecessedWell(cornerRadius = 16.dp, depth = 1.05f)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 val velocityTracker = VelocityTracker()
@@ -311,11 +302,11 @@ internal fun ProElectricPurpleLutWheel(
                 drawRoundRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            ProPalette.LutRidgeBright.copy(alpha = (glow * 0.45f).coerceIn(0f, 0.35f)),
+                            ProPalette.LutRidgeBright.copy(alpha = (glow * 0.42f).coerceIn(0f, 0.34f)),
                             Color.Transparent,
                         ),
                         center = Offset(size.width * 0.5f, size.height * 0.5f),
-                        radius = size.maxDimension * 0.68f,
+                        radius = size.maxDimension * 0.66f,
                     ),
                     topLeft = Offset(-3.dp.toPx(), -3.dp.toPx()),
                     size = Size(size.width + 6.dp.toPx(), size.height + 6.dp.toPx()),
@@ -323,34 +314,26 @@ internal fun ProElectricPurpleLutWheel(
                 )
             }
 
-            // CNC 圆角矩形深井（#020005）
-            drawRoundRect(
-                color = ProPalette.LutWellDark,
-                cornerRadius = CornerRadius(outerCorner, outerCorner),
-            )
-
-            val pad = 4.5.dp.toPx()
-            val wheelRectW = (size.width - pad * 2f).coerceAtLeast(1f)
-            val wheelRectH = (size.height - pad * 2f).coerceAtLeast(1f)
-            val wheelCorner = 12.dp.toPx()
-
-            // AGSL 实时 3D 圆柱滚花铣槽着色器（渲染期延迟读取 Animatable.value）
-            shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+            // AGSL v2 3D 鼓形拱顶 + 10 道圆头凹槽电光紫罗兰滚轮（自带抗锯齿鼓形剪影，局部坐标对齐 0..wheelW/wheelH）
+            val pad = 4.dp.toPx()
+            val wheelW = (size.width - pad * 2f).coerceAtLeast(1f)
+            val wheelH = (size.height - pad * 2f).coerceAtLeast(1f)
+            shader.setFloatUniform("uResolution", wheelW, wheelH)
             shader.setFloatUniform("uWheelAngleRad", wheelAngleAnim.value + seatSpinOffsetProvider())
             shader.setFloatUniform("uOrientation", 0f)
             shader.setFloatUniform("uRibCount", 10f)
             shader.setFloatUniform("uRecessDepth", recess)
             shader.setFloatUniform("uAmbientGlow", glow)
-            shader.setFloatUniform("uColorRidge", 0.408f, 0.086f, 0.769f)  // #6816C4
-            shader.setFloatUniform("uColorMid", 0.298f, 0.059f, 0.663f)    // #4C0FA9
-            shader.setFloatUniform("uColorValley", 0.086f, 0.000f, 0.400f) // #160066
+            shader.setFloatUniform("uColorRidge", 0.455f, 0.118f, 0.835f)  // #741ED5
+            shader.setFloatUniform("uColorMid", 0.247f, 0.031f, 0.639f)    // #3F08A3
+            shader.setFloatUniform("uColorValley", 0.106f, 0.008f, 0.459f) // #1B0275
 
-            drawRoundRect(
-                brush = shaderBrush,
-                topLeft = Offset(pad, pad),
-                size = Size(wheelRectW, wheelRectH),
-                cornerRadius = CornerRadius(wheelCorner, wheelCorner),
-            )
+            translate(left = pad, top = pad) {
+                drawRect(
+                    brush = shaderBrush,
+                    size = Size(wheelW, wheelH),
+                )
+            }
         }
     }
 }
@@ -400,6 +383,7 @@ internal fun ProAmberVerticalExposureWheel(
     Box(
         modifier = modifier
             .size(width = width, height = height)
+            .cncRecessedWell(cornerRadius = 16.dp, depth = 1.05f, warmBounce = 0.9f)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 val velocityTracker = VelocityTracker()
@@ -460,55 +444,29 @@ internal fun ProAmberVerticalExposureWheel(
             },
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val outerR = 16.dp.toPx()
             val glowFactor = ambientGlowFactorProvider().coerceIn(0f, 1f)
             val ambientGlow = activeGlowAnim.value * glowFactor
 
-            // 向井壁与周边黑曜石甲板溢出的柔和暖橙环境漫反射光晕（常驻 0.36f → 活跃 0.58f）
-            val glowSpread = 10.dp.toPx()
-            drawRoundRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFFFF9514).copy(alpha = (ambientGlow * 1.15f).coerceIn(0f, 0.68f)),
-                        Color(0xFFFF7A00).copy(alpha = (ambientGlow * 0.45f).coerceIn(0f, 0.32f)),
-                        Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.5f, size.height * 0.5f),
-                    radius = size.maxDimension * 0.94f,
-                ),
-                topLeft = Offset(-glowSpread, -glowSpread),
-                size = Size(size.width + glowSpread * 2f, size.height + glowSpread * 2f),
-                cornerRadius = CornerRadius(outerR + glowSpread, outerR + glowSpread),
-            )
-
-            // CNC 深槽 #040001
-            drawRoundRect(
-                color = ProPalette.AmberWellDark,
-                cornerRadius = CornerRadius(outerR, outerR),
-            )
-
-            val pad = 4.5.dp.toPx()
+            // AGSL v2 3D 竖向 12 齿发光琥珀橙滚轮（左侧锯齿剪影 + 右侧 #FFE847 耀眼金边，局部坐标对齐 0..wheelW/wheelH）
+            val pad = 3.5.dp.toPx()
             val wheelW = (size.width - pad * 2f).coerceAtLeast(1f)
             val wheelH = (size.height - pad * 2f).coerceAtLeast(1f)
-            val wheelCorner = 12.dp.toPx()
-
-            // AGSL 实时 3D 圆柱滚花铣槽着色器（uOrientation = 1.0 竖向，12 齿）
-            shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+            shader.setFloatUniform("uResolution", wheelW, wheelH)
             shader.setFloatUniform("uWheelAngleRad", wheelAngleAnim.value + seatSpinOffsetProvider())
             shader.setFloatUniform("uOrientation", 1f)
             shader.setFloatUniform("uRibCount", 12f)
             shader.setFloatUniform("uRecessDepth", recessDepthProvider().coerceIn(0f, 1.2f))
             shader.setFloatUniform("uAmbientGlow", ambientGlow)
-            shader.setFloatUniform("uColorRidge", 1.000f, 0.729f, 0.012f)  // #FFBA03
-            shader.setFloatUniform("uColorMid", 0.996f, 0.706f, 0.008f)    // #FEB402
-            shader.setFloatUniform("uColorValley", 0.769f, 0.302f, 0.000f) // #C44D00
+            shader.setFloatUniform("uColorRidge", 1.000f, 0.722f, 0.141f)  // #FFB824
+            shader.setFloatUniform("uColorMid", 1.000f, 0.541f, 0.031f)    // #FF8A08
+            shader.setFloatUniform("uColorValley", 0.761f, 0.259f, 0.000f) // #C24200
 
-            drawRoundRect(
-                brush = shaderBrush,
-                topLeft = Offset(pad, pad),
-                size = Size(wheelW, wheelH),
-                cornerRadius = CornerRadius(wheelCorner, wheelCorner),
-            )
+            translate(left = pad, top = pad) {
+                drawRect(
+                    brush = shaderBrush,
+                    size = Size(wheelW, wheelH),
+                )
+            }
         }
     }
 }
@@ -545,9 +503,12 @@ internal fun ProMechanicalFlashSwitch(
         }
     }
 
+    val knobDiameter = width - 8.dp
+
     Box(
         modifier = modifier
             .size(width = width, height = height)
+            .cncRecessedWell(cornerRadius = width * 0.5f, depth = 1.0f)
             .pointerInput(enabled, interactive) {
                 if (!interactive) return@pointerInput
                 detectTapGestures { onToggle(!enabled) }
@@ -570,100 +531,77 @@ internal fun ProMechanicalFlashSwitch(
                 )
             },
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val knobPos = knobAnim.value
-            val radius = size.width * 0.5f
-            drawRoundRect(
-                color = ProPalette.CncWellDeep,
-                cornerRadius = CornerRadius(radius, radius),
-            )
-
-            val pad = 4.dp.toPx()
-            val innerW = size.width - pad * 2f
-            val innerH = size.height - pad * 2f
-            val innerR = innerW * 0.5f
-
-            // 进度 >= 0.12f 立即亮起 #FF4916 烈焰橙红光弧与纯白闪电
-            if (knobPos >= CameraMotionTokens.FLASH_FLAME_IGNITE_THRESHOLD) {
-                val glowAlpha = CameraMotionTokens.segmentProgress(
-                    knobPos,
-                    CameraMotionTokens.FLASH_FLAME_IGNITE_THRESHOLD,
-                    0.55f,
-                ).coerceIn(0.65f, 1f)
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            ProPalette.FlashFlameHighlight.copy(alpha = glowAlpha),
-                            ProPalette.FlashFlameGlow.copy(alpha = glowAlpha),
-                            ProPalette.FlashFlameWall.copy(alpha = glowAlpha),
-                        ),
-                    ),
-                    topLeft = Offset(pad, pad),
-                    size = Size(innerW, innerH),
-                    cornerRadius = CornerRadius(innerR, innerR),
-                )
-                val bx = size.width * 0.5f
-                val by = pad + innerH * 0.25f
-                val bolt = Path().apply {
-                    moveTo(bx + 2.dp.toPx(), by - 9.dp.toPx())
-                    lineTo(bx - 5.dp.toPx(), by + 1.dp.toPx())
-                    lineTo(bx, by + 1.dp.toPx())
-                    lineTo(bx - 2.dp.toPx(), by + 9.dp.toPx())
-                    lineTo(bx + 5.dp.toPx(), by - 1.dp.toPx())
-                    lineTo(bx, by - 1.dp.toPx())
-                    close()
-                }
-                drawPath(path = bolt, color = Color.White)
-            } else {
-                drawRoundRect(
-                    color = ProPalette.FlashTrackOff,
-                    topLeft = Offset(pad, pad),
-                    size = Size(innerW, innerH),
-                    cornerRadius = CornerRadius(innerR, innerR),
-                )
-                val bx = size.width * 0.5f
-                val by = pad + innerH * 0.74f
-                val bolt = Path().apply {
-                    moveTo(bx + 1.5.dp.toPx(), by - 6.dp.toPx())
-                    lineTo(bx - 3.5.dp.toPx(), by + 0.5.dp.toPx())
-                    lineTo(bx, by + 0.5.dp.toPx())
-                    lineTo(bx - 1.5.dp.toPx(), by + 6.dp.toPx())
-                    lineTo(bx + 3.5.dp.toPx(), by - 0.5.dp.toPx())
-                    lineTo(bx, by - 0.5.dp.toPx())
-                    close()
-                }
-                drawPath(path = bolt, color = Color.White.copy(alpha = 0.22f))
-            }
-
-            // 机械圆钮（允许 103% 机械止动过冲，不提前硬截断）
-            val knobR = innerW * 0.46f
-            val topY = pad + knobR + 2.dp.toPx()
-            val bottomY = pad + innerH - knobR - 2.dp.toPx()
-            val knobCenterY = topY + (bottomY - topY) * knobPos.coerceIn(-0.04f, 1.04f)
-            val knobCenter = Offset(size.width * 0.5f, knobCenterY)
-
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.72f),
-                radius = knobR,
-                center = Offset(knobCenter.x, knobCenter.y + 3.dp.toPx()),
-            )
-            drawCircle(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFF4D4A4E), ProPalette.KnobMatteDark, Color(0xFF2B282C)),
+        // 烈焰橙亚克力次表面散射内腔 + 石墨滑钮实时方向投影 + 纯白锐利闪电标
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(4.dp)
+                .flameAcrylicFlashCavity(
+                    flashOnProgressProvider = {
+                        val knobPos = knobAnim.value
+                        if (knobPos >= CameraMotionTokens.FLASH_FLAME_IGNITE_THRESHOLD) {
+                            CameraMotionTokens.segmentProgress(
+                                knobPos,
+                                CameraMotionTokens.FLASH_FLAME_IGNITE_THRESHOLD,
+                                0.55f,
+                            ).coerceIn(0.65f, 1f)
+                        } else {
+                            0f
+                        }
+                    },
+                    puckCenterYFractionProvider = {
+                        val pos = knobAnim.value.coerceIn(-0.04f, 1.04f)
+                        0.26f + (0.74f - 0.26f) * pos
+                    },
                 ),
-                radius = knobR,
-                center = knobCenter,
-            )
-            drawArc(
-                color = Color.White.copy(alpha = 0.25f),
-                startAngle = 210f,
-                sweepAngle = 120f,
-                useCenter = false,
-                topLeft = Offset(knobCenter.x - knobR + 1.dp.toPx(), knobCenter.y - knobR + 1.dp.toPx()),
-                size = Size((knobR - 1.dp.toPx()) * 2f, (knobR - 1.dp.toPx()) * 2f),
-                style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round),
-            )
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val knobPos = knobAnim.value
+                val bx = size.width * 0.5f
+                if (knobPos >= CameraMotionTokens.FLASH_FLAME_IGNITE_THRESHOLD) {
+                    val by = size.height * 0.25f
+                    val bolt = Path().apply {
+                        moveTo(bx + 2.2.dp.toPx(), by - 9.5.dp.toPx())
+                        lineTo(bx - 5.2.dp.toPx(), by + 1.2.dp.toPx())
+                        lineTo(bx, by + 1.2.dp.toPx())
+                        lineTo(bx - 2.2.dp.toPx(), by + 9.5.dp.toPx())
+                        lineTo(bx + 5.2.dp.toPx(), by - 1.2.dp.toPx())
+                        lineTo(bx, by - 1.2.dp.toPx())
+                        close()
+                    }
+                    drawPath(path = bolt, color = Color.White)
+                } else {
+                    val by = size.height * 0.74f
+                    val bolt = Path().apply {
+                        moveTo(bx + 1.6.dp.toPx(), by - 6.5.dp.toPx())
+                        lineTo(bx - 3.8.dp.toPx(), by + 0.6.dp.toPx())
+                        lineTo(bx, by + 0.6.dp.toPx())
+                        lineTo(bx - 1.6.dp.toPx(), by + 6.5.dp.toPx())
+                        lineTo(bx + 3.8.dp.toPx(), by - 0.6.dp.toPx())
+                        lineTo(bx, by - 0.6.dp.toPx())
+                        close()
+                    }
+                    drawPath(path = bolt, color = Color.White.copy(alpha = 0.24f))
+                }
+            }
         }
+
+        // 精密车削石墨滑钮（允许 103% 机械止动过冲，不提前硬截断）
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .size(knobDiameter)
+                .graphicsLayer {
+                    val padPx = 4.dp.toPx()
+                    val innerH = height.toPx() - padPx * 2f
+                    val knobPx = knobDiameter.toPx()
+                    val topY = padPx + 2.dp.toPx()
+                    val bottomY = padPx + innerH - knobPx - 2.dp.toPx()
+                    val pos = knobAnim.value.coerceIn(-0.04f, 1.04f)
+                    translationY = topY + (bottomY - topY) * pos
+                }
+                .machinedGraphiteCap(),
+        )
     }
 }
 
@@ -709,6 +647,7 @@ internal fun ProVerticalZoomSlider(
     Box(
         modifier = modifier
             .size(width = width, height = height)
+            .cncRecessedWell(cornerRadius = width * 0.5f, depth = 1.0f)
             .pointerInput(interactive) {
                 if (!interactive) return@pointerInput
                 detectTapGestures { onStep(1) }
@@ -731,40 +670,18 @@ internal fun ProVerticalZoomSlider(
                 )
             },
     ) {
-        // 静态跑道槽与 4 档刻度圆点
+        // 跑道槽内腔与上半槽居中 1 枚克制银白定位点（#B5B2B6）
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val r = size.width * 0.5f
-            drawRoundRect(
-                color = ProPalette.CncWellShadow,
-                cornerRadius = CornerRadius(r, r),
-            )
-            val pad = 4.dp.toPx()
-            val innerW = size.width - pad * 2f
-            val innerH = size.height - pad * 2f
-            val innerR = innerW * 0.5f
-            drawRoundRect(
-                color = ProPalette.ZoomSlotBg,
-                topLeft = Offset(pad, pad),
-                size = Size(innerW, innerH),
-                cornerRadius = CornerRadius(innerR, innerR),
-            )
-            // 4 档浅灰微圆点（#B5B2B6）
             val dotX = size.width * 0.5f
-            val knobR = innerW * 0.46f
-            val topCenterY = pad + knobR + 3.dp.toPx()
-            val bottomCenterY = pad + innerH - knobR - 3.dp.toPx()
-            for (i in 0 until 4) {
-                val frac = i / 3f
-                val y = bottomCenterY - (bottomCenterY - topCenterY) * frac
-                drawCircle(
-                    color = ProPalette.ZoomDotLight.copy(alpha = 0.55f),
-                    radius = 1.6.dp.toPx(),
-                    center = Offset(dotX, y),
-                )
-            }
+            val dotY = size.height * 0.25f
+            drawCircle(
+                color = ProPalette.ZoomDotLight.copy(alpha = 0.78f),
+                radius = 2.0.dp.toPx(),
+                center = Offset(dotX, dotY),
+            )
         }
 
-        // 滑帽（独立 graphicsLayer 渲染期读取 slideAnim.value & slideAnim.velocity 叠加挤压形变）
+        // 精密车削石墨滑帽（独立 graphicsLayer 渲染期读取 slideAnim.value & slideAnim.velocity 叠加挤压形变）
         val knobDiameter = width - 8.dp
         Box(
             contentAlignment = Alignment.Center,
@@ -785,40 +702,16 @@ internal fun ProVerticalZoomSlider(
                     val (sx, sy) = CameraMotionTokens.computeZoomSquashScale(normVel)
                     scaleX = sx
                     scaleY = sy
-                },
+                }
+                .machinedGraphiteCap(),
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val r = size.minDimension * 0.5f
-                val center = Offset(size.width * 0.5f, size.height * 0.5f)
-                drawCircle(
-                    color = Color.Black.copy(alpha = 0.72f),
-                    radius = r,
-                    center = Offset(center.x, center.y + 3.dp.toPx()),
-                )
-                drawCircle(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color(0xFF4C494D), ProPalette.KnobMatteDark, Color(0xFF2B282C)),
-                    ),
-                    radius = r,
-                    center = center,
-                )
-                drawArc(
-                    color = Color.White.copy(alpha = 0.24f),
-                    startAngle = 210f,
-                    sweepAngle = 120f,
-                    useCenter = false,
-                    topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
-                    size = Size(size.width - 2.dp.toPx(), size.height - 2.dp.toPx()),
-                    style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round),
-                )
-            }
             Text(
                 text = zoomLabel,
                 color = Color.White,
                 fontFamily = LifeFonts.TechMono,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = if (zoomLabel.length >= 4) 16.sp else 17.sp,
-                letterSpacing = if (zoomLabel.length >= 4) (-0.6).sp else 0.sp,
+                letterSpacing = if (zoomLabel.length >= 4) (-0.2).sp else 0.4.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 softWrap = false,
@@ -829,7 +722,8 @@ internal fun ProVerticalZoomSlider(
 
 /**
  * 底部居中陶瓷白微拱 `+` 快门键帽内容（既可在专业机身单独使用，也可作为 180° Coin-Flip 背面无缝翻出）：
- * - 按压 0–50ms 下沉至 0.92× + +3dp，基坑内光衰减 40%
+ * - 外圈采用 `cncRecessedWell(isCircle = true)` 铣削深坑，内部采用 `ceramicShutterDome` 瓷釉穹顶着色器
+ * - 按压 0–50ms 下沉至 0.92× + +3dp，居中蚀刻深石墨 `+` 十字准星占键帽直径 28%、线宽 2.6dp、圆头端点
  */
 @Composable
 internal fun ProCeramicWhiteShutterCap(
@@ -838,95 +732,53 @@ internal fun ProCeramicWhiteShutterCap(
 ) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier,
+        modifier = modifier
+            .cncRecessedWell(isCircle = true, depth = 1.15f),
     ) {
-        // 外圈深黑同心基坑（#050004）+ 按压时内光衰减 40%
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val r = size.minDimension * 0.5f
-            val center = Offset(size.width * 0.5f, size.height * 0.5f)
-            val press = pressProgressProvider().coerceIn(0f, 1f)
-            val rimAlpha = 0.14f * (1f - 0.40f * press)
-
-            drawCircle(color = ProPalette.CncWellShadow, radius = r, center = center)
-            drawCircle(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.Black, Color.White.copy(alpha = rimAlpha)),
-                ),
-                radius = r - 0.5.dp.toPx(),
-                center = center,
-                style = Stroke(width = 1.dp.toPx()),
-            )
-        }
-
-        // 陶瓷白微拱键帽（渲染期读取 pressProgress，0–50ms 下沉 0.92× + +3dp）
-        Canvas(
+        // 陶瓷白微拱瓷釉穹顶（渲染期读取 pressProgress，0–50ms 下沉 0.92× + +3dp）
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .fillMaxSize(0.90f)
+                .fillMaxSize(0.91f)
                 .graphicsLayer {
                     val p = pressProgressProvider()
                     val s = 1f - 0.08f * p
                     scaleX = s
                     scaleY = s
                     translationY = p * 3.dp.toPx()
-                },
+                }
+                .ceramicShutterDome(pressedProvider = pressProgressProvider),
         ) {
-            val r = size.minDimension * 0.5f
-            val center = Offset(size.width * 0.5f, size.height * 0.5f)
-            val press = pressProgressProvider().coerceIn(0f, 1f)
-
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.78f * (1f - 0.35f * press)),
-                radius = r,
-                center = Offset(center.x, center.y + (6f - 3f * press).dp.toPx()),
-            )
-            drawCircle(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        ProPalette.CeramicHighlight,
-                        ProPalette.CeramicMain,
-                        ProPalette.CeramicBottom,
-                    ),
-                ),
-                radius = r,
-                center = center,
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.65f * (1f - 0.40f * press)),
-                        Color.Transparent,
-                    ),
-                    center = Offset(center.x, center.y - r * 0.34f),
-                    radius = r * 0.72f,
-                ),
-                radius = r,
-                center = center,
-            )
-
-            // 居中蚀刻深石墨极简十字准星 `+`（总臂长约快门直径 29%，线宽 2.6dp）
-            val arm = size.minDimension * 0.16f
-            val sw = 2.6.dp.toPx()
-            drawLine(
-                color = ProPalette.CeramicCrosshair,
-                start = Offset(center.x - arm, center.y),
-                end = Offset(center.x + arm, center.y),
-                strokeWidth = sw,
-                cap = StrokeCap.Round,
-            )
-            drawLine(
-                color = ProPalette.CeramicCrosshair,
-                start = Offset(center.x, center.y - arm),
-                end = Offset(center.x, center.y + arm),
-                strokeWidth = sw,
-                cap = StrokeCap.Round,
-            )
+            // 居中蚀刻深石墨极简十字准星 `+`（总臂长占键帽直径 28%，线宽 2.6dp，StrokeCap.Round）
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                val arm = size.minDimension * 0.14f
+                val sw = 2.6.dp.toPx()
+                drawLine(
+                    color = ProPalette.CeramicCrosshair,
+                    start = Offset(center.x - arm, center.y),
+                    end = Offset(center.x + arm, center.y),
+                    strokeWidth = sw,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = ProPalette.CeramicCrosshair,
+                    start = Offset(center.x, center.y - arm),
+                    end = Offset(center.x, center.y + arm),
+                    strokeWidth = sw,
+                    cap = StrokeCap.Round,
+                )
+            }
         }
     }
 }
 
 /**
- * 取景器底部 R12 单行等宽 JetBrainsMono（tnum）参数 HUD：
- * - 琥珀滚轮活跃时，对应参数胶囊边框与图标切换为琥珀金 #FCAF03 并微脉冲（1.0 → 1.06 → 1.0）
+ * 取景器底部 R12 单行等宽 JetBrainsMono（tnum）参数 HUD（严格四段对齐）：
+ * 1. 14 颗微点测光尺（常亮 #ECE9ED，当前 EV 偏移位点亮 #FCAF03 并微放大）
+ * 2. 琥珀金 6dp 圆角矩形快门框 `◆ 1/60`（严禁 CircleShape 全圆角药丸）
+ * 3. 双阶错位小方块琥珀 ISO 图标 + 等宽 ISO 数值
+ * 4. 白色实心水滴色温图标 + 等宽 Kelvin 数值
  */
 @Composable
 internal fun ProViewfinderBottomHud(
@@ -953,34 +805,31 @@ internal fun ProViewfinderBottomHud(
         fontSize = 10.sp,
         fontWeight = FontWeight.SemiBold,
     )
+    val isoNumericText = remember(iso) { iso.removePrefix("ISO").trim().ifEmpty { iso } }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
         modifier = modifier,
     ) {
-        // 左侧 14 颗微米级测光圆点
+        // 段 1：14 颗微点测光尺（常亮 #ECE9ED，当前 EV 偏移位点亮 #FCAF03 并微放大）
         Canvas(modifier = Modifier.size(width = 74.dp, height = 10.dp)) {
             val total = 14
             val activePos = (7 + exposureIndex).coerceIn(0, total - 1)
             val gap = size.width / (total - 1)
             val cy = size.height * 0.5f
             for (i in 0 until total) {
-                val isLit = i == activePos || (i == 7 && exposureIndex == 0)
-                val inRange = if (exposureIndex >= 0) i in 7..activePos else i in activePos..7
+                val isLit = i == activePos
                 drawCircle(
-                    color = when {
-                        isLit -> ProPalette.AmberGoldHud
-                        inRange -> ProPalette.AmberGoldHud.copy(alpha = if (exposureActive) 0.85f else 0.55f)
-                        else -> Color.White.copy(alpha = 0.28f)
-                    },
-                    radius = if (isLit) 2.1.dp.toPx() else 1.25.dp.toPx(),
+                    color = if (isLit) ProPalette.AmberGoldHud else ProPalette.TopIconLight.copy(alpha = 0.72f),
+                    radius = if (isLit) 2.2.dp.toPx() else 1.25.dp.toPx(),
                     center = Offset(i * gap, cy),
                 )
             }
         }
 
-        // 中左琥珀金高亮胶囊框（#FCAF03，微脉冲 1.0 → 1.06 → 1.0）
+        // 段 2：琥珀金 6dp 圆角矩形快门框 `◆ 1/60`（严禁使用全圆角药丸）
+        val shutterBoxShape = RoundedCornerShape(6.dp)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -990,16 +839,16 @@ internal fun ProViewfinderBottomHud(
                     scaleX = s
                     scaleY = s
                 }
-                .clip(RoundedCornerShape(999.dp))
-                .background(ProPalette.AmberGoldHud.copy(alpha = if (exposureActive) 0.28f else 0.16f))
+                .clip(shutterBoxShape)
+                .background(ProPalette.AmberGoldHud.copy(alpha = if (exposureActive) 0.24f else 0.14f))
                 .border(
                     width = if (exposureActive) 1.3.dp else 1.dp,
                     color = ProPalette.AmberGoldHud,
-                    shape = RoundedCornerShape(999.dp),
+                    shape = shutterBoxShape,
                 )
-                .padding(horizontal = 7.dp, vertical = 2.dp),
+                .padding(horizontal = 6.dp, vertical = 2.dp),
         ) {
-            Canvas(modifier = Modifier.size(7.dp)) {
+            Canvas(modifier = Modifier.size(6.5.dp)) {
                 val path = Path().apply {
                     moveTo(size.width * 0.5f, 0f)
                     lineTo(size.width, size.height * 0.5f)
@@ -1016,19 +865,56 @@ internal fun ProViewfinderBottomHud(
             )
         }
 
-        // 中右 ISO
-        Text(
-            text = iso,
-            color = if (exposureActive) ProPalette.AmberGoldHud else Color.White.copy(alpha = 0.86f),
-            style = monoStyle,
-        )
+        // 段 3：双阶错位小方块琥珀 ISO 图标 + 等宽 ISO 数值
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Canvas(modifier = Modifier.size(9.dp)) {
+                val sq = size.minDimension * 0.54f
+                val cr = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx())
+                drawRoundRect(
+                    color = ProPalette.AmberGoldHud.copy(alpha = 0.65f),
+                    topLeft = Offset(0f, size.height - sq),
+                    size = Size(sq, sq),
+                    cornerRadius = cr,
+                )
+                drawRoundRect(
+                    color = ProPalette.AmberGoldHud,
+                    topLeft = Offset(size.width - sq, 0f),
+                    size = Size(sq, sq),
+                    cornerRadius = cr,
+                )
+            }
+            Text(
+                text = isoNumericText,
+                color = if (exposureActive) ProPalette.AmberGoldHud else ProPalette.TopIconLight,
+                style = monoStyle,
+            )
+        }
 
-        // 右侧色温
-        Text(
-            text = kelvin,
-            color = Color.White.copy(alpha = 0.86f),
-            style = monoStyle,
-        )
+        // 段 4：白色实心水滴色温图标 + 等宽 Kelvin 数值（如 4536K）
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+        ) {
+            Canvas(modifier = Modifier.size(width = 7.dp, height = 9.dp)) {
+                val w = size.width
+                val h = size.height
+                val dropPath = Path().apply {
+                    moveTo(w * 0.5f, 0f)
+                    cubicTo(w * 0.88f, h * 0.36f, w, h * 0.58f, w * 0.5f, h)
+                    cubicTo(0f, h * 0.58f, w * 0.12f, h * 0.36f, w * 0.5f, 0f)
+                    close()
+                }
+                drawPath(path = dropPath, color = ProPalette.TopIconLight)
+            }
+            Text(
+                text = kelvin,
+                color = ProPalette.TopIconLight,
+                style = monoStyle,
+            )
+        }
     }
 }
 
