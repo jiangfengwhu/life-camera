@@ -133,14 +133,14 @@ enum class PhotoRarity(
         tierIndex = 7,
         displayName = "神话",
         englishCode = "MYTHIC",
-        pigmentLabel = "月光棱镜",
-        primaryColor = Color(0xFFE8EBF5),
-        secondaryColor = Color(0xFFC5D8F2),
+        pigmentLabel = "珍珠母贝虹彩",
+        primaryColor = Color(0xFFEEF1FA),
+        secondaryColor = Color(0xFFC6E6EC),
         prismColors = listOf(
-            Color(0xFFE8EBF5),
-            Color(0xFFC5D8F2),
-            Color(0xFFE3C7E8),
-            Color(0xFFF2DFC2),
+            Color(0xFFEEF1FA), // 380nm 冷月白
+            Color(0xFFC6E6EC), // 445nm 淡青珠光
+            Color(0xFFDCD4F0), // 485nm 微薰衣草珠光
+            Color(0xFFF2DDD2), // 520nm 微粉金母贝
         ),
         dotDiameterDp = 4.0f,
         dotAlpha = 0.95f,
@@ -162,6 +162,24 @@ enum class PhotoRarity(
         const val SCALE_SEGMENT_HEIGHT_DP: Float = 2.5f
         const val SCALE_SEGMENT_SPACING_DP: Float = 3f
         const val FRAME_BOTTOM_DOT_OFFSET_DP: Float = 10f
+
+        /** Lv.7 神话级薄膜干涉珍珠母贝光谱波段（Maxime Heckel Thin-Film + IQ Cosine Palette）。 */
+        const val THIN_FILM_MIN_NM: Float = 380f
+        const val THIN_FILM_MAX_NM: Float = 520f
+        const val THIN_FILM_MAX_SATURATION: Float = 0.24f
+
+        /**
+         * 采样 380nm–520nm 极低饱和度珍珠母贝薄膜干涉虹彩（冷月白 → 淡青 → 微薰衣草 → 微粉金）：
+         * 基于 Inigo Quilez Cosine Palette `a + b * cos(2π(c * t + d))`，克制不刺眼。
+         */
+        fun sampleThinFilmIridescence(phase: Float): Color {
+            val t = ((phase % 1f) + 1f) % 1f
+            val twoPi = (2.0 * kotlin.math.PI).toFloat()
+            val r = (0.875f + 0.085f * kotlin.math.cos(twoPi * (t + 0.02f))).coerceIn(0f, 1f)
+            val g = (0.878f + 0.068f * kotlin.math.cos(twoPi * (t + 0.34f))).coerceIn(0f, 1f)
+            val b = (0.912f + 0.072f * kotlin.math.cos(twoPi * (t + 0.62f))).coerceIn(0f, 1f)
+            return Color(red = r, green = g, blue = b, alpha = 1f)
+        }
 
         fun fromKey(raw: String?): PhotoRarity = when (raw?.trim()?.lowercase()) {
             "common", "vellum" -> COMMON
