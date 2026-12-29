@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -38,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,9 +52,12 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lifecamera.app.audio.HapticCue
@@ -65,18 +70,21 @@ import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.motion.LifeCameraMotion
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /**
- * 场景徽章同构分色获取仪式浮层（严格 4 幕物理弹簧时间轴，全链路物理缩放与位移）：
+ * 场景徽章同构分色获取仪式浮层（严格 4 幕物理弹簧时间轴，全链路无跳变物理缩放与位移）：
  * - Phase 1（0–240ms）：AGSL 暗场聚光帘经 uStageReveal 径向光圈展开 + VELVET_LATCH 轻触反馈
- * - Phase 2（240–920ms）：3D PBR MedallionCoin 从 scale=0.16f → 1f、rotationY=-360f → 0f 过冲破壳旋转
- *   + AGSL 金属冲击波环扩张 + BRASS_STAMP_THUD 重击触觉
- * - Phase 3（920ms+）：稀有度胶囊、中文场景名、英文副标、场景诗意铭文与底部「收入徽章匣」按钮错峰弹簧落位，
- *   并开放陀螺仪微倾 + 手指拖拽 3D 正反面旋转把玩（高速甩转惯性衰减 + 磁吸归正至最近 180°）
- * - Phase 4（收束）：点击「收入徽章匣」后铭牌弹簧收回，3D 徽章沿二次贝塞尔弧线缩小自旋飞向展墙右上角黄铜徽章铭牌位置，
- *   暗场光圈反向收缩退场。
+ * - Phase 2（240–920ms）：3D PBR MedallionCoin 中心严格锁定于 (0.5W, 0.42H)，从 scale=0.16f → 1f、rotationY=-360f → 0f 过冲破壳旋转
+ *   + 7 级稀有度阶梯冲击波与专属金属谐波音效/触觉
+ * - Phase 3（920ms+）：铭牌与底部按钮始终常驻布局、仅通过 graphicsLayer 弹簧展开（零纵向跳变），
+ *   开放陀螺仪微倾 + 手指拖拽 3D 正反面把玩（每次越过 180° 面界触发机械棘轮触觉）
+ * - Phase 4（收束）：3D 徽章沿精确指向展墙右上角黄铜徽章锚点的二次贝塞尔弧线缩小至 0.04f 自旋落入，
+ *   抵达瞬间回调 onArriveTarget() 触发黄铜胶囊微弹亮光脉冲。
  */
 @Composable
 fun SceneBadgeCeremonyOverlay(
@@ -87,6 +95,8 @@ fun SceneBadgeCeremonyOverlay(
     tiltY: Float,
     onComplete: () -> Unit,
     modifier: Modifier = Modifier,
+    targetBadgeAnchor: Offset? = null,
+    onArriveTarget: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
@@ -105,6 +115,7 @@ fun SceneBadgeCeremonyOverlay(
     var interactiveReady by remember(scene.id) { mutableStateOf(false) }
     var isDismissing by remember(scene.id) { mutableStateOf(false) }
     var flyStartRotY by remember(scene.id) { mutableFloatStateOf(0f) }
+    var overlayOriginInRoot by remember { mutableStateOf(Offset.Zero) }
 
     val auraShader = remember { BadgeCeremonyAuraShader.createRuntimeShader() }
     val auraBrush = remember(auraShader) { ShaderBrush(auraShader) }
@@ -118,6 +129,17 @@ fun SceneBadgeCeremonyOverlay(
                 timeSeconds = ((now - startNanos) / 1_000_000_000.0).toFloat()
             }
         }
+    }
+
+    // 把玩阶段监测 180° 正反面翻转边界，每次翻面触发机械棘轮轻触反馈
+    LaunchedEffect(scene.id) {
+        snapshotFlow { floor((coinRotYAnim.value + 90f) / 180f).toInt() }
+            .distinctUntilChanged()
+            .collect {
+                if (interactiveReady && !isDismissing) {
+                    tactile.haptic(HapticCue.TICK)
+                }
+            }
     }
 
     // 严格 4 幕编排：Phase 1 (0–240ms) → Phase 2 (240–920ms) → Phase 3 (920ms+)
@@ -141,8 +163,8 @@ fun SceneBadgeCeremonyOverlay(
             animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         )
 
-        // Phase 2（240–920ms）：3D 徽章破壳过冲旋转 + AGSL 冲击波扩张 + BRASS_STAMP_THUD 重击触觉
-        tactile.feedback(MechanicalSound.BRASS_STAMP_THUD, HapticCue.HEAVY_THUD, volume = 1f)
+        // Phase 2（240–920ms）：3D 徽章破壳过冲旋转 + AGSL 阶梯冲击波扩张 + 7 级稀有度金属谐波音效/触觉
+        tactile.playRarityCeremonyCue(rarity)
         val scaleJob = launch {
             coinScaleAnim.animateTo(
                 targetValue = 1f,
@@ -189,7 +211,7 @@ fun SceneBadgeCeremonyOverlay(
         interactiveReady = true
     }
 
-    // Phase 4（收束）：铭牌收回 → 3D 徽章沿二次贝塞尔弧线缩小自旋飞向展墙右上角黄铜徽章铭牌 → 光圈收缩退场
+    // Phase 4（收束）：铭牌收回 → 3D 徽章沿精确贝塞尔弧线缩小自旋落入展墙黄铜徽章锚点 → 光圈收缩退场
     fun collectIntoRelicBox() {
         if (isDismissing) return
         isDismissing = true
@@ -229,6 +251,7 @@ fun SceneBadgeCeremonyOverlay(
             flyJob.join()
             spinOutJob.join()
             tactile.haptic(HapticCue.TICK)
+            onArriveTarget()
             onComplete()
         }
     }
@@ -242,6 +265,9 @@ fun SceneBadgeCeremonyOverlay(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                overlayOriginInRoot = coords.positionInRoot()
+            }
             .pointerInput(Unit) {
                 // 严格消费全屏触摸，避免事件穿透到底层博物馆展墙
                 detectTapGestures { }
@@ -249,8 +275,13 @@ fun SceneBadgeCeremonyOverlay(
     ) {
         val screenW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val screenH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val stageCenterX = screenW * 0.5f
+        val stageCenterY = screenH * 0.42f
+        val coinSizeDp = 228.dp
+        val coinSizePx = with(LocalDensity.current) { coinSizeDp.toPx() }
+        val plaqueTopGapPx = with(LocalDensity.current) { 22.dp.toPx() }
 
-        // 1. AGSL 同构分色聚光暗场 + 冲击波环 + 12 道呼吸星芒与星尘舞台
+        // 1. AGSL 同构分色聚光暗场 + 7 级阶梯冲击波环 + 呼吸星芒与星尘舞台
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width.coerceAtLeast(1f)
             val h = size.height.coerceAtLeast(1f)
@@ -273,310 +304,319 @@ fun SceneBadgeCeremonyOverlay(
                 rarity.auraSecondary.blue,
             )
             auraShader.setFloatUniform("uPrismFactor", rarity.prismFactor)
+            auraShader.setFloatUniform("uTierNorm", rarity.ordinal / 6.0f)
             drawRect(brush = auraBrush)
         }
 
-        // 2. 舞台前景内容（居中偏上 3D PBR 徽章 + 错峰落位三层铭牌 + 底部「收入徽章匣」主钮）
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
+        // 2. 顶部稀有度仪式微标（始终常驻布局，零跳变）
+        val pPlaque = plaqueAnim.value.coerceIn(0f, 1.15f)
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .fillMaxSize()
+                .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 28.dp, vertical = 28.dp),
+                .padding(top = 24.dp)
+                .height(34.dp)
+                .graphicsLayer {
+                    val s = (0.4f + 0.6f * pPlaque).coerceAtLeast(0.01f)
+                    scaleX = s
+                    scaleY = s
+                    translationY = (1f - pPlaque) * -42f
+                    alpha = pPlaque.coerceIn(0f, 1f)
+                },
         ) {
-            // 顶部稀有度仪式微标（Phase 3 随铭牌物理落位）
-            val pPlaque = plaqueAnim.value.coerceIn(0f, 1.15f)
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .height(34.dp)
-                    .graphicsLayer {
-                        val s = (0.4f + 0.6f * pPlaque).coerceAtLeast(0.01f)
-                        scaleX = s
-                        scaleY = s
-                        translationY = (1f - pPlaque) * -42f
-                    },
-            ) {
-                if (pPlaque > 0.04f) {
-                    Text(
-                        text = "场景印记入馆",
-                        color = rarity.sparkleColor.copy(alpha = 0.86f),
-                        fontFamily = LifeFonts.DisplaySerif,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp,
-                        letterSpacing = 3.2.sp,
+            Text(
+                text = "场景印记入馆",
+                color = rarity.sparkleColor.copy(alpha = 0.86f),
+                fontFamily = LifeFonts.DisplaySerif,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.sp,
+                letterSpacing = 3.2.sp,
+            )
+        }
+
+        // 3. 中央 3D PBR 徽章（绝对锚定于 (0.5W, 0.42H)，不受铭牌出现/消失影响）
+        val flyT = flyOutAnim.value.coerceIn(0f, 1f)
+        val startCenter = Offset(stageCenterX, stageCenterY)
+        val targetLocal = if (targetBadgeAnchor != null) {
+            targetBadgeAnchor - overlayOriginInRoot
+        } else {
+            Offset(screenW * 0.84f, screenH * 0.09f)
+        }
+        val p2x = targetLocal.x - startCenter.x
+        val p2y = targetLocal.y - startCenter.y
+        val p1x = p2x * 0.88f
+        val p1y = p2y - screenH * 0.14f
+        val invT = 1f - flyT
+        val bezierX = 2f * invT * flyT * p1x + flyT * flyT * p2x
+        val bezierY = 2f * invT * flyT * p1y + flyT * flyT * p2y
+
+        val currentScale = coinScaleAnim.value * (1f - 0.96f * flyT)
+        val currentRotY = coinRotYAnim.value
+        val currentRotX = (coinRotXAnim.value - tiltY * 11f).coerceIn(-22f, 22f)
+        // 任意 180°/360° 翻面过冲扫光
+        val sweepBoost = LifeCameraMotion.computeBadgeSweepBoost(currentRotY)
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .offset {
+                    IntOffset(
+                        x = (stageCenterX - coinSizePx * 0.5f).roundToInt(),
+                        y = (stageCenterY - coinSizePx * 0.5f).roundToInt(),
                     )
                 }
-            }
-
-            // 中央 3D PBR 徽章 + 三层极简铭牌区
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                val flyT = flyOutAnim.value.coerceIn(0f, 1f)
-                // Phase 4 二次贝塞尔弧线：起点 (0, 0) → 控制点 (0.34W, -0.44H) → 终点（右上角黄铜徽章铭牌附近）
-                val p1x = screenW * 0.34f
-                val p1y = -screenH * 0.44f
-                val p2x = screenW * 0.36f
-                val p2y = -screenH * 0.38f
-                val invT = 1f - flyT
-                val bezierX = 2f * invT * flyT * p1x + flyT * flyT * p2x
-                val bezierY = 2f * invT * flyT * p1y + flyT * flyT * p2y
-
-                val currentScale = coinScaleAnim.value * (1f - 0.84f * flyT)
-                val currentRotY = coinRotYAnim.value
-                val currentRotX = (coinRotXAnim.value - tiltY * 11f).coerceIn(-22f, 22f)
-                // 破壳过冲扫光（围绕 0° / 360° 峰值绽放）
-                val sweepBoost = LifeCameraMotion.computeBadgeSweepBoost(currentRotY + 360f)
-
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(228.dp)
-                        .graphicsLayer {
-                            cameraDistance = 12f * density
-                            translationX = bezierX
-                            translationY = bezierY
-                            val s = currentScale.coerceAtLeast(0.01f)
-                            scaleX = s
-                            scaleY = s
-                        }
-                        .pointerInput(scene.id, interactiveReady) {
-                            if (!interactiveReady) return@pointerInput
-                            val velocityTracker = VelocityTracker()
-                            detectDragGestures(
-                                onDragStart = {
-                                    velocityTracker.resetTracking()
-                                    scope.launch {
-                                        coinRotYAnim.stop()
-                                        coinRotXAnim.stop()
-                                    }
-                                },
-                                onDragEnd = {
-                                    val velocityPx = velocityTracker.calculateVelocity().x
-                                    val velocityDp = velocityPx / density
-                                    val badgeWidthPx = size.width.coerceAtLeast(1).toFloat()
-                                    val angularVelocityDegPerSec = (velocityPx / badgeWidthPx) * 210f
-
-                                    scope.launch {
-                                        if (abs(velocityDp) > LifeCameraMotion.BadgeFlingThresholdDp) {
-                                            tactile.haptic(HapticCue.TICK)
-                                            coinRotYAnim.animateDecay(
-                                                initialVelocity = angularVelocityDegPerSec,
-                                                animationSpec = exponentialDecay(
-                                                    frictionMultiplier = LifeCameraMotion.BadgeFlingFriction,
-                                                ),
-                                            )
-                                        }
-                                        val snapped = LifeCameraMotion.snapBadgeAngleToNearestFace(coinRotYAnim.value)
-                                        coinRotYAnim.animateTo(
-                                            targetValue = snapped,
-                                            animationSpec = LifeCameraMotion.BadgeFlingSnapSpring,
-                                        )
-                                    }
-                                    scope.launch {
-                                        coinRotXAnim.animateTo(
-                                            targetValue = 0f,
-                                            animationSpec = LifeCameraMotion.BadgeFlingSnapSpring,
-                                        )
-                                    }
-                                },
-                                onDragCancel = {
-                                    scope.launch {
-                                        val snapped = LifeCameraMotion.snapBadgeAngleToNearestFace(coinRotYAnim.value)
-                                        coinRotYAnim.animateTo(snapped, LifeCameraMotion.BadgeFlingSnapSpring)
-                                    }
-                                    scope.launch {
-                                        coinRotXAnim.animateTo(0f, LifeCameraMotion.BadgeFlingSnapSpring)
-                                    }
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                    val badgeWidthPx = size.width.coerceAtLeast(1).toFloat()
-                                    val badgeHeightPx = size.height.coerceAtLeast(1).toFloat()
-                                    val deltaYDeg = (dragAmount.x / badgeWidthPx) * 210f
-                                    val deltaXDeg = (-dragAmount.y / badgeHeightPx) * 36f
-                                    scope.launch {
-                                        coinRotYAnim.snapTo(coinRotYAnim.value + deltaYDeg)
-                                        coinRotXAnim.snapTo((coinRotXAnim.value + deltaXDeg).coerceIn(-18f, 18f))
-                                    }
-                                },
-                            )
+                .size(coinSizeDp)
+                .graphicsLayer {
+                    cameraDistance = 12f * density
+                    translationX = bezierX
+                    translationY = bezierY
+                    val s = currentScale.coerceAtLeast(0.01f)
+                    scaleX = s
+                    scaleY = s
+                }
+                .pointerInput(scene.id, interactiveReady) {
+                    if (!interactiveReady) return@pointerInput
+                    val velocityTracker = VelocityTracker()
+                    detectDragGestures(
+                        onDragStart = {
+                            velocityTracker.resetTracking()
+                            scope.launch {
+                                coinRotYAnim.stop()
+                                coinRotXAnim.stop()
+                            }
                         },
-                ) {
-                    if (stageRevealAnim.value > 0.02f) {
-                        MedallionCoin(
-                            moment = scene,
-                            tiltX = tiltX,
-                            tiltY = tiltY,
-                            elevationDp = 24f,
-                            rotationYDeg = currentRotY,
-                            rotationXDeg = currentRotX,
-                            sweepBoost = sweepBoost,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
+                        onDragEnd = {
+                            val velocityPx = velocityTracker.calculateVelocity().x
+                            val velocityDp = velocityPx / density
+                            val badgeWidthPx = size.width.coerceAtLeast(1).toFloat()
+                            val angularVelocityDegPerSec = (velocityPx / badgeWidthPx) * 210f
 
-                Spacer(modifier = Modifier.height(26.dp))
-
-                // Phase 3 三层铭牌（稀有度胶囊 → 中文场景名 + 英文副标 → 诗意铭文）
-                if (pPlaque > 0.03f) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .graphicsLayer {
-                                val s = (0.72f + 0.28f * pPlaque).coerceAtLeast(0.01f)
-                                scaleX = s
-                                scaleY = s
-                                translationY = (1f - pPlaque) * 48f
-                            },
-                    ) {
-                        // 1. 稀有度胶囊（如 `稀有 · RARE`）
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(
-                                            rarity.shadowEdge.copy(alpha = 0.72f),
-                                            rarity.metalBase.copy(alpha = 0.42f),
-                                            rarity.shadowEdge.copy(alpha = 0.72f),
-                                        )
+                            scope.launch {
+                                if (abs(velocityDp) > LifeCameraMotion.BadgeFlingThresholdDp) {
+                                    tactile.haptic(HapticCue.TICK)
+                                    coinRotYAnim.animateDecay(
+                                        initialVelocity = angularVelocityDegPerSec,
+                                        animationSpec = exponentialDecay(
+                                            frictionMultiplier = LifeCameraMotion.BadgeFlingFriction,
+                                        ),
                                     )
+                                }
+                                val snapped = LifeCameraMotion.snapBadgeAngleToNearestFace(coinRotYAnim.value)
+                                coinRotYAnim.animateTo(
+                                    targetValue = snapped,
+                                    animationSpec = LifeCameraMotion.BadgeFlingSnapSpring,
                                 )
-                                .border(1.2.dp, rarity.plaqueBorder, RoundedCornerShape(999.dp))
-                                .padding(horizontal = 14.dp, vertical = 5.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(rarity.highlightRim),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = rarity.capsuleLabel(),
-                                color = rarity.sparkleColor,
-                                fontFamily = LifeFonts.TechMono,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.sp,
-                                letterSpacing = 1.4.sp,
-                            )
-                        }
+                            }
+                            scope.launch {
+                                coinRotXAnim.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = LifeCameraMotion.BadgeFlingSnapSpring,
+                                )
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                val snapped = LifeCameraMotion.snapBadgeAngleToNearestFace(coinRotYAnim.value)
+                                coinRotYAnim.animateTo(snapped, LifeCameraMotion.BadgeFlingSnapSpring)
+                            }
+                            scope.launch {
+                                coinRotXAnim.animateTo(0f, LifeCameraMotion.BadgeFlingSnapSpring)
+                            }
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            val badgeWidthPx = size.width.coerceAtLeast(1).toFloat()
+                            val badgeHeightPx = size.height.coerceAtLeast(1).toFloat()
+                            val deltaYDeg = (dragAmount.x / badgeWidthPx) * 210f
+                            val deltaXDeg = (-dragAmount.y / badgeHeightPx) * 36f
+                            scope.launch {
+                                coinRotYAnim.snapTo(coinRotYAnim.value + deltaYDeg)
+                                coinRotXAnim.snapTo((coinRotXAnim.value + deltaXDeg).coerceIn(-18f, 18f))
+                            }
+                        },
+                    )
+                },
+        ) {
+            if (stageRevealAnim.value > 0.02f) {
+                MedallionCoin(
+                    moment = scene,
+                    tiltX = tiltX,
+                    tiltY = tiltY,
+                    elevationDp = 24f,
+                    rotationYDeg = currentRotY,
+                    rotationXDeg = currentRotX,
+                    sweepBoost = sweepBoost,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
 
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        // 2. 中文场景名 + 英文副标
-                        Text(
-                            text = scene.title,
-                            color = Color(0xFFFAF6EE),
-                            fontFamily = LifeFonts.DisplaySerif,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 28.sp,
-                            letterSpacing = 3.0.sp,
-                            textAlign = TextAlign.Center,
-                        )
-                        if (scene.subtitle.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = scene.subtitle,
-                                color = rarity.highlightRim.copy(alpha = 0.78f),
-                                fontFamily = LifeFonts.TechMono,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 11.sp,
-                                letterSpacing = 2.0.sp,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-
-                        if (scene.poeticInscription.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Text(
-                                text = scene.poeticInscription,
-                                color = Color(0xFFDCD5C9),
-                                fontFamily = LifeFonts.DisplaySerif,
-                                fontWeight = FontWeight.Normal,
-                                fontSize = 14.sp,
-                                lineHeight = 23.sp,
-                                letterSpacing = 0.8.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp),
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = "轻划徽章可 360° 正反面把玩",
-                            color = Color(0xFF9E968A),
-                            fontFamily = LifeFonts.DisplaySerif,
-                            fontSize = 11.sp,
-                            letterSpacing = 1.0.sp,
-                        )
-                    }
+        // 4. Phase 3 三层铭牌（始终常驻布局，仅通过 graphicsLayer 物理展开，绝不挤压徽章位移）
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset {
+                    IntOffset(
+                        x = 0,
+                        y = (stageCenterY + coinSizePx * 0.5f + plaqueTopGapPx).roundToInt(),
+                    )
                 }
+                .padding(horizontal = 28.dp)
+                .graphicsLayer {
+                    val s = (0.72f + 0.28f * pPlaque).coerceAtLeast(0.01f)
+                    scaleX = s
+                    scaleY = s
+                    translationY = (1f - pPlaque) * 48f
+                    alpha = pPlaque.coerceIn(0f, 1f)
+                },
+        ) {
+            // 1. 稀有度胶囊（如 `稀有 · RARE`）
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                rarity.shadowEdge.copy(alpha = 0.72f),
+                                rarity.metalBase.copy(alpha = 0.42f),
+                                rarity.shadowEdge.copy(alpha = 0.72f),
+                            )
+                        )
+                    )
+                    .border(1.2.dp, rarity.plaqueBorder, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 14.dp, vertical = 5.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(rarity.highlightRim),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = rarity.capsuleLabel(),
+                    color = rarity.sparkleColor,
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp,
+                    letterSpacing = 1.4.sp,
+                )
             }
 
-            // 底部「收入徽章匣」稀有度镶边立体按钮
-            val pBtn = buttonAnim.value.coerceIn(0f, 1.15f)
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 2. 中文场景名 + 英文副标
+            Text(
+                text = scene.title,
+                color = Color(0xFFFAF6EE),
+                fontFamily = LifeFonts.DisplaySerif,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 28.sp,
+                letterSpacing = 3.0.sp,
+                textAlign = TextAlign.Center,
+            )
+            if (scene.subtitle.isNotBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = scene.subtitle,
+                    color = rarity.highlightRim.copy(alpha = 0.78f),
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.sp,
+                    letterSpacing = 2.0.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
+
+            if (scene.poeticInscription.isNotBlank()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = scene.poeticInscription,
+                    color = Color(0xFFDCD5C9),
+                    fontFamily = LifeFonts.DisplaySerif,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 14.sp,
+                    lineHeight = 23.sp,
+                    letterSpacing = 0.8.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "轻划徽章可 360° 正反面把玩",
+                color = Color(0xFF9E968A),
+                fontFamily = LifeFonts.DisplaySerif,
+                fontSize = 11.sp,
+                letterSpacing = 1.0.sp,
+            )
+        }
+
+        // 5. 底部「收入徽章匣」稀有度镶边立体按钮（始终常驻布局，自适应深浅文字高对比度）
+        val pBtn = buttonAnim.value.coerceIn(0f, 1.15f)
+        val buttonTextColor = when (rarity) {
+            BadgeRarity.UNCOMMON, BadgeRarity.RARE, BadgeRarity.ARTIFACT -> rarity.sparkleColor
+            BadgeRarity.COMMON, BadgeRarity.EPIC, BadgeRarity.LEGENDARY, BadgeRarity.MYTHIC -> Color(0xFF191512)
+        }
+        val btnShape = RoundedCornerShape(999.dp)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 28.dp)
+                .height(64.dp),
+        ) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(64.dp),
-            ) {
-                if (pBtn > 0.03f) {
-                    val btnShape = RoundedCornerShape(999.dp)
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .graphicsLayer {
-                                val s = (0.70f + 0.30f * pBtn).coerceAtLeast(0.01f)
-                                scaleX = s
-                                scaleY = s
-                                translationY = (1f - pBtn) * 64f
-                            }
-                            .shadow(
-                                elevation = 14.dp,
-                                shape = btnShape,
-                                ambientColor = rarity.auraPrimary.copy(alpha = 0.45f),
-                                spotColor = rarity.auraPrimary.copy(alpha = 0.55f),
-                            )
-                            .clip(btnShape)
-                            .background(
-                                Brush.horizontalGradient(
-                                    colors = listOf(
-                                        rarity.shadowEdge,
-                                        rarity.metalBase,
-                                        rarity.shadowEdge,
-                                    )
-                                )
-                            )
-                            .border(1.4.dp, rarity.highlightRim.copy(alpha = 0.88f), btnShape)
-                            .pointerInput(isDismissing) {
-                                detectTapGestures {
-                                    collectIntoRelicBox()
-                                }
-                            }
-                            .padding(horizontal = 36.dp, vertical = 14.dp),
-                    ) {
-                        Text(
-                            text = "收入徽章匣",
-                            color = Color(0xFF191512),
-                            fontFamily = LifeFonts.DisplaySerif,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            letterSpacing = 2.4.sp,
-                        )
+                    .graphicsLayer {
+                        val s = (0.70f + 0.30f * pBtn).coerceAtLeast(0.01f)
+                        scaleX = s
+                        scaleY = s
+                        translationY = (1f - pBtn) * 64f
+                        alpha = pBtn.coerceIn(0f, 1f)
                     }
-                }
+                    .shadow(
+                        elevation = 14.dp,
+                        shape = btnShape,
+                        ambientColor = rarity.auraPrimary.copy(alpha = 0.45f),
+                        spotColor = rarity.auraPrimary.copy(alpha = 0.55f),
+                    )
+                    .clip(btnShape)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                rarity.shadowEdge,
+                                rarity.metalBase,
+                                rarity.shadowEdge,
+                            )
+                        )
+                    )
+                    .border(1.4.dp, rarity.highlightRim.copy(alpha = 0.88f), btnShape)
+                    .pointerInput(isDismissing, interactiveReady) {
+                        detectTapGestures {
+                            if (pBtn > 0.25f && !isDismissing) {
+                                collectIntoRelicBox()
+                            }
+                        }
+                    }
+                    .padding(horizontal = 36.dp, vertical = 14.dp),
+            ) {
+                Text(
+                    text = "收入徽章匣",
+                    color = buttonTextColor,
+                    fontFamily = LifeFonts.DisplaySerif,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    letterSpacing = 2.4.sp,
+                )
             }
         }
     }

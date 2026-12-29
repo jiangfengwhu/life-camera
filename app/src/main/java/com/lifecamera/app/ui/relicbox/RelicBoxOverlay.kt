@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -64,7 +65,6 @@ import com.lifecamera.app.data.UnlockedBadge
 import com.lifecamera.app.shaders.MetalFinish
 import com.lifecamera.app.shaders.brushedMetalBackground
 import com.lifecamera.app.shaders.walnutDeskBackground
-import com.lifecamera.app.ui.components.GlossyEnamelPill
 import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.components.RecessedCircularWell
 import com.lifecamera.app.ui.components.TactileDarkPillButton
@@ -72,15 +72,29 @@ import com.lifecamera.app.ui.motion.LifeCameraMotion
 import com.lifecamera.app.ui.theme.LifeColors
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.abs
 
+private data class CollectedBadgeEntry(
+    val moment: MomentDefinition,
+    val inscriptionYear: String,
+)
+
+private fun formatUnlockYear(timestampMillis: Long): String {
+    if (timestampMillis <= 0L) return "2026"
+    return runCatching {
+        SimpleDateFormat("yyyy", Locale.US).format(Date(timestampMillis))
+    }.getOrDefault("2026")
+}
+
 /**
- * 博物馆级雕塑感暖白陶瓷徽章匣（9×16 网格像素级还原）：
+ * 博物馆级雕塑感暖白陶瓷徽章匣：
  * - 置于暖阳画室桌面上的暖白陶瓷陈列匣（#FCFBF8 厚实体外框，30dp 圆角，1.5dp 瓷釉高光 + 厚重接触影）
- * - 顶栏：左上微标「人生相机」+ 主标题「徽章匣」(26sp) + 3D 亮面钴蓝珐琅胶囊「已藏 N 枚」（绝无 /100）+ 右侧 3D 炭黑「合匣」
- * - 内部下沉展盘（#ECEEF2，22dp 圆角）：始终渲染完整 3×3（至少 9 个展位）RecessedCircularWell 下沉圆形展槽矩阵
- *   - 已解锁槽：中央 1:1 正圆真 PBR 法线贴图 3D 金属浮雕徽章 + 霞鹜文楷徽章名
- *   - 未解锁槽：柔和暖米白绒面下沉空槽 + 中心极细微凹定位圆点 + 「待发掘」
+ * - 展开动效与展墙右上角黄铜徽章铭牌空间同源
+ * - 顶栏：左上微标「人生相机」+ 主标题「徽章匣」(26sp) + 博物馆拉丝黄铜/黑曜石铭牌「已藏 N 枚」（绝无 /100）+ 右侧 3D 炭黑「合匣」
+ * - 内部暖灰石膏下沉展盘：始终渲染完整 3×3（至少 9 个展位）RecessedCircularWell 下沉圆形展槽矩阵
  */
 @Composable
 fun RelicBoxOverlay(
@@ -101,23 +115,32 @@ fun RelicBoxOverlay(
     val lidAngle = ((clamped - 0.15f) / 0.65f).coerceIn(0f, 1f) * -118f
     val latchOffset = (clamped / 0.28f).coerceIn(0f, 1f) * 16f
 
-    var inspectingMoment by remember { mutableStateOf<MomentDefinition?>(null) }
+    var inspectingEntry by remember { mutableStateOf<CollectedBadgeEntry?>(null) }
     val inspectAnim = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
 
-    val collectedMoments = remember(unlockedBadges, catalogById) {
-        unlockedBadges.mapNotNull { catalogById[it.badgeId] }
+    // 严格按 badgeId 去重，并绑定真实解锁年份用于 3D 背面铭文镌刻
+    val collectedEntries = remember(unlockedBadges, catalogById) {
+        unlockedBadges
+            .distinctBy { it.badgeId }
+            .mapNotNull { badge ->
+                val moment = catalogById[badge.badgeId] ?: return@mapNotNull null
+                CollectedBadgeEntry(
+                    moment = moment,
+                    inscriptionYear = formatUnlockYear(badge.unlockedAtMillis),
+                )
+            }
     }
 
     // 始终补齐至至少 9 个展位（3×3 完整矩阵），超过 9 枚时按 3 列整行补齐，绝不暴露总库上限
-    val displaySlots = remember(collectedMoments) {
+    val displaySlots = remember(collectedEntries) {
         val minSlots = 9
-        val targetCount = if (collectedMoments.size <= minSlots) {
+        val targetCount = if (collectedEntries.size <= minSlots) {
             minSlots
         } else {
-            ((collectedMoments.size + 2) / 3) * 3
+            ((collectedEntries.size + 2) / 3) * 3
         }
-        List<MomentDefinition?>(targetCount) { idx -> collectedMoments.getOrNull(idx) }
+        List<CollectedBadgeEntry?>(targetCount) { idx -> collectedEntries.getOrNull(idx) }
     }
 
     fun dismissInspector() {
@@ -127,13 +150,13 @@ fun RelicBoxOverlay(
                 0f,
                 spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium),
             )
-            inspectingMoment = null
+            inspectingEntry = null
         }
     }
 
     // 优先处理赏析浮层返回，再处理徽章匣合匣返回
     BackHandler(enabled = clamped > 0.05f) {
-        if (inspectingMoment != null) {
+        if (inspectingEntry != null) {
             dismissInspector()
         } else {
             tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
@@ -158,8 +181,9 @@ fun RelicBoxOverlay(
                 val scale = 0.28f + 0.72f * clamped
                 scaleX = scale
                 scaleY = scale
-                translationY = (1f - clamped) * size.height * 0.42f
-                translationX = (1f - clamped) * -size.width * 0.28f
+                // 空间同源：从展墙右上角黄铜徽章铭牌处展开与收回
+                translationX = (1f - clamped) * size.width * 0.34f
+                translationY = (1f - clamped) * -size.height * 0.40f
             }
             .walnutDeskBackground(tiltX = tiltX, tiltY = tiltY)
             .statusBarsPadding()
@@ -210,7 +234,7 @@ fun RelicBoxOverlay(
                 }
                 .padding(horizontal = 18.dp, vertical = 18.dp),
         ) {
-            // R02.5-R03.5 顶栏：左上微标「人生相机」+ 主标题「徽章匣」+ 钴蓝珐琅胶囊「已藏 N 枚」+ 右侧炭黑「合匣」
+            // 顶栏：左上微标「人生相机」+ 主标题「徽章匣」+ 博物馆拉丝黄铜/黑曜石铭牌「已藏 N 枚」+ 右侧炭黑「合匣」
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -238,9 +262,8 @@ fun RelicBoxOverlay(
                             letterSpacing = 1.2.sp,
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        GlossyEnamelPill(
-                            text = "已藏 ${collectedMoments.size} 枚",
-                            isSubtle = false,
+                        MuseumBrassCountPlaque(
+                            count = collectedEntries.size,
                         )
                     }
                 }
@@ -256,20 +279,19 @@ fun RelicBoxOverlay(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // R04-R14.5 浅冷灰石质感下沉内托盘（#ECEEF2，22dp 圆角，内凹阴影边）
+            // 暖石膏石灰岩质感下沉内托盘（与主展厅暖墙色调完全统一）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .clip(trayShape)
                     .drawBehind {
-                        // 冷灰石质感内托盘底色
                         drawRect(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xFFE5E8EE),
-                                    LifeColors.MuseumTrayStone,
-                                    Color(0xFFF2F3F6),
+                                    Color(0xFFEAE3D7),
+                                    Color(0xFFF1ECE2),
+                                    Color(0xFFF7F3EB),
                                 ),
                                 startY = 0f,
                                 endY = size.height,
@@ -279,7 +301,7 @@ fun RelicBoxOverlay(
                         drawRect(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    LifeColors.InkCharcoal.copy(alpha = 0.10f),
+                                    LifeColors.InkCharcoal.copy(alpha = 0.09f),
                                     Color.Transparent,
                                 ),
                                 startY = 0f,
@@ -292,7 +314,7 @@ fun RelicBoxOverlay(
                         width = 1.2.dp,
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                LifeColors.InkCharcoal.copy(alpha = 0.14f),
+                                Color(0xFFCBBFA9).copy(alpha = 0.55f),
                                 Color.White.copy(alpha = 0.88f),
                             )
                         ),
@@ -313,9 +335,10 @@ fun RelicBoxOverlay(
                 ) {
                     itemsIndexed(
                         items = displaySlots,
-                        key = { index, moment -> moment?.id ?: "empty_well_$index" },
-                    ) { _, moment ->
-                        if (moment != null) {
+                        key = { index, entry -> entry?.moment?.id ?: "empty_well_$index" },
+                    ) { _, entry ->
+                        if (entry != null) {
+                            val moment = entry.moment
                             val rarity = moment.resolvedRarity()
                             // 已解锁场景徽章槽：下沉圆形展槽 + 7 级稀有度边框 + 1:1 真 PBR 3D 徽章 + 场景名与稀有度微标
                             Column(
@@ -325,7 +348,7 @@ fun RelicBoxOverlay(
                                     .pointerInput(moment.id) {
                                         detectTapGestures {
                                             tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.7f)
-                                            inspectingMoment = moment
+                                            inspectingEntry = entry
                                             scope.launch {
                                                 inspectAnim.snapTo(0f)
                                                 inspectAnim.animateTo(
@@ -352,6 +375,7 @@ fun RelicBoxOverlay(
                                             tiltX = tiltX,
                                             tiltY = tiltY,
                                             elevationDp = 8f,
+                                            inscriptionYear = entry.inscriptionYear,
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     }
@@ -488,10 +512,11 @@ fun RelicBoxOverlay(
         }
 
         // 3D 徽章赏析浮层
-        val activeInspect = inspectingMoment
+        val activeInspect = inspectingEntry
         if (activeInspect != null && inspectAnim.value > 0.01f) {
             MedallionInspectorOverlay(
-                moment = activeInspect,
+                moment = activeInspect.moment,
+                inscriptionYear = activeInspect.inscriptionYear,
                 liftProgress = inspectAnim.value,
                 gyroTiltX = tiltX,
                 gyroTiltY = tiltY,
@@ -503,15 +528,64 @@ fun RelicBoxOverlay(
 }
 
 /**
+ * 博物馆拉丝黄铜 / 暖瓷计数铭牌：
+ * - 0 枚时呈温润浅瓷哑光态，避免空匣刺眼
+ * - ≥1 枚时呈深黑曜石与拉丝黄铜镶边铭牌，与展墙主视觉统一
+ */
+@Composable
+private fun MuseumBrassCountPlaque(
+    count: Int,
+) {
+    val isSubtle = count == 0
+    val shape = RoundedCornerShape(999.dp)
+    val bgBrush = if (isSubtle) {
+        Brush.horizontalGradient(
+            colors = listOf(Color(0xFFEDE7DC), Color(0xFFE5DDD0)),
+        )
+    } else {
+        Brush.horizontalGradient(
+            colors = listOf(Color(0xFF2B2621), Color(0xFF3A3229), Color(0xFF24201C)),
+        )
+    }
+    val borderColor = if (isSubtle) Color(0xFFD5CBB9) else Color(0xFFD1B37A)
+    val dotColor = if (isSubtle) Color(0xFFA79C8C) else Color(0xFFE6C88C)
+    val textColor = if (isSubtle) LifeColors.InkMuted else Color(0xFFF6EAD0)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(shape)
+            .background(bgBrush)
+            .border(1.dp, borderColor, shape)
+            .padding(horizontal = 11.dp, vertical = 4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(dotColor),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "已藏 $count 枚",
+            color = textColor,
+            fontFamily = LifeFonts.DisplaySerif,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp,
+            letterSpacing = 0.8.sp,
+        )
+    }
+}
+
+/**
  * 3D 金属徽章赏析浮层（对标 Apple Fitness + Any Distance）：
  * - 打开瞬间以 cameraDistance = 12f * density 执行 0° → 360° Y 轴翻转（BadgeRevealSpinSpring）
- *   + 英雄缩放与居中位移（BadgeHeroScaleSpring）+ [352°, 368°] 高斯过冲扫光
- * - 支持手指横向/斜向自由 3D 拨动甩转：(dragX / badgeWidth) * 210f + 垂直微倾 ±18°
- * - 高速松手（|v| > 400dp/s）经 exponentialDecay(1.8f) 惯性滑行后，以 BadgeFlingSnapSpring 磁吸归正至最近 180° 正/背面
+ * - 支持手指横向/斜向自由 3D 拨动甩转，以及双击直接 180° 平滑翻面查看背面篆刻年份与铭文
  */
 @Composable
 private fun MedallionInspectorOverlay(
     moment: MomentDefinition,
+    inscriptionYear: String,
     liftProgress: Float,
     gyroTiltX: Float,
     gyroTiltY: Float,
@@ -568,6 +642,20 @@ private fun MedallionInspectorOverlay(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(236.dp)
+                    .pointerInput(moment.id) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                tactile.haptic(HapticCue.TICK)
+                                scope.launch {
+                                    val snapped = LifeCameraMotion.snapBadgeAngleToNearestFace(rotYAnim.value)
+                                    rotYAnim.animateTo(
+                                        targetValue = snapped + 180f,
+                                        animationSpec = LifeCameraMotion.BadgeFlingSnapSpring,
+                                    )
+                                }
+                            },
+                        )
+                    }
                     .pointerInput(moment.id) {
                         val velocityTracker = VelocityTracker()
                         detectDragGestures(
@@ -639,6 +727,7 @@ private fun MedallionInspectorOverlay(
                     rotationYDeg = currentRotY,
                     rotationXDeg = currentRotX,
                     sweepBoost = sweepBoost,
+                    inscriptionYear = inscriptionYear,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -684,7 +773,7 @@ private fun MedallionInspectorOverlay(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "横向拨动可 360° 翻转赏析",
+                    text = "横向拨动或双击可翻转查看背面铭文",
                     color = LifeColors.InkMuted.copy(alpha = 0.78f),
                     fontFamily = LifeFonts.DisplaySerif,
                     fontSize = 11.sp,

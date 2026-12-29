@@ -1569,13 +1569,13 @@ fun DualFormCameraHost(
         val proShutterCenterYPx = with(LocalDensity.current) { proShutterCenterYDp.toPx() }
         val picoBaseScale = picoShutterDiameterDp / proShutterDiameterDp
 
+        // 外层：定位与点击热区层（rotationX 恒为 0f，杜绝 Pro 形态 180° 翻转导致触控命中测试失效）
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .size(proShutterDiameterDp)
                 .graphicsLayer {
-                    cameraDistance = 14f * density
                     val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                     val moveP = CameraMotionTokens.shutterMorphProgress(morphP)
                     val pop = if (morphP < 0.05f) picoShutterPopAnim.value.coerceIn(0f, 1.15f) else 1f
@@ -1586,8 +1586,6 @@ fun DualFormCameraHost(
                     val targetScale = CameraMotionTokens.lerp(picoBaseScale, 1f, moveP) * (0.72f + 0.28f * pop)
                     scaleX = targetScale
                     scaleY = targetScale
-
-                    rotationX = CameraMotionTokens.shutterFlipAngleDeg(morphP)
                 }
                 .pointerInput(isProInteractive, isPicoInteractive) {
                     detectTapGestures(
@@ -1610,33 +1608,45 @@ fun DualFormCameraHost(
                     )
                 },
         ) {
-            // 正面：Pico 橘橙球面快门（rotationX < 90° 可见）
-            PicoOrangeShutterCap(
-                pressProgressProvider = { shutterPressAnim.value },
-                strobeIntensityProvider = { picoStrobeAnim.value },
-                baseRingScaleProvider = { 1f - CameraMotionTokens.segmentProgress(proExpandAnim.value, 0.05f, 0.45f) },
+            // 内层：纯 3D 翻转视觉子层（承担 0° → 180° 绕 X 轴翻转与正反面显隐，不拦截触控命中）
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val isBack = CameraMotionTokens.isProShutterBackVisible(proExpandAnim.value)
-                        alpha = if (isBack) 0f else 1f
+                        cameraDistance = 14f * density
+                        val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+                        rotationX = CameraMotionTokens.shutterFlipAngleDeg(morphP)
                     },
-            )
+            ) {
+                // 正面：Pico 橘橙球面快门（rotationX < 90° 可见）
+                PicoOrangeShutterCap(
+                    pressProgressProvider = { shutterPressAnim.value },
+                    strobeIntensityProvider = { picoStrobeAnim.value },
+                    baseRingScaleProvider = { 1f - CameraMotionTokens.segmentProgress(proExpandAnim.value, 0.05f, 0.45f) },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val isBack = CameraMotionTokens.isProShutterBackVisible(proExpandAnim.value)
+                            alpha = if (isBack) 0f else 1f
+                        },
+                )
 
-            // 背面：陶瓷白 `+` 实体快门（rotationX >= 90° 瞬间无缝翻出，实时联动右下琥珀滚轮暖橙 GI 反光）
-            ProCeramicWhiteShutterCap(
-                pressProgressProvider = { shutterPressAnim.value },
-                amberGlowProvider = {
-                    seatAmberGlowAnim.value * amberChassisGlowAnim.value * proExpandAnim.value.coerceIn(0f, 1f)
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        rotationX = 180f
-                        val isBack = CameraMotionTokens.isProShutterBackVisible(proExpandAnim.value)
-                        alpha = if (isBack) 1f else 0f
+                // 背面：陶瓷白 `+` 实体快门（rotationX >= 90° 瞬间无缝翻出，实时联动右下琥珀滚轮暖橙 GI 反光）
+                ProCeramicWhiteShutterCap(
+                    pressProgressProvider = { shutterPressAnim.value },
+                    amberGlowProvider = {
+                        seatAmberGlowAnim.value * amberChassisGlowAnim.value * proExpandAnim.value.coerceIn(0f, 1f)
                     },
-            )
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            rotationX = 180f
+                            val isBack = CameraMotionTokens.isProShutterBackVisible(proExpandAnim.value)
+                            alpha = if (isBack) 1f else 0f
+                        },
+                )
+            }
         }
         }
     }

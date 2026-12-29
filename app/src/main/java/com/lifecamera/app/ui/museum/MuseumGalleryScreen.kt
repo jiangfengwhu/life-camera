@@ -108,6 +108,8 @@ fun MuseumGalleryScreen(
     modifier: Modifier = Modifier,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    onBrassBadgeAnchorChanged: (Offset) -> Unit = {},
+    brassBadgePulseNonce: Int = 0,
 ) {
     val scope = rememberCoroutineScope()
 
@@ -327,10 +329,14 @@ fun MuseumGalleryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    // 右上角：1 枚拉丝黄铜徽章铭牌（仅显示已收集数，绝不出现 /100）
+                    // 右上角：1 枚拉丝黄铜徽章铭牌（仅显示已收集数，绝不出现 /100，并回传真实根坐标供仪式飞入）
                     MuseumHeaderBrassBadgePill(
                         unlockedCount = unlockedBadgeCount,
+                        pulseNonce = brassBadgePulseNonce,
                         onClick = onOpenRelicBox,
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            onBrassBadgeAnchorChanged(coords.boundsInRoot().center)
+                        },
                     )
 
                     // 右上角：1 枚极简策展印章图标进入设置（AstrolabeWatchOverlay）
@@ -614,14 +620,37 @@ private fun MuseumTopPullHandle(
 @Composable
 private fun MuseumHeaderBrassBadgePill(
     unlockedCount: Int,
+    pulseNonce: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(6.dp)
+    val pulseScale = remember { Animatable(1f) }
+    val pulseGlow = remember { Animatable(0f) }
+
+    // 仪式徽章飞入到达黄铜铭牌瞬间触发一次微弹跳与高光脉冲
+    LaunchedEffect(pulseNonce) {
+        if (pulseNonce > 0) {
+            launch {
+                pulseScale.animateTo(1.18f, spring(dampingRatio = 0.45f, stiffness = 920f))
+                pulseScale.animateTo(1f, spring(dampingRatio = 0.56f, stiffness = 420f))
+            }
+            launch {
+                pulseGlow.snapTo(1f)
+                pulseGlow.animateTo(0f, tween(durationMillis = 420))
+            }
+        }
+    }
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
+            .graphicsLayer {
+                val s = pulseScale.value
+                scaleX = s
+                scaleY = s
+            }
             .clip(shape)
             .drawBehind {
                 drawRoundRect(
@@ -636,10 +665,17 @@ private fun MuseumHeaderBrassBadgePill(
                     ),
                     cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
                 )
+                val glow = pulseGlow.value.coerceIn(0f, 1f)
+                if (glow > 0.01f) {
+                    drawRoundRect(
+                        color = Color(0xFFFFF8DF).copy(alpha = 0.62f * glow),
+                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                    )
+                }
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFFFFF4D5).copy(alpha = 0.72f),
+                            Color(0xFFFFF4D5).copy(alpha = 0.72f + 0.28f * glow),
                             Color(0xFF715524).copy(alpha = 0.60f),
                         ),
                     ),

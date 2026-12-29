@@ -42,10 +42,10 @@ object MedallionShader {
                 return half4(0.0, 0.0, 0.0, 0.0);
             }
 
-            // 采样真实 Albedo 与切线空间 Normal 贴图
+            // 采样真实 Albedo 与切线空间 Normal 贴图（对 BitmapShader 预乘 Alpha 做反预乘消除边缘黑边）
             half4 albedoSample = uAlbedo.eval(fragCoord);
             half4 normalSample = uNormal.eval(fragCoord);
-            float3 albedo = float3(albedoSample.rgb);
+            float3 albedo = clamp(float3(albedoSample.rgb) / max(float(albedoSample.a), 0.001), 0.0, 1.0);
             float3 texNormal = normalize(float3(normalSample.rgb) * 2.0 - 1.0);
 
             // 3D 立体金属外环倒角 + 内嵌沟槽 + 精密车削齿纹法线
@@ -62,9 +62,9 @@ object MedallionShader {
                 0.92
             ));
 
-            // 内部区域使用真实切线空间法线，外环区域融合 3D 立体金属倒角法线
+            // 内部区域使用真实切线空间法线并强化浮雕对比度，外环区域融合 3D 立体金属倒角法线
             float3 N = normalize(mix(
-                normalize(float3(texNormal.xy * 1.35 + radial * (-innerGroove * 0.35), max(texNormal.z, 0.25))),
+                normalize(float3(texNormal.xy * 1.55 + radial * (-innerGroove * 0.35), max(texNormal.z, 0.22))),
                 rimNormal,
                 outerRimMask * 0.85
             ));
@@ -97,7 +97,11 @@ object MedallionShader {
             float ndoth = max(dot(N_rot, H), 0.0);
             float ndotv = max(dot(N_rot, V), 0.0);
 
-            // 双峰金属高光：specBroad (24.0) + specSharp (120.0, 受 uSweepBoost 增强)
+            // 7 级稀有度抛光梯度（uRarity 0.0 哑光绸缎 → 2.0 镜面精铸）
+            float rarityNorm = clamp(uRarity * 0.5, 0.0, 1.0);
+            float polishGain = mix(0.68, 1.16, rarityNorm);
+
+            // 双峰金属高光：specBroad (24.0) + specSharp (120.0, 受 uSweepBoost 与抛光梯度增强)
             float specBroad = pow(ndoth, 24.0);
             float specSharp = pow(ndoth, 120.0) * (1.0 + uSweepBoost * 1.65);
 
@@ -114,28 +118,29 @@ object MedallionShader {
             float prism = clamp(uPrismFactor, 0.0, 1.0);
 
             // 外环与内盘基色融合（外环强映射稀有度金属，内盘微染金属气韵）
-            float3 innerBase = mix(albedo, albedo * mix(float3(1.0), metalTint * 1.15, 0.22), 0.55);
+            float3 innerBase = mix(albedo, albedo * mix(float3(1.0), metalTint * 1.12, 0.22), 0.52);
             float3 surfaceBase = mix(innerBase, mix(albedo, metalTint, 0.76), outerRimMask);
 
-            // 真实 PBR 漫反射 + 环境光 + 补光
-            float ambient = 0.42;
-            float3 litColor = surfaceBase * (ambient + 0.68 * ndotl)
-                + surfaceBase * mix(float3(1.00, 0.96, 0.90), highlightTint, 0.45) * ndotFill * 0.22;
+            // 真实 PBR 漫反射 + 收敛环境光 + 浮雕凹槽环境遮蔽（Relief AO），避免中心高光过曝发白
+            float ambient = 0.34;
+            float reliefAo = clamp(0.76 + 0.24 * max(texNormal.z, 0.0), 0.72, 1.0);
+            float3 litColor = surfaceBase * (ambient + 0.62 * ndotl) * reliefAo
+                + surfaceBase * mix(float3(1.00, 0.96, 0.90), highlightTint, 0.45) * ndotFill * 0.18;
 
             // 内嵌暗沟槽微弱环境遮蔽（Contact AO）
-            litColor *= (1.0 - innerGroove * 0.24);
+            litColor *= (1.0 - innerGroove * 0.26);
 
-            // 双峰金属镜面高光、扫光绽放与菲涅尔侧棱反光
+            // 双峰金属镜面高光、扫光绽放与菲涅尔侧棱反光（中心收敛、外环强化）
             float3 specColor = mix(highlightTint, metalTint, 0.30);
-            litColor += specColor * specBroad * (0.30 + outerRimMask * 0.26);
-            litColor += highlightTint * specSharp * (0.72 + outerRimMask * 0.40);
-            litColor += highlightTint * sweepGlint;
+            litColor += specColor * specBroad * (0.20 + outerRimMask * 0.26) * polishGain;
+            litColor += highlightTint * specSharp * (0.52 + outerRimMask * 0.40) * polishGain;
+            litColor += highlightTint * sweepGlint * (0.85 + 0.20 * rarityNorm);
 
-            // 稀有度驱动的薄膜干涉全息流光（由 uPrismFactor 精准控制 0.00 -> 1.00）
+            // 稀有度驱动的薄膜干涉全息流光（prism == 0.0 时严格零彩虹渗色）
             float foilPhase = dot(p, float2(1.35, 0.95)) + uTilt.x * 1.25 + uTilt.y * 0.90 + uRotYRad * 0.50 + uTime * 0.08;
             float3 holo = thinFilmPalette(foilPhase);
-            litColor += mix(metalTint, holo, 0.25 + prism * 0.65) * fresnel * (0.48 + prism * 0.58);
-            litColor += holo * specBroad * (0.04 + prism * 0.44);
+            litColor += mix(metalTint, holo, prism * 0.85) * fresnel * (0.38 + prism * 0.58) * polishGain;
+            litColor += holo * specBroad * (prism * 0.46);
             litColor += holo * sweepGlint * prism * 0.48;
 
             // 金属外缘锐利高光与暗边立体厚度

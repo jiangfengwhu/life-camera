@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import com.lifecamera.app.audio.HapticCue
@@ -141,20 +142,25 @@ fun LifeCameraRoot() {
     var activeCeremony by remember { mutableStateOf<ActiveCeremonyState?>(null) }
     var selectedExhibitId by remember { mutableStateOf<String?>(null) }
     var galleryIndex by remember { mutableIntStateOf(0) }
+    var brassBadgeAnchorInRoot by remember { mutableStateOf<Offset?>(null) }
+    var brassBadgePulseNonce by remember { mutableIntStateOf(0) }
 
     val isPullingDown = picoOpenAnim.value > 0.02f
     val museumDimAmount = (picoOpenAnim.value.coerceIn(0f, 1f) * 0.22f)
 
     // Android 15 Edge-to-Edge 系统栏明暗完整覆盖：
-    // 半屏朱红 Pico Cam、专业机身、暗房显影页与仪式舞台下状态栏图标自动切白，全屏深色态同步切白导航栏图标
+    // 暗房显影页（pendingDevelop != null）为浅奶白纸面，需保持深色系统栏图标；
+    // 仅在非暗房页且处于半屏朱红 Pico Cam、专业机身或暗场仪式舞台时启用浅色图标
     val hostView = LocalView.current
-    val useLightStatusIcons = cameraMode != CameraFormMode.CLOSED ||
-        picoOpenAnim.value > 0.35f ||
-        pendingDevelop != null ||
-        activeCeremony != null
-    val useLightNavIcons = cameraMode == CameraFormMode.PRO_FULLSCREEN ||
-        pendingDevelop != null ||
-        activeCeremony != null
+    val useLightStatusIcons = pendingDevelop == null && (
+        cameraMode != CameraFormMode.CLOSED ||
+            picoOpenAnim.value > 0.35f ||
+            activeCeremony != null
+    )
+    val useLightNavIcons = pendingDevelop == null && (
+        cameraMode == CameraFormMode.PRO_FULLSCREEN ||
+            activeCeremony != null
+    )
     DisposableEffect(hostView, useLightStatusIcons, useLightNavIcons) {
         val window = hostView.context.findActivity()?.window
         if (window != null) {
@@ -345,6 +351,8 @@ fun LifeCameraRoot() {
                         },
                         sharedTransitionScope = this@SharedTransitionLayout,
                         animatedVisibilityScope = this@AnimatedContent,
+                        onBrassBadgeAnchorChanged = { anchor -> brassBadgeAnchorInRoot = anchor },
+                        brassBadgePulseNonce = brassBadgePulseNonce,
                     )
                 } else {
                     val exhibitIndex = store.memories.indexOfFirst { it.id == selectedRecord.id }.coerceAtLeast(0)
@@ -448,6 +456,8 @@ fun LifeCameraRoot() {
                 tactile = tactile,
                 tiltX = gyroTilt.x,
                 tiltY = gyroTilt.y,
+                targetBadgeAnchor = brassBadgeAnchorInRoot,
+                onArriveTarget = { brassBadgePulseNonce++ },
                 onComplete = { activeCeremony = null },
             )
         }

@@ -16,7 +16,7 @@ data class MomentDefinition(
     val id: String,
     val title: String,
     val subtitle: String = "",
-    val rarity: String = "vellum",
+    val rarity: String = "common",
     val poeticInscription: String = "",
     val albedoAsset: String = "",
     val normalAsset: String = "",
@@ -70,15 +70,10 @@ object MomentManifestLoader {
     }
 
     fun loadFromAssets(context: Context): List<MomentDefinition> {
-        val paths = listOf("badges/manifest.json", "config/moments_manifest.json")
-        for (assetPath in paths) {
-            val loaded = runCatching {
-                context.assets.open(assetPath).bufferedReader().use { reader ->
-                    parse(reader.readText())
-                }
-            }.getOrNull()
-            if (!loaded.isNullOrEmpty()) return loaded
-        }
-        return emptyList()
+        return runCatching {
+            context.assets.open("badges/manifest.json").bufferedReader().use { reader ->
+                parse(reader.readText())
+            }
+        }.getOrDefault(emptyList())
     }
 }
