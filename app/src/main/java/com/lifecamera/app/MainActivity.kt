@@ -3,24 +3,22 @@ package com.lifecamera.app
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -34,23 +32,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowInsetsControllerCompat
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.audio.rememberGyroTilt
-import com.lifecamera.app.data.BadgeRarity
 import com.lifecamera.app.data.CaptureSceneMeta
-import com.lifecamera.app.data.ImageFeatureExtractor
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MemoryRepository
-import com.lifecamera.app.data.MomentDefinition
-import com.lifecamera.app.data.MomentManifestLoader
-import com.lifecamera.app.data.SceneBadgeDecisionEngine
-import com.lifecamera.app.data.SceneDecisionResult
+import com.lifecamera.app.data.PhotoRatingEngine
+import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
+import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
+import com.lifecamera.app.ui.album.DarkroomContactSheetDrawer
 import com.lifecamera.app.ui.camera.CameraFormMode
 import com.lifecamera.app.ui.camera.CameraSurfaceOwner
 import com.lifecamera.app.ui.camera.DualFormCameraHost
@@ -58,22 +54,18 @@ import com.lifecamera.app.ui.camera.DualFormCollapsedContract
 import com.lifecamera.app.ui.camera.TwoStagePullDownContract
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.camera.rememberCameraHardwareSession
-import com.lifecamera.app.ui.ceremony.SceneBadgeCeremonyOverlay
 import com.lifecamera.app.ui.museum.MuseumExhibitDetailScreen
 import com.lifecamera.app.ui.museum.MuseumFrameStyle
 import com.lifecamera.app.ui.museum.MuseumGalleryScreen
-import com.lifecamera.app.ui.relicbox.RelicBoxOverlay
 import com.lifecamera.app.ui.theme.LifeCameraTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Calendar
 import java.util.UUID
-import kotlin.math.PI
-import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -91,10 +83,10 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * 拍照后秒退相机 + 主页 3D 画框内直出 AGSL 两幕式「消融粒子流 → 光束散景再重建」契约（支持 JVM 单测校验）：
- * - 不再弹出独立暗房浮层（`shouldShowLegacyDarkroomOverlay = false`）；
- * - 快门触发后立即落盘并挂入首页 3D 照片卡组中心（index 0），退回首页后延迟 80ms 启播，播放 1650ms 两幕式消融再重建动效；
- * - 显影期间通过 `computeDevelopGlow` 联动背景劳斯莱斯星空顶与照片主色环境光晕微亮呼应，`progress >= 0.999` 严格归零。
+ * 拍照/导入后主页 3D 画框内直出 AGSL 两幕式「消融粒子流 → 光束散景再重建」契约（支持 JVM 单测校验）：
+ * - 不弹出独立暗房浮层（`shouldShowLegacyDarkroomOverlay = false`），也不弹出任何打断式弹窗；
+ * - 拍摄或从本地相册导入后立即落盘并挂入首页 3D 照片卡组中心（index 0），延迟 80ms 启播 1650ms 两幕式消融再重建动效；
+ * - 后台静默并发执行端侧 `decision` 照片评级模型，完成后无缝刷新微标点与衬边微光。
  */
 internal object InFrameDevelopContract {
     const val DEVELOP_DURATION_MS: Int = PhotoDissolveRebuildShader.TOTAL_DURATION_MS
@@ -107,11 +99,6 @@ internal object InFrameDevelopContract {
     fun isComplete(progress: Float): Boolean = PhotoDissolveRebuildShader.isCompleteAndZeroed(progress)
 }
 
-private data class ActiveCeremonyState(
-    val scene: MomentDefinition,
-    val rarity: BadgeRarity,
-)
-
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun LifeCameraRoot() {
@@ -119,8 +106,6 @@ fun LifeCameraRoot() {
     val scope = rememberCoroutineScope()
 
     val repository = remember { MemoryRepository.create(context) }
-    val catalog = remember { MomentManifestLoader.loadFromAssets(context) }
-    val catalogById = remember(catalog) { catalog.associateBy { it.id } }
 
     var store by remember { mutableStateOf(repository.load()) }
     val tactile = remember { TactileEngine(context) }
@@ -133,7 +118,7 @@ fun LifeCameraRoot() {
         }
     }
 
-    // 音效、触觉反馈与陀螺仪默认全开（已移除设置页）
+    // 音效、触觉反馈与陀螺仪默认全开
     LaunchedEffect(tactile) {
         tactile.soundEnabled = true
         tactile.hapticsEnabled = true
@@ -144,22 +129,20 @@ fun LifeCameraRoot() {
     // 三段连续物理弹簧状态机：CLOSED ↔ PICO_PORTABLE ↔ PRO_FULLSCREEN
     val picoOpenAnim = remember { Animatable(0f) }
     val proExpandAnim = remember { Animatable(0f) }
-    val relicBoxAnim = remember { Animatable(0f) }
+    // 底部暗房接触印相抽屉连续展开占比：0f（关闭）↔ 0.58f（半屏快选）↔ 0.92f（全屏灯箱）
+    val albumDrawerAnim = remember { Animatable(0f) }
 
     var cameraMode by remember { mutableStateOf(CameraFormMode.CLOSED) }
-    var relicBoxOpen by remember { mutableStateOf(false) }
     var developingRecordId by remember { mutableStateOf<String?>(null) }
     val inFrameDevelopAnim = remember { Animatable(1f) }
     var activeDevelopJob by remember { mutableStateOf<Job?>(null) }
-    var activeCeremony by remember { mutableStateOf<ActiveCeremonyState?>(null) }
     var selectedExhibitId by remember { mutableStateOf<String?>(null) }
     var galleryIndex by remember { mutableIntStateOf(0) }
-    var brassBadgeAnchorInRoot by remember { mutableStateOf<Offset?>(null) }
-    var brassBadgePulseNonce by remember { mutableIntStateOf(0) }
     // 从主照片墙一口气两段式深拉时的第二段溢出距离（dp）
     var galleryStage2PullDp by remember { mutableFloatStateOf(0f) }
 
     val isPullingDown = picoOpenAnim.value > 0.02f
+    val isAlbumDrawerOpen = albumDrawerAnim.value > 0.02f
     val museumDimAmount = (picoOpenAnim.value.coerceIn(0f, 1f) * 0.24f)
 
     // Android 15 Edge-to-Edge 全局深邃星空暗主题：始终保持浅色系统栏图标
@@ -175,28 +158,42 @@ fun LifeCameraRoot() {
     }
 
     // 单一共享活 Surface 绑定门控：下拉跟手、PICO 与 PRO 形态切换全程维持 SHARED 令牌
-    LaunchedEffect(cameraMode, isPullingDown, activeCeremony != null) {
+    LaunchedEffect(cameraMode, isPullingDown) {
         val nextOwner = when {
-            activeCeremony != null -> CameraSurfaceOwner.NONE
             cameraMode != CameraFormMode.CLOSED || isPullingDown -> CameraSurfaceOwner.SHARED
             else -> CameraSurfaceOwner.NONE
         }
         cameraSession.updateActiveOwner(nextOwner)
     }
 
-    fun animateOverlay(anim: Animatable<Float, *>, target: Float) {
-        scope.launch {
-            anim.animateTo(
-                targetValue = target,
-                animationSpec = spring(
-                    dampingRatio = if (target > 0.5f) 0.78f else 0.86f,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            )
+    // 启动后后台静默补齐老数据（rating == null）的照片评级，不阻塞首帧
+    LaunchedEffect(Unit) {
+        val unrated = store.memories.filter { it.rating == null }
+        if (unrated.isNotEmpty()) {
+            launch(Dispatchers.Default) {
+                for (record in unrated) {
+                    val file = File(record.photoPath)
+                    if (!file.exists()) continue
+                    val hour = Calendar.getInstance().apply { timeInMillis = record.timestampMillis }
+                        .get(Calendar.HOUR_OF_DAY)
+                    val rating = runCatching {
+                        PhotoRatingEngine.rateFromFile(
+                            file = file,
+                            meta = CaptureSceneMeta(hourOfDay = hour),
+                        )
+                    }.getOrNull() ?: continue
+                    withContext(Dispatchers.Main) {
+                        store = repository.updateRating(record.id, rating)
+                    }
+                }
+            }
         }
     }
 
     fun openPicoCamera() {
+        if (isAlbumDrawerOpen) {
+            scope.launch { albumDrawerAnim.animateTo(0f, ContactSheetDrawerPhysics.DrawerSpring) }
+        }
         tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK, volume = 0.75f)
         cameraMode = CameraFormMode.PICO_PORTABLE
         scope.launch {
@@ -233,49 +230,39 @@ fun LifeCameraRoot() {
         }
     }
 
-    fun handlePhotoCaptured(photoFile: File) {
-        val nowMillis = System.currentTimeMillis()
-        val stampText = cameraSession.formatPhotoStamp(nowMillis)
-        val recordId = UUID.randomUUID().toString()
-        val unlockedIds = store.unlockedBadges.map { it.badgeId }.toSet()
-        val hour = Calendar.getInstance().apply { timeInMillis = nowMillis }.get(Calendar.HOUR_OF_DAY)
-        val meta = CaptureSceneMeta(
-            hourOfDay = hour,
-            zoomRatio = cameraSession.zoomRatio,
-            filmStyleCode = cameraSession.currentStyle.code,
-            useFrontCamera = cameraSession.useFrontCamera,
-            flashEnabled = cameraSession.flashEnabled,
-        )
-
-        // 1. 立即持久化并挂上首页 3D 圆柱展墙中央画框（index 0），瞬间收起相机回星空主页
-        val newRecord = MemoryRecord(
-            id = recordId,
-            photoPath = photoFile.absolutePath,
-            note = "",
-            location = "",
-            timestampMillis = nowMillis,
-            badgeId = null,
-            stampText = stampText,
-        )
-        store = repository.addMemory(newRecord)
-        galleryIndex = 0
-        selectedExhibitId = null
-        developingRecordId = recordId
-        closeAllCameraForms()
-
-        // 2. 后台并发提取 14 维视觉特征并执行端侧场景徽章决策
-        val decisionDeferred = scope.async(Dispatchers.Default) {
-            val features = ImageFeatureExtractor.extractFromFile(photoFile)
-                ?: return@async SceneDecisionResult.NoMatch
-            SceneBadgeDecisionEngine.evaluate(
-                features = features,
-                meta = meta,
-                scenes = catalog,
-                unlockedIds = unlockedIds,
+    fun openAlbumDrawer() {
+        if (cameraMode != CameraFormMode.CLOSED || isPullingDown) return
+        tactile.haptic(HapticCue.TICK)
+        scope.launch {
+            albumDrawerAnim.animateTo(
+                targetValue = ContactSheetDrawerPhysics.HALF_SHEET_FRACTION,
+                animationSpec = ContactSheetDrawerPhysics.DrawerSpring,
             )
         }
+    }
 
-        // 3. 退回星空首页后延迟 80ms 启播，在主页 3D 画框内播放 1650ms 两幕式「消融粒子流 → 光束散景再重建」动效，完成后无缝挂载徽章并触发仪式
+    fun closeAlbumDrawer() {
+        scope.launch {
+            albumDrawerAnim.animateTo(
+                targetValue = ContactSheetDrawerPhysics.CLOSED_FRACTION,
+                animationSpec = ContactSheetDrawerPhysics.DrawerSpring,
+            )
+        }
+    }
+
+    fun launchSilentPhotoRating(recordId: String, photoFile: File, meta: CaptureSceneMeta) {
+        scope.launch(Dispatchers.Default) {
+            val rating = runCatching {
+                PhotoRatingEngine.rateFromFile(photoFile, meta)
+            }.getOrNull() ?: return@launch
+            withContext(Dispatchers.Main) {
+                store = repository.updateRating(recordId, rating)
+            }
+        }
+    }
+
+    fun triggerInFrameDevelop(recordId: String) {
+        developingRecordId = recordId
         activeDevelopJob?.cancel()
         activeDevelopJob = scope.launch {
             inFrameDevelopAnim.snapTo(0f)
@@ -288,42 +275,91 @@ fun LifeCameraRoot() {
                 ),
             )
             tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
-            val decision = runCatching { decisionDeferred.await() }
-                .getOrDefault(SceneDecisionResult.NoMatch)
-            val resolvedBadgeId: String? = when (decision) {
-                is SceneDecisionResult.FirstUnlock -> decision.scene.id
-                is SceneDecisionResult.AlreadyOwned -> decision.scene.id
-                SceneDecisionResult.NoMatch -> null
-            }
-            if (resolvedBadgeId != null) {
-                store = repository.attachBadge(
-                    memoryId = recordId,
-                    badgeId = resolvedBadgeId,
-                    unlockedAtMillis = nowMillis,
-                )
-            }
             if (developingRecordId == recordId) {
                 developingRecordId = null
-            }
-            if (decision is SceneDecisionResult.FirstUnlock) {
-                activeCeremony = ActiveCeremonyState(
-                    scene = decision.scene,
-                    rarity = decision.rarity,
-                )
             }
         }
     }
 
-    // 系统返回键逐级回退：浮层 → PRO_FULLSCREEN → PICO_PORTABLE → 展品详情页飞回展墙
+    fun handlePhotoCaptured(photoFile: File) {
+        val nowMillis = System.currentTimeMillis()
+        val stampText = cameraSession.formatPhotoStamp(nowMillis)
+        val recordId = UUID.randomUUID().toString()
+        val hour = Calendar.getInstance().apply { timeInMillis = nowMillis }.get(Calendar.HOUR_OF_DAY)
+        val meta = CaptureSceneMeta(
+            hourOfDay = hour,
+            zoomRatio = cameraSession.zoomRatio,
+            filmStyleCode = cameraSession.currentStyle.code,
+            useFrontCamera = cameraSession.useFrontCamera,
+            flashEnabled = cameraSession.flashEnabled,
+        )
+
+        // 1. 立即持久化并挂上首页 3D 照片卡组中心（index 0），瞬间收起相机回星空主页
+        val newRecord = MemoryRecord(
+            id = recordId,
+            photoPath = photoFile.absolutePath,
+            note = "",
+            location = "",
+            timestampMillis = nowMillis,
+            stampText = stampText,
+        )
+        store = repository.addMemory(newRecord)
+        galleryIndex = 0
+        selectedExhibitId = null
+        closeAllCameraForms()
+
+        // 2. 在主页 3D 画框内直出 1650ms 两幕式消融再重建动效（零弹窗）
+        triggerInFrameDevelop(recordId)
+
+        // 3. 后台非阻塞静默运行端侧 decision 照片评级模型并无感回写
+        launchSilentPhotoRating(recordId, photoFile, meta)
+    }
+
+    fun handleAlbumPhotoSelected(uri: Uri, dateTakenMillis: Long) {
+        closeAlbumDrawer()
+        scope.launch {
+            val copied = withContext(Dispatchers.IO) {
+                PhotoStorage.copyFromUri(context, uri)
+            } ?: return@launch
+            val importedMeta = withContext(Dispatchers.IO) {
+                PhotoStorage.extractImportedMeta(copied, fallbackTimestampMillis = dateTakenMillis)
+            }
+            val recordId = UUID.randomUUID().toString()
+            val newRecord = MemoryRecord(
+                id = recordId,
+                photoPath = copied.absolutePath,
+                note = "",
+                location = "",
+                timestampMillis = importedMeta.timestampMillis,
+                stampText = importedMeta.stampText,
+                sourceMediaUri = uri.toString(),
+            )
+            store = repository.addMemory(newRecord)
+            galleryIndex = 0
+            selectedExhibitId = null
+
+            // 同享主页 3D 画框内两幕式消融再重建入框动效
+            triggerInFrameDevelop(recordId)
+
+            // 后台静默触发照片评级
+            val hour = Calendar.getInstance().apply { timeInMillis = importedMeta.timestampMillis }
+                .get(Calendar.HOUR_OF_DAY)
+            launchSilentPhotoRating(
+                recordId = recordId,
+                photoFile = copied,
+                meta = CaptureSceneMeta(hourOfDay = hour),
+            )
+        }
+    }
+
+    // 系统返回键逐级回退：暗房印样抽屉 → PRO_FULLSCREEN → PICO_PORTABLE → 展品详情页飞回展墙
     BackHandler(
-        enabled = activeCeremony == null &&
-            (cameraMode != CameraFormMode.CLOSED || relicBoxOpen || selectedExhibitId != null)
+        enabled = isAlbumDrawerOpen || cameraMode != CameraFormMode.CLOSED || selectedExhibitId != null
     ) {
         when {
-            relicBoxOpen -> {
-                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                relicBoxOpen = false
-                animateOverlay(relicBoxAnim, 0f)
+            isAlbumDrawerOpen -> {
+                tactile.haptic(HapticCue.TICK)
+                closeAlbumDrawer()
             }
             cameraMode == CameraFormMode.PRO_FULLSCREEN && !cameraSession.isCapturing -> {
                 tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
@@ -340,6 +376,9 @@ fun LifeCameraRoot() {
         }
     }
 
+    val screenHeightPx = remember(context) {
+        context.resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(1f)
+    }
     val pullRangePx = remember(context) {
         (context.resources.displayMetrics.heightPixels * 0.415f).coerceAtLeast(240f)
     }
@@ -351,6 +390,9 @@ fun LifeCameraRoot() {
         proExpandProgress = proExpandAnim.value,
         picoBodyHeightPx = pullRangePx,
     )
+    val importedSourceUris = remember(store.memories) {
+        store.memories.mapNotNull { it.sourceMediaUri }.toSet()
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. 博物馆展墙 ↔ 展品详情页 Shared Element Transition 共享元素物理飞跃
@@ -366,28 +408,21 @@ fun LifeCameraRoot() {
                 if (selectedRecord == null) {
                     MuseumGalleryScreen(
                         memories = store.memories,
-                        catalogById = catalogById,
-                        unlockedBadgeCount = store.unlockedBadges.size,
                         currentIndex = galleryIndex,
                         onCurrentIndexChange = { galleryIndex = it },
                         dimAmount = museumDimAmount,
                         tactile = tactile,
                         tiltX = gyroTilt.x,
                         tiltY = gyroTilt.y,
-                        onOpenRelicBox = {
-                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                            relicBoxOpen = true
-                            animateOverlay(relicBoxAnim, 1f)
-                        },
                         onSelectExhibit = { record ->
-                            if (cameraMode == CameraFormMode.CLOSED && !relicBoxOpen && activeCeremony == null) {
+                            if (cameraMode == CameraFormMode.CLOSED && !isAlbumDrawerOpen) {
                                 tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.72f)
                                 selectedExhibitId = record.id
                             }
                         },
                         onTriggerPullDownCamera = { openPicoCamera() },
                         onPullDownDragDelta = { deltaPx ->
-                            if (cameraMode == CameraFormMode.CLOSED && !relicBoxOpen && activeCeremony == null) {
+                            if (cameraMode == CameraFormMode.CLOSED && !isAlbumDrawerOpen) {
                                 val currentPico = picoOpenAnim.value
                                 val prevStage2Dp = galleryStage2PullDp
                                 if (currentPico >= 0.999f && (prevStage2Dp > 0f || deltaPx > 0f)) {
@@ -455,13 +490,37 @@ fun LifeCameraRoot() {
                                 }
                             }
                         },
+                        onTriggerPullUpAlbum = { openAlbumDrawer() },
+                        onPullUpDragDelta = { deltaPx ->
+                            if (cameraMode == CameraFormMode.CLOSED && !isPullingDown) {
+                                val next = (albumDrawerAnim.value - deltaPx / screenHeightPx)
+                                    .coerceIn(0f, ContactSheetDrawerPhysics.FULL_SHEET_FRACTION)
+                                scope.launch { albumDrawerAnim.snapTo(next) }
+                            }
+                        },
+                        onPullUpDragEnd = { velocityY ->
+                            if (cameraMode == CameraFormMode.CLOSED && !isPullingDown) {
+                                val target = ContactSheetDrawerPhysics.resolveSnapFraction(
+                                    currentFraction = albumDrawerAnim.value,
+                                    velocityYPxPerSec = velocityY,
+                                )
+                                if (target > 0f) {
+                                    tactile.haptic(HapticCue.TICK)
+                                }
+                                scope.launch {
+                                    albumDrawerAnim.animateTo(
+                                        targetValue = target,
+                                        animationSpec = ContactSheetDrawerPhysics.DrawerSpring,
+                                    )
+                                }
+                            }
+                        },
                         sharedTransitionScope = this@SharedTransitionLayout,
                         animatedVisibilityScope = this@AnimatedContent,
-                        onBrassBadgeAnchorChanged = { anchor -> brassBadgeAnchorInRoot = anchor },
-                        brassBadgePulseNonce = brassBadgePulseNonce,
                         developingRecordId = developingRecordId,
                         developProgress = inFrameDevelopAnim.value,
                         pullDownOffsetYPx = galleryPullDownOffsetYPx,
+                        albumDrawerFraction = albumDrawerAnim.value,
                     )
                 } else {
                     val exhibitIndex = store.memories.indexOfFirst { it.id == selectedRecord.id }.coerceAtLeast(0)
@@ -471,7 +530,6 @@ fun LifeCameraRoot() {
                         record = selectedRecord,
                         exhibitNumber = exhibitIndex + 1,
                         frameStyle = frameStyle,
-                        moment = selectedRecord.badgeId?.let { catalogById[it] },
                         tactile = tactile,
                         tiltX = gyroTilt.x,
                         tiltY = gyroTilt.y,
@@ -518,44 +576,16 @@ fun LifeCameraRoot() {
             )
         }
 
-        // 3. 场景徽章同构分色获取仪式浮层（仅在画框内显影完成且 FirstUnlock 时触发）
-        val ceremony = activeCeremony
-        if (ceremony != null) {
-            SceneBadgeCeremonyOverlay(
-                scene = ceremony.scene,
-                rarity = ceremony.rarity,
+        // 3. 底部上滑暗房接触印相抽屉（Darkroom Contact Sheet Drawer）本地相册导入
+        if (albumDrawerAnim.value > 0.005f) {
+            DarkroomContactSheetDrawer(
+                sheetFractionAnim = albumDrawerAnim,
+                importedSourceUris = importedSourceUris,
                 tactile = tactile,
-                tiltX = gyroTilt.x,
-                tiltY = gyroTilt.y,
-                targetBadgeAnchor = brassBadgeAnchorInRoot,
-                onArriveTarget = { brassBadgePulseNonce++ },
-                onComplete = { activeCeremony = null },
-            )
-        }
-
-        // 5. 纯黑丝绒我的徽章收藏盒与 3D 360° 星空徽章检视台
-        if (relicBoxOpen || relicBoxAnim.value > 0.01f) {
-            RelicBoxOverlay(
-                openProgress = relicBoxAnim.value,
-                unlockedBadges = store.unlockedBadges,
-                catalogById = catalogById,
-                tactile = tactile,
-                tiltX = gyroTilt.x,
-                tiltY = gyroTilt.y,
-                memories = store.memories,
-                onViewPhoto = { memoryId ->
-                    relicBoxOpen = false
-                    animateOverlay(relicBoxAnim, 0f)
-                    val targetIdx = store.memories.indexOfFirst { it.id == memoryId }
-                    if (targetIdx >= 0) {
-                        galleryIndex = targetIdx
-                    }
-                    selectedExhibitId = memoryId
+                onSelectPhoto = { uri, dateTakenMillis ->
+                    handleAlbumPhotoSelected(uri, dateTakenMillis)
                 },
-                onClose = {
-                    relicBoxOpen = false
-                    animateOverlay(relicBoxAnim, 0f)
-                },
+                onDismiss = { closeAlbumDrawer() },
             )
         }
     }

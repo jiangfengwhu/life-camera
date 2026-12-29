@@ -78,14 +78,15 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
-import com.lifecamera.app.data.MomentDefinition
+import com.lifecamera.app.data.PhotoRarity
+import com.lifecamera.app.data.PhotoRating
 import com.lifecamera.app.shaders.starlightHeadlinerBackground
-import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.sin
 
 private val GalleryPaperBg = Color(0xFF010103)
 private val GalleryCardSurface = Color(0xFF08090C)
@@ -295,9 +296,9 @@ object VerticalCuratorialLayout {
  * 日韩小清新画册与摄影展详情页（支持 Shared Element Transition 无缝物理飞跃、横/竖双版式现代杂志排版与清爽就地编辑）：
  * - 整体材质：清透日光奶油白艺术画册底色 + 纯净奶白卡片 + 淡雅多巴胺微色块点缀
  * - 顶部极简工具栏：左「展厅 / 取消」· 中「横排 / 竖排」清爽胶囊切换 · 右「编辑 / 完成」
- * - 横排模式（HORIZONTAL）：首尔/东京独立摄影展画册内页，呼吸感留白 + 清爽现代字体 + 1:1 3D PBR MedallionCoin
+ * - 横排模式（HORIZONTAL）：首尔/东京独立摄影展画册内页，呼吸感留白 + 清爽现代字体 + 7 格极细稀有度评级标尺
  * - 竖排模式（VERTICAL）：日韩小众杂志竖排内页，自上而下、从右向左，干净留白 + 现代胶片日期角标
- * - 就地编辑态：无弹窗、无刺眼蓝色系统下划线，清爽奶白卡片内流畅编辑，`VELVET_LATCH` 触感落盘
+ * - 就地编辑态：无弹窗、无刺眼蓝色系统下划线，清爽卡片内流畅编辑，`VELVET_LATCH` 触感落盘
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -305,7 +306,6 @@ fun MuseumExhibitDetailScreen(
     record: MemoryRecord,
     exhibitNumber: Int,
     frameStyle: MuseumFrameStyle,
-    moment: MomentDefinition?,
     tactile: TactileEngine,
     tiltX: Float,
     tiltY: Float,
@@ -530,7 +530,7 @@ fun MuseumExhibitDetailScreen(
             ) {
                 Spacer(modifier = Modifier.height(animatedTopSpacerDp))
 
-                // Shared Element 承接的博物馆 6 层 3D 装裱画框（key 与展墙完全一致）
+                // Shared Element 承接的博物馆 3D 装裱画框（key 与展墙完全一致）
                 MuseumArtworkFrame(
                     record = record,
                     frameStyle = currentMatTheme.frameStyle,
@@ -540,13 +540,21 @@ fun MuseumExhibitDetailScreen(
                     widthFraction = animatedFrameWidthFraction,
                     matTintColor = animatedMatTint,
                     matWarmth = animatedMatWarmth,
+                    developTimeSeconds = timeSeconds,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope,
                 )
 
                 if (!isEditing) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    // 一键切换 3 款日韩小清新画框/卡纸氛围色（原木奶油 / 纯白极简 / 薄荷海盐）
+                    Spacer(modifier = Modifier.height(14.dp))
+                    // 照片下方干净优雅展示：7 格等宽极细评级刻度标尺 + 右侧极简等级名，轻触柔和展开 4 维微光条与简评
+                    PhotoRatingScaleSection(
+                        rating = record.rating,
+                        timeSeconds = timeSeconds,
+                        tactile = tactile,
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    // 一键切换 3 款星夜质感画框/卡纸氛围色
                     ExhibitMatThemeSelectorRow(
                         selectedTheme = currentMatTheme,
                         onSelectTheme = { switchMatTheme(it) },
@@ -586,13 +594,10 @@ fun MuseumExhibitDetailScreen(
                             stampText = record.stampText,
                             timestampMillis = record.timestampMillis,
                         ),
-                        moment = moment,
                         matTheme = currentMatTheme,
                         animatedRibbonColors = animatedRibbonColors,
                         animatedPageTint = animatedPageTint,
                         animatedMatTint = animatedMatTint,
-                        tiltX = tiltX,
-                        tiltY = tiltY,
                         onRequestEdit = {
                             tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
                             isEditing = true
@@ -607,10 +612,7 @@ fun MuseumExhibitDetailScreen(
                         stampText = record.stampText.ifBlank {
                             SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(record.timestampMillis))
                         },
-                        moment = moment,
                         animatedRibbonColors = animatedRibbonColors,
-                        tiltX = tiltX,
-                        tiltY = tiltY,
                         onRequestEdit = {
                             tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
                             isEditing = true
@@ -805,6 +807,181 @@ private fun EditorialHairlineDivider(modifier: Modifier = Modifier) {
 }
 
 /**
+ * 详情页照片下方的极克制 7 格等宽评级刻度标尺：
+ * - 单格 `16.dp × 2.5.dp`，间距 `3.dp`，按稀有度等级点亮 `1..7` 格 + 右侧极简等级名（`普通`..`神话`）；
+ * - 轻触评级标尺可柔和展开构图 / 光影 / 情绪 / 叙事 4 条极细微光维度条与活泼一句简评（零数字分制，零渐隐切换）。
+ */
+@Composable
+private fun PhotoRatingScaleSection(
+    rating: PhotoRating?,
+    timeSeconds: Float,
+    tactile: TactileEngine,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember(rating?.ratedAtMillis) { mutableStateOf(false) }
+    val rarity = rating?.resolvedRarity()
+    val litCount = rarity?.tierIndex ?: 0
+    val accentColor by animateColorAsState(
+        targetValue = rarity?.primaryColor ?: PhotoRarity.PENDING_DOT_COLOR,
+        animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing),
+        label = "detail_rating_accent",
+    )
+    val expandProgress by animateFloatAsState(
+        targetValue = if (expanded && rating != null) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+        label = "detail_rating_expand",
+    )
+
+    val containerShape = RoundedCornerShape(14.dp)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(containerShape)
+            .background(Color(0xFF07080C).copy(alpha = 0.84f))
+            .border(0.75.dp, GalleryHairline, containerShape)
+            .pointerInput(rating != null) {
+                detectTapGestures {
+                    if (rating != null) {
+                        tactile.haptic(HapticCue.TICK)
+                        expanded = !expanded
+                    }
+                }
+            }
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+    ) {
+        // 顶行：7 格等宽极细评级刻度标尺 + 右侧极简等级名
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(PhotoRarity.SCALE_SEGMENT_SPACING_DP.dp),
+            ) {
+                val pendingPulse = 0.28f + 0.22f * (0.5f + 0.5f * sin(timeSeconds * 2.4f))
+                for (seg in 1..PhotoRarity.SCALE_SEGMENT_COUNT) {
+                    val isLit = seg <= litCount
+                    val segColor = when {
+                        rating == null -> PhotoRarity.PENDING_DOT_COLOR.copy(alpha = pendingPulse)
+                        isLit && rarity == PhotoRarity.MYTHIC -> {
+                            val prism = rarity.prismColors
+                            prism[(seg - 1) % prism.size].copy(alpha = 0.92f)
+                        }
+                        isLit -> accentColor.copy(alpha = 0.90f)
+                        else -> Color(0xFF282B36).copy(alpha = 0.72f)
+                    }
+                    Canvas(
+                        modifier = Modifier.size(
+                            width = PhotoRarity.SCALE_SEGMENT_WIDTH_DP.dp,
+                            height = PhotoRarity.SCALE_SEGMENT_HEIGHT_DP.dp,
+                        ),
+                    ) {
+                        val r = size.height * 0.5f
+                        drawRoundRect(
+                            color = segColor,
+                            cornerRadius = CornerRadius(r, r),
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Text(
+                text = rarity?.displayName ?: "评定中",
+                color = if (rarity != null) accentColor.copy(alpha = 0.96f) else InkMuted,
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.5.sp,
+                letterSpacing = 0.8.sp,
+            )
+        }
+
+        // 展开态：4 条极细微光维度条（构图 / 光影 / 情绪 / 叙事）+ 活泼简评
+        if (expandProgress > 0.01f && rating != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = expandProgress
+                        translationY = (1f - expandProgress) * (-6f)
+                    }
+                    .padding(top = (12f * expandProgress).dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.6.dp)
+                        .background(GalleryHairline),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                val dimRows = listOf(
+                    "构图" to rating.dimensions.composition,
+                    "光影" to rating.dimensions.lighting,
+                    "情绪" to rating.dimensions.mood,
+                    "叙事" to rating.dimensions.narrative,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    dimRows.forEach { (label, value) ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = label,
+                                color = InkMuted,
+                                fontSize = 10.5.sp,
+                                letterSpacing = 0.6.sp,
+                                modifier = Modifier.width(28.dp),
+                            )
+                            Canvas(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(2.5.dp),
+                            ) {
+                                val r = size.height * 0.5f
+                                drawRoundRect(
+                                    color = Color(0xFF1E2029),
+                                    cornerRadius = CornerRadius(r, r),
+                                )
+                                val fillW = (size.width * value.coerceIn(0f, 1f) * expandProgress).coerceAtLeast(r * 2f)
+                                drawRoundRect(
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(
+                                            accentColor.copy(alpha = 0.55f),
+                                            accentColor.copy(alpha = 0.95f),
+                                        ),
+                                        startX = 0f,
+                                        endX = fillW,
+                                    ),
+                                    size = Size(fillW, size.height),
+                                    cornerRadius = CornerRadius(r, r),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (rating.comment.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = rating.comment,
+                        color = InkBody.copy(alpha = 0.88f),
+                        fontSize = 11.5.sp,
+                        lineHeight = 18.sp,
+                        letterSpacing = 0.3.sp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
  * 日韩小众咖啡馆摄影画册：3 款画框/卡纸氛围色一键切换条（原木奶油 / 纯白极简 / 薄荷海盐）。
  */
 @Composable
@@ -923,10 +1100,7 @@ private fun HorizontalExhibitEditorialSection(
     title: String,
     note: String,
     stampText: String,
-    moment: MomentDefinition?,
     animatedRibbonColors: List<Color>,
-    tiltX: Float,
-    tiltY: Float,
     onRequestEdit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1021,7 +1195,7 @@ private fun HorizontalExhibitEditorialSection(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 底部现代胶片标签与 1:1 3D PBR MedallionCoin（仅在存在关联徽章时显示，无进度分母）
+            // 底部现代胶片标签
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1053,29 +1227,6 @@ private fun HorizontalExhibitEditorialSection(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-
-                if (moment != null) {
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = moment.title,
-                            color = InkBody,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 12.sp,
-                            letterSpacing = 0.3.sp,
-                        )
-                        MedallionCoin(
-                            moment = moment,
-                            tiltX = tiltX,
-                            tiltY = tiltY,
-                            elevationDp = 4f,
-                            modifier = Modifier.size(38.dp),
-                        )
-                    }
-                }
             }
         }
     }
@@ -1090,13 +1241,10 @@ private fun VerticalExhibitEditorialSection(
     title: String,
     note: String,
     colophon: String,
-    moment: MomentDefinition?,
     matTheme: ExhibitMatTheme,
     animatedRibbonColors: List<Color>,
     animatedPageTint: Color,
     animatedMatTint: Color,
-    tiltX: Float,
-    tiltY: Float,
     onRequestEdit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1104,7 +1252,6 @@ private fun VerticalExhibitEditorialSection(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier.fillMaxWidth(),
     ) {
-        // 仅杂志竖排区轻触进入编辑态，底部 3D 场景徽章行不误触发编辑
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
@@ -1132,7 +1279,6 @@ private fun VerticalExhibitEditorialSection(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 清爽现代日韩杂志自上而下、从右向左竖排排版组件（首尔咖啡馆明信片左右平衡构图）
             VerticalCuratorialText(
                 title = title,
                 note = note,
@@ -1143,35 +1289,6 @@ private fun VerticalExhibitEditorialSection(
                 matTintOverride = animatedMatTint,
                 modifier = Modifier.fillMaxWidth(),
             )
-        }
-
-        if (moment != null) {
-            Spacer(modifier = Modifier.height(16.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(GalleryCardSurface)
-                    .border(1.dp, GalleryHairline, RoundedCornerShape(999.dp))
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
-            ) {
-                MedallionCoin(
-                    moment = moment,
-                    tiltX = tiltX,
-                    tiltY = tiltY,
-                    elevationDp = 4f,
-                    modifier = Modifier.size(30.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = moment.title,
-                    color = InkTitle,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp,
-                    letterSpacing = 0.4.sp,
-                )
-            }
         }
     }
 }

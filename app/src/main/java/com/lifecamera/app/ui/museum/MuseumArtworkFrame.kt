@@ -5,6 +5,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.getValue
@@ -52,16 +53,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.lifecamera.app.data.MemoryRecord
-import com.lifecamera.app.data.MomentDefinition
+import com.lifecamera.app.data.PhotoRarity
+import com.lifecamera.app.data.PhotoRating
 import com.lifecamera.app.shaders.PaperFiberShader
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
-import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.theme.LifeFonts
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
@@ -218,8 +220,31 @@ fun MuseumArtworkFrame(
     val developHaloStrength = PhotoDissolveRebuildShader.computeOuterAuraHaloIntensity(clampedDevelop)
     val rebuildSheenStrength = PhotoDissolveRebuildShader.computeAct2RebuildIntensity(clampedDevelop)
 
-    // 柔和光色插值：切换相框材质/氛围色时 3D 框线各立面温润过渡
+    // 柔和光色插值：切换相框材质/氛围色与后台评分落定时平滑过渡（零突变、零弹窗）
     val frameColorSpec = remember { tween<Color>(durationMillis = 420, easing = FastOutSlowInEasing) }
+    val ratingColorSpec = remember { tween<Color>(durationMillis = 640, easing = FastOutSlowInEasing) }
+    val ratingFloatSpec = remember { tween<Float>(durationMillis = 640, easing = FastOutSlowInEasing) }
+    val resolvedRarity = record?.rating?.resolvedRarity()
+    val animatedRarityPrimary by animateColorAsState(
+        targetValue = resolvedRarity?.primaryColor ?: PhotoRarity.PENDING_DOT_COLOR,
+        animationSpec = ratingColorSpec,
+        label = "rarity_primary_color",
+    )
+    val animatedRaritySecondary by animateColorAsState(
+        targetValue = resolvedRarity?.secondaryColor ?: PhotoRarity.PENDING_DOT_COLOR,
+        animationSpec = ratingColorSpec,
+        label = "rarity_secondary_color",
+    )
+    val animatedRarityGlowAlpha by animateFloatAsState(
+        targetValue = resolvedRarity?.ambientGlowAlpha ?: 0f,
+        animationSpec = ratingFloatSpec,
+        label = "rarity_ambient_glow_alpha",
+    )
+    val animatedRarityLinerAlpha by animateFloatAsState(
+        targetValue = resolvedRarity?.innerLinerAlpha ?: 0f,
+        animationSpec = ratingFloatSpec,
+        label = "rarity_liner_alpha",
+    )
     val animatedLitFace by animateColorAsState(frameStyle.litFace, frameColorSpec, label = "frame_lit_face")
     val animatedMidFace by animateColorAsState(frameStyle.midFace, frameColorSpec, label = "frame_mid_face")
     val animatedShadeFace by animateColorAsState(frameStyle.shadeFace, frameColorSpec, label = "frame_shade_face")
@@ -352,6 +377,32 @@ fun MuseumArtworkFrame(
                     end = Offset(w + extrudeRight, h + extrudeBottom),
                     strokeWidth = 0.9.dp.toPx(),
                 )
+
+                // 7 级稀有度画框背后极弱环境漫反射（神器 <= 0.12 / 史诗 <= 0.15 / 传说与神话 <= 0.17，零喧宾夺主）
+                if (animatedRarityGlowAlpha > 0.005f) {
+                    val rarityGlowPad = 24.dp.toPx()
+                    val cycleSec = resolvedRarity?.sweepCycleSeconds ?: 0f
+                    val breath = if (cycleSec > 0f) {
+                        0.84f + 0.16f * sin((developTimeSeconds / cycleSec) * (2.0 * PI)).toFloat()
+                    } else {
+                        1f
+                    }
+                    val effectiveGlow = (animatedRarityGlowAlpha * breath).coerceAtMost(0.17f)
+                    drawRoundRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                animatedRarityPrimary.copy(alpha = effectiveGlow),
+                                animatedRaritySecondary.copy(alpha = effectiveGlow * 0.45f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(w * 0.5f, h * 0.52f),
+                            radius = maxOf(w, h) * 0.72f,
+                        ),
+                        topLeft = Offset(-rarityGlowPad, -rarityGlowPad),
+                        size = Size(w + rarityGlowPad * 2f, h + rarityGlowPad * 2f),
+                        cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
+                    )
+                }
 
                 // 两幕式消融再重建画框外缘暖金能量柔光呼应（progress >= 0.999 时严格归零）
                 if (developHaloStrength > 0.01f) {
@@ -573,6 +624,53 @@ fun MuseumArtworkFrame(
                 size = Size(filletW, filletH),
                 style = Stroke(width = 0.8.dp.toPx()),
             )
+            // 7 级稀有度克制内衬微光细边（仅高级..神话生效，绝不遮挡照片画面）
+            val linerWidthDp = resolvedRarity?.innerLinerWidthDp ?: 0f
+            if (linerWidthDp > 0.05f && animatedRarityLinerAlpha > 0.01f) {
+                val strokePx = linerWidthDp.dp.toPx()
+                val cycleSec = resolvedRarity?.sweepCycleSeconds ?: 0f
+                val linerBrush = if (cycleSec > 0f && resolvedRarity != null) {
+                    // 传说（6s/周绯红漆金）与神话（8s/周淡虹彩珍珠母贝）极慢速流光扫边
+                    val angle = ((developTimeSeconds % cycleSec) / cycleSec) * (2.0 * PI)
+                    val cx = filletLeft + filletW * 0.5f
+                    val cy = filletTop + filletH * 0.5f
+                    val r = maxOf(filletW, filletH) * 0.65f
+                    val dx = (cos(angle) * r).toFloat()
+                    val dy = (sin(angle) * r).toFloat()
+                    val shimmerColors = if (resolvedRarity == PhotoRarity.MYTHIC) {
+                        resolvedRarity.prismColors.map { it.copy(alpha = animatedRarityLinerAlpha) }
+                    } else {
+                        listOf(
+                            animatedRarityPrimary.copy(alpha = animatedRarityLinerAlpha * 0.55f),
+                            animatedRaritySecondary.copy(alpha = animatedRarityLinerAlpha),
+                            animatedRarityPrimary.copy(alpha = animatedRarityLinerAlpha * 0.72f),
+                        )
+                    }
+                    Brush.linearGradient(
+                        colors = shimmerColors,
+                        start = Offset(cx - dx, cy - dy),
+                        end = Offset(cx + dx, cy + dy),
+                    )
+                } else {
+                    Brush.linearGradient(
+                        colors = listOf(
+                            animatedRarityPrimary.copy(alpha = animatedRarityLinerAlpha),
+                            animatedRaritySecondary.copy(alpha = animatedRarityLinerAlpha * 0.85f),
+                        ),
+                        start = Offset(filletLeft, filletTop),
+                        end = Offset(filletLeft + filletW, filletTop + filletH),
+                    )
+                }
+                drawRect(
+                    brush = linerBrush,
+                    topLeft = Offset(filletLeft + strokePx * 0.5f, filletTop + strokePx * 0.5f),
+                    size = Size(
+                        (filletW - strokePx).coerceAtLeast(1f),
+                        (filletH - strokePx).coerceAtLeast(1f),
+                    ),
+                    style = Stroke(width = strokePx),
+                )
+            }
 
             // === 层 4：博物馆无酸棉纸卡纸（AGSL PaperFiberShader 现代棉纸肌理） ===
             val matLeft = filletLeft + filletPx
@@ -900,14 +998,88 @@ private fun EmptyLinenCanvas(modifier: Modifier = Modifier) {
 }
 
 /**
+ * 画框外底边正下方 10.dp 居中的极克制稀有度微色点：
+ * - 后台评分尚未返回（`rating == null`）：银盐雾灰（`#8E929B`）柔和微呼吸，零弹窗、零转圈；
+ * - 评分落定后平滑过渡至对应稀有度暗调矿物/贵金属色点（普通 3.dp / 高级 3.5.dp / 稀有以上 4.dp，神器为 45° 菱形微点）。
+ */
+@Composable
+fun PhotoRarityMicroDot(
+    rating: PhotoRating?,
+    timeSeconds: Float,
+    modifier: Modifier = Modifier,
+) {
+    val rarity = rating?.resolvedRarity()
+    val targetColor = rarity?.primaryColor ?: PhotoRarity.PENDING_DOT_COLOR
+    val targetAlpha = rarity?.dotAlpha ?: (0.30f + 0.24f * (0.5f + 0.5f * sin(timeSeconds * 2.4f)))
+    val dotSizeDp = rarity?.dotDiameterDp ?: 3.0f
+
+    val animatedColor by animateColorAsState(
+        targetValue = targetColor,
+        animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing),
+        label = "rarity_micro_dot_color",
+    )
+    val animatedAlpha by animateFloatAsState(
+        targetValue = targetAlpha,
+        animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+        label = "rarity_micro_dot_alpha",
+    )
+
+    val hasSoftHalo = rarity != null && rarity.tierIndex >= PhotoRarity.RARE.tierIndex
+    val isDiamond = rarity?.isDiamondDot == true
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.size(12.dp),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val c = Offset(size.width * 0.5f, size.height * 0.5f)
+            val radius = (dotSizeDp * 0.5f).dp.toPx()
+
+            if (hasSoftHalo) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            animatedColor.copy(alpha = animatedAlpha * 0.36f),
+                            Color.Transparent,
+                        ),
+                        center = c,
+                        radius = radius * 2.6f,
+                    ),
+                    radius = radius * 2.6f,
+                    center = c,
+                )
+            }
+
+            if (isDiamond) {
+                val diamond = Path().apply {
+                    moveTo(c.x, c.y - radius * 1.15f)
+                    lineTo(c.x + radius * 1.15f, c.y)
+                    lineTo(c.x, c.y + radius * 1.15f)
+                    lineTo(c.x - radius * 1.15f, c.y)
+                    close()
+                }
+                drawPath(
+                    path = diamond,
+                    color = animatedColor.copy(alpha = animatedAlpha),
+                )
+            } else {
+                drawCircle(
+                    color = animatedColor.copy(alpha = animatedAlpha),
+                    radius = radius,
+                    center = c,
+                )
+            }
+        }
+    }
+}
+
+/**
  * 暗色黑曜通透玻璃照片铭牌（MuseumBrassPlaque）：
- * - 位于画框正下方居中，黑曜石通透玻璃质感 + 星银细边 + 电光珊瑚橙/薄荷青微色点 + 等宽胶片信息
- * - 右侧嵌一枚 1:1 正圆 3D PBR `MedallionCoin`（仅在存在关联徽章时展示）
+ * - 位于画框正下方居中，黑曜石通透玻璃质感 + 星银细边 + 稀有度微色点 + 等宽胶片信息。
  */
 @Composable
 fun MuseumBrassPlaque(
     record: MemoryRecord?,
-    moment: MomentDefinition?,
     tiltX: Float,
     tiltY: Float,
     modifier: Modifier = Modifier,
@@ -923,6 +1095,12 @@ fun MuseumBrassPlaque(
             "$dateStr · 35MM"
         }
     }
+
+    val rarityColor by animateColorAsState(
+        targetValue = record?.rating?.resolvedRarity()?.primaryColor ?: PhotoRarity.PENDING_DOT_COLOR,
+        animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing),
+        label = "plaque_rarity_dot",
+    )
 
     val plaqueShape = RoundedCornerShape(12.dp)
     val plaqueInteraction = remember { MutableInteractionSource() }
@@ -943,14 +1121,12 @@ fun MuseumBrassPlaque(
             .clip(plaqueShape)
             .then(plaqueClickMod)
             .drawBehind {
-                // 黑曜深邃悬浮底影
                 drawRoundRect(
                     color = Color(0xFF000000).copy(alpha = 0.56f),
                     topLeft = Offset(0f, 2.dp.toPx()),
                     size = size,
                     cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
                 )
-                // 通透黑曜石玻璃底板（中性黑炭色，零蓝灰偏色）
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
@@ -962,7 +1138,6 @@ fun MuseumBrassPlaque(
                     ),
                     cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
                 )
-                // 星银高光细描边
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
@@ -975,16 +1150,13 @@ fun MuseumBrassPlaque(
                 )
             }
             .padding(
-                start = 14.dp,
-                end = if (moment != null) 10.dp else 14.dp,
-                top = 8.dp,
-                bottom = 8.dp,
+                horizontal = 14.dp,
+                vertical = 8.dp,
             ),
     ) {
-        // 电光珊瑚橙 / 星光薄荷青微色点
-        Canvas(modifier = Modifier.size(6.dp)) {
+        Canvas(modifier = Modifier.size(5.dp)) {
             drawCircle(
-                color = if (moment != null) Color(0xFFFF6B3D) else Color(0xFF4BE3C1),
+                color = rarityColor.copy(alpha = 0.85f),
                 radius = size.minDimension * 0.5f,
             )
         }
@@ -1003,18 +1175,11 @@ fun MuseumBrassPlaque(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val subtitle = remember(record?.title, moment?.title) {
-                val customTitle = record?.title?.trim().orEmpty()
-                when {
-                    customTitle.isNotEmpty() -> customTitle
-                    moment != null -> moment.title
-                    else -> ""
-                }
-            }
-            if (subtitle.isNotEmpty()) {
+            val customTitle = record?.title?.trim().orEmpty()
+            if (customTitle.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(1.dp))
                 Text(
-                    text = subtitle,
+                    text = customTitle,
                     color = Color(0xFFA5AEBE),
                     fontWeight = FontWeight.Medium,
                     fontSize = 11.sp,
@@ -1023,17 +1188,6 @@ fun MuseumBrassPlaque(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-
-        if (moment != null) {
-            Spacer(modifier = Modifier.width(10.dp))
-            MedallionCoin(
-                moment = moment,
-                tiltX = tiltX,
-                tiltY = tiltY,
-                elevationDp = 4f,
-                modifier = Modifier.size(32.dp),
-            )
         }
     }
 }

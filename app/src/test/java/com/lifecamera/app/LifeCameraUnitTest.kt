@@ -4,20 +4,20 @@ import android.content.SharedPreferences
 import androidx.compose.ui.unit.dp
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.AppSettings
-import com.lifecamera.app.data.BadgeRarity
 import com.lifecamera.app.data.CaptureSceneMeta
+import com.lifecamera.app.data.ContactSheetContract
 import com.lifecamera.app.data.ImageFeatureExtractor
+import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MemoryRepository
-import com.lifecamera.app.data.MomentDefinition
-import com.lifecamera.app.data.MomentManifestLoader
 import com.lifecamera.app.data.PersistedStore
-import com.lifecamera.app.data.SceneBadgeDecisionEngine
-import com.lifecamera.app.data.SceneDecisionResult
+import com.lifecamera.app.data.PhotoRarity
+import com.lifecamera.app.data.PhotoRating
+import com.lifecamera.app.data.PhotoRatingDimensions
+import com.lifecamera.app.data.PhotoRatingEngine
 import com.lifecamera.app.data.SceneVisualFeatures
-import com.lifecamera.app.data.UnlockedBadge
+import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.museum.VerticalCuratorialLayout
-import com.lifecamera.app.shaders.BadgeCeremonyAuraShader
 import com.lifecamera.app.shaders.BrushedMetalShader
 import com.lifecamera.app.shaders.CeramicShutterDomeShader
 import com.lifecamera.app.shaders.CncChassisShader
@@ -27,7 +27,6 @@ import com.lifecamera.app.shaders.FlameAcrylicFlashCavityShader
 import com.lifecamera.app.shaders.FocusGearRingShader
 import com.lifecamera.app.shaders.KnurledCylinderWheelShader
 import com.lifecamera.app.shaders.MachinedGraphiteCapShader
-import com.lifecamera.app.shaders.MedallionShader
 import com.lifecamera.app.shaders.MetalFinish
 import com.lifecamera.app.shaders.MuseumSpotlightShader
 import com.lifecamera.app.shaders.OpticalLensTransitionShader
@@ -52,7 +51,6 @@ class LifeCameraUnitTest {
     fun persistedStoreDefaultsToEmptyWithZeroBuiltInSamples() {
         val store = PersistedStore()
         assertTrue(store.memories.isEmpty())
-        assertTrue(store.unlockedBadges.isEmpty())
         assertTrue(store.settings.soundEnabled)
         assertTrue(store.settings.hapticsEnabled)
         assertTrue(store.settings.gyroEnabled)
@@ -66,17 +64,17 @@ class LifeCameraUnitTest {
                 MemoryRecord(
                     id = "m1",
                     photoPath = "/tmp/shot_1.jpg",
-                    note = "第一次吃雪糕",
+                    note = "夏日街角雪糕",
                     location = "北京",
                     timestampMillis = 1_735_300_000_000L,
-                    badgeId = "exp_002_first_icecream",
-                )
-            ),
-            unlockedBadges = listOf(
-                UnlockedBadge(
-                    badgeId = "exp_002_first_icecream",
-                    unlockedAtMillis = 1_735_300_000_000L,
-                    memoryId = "m1",
+                    rating = PhotoRating(
+                        rarityKey = PhotoRarity.RARE.englishCode,
+                        rateScore = 0.68f,
+                        dimensions = PhotoRatingDimensions(0.72f, 0.70f, 0.65f, 0.64f),
+                        comment = "光影层次明快，画面情绪干净自然。",
+                        ratedAtMillis = 1_735_300_001_000L,
+                    ),
+                    sourceMediaUri = "content://media/external/images/media/42",
                 )
             ),
             settings = AppSettings(soundEnabled = false, hapticsEnabled = true, gyroEnabled = false),
@@ -88,24 +86,12 @@ class LifeCameraUnitTest {
     }
 
     @Test
-    fun momentsManifestAssetParsesCleanly() {
-        val manifestFile = File("src/main/assets/badges/manifest.json")
-        assertTrue("badges/manifest.json should exist", manifestFile.exists())
-        val moments = MomentManifestLoader.parse(manifestFile.readText())
-        assertTrue("Manifest should contain moments", moments.isNotEmpty())
-        assertTrue(moments.all { it.id.isNotBlank() && it.title.isNotBlank() })
-        assertTrue(moments.all { it.normalizedAlbedoAsset().startsWith("badges/") })
-    }
-
-    @Test
     fun agslShaderSourcesFollowAndroidRuntimeShaderContract() {
         val shaders = listOf(
             WalnutDeskShader.SOURCE,
             BrushedMetalShader.SOURCE,
-            MedallionShader.SOURCE,
             DarkroomDevelopShader.SOURCE,
             PaperFiberShader.SOURCE,
-            BadgeCeremonyAuraShader.SOURCE,
         )
         for (src in shaders) {
             assertTrue("Shader must declare uResolution", src.contains("uniform float2 uResolution;"))
@@ -159,49 +145,6 @@ class LifeCameraUnitTest {
         assertTrue(allFinishes.contains(MetalFinish.MINT_ENAMEL))
         assertTrue(allFinishes.contains(MetalFinish.SUNFLOWER_GOLD))
         assertTrue(allFinishes.contains(MetalFinish.ELECTRIC_ORANGE))
-    }
-
-    @Test
-    fun medallionShaderDeclaresPbrAlbedoAndNormalInputShaders() {
-        assertTrue(
-            "MedallionShader 必须声明 uniform shader uAlbedo;",
-            MedallionShader.SOURCE.contains("uniform shader uAlbedo;"),
-        )
-        assertTrue(
-            "MedallionShader 必须声明 uniform shader uNormal;",
-            MedallionShader.SOURCE.contains("uniform shader uNormal;"),
-        )
-        assertTrue(
-            "MedallionShader 必须解压切线空间法线",
-            MedallionShader.SOURCE.contains("* 2.0 - 1.0"),
-        )
-    }
-
-    @Test
-    fun momentNormalAssetResolvesAndAllSixteenBadgePairsExist() {
-        val explicit = MomentDefinition(
-            id = "m_explicit",
-            title = "初试蹒跚",
-            albedoAsset = "assets/badges/first_steps_albedo.png",
-            normalAsset = "assets/badges/first_steps_normal.png",
-        )
-        assertEquals("badges/first_steps_normal.png", explicit.normalizedNormalAsset())
-
-        val derived = MomentDefinition(
-            id = "m_derived",
-            title = "夏雪初尝",
-            albedoAsset = "assets/badges/sweet_icecream_albedo.png",
-        )
-        assertEquals("badges/sweet_icecream_normal.png", derived.normalizedNormalAsset())
-
-        val badgesDir = File("src/main/assets/badges")
-        assertTrue("badges 资产目录应存在", badgesDir.exists())
-        val albedoFiles = badgesDir.listFiles { f -> f.name.endsWith("_albedo.png") }?.toList().orEmpty()
-        assertEquals("应包含 16 套徽章 Albedo 贴图", 16, albedoFiles.size)
-        for (albedo in albedoFiles) {
-            val normalName = albedo.name.removeSuffix("_albedo.png") + "_normal.png"
-            assertTrue("缺少对应的法线贴图: $normalName", File(badgesDir, normalName).exists())
-        }
     }
 
     @Test
@@ -282,18 +225,6 @@ class LifeCameraUnitTest {
         // 对角拖角（originY = 1.0）随进度从 0.13 线性收紧至 0.08
         assertEquals(130f, LifeCameraMotion.computeDynamicCurlRadius(1000f, originY = 1.0f, progress = 0.0f), 0.5f)
         assertEquals(80f, LifeCameraMotion.computeDynamicCurlRadius(1000f, originY = 1.0f, progress = 1.0f), 0.5f)
-    }
-
-    @Test
-    fun phase2ShaderUniformContractsAreDeclared() {
-        assertTrue(MedallionShader.SOURCE.contains("uniform float uRotYRad;"))
-        assertTrue(MedallionShader.SOURCE.contains("uniform float uRotXRad;"))
-        assertTrue(MedallionShader.SOURCE.contains("uniform float uSweepBoost;"))
-        assertTrue(MedallionShader.SOURCE.contains("pow(ndoth, 24.0)"))
-        assertTrue(MedallionShader.SOURCE.contains("pow(ndoth, 120.0)"))
-        assertTrue(MedallionShader.SOURCE.contains("albedoSample.a"))
-        assertTrue(MedallionShader.SOURCE.contains("reliefAo"))
-        assertTrue(MedallionShader.SOURCE.contains("rarityNorm"))
     }
 
     @Test
@@ -697,7 +628,6 @@ class LifeCameraUnitTest {
             note = "",
             location = "",
             timestampMillis = 1_798_444_800_000L,
-            badgeId = "exp_001_first_steps",
             stampText = "2026.12.28 · 35MM",
         )
         val second = MemoryRecord(
@@ -706,7 +636,6 @@ class LifeCameraUnitTest {
             note = "",
             location = "",
             timestampMillis = 1_798_445_800_000L,
-            badgeId = "exp_002_first_icecream",
             stampText = "2026.12.29 · 50MM · FUJI",
         )
 
@@ -734,7 +663,6 @@ class LifeCameraUnitTest {
         // 重新从磁盘反序列化验证持久化生效
         val reloaded = repo.load()
         assertEquals(updatedStore, reloaded)
-        assertEquals(2, reloaded.unlockedBadges.size)
     }
 
     @Test
@@ -766,155 +694,98 @@ class LifeCameraUnitTest {
     }
 
     @Test
-    fun badgeRaritySevenTiersIncreaseStrictlyAndSupportLegacyKeys() {
-        val tiers = BadgeRarity.entries
+    fun photoRaritySevenTiersFollowRestrainedDarkroomMineralPaletteAndSpecs() {
+        val tiers = PhotoRarity.entries
         assertEquals(7, tiers.size)
         assertEquals(
             listOf(
-                BadgeRarity.COMMON,
-                BadgeRarity.UNCOMMON,
-                BadgeRarity.RARE,
-                BadgeRarity.ARTIFACT,
-                BadgeRarity.EPIC,
-                BadgeRarity.LEGENDARY,
-                BadgeRarity.MYTHIC,
+                PhotoRarity.COMMON,
+                PhotoRarity.UNCOMMON,
+                PhotoRarity.RARE,
+                PhotoRarity.ARTIFACT,
+                PhotoRarity.EPIC,
+                PhotoRarity.LEGENDARY,
+                PhotoRarity.MYTHIC,
             ),
             tiers,
         )
 
-        // 触发门槛与全息棱镜权重严格递增
-        for (i in 0 until tiers.lastIndex) {
-            assertTrue(
-                "${tiers[i]} 的门槛应严格低于 ${tiers[i + 1]}",
-                tiers[i].minTriggerScore < tiers[i + 1].minTriggerScore,
-            )
-            assertTrue(
-                "${tiers[i]} 的 prismFactor 应严格低于 ${tiers[i + 1]}",
-                tiers[i].prismFactor < tiers[i + 1].prismFactor,
-            )
+        // 段数 1..7、门槛严格递增、微标点 3..4dp、背光强度 <= 0.17f
+        for (i in tiers.indices) {
+            val tier = tiers[i]
+            assertEquals(i + 1, tier.tierIndex)
+            assertTrue("微标点尺寸应在 3..4dp: ${tier.dotDiameterDp}", tier.dotDiameterDp in 3.0f..4.0f)
+            assertTrue("背光强度必须极克制 <= 0.17f: ${tier.ambientGlowAlpha}", tier.ambientGlowAlpha <= 0.17f)
+            if (i < tiers.lastIndex) {
+                assertTrue(
+                    "${tiers[i]} 门槛应严格低于 ${tiers[i + 1]}",
+                    tiers[i].minRateScore < tiers[i + 1].minRateScore,
+                )
+            }
         }
-        assertEquals(0.62f, BadgeRarity.COMMON.minTriggerScore, 0.0001f)
-        assertEquals(0.88f, BadgeRarity.MYTHIC.minTriggerScore, 0.0001f)
-        assertEquals(0.00f, BadgeRarity.COMMON.prismFactor, 0.0001f)
-        assertEquals(1.00f, BadgeRarity.MYTHIC.prismFactor, 0.0001f)
+        assertTrue("神器应使用极细菱形微标点", PhotoRarity.ARTIFACT.isDiamondDot)
+        assertFalse(PhotoRarity.COMMON.isDiamondDot)
+        assertEquals(0f, PhotoRarity.COMMON.innerLinerWidthDp, 0.0001f)
+        assertEquals(0.60f, PhotoRarity.UNCOMMON.innerLinerWidthDp, 0.0001f)
+        assertEquals(1.0f, PhotoRarity.LEGENDARY.innerLinerWidthDp, 0.0001f)
+        assertEquals(1.0f, PhotoRarity.MYTHIC.innerLinerWidthDp, 0.0001f)
+        assertEquals(6.0f, PhotoRarity.LEGENDARY.sweepCycleSeconds, 0.0001f)
+        assertEquals(8.0f, PhotoRarity.MYTHIC.sweepCycleSeconds, 0.0001f)
+        assertTrue(PhotoRarity.MYTHIC.prismColors.size >= 4)
 
-        // 旧存档键向后兼容
-        assertEquals(BadgeRarity.COMMON, BadgeRarity.fromKey("vellum"))
-        assertEquals(BadgeRarity.RARE, BadgeRarity.fromKey("gilded"))
-        assertEquals(BadgeRarity.LEGENDARY, BadgeRarity.fromKey("prismatic"))
-        assertEquals(BadgeRarity.LEGENDARY, BadgeRarity.fromKey("celestial"))
-        assertEquals(BadgeRarity.MYTHIC, BadgeRarity.fromKey("MYTHIC"))
-        assertEquals(BadgeRarity.COMMON, BadgeRarity.fromKey(null))
+        // 分数映射覆盖全部 7 级
+        assertEquals(PhotoRarity.COMMON, PhotoRarity.fromRateScore(0.20f))
+        assertEquals(PhotoRarity.UNCOMMON, PhotoRarity.fromRateScore(0.45f))
+        assertEquals(PhotoRarity.RARE, PhotoRarity.fromRateScore(0.58f))
+        assertEquals(PhotoRarity.ARTIFACT, PhotoRarity.fromRateScore(0.70f))
+        assertEquals(PhotoRarity.EPIC, PhotoRarity.fromRateScore(0.80f))
+        assertEquals(PhotoRarity.LEGENDARY, PhotoRarity.fromRateScore(0.88f))
+        assertEquals(PhotoRarity.MYTHIC, PhotoRarity.fromRateScore(0.95f))
+
+        // 键值反查与空键回退
+        assertEquals(PhotoRarity.MYTHIC, PhotoRarity.fromKey("mythic"))
+        assertEquals(PhotoRarity.LEGENDARY, PhotoRarity.fromKey("LEGENDARY"))
+        assertEquals(PhotoRarity.COMMON, PhotoRarity.fromKey(null))
     }
 
     @Test
-    fun sceneBadgesManifestHas21PureScenesAcrossAll7RaritiesWithZeroFirstTimeCopy() {
-        val manifestFile = File("src/main/assets/badges/manifest.json")
-        val configManifestFile = File("src/main/assets/config/moments_manifest.json")
-        assertTrue("app/src/main/assets/badges/manifest.json 应存在", manifestFile.exists())
-        assertTrue("app/src/main/assets/config/moments_manifest.json 应存在", configManifestFile.exists())
-        val raw = manifestFile.readText()
-        assertEquals("badges/manifest.json 与 config/moments_manifest.json 应保持同步", raw, configManifestFile.readText())
-        val forbiddenTerms = listOf(
-            "第一次", "初次", "首次", "/100",
-            "雪山晴岚", "待发掘", "跋文", "题记", "入馆", "装裱入馆",
-            "展签", "展墙虚位以待", "静候典藏", "静候首幅典藏",
-            "岁月", "拾光", "挚友围坐", "极光穹顶", "日全食之环",
-            "已藏", "合匣", "徽章匣", "场景印记入馆", "策展说明",
-            "轻触题写展品手记", "无题",
-        )
-        for (term in forbiddenTerms) {
-            assertFalse("manifest.json 严禁包含「$term」", raw.contains(term))
-        }
-
-        val scenes = MomentManifestLoader.parse(raw)
-        assertEquals("应严格包含 21 枚纯场景徽章", 21, scenes.size)
-
-        val rarityCounts = scenes.groupingBy { it.resolvedRarity() }.eachCount()
-        assertEquals(7, rarityCounts.size)
-        assertEquals(4, rarityCounts[BadgeRarity.COMMON])
-        assertEquals(4, rarityCounts[BadgeRarity.UNCOMMON])
-        assertEquals(4, rarityCounts[BadgeRarity.RARE])
-        assertEquals(3, rarityCounts[BadgeRarity.ARTIFACT])
-        assertEquals(3, rarityCounts[BadgeRarity.EPIC])
-        assertEquals(2, rarityCounts[BadgeRarity.LEGENDARY])
-        assertEquals(1, rarityCounts[BadgeRarity.MYTHIC])
-
-        // 验证所有 21 枚场景均映射至真实存在的 Albedo 与 Normal PBR 贴图
-        for (scene in scenes) {
-            val albedoFile = File("src/main/assets", scene.normalizedAlbedoAsset())
-            val normalFile = File("src/main/assets", scene.normalizedNormalAsset())
-            assertTrue("缺少 Albedo 贴图: ${scene.id} -> ${albedoFile.path}", albedoFile.exists())
-            assertTrue("缺少 Normal 贴图: ${scene.id} -> ${normalFile.path}", normalFile.exists())
-        }
-    }
-
-    @Test
-    fun sceneBadgeDecisionEngineRejectsFlatGrayAndMatchesTypicalScenesAccurately() {
-        val scenes = MomentManifestLoader.parse(File("src/main/assets/badges/manifest.json").readText())
+    fun photoRatingEngineComputesFourDimensionsSevenTiersAndFreshCritique() {
         val noonMeta = CaptureSceneMeta(hourOfDay = 13, zoomRatio = 1f, filmStyleCode = "CLASSIC")
 
-        // 1. 纯灰纯色墙面 / 无结构画面严格返回 NoMatch（宁缺毋滥）
+        // 1. 纯灰平墙 → COMMON，4 维指标严格落于 [0, 1]
         val flatGrayPixels = IntArray(64 * 64) { 0xFF8A8A8A.toInt() }
         val flatFeatures = ImageFeatureExtractor.extractFromArgb(flatGrayPixels, 64, 64)
-        assertEquals(
-            SceneDecisionResult.NoMatch,
-            SceneBadgeDecisionEngine.evaluate(flatFeatures, noonMeta, scenes, emptySet()),
+        val flatRating = PhotoRatingEngine.rate(flatFeatures, noonMeta, ratedAtMillis = 1000L)
+        assertEquals(PhotoRarity.COMMON, flatRating.resolvedRarity())
+        assertTrue(flatRating.rateScore in 0f..1f)
+        assertTrue(flatRating.dimensions.composition in 0f..1f)
+        assertTrue(flatRating.dimensions.lighting in 0f..1f)
+        assertTrue(flatRating.dimensions.mood in 0f..1f)
+        assertTrue(flatRating.dimensions.narrative in 0f..1f)
+
+        // 2. 日照金山 / 黄金时刻强层次画面 → 高阶稀有度
+        val alpenglowFeatures = SceneVisualFeatures(
+            snowCloudWhiteRatio = 0.48f,
+            warmAmberRatio = 0.56f,
+            upperBlueSkyRatio = 0.34f,
+            edgeGradientDensity = 0.64f,
+            contrastStdDev = 0.72f,
+            localHighlightRatio = 0.32f,
+            upperLumaMean = 0.64f,
+            lowerLumaMean = 0.42f,
+            globalLumaMean = 0.54f,
+        )
+        val alpenglowRating = PhotoRatingEngine.rate(
+            alpenglowFeatures,
+            CaptureSceneMeta(hourOfDay = 18, zoomRatio = 2f, filmStyleCode = "FUJI"),
+            ratedAtMillis = 2000L,
+        )
+        assertTrue(
+            "黄金时刻层次画面应显著高于普通级，实际=${alpenglowRating.resolvedRarity()} (${alpenglowRating.rateScore})",
+            alpenglowRating.resolvedRarity().ordinal >= PhotoRarity.ARTIFACT.ordinal,
         )
 
-        val neutralNoiseFeatures = SceneVisualFeatures(
-            globalLumaMean = 0.50f,
-            upperLumaMean = 0.50f,
-            lowerLumaMean = 0.50f,
-            contrastStdDev = 0.14f,
-            edgeGradientDensity = 0.16f,
-        )
-        assertEquals(
-            SceneDecisionResult.NoMatch,
-            SceneBadgeDecisionEngine.evaluate(neutralNoiseFeatures, noonMeta, scenes, emptySet()),
-        )
-
-        // 2. 典型「坐飞机」高空蓝天 + 云毯特征 → FirstUnlock，已拥有后 → AlreadyOwned
-        val flightFeatures = SceneVisualFeatures(
-            upperBlueSkyRatio = 0.86f,
-            snowCloudWhiteRatio = 0.68f,
-            upperLumaMean = 0.76f,
-            lowerLumaMean = 0.72f,
-            globalLumaMean = 0.74f,
-            contrastStdDev = 0.45f,
-            edgeGradientDensity = 0.24f,
-        )
-        val flightFirst = SceneBadgeDecisionEngine.evaluate(flightFeatures, noonMeta, scenes, emptySet())
-        assertTrue("应首次解锁坐飞机场景: $flightFirst", flightFirst is SceneDecisionResult.FirstUnlock)
-        val firstFlightUnlock = flightFirst as SceneDecisionResult.FirstUnlock
-        assertEquals("scene_flight_window", firstFlightUnlock.scene.id)
-        assertEquals(BadgeRarity.RARE, firstFlightUnlock.rarity)
-
-        val flightOwned = SceneBadgeDecisionEngine.evaluate(
-            flightFeatures,
-            noonMeta,
-            scenes,
-            unlockedIds = setOf("scene_flight_window"),
-        )
-        assertTrue("已拥有后应返回 AlreadyOwned: $flightOwned", flightOwned is SceneDecisionResult.AlreadyOwned)
-        assertEquals("scene_flight_window", (flightOwned as SceneDecisionResult.AlreadyOwned).scene.id)
-
-        // 3. 典型「雪山晴岚」高海拔雪峰 + 锐利山脊边缘 → ARTIFACT
-        val snowMountainFeatures = SceneVisualFeatures(
-            upperBlueSkyRatio = 0.66f,
-            snowCloudWhiteRatio = 0.68f,
-            upperLumaMean = 0.72f,
-            lowerLumaMean = 0.68f,
-            globalLumaMean = 0.70f,
-            contrastStdDev = 0.76f,
-            edgeGradientDensity = 0.82f,
-        )
-        val snowResult = SceneBadgeDecisionEngine.evaluate(snowMountainFeatures, noonMeta, scenes, emptySet())
-        assertTrue("应命中雪山晴岚: $snowResult", snowResult is SceneDecisionResult.FirstUnlock)
-        assertEquals("scene_snow_mountain", (snowResult as SceneDecisionResult.FirstUnlock).scene.id)
-        assertEquals(BadgeRarity.ARTIFACT, snowResult.rarity)
-
-        // 4. 典型「日全食之环」深暗天幕 + 中心暗盘外围日冕亮环 → MYTHIC
+        // 3. 日全食极端天象构图 → MYTHIC 或 LEGENDARY
         val eclipseFeatures = SceneVisualFeatures(
             darkNightRatio = 0.86f,
             localHighlightRatio = 0.65f,
@@ -923,40 +794,30 @@ class LifeCameraUnitTest {
             lowerLumaMean = 0.14f,
             globalLumaMean = 0.16f,
             contrastStdDev = 0.88f,
-            edgeGradientDensity = 0.42f,
+            edgeGradientDensity = 0.48f,
         )
-        val eclipseMeta = CaptureSceneMeta(hourOfDay = 15, zoomRatio = 5f, filmStyleCode = "CLASSIC")
-        val eclipseResult = SceneBadgeDecisionEngine.evaluate(eclipseFeatures, eclipseMeta, scenes, emptySet())
-        assertTrue("应命中日全食之环神话场景: $eclipseResult", eclipseResult is SceneDecisionResult.FirstUnlock)
-        assertEquals("scene_total_solar_eclipse", (eclipseResult as SceneDecisionResult.FirstUnlock).scene.id)
-        assertEquals(BadgeRarity.MYTHIC, eclipseResult.rarity)
+        val eclipseRating = PhotoRatingEngine.rate(
+            eclipseFeatures,
+            CaptureSceneMeta(hourOfDay = 15, zoomRatio = 5f, filmStyleCode = "CLASSIC"),
+            ratedAtMillis = 3000L,
+        )
+        assertTrue(
+            "极端天象光影应达到传说或神话级，实际=${eclipseRating.resolvedRarity()} (${eclipseRating.rateScore})",
+            eclipseRating.resolvedRarity().ordinal >= PhotoRarity.LEGENDARY.ordinal,
+        )
+
+        // 4. 短评文案红线：绝不包含 /100、首次、第一次、老气古风词
+        val forbiddenCritiqueTerms = listOf("/100", "首次", "第一次", "初次", "跋文", "展签", "入馆", "岁月", "拾光")
+        for (rating in listOf(flatRating, alpenglowRating, eclipseRating)) {
+            assertTrue("短评不能为空", rating.comment.isNotBlank())
+            for (term in forbiddenCritiqueTerms) {
+                assertFalse("短评不应包含 '$term': ${rating.comment}", rating.comment.contains(term))
+            }
+        }
     }
 
     @Test
-    fun badgeCeremonyAuraShaderAndMedallionShaderFollowAgslContracts() {
-        val ceremonySrc = BadgeCeremonyAuraShader.SOURCE
-        assertTrue(ceremonySrc.contains("uniform float2 uResolution;"))
-        assertTrue(ceremonySrc.contains("uniform float uStageReveal;"))
-        assertTrue(ceremonySrc.contains("uniform float uShockwave;"))
-        assertTrue(ceremonySrc.contains("uniform float uAuraIntensity;"))
-        assertTrue(ceremonySrc.contains("uniform float3 uPrimaryColor;"))
-        assertTrue(ceremonySrc.contains("uniform float3 uSecondaryColor;"))
-        assertTrue(ceremonySrc.contains("uniform float uPrismFactor;"))
-        assertTrue(ceremonySrc.contains("half4 main(float2"))
-        assertTrue(ceremonySrc.contains("premulRgb"))
-        assertFalse("BadgeCeremonyAuraShader 严禁 dFdx", ceremonySrc.contains("dFdx"))
-        assertFalse("BadgeCeremonyAuraShader 严禁 dFdy", ceremonySrc.contains("dFdy"))
-
-        val medallionSrc = MedallionShader.SOURCE
-        assertTrue(medallionSrc.contains("uniform float3 uMetalTint;"))
-        assertTrue(medallionSrc.contains("uniform float3 uHighlightTint;"))
-        assertTrue(medallionSrc.contains("uniform float uPrismFactor;"))
-        assertFalse("MedallionShader 严禁 dFdx", medallionSrc.contains("dFdx"))
-        assertFalse("MedallionShader 严禁 dFdy", medallionSrc.contains("dFdy"))
-    }
-
-    @Test
-    fun memoryRepositorySupportsPurePhotographyExhibitWithNullBadgeId() {
+    fun memoryRepositoryUpdateRatingPersistsSilentlyAndSupportsLegacyJsonWithoutRating() {
         val repo = MemoryRepository(InMemorySharedPreferences())
         val purePhoto = MemoryRecord(
             id = "pure_1",
@@ -964,27 +825,68 @@ class LifeCameraUnitTest {
             note = "",
             location = "",
             timestampMillis = 1_798_444_800_000L,
-            badgeId = null,
             stampText = "2026.12.28 · 35MM",
         )
-        val afterPure = repo.addMemory(purePhoto)
-        assertEquals(1, afterPure.memories.size)
-        assertEquals(null, afterPure.memories.first().badgeId)
-        assertTrue("无徽章纯摄影展品不应伪造解锁记录", afterPure.unlockedBadges.isEmpty())
+        val afterAdd = repo.addMemory(purePhoto)
+        assertEquals(1, afterAdd.memories.size)
+        assertEquals(null, afterAdd.memories.first().rating)
 
-        val badgedPhoto = MemoryRecord(
-            id = "badged_1",
-            photoPath = "/tmp/flight.jpg",
-            note = "",
-            location = "",
-            timestampMillis = 1_798_445_800_000L,
-            badgeId = "scene_flight_window",
-            stampText = "2026.12.28 · 35MM",
+        val rating = PhotoRating(
+            rarityKey = PhotoRarity.EPIC.englishCode,
+            rateScore = 0.84f,
+            dimensions = PhotoRatingDimensions(0.82f, 0.86f, 0.84f, 0.80f),
+            comment = "光影过渡细腻，情绪氛围极有电影感。",
+            ratedAtMillis = 1_798_444_805_000L,
         )
-        val afterBadged = repo.addMemory(badgedPhoto)
-        assertEquals(2, afterBadged.memories.size)
-        assertEquals(1, afterBadged.unlockedBadges.size)
-        assertEquals("scene_flight_window", afterBadged.unlockedBadges.first().badgeId)
+        val afterRate = repo.updateRating("pure_1", rating)
+        assertEquals(rating, afterRate.memories.first().rating)
+        assertEquals(PhotoRarity.EPIC, afterRate.memories.first().rating?.resolvedRarity())
+        assertEquals(rating, repo.load().memories.first().rating)
+    }
+
+    @Test
+    fun contactSheetContractAndDrawerPhysicsEnforceGroupingDedupAndTwoStageSnap() {
+        // 1. 抽屉弹簧参数与画廊退让微缩契约
+        assertEquals(0.88f, ContactSheetDrawerPhysics.SPRING_DAMPING_RATIO, 0.0001f)
+        assertEquals(380f, ContactSheetDrawerPhysics.SPRING_STIFFNESS, 0.0001f)
+        assertEquals(0.58f, ContactSheetDrawerPhysics.HALF_SHEET_FRACTION, 0.0001f)
+        assertEquals(0.92f, ContactSheetDrawerPhysics.FULL_SHEET_FRACTION, 0.0001f)
+        assertEquals(1.0f, ContactSheetDrawerPhysics.computeGalleryYieldScale(0f), 0.0001f)
+        assertEquals(0.94f, ContactSheetDrawerPhysics.computeGalleryYieldScale(0.58f), 0.0001f)
+        assertEquals(0.94f, ContactSheetDrawerPhysics.computeGalleryYieldScale(0.92f), 0.0001f)
+
+        // 2. 两段式吸附：关闭 / 半屏 0.58 / 全屏 0.92
+        assertEquals(0f, ContactSheetDrawerPhysics.resolveSnapFraction(0.18f, 0f), 0.001f)
+        assertEquals(0.58f, ContactSheetDrawerPhysics.resolveSnapFraction(0.52f, 0f), 0.001f)
+        assertEquals(0.92f, ContactSheetDrawerPhysics.resolveSnapFraction(0.82f, 0f), 0.001f)
+        assertEquals(0.58f, ContactSheetDrawerPhysics.resolveSnapFraction(0.20f, -900f), 0.001f)
+        assertEquals(0.92f, ContactSheetDrawerPhysics.resolveSnapFraction(0.58f, -900f), 0.001f)
+        assertEquals(0.58f, ContactSheetDrawerPhysics.resolveSnapFraction(0.88f, 900f), 0.001f)
+        assertEquals(0f, ContactSheetDrawerPhysics.resolveSnapFraction(0.55f, 900f), 0.001f)
+
+        // 3. 接触印相按日期分组、相册桶构建与去重判定
+        val day1 = 1_798_444_800_000L // 2026-12-28
+        val day2 = 1_798_531_200_000L // 2026-12-29
+        val photos = listOf(
+            LocalAlbumPhoto(1L, "content://media/1", day2, "Camera", "Camera", 3000, 4000),
+            LocalAlbumPhoto(2L, "content://media/2", day2 - 60_000L, "Camera", "Camera", 3000, 4000),
+            LocalAlbumPhoto(3L, "content://media/3", day1, "Screenshots", "Screenshots", 1080, 2400),
+        )
+        val buckets = ContactSheetContract.buildBuckets(photos)
+        assertEquals(ContactSheetContract.BUCKET_ALL_ID, buckets.first().id)
+        assertEquals("全部照片", buckets.first().displayName)
+        assertEquals(3, buckets.first().count)
+        assertEquals(2, ContactSheetContract.filterByBucket(photos, "Camera").size)
+
+        val groups = ContactSheetContract.groupByDate(photos)
+        assertEquals(2, groups.size)
+        assertEquals("2 FRAMES", ContactSheetContract.formatFramesLabel(groups[0].photos.size))
+        assertEquals("1 FRAME", ContactSheetContract.formatFramesLabel(groups[1].photos.size))
+        assertTrue(groups[0].filmEdgeHeader.contains(" · "))
+
+        val imported = setOf("content://media/2")
+        assertFalse(ContactSheetContract.isAlreadyImported(photos[0].contentUri, imported))
+        assertTrue(ContactSheetContract.isAlreadyImported(photos[1].contentUri, imported))
     }
 
     @Test
@@ -1114,145 +1016,6 @@ class LifeCameraUnitTest {
     }
 
     @Test
-    fun sceneBadgeDecisionEngineMatchesAllSevenRaritiesAndPrioritizesHighRarityThenUncollected() {
-        val scenes = MomentManifestLoader.parse(File("src/main/assets/badges/manifest.json").readText())
-
-        // 1. COMMON：午后咖啡馆（室内暖琥珀色调）
-        val coffeeRes = SceneBadgeDecisionEngine.evaluate(
-            SceneVisualFeatures(
-                warmAmberRatio = 0.62f,
-                upperLumaMean = 0.44f,
-                lowerLumaMean = 0.42f,
-                globalLumaMean = 0.43f,
-                contrastStdDev = 0.34f,
-                edgeGradientDensity = 0.28f,
-            ),
-            CaptureSceneMeta(hourOfDay = 15),
-            scenes,
-            emptySet(),
-        )
-        assertTrue("应命中午后咖啡馆: $coffeeRes", coffeeRes is SceneDecisionResult.FirstUnlock)
-        assertEquals(BadgeRarity.COMMON, (coffeeRes as SceneDecisionResult.FirstUnlock).rarity)
-
-        // 2. UNCOMMON：雨夜街灯（暗夜 + 暖点光源 + 湿润柔焦灯晕，修复乘积过压后可稳定命中）
-        val rainyNightRes = SceneBadgeDecisionEngine.evaluate(
-            SceneVisualFeatures(
-                darkNightRatio = 0.66f,
-                localHighlightRatio = 0.14f,
-                warmAmberRatio = 0.32f,
-                upperLumaMean = 0.18f,
-                lowerLumaMean = 0.24f,
-                globalLumaMean = 0.21f,
-                contrastStdDev = 0.58f,
-                edgeGradientDensity = 0.24f,
-            ),
-            CaptureSceneMeta(hourOfDay = 22),
-            scenes,
-            emptySet(),
-        )
-        assertTrue("应命中雨夜街灯: $rainyNightRes", rainyNightRes is SceneDecisionResult.FirstUnlock)
-        assertEquals("scene_rainy_night_lamp", (rainyNightRes as SceneDecisionResult.FirstUnlock).scene.id)
-        assertEquals(BadgeRarity.UNCOMMON, rainyNightRes.rarity)
-
-        // 3. ARTIFACT：云海日出（高光云毯 + 暖金晨曦 + 清晨时段）
-        val cloudSeaRes = SceneBadgeDecisionEngine.evaluate(
-            SceneVisualFeatures(
-                snowCloudWhiteRatio = 0.54f,
-                warmAmberRatio = 0.48f,
-                upperBlueSkyRatio = 0.26f,
-                upperLumaMean = 0.70f,
-                lowerLumaMean = 0.58f,
-                globalLumaMean = 0.64f,
-                contrastStdDev = 0.52f,
-                edgeGradientDensity = 0.30f,
-            ),
-            CaptureSceneMeta(hourOfDay = 6),
-            scenes,
-            emptySet(),
-        )
-        assertTrue("应命中云海日出: $cloudSeaRes", cloudSeaRes is SceneDecisionResult.FirstUnlock)
-        assertEquals("scene_cloud_sea_dawn", (cloudSeaRes as SceneDecisionResult.FirstUnlock).scene.id)
-        assertEquals(BadgeRarity.ARTIFACT, cloudSeaRes.rarity)
-
-        // 4. LEGENDARY：日照金山（雪白山脊 + 炽热金红暖光 + 锐利山脊轮廓）
-        val alpenglowRes = SceneBadgeDecisionEngine.evaluate(
-            SceneVisualFeatures(
-                snowCloudWhiteRatio = 0.48f,
-                warmAmberRatio = 0.52f,
-                edgeGradientDensity = 0.58f,
-                contrastStdDev = 0.66f,
-                upperLumaMean = 0.64f,
-                lowerLumaMean = 0.48f,
-                globalLumaMean = 0.56f,
-            ),
-            CaptureSceneMeta(hourOfDay = 18),
-            scenes,
-            emptySet(),
-        )
-        assertTrue("应命中日照金山: $alpenglowRes", alpenglowRes is SceneDecisionResult.FirstUnlock)
-        assertEquals("scene_summit_alpenglow", (alpenglowRes as SceneDecisionResult.FirstUnlock).scene.id)
-        assertEquals(BadgeRarity.LEGENDARY, alpenglowRes.rarity)
-
-        // 5. EPIC：大漠银河（深暗夜幕 + 星点微光 + 高对比 + 深夜时段，之前不可达，现应稳定命中）
-        val milkyWayRes = SceneBadgeDecisionEngine.evaluate(
-            SceneVisualFeatures(
-                darkNightRatio = 0.80f,
-                localHighlightRatio = 0.08f,
-                warmAmberRatio = 0.16f,
-                upperLumaMean = 0.12f,
-                lowerLumaMean = 0.18f,
-                globalLumaMean = 0.15f,
-                contrastStdDev = 0.58f,
-                edgeGradientDensity = 0.28f,
-            ),
-            CaptureSceneMeta(hourOfDay = 23),
-            scenes,
-            emptySet(),
-        )
-        assertTrue("应命中大漠银河: $milkyWayRes", milkyWayRes is SceneDecisionResult.FirstUnlock)
-        assertEquals("scene_desert_milkyway", (milkyWayRes as SceneDecisionResult.FirstUnlock).scene.id)
-        assertEquals(BadgeRarity.EPIC, milkyWayRes.rarity)
-
-        // 6. LEGENDARY：极光穹顶（深暗夜空 + 极光翠绿荧光带 + 深夜时段）
-        val auroraRes = SceneBadgeDecisionEngine.evaluate(
-            SceneVisualFeatures(
-                darkNightRatio = 0.76f,
-                auroraCyanVioletRatio = 0.48f,
-                upperLumaMean = 0.22f,
-                lowerLumaMean = 0.12f,
-                globalLumaMean = 0.18f,
-                contrastStdDev = 0.62f,
-                edgeGradientDensity = 0.30f,
-            ),
-            CaptureSceneMeta(hourOfDay = 1),
-            scenes,
-            emptySet(),
-        )
-        assertTrue("应命中极光穹顶: $auroraRes", auroraRes is SceneDecisionResult.FirstUnlock)
-        assertEquals("scene_aurora_dome", (auroraRes as SceneDecisionResult.FirstUnlock).scene.id)
-        assertEquals(BadgeRarity.LEGENDARY, auroraRes.rarity)
-
-        // 7. 竞争排序：高稀有度（ARTIFACT 雪山晴岚）压倒低稀有度（RARE 坐飞机）
-        val dualSnowFlight = SceneVisualFeatures(
-            upperBlueSkyRatio = 0.75f,
-            snowCloudWhiteRatio = 0.65f,
-            upperLumaMean = 0.74f,
-            lowerLumaMean = 0.68f,
-            globalLumaMean = 0.71f,
-            contrastStdDev = 0.72f,
-            edgeGradientDensity = 0.74f,
-        )
-        val winnerHighRarity = SceneBadgeDecisionEngine.evaluate(
-            dualSnowFlight,
-            CaptureSceneMeta(hourOfDay = 13),
-            scenes,
-            emptySet(),
-        )
-        assertTrue(winnerHighRarity is SceneDecisionResult.FirstUnlock)
-        assertEquals(BadgeRarity.ARTIFACT, (winnerHighRarity as SceneDecisionResult.FirstUnlock).rarity)
-    }
-
-    @Test
     fun imageFeatureExtractorDetectsSolarEclipseRingOnWide16By9Frame() {
         // 构造 128×72（16:9 宽幅）日全食合成帧：中心暗盘 + 同心日冕亮环 + 深暗天空背景
         val w = 128
@@ -1282,30 +1045,16 @@ class LifeCameraUnitTest {
     }
 
     @Test
-    fun badgeSweepBoostTriggersAtEvery180And360MultipleAndTactileSynthesizesAll7RarityChords() {
-        // 多圈旋转 180°/360° 过冲扫光均应准确触发
-        assertEquals(1.0f, LifeCameraMotion.computeBadgeSweepBoost(4f), 0.0001f)
-        assertEquals(1.0f, LifeCameraMotion.computeBadgeSweepBoost(184f), 0.0001f)
-        assertEquals(1.0f, LifeCameraMotion.computeBadgeSweepBoost(364f), 0.0001f)
-        assertEquals(1.0f, LifeCameraMotion.computeBadgeSweepBoost(544f), 0.0001f)
-        assertEquals(1.0f, LifeCameraMotion.computeBadgeSweepBoost(-176f), 0.0001f)
-        assertEquals(0f, LifeCameraMotion.computeBadgeSweepBoost(90f), 0.0001f)
-        assertEquals(0f, LifeCameraMotion.computeBadgeSweepBoost(270f), 0.0001f)
-
-        // 7 级稀有度程序化金属谐波 PCM 合成均应生成非静音有效音频，且随稀有度余韵增长
+    fun tactileSynthesizesAll7PhotoRarityChords() {
+        // 7 级照片稀有度程序化金属谐波 PCM 合成均应生成非静音有效音频，且随稀有度余韵增长
         var prevLen = 0
-        for (rarity in BadgeRarity.entries) {
+        for (rarity in PhotoRarity.entries) {
             val pcm = TactileEngine.synthesizeMetallicChordPcm(rarity)
             assertTrue("${rarity.name} PCM 长度应大于 0", pcm.size > 2000)
             assertTrue("${rarity.name} 余韵应不短于上一级", pcm.size >= prevLen)
             assertTrue("${rarity.name} PCM 应包含非零波形", pcm.any { it != 0.toShort() })
             prevLen = pcm.size
         }
-
-        // BadgeCeremonyAuraShader 第 2 轮契约：零残留早退 + uTierNorm 分级控制
-        val auraSrc = BadgeCeremonyAuraShader.SOURCE
-        assertTrue("BadgeCeremonyAuraShader 应声明 uTierNorm", auraSrc.contains("uniform float uTierNorm;"))
-        assertTrue("BadgeCeremonyAuraShader 应在 uStageReveal <= 0.001 时早退返回透明", auraSrc.contains("uStageReveal <= 0.001"))
     }
 
     @Test
@@ -1326,13 +1075,11 @@ class LifeCameraUnitTest {
                     note = "",
                     location = "",
                     timestampMillis = 1_798_444_800_000L,
-                    badgeId = "scene_flight_window",
                 )
             )
             val cleared = repo.clearAllRecords()
             assertTrue(cleared.memories.isEmpty())
-            assertTrue(cleared.unlockedBadges.isEmpty())
-            assertFalse("已入馆记录照片应被删除", trackedPhoto.exists())
+            assertFalse("已记录照片应被删除", trackedPhoto.exists())
             assertFalse("photosDir 中孤儿照片应被同步清理", orphanPhoto.exists())
         } finally {
             tempDir.deleteRecursively()
@@ -1507,21 +1254,7 @@ class LifeCameraUnitTest {
     }
 
     @Test
-    fun badgeRarityMaterialLabelsUseFreshModernPhrasingWithoutArchaicTerms() {
-        val forbiddenTerms = listOf("苍翠", "绛紫", "鎏银", "暮金", "炽日", "鎏金", "皇冠")
-        for (rarity in BadgeRarity.entries) {
-            assertTrue("材质标签不能为空: $rarity", rarity.materialLabel.isNotBlank())
-            for (term in forbiddenTerms) {
-                assertFalse(
-                    "材质标签不应包含老气古风词 '$term': ${rarity.materialLabel}",
-                    rarity.materialLabel.contains(term),
-                )
-            }
-        }
-    }
-
-    @Test
-    fun round5VisualMicroCraftSpecsEnforceSmoothShadowModernSansPostcardAndChineseMedallionBack() {
+    fun round5VisualMicroCraftSpecsEnforceSmoothShadowAndModernSansPostcard() {
         // 1. 画框外围柔和阴影：多段高斯衰减单调递减，且在触达绘制边界（1.0f）之前（<= 0.94f）即完全归零透明
         val stops = com.lifecamera.app.ui.museum.ArtworkFrameShadowSpec.ambientAlphaStops
         assertTrue("环境柔影色标至少应包含 5 段平滑衰减", stops.size >= 5)
@@ -1562,16 +1295,6 @@ class LifeCameraUnitTest {
             "首尔林荫道午后",
             VerticalCuratorialLayout.formatPostcardStamp("首尔林荫道午后"),
         )
-
-        // 4. 3D 徽章背面标识前缀统一为活泼简洁中文 `人生相机 · ${rarity.displayName}`，零古风词
-        val forbiddenBackTerms = listOf("LIFE CAMERA", "典藏", "铭文", "鎏金", "苍翠", "皇冠")
-        for (rarity in BadgeRarity.entries) {
-            val header = com.lifecamera.app.ui.components.formatMedallionBackHeader(rarity)
-            assertEquals("人生相机 · ${rarity.displayName}", header)
-            for (term in forbiddenBackTerms) {
-                assertFalse("徽章背面标识不应包含 '$term': $header", header.contains(term))
-            }
-        }
     }
 
     @Test
@@ -1778,7 +1501,7 @@ class LifeCameraUnitTest {
         assertFalse(contract.shouldTriggerAutoMount(developProgress = 1.0f, elapsedAfterDevelopMs = 300L))
         assertTrue(contract.shouldTriggerAutoMount(developProgress = 1.0f, elapsedAfterDevelopMs = 550L))
 
-        // 2. 详情页单张移除照片能力：删除记录与磁盘文件，同时保留已收集徽章
+        // 2. 详情页单张移除照片能力：删除记录与磁盘文件
         val tempDir = File(System.getProperty("java.io.tmpdir"), "life_camera_delete_test_${System.nanoTime()}")
         tempDir.mkdirs()
         try {
@@ -1792,7 +1515,6 @@ class LifeCameraUnitTest {
                     note = "",
                     location = "",
                     timestampMillis = 1000L,
-                    badgeId = "scene_coffee_cup",
                 ),
             )
             repo.addMemory(
@@ -1802,7 +1524,6 @@ class LifeCameraUnitTest {
                     note = "",
                     location = "",
                     timestampMillis = 2000L,
-                    badgeId = null,
                 ),
             )
             val afterDelete = repo.deleteMemory("mem_a")
@@ -1810,7 +1531,6 @@ class LifeCameraUnitTest {
             assertEquals("mem_b", afterDelete.memories.first().id)
             assertFalse("被移除照片文件应同步删除", photoA.exists())
             assertTrue("未移除照片文件应完好保留", photoB.exists())
-            assertEquals("移除照片后已解锁徽章应保留", 1, afterDelete.unlockedBadges.size)
         } finally {
             tempDir.deleteRecursively()
         }
@@ -2010,7 +1730,7 @@ class LifeCameraUnitTest {
         assertFalse("AGSL 严禁 dFdx", dissolveSrc.contains("dFdx"))
         assertFalse("AGSL 严禁 dFdy", dissolveSrc.contains("dFdy"))
 
-        val tempDir = File(System.getProperty("java.io.tmpdir"), "life_camera_attach_badge_${System.nanoTime()}")
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "life_camera_update_rating_${System.nanoTime()}")
         tempDir.mkdirs()
         try {
             val photo = File(tempDir, "fresh.jpg").apply { writeBytes(byteArrayOf(7, 8, 9)) }
@@ -2022,29 +1742,22 @@ class LifeCameraUnitTest {
                     note = "",
                     location = "",
                     timestampMillis = 5000L,
-                    badgeId = null,
                 ),
             )
             assertEquals(1, initial.memories.size)
-            assertEquals(null, initial.memories.first().badgeId)
-            assertTrue(initial.unlockedBadges.isEmpty())
+            assertEquals(null, initial.memories.first().rating)
 
-            val attached = repo.attachBadge(
+            val rated = repo.updateRating(
                 memoryId = "mem_fresh",
-                badgeId = "scene_coffee_cup",
-                unlockedAtMillis = 5600L,
+                rating = PhotoRating(
+                    rarityKey = PhotoRarity.RARE.englishCode,
+                    rateScore = 0.66f,
+                    dimensions = PhotoRatingDimensions(0.68f, 0.65f, 0.67f, 0.64f),
+                    comment = "画面层次舒展，质感克制耐看。",
+                    ratedAtMillis = 5600L,
+                ),
             )
-            assertEquals("scene_coffee_cup", attached.memories.first().badgeId)
-            assertEquals(1, attached.unlockedBadges.size)
-            assertEquals("scene_coffee_cup", attached.unlockedBadges.first().badgeId)
-
-            // 重复挂接同一徽章不得产生重复解锁记录
-            val attachedAgain = repo.attachBadge(
-                memoryId = "mem_fresh",
-                badgeId = "scene_coffee_cup",
-                unlockedAtMillis = 5900L,
-            )
-            assertEquals(1, attachedAgain.unlockedBadges.size)
+            assertEquals(PhotoRarity.RARE, rated.memories.first().rating?.resolvedRarity())
         } finally {
             tempDir.deleteRecursively()
         }
@@ -2112,9 +1825,9 @@ class LifeCameraUnitTest {
             lock.resolveAxis(totalDx = 8f, totalDy = 32f, touchSlopPx = slop),
         )
 
-        // 4. 向上滑动超过 touchSlop 且 |dy| >= |dx|：不误触发下拉，直接忽略
+        // 4. 向上滑动超过 touchSlop 且 |dy| > |dx|：锁定底部上滑暗房接触印相抽屉
         assertEquals(
-            com.lifecamera.app.ui.museum.GalleryGestureAxis.IGNORED,
+            com.lifecamera.app.ui.museum.GalleryGestureAxis.VERTICAL_PULL_UP,
             lock.resolveAxis(totalDx = 4f, totalDy = -34f, touchSlopPx = slop),
         )
     }
@@ -2349,67 +2062,6 @@ class LifeCameraUnitTest {
                 force = true,
             ),
         )
-
-        // 4. 3D 360° 徽章检视台：关联照片解析、活泼故事文案与 360° 角度标签
-        val memA = MemoryRecord(
-            id = "mem_coffee_1",
-            photoPath = "/tmp/coffee.jpg",
-            note = "早安拿铁",
-            location = "",
-            timestampMillis = 1_798_444_800_000L,
-            badgeId = "scn_002_morning_coffee",
-            stampText = "2026.12.29 · 35MM",
-        )
-        val badgeDirect = UnlockedBadge(
-            badgeId = "scn_002_morning_coffee",
-            unlockedAtMillis = 1_798_444_800_000L,
-            memoryId = "mem_coffee_1",
-        )
-        val badgeFallback = UnlockedBadge(
-            badgeId = "scn_002_morning_coffee",
-            unlockedAtMillis = 1_798_444_800_000L,
-            memoryId = "deleted_old_id",
-        )
-        val badgeOrphan = UnlockedBadge(
-            badgeId = "scn_999_missing",
-            unlockedAtMillis = 1_798_444_800_000L,
-            memoryId = "deleted_old_id",
-        )
-        assertEquals(
-            "mem_coffee_1",
-            com.lifecamera.app.ui.relicbox.BadgeInspectorContract.resolveLinkedMemoryId(badgeDirect, listOf(memA)),
-        )
-        assertEquals(
-            "mem_coffee_1",
-            com.lifecamera.app.ui.relicbox.BadgeInspectorContract.resolveLinkedMemoryId(badgeFallback, listOf(memA)),
-        )
-        assertEquals(
-            null,
-            com.lifecamera.app.ui.relicbox.BadgeInspectorContract.resolveLinkedMemoryId(badgeOrphan, listOf(memA)),
-        )
-
-        val momentWithStory = MomentDefinition(
-            id = "scn_002_morning_coffee",
-            title = "晨光咖啡",
-            rarity = "uncommon",
-            poeticInscription = "早安呀！阳光刚好晒到桌角，来一杯热乎乎的咖啡，元气满满开工啦 ☕️",
-        )
-        val momentBlankStory = momentWithStory.copy(poeticInscription = "   ")
-        assertEquals(
-            "早安呀！阳光刚好晒到桌角，来一杯热乎乎的咖啡，元气满满开工啦 ☕️",
-            com.lifecamera.app.ui.relicbox.BadgeInspectorContract.resolveStoryCopy(momentWithStory),
-        )
-        assertTrue(
-            com.lifecamera.app.ui.relicbox.BadgeInspectorContract.resolveStoryCopy(momentBlankStory).contains("晨光咖啡"),
-        )
-        assertEquals(
-            "360° 检视 · 正面浮雕 · 0°",
-            com.lifecamera.app.ui.relicbox.BadgeInspectorContract.formatRotationAngleLabel(360f),
-        )
-        assertEquals(
-            "360° 检视 · 背面铭文 · 180°",
-            com.lifecamera.app.ui.relicbox.BadgeInspectorContract.formatRotationAngleLabel(180f),
-        )
     }
 
     @Test
@@ -2422,13 +2074,35 @@ class LifeCameraUnitTest {
         val forbiddenTransitions = listOf("fadeIn(", "fadeOut(", "Crossfade(")
         val forbiddenTerms = listOf(
             "/100", "乌丝栏", "宣纸", "朱砂", "跋文", "展签", "入馆", "合匣", "徽章匣", "待发掘", "岁月", "拾光",
+            "我的徽章", "图鉴",
         )
-        val removedLegacySymbols = listOf("CurvedGalleryWallShader", "curvedGalleryWallOverlay", "CylindricalWallPhysics")
+        val removedLegacySymbols = listOf(
+            "CurvedGalleryWallShader",
+            "curvedGalleryWallOverlay",
+            "CylindricalWallPhysics",
+            "RelicBoxOverlay",
+            "SceneBadgeCeremonyOverlay",
+            "MedallionCoin",
+            "MuseumHeaderBrassBadgePill",
+            "BadgeRarity",
+            "SceneBadgeDecisionEngine",
+            "MomentManifestLoader",
+        )
 
-        assertFalse(
-            "旧圆柱墙面着色器文件必须彻底删除",
-            File("src/main/java/com/lifecamera/app/shaders/CurvedGalleryWallShader.kt").exists(),
+        val deletedLegacyFiles = listOf(
+            "src/main/java/com/lifecamera/app/shaders/CurvedGalleryWallShader.kt",
+            "src/main/java/com/lifecamera/app/ui/relicbox/RelicBoxOverlay.kt",
+            "src/main/java/com/lifecamera/app/ui/ceremony/SceneBadgeCeremonyOverlay.kt",
+            "src/main/java/com/lifecamera/app/shaders/BadgeCeremonyAuraShader.kt",
+            "src/main/java/com/lifecamera/app/ui/components/MedallionCoin.kt",
+            "src/main/java/com/lifecamera/app/shaders/MedallionShader.kt",
+            "src/main/java/com/lifecamera/app/data/MomentManifest.kt",
+            "src/main/java/com/lifecamera/app/data/BadgeRarity.kt",
+            "src/main/java/com/lifecamera/app/data/SceneBadgeDecisionEngine.kt",
         )
+        for (path in deletedLegacyFiles) {
+            assertFalse("已移除旧文件必须彻底删除: $path", File(path).exists())
+        }
 
         for (file in ktFiles) {
             val content = file.readText()
