@@ -1045,7 +1045,7 @@ object ImageFeatureExtractor {
         var orientation = ExifInterface.ORIENTATION_NORMAL
         var exifFocalMm = 0
         var exifAperture = 0f
-        runCatching {
+        runSuspendCatching {
             val exif = ExifInterface(file.absolutePath)
             orientation = exif.getAttributeInt(
                 ExifInterface.TAG_ORIENTATION,

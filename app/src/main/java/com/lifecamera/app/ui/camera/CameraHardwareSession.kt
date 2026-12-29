@@ -32,6 +32,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.lifecamera.app.data.DualPhotoCompositor
 import com.lifecamera.app.data.PhotoStorage
+import com.lifecamera.app.data.StructuredConcurrencyContract
+import com.lifecamera.app.data.runSuspendCatching
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -1123,13 +1125,15 @@ class CameraHardwareSession(
 
     fun releaseCurrentBinding() {
         bindingGuard.invalidate()
-        runCatching { boundProvider?.unbindAll() }
+        val providerToUnbind = boundProvider
+        boundProvider = null
         boundCamera = null
         boundSecondaryCamera = null
         imageCapture = null
         secondaryImageCapture = null
         boundOwner = CameraSurfaceOwner.NONE
         isCapturingDualStageTwo = false
+        runCatching { providerToUnbind?.unbindAll() }
         if (captureState != CameraCaptureState.IDLE) {
             resetCaptureOnError()
         }
@@ -1140,6 +1144,7 @@ class CameraHardwareSession(
 
     fun takePicture(
         context: Context,
+        scope: CoroutineScope,
         onSaved: (File) -> Unit,
         onError: () -> Unit,
         targetAspectRatio: Float = com.lifecamera.app.camera.ViewfinderAspectContract.PRO_ASPECT_RATIO,
@@ -1169,15 +1174,30 @@ class CameraHardwareSession(
                             return
                         }
                         markCaptureProcessing()
-                        CoroutineScope(Dispatchers.IO).launch {
-                            runCatching {
-                                PhotoStorage.cropCapturedPhotoToAspectRatio(
-                                    file = outFile,
-                                    targetAspectRatio = targetAspectRatio,
-                                    filmStyle = filmStyle,
-                                )
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    runSuspendCatching {
+                                        PhotoStorage.cropCapturedPhotoToAspectRatio(
+                                            file = outFile,
+                                            targetAspectRatio = targetAspectRatio,
+                                            filmStyle = filmStyle,
+                                        )
+                                    }
+                                }
+                                if (bindingGuard.isStale(captureGeneration)) {
+                                    runCatching { outFile.delete() }
+                                    resetCaptureOnError()
+                                    onError()
+                                } else {
+                                    onSaved(outFile)
+                                }
+                            } catch (t: Throwable) {
+                                runCatching { outFile.delete() }
+                                resetCaptureOnError()
+                                StructuredConcurrencyContract.rethrowIfCancellation(t)
+                                onError()
                             }
-                            mainExecutor.execute { onSaved(outFile) }
                         }
                     }
 
@@ -1224,6 +1244,7 @@ class CameraHardwareSession(
         if (dualCaptureCapability == DualCaptureCapability.SINGLE_FALLBACK) {
             takePicture(
                 context = context,
+                scope = scope,
                 onSaved = onSaved,
                 onError = onError,
                 targetAspectRatio = targetAspectRatio,
@@ -1295,7 +1316,7 @@ class CameraHardwareSession(
                     val provider = boundProvider
                     if (provider != null && primaryPreviewView != null && bindingGuard.isCurrent(captureGeneration)) {
                         sOk = withTimeoutOrNull(1400L) {
-                            runCatching {
+                            runSuspendCatching {
                                 val oppositeSelector = if (capturedPrimaryIsFront) {
                                     CameraSelector.DEFAULT_BACK_CAMERA
                                 } else {
@@ -1366,8 +1387,9 @@ class CameraHardwareSession(
                         onError()
                     }
                 }
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
                 resetCaptureOnError()
+                StructuredConcurrencyContract.rethrowIfCancellation(t)
                 onError()
             } finally {
                 isCapturingDualStageTwo = false
@@ -1382,13 +1404,20 @@ class CameraHardwareSession(
         capture: ImageCapture,
         outFile: File,
     ): Boolean = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation {
+            runCatching { outFile.delete() }
+        }
         val outputOptions = ImageCapture.OutputFileOptions.Builder(outFile).build()
         capture.takePicture(
             outputOptions,
             ContextCompat.getMainExecutor(context),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    if (cont.isActive) cont.resume(outFile.exists() && outFile.length() > 0L)
+                    if (cont.isActive) {
+                        cont.resume(outFile.exists() && outFile.length() > 0L)
+                    } else {
+                        runCatching { outFile.delete() }
+                    }
                 }
 
                 override fun onError(exception: ImageCaptureException) {

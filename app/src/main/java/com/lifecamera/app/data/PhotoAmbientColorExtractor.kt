@@ -62,7 +62,7 @@ object PhotoAmbientColorExtractor {
     suspend fun extractForMemory(memoryId: String, photoPath: String): PhotoAmbientPalette {
         cacheByMemoryId[memoryId]?.let { return it }
         val extracted = withContext(Dispatchers.Default) {
-            runCatching { decodeAndExtract(File(photoPath)) }.getOrNull()
+            runSuspendCatching { decodeAndExtract(File(photoPath)) }.getOrNull()
         } ?: FALLBACK_PALETTE
         putCached(memoryId, extracted)
         return extracted

@@ -467,13 +467,16 @@ fun MuseumExhibitDetailScreen(
         if (isExportingToGallery) return
         isExportingToGallery = true
         scope.launch {
-            val outcome = PhotoStorage.exportPhotoToSystemGallery(
-                context = context,
-                sourcePath = record.photoPath,
-                recordId = record.id,
-                capturedAtMillis = record.timestampMillis,
-            )
-            isExportingToGallery = false
+            val outcome = try {
+                PhotoStorage.exportPhotoToSystemGallery(
+                    context = context,
+                    sourcePath = record.photoPath,
+                    recordId = record.id,
+                    capturedAtMillis = record.timestampMillis,
+                )
+            } finally {
+                isExportingToGallery = false
+            }
             when (outcome) {
                 is PhotoExportOutcome.SavedToGallery -> {
                     tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.80f)
@@ -492,11 +495,14 @@ fun MuseumExhibitDetailScreen(
         if (isPreparingShare) return
         isPreparingShare = true
         scope.launch {
-            val shareUri = PhotoStorage.createShareablePhotoUri(
-                context = context,
-                sourcePath = record.photoPath,
-            )
-            isPreparingShare = false
+            val shareUri = try {
+                PhotoStorage.createShareablePhotoUri(
+                    context = context,
+                    sourcePath = record.photoPath,
+                )
+            } finally {
+                isPreparingShare = false
+            }
             if (shareUri == null) {
                 tactile.haptic(HapticCue.TICK)
                 showSpringFeedbackToast("原图暂时找不到了", isError = true)

@@ -96,7 +96,7 @@ object PhotoStorage {
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
 
-        val insertedUri = runCatching {
+        val insertedUri = runSuspendCatching {
             resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
         }.getOrNull() ?: return@withContext PhotoExportOutcome.Failed(
             reason = "mediastore_insert_failed",
@@ -106,8 +106,8 @@ object PhotoStorage {
         return@withContext try {
             val outStream = resolver.openOutputStream(insertedUri)
                 ?: error("无法打开 MediaStore 输出流")
-            sourceFile.inputStream().use { input ->
-                outStream.use { output ->
+            outStream.use { output ->
+                sourceFile.inputStream().use { input ->
                     val copiedBytes = input.copyTo(output)
                     output.flush()
                     require(copiedBytes > 0L) { "写入字节数为 0" }
@@ -124,6 +124,7 @@ object PhotoStorage {
             )
         } catch (t: Throwable) {
             runCatching { resolver.delete(insertedUri, null, null) }
+            StructuredConcurrencyContract.rethrowIfCancellation(t)
             PhotoExportOutcome.Failed(
                 reason = t.message ?: t.javaClass.simpleName,
                 userMessage = "存进相册失败了",
@@ -146,7 +147,7 @@ object PhotoStorage {
         val sourceFile = File(sourcePath)
         val authority = "${appCtx.packageName}.fileprovider"
 
-        runCatching {
+        runSuspendCatching {
             val canonicalSource = sourceFile.canonicalFile
             val canonicalPhotosDir = photosDir(appCtx).canonicalFile
             val canonicalShareDir = sharedPhotosCacheDir(appCtx).canonicalFile
@@ -170,7 +171,7 @@ object PhotoStorage {
                         output.flush()
                     }
                 }
-                if (cachedCopy.length() <= 0L) return@runCatching null
+                if (cachedCopy.length() <= 0L) return@runSuspendCatching null
                 cachedCopy
             }
 

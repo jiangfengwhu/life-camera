@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -281,7 +282,7 @@ object LocalAlbumRepository {
         val sortOrder = "${MediaStore.Images.Media.DATE_TAKEN} DESC, ${MediaStore.Images.Media.DATE_MODIFIED} DESC"
         val results = ArrayList<LocalAlbumPhoto>(safeLimit.coerceAtMost(256))
 
-        runCatching {
+        runSuspendCatching {
             context.contentResolver.query(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 projection,
@@ -306,6 +307,7 @@ object LocalAlbumRepository {
 
                 var loaded = 0
                 do {
+                    coroutineContext.ensureActive()
                     val mediaId = cursor.getLong(idCol)
                     val dateTaken = cursor.getLong(takenCol)
                     val dateModifiedSec = cursor.getLong(modifiedCol)

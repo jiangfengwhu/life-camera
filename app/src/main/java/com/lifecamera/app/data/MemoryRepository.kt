@@ -3,6 +3,7 @@ package com.lifecamera.app.data
 import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -264,32 +265,59 @@ class MemoryRepository(
         next
     }
 
-    // --- 严格运行在 Dispatchers.IO 的协程持久化接口 ---
+    // --- 严格运行在 Dispatchers.IO 的协程持久化接口（入口校验协程取消状态，绝不空转磁盘 IO） ---
 
-    suspend fun loadAsync(): PersistedStore = withContext(Dispatchers.IO) { load() }
+    suspend fun loadAsync(): PersistedStore = withContext(Dispatchers.IO) {
+        coroutineContext.ensureActive()
+        load()
+    }
 
-    suspend fun saveAsync(store: PersistedStore) = withContext(Dispatchers.IO) { save(store) }
+    suspend fun saveAsync(store: PersistedStore) = withContext(Dispatchers.IO) {
+        coroutineContext.ensureActive()
+        save(store)
+    }
 
     suspend fun addMemoryAsync(record: MemoryRecord): PersistedStore =
-        withContext(Dispatchers.IO) { addMemory(record) }
+        withContext(Dispatchers.IO) {
+            coroutineContext.ensureActive()
+            addMemory(record)
+        }
 
     suspend fun updateMemoryAsync(updated: MemoryRecord): PersistedStore =
-        withContext(Dispatchers.IO) { updateMemory(updated) }
+        withContext(Dispatchers.IO) {
+            coroutineContext.ensureActive()
+            updateMemory(updated)
+        }
 
     suspend fun updateFrameStyleAsync(memoryId: String, frameStyle: String, matTheme: String): PersistedStore =
-        withContext(Dispatchers.IO) { updateFrameStyle(memoryId, frameStyle, matTheme) }
+        withContext(Dispatchers.IO) {
+            coroutineContext.ensureActive()
+            updateFrameStyle(memoryId, frameStyle, matTheme)
+        }
 
     suspend fun updateRatingAsync(memoryId: String, rating: PhotoRating): PersistedStore =
-        withContext(Dispatchers.IO) { updateRating(memoryId, rating) }
+        withContext(Dispatchers.IO) {
+            coroutineContext.ensureActive()
+            updateRating(memoryId, rating)
+        }
 
     suspend fun deleteMemoryAsync(memoryId: String): PersistedStore =
-        withContext(Dispatchers.IO) { deleteMemory(memoryId) }
+        withContext(Dispatchers.IO) {
+            coroutineContext.ensureActive()
+            deleteMemory(memoryId)
+        }
 
     suspend fun updateSettingsAsync(settings: AppSettings): PersistedStore =
-        withContext(Dispatchers.IO) { updateSettings(settings) }
+        withContext(Dispatchers.IO) {
+            coroutineContext.ensureActive()
+            updateSettings(settings)
+        }
 
     suspend fun clearAllRecordsAsync(): PersistedStore =
-        withContext(Dispatchers.IO) { clearAllRecords() }
+        withContext(Dispatchers.IO) {
+            coroutineContext.ensureActive()
+            clearAllRecords()
+        }
 
     companion object {
         private const val PREFS_NAME = "life_camera_store_v1"

@@ -23,7 +23,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lifecamera.app.R
+import com.lifecamera.app.data.IdempotentResourceGuard
 import com.lifecamera.app.data.PhotoRarity
+import com.lifecamera.app.data.ResourceLifecycleController
+import com.lifecamera.app.data.ResourceLifecyclePhase
 import com.lifecamera.app.ui.motion.GyroTiltFilterContract
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
@@ -553,6 +556,14 @@ class TactileEngine(context: Context) {
     private val activeMechanicalTrack = AtomicReference<AudioTrack?>(null)
     private val activeChimeTrack = AtomicReference<AudioTrack?>(null)
     private val lastWheelTickMs = AtomicLong(0L)
+    private val releaseGuard = IdempotentResourceGuard()
+    private val lifecycleController = ResourceLifecycleController(ResourceLifecyclePhase.ACTIVE)
+
+    val isReleased: Boolean
+        get() = releaseGuard.isReleased || lifecycleController.isDisposed
+
+    val lifecyclePhase: ResourceLifecyclePhase
+        get() = lifecycleController.phase
 
     private val pcmBank: TactilePcmBank by lazy { TactilePcmBank() }
 
@@ -589,14 +600,33 @@ class TactileEngine(context: Context) {
     init {
         // 后台预热预合成 PCM 缓冲池，确保主线程零卡顿与首次交互低延迟
         runCatching {
-            audioSynthExecutor.execute {
-                runCatching { pcmBank }
+            if (!audioSynthExecutor.isShutdown) {
+                audioSynthExecutor.execute {
+                    if (isReleased) return@execute
+                    runCatching { pcmBank }
+                }
             }
         }
     }
 
+    /**
+     * 退后台 / 暂停态释放瞬态播放中的 AudioTrack，保留引擎可恢复性（幂等防重入）。
+     */
+    fun onPause() {
+        lifecycleController.onPause {
+            releaseTransientAudioTracks()
+        }
+    }
+
+    /**
+     * 回到前台恢复音频与触觉活跃态（若已 [release] 销毁则严格拒绝恢复）。
+     */
+    fun onResume() {
+        lifecycleController.onResume()
+    }
+
     fun play(sound: MechanicalSound, volume: Float = 0.85f, rate: Float = 1.0f) {
-        if (!soundEnabled) return
+        if (!soundEnabled || !lifecycleController.isActive || isReleased) return
         val pool = soundPool ?: return
         val id = soundIds[sound] ?: return
         if (id != 0) {
@@ -607,7 +637,7 @@ class TactileEngine(context: Context) {
     }
 
     fun haptic(cue: HapticCue) {
-        if (!hapticsEnabled) return
+        if (!hapticsEnabled || !lifecycleController.isActive || isReleased) return
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
         runCatching {
@@ -799,13 +829,15 @@ class TactileEngine(context: Context) {
      * 并协同 Android 13+ VibrationEffect.Composition 多段复合触觉。
      */
     fun playRatingChimeCue(rarity: PhotoRarity) {
+        if (!lifecycleController.isActive || isReleased) return
         if (hapticsEnabled) {
             playRarityHapticComposition(rarity)
         }
-        if (soundEnabled) {
+        if (soundEnabled && !audioSynthExecutor.isShutdown) {
             play(MechanicalSound.BRASS_STAMP_THUD, volume = 0.62f, rate = 0.96f + rarity.ordinal * 0.03f)
             runCatching {
                 audioSynthExecutor.execute {
+                    if (!lifecycleController.isActive || isReleased) return@execute
                     runCatching {
                         val pcm = synthesizeMetallicChordPcm(rarity)
                         playStaticPcm(pcm, activeChimeTrack, volume = 0.76f)
@@ -895,11 +927,13 @@ class TactileEngine(context: Context) {
         volume: Float,
         crossinline provider: () -> ShortArray,
     ) {
+        if (!lifecycleController.isActive || isReleased || audioSynthExecutor.isShutdown) return
         runCatching {
             audioSynthExecutor.execute {
+                if (!lifecycleController.isActive || isReleased) return@execute
                 runCatching {
                     val samples = provider()
-                    if (samples.isNotEmpty()) {
+                    if (samples.isNotEmpty() && lifecycleController.isActive && !isReleased) {
                         playStaticPcm(samples, trackSlot, volume)
                     }
                 }
@@ -912,6 +946,7 @@ class TactileEngine(context: Context) {
         trackSlot: AtomicReference<AudioTrack?>,
         volume: Float,
     ) {
+        if (!lifecycleController.isActive || isReleased) return
         val bufferBytes = samples.size * 2
         if (bufferBytes <= 0) return
         val track = AudioTrack.Builder()
@@ -932,10 +967,22 @@ class TactileEngine(context: Context) {
             .setBufferSizeInBytes(bufferBytes)
             .build()
 
+        if (!lifecycleController.isActive || isReleased) {
+            runCatching { track.release() }
+            return
+        }
+
         val prev = trackSlot.getAndSet(track)
         runCatching {
             prev?.stop()
             prev?.release()
+        }
+
+        if (isReleased) {
+            if (trackSlot.compareAndSet(track, null)) {
+                runCatching { track.release() }
+            }
+            return
         }
 
         track.write(samples, 0, samples.size)
@@ -943,8 +990,7 @@ class TactileEngine(context: Context) {
         track.play()
     }
 
-    fun release() {
-        runCatching { soundPool?.release() }
+    private fun releaseTransientAudioTracks() {
         activeMechanicalTrack.getAndSet(null)?.let { track ->
             runCatching {
                 track.stop()
@@ -957,7 +1003,20 @@ class TactileEngine(context: Context) {
                 track.release()
             }
         }
-        runCatching { audioSynthExecutor.shutdownNow() }
+    }
+
+    /**
+     * 幂等释放全部底层音频资源与合成线程池：
+     * 无论被 `onDestroy`、`onDispose` 或并发路径调用多少次，底层 `SoundPool`/`AudioTrack`/`Executor` 精确仅释放一次。
+     */
+    fun release() {
+        releaseGuard.releaseOnce {
+            lifecycleController.onDispose {
+                runCatching { soundPool?.release() }
+                releaseTransientAudioTracks()
+                runCatching { audioSynthExecutor.shutdownNow() }
+            }
+        }
     }
 
     companion object {
@@ -1140,9 +1199,12 @@ fun rememberGyroTilt(enabled: Boolean): State<Offset> {
             registerSensorIfNeeded()
         }
 
+        val disposeGuard = IdempotentResourceGuard()
         onDispose {
-            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
-            unregisterSensorAndReset()
+            disposeGuard.releaseOnce {
+                lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+                unregisterSensorAndReset()
+            }
         }
     }
 
