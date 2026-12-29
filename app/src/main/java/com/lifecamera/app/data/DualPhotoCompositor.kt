@@ -9,17 +9,17 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import androidx.exifinterface.media.ExifInterface
+import com.lifecamera.app.camera.ViewfinderAspectContract
+import com.lifecamera.app.camera.ViewfinderCropRect
 import com.lifecamera.app.ui.camera.DualCameraContract
 import com.lifecamera.app.ui.camera.DualLayoutShape
+import com.lifecamera.app.ui.camera.DualViewportRect
 import com.lifecamera.app.ui.camera.PipAnchor
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -37,11 +37,259 @@ data class CenterCropRect(
 }
 
 /**
- * 同框高清合成管线纯数学契约（支持 JVM 单测校验）。
+ * 双摄成片光学玻璃镜框与分屏隔断分辨率自适应参数（纯 Kotlin，JVM 可单测）：
+ * - 按 `min(outputWidth, outputHeight) / 360dp` 严格等比换算，确保 `1080px` / `2048px` / `3000px` / `4000px`
+ *   不同分辨率成片均保持与第 6 轮实时取景器像素级一致的精致光学比例，绝不糊成粗黑边。
+ */
+data class DualOpticalFrameMetrics(
+    val pxPerDp: Float,
+    val outerRimPx: Float,
+    val innerSeamPx: Float,
+    val ambientShadowExpandPx: Float,
+    val ambientShadowOffsetYPx: Float,
+    val ambientShadowLayers: Int,
+    val contactShadowExpandPx: Float,
+    val contactShadowOffsetYPx: Float,
+    val topGrazingHeightRatio: Float,
+    val splitDividerTotalPx: Float,
+    val splitOpticalBarPx: Float,
+)
+
+/**
+ * 双摄成片完整几何布局快照（纯 Kotlin，JVM 可单测）：
+ * 统一描述主图居中无畸变裁剪区、5 种双摄形态（3 种 PiP + 2 种 50/50 分屏）与四角锚点精确坐标及光学边框参数。
+ */
+data class DualCompositeLayout(
+    val outputWidth: Int,
+    val outputHeight: Int,
+    val primaryCropRect: ViewfinderCropRect,
+    val shape: DualLayoutShape,
+    val anchor: PipAnchor,
+    val pipRect: DualViewportRect?,
+    val pipCornerRadiusPx: Float,
+    val splitPrimaryRect: DualViewportRect?,
+    val splitSecondaryRect: DualViewportRect?,
+    val splitDividerRect: DualViewportRect?,
+    val opticalMetrics: DualOpticalFrameMetrics,
+)
+
+/**
+ * 双摄光学玻璃镜框成片几何与光学参数纯 Kotlin 契约（支持 JVM 全维度单元测试）。
+ */
+object DualCompositeGeometryContract {
+    const val REFERENCE_SHORT_EDGE_DP: Float = 360f
+    const val AMBIENT_SHADOW_LAYERS: Int = 5
+    const val TOP_GRAZING_HEIGHT_RATIO: Float = 0.42f
+    const val CONTACT_ELEVATION_DP: Float = 3.5f
+
+    /**
+     * 计算主图按目标纵横比（Pico `1:1` / Pro `3:4`）居中无畸变裁剪矩形（严格复用 [ViewfinderAspectContract]）。
+     */
+    fun computePrimaryCropRect(
+        srcWidth: Int,
+        srcHeight: Int,
+        targetAspectRatio: Float,
+    ): ViewfinderCropRect {
+        return ViewfinderAspectContract.computeCenterCropRect(
+            srcWidth = srcWidth,
+            srcHeight = srcHeight,
+            targetAspectRatio = targetAspectRatio,
+        )
+    }
+
+    /**
+     * 按成片输出尺寸等比换算双层光学边框（外层 `0.75dp` 冷银掠射 + 内层 `1.0dp` 深暗装配缝）、
+     * 双层投影（环境扩散影 + 近场接触影）及 50/50 阳极氧化分屏隔断条像素宽度。
+     */
+    fun computeOpticalFrameMetrics(
+        outputWidth: Int,
+        outputHeight: Int,
+    ): DualOpticalFrameMetrics {
+        val shortEdge = min(outputWidth.coerceAtLeast(1), outputHeight.coerceAtLeast(1)).toFloat()
+        val pxPerDp = (shortEdge / REFERENCE_SHORT_EDGE_DP).coerceAtLeast(0.5f)
+        val outerRimPx = (DualCameraContract.PIP_OUTER_RIM_DP * pxPerDp).coerceAtLeast(1.0f)
+        val innerSeamPx = (DualCameraContract.PIP_INNER_SEAM_DP * pxPerDp).coerceAtLeast(1.25f)
+        val ambientExpandPx = (DualCameraContract.PIP_REST_ELEVATION_DP * pxPerDp * 0.72f).coerceAtLeast(4.0f)
+        val ambientOffsetYPx = (DualCameraContract.PIP_REST_ELEVATION_DP * pxPerDp * 0.36f).coerceAtLeast(2.0f)
+        val contactExpandPx = (CONTACT_ELEVATION_DP * pxPerDp * 0.65f).coerceAtLeast(2.0f)
+        val contactOffsetYPx = (CONTACT_ELEVATION_DP * pxPerDp * 0.42f).coerceAtLeast(1.0f)
+        val splitOpticalBarPx = (DualCameraContract.SPLIT_OPTICAL_BAR_DP * pxPerDp).coerceAtLeast(1.5f)
+        val splitDividerTotalPx = (DualCameraContract.SPLIT_DIVIDER_DP * pxPerDp).coerceAtLeast(splitOpticalBarPx + 1.0f)
+
+        return DualOpticalFrameMetrics(
+            pxPerDp = pxPerDp,
+            outerRimPx = outerRimPx,
+            innerSeamPx = innerSeamPx,
+            ambientShadowExpandPx = ambientExpandPx,
+            ambientShadowOffsetYPx = ambientOffsetYPx,
+            ambientShadowLayers = AMBIENT_SHADOW_LAYERS,
+            contactShadowExpandPx = contactExpandPx,
+            contactShadowOffsetYPx = contactOffsetYPx,
+            topGrazingHeightRatio = TOP_GRAZING_HEIGHT_RATIO,
+            splitDividerTotalPx = splitDividerTotalPx,
+            splitOpticalBarPx = splitOpticalBarPx,
+        )
+    }
+
+    /**
+     * 基于原始主图尺寸与目标纵横比计算完整成片合成布局（自动限制长边不超过 [maxLongEdge] 防 OOM）。
+     */
+    fun computeLayout(
+        primaryWidth: Int,
+        primaryHeight: Int,
+        shape: DualLayoutShape,
+        anchor: PipAnchor,
+        targetAspectRatio: Float? = null,
+        maxLongEdge: Int = DualPhotoCompositorContract.MAX_OUTPUT_LONG_EDGE,
+    ): DualCompositeLayout {
+        val safeW = primaryWidth.coerceAtLeast(1)
+        val safeH = primaryHeight.coerceAtLeast(1)
+        val effectiveAspect = if (targetAspectRatio != null && targetAspectRatio > 0.01f) {
+            targetAspectRatio
+        } else {
+            safeW.toFloat() / safeH.toFloat()
+        }
+        val primaryCrop = computePrimaryCropRect(safeW, safeH, effectiveAspect)
+        val (outW, outH) = DualPhotoCompositorContract.computeOutputDimensions(
+            primaryWidth = safeW,
+            primaryHeight = safeH,
+            maxLongEdge = maxLongEdge,
+            targetAspectRatio = targetAspectRatio,
+        )
+        return buildLayoutForResolvedDimensions(
+            outputWidth = outW,
+            outputHeight = outH,
+            primaryCropRect = primaryCrop,
+            shape = shape,
+            anchor = anchor,
+        )
+    }
+
+    /**
+     * 直接针对指定输出分辨率（例如 `1080x1080`、`3000x4000`）计算完整几何与光学布局，便于跨分辨率精度校验。
+     */
+    fun computeLayoutForOutputSize(
+        outputWidth: Int,
+        outputHeight: Int,
+        shape: DualLayoutShape,
+        anchor: PipAnchor,
+    ): DualCompositeLayout {
+        val safeW = outputWidth.coerceAtLeast(1)
+        val safeH = outputHeight.coerceAtLeast(1)
+        val crop = ViewfinderCropRect(left = 0, top = 0, right = safeW, bottom = safeH)
+        return buildLayoutForResolvedDimensions(
+            outputWidth = safeW,
+            outputHeight = safeH,
+            primaryCropRect = crop,
+            shape = shape,
+            anchor = anchor,
+        )
+    }
+
+    /**
+     * 计算副图进入目标区域（PiP 悬浮窗或 50/50 分屏副半幅）时的无畸变居中裁切源矩形。
+     */
+    fun computeSecondaryCropRect(
+        secondaryWidth: Int,
+        secondaryHeight: Int,
+        layout: DualCompositeLayout,
+    ): CenterCropRect {
+        val targetRect = if (layout.shape.isSplit) {
+            layout.splitSecondaryRect ?: DualViewportRect(0f, 0f, layout.outputWidth.toFloat(), layout.outputHeight.toFloat())
+        } else {
+            layout.pipRect ?: DualViewportRect(0f, 0f, layout.outputWidth.toFloat(), layout.outputHeight.toFloat())
+        }
+        return DualPhotoCompositorContract.computeCenterCropSourceRect(
+            srcWidth = secondaryWidth,
+            srcHeight = secondaryHeight,
+            dstWidth = targetRect.width,
+            dstHeight = targetRect.height,
+        )
+    }
+
+    private fun buildLayoutForResolvedDimensions(
+        outputWidth: Int,
+        outputHeight: Int,
+        primaryCropRect: ViewfinderCropRect,
+        shape: DualLayoutShape,
+        anchor: PipAnchor,
+    ): DualCompositeLayout {
+        val optical = computeOpticalFrameMetrics(outputWidth, outputHeight)
+        val outWf = outputWidth.toFloat()
+        val outHf = outputHeight.toFloat()
+
+        return if (shape.isSplit) {
+            val (firstRect, secondRect) = DualCameraContract.computeSplitRects(
+                shape = shape,
+                containerWidth = outWf,
+                containerHeight = outHf,
+                dividerPx = optical.splitDividerTotalPx,
+            )
+            val dividerRect = if (shape == DualLayoutShape.SPLIT_HORIZONTAL) {
+                DualViewportRect(
+                    left = firstRect.right,
+                    top = 0f,
+                    width = (secondRect.left - firstRect.right).coerceAtLeast(0f),
+                    height = outHf,
+                )
+            } else {
+                DualViewportRect(
+                    left = 0f,
+                    top = firstRect.bottom,
+                    width = outWf,
+                    height = (secondRect.top - firstRect.bottom).coerceAtLeast(0f),
+                )
+            }
+            DualCompositeLayout(
+                outputWidth = outputWidth,
+                outputHeight = outputHeight,
+                primaryCropRect = primaryCropRect,
+                shape = shape,
+                anchor = anchor,
+                pipRect = null,
+                pipCornerRadiusPx = 0f,
+                splitPrimaryRect = firstRect,
+                splitSecondaryRect = secondRect,
+                splitDividerRect = dividerRect,
+                opticalMetrics = optical,
+            )
+        } else {
+            val safeSide = outWf * DualPhotoCompositorContract.PIP_SAFE_SIDE_RATIO
+            val safeTop = outHf * DualPhotoCompositorContract.PIP_SAFE_TOP_RATIO
+            val safeBottom = outHf * DualPhotoCompositorContract.PIP_SAFE_BOTTOM_RATIO
+            val pipRect = DualCameraContract.computePipRect(
+                shape = shape,
+                anchor = anchor,
+                containerWidth = outWf,
+                containerHeight = outHf,
+                safeTop = safeTop,
+                safeBottom = safeBottom,
+                safeSide = safeSide,
+            )
+            val cornerRadius = min(pipRect.width, pipRect.height) * shape.pipCornerRatio
+            DualCompositeLayout(
+                outputWidth = outputWidth,
+                outputHeight = outputHeight,
+                primaryCropRect = primaryCropRect,
+                shape = shape,
+                anchor = anchor,
+                pipRect = pipRect,
+                pipCornerRadiusPx = cornerRadius,
+                splitPrimaryRect = null,
+                splitSecondaryRect = null,
+                splitDividerRect = null,
+                opticalMetrics = optical,
+            )
+        }
+    }
+}
+
+/**
+ * 同框高清合成管线纯数学契约（支持 JVM 单测校验，向后兼容既有测试调用）。
  */
 object DualPhotoCompositorContract {
     const val MAX_OUTPUT_LONG_EDGE: Int = 2048
-    const val JPEG_QUALITY: Int = 94
+    const val JPEG_QUALITY: Int = 95
     const val REFERENCE_VIEWPORT_WIDTH_DP: Float = 360f
     const val PIP_SAFE_SIDE_RATIO: Float = 0.045f
     const val PIP_SAFE_TOP_RATIO: Float = 0.055f
@@ -59,7 +307,7 @@ object DualPhotoCompositorContract {
         val rawW = primaryWidth.coerceAtLeast(1)
         val rawH = primaryHeight.coerceAtLeast(1)
         val (w, h) = if (targetAspectRatio != null && targetAspectRatio > 0.01f) {
-            val crop = com.lifecamera.app.camera.ViewfinderAspectContract.computeCenterCropRect(
+            val crop = ViewfinderAspectContract.computeCenterCropRect(
                 srcWidth = rawW,
                 srcHeight = rawH,
                 targetAspectRatio = targetAspectRatio,
@@ -117,17 +365,18 @@ object DualPhotoCompositorContract {
 }
 
 /**
- * 高清前后置同框成片合成器（ARGB_8888）：
- * - 严格按当前 [DualLayoutShape]、[PipAnchor] 与主副镜头朝向合成单张成片；
- * - 前置镜头自动水平镜像保证所见即所得；
- * - PiP 模式带柔和投影与 1.5dp 等比 CNC 金属高光细边框；
- * - 分屏模式带 2dp 等比深黑精密分隔线；
- * - 保留真实 EXIF 35mm 等效焦段与拍摄时间戳。
+ * 双摄成片光学玻璃镜框合成引擎 v2（ARGB_8888）：
+ * - 100% WYSIWYG：主图严格按 Pico `1:1` / Pro `3:4` 居中无畸变裁剪，5 种形态与四角锚点像素级对齐实时取景器；
+ * - 实体光学玻璃镜框：PiP 渲染双层柔和投影（扩散环境影 + 近场接触影）+ 顶部冷银光学掠射微光 + 内层 `1.0dp`
+ *   等比深暗装配缝 + 外层 `0.75dp` 等比顶亮底暗冷银金属掠射描边；
+ * - 精密 50/50 分屏：绘制黑曜石微衬缝与居中 `1.0dp` 阳极氧化暗金/黑曜石光学隔断条；
+ * - EXIF 完整保真：无损复制主摄完整摄影/机身/GPS EXIF 元数据并将 `TAG_ORIENTATION` 规范化为 `ORIENTATION_NORMAL`；
+ * - 防 OOM 严格资源管理：全部中间 `Bitmap` 均在 `try / finally` 中检查 `!isRecycled` 安全回收。
  */
 object DualPhotoCompositor {
 
     /**
-     * 解码主副文件（若副文件为空或损坏，自动对主图水平镜像并微裁切兜底），合成高清 JPEG 并写入 EXIF。
+     * 解码主副文件（若副文件为空或损坏，自动对主图水平镜像并微裁切兜底），合成光学镜框高清 JPEG 并无损保留主摄 EXIF。
      */
     fun composeAndSave(
         context: Context,
@@ -141,51 +390,83 @@ object DualPhotoCompositor {
         timestampMillis: Long = System.currentTimeMillis(),
         targetAspectRatio: Float? = null,
     ): File? {
+        // 先提取主图完整 EXIF（包含焦距/光圈/ISO/快门/机身/镜头/时间/GPS）
+        val sourceExifAttributes = PhotoStorage.readPreservedExifAttributes(primaryFile)
+        val normalizedExifAttributes = PhotoStorage.normalizePreservedExifAttributes(
+            sourceAttributes = sourceExifAttributes,
+            fallbackFocalLengthMm = focalLengthMm,
+            fallbackTimestampMillis = timestampMillis,
+        )
+
         val primaryBitmap = decodeNormalizedBitmap(
             file = primaryFile,
             maxLongEdge = DualPhotoCompositorContract.MAX_OUTPUT_LONG_EDGE,
         ) ?: return null
 
-        val secondaryRaw = secondaryFile?.takeIf { it.exists() && it.length() > 0L }?.let {
-            decodeNormalizedBitmap(it, maxLongEdge = DualPhotoCompositorContract.MAX_OUTPUT_LONG_EDGE)
-        }
-        val secondaryBitmap = secondaryRaw ?: createMirroredFallbackBitmap(primaryBitmap)
-        val effectiveSecondaryMirror = if (secondaryRaw != null) {
-            DualPhotoCompositorContract.shouldMirrorHorizontally(secondaryIsFront)
-        } else {
-            false // 兜底图本身已完成水平镜像与微裁切
-        }
+        var secondaryBitmap: Bitmap? = null
+        var composed: Bitmap? = null
+        try {
+            val secondaryRaw = secondaryFile?.takeIf { it.exists() && it.length() > 0L }?.let {
+                decodeNormalizedBitmap(it, maxLongEdge = DualPhotoCompositorContract.MAX_OUTPUT_LONG_EDGE)
+            }
+            secondaryBitmap = secondaryRaw ?: createMirroredFallbackBitmap(primaryBitmap)
+            val effectiveSecondaryMirror = if (secondaryRaw != null) {
+                DualPhotoCompositorContract.shouldMirrorHorizontally(secondaryIsFront)
+            } else {
+                false // 兜底图本身已完成水平镜像与微裁切
+            }
 
-        val composed = composeBitmaps(
-            primary = primaryBitmap,
-            secondary = secondaryBitmap,
-            shape = shape,
-            anchor = anchor,
-            mirrorPrimary = DualPhotoCompositorContract.shouldMirrorHorizontally(primaryIsFront),
-            mirrorSecondary = effectiveSecondaryMirror,
-            targetAspectRatio = targetAspectRatio,
-        )
-
-        if (secondaryBitmap !== primaryBitmap) {
-            secondaryBitmap.recycle()
+            composed = composeBitmaps(
+                primary = primaryBitmap,
+                secondary = secondaryBitmap,
+                shape = shape,
+                anchor = anchor,
+                mirrorPrimary = DualPhotoCompositorContract.shouldMirrorHorizontally(primaryIsFront),
+                mirrorSecondary = effectiveSecondaryMirror,
+                targetAspectRatio = targetAspectRatio,
+            )
+        } catch (_: Throwable) {
+            composed?.let { if (!it.isRecycled) it.recycle() }
+            return null
+        } finally {
+            secondaryBitmap?.let { sec ->
+                if (sec !== primaryBitmap && !sec.isRecycled) sec.recycle()
+            }
+            if (!primaryBitmap.isRecycled) primaryBitmap.recycle()
         }
-        primaryBitmap.recycle()
 
         val outFile = PhotoStorage.createCaptureFile(context)
-        val saved = runCatching {
-            outFile.outputStream().use { out ->
-                composed.compress(Bitmap.CompressFormat.JPEG, DualPhotoCompositorContract.JPEG_QUALITY, out)
+        val tempFile = File(outFile.parentFile ?: outFile.absoluteFile.parentFile, "${outFile.name}.dual.tmp")
+        val saved = try {
+            val compressed = runCatching {
+                tempFile.outputStream().use { out ->
+                    composed.compress(Bitmap.CompressFormat.JPEG, DualPhotoCompositorContract.JPEG_QUALITY, out)
+                }
+            }.getOrDefault(false)
+            if (!compressed || !tempFile.exists() || tempFile.length() <= 0L) {
+                runCatching { tempFile.delete() }
+                false
+            } else {
+                PhotoStorage.writeExifAttributes(tempFile, normalizedExifAttributes)
+                if (!tempFile.renameTo(outFile)) {
+                    tempFile.copyTo(outFile, overwrite = true)
+                    runCatching { tempFile.delete() }
+                }
+                outFile.exists() && outFile.length() > 0L
             }
-            writeExifMetadata(outFile, focalLengthMm, timestampMillis)
-            outFile.length() > 0L
-        }.getOrDefault(false)
-        composed.recycle()
+        } catch (_: Throwable) {
+            runCatching { tempFile.delete() }
+            runCatching { outFile.delete() }
+            false
+        } finally {
+            if (!composed.isRecycled) composed.recycle()
+        }
 
         return if (saved) outFile else null
     }
 
     /**
-     * 在高质量 ARGB_8888 画布上按当前布局合成主副位图。
+     * 在高质量 ARGB_8888 画布上按当前布局与光学玻璃镜框规格合成主副位图。
      */
     fun composeBitmaps(
         primary: Bitmap,
@@ -196,158 +477,111 @@ object DualPhotoCompositor {
         mirrorSecondary: Boolean,
         targetAspectRatio: Float? = null,
     ): Bitmap {
-        val (outW, outH) = DualPhotoCompositorContract.computeOutputDimensions(
+        val layout = DualCompositeGeometryContract.computeLayout(
             primaryWidth = primary.width,
             primaryHeight = primary.height,
+            shape = shape,
+            anchor = anchor,
             targetAspectRatio = targetAspectRatio,
         )
+        val outW = layout.outputWidth
+        val outH = layout.outputHeight
+        val optical = layout.opticalMetrics
+
         val output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(output)
-        canvas.drawColor(Color.parseColor("#08080A"))
+        try {
+            val canvas = Canvas(output)
+            canvas.drawColor(Color.parseColor("#060609"))
 
-        val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
 
-        if (shape.isSplit) {
-            val dividerPx = DualPhotoCompositorContract.computeProportionalStrokePx(
-                outputWidth = outW,
-                baseDp = DualCameraContract.SPLIT_DIVIDER_DP,
-            )
-            val (firstRect, secondRect) = DualCameraContract.computeSplitRects(
-                shape = shape,
-                containerWidth = outW.toFloat(),
-                containerHeight = outH.toFloat(),
-                dividerPx = dividerPx,
-            )
-            drawCenterCroppedBitmap(
-                canvas = canvas,
-                bitmap = primary,
-                dst = RectF(firstRect.left, firstRect.top, firstRect.right, firstRect.bottom),
-                mirrorHorizontal = mirrorPrimary,
-                paint = bitmapPaint,
-            )
-            drawCenterCroppedBitmap(
-                canvas = canvas,
-                bitmap = secondary,
-                dst = RectF(secondRect.left, secondRect.top, secondRect.right, secondRect.bottom),
-                mirrorHorizontal = mirrorSecondary,
-                paint = bitmapPaint,
-            )
-            // 深黑精密分隔线与微弱金属边光
-            val seamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#08080A")
-                style = Paint.Style.FILL
-            }
-            if (shape == DualLayoutShape.SPLIT_HORIZONTAL) {
-                canvas.drawRect(firstRect.right, 0f, secondRect.left, outH.toFloat(), seamPaint)
-            } else {
-                canvas.drawRect(0f, firstRect.bottom, outW.toFloat(), secondRect.top, seamPaint)
-            }
-        } else {
-            // 1. 满幅绘制主画面
-            drawCenterCroppedBitmap(
-                canvas = canvas,
-                bitmap = primary,
-                dst = RectF(0f, 0f, outW.toFloat(), outH.toFloat()),
-                mirrorHorizontal = mirrorPrimary,
-                paint = bitmapPaint,
-            )
+            if (shape.isSplit) {
+                val firstRect = layout.splitPrimaryRect!!
+                val secondRect = layout.splitSecondaryRect!!
+                val dividerRect = layout.splitDividerRect!!
 
-            // 2. 计算 PiP 副窗坐标与形状路径
-            val safeSide = outW * DualPhotoCompositorContract.PIP_SAFE_SIDE_RATIO
-            val safeTop = outH * DualPhotoCompositorContract.PIP_SAFE_TOP_RATIO
-            val safeBottom = outH * DualPhotoCompositorContract.PIP_SAFE_BOTTOM_RATIO
-            val pip = DualCameraContract.computePipRect(
-                shape = shape,
-                anchor = anchor,
-                containerWidth = outW.toFloat(),
-                containerHeight = outH.toFloat(),
-                safeTop = safeTop,
-                safeBottom = safeBottom,
-                safeSide = safeSide,
-            )
-            val pipRectF = RectF(pip.left, pip.top, pip.right, pip.bottom)
-            val cornerRadius = min(pip.width, pip.height) * shape.pipCornerRatio
-            val clipPath = Path().apply {
-                if (shape == DualLayoutShape.CIRCLE) {
-                    addOval(pipRectF, Path.Direction.CW)
-                } else {
-                    addRoundRect(pipRectF, cornerRadius, cornerRadius, Path.Direction.CW)
-                }
-            }
-
-            // 3. 柔和景深阴影（多层扩散，零生硬黑边）
-            val shadowUnit = DualPhotoCompositorContract.computeProportionalStrokePx(outW, baseDp = 2.5f)
-            val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-            for (layer in 4 downTo 1) {
-                val expand = shadowUnit * layer * 0.65f
-                val dy = shadowUnit * layer * 0.55f
-                val alpha = (26 - layer * 5).coerceAtLeast(6)
-                shadowPaint.color = Color.argb(alpha, 5, 5, 8)
-                val sRect = RectF(
-                    pipRectF.left - expand,
-                    pipRectF.top - expand * 0.4f + dy,
-                    pipRectF.right + expand,
-                    pipRectF.bottom + expand + dy,
+                drawCenterCroppedBitmap(
+                    canvas = canvas,
+                    bitmap = primary,
+                    dst = RectF(firstRect.left, firstRect.top, firstRect.right, firstRect.bottom),
+                    mirrorHorizontal = mirrorPrimary,
+                    paint = bitmapPaint,
                 )
-                if (shape == DualLayoutShape.CIRCLE) {
-                    canvas.drawOval(sRect, shadowPaint)
-                } else {
-                    canvas.drawRoundRect(sRect, cornerRadius + expand * 0.5f, cornerRadius + expand * 0.5f, shadowPaint)
+                drawCenterCroppedBitmap(
+                    canvas = canvas,
+                    bitmap = secondary,
+                    dst = RectF(secondRect.left, secondRect.top, secondRect.right, secondRect.bottom),
+                    mirrorHorizontal = mirrorSecondary,
+                    paint = bitmapPaint,
+                )
+                drawAnodizedSplitDivider(
+                    canvas = canvas,
+                    shape = shape,
+                    dividerRect = RectF(dividerRect.left, dividerRect.top, dividerRect.right, dividerRect.bottom),
+                    optical = optical,
+                )
+            } else {
+                // 1. 满幅无畸变绘制主画面（严格符合 1:1 / 3:4 所见即所得比例）
+                drawCenterCroppedBitmap(
+                    canvas = canvas,
+                    bitmap = primary,
+                    dst = RectF(0f, 0f, outW.toFloat(), outH.toFloat()),
+                    mirrorHorizontal = mirrorPrimary,
+                    paint = bitmapPaint,
+                )
+
+                val pip = layout.pipRect!!
+                val pipRectF = RectF(pip.left, pip.top, pip.right, pip.bottom)
+                val cornerRadius = layout.pipCornerRadiusPx
+                val clipPath = Path().apply {
+                    if (shape == DualLayoutShape.CIRCLE) {
+                        addOval(pipRectF, Path.Direction.CW)
+                    } else {
+                        addRoundRect(pipRectF, cornerRadius, cornerRadius, Path.Direction.CW)
+                    }
                 }
-            }
 
-            // 4. 异形裁切并绘制副画面
-            canvas.save()
-            canvas.clipPath(clipPath)
-            drawCenterCroppedBitmap(
-                canvas = canvas,
-                bitmap = secondary,
-                dst = pipRectF,
-                mirrorHorizontal = mirrorSecondary,
-                paint = bitmapPaint,
-            )
-            canvas.restore()
+                // 2. 双层真实光学投影（柔和扩散环境影 + 紧凑近场接触影）
+                drawDualLayerOpticalShadow(
+                    canvas = canvas,
+                    shape = shape,
+                    pipRectF = pipRectF,
+                    cornerRadius = cornerRadius,
+                    optical = optical,
+                )
 
-            // 5. 1.5dp 等比 CNC 金属高光细边框
-            val borderStrokePx = DualPhotoCompositorContract.computeProportionalStrokePx(
-                outputWidth = outW,
-                baseDp = DualCameraContract.PIP_BORDER_DP,
-            )
-            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = borderStrokePx
-                shader = LinearGradient(
-                    pipRectF.left,
-                    pipRectF.top,
-                    pipRectF.right,
-                    pipRectF.bottom,
-                    intArrayOf(
-                        Color.argb(230, 240, 234, 224),
-                        Color.argb(175, 165, 160, 154),
-                        Color.argb(210, 108, 104, 100),
-                    ),
-                    floatArrayOf(0f, 0.52f, 1f),
-                    Shader.TileMode.CLAMP,
+                // 3. 抗锯齿路径裁剪并无畸变绘制副画面 + 顶部冷银光学掠射微光
+                canvas.save()
+                canvas.clipPath(clipPath)
+                drawCenterCroppedBitmap(
+                    canvas = canvas,
+                    bitmap = secondary,
+                    dst = pipRectF,
+                    mirrorHorizontal = mirrorSecondary,
+                    paint = bitmapPaint,
+                )
+                drawTopOpticalGrazingSheen(canvas = canvas, pipRectF = pipRectF, optical = optical)
+                canvas.restore()
+
+                // 4. 实体光学双层镜框：内层 1.0dp 深暗精密装配缝 + 外层 0.75dp 顶亮底暗冷银金属掠射描边
+                drawDualLayerOpticalFrame(
+                    canvas = canvas,
+                    shape = shape,
+                    pipRectF = pipRectF,
+                    cornerRadius = cornerRadius,
+                    optical = optical,
                 )
             }
-            val inset = borderStrokePx * 0.5f
-            val borderRect = RectF(
-                pipRectF.left + inset,
-                pipRectF.top + inset,
-                pipRectF.right - inset,
-                pipRectF.bottom - inset,
-            )
-            if (shape == DualLayoutShape.CIRCLE) {
-                canvas.drawOval(borderRect, borderPaint)
-            } else {
-                val innerR = (cornerRadius - inset).coerceAtLeast(0f)
-                canvas.drawRoundRect(borderRect, innerR, innerR, borderPaint)
-            }
+            return output
+        } catch (t: Throwable) {
+            if (!output.isRecycled) output.recycle()
+            throw t
         }
-
-        return output
     }
 
+    /**
+     * 使用亚像素精度 [Matrix] 执行无畸变 `centerCrop` 绘制，杜绝整数像素截断导致的轻微拉伸。
+     */
     private fun drawCenterCroppedBitmap(
         canvas: Canvas,
         bitmap: Bitmap,
@@ -355,19 +589,250 @@ object DualPhotoCompositor {
         mirrorHorizontal: Boolean,
         paint: Paint,
     ) {
-        val crop = DualPhotoCompositorContract.computeCenterCropSourceRect(
-            srcWidth = bitmap.width,
-            srcHeight = bitmap.height,
-            dstWidth = dst.width(),
-            dstHeight = dst.height(),
-        )
-        val srcRect = Rect(crop.left, crop.top, crop.right, crop.bottom)
-        canvas.save()
-        if (mirrorHorizontal) {
-            canvas.scale(-1f, 1f, dst.centerX(), dst.centerY())
+        val bw = bitmap.width.coerceAtLeast(1).toFloat()
+        val bh = bitmap.height.coerceAtLeast(1).toFloat()
+        val dw = dst.width().coerceAtLeast(1f)
+        val dh = dst.height().coerceAtLeast(1f)
+
+        val scale = max(dw / bw, dh / bh)
+        val dx = dst.left + (dw - bw * scale) * 0.5f
+        val dy = dst.top + (dh - bh * scale) * 0.5f
+
+        val matrix = Matrix().apply {
+            setScale(scale, scale)
+            postTranslate(dx, dy)
+            if (mirrorHorizontal) {
+                postScale(-1f, 1f, dst.centerX(), dst.centerY())
+            }
         }
-        canvas.drawBitmap(bitmap, srcRect, dst, paint)
+        canvas.save()
+        canvas.clipRect(dst)
+        canvas.drawBitmap(bitmap, matrix, paint)
         canvas.restore()
+    }
+
+    /**
+     * 渲染 PiP 双层光学投影：
+     * - 外层：5 阶高斯衰减柔和环境扩散影（模拟 `8.dp` 浮空海拔）；
+     * - 内层：近场紧凑接触影（模拟 `3.5.dp` 光学玻璃贴合深度）。
+     */
+    private fun drawDualLayerOpticalShadow(
+        canvas: Canvas,
+        shape: DualLayoutShape,
+        pipRectF: RectF,
+        cornerRadius: Float,
+        optical: DualOpticalFrameMetrics,
+    ) {
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        val layers = optical.ambientShadowLayers.coerceAtLeast(1)
+
+        // 第一层：柔和扩散环境影
+        for (i in layers downTo 1) {
+            val t = i.toFloat() / layers.toFloat()
+            val expand = optical.ambientShadowExpandPx * t
+            val dy = optical.ambientShadowOffsetYPx * t
+            val alpha = ((1f - t * 0.78f) * 22f).roundToInt().coerceIn(4, 24)
+            shadowPaint.color = Color.argb(alpha, 4, 5, 9)
+            val sRect = RectF(
+                pipRectF.left - expand,
+                pipRectF.top - expand * 0.35f + dy,
+                pipRectF.right + expand,
+                pipRectF.bottom + expand * 0.85f + dy,
+            )
+            if (shape == DualLayoutShape.CIRCLE) {
+                canvas.drawOval(sRect, shadowPaint)
+            } else {
+                val r = cornerRadius + expand * 0.55f
+                canvas.drawRoundRect(sRect, r, r, shadowPaint)
+            }
+        }
+
+        // 第二层：近场紧凑接触影（双阶收束，清晰托住镜框底缘）
+        for (step in 2 downTo 1) {
+            val t = step * 0.5f
+            val expand = optical.contactShadowExpandPx * t
+            val dy = optical.contactShadowOffsetYPx * t
+            val alpha = if (step == 1) 46 else 28
+            shadowPaint.color = Color.argb(alpha, 3, 3, 6)
+            val cRect = RectF(
+                pipRectF.left - expand * 0.65f,
+                pipRectF.top + dy * 0.45f,
+                pipRectF.right + expand * 0.65f,
+                pipRectF.bottom + expand * 0.85f + dy,
+            )
+            if (shape == DualLayoutShape.CIRCLE) {
+                canvas.drawOval(cRect, shadowPaint)
+            } else {
+                val r = cornerRadius + expand * 0.35f
+                canvas.drawRoundRect(cRect, r, r, shadowPaint)
+            }
+        }
+    }
+
+    /**
+     * 渲染 PiP 顶部边缘冷银光学掠射微光（与实时取景器 `DualCameraViewfinderOverlay` 保持一致）。
+     */
+    private fun drawTopOpticalGrazingSheen(
+        canvas: Canvas,
+        pipRectF: RectF,
+        optical: DualOpticalFrameMetrics,
+    ) {
+        val sheenHeight = pipRectF.height() * optical.topGrazingHeightRatio
+        val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(
+                pipRectF.left,
+                pipRectF.top,
+                pipRectF.left,
+                pipRectF.top + sheenHeight,
+                intArrayOf(
+                    Color.argb(22, 230, 236, 247),
+                    Color.argb(6, 230, 236, 247),
+                    Color.TRANSPARENT,
+                ),
+                floatArrayOf(0f, 0.42f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(
+            pipRectF.left,
+            pipRectF.top,
+            pipRectF.right,
+            pipRectF.top + sheenHeight,
+            sheenPaint,
+        )
+    }
+
+    /**
+     * 渲染 PiP 实体双层光学镜框：
+     * - 内层：`1.0dp` 等比深暗精密装配缝（`#060609`, 90% 不透明度），紧贴外层金属框之内；
+     * - 外层：`0.75dp` 等比顶亮底暗冷银金属掠射描边（`#E6ECF7 -> #9AA5B8 -> #424752 -> #9AA5B8`）。
+     */
+    private fun drawDualLayerOpticalFrame(
+        canvas: Canvas,
+        shape: DualLayoutShape,
+        pipRectF: RectF,
+        cornerRadius: Float,
+        optical: DualOpticalFrameMetrics,
+    ) {
+        val outerStroke = optical.outerRimPx
+        val innerStroke = optical.innerSeamPx
+
+        // 内层深暗装配缝
+        val innerInset = outerStroke + innerStroke * 0.5f
+        val innerRect = RectF(
+            pipRectF.left + innerInset,
+            pipRectF.top + innerInset,
+            pipRectF.right - innerInset,
+            pipRectF.bottom - innerInset,
+        )
+        val innerSeamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = innerStroke
+            color = Color.argb(230, 6, 6, 9)
+        }
+        if (shape == DualLayoutShape.CIRCLE) {
+            canvas.drawOval(innerRect, innerSeamPaint)
+        } else {
+            val innerR = (cornerRadius - innerInset).coerceAtLeast(0f)
+            canvas.drawRoundRect(innerRect, innerR, innerR, innerSeamPaint)
+        }
+
+        // 外层顶亮底暗冷银金属掠射光学边框
+        val outerInset = outerStroke * 0.5f
+        val outerRect = RectF(
+            pipRectF.left + outerInset,
+            pipRectF.top + outerInset,
+            pipRectF.right - outerInset,
+            pipRectF.bottom - outerInset,
+        )
+        val outerRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = outerStroke
+            shader = LinearGradient(
+                outerRect.left,
+                outerRect.top,
+                outerRect.right,
+                outerRect.bottom,
+                intArrayOf(
+                    Color.argb(214, 230, 236, 247),
+                    Color.argb(128, 154, 165, 184),
+                    Color.argb(165, 66, 71, 82),
+                    Color.argb(148, 154, 165, 184),
+                ),
+                floatArrayOf(0f, 0.34f, 0.72f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        if (shape == DualLayoutShape.CIRCLE) {
+            canvas.drawOval(outerRect, outerRimPaint)
+        } else {
+            val outerR = (cornerRadius - outerInset).coerceAtLeast(0f)
+            canvas.drawRoundRect(outerRect, outerR, outerR, outerRimPaint)
+        }
+    }
+
+    /**
+     * 渲染 50/50 分屏精密阳极氧化暗金/黑曜石隔断条（与实时取景器 `DualFormCameraHost` 材质同源）。
+     */
+    private fun drawAnodizedSplitDivider(
+        canvas: Canvas,
+        shape: DualLayoutShape,
+        dividerRect: RectF,
+        optical: DualOpticalFrameMetrics,
+    ) {
+        // 1. 黑曜石深暗精密装配槽底
+        val seamBackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#0A0A0D")
+        }
+        canvas.drawRect(dividerRect, seamBackPaint)
+
+        // 2. 居中 1.0dp 等比阳极氧化暗金/黑曜石金属隔断条
+        val barThickness = optical.splitOpticalBarPx.coerceAtMost(
+            if (shape == DualLayoutShape.SPLIT_HORIZONTAL) dividerRect.width() else dividerRect.height(),
+        )
+        val anodizedColors = intArrayOf(
+            Color.parseColor("#141316"),
+            Color.argb(199, 107, 90, 62),
+            Color.argb(220, 194, 166, 117),
+            Color.argb(199, 107, 90, 62),
+            Color.parseColor("#141316"),
+        )
+        val anodizedStops = floatArrayOf(0f, 0.24f, 0.50f, 0.76f, 1f)
+
+        val barRect = if (shape == DualLayoutShape.SPLIT_HORIZONTAL) {
+            val cx = dividerRect.centerX()
+            RectF(cx - barThickness * 0.5f, dividerRect.top, cx + barThickness * 0.5f, dividerRect.bottom)
+        } else {
+            val cy = dividerRect.centerY()
+            RectF(dividerRect.left, cy - barThickness * 0.5f, dividerRect.right, cy + barThickness * 0.5f)
+        }
+        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = if (shape == DualLayoutShape.SPLIT_HORIZONTAL) {
+                LinearGradient(
+                    barRect.left,
+                    barRect.top,
+                    barRect.left,
+                    barRect.bottom,
+                    anodizedColors,
+                    anodizedStops,
+                    Shader.TileMode.CLAMP,
+                )
+            } else {
+                LinearGradient(
+                    barRect.left,
+                    barRect.top,
+                    barRect.right,
+                    barRect.top,
+                    anodizedColors,
+                    anodizedStops,
+                    Shader.TileMode.CLAMP,
+                )
+            }
+        }
+        canvas.drawRect(barRect, barPaint)
     }
 
     private fun decodeNormalizedBitmap(file: File, maxLongEdge: Int): Bitmap? {
@@ -415,8 +880,13 @@ object DualPhotoCompositor {
             if (matrix.isIdentity) {
                 decoded
             } else {
-                val transformed = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-                if (transformed !== decoded) decoded.recycle()
+                val transformed = try {
+                    Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                } catch (t: Throwable) {
+                    if (!decoded.isRecycled) decoded.recycle()
+                    throw t
+                }
+                if (transformed !== decoded && !decoded.isRecycled) decoded.recycle()
                 transformed
             }
         }.getOrNull()
@@ -434,17 +904,5 @@ object DualPhotoCompositor {
         val top = ((h - cropH) / 2).coerceAtLeast(0)
         val matrix = Matrix().apply { postScale(-1f, 1f) }
         return Bitmap.createBitmap(primary, left, top, cropW, cropH, matrix, true)
-    }
-
-    private fun writeExifMetadata(file: File, focalLengthMm: Int, timestampMillis: Long) {
-        runCatching {
-            val exif = ExifInterface(file.absolutePath)
-            val dateStr = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(timestampMillis))
-            exif.setAttribute(ExifInterface.TAG_DATETIME, dateStr)
-            exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, dateStr)
-            exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, focalLengthMm.coerceIn(12, 600).toString())
-            exif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
-            exif.saveAttributes()
-        }
     }
 }
