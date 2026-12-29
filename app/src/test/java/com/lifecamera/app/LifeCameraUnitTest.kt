@@ -3978,6 +3978,153 @@ class LifeCameraUnitTest {
         assertTrue("MuseumGalleryScreen 必须保留 key(record.id) 防跳帧锚定", gallerySrc.contains("key(record.id)"))
         assertTrue("MuseumGalleryScreen 必须保留 (centerSlot - 2)..(centerSlot + 2)", gallerySrc.contains("(centerSlot - 2)..(centerSlot + 2)"))
     }
+
+    @Test
+    fun round16CameraXCaptureStateMachineFocalLengthGenerationGuardAndFocusReticleContractsPass() {
+        // 1. CameraCaptureStateMachineContract：合法状态迁移、连点防重入、超时与异常安全复位
+        val sm = com.lifecamera.app.ui.camera.CameraCaptureStateMachineContract
+        val idle = com.lifecamera.app.ui.camera.CameraCaptureState.IDLE
+        val capturing = com.lifecamera.app.ui.camera.CameraCaptureState.CAPTURING
+        val processing = com.lifecamera.app.ui.camera.CameraCaptureState.PROCESSING
+
+        assertTrue("IDLE 状态应允许快门点击", sm.canAcceptShutterTap(idle))
+        assertFalse("CAPTURING 状态应拦截连点重入", sm.canAcceptShutterTap(capturing))
+        assertFalse("PROCESSING 状态应拦截连点重入", sm.canAcceptShutterTap(processing))
+
+        assertTrue(sm.canTransition(idle, capturing))
+        assertTrue(sm.canTransition(capturing, processing))
+        assertTrue(sm.canTransition(processing, idle))
+        assertFalse("IDLE 不允许直接跳入 PROCESSING", sm.canTransition(idle, processing))
+        assertFalse("PROCESSING 不允许直接跳回 CAPTURING", sm.canTransition(processing, capturing))
+
+        val (s1, ok1) = sm.beginCapture(idle)
+        assertTrue(ok1)
+        assertEquals(capturing, s1)
+        val (s1Retry, ok1Retry) = sm.beginCapture(s1)
+        assertFalse("高频连点在 CAPTURING 阶段必须被拦截", ok1Retry)
+        assertEquals(capturing, s1Retry)
+
+        val (s2, ok2) = sm.beginProcessing(s1)
+        assertTrue(ok2)
+        assertEquals(processing, s2)
+        val (s2Retry, ok2Retry) = sm.beginCapture(s2)
+        assertFalse("高频连点在 PROCESSING 阶段必须被拦截", ok2Retry)
+        assertEquals(processing, s2Retry)
+
+        assertEquals(idle, sm.completeCapture(s2))
+        assertEquals(idle, sm.resetOnErrorOrTimeout(capturing))
+        assertEquals(idle, sm.resetOnErrorOrTimeout(processing))
+        assertFalse(sm.isTimedOut(startedAtMs = 1_000L, nowMs = 5_000L))
+        assertTrue(sm.isTimedOut(startedAtMs = 1_000L, nowMs = 1_000L + sm.CAPTURE_TIMEOUT_MS))
+
+        // CameraHardwareSession 状态机联调与异常/释放复位
+        val session = com.lifecamera.app.ui.camera.CameraHardwareSession(initialHasPermission = true)
+        assertEquals(idle, session.captureState)
+        assertTrue(session.canAcceptShutterTap())
+        assertTrue(session.tryBeginCapture())
+        assertEquals(capturing, session.captureState)
+        assertFalse(session.canAcceptShutterTap())
+        assertFalse(session.tryBeginCapture())
+        assertTrue(session.markCaptureProcessing())
+        assertEquals(processing, session.captureState)
+        assertFalse(session.tryBeginCapture())
+        session.releaseCurrentBinding()
+        assertEquals("释放硬件绑定时应自动复位未完成的快门状态至 IDLE", idle, session.captureState)
+        assertTrue(session.canAcceptShutterTap())
+
+        // 2. OpticalFocalLengthContract：单调性、双向可逆映射、越界/NaN 钳位与格式化
+        val focal = com.lifecamera.app.ui.camera.OpticalFocalLengthContract
+        val mm05 = focal.zoomRatioToFocalLengthMm(0.5f)
+        val mm10 = focal.zoomRatioToFocalLengthMm(1.0f)
+        val mm20 = focal.zoomRatioToFocalLengthMm(2.0f)
+        val mm50 = focal.zoomRatioToFocalLengthMm(5.0f)
+        assertTrue("0.5× 应映射至 12~13mm: $mm05", mm05 in 12..13)
+        assertEquals("1.0× 应精确映射至 24mm", 24, mm10)
+        assertTrue("2.0× 应映射至 48~50mm: $mm20", mm20 in 48..50)
+        assertEquals("5.0× 应精确映射至 120mm", 120, mm50)
+        assertTrue("等效焦段必须随变焦倍率严格单调递增", mm05 < mm10 && mm10 < mm20 && mm20 < mm50)
+
+        // 双向映射一致性
+        assertEquals(0.5f, focal.focalLengthMmToZoomRatio(12f), 0.01f)
+        assertEquals(1.0f, focal.focalLengthMmToZoomRatio(24f), 0.01f)
+        assertEquals(2.0f, focal.focalLengthMmToZoomRatio(48f), 0.01f)
+        assertEquals(5.0f, focal.focalLengthMmToZoomRatio(120f), 0.01f)
+
+        // NaN / Infinity / 越界值安全钳位
+        assertEquals(24, focal.zoomRatioToFocalLengthMm(Float.NaN))
+        assertEquals(24, focal.zoomRatioToFocalLengthMm(Float.POSITIVE_INFINITY))
+        assertEquals(24, focal.zoomRatioToFocalLengthMm(Float.NEGATIVE_INFINITY))
+        assertEquals(focal.MIN_FOCAL_LENGTH_MM, focal.zoomRatioToFocalLengthMm(-3f))
+        assertEquals(focal.MAX_FOCAL_LENGTH_MM, focal.zoomRatioToFocalLengthMm(99f))
+        assertEquals(1.0f, focal.focalLengthMmToZoomRatio(Float.NaN), 0.001f)
+        assertEquals(focal.MIN_ZOOM_RATIO, focal.focalLengthMmToZoomRatio(-50f), 0.001f)
+        assertEquals(focal.MAX_ZOOM_RATIO, focal.focalLengthMmToZoomRatio(999f), 0.001f)
+
+        // 格式化输出与会话联动
+        assertEquals("24mm", focal.formatFocalLengthMm(24))
+        assertEquals("35mm", focal.formatFocalLengthMm(35))
+        assertEquals("50mm", focal.formatFocalLengthMm(50))
+        assertEquals("120mm", focal.formatFocalLengthMm(120))
+        session.updateZoom(2.0f)
+        assertEquals(48, session.opticalFocalLengthMm())
+        assertEquals("48mm", session.opticalFocalLengthLabel())
+
+        // 3. CameraBindingGenerationGuard：过时异步回调拦截与 invalidate 校验
+        val guard = com.lifecamera.app.ui.camera.CameraBindingGenerationGuard()
+        val g1 = guard.nextGeneration()
+        assertTrue(guard.isCurrent(g1))
+        assertTrue(
+            guard.shouldAcceptCallback(
+                token = g1,
+                expectedOwner = com.lifecamera.app.ui.camera.CameraSurfaceOwner.SHARED,
+                activeOwner = com.lifecamera.app.ui.camera.CameraSurfaceOwner.SHARED,
+            ),
+        )
+        val g2 = guard.nextGeneration()
+        assertTrue("新一代产生后旧世代令牌应立即过时", guard.isStale(g1))
+        assertFalse(
+            "过时异步回调必须被拦截",
+            guard.shouldAcceptCallback(
+                token = g1,
+                expectedOwner = com.lifecamera.app.ui.camera.CameraSurfaceOwner.SHARED,
+                activeOwner = com.lifecamera.app.ui.camera.CameraSurfaceOwner.SHARED,
+            ),
+        )
+        assertTrue(guard.isCurrent(g2))
+        assertFalse(
+            "owner 不匹配时必须拦截回调",
+            guard.shouldAcceptCallback(
+                token = g2,
+                expectedOwner = com.lifecamera.app.ui.camera.CameraSurfaceOwner.SHARED,
+                activeOwner = com.lifecamera.app.ui.camera.CameraSurfaceOwner.NONE,
+            ),
+        )
+        guard.invalidate()
+        assertTrue("invalidate 后当前在途世代回调必须全部失效", guard.isStale(g2))
+
+        // 4. 光学对焦测光角标契约与 UI 源码级红线校验（零 fadeIn/fadeOut、Pico 零提示文字、快门防重入接入）
+        val reticleContract = com.lifecamera.app.ui.camera.OpticalFocusReticleContract
+        assertEquals(0.75f, reticleContract.STROKE_WIDTH_DP, 0.001f)
+        assertEquals(1200L, reticleContract.HOLD_DURATION_MS)
+        assertFalse("光学对焦角标严禁显示提示文字", reticleContract.SHOW_HINT_TEXT)
+
+        val hostSrc = File("src/main/java/com/lifecamera/app/ui/camera/DualFormCameraHost.kt").readText()
+        val proSrc = File("src/main/java/com/lifecamera/app/ui/camera/NotBoringCameraScreen.kt").readText()
+        val sessionSrc = File("src/main/java/com/lifecamera/app/ui/camera/CameraHardwareSession.kt").readText()
+
+        assertTrue("DualFormCameraHost 必须接入 OpticalFocusReticle", hostSrc.contains("OpticalFocusReticle("))
+        assertTrue("DualFormCameraHost 必须接入 session.tapToFocus(", hostSrc.contains("session.tapToFocus("))
+        assertTrue("DualFormCameraHost 快门必须接入 session.canAcceptShutterTap() 防重入", hostSrc.contains("session.canAcceptShutterTap()"))
+        assertTrue("DualFormCameraHost 必须监听 Lifecycle.Event.ON_STOP 安全释放", hostSrc.contains("Lifecycle.Event.ON_STOP"))
+        assertTrue("NotBoringCameraScreen 必须将焦段映射统一接入 OpticalFocalLengthContract", proSrc.contains("OpticalFocalLengthContract.zoomRatioToFocalLengthMm("))
+        assertTrue("CameraHardwareSession 必须接入 CameraBindingGenerationGuard", sessionSrc.contains("CameraBindingGenerationGuard()"))
+
+        val forbiddenTransitions = listOf("fadeIn(", "fadeOut(", "Crossfade(")
+        for (token in forbiddenTransitions) {
+            assertFalse("DualFormCameraHost 严禁使用 $token", hostSrc.contains(token))
+            assertFalse("NotBoringCameraScreen 严禁使用 $token", proSrc.contains(token))
+        }
+    }
 }
 
 /**

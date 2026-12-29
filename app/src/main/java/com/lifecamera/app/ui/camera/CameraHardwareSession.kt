@@ -13,6 +13,7 @@ import androidx.camera.core.ConcurrentCamera
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.MeteringPointFactory
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -43,8 +44,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * 双形态纯摄影相机 3 态状态机：
@@ -66,6 +69,166 @@ enum class CameraSurfaceOwner {
     PICO,
     PRO,
     SHARED,
+}
+
+/**
+ * 相机快门三态状态机：
+ * - IDLE：待机就绪，允许接受快门按压；
+ * - CAPTURING：正在触发 CameraX 硬件抓拍（单摄或双摄同框）；
+ * - PROCESSING：图像已落盘，正在执行裁剪、双摄合成或回写元数据。
+ */
+enum class CameraCaptureState {
+    IDLE,
+    CAPTURING,
+    PROCESSING,
+}
+
+/**
+ * 快门防重入与安全复位纯 Kotlin 状态机契约（支持 JVM 单元测试）：
+ * - 严格约束合法状态迁移 `IDLE -> CAPTURING -> PROCESSING -> IDLE`（以及直出 `CAPTURING -> IDLE`）；
+ * - 在 `CAPTURING` / `PROCESSING` 期间拦截高频连点重入；
+ * - 在异常或超时（默认 10s）后保证自动安全复位至 `IDLE`，杜绝快门永久锁死。
+ */
+object CameraCaptureStateMachineContract {
+    /** 快门超时安全自动复位阈值（毫秒） */
+    const val CAPTURE_TIMEOUT_MS: Long = 10_000L
+
+    fun canAcceptShutterTap(state: CameraCaptureState): Boolean =
+        state == CameraCaptureState.IDLE
+
+    fun canTransition(from: CameraCaptureState, to: CameraCaptureState): Boolean = when (from) {
+        CameraCaptureState.IDLE -> to == CameraCaptureState.CAPTURING || to == CameraCaptureState.IDLE
+        CameraCaptureState.CAPTURING -> to == CameraCaptureState.PROCESSING || to == CameraCaptureState.IDLE
+        CameraCaptureState.PROCESSING -> to == CameraCaptureState.IDLE
+    }
+
+    fun beginCapture(current: CameraCaptureState): Pair<CameraCaptureState, Boolean> {
+        return if (canAcceptShutterTap(current)) {
+            CameraCaptureState.CAPTURING to true
+        } else {
+            current to false
+        }
+    }
+
+    fun beginProcessing(current: CameraCaptureState): Pair<CameraCaptureState, Boolean> {
+        return if (current == CameraCaptureState.CAPTURING) {
+            CameraCaptureState.PROCESSING to true
+        } else {
+            current to false
+        }
+    }
+
+    fun completeCapture(current: CameraCaptureState): CameraCaptureState =
+        if (canTransition(current, CameraCaptureState.IDLE)) CameraCaptureState.IDLE else CameraCaptureState.IDLE
+
+    fun resetOnErrorOrTimeout(current: CameraCaptureState): CameraCaptureState =
+        CameraCaptureState.IDLE
+
+    fun isTimedOut(
+        startedAtMs: Long,
+        nowMs: Long,
+        timeoutMs: Long = CAPTURE_TIMEOUT_MS,
+    ): Boolean {
+        if (startedAtMs <= 0L || timeoutMs <= 0L) return false
+        return (nowMs - startedAtMs) >= timeoutMs
+    }
+}
+
+/**
+ * 真实硬件变焦倍率（`zoomRatio`）与 35mm 等效焦段精准双向映射纯 Kotlin 契约（支持 JVM 单元测试）：
+ * - 以主摄 `1.0× = 24mm` 为光学基准，单调连续覆盖超广角（`0.5× -> 12mm`）至长焦（`5.0× -> 120mm`）；
+ * - 对 `NaN` / `Infinity` / 越界值进行安全边界钳位，绝不产生异常焦段；
+ * - 提供等宽数字（`tnum`）友好的标准焦段格式化输出（如 `24mm` / `35mm` / `50mm` / `120mm`）。
+ */
+object OpticalFocalLengthContract {
+    /** 手机主摄 1.0× 标准广角等效 35mm 焦距基准（24mm） */
+    const val BASE_WIDE_FOCAL_LENGTH_MM: Float = 24f
+
+    const val MIN_ZOOM_RATIO: Float = 0.5f
+    const val MAX_ZOOM_RATIO: Float = 10.0f
+    const val MIN_FOCAL_LENGTH_MM: Int = 12
+    const val MAX_FOCAL_LENGTH_MM: Int = 240
+
+    /** 摄影经典 35mm 等效标准焦段档位 */
+    val STANDARD_FOCAL_STOPS_MM: List<Int> = listOf(13, 24, 35, 50, 75, 120)
+
+    fun sanitizeZoomRatio(
+        zoomRatio: Float,
+        minZoom: Float = MIN_ZOOM_RATIO,
+        maxZoom: Float = MAX_ZOOM_RATIO,
+    ): Float {
+        val safeMin = if (minZoom.isFinite()) minZoom.coerceIn(0.25f, MAX_ZOOM_RATIO) else MIN_ZOOM_RATIO
+        val safeMax = if (maxZoom.isFinite()) maxZoom.coerceAtLeast(safeMin).coerceAtMost(MAX_ZOOM_RATIO) else MAX_ZOOM_RATIO
+        if (!zoomRatio.isFinite()) {
+            return 1f.coerceIn(safeMin, safeMax)
+        }
+        return zoomRatio.coerceIn(safeMin, safeMax)
+    }
+
+    fun zoomRatioToFocalLengthMm(zoomRatio: Float): Int {
+        val safeZoom = sanitizeZoomRatio(zoomRatio)
+        return (safeZoom * BASE_WIDE_FOCAL_LENGTH_MM)
+            .roundToInt()
+            .coerceIn(MIN_FOCAL_LENGTH_MM, MAX_FOCAL_LENGTH_MM)
+    }
+
+    fun focalLengthMmToZoomRatio(
+        focalLengthMm: Float,
+        minZoom: Float = MIN_ZOOM_RATIO,
+        maxZoom: Float = MAX_ZOOM_RATIO,
+    ): Float {
+        val safeMin = if (minZoom.isFinite()) minZoom.coerceIn(0.25f, MAX_ZOOM_RATIO) else MIN_ZOOM_RATIO
+        val safeMax = if (maxZoom.isFinite()) maxZoom.coerceAtLeast(safeMin).coerceAtMost(MAX_ZOOM_RATIO) else MAX_ZOOM_RATIO
+        if (!focalLengthMm.isFinite()) {
+            return 1f.coerceIn(safeMin, safeMax)
+        }
+        val clampedMm = focalLengthMm.coerceIn(MIN_FOCAL_LENGTH_MM.toFloat(), MAX_FOCAL_LENGTH_MM.toFloat())
+        return (clampedMm / BASE_WIDE_FOCAL_LENGTH_MM).coerceIn(safeMin, safeMax)
+    }
+
+    fun formatFocalLengthMm(focalLengthMm: Int): String {
+        val clamped = focalLengthMm.coerceIn(MIN_FOCAL_LENGTH_MM, MAX_FOCAL_LENGTH_MM)
+        return "${clamped}mm"
+    }
+
+    fun formatZoomFocalLabel(zoomRatio: Float): String =
+        formatFocalLengthMm(zoomRatioToFocalLengthMm(zoomRatio))
+
+    fun formatZoomAndFocalCapsule(zoomRatio: Float, zoomLabel: String): String =
+        "$zoomLabel · ${formatZoomFocalLabel(zoomRatio)}"
+
+    fun nearestStandardFocalStopMm(focalLengthMm: Int): Int {
+        val clamped = focalLengthMm.coerceIn(MIN_FOCAL_LENGTH_MM, MAX_FOCAL_LENGTH_MM)
+        return STANDARD_FOCAL_STOPS_MM.minByOrNull { abs(it - clamped) } ?: 24
+    }
+}
+
+/**
+ * 硬件绑定世代护盾（Generation-Guarded Camera Session，支持 JVM 单元测试）：
+ * - 每次重新绑定或释放相机时递增单调世代令牌；
+ * - 任何过时的异步 `ProcessCameraProvider` 回调或双摄二段恢复回调将被自动丢弃，绝不污染新会话。
+ */
+class CameraBindingGenerationGuard {
+    private val generation = AtomicLong(0L)
+
+    val currentGeneration: Long
+        get() = generation.get()
+
+    fun nextGeneration(): Long = generation.incrementAndGet()
+
+    fun invalidate(): Long = generation.incrementAndGet()
+
+    fun isCurrent(token: Long): Boolean = token > 0L && token == generation.get()
+
+    fun isStale(token: Long): Boolean = !isCurrent(token)
+
+    fun shouldAcceptCallback(
+        token: Long,
+        expectedOwner: CameraSurfaceOwner,
+        activeOwner: CameraSurfaceOwner,
+    ): Boolean = isCurrent(token) &&
+        expectedOwner == activeOwner &&
+        activeOwner != CameraSurfaceOwner.NONE
 }
 
 /**
@@ -153,7 +316,11 @@ class CameraHardwareSession(
     var cameraAvailable by mutableStateOf(true)
         private set
 
-    var isCapturing by mutableStateOf(false)
+    var captureState by mutableStateOf(CameraCaptureState.IDLE)
+        private set
+
+    val isCapturing: Boolean
+        get() = captureState != CameraCaptureState.IDLE
 
     var activeSurfaceOwner by mutableStateOf(CameraSurfaceOwner.NONE)
         private set
@@ -189,7 +356,8 @@ class CameraHardwareSession(
     private var imageCapture: ImageCapture? = null
     private var secondaryImageCapture: ImageCapture? = null
     private var boundProvider: ProcessCameraProvider? = null
-    private var bindGeneration: Long = 0L
+    private val bindingGuard = CameraBindingGenerationGuard()
+    private var captureStartedAtMs: Long = 0L
     private var lastDispatchedHwZoom: Float = Float.NaN
     private var lastZoomDispatchAtMs: Long = 0L
 
@@ -258,17 +426,65 @@ class CameraHardwareSession(
         }
     }
 
+    private fun monotonicNowMs(): Long =
+        runCatching { android.os.SystemClock.elapsedRealtime() }
+            .getOrElse { System.currentTimeMillis() }
+
     /**
-     * 安全尝试获取拍照锁（连拍保护）。
+     * 当前是否允许响应快门点击（`IDLE` 或已超过安全超时阈值时可自动复位放行）。
+     */
+    fun canAcceptShutterTap(): Boolean {
+        if (CameraCaptureStateMachineContract.canAcceptShutterTap(captureState)) return true
+        if (CameraCaptureStateMachineContract.isTimedOut(captureStartedAtMs, monotonicNowMs())) {
+            resetCaptureOnError()
+            return true
+        }
+        return false
+    }
+
+    /**
+     * 安全尝试获取拍照锁（状态机防重入 + 超时自动复位兜底，绝不锁死）。
      */
     fun tryBeginCapture(): Boolean {
-        if (isCapturing) return false
-        isCapturing = true
+        val nowMs = monotonicNowMs()
+        if (!CameraCaptureStateMachineContract.canAcceptShutterTap(captureState)) {
+            if (CameraCaptureStateMachineContract.isTimedOut(captureStartedAtMs, nowMs)) {
+                resetCaptureOnError()
+            } else {
+                return false
+            }
+        }
+        val (nextState, accepted) = CameraCaptureStateMachineContract.beginCapture(captureState)
+        if (!accepted) return false
+        captureState = nextState
+        captureStartedAtMs = nowMs
         return true
     }
 
+    /**
+     * 硬件抓拍完成，进入成片裁剪/双摄合成处理阶段（`CAPTURING -> PROCESSING`）。
+     */
+    fun markCaptureProcessing(): Boolean {
+        val (nextState, moved) = CameraCaptureStateMachineContract.beginProcessing(captureState)
+        if (moved) {
+            captureState = nextState
+        }
+        return moved
+    }
+
     fun finishCapture() {
-        isCapturing = false
+        captureState = CameraCaptureStateMachineContract.completeCapture(captureState)
+        captureStartedAtMs = 0L
+        isCapturingDualStageTwo = false
+    }
+
+    /**
+     * 异常、取消或生命周期中断时的安全复位入口，保证快门状态机回到 `IDLE`。
+     */
+    fun resetCaptureOnError() {
+        captureState = CameraCaptureStateMachineContract.resetOnErrorOrTimeout(captureState)
+        captureStartedAtMs = 0L
+        isCapturingDualStageTwo = false
     }
 
     fun toggleFlash() {
@@ -391,6 +607,21 @@ class CameraHardwareSession(
         }
     }
 
+    /**
+     * 真实硬件变焦映射后的 35mm 等效焦段（mm，主摄 1.0× = 24mm 连续映射，委托 [OpticalFocalLengthContract]）。
+     */
+    fun opticalFocalLengthMm(): Int =
+        OpticalFocalLengthContract.zoomRatioToFocalLengthMm(zoomRatio)
+
+    /**
+     * 等宽数字友好的 35mm 光学焦段文案（如 `24mm` / `35mm` / `50mm` / `120mm`）。
+     */
+    fun opticalFocalLengthLabel(): String =
+        OpticalFocalLengthContract.formatZoomFocalLabel(zoomRatio)
+
+    /**
+     * 经典相纸钢印离散焦段档位（保留向后兼容 18/35/50/85 钢印基线）。
+     */
     fun equivalentFocalLengthMm(): Int {
         val r = zoomRatio
         return when {
@@ -444,13 +675,47 @@ class CameraHardwareSession(
         return "${k}K"
     }
 
+    /**
+     * 精确点击光学对焦与测光（`AF + AE` 双锁定，3 秒自动恢复连续对焦，`runCatching` 零崩溃兜底）：
+     * - [normalizedX] / [normalizedY] 归一化坐标安全钳位至 `[0f, 1f]`（自动兜底 `NaN`/`Infinity`）；
+     * - 当传入 `PreviewView.meteringPointFactory` 时，传入真实 [surfaceWidth] / [surfaceHeight] 转换至视图坐标；
+     *   传入归一化工厂时可省略尺寸参数（默认 `1f × 1f`）。
+     */
+    fun tapToFocus(
+        normalizedX: Float,
+        normalizedY: Float,
+        meteringPointFactory: MeteringPointFactory,
+        surfaceWidth: Float = 1f,
+        surfaceHeight: Float = 1f,
+    ): Boolean {
+        val cam = boundCamera ?: return false
+        val safeNormX = if (normalizedX.isFinite()) normalizedX.coerceIn(0f, 1f) else 0.5f
+        val safeNormY = if (normalizedY.isFinite()) normalizedY.coerceIn(0f, 1f) else 0.5f
+        val safeW = if (surfaceWidth.isFinite() && surfaceWidth > 0f) surfaceWidth else 1f
+        val safeH = if (surfaceHeight.isFinite() && surfaceHeight > 0f) surfaceHeight else 1f
+        return runCatching {
+            val point = meteringPointFactory.createPoint(safeNormX * safeW, safeNormY * safeH)
+            val action = FocusMeteringAction.Builder(
+                point,
+                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE,
+            )
+                .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                .build()
+            cam.cameraControl.startFocusAndMetering(action)
+            true
+        }.getOrDefault(false)
+    }
+
     fun focusAt(previewView: PreviewView, x: Float, y: Float) {
-        val cam = boundCamera ?: return
-        val point = previewView.meteringPointFactory.createPoint(x, y)
-        val action = FocusMeteringAction.Builder(point)
-            .setAutoCancelDuration(3, TimeUnit.SECONDS)
-            .build()
-        runCatching { cam.cameraControl.startFocusAndMetering(action) }
+        val w = previewView.width.coerceAtLeast(1).toFloat()
+        val h = previewView.height.coerceAtLeast(1).toFloat()
+        tapToFocus(
+            normalizedX = x / w,
+            normalizedY = y / h,
+            meteringPointFactory = previewView.meteringPointFactory,
+            surfaceWidth = w,
+            surfaceHeight = h,
+        )
     }
 
     /**
@@ -494,12 +759,12 @@ class CameraHardwareSession(
     ) {
         if (!hasCameraPermission || activeSurfaceOwner != owner) return
 
-        val token = ++bindGeneration
+        val token = bindingGuard.nextGeneration()
         val providerFuture = ProcessCameraProvider.getInstance(context)
         val executor = ContextCompat.getMainExecutor(context)
 
         providerFuture.addListener({
-            if (token != bindGeneration || activeSurfaceOwner != owner) {
+            if (!bindingGuard.shouldAcceptCallback(token, owner, activeSurfaceOwner)) {
                 return@addListener
             }
             try {
@@ -695,7 +960,7 @@ class CameraHardwareSession(
     }
 
     fun releaseCurrentBinding() {
-        bindGeneration++
+        bindingGuard.invalidate()
         runCatching { boundProvider?.unbindAll() }
         boundCamera = null
         boundSecondaryCamera = null
@@ -703,6 +968,9 @@ class CameraHardwareSession(
         secondaryImageCapture = null
         boundOwner = CameraSurfaceOwner.NONE
         isCapturingDualStageTwo = false
+        if (captureState != CameraCaptureState.IDLE) {
+            resetCaptureOnError()
+        }
         lastDispatchedHwZoom = Float.NaN
         lastZoomDispatchAtMs = 0L
     }
@@ -715,29 +983,49 @@ class CameraHardwareSession(
     ) {
         val capture = imageCapture
         if (capture == null || !hasCameraPermission || !cameraAvailable) {
+            resetCaptureOnError()
             onError()
             return
         }
+        val captureGeneration = bindingGuard.currentGeneration
         applyFlashModeToCapture()
         val outFile = PhotoStorage.createCaptureFile(context)
         val outputOptions = ImageCapture.OutputFileOptions.Builder(outFile).build()
         val mainExecutor = ContextCompat.getMainExecutor(context)
-        capture.takePicture(
-            outputOptions,
-            mainExecutor,
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                    CoroutineScope(Dispatchers.IO).launch {
-                        PhotoStorage.cropCapturedPhotoToAspectRatio(outFile, targetAspectRatio)
-                        mainExecutor.execute { onSaved(outFile) }
+        val invoked = runCatching {
+            capture.takePicture(
+                outputOptions,
+                mainExecutor,
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                        if (bindingGuard.isStale(captureGeneration)) {
+                            runCatching { outFile.delete() }
+                            resetCaptureOnError()
+                            onError()
+                            return
+                        }
+                        markCaptureProcessing()
+                        CoroutineScope(Dispatchers.IO).launch {
+                            runCatching {
+                                PhotoStorage.cropCapturedPhotoToAspectRatio(outFile, targetAspectRatio)
+                            }
+                            mainExecutor.execute { onSaved(outFile) }
+                        }
                     }
-                }
 
-                override fun onError(exception: ImageCaptureException) {
-                    onError()
-                }
-            },
-        )
+                    override fun onError(exception: ImageCaptureException) {
+                        runCatching { outFile.delete() }
+                        resetCaptureOnError()
+                        onError()
+                    }
+                },
+            )
+        }.isSuccess
+        if (!invoked) {
+            runCatching { outFile.delete() }
+            resetCaptureOnError()
+            onError()
+        }
     }
 
     /**
@@ -757,15 +1045,17 @@ class CameraHardwareSession(
     ) {
         val primaryCap = imageCapture
         if (primaryCap == null || !hasCameraPermission || !cameraAvailable) {
+            resetCaptureOnError()
             onError()
             return
         }
 
+        val captureGeneration = bindingGuard.currentGeneration
         val capturedShape = dualLayoutShape
         val capturedAnchor = dualPipAnchor
         val capturedPrimaryIsFront = useFrontCamera
         val capturedSecondaryIsFront = !capturedPrimaryIsFront
-        val capturedFocalMm = equivalentFocalLengthMm()
+        val capturedFocalMm = opticalFocalLengthMm()
 
         scope.launch {
             val tempDir = context.cacheDir
@@ -778,10 +1068,12 @@ class CameraHardwareSession(
                     val secCap = secondaryImageCapture!!
                     val pOk = captureToFileSuspend(context, primaryCap, primaryTemp)
                     val sOk = captureToFileSuspend(context, secCap, secondaryTemp)
-                    if (!pOk) {
+                    if (!pOk || bindingGuard.isStale(captureGeneration)) {
+                        resetCaptureOnError()
                         onError()
                         return@launch
                     }
+                    markCaptureProcessing()
                     val composed = withContext(Dispatchers.Default) {
                         DualPhotoCompositor.composeAndSave(
                             context = context,
@@ -798,13 +1090,15 @@ class CameraHardwareSession(
                     if (composed != null) {
                         onSaved(composed)
                     } else {
+                        resetCaptureOnError()
                         onError()
                     }
                 } else {
                     // 模式 B：DUAL_STAGE_SMART_CAPTURE 两段式极速合拍
                     applyFlashModeToCapture()
                     val pOk = captureToFileSuspend(context, primaryCap, primaryTemp)
-                    if (!pOk) {
+                    if (!pOk || bindingGuard.isStale(captureGeneration)) {
+                        resetCaptureOnError()
                         onError()
                         return@launch
                     }
@@ -812,7 +1106,7 @@ class CameraHardwareSession(
                     isCapturingDualStageTwo = true
                     var sOk = false
                     val provider = boundProvider
-                    if (provider != null && primaryPreviewView != null) {
+                    if (provider != null && primaryPreviewView != null && bindingGuard.isCurrent(captureGeneration)) {
                         sOk = withTimeoutOrNull(1400L) {
                             runCatching {
                                 val oppositeSelector = if (capturedPrimaryIsFront) {
@@ -848,8 +1142,11 @@ class CameraHardwareSession(
 
                     isCapturingDualStageTwo = false
 
-                    // 恢复原主镜头取景
-                    if (primaryPreviewView != null && activeSurfaceOwner != CameraSurfaceOwner.NONE) {
+                    // 仅在世代未过期且宿主仍活跃时恢复原主镜头取景，避免污染新会话
+                    if (bindingGuard.isCurrent(captureGeneration) &&
+                        primaryPreviewView != null &&
+                        activeSurfaceOwner != CameraSurfaceOwner.NONE
+                    ) {
                         bindSurface(
                             owner = activeSurfaceOwner,
                             context = context,
@@ -859,6 +1156,7 @@ class CameraHardwareSession(
                         )
                     }
 
+                    markCaptureProcessing()
                     val composed = withContext(Dispatchers.Default) {
                         DualPhotoCompositor.composeAndSave(
                             context = context,
@@ -875,9 +1173,13 @@ class CameraHardwareSession(
                     if (composed != null) {
                         onSaved(composed)
                     } else {
+                        resetCaptureOnError()
                         onError()
                     }
                 }
+            } catch (_: Throwable) {
+                resetCaptureOnError()
+                onError()
             } finally {
                 isCapturingDualStageTwo = false
                 runCatching { primaryTemp.delete() }
