@@ -1,12 +1,16 @@
 package com.lifecamera.app.ui.album
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.RuntimeShader
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,6 +49,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -81,7 +86,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -94,6 +103,8 @@ import com.lifecamera.app.data.LocalAlbumBucket
 import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.LocalAlbumRepository
 import com.lifecamera.app.data.ThumbnailDecodeSize
+import com.lifecamera.app.ui.camera.DualCameraResilienceContract
+import com.lifecamera.app.ui.camera.PermissionUiState
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
 
@@ -420,6 +431,7 @@ fun DarkroomContactSheetDrawer(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
@@ -427,7 +439,28 @@ fun DarkroomContactSheetDrawer(
 
     var accessState by remember { mutableStateOf(queryCurrentMediaAccessState(context)) }
     val canReadPhotos = DarkroomPermissionContract.canReadLocalPhotos(accessState)
+    var hasRequestedMediaPermissionOnce by remember { mutableStateOf(false) }
+    var permissionSyncNonce by remember { mutableIntStateOf(0) }
     var reloadNonce by remember { mutableIntStateOf(0) }
+
+    val mediaPermissionUiState = remember(
+        accessState,
+        hasRequestedMediaPermissionOnce,
+        permissionSyncNonce,
+    ) {
+        val activity = findDarkroomActivity(context)
+        val shouldShowRationale = activity != null &&
+            ActivityCompat.shouldShowRequestPermissionRationale(
+                activity,
+                Manifest.permission.READ_MEDIA_IMAGES,
+            )
+        DualCameraResilienceContract.resolvePermissionUiState(
+            isGranted = accessState == DarkroomMediaAccessState.FULL,
+            isPartialVisualGranted = accessState == DarkroomMediaAccessState.PARTIAL_SELECTED,
+            hasRequestedOnce = hasRequestedMediaPermissionOnce,
+            shouldShowRationale = shouldShowRationale,
+        )
+    }
 
     var photos by remember { mutableStateOf<List<LocalAlbumPhoto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
@@ -438,11 +471,40 @@ fun DarkroomContactSheetDrawer(
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) { _ ->
+        hasRequestedMediaPermissionOnce = true
         val updated = queryCurrentMediaAccessState(context)
         accessState = updated
+        permissionSyncNonce++
         if (DarkroomPermissionContract.canReadLocalPhotos(updated)) {
             reloadNonce++
         }
+    }
+
+    // 从系统设置页授权返回后立即同步相册权限并拉取底片
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val updated = queryCurrentMediaAccessState(context)
+                val becameReadable = !DarkroomPermissionContract.canReadLocalPhotos(accessState) &&
+                    DarkroomPermissionContract.canReadLocalPhotos(updated)
+                accessState = updated
+                permissionSyncNonce++
+                if (becameReadable) {
+                    reloadNonce++
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun openMediaAppSettings() {
+        tactile.haptic(HapticCue.TICK)
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse(DualCameraResilienceContract.buildAppSettingsUriSpec(context.packageName)),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
     }
 
     val systemPickerLauncher = rememberLauncherForActivityResult(
@@ -745,7 +807,9 @@ fun DarkroomContactSheetDrawer(
             when {
                 !canReadPhotos -> {
                     DarkroomPermissionPrompt(
+                        permissionUiState = mediaPermissionUiState,
                         onRequestPermission = { requestMediaAccess() },
+                        onOpenAppSettings = { openMediaAppSettings() },
                         onLaunchSystemPicker = { launchSystemPicker() },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1290,12 +1354,41 @@ private fun ContactSheetPhotoTile(
     }
 }
 
+private fun findDarkroomActivity(context: Context): Activity? {
+    var current: Context? = context
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
+}
+
 @Composable
 private fun DarkroomPermissionPrompt(
+    permissionUiState: PermissionUiState,
     onRequestPermission: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     onLaunchSystemPicker: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isPermanentlyDenied = permissionUiState == PermissionUiState.PERMANENTLY_DENIED
+    val recoveryCopy = DualCameraResilienceContract.PermissionRecoveryCopy
+    val titleText = if (isPermanentlyDenied) {
+        recoveryCopy.DARKROOM_PERMANENTLY_DENIED_TITLE
+    } else {
+        DarkroomCopyContract.PERMISSION_TITLE
+    }
+    val bodyText = if (isPermanentlyDenied) {
+        recoveryCopy.DARKROOM_PERMANENTLY_DENIED_BODY
+    } else {
+        DarkroomCopyContract.PERMISSION_BODY
+    }
+    val primaryCtaText = if (isPermanentlyDenied) {
+        recoveryCopy.DARKROOM_PERMANENTLY_DENIED_CTA
+    } else {
+        DarkroomCopyContract.PERMISSION_PRIMARY_CTA
+    }
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.padding(horizontal = 24.dp),
@@ -1305,12 +1398,16 @@ private fun DarkroomPermissionPrompt(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(GlassCardShape)
-                .background(SheetGlassCardBg)
-                .border(0.5.dp, SheetGlassCardRim, GlassCardShape)
+                .background(Color(DualCameraResilienceContract.GALLERY_CARD_BG_HEX))
+                .border(
+                    DualCameraResilienceContract.GALLERY_CARD_BORDER_DP.dp,
+                    SheetGlassCardRim,
+                    GlassCardShape,
+                )
                 .padding(horizontal = 24.dp, vertical = 28.dp),
         ) {
             Text(
-                text = DarkroomCopyContract.PERMISSION_TITLE,
+                text = titleText,
                 color = SheetTitleInk,
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.SemiBold,
@@ -1320,7 +1417,7 @@ private fun DarkroomPermissionPrompt(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = DarkroomCopyContract.PERMISSION_BODY,
+                text = bodyText,
                 color = SheetMutedInk,
                 fontFamily = FontFamily.SansSerif,
                 fontSize = 12.5.sp,
@@ -1333,14 +1430,16 @@ private fun DarkroomPermissionPrompt(
                 modifier = Modifier
                     .clip(PillShape)
                     .background(Color(0xFFF2F4FA))
-                    .pointerInput(Unit) {
-                        detectTapGestures { onRequestPermission() }
+                    .pointerInput(isPermanentlyDenied) {
+                        detectTapGestures {
+                            if (isPermanentlyDenied) onOpenAppSettings() else onRequestPermission()
+                        }
                     }
                     .padding(horizontal = 24.dp, vertical = 11.dp),
             ) {
                 Text(
-                    text = DarkroomCopyContract.PERMISSION_PRIMARY_CTA,
-                    color = Color(0xFF0B0B0F),
+                    text = primaryCtaText,
+                    color = Color(DualCameraResilienceContract.GALLERY_CARD_BG_HEX),
                     fontFamily = FontFamily.SansSerif,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.5.sp,

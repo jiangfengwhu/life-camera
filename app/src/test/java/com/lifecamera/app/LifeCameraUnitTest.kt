@@ -5177,6 +5177,243 @@ class LifeCameraUnitTest {
         assertFalse("DOME_BUTTON_SOURCE 严禁 dFdy", domeSrc.contains("dFdy"))
     }
 
+    @Test
+    fun round24CaptureOrientationContractQuantizesWithHysteresisAndMapsSurfaceRotation() {
+        val contract = com.lifecamera.app.ui.camera.CaptureOrientationContract
+
+        // 1. 0° / 90° / 180° / 270° 精准量化
+        assertEquals(0, contract.quantizeOrientationWithHysteresis(rawDegrees = 0, currentRotationDegrees = 90))
+        assertEquals(90, contract.quantizeOrientationWithHysteresis(rawDegrees = 90, currentRotationDegrees = 0))
+        assertEquals(180, contract.quantizeOrientationWithHysteresis(rawDegrees = 180, currentRotationDegrees = 0))
+        assertEquals(270, contract.quantizeOrientationWithHysteresis(rawDegrees = 270, currentRotationDegrees = 0))
+
+        // 2. 四边界（45°/135°/225°/315°）±15° 滞回死区防抖验证
+        // 当前 0°：45° 与 60° 仍在 ±15° 滞回内保持 0°，越过 60°（61°）才切至 90°
+        assertEquals(0, contract.quantizeOrientationWithHysteresis(rawDegrees = 45, currentRotationDegrees = 0))
+        assertEquals(0, contract.quantizeOrientationWithHysteresis(rawDegrees = 60, currentRotationDegrees = 0))
+        assertEquals(90, contract.quantizeOrientationWithHysteresis(rawDegrees = 61, currentRotationDegrees = 0))
+        // 反向回切：当前 90°，45° 与 30° 保持 90°，29° 切回 0°
+        assertEquals(90, contract.quantizeOrientationWithHysteresis(rawDegrees = 45, currentRotationDegrees = 90))
+        assertEquals(90, contract.quantizeOrientationWithHysteresis(rawDegrees = 30, currentRotationDegrees = 90))
+        assertEquals(0, contract.quantizeOrientationWithHysteresis(rawDegrees = 29, currentRotationDegrees = 90))
+        // 135° 边界（90° <-> 180°）
+        assertEquals(90, contract.quantizeOrientationWithHysteresis(rawDegrees = 150, currentRotationDegrees = 90))
+        assertEquals(180, contract.quantizeOrientationWithHysteresis(rawDegrees = 151, currentRotationDegrees = 90))
+        assertEquals(180, contract.quantizeOrientationWithHysteresis(rawDegrees = 120, currentRotationDegrees = 180))
+        assertEquals(90, contract.quantizeOrientationWithHysteresis(rawDegrees = 119, currentRotationDegrees = 180))
+        // 225° 边界（180° <-> 270°）
+        assertEquals(180, contract.quantizeOrientationWithHysteresis(rawDegrees = 240, currentRotationDegrees = 180))
+        assertEquals(270, contract.quantizeOrientationWithHysteresis(rawDegrees = 241, currentRotationDegrees = 180))
+        // 315° 边界（270° <-> 0° 跨零点圆周角距）
+        assertEquals(0, contract.quantizeOrientationWithHysteresis(rawDegrees = 300, currentRotationDegrees = 0))
+        assertEquals(270, contract.quantizeOrientationWithHysteresis(rawDegrees = 299, currentRotationDegrees = 0))
+        assertEquals(270, contract.quantizeOrientationWithHysteresis(rawDegrees = 330, currentRotationDegrees = 270))
+        assertEquals(0, contract.quantizeOrientationWithHysteresis(rawDegrees = 331, currentRotationDegrees = 270))
+
+        // 3. 异常角度兜底（-1 / -90 / 360 / 720 保持上一次稳定方向）
+        for (invalid in listOf(-1, -90, 360, 720, Int.MIN_VALUE, Int.MAX_VALUE)) {
+            assertEquals("异常角度 $invalid 应保持 90°", 90, contract.quantizeOrientationWithHysteresis(invalid, 90))
+            assertEquals("异常角度 $invalid 应保持 270°", 270, contract.quantizeOrientationWithHysteresis(invalid, 270))
+        }
+
+        // 4. Surface.ROTATION_* 精确映射（0 -> 0, 90 -> 3, 180 -> 2, 270 -> 1）
+        assertEquals(0, contract.degreesToSurfaceRotation(0))
+        assertEquals(3, contract.degreesToSurfaceRotation(90))
+        assertEquals(2, contract.degreesToSurfaceRotation(180))
+        assertEquals(1, contract.degreesToSurfaceRotation(270))
+        assertEquals(0, contract.degreesToSurfaceRotation(45))
+
+        assertEquals(0, contract.surfaceRotationToDegrees(0))
+        assertEquals(270, contract.surfaceRotationToDegrees(1))
+        assertEquals(180, contract.surfaceRotationToDegrees(2))
+        assertEquals(90, contract.surfaceRotationToDegrees(3))
+    }
+
+    @Test
+    fun round24DualCameraResilienceAndPermissionRecoveryContractsPassFullMatrix() {
+        val contract = com.lifecamera.app.ui.camera.DualCameraResilienceContract
+
+        // 1. 双摄三态降级矩阵（CONCURRENT_LIVE / DUAL_STAGE_SMART_CAPTURE / SINGLE_FALLBACK）
+        assertEquals(
+            com.lifecamera.app.ui.camera.DualCaptureCapability.CONCURRENT_LIVE,
+            contract.resolveDualCaptureStrategy(
+                hasFrontCamera = true,
+                hasBackCamera = true,
+                supportsConcurrent = true,
+                lastBindFailed = false,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.DualCaptureCapability.DUAL_STAGE_SMART_CAPTURE,
+            contract.resolveDualCaptureStrategy(
+                hasFrontCamera = true,
+                hasBackCamera = true,
+                supportsConcurrent = true,
+                lastBindFailed = true,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.DualCaptureCapability.DUAL_STAGE_SMART_CAPTURE,
+            contract.resolveDualCaptureStrategy(
+                hasFrontCamera = true,
+                hasBackCamera = true,
+                supportsConcurrent = false,
+                lastBindFailed = false,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.DualCaptureCapability.SINGLE_FALLBACK,
+            contract.resolveDualCaptureStrategy(
+                hasFrontCamera = false,
+                hasBackCamera = true,
+                supportsConcurrent = true,
+                lastBindFailed = false,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.DualCaptureCapability.SINGLE_FALLBACK,
+            contract.resolveDualCaptureStrategy(
+                hasFrontCamera = true,
+                hasBackCamera = false,
+                supportsConcurrent = false,
+                lastBindFailed = false,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.DualCaptureCapability.SINGLE_FALLBACK,
+            contract.resolveDualCaptureStrategy(
+                hasFrontCamera = false,
+                hasBackCamera = false,
+                supportsConcurrent = false,
+                lastBindFailed = true,
+            ),
+        )
+
+        // 2. 权限 4 态机（含 Android 14+ 部分照片授权与永久拒授跳系统设置）
+        assertEquals(
+            com.lifecamera.app.ui.camera.PermissionUiState.GRANTED,
+            contract.resolvePermissionUiState(
+                isGranted = true,
+                isPartialVisualGranted = false,
+                hasRequestedOnce = true,
+                shouldShowRationale = false,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.PermissionUiState.PARTIAL_VISUAL,
+            contract.resolvePermissionUiState(
+                isGranted = false,
+                isPartialVisualGranted = true,
+                hasRequestedOnce = true,
+                shouldShowRationale = false,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.PermissionUiState.RATIONALE_NEEDED,
+            contract.resolvePermissionUiState(
+                isGranted = false,
+                isPartialVisualGranted = false,
+                hasRequestedOnce = false,
+                shouldShowRationale = false,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.PermissionUiState.RATIONALE_NEEDED,
+            contract.resolvePermissionUiState(
+                isGranted = false,
+                isPartialVisualGranted = false,
+                hasRequestedOnce = true,
+                shouldShowRationale = true,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.PermissionUiState.PERMANENTLY_DENIED,
+            contract.resolvePermissionUiState(
+                isGranted = false,
+                isPartialVisualGranted = false,
+                hasRequestedOnce = true,
+                shouldShowRationale = false,
+            ),
+        )
+
+        // 3. 系统应用权限设置页 URI 规范构建
+        assertEquals("package:com.lifecamera.app", contract.buildAppSettingsUriSpec("com.lifecamera.app"))
+        assertEquals("package:com.example.cam", contract.buildAppSettingsUriSpec("  com.example.cam  "))
+        assertEquals("package:com.lifecamera.app", contract.buildAppSettingsUriSpec("package:com.lifecamera.app"))
+        assertEquals("package:com.lifecamera.app", contract.buildAppSettingsUriSpec("   "))
+
+        // 4. 双摄残留临时缓冲文件安全清理（不误删其他文件）
+        val tempDir = kotlin.io.path.createTempDirectory("dual_resilience_test").toFile()
+        try {
+            val primaryBuf = File(tempDir, "dual_primary_1001.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val secondaryBuf = File(tempDir, "dual_secondary_1002.jpg").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+            val userPhoto = File(tempDir, "shot_keep.jpg").apply { writeBytes(byteArrayOf(7, 8, 9)) }
+
+            assertTrue(contract.isDualTempBufferFileName(primaryBuf.name))
+            assertTrue(contract.isDualTempBufferFileName(secondaryBuf.name))
+            assertFalse(contract.isDualTempBufferFileName(userPhoto.name))
+
+            val removed = contract.cleanupOrphanDualTempBuffers(tempDir)
+            assertEquals(2, removed)
+            assertFalse(primaryBuf.exists())
+            assertFalse(secondaryBuf.exists())
+            assertTrue("非双摄临时缓冲文件严禁被误删", userPhoto.exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+
+        // 5. 纯黑画廊级权限引导文案红线扫描（零禁用词、零 /100、零古风词）
+        val forbiddenTerms = listOf(
+            "/100", "第一次", "初次", "首次",
+            "乌丝栏", "宣纸", "朱砂", "跋文", "展签", "入馆", "合匣", "徽章匣", "待发掘", "岁月", "拾光",
+        )
+        for (text in com.lifecamera.app.ui.camera.DualCameraResilienceContract.PermissionRecoveryCopy.allTexts()) {
+            assertTrue("权限引导文案不得为空", text.isNotBlank())
+            for (term in forbiddenTerms) {
+                assertFalse("权限引导文案 '$text' 严禁包含禁用词 '$term'", text.contains(term))
+            }
+        }
+    }
+
+    @Test
+    fun round24OrientationAndPermissionRecoveryWiringPreservesZeroFadeRedlines() {
+        val sessionSrc = File("src/main/java/com/lifecamera/app/ui/camera/CameraHardwareSession.kt").readText()
+        val hostSrc = File("src/main/java/com/lifecamera/app/ui/camera/DualFormCameraHost.kt").readText()
+        val drawerSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
+
+        assertTrue(
+            "CameraHardwareSession.kt 必须接入 CaptureOrientationContract",
+            sessionSrc.contains("CaptureOrientationContract.quantizeOrientationWithHysteresis") &&
+                sessionSrc.contains("CaptureOrientationContract.degreesToSurfaceRotation"),
+        )
+        assertTrue(
+            "CameraHardwareSession.kt 必须接入 DualCameraResilienceContract 策略与临时缓冲清理",
+            sessionSrc.contains("DualCameraResilienceContract.resolveDualCaptureStrategy") &&
+                sessionSrc.contains("DualCameraResilienceContract.cleanupOrphanDualTempBuffers"),
+        )
+        assertTrue(
+            "DualFormCameraHost.kt 必须接入 OrientationEventListener 并绑定 ON_RESUME/ON_PAUSE",
+            hostSrc.contains("OrientationEventListener") &&
+                hostSrc.contains("Lifecycle.Event.ON_RESUME") &&
+                hostSrc.contains("Lifecycle.Event.ON_PAUSE"),
+        )
+        assertTrue(
+            "DualFormCameraHost.kt 必须接入 DualCameraResilienceContract 权限 4 态机与设置页 URI",
+            hostSrc.contains("DualCameraResilienceContract.resolvePermissionUiState") &&
+                hostSrc.contains("DualCameraResilienceContract.buildAppSettingsUriSpec"),
+        )
+        assertTrue(
+            "DarkroomContactSheetDrawer.kt 必须接入 DualCameraResilienceContract 权限 4 态机与设置页 URI",
+            drawerSrc.contains("DualCameraResilienceContract.resolvePermissionUiState") &&
+                drawerSrc.contains("DualCameraResilienceContract.buildAppSettingsUriSpec"),
+        )
+        for (src in listOf(sessionSrc, hostSrc, drawerSrc)) {
+            for (forbidden in listOf("fadeIn(", "fadeOut(", "Crossfade(")) {
+                assertFalse("严禁出现 $forbidden", src.contains(forbidden))
+            }
+        }
+    }
+
     /** 提取以指定 `{` 索引开始的配对大括号代码块，用于静态审计绘制热路径零分配。 */
     private fun extractBraceBlock(source: String, openBraceIndex: Int): String {
         var depth = 0

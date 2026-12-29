@@ -1,14 +1,24 @@
 package com.lifecamera.app.ui.camera
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.ColorMatrix as AndroidColorMatrix
 import android.graphics.ColorMatrixColorFilter as AndroidColorMatrixColorFilter
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.Shader as AndroidShader
+import android.net.Uri
+import android.provider.Settings
+import android.view.OrientationEventListener
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearEasing
@@ -88,6 +98,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -235,10 +246,40 @@ fun DualFormCameraHost(
     val isProInteractive = cameraMode == CameraFormMode.PRO_FULLSCREEN
     val isPicoInteractive = cameraMode == CameraFormMode.PICO_PORTABLE
 
+    var hasRequestedCameraPermissionOnce by remember { mutableStateOf(false) }
+    var hasAutoRequestedCameraPermission by remember { mutableStateOf(false) }
+    var cameraPermissionCheckNonce by remember { mutableIntStateOf(0) }
+
+    val cameraPermissionUiState = remember(
+        session.hasCameraPermission,
+        hasRequestedCameraPermissionOnce,
+        cameraPermissionCheckNonce,
+    ) {
+        val activity = findHostActivity(context)
+        val shouldShowRationale = activity != null &&
+            ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+        DualCameraResilienceContract.resolvePermissionUiState(
+            isGranted = session.hasCameraPermission,
+            isPartialVisualGranted = false,
+            hasRequestedOnce = hasRequestedCameraPermissionOnce,
+            shouldShowRationale = shouldShowRationale,
+        )
+    }
+
+    fun openAppPermissionSettings() {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse(DualCameraResilienceContract.buildAppSettingsUriSpec(context.packageName)),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        hasRequestedCameraPermissionOnce = true
         session.hasCameraPermission = granted
+        cameraPermissionCheckNonce++
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -348,14 +389,63 @@ fun DualFormCameraHost(
         }
     }
 
-    // 展开到位后平滑请求相机权限
+    // 展开到位后平滑请求相机权限（避免用户拒绝后反复弹窗轰炸）
     LaunchedEffect(cameraMode, session.activeSurfaceOwner) {
         if (cameraMode != CameraFormMode.CLOSED &&
             session.activeSurfaceOwner == CameraSurfaceOwner.SHARED &&
-            !session.hasCameraPermission
+            !session.hasCameraPermission &&
+            !hasAutoRequestedCameraPermission
         ) {
+            hasAutoRequestedCameraPermission = true
             delay(260L)
             permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    // 轻量物理重力旋转监听（绑定 ON_RESUME/ON_PAUSE 自动启停杜绝后台耗电）与返回前台权限即时同步
+    DisposableEffect(lifecycleOwner, context, session.activeSurfaceOwner) {
+        val orientationListener = object : OrientationEventListener(context) {
+            override fun onOrientationChanged(orientation: Int) {
+                session.updateDeviceOrientationDegrees(orientation)
+            }
+        }
+        fun syncOrientationListener(active: Boolean) {
+            if (active && session.activeSurfaceOwner != CameraSurfaceOwner.NONE) {
+                runCatching {
+                    if (orientationListener.canDetectOrientation()) {
+                        orientationListener.enable()
+                    }
+                }
+            } else {
+                runCatching { orientationListener.disable() }
+            }
+        }
+        syncOrientationListener(
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),
+        )
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    val grantedNow = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.CAMERA,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (session.hasCameraPermission != grantedNow) {
+                        session.hasCameraPermission = grantedNow
+                    }
+                    cameraPermissionCheckNonce++
+                    syncOrientationListener(true)
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    syncOrientationListener(false)
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            runCatching { orientationListener.disable() }
         }
     }
 
@@ -395,6 +485,7 @@ fun DualFormCameraHost(
                 Lifecycle.Event.ON_STOP -> {
                     session.unbindSurface(CameraSurfaceOwner.SHARED)
                     session.resetCaptureOnError()
+                    session.cleanupDualTempBuffers(context.cacheDir)
                 }
                 Lifecycle.Event.ON_START -> {
                     if (session.boundOwner == CameraSurfaceOwner.NONE) {
@@ -409,6 +500,7 @@ fun DualFormCameraHost(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             session.unbindSurface(CameraSurfaceOwner.SHARED)
+            session.cleanupDualTempBuffers(context.cacheDir)
         }
     }
 
@@ -2225,8 +2317,9 @@ fun DualFormCameraHost(
                     }
                 } else {
                     SharedViewfinderFallback(
-                        hasPermission = session.hasCameraPermission,
+                        permissionUiState = cameraPermissionUiState,
                         onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                        onOpenAppSettings = { openAppPermissionSettings() },
                         onOpenGallery = {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -2696,44 +2789,130 @@ fun DualFormCameraHost(
     }
 }
 
+private fun findHostActivity(context: Context): Activity? {
+    var current: Context? = context
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
+}
+
+/**
+ * 相机权限拒授/永久拒授或镜头暂不可用时的纯黑画廊级优雅引导卡：
+ * - 纯黑 `#010102` 底色 + `0.5.dp` 冷金属描边，零 `fadeIn`/`fadeOut`/`Crossfade`；
+ * - 仅在未获相机权限或无可用镜头无法预览时出现，正常取景态绝对零侵入（严守 Pico 零提示文字红线）。
+ */
 @Composable
 private fun SharedViewfinderFallback(
-    hasPermission: Boolean,
+    permissionUiState: PermissionUiState,
     onRequestPermission: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     onOpenGallery: () -> Unit,
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+    val isPermanentlyDenied = permissionUiState == PermissionUiState.PERMANENTLY_DENIED
+    val isCameraUnavailable = permissionUiState == PermissionUiState.GRANTED
+    val cardShape = RoundedCornerShape(16.dp)
+    val pillShape = RoundedCornerShape(999.dp)
+    val coldMetalBorder = Color(0xFFE6EAF5).copy(alpha = 0.22f)
+    val copy = DualCameraResilienceContract.PermissionRecoveryCopy
+
+    val title = when {
+        isCameraUnavailable -> copy.CAMERA_UNAVAILABLE_TITLE
+        isPermanentlyDenied -> copy.CAMERA_PERMANENTLY_DENIED_TITLE
+        else -> copy.CAMERA_RATIONALE_TITLE
+    }
+    val body = when {
+        isCameraUnavailable -> copy.CAMERA_UNAVAILABLE_BODY
+        isPermanentlyDenied -> copy.CAMERA_PERMANENTLY_DENIED_BODY
+        else -> copy.CAMERA_RATIONALE_BODY
+    }
+    val primaryCta = when {
+        isCameraUnavailable -> copy.CAMERA_FALLBACK_GALLERY_CTA
+        isPermanentlyDenied -> copy.CAMERA_PERMANENTLY_DENIED_CTA
+        else -> copy.CAMERA_RATIONALE_CTA
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxSize()
-            .padding(14.dp),
+            .background(Color(DualCameraResilienceContract.GALLERY_CARD_BG_HEX))
+            .padding(12.dp),
     ) {
-        Text(
-            text = if (hasPermission) "还没连上相机哦" else "点一下开启相机权限吧 ✨",
-            color = Color.White.copy(alpha = 0.88f),
-            fontWeight = FontWeight.Medium,
-            fontSize = 12.sp,
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Box(
-            contentAlignment = Alignment.Center,
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(PicoPalette.ShutterOrange)
-                .pointerInput(hasPermission) {
-                    detectTapGestures {
-                        if (hasPermission) onOpenGallery() else onRequestPermission()
-                    }
-                }
-                .padding(horizontal = 14.dp, vertical = 7.dp),
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(Color(DualCameraResilienceContract.GALLERY_CARD_BG_HEX))
+                .border(DualCameraResilienceContract.GALLERY_CARD_BORDER_DP.dp, coldMetalBorder, cardShape)
+                .padding(horizontal = 16.dp, vertical = 18.dp),
         ) {
             Text(
-                text = if (hasPermission) "从相册挑一张" else "打开相机",
-                color = Color.White,
-                fontSize = 11.sp,
+                text = title,
+                color = Color(0xFFF3F5FA),
                 fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                letterSpacing = 0.3.sp,
+                textAlign = TextAlign.Center,
             )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = body,
+                color = Color(0xFF9399AA),
+                fontWeight = FontWeight.Normal,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(pillShape)
+                    .background(Color(0xFFF2F4FA))
+                    .pointerInput(permissionUiState) {
+                        detectTapGestures {
+                            when {
+                                isCameraUnavailable -> onOpenGallery()
+                                isPermanentlyDenied -> onOpenAppSettings()
+                                else -> onRequestPermission()
+                            }
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = primaryCta,
+                    color = Color(DualCameraResilienceContract.GALLERY_CARD_BG_HEX),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.2.sp,
+                )
+            }
+            if (!isCameraUnavailable) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(pillShape)
+                        .background(Color(0xFF0C0D12))
+                        .border(DualCameraResilienceContract.GALLERY_CARD_BORDER_DP.dp, coldMetalBorder, pillShape)
+                        .pointerInput(Unit) {
+                            detectTapGestures { onOpenGallery() }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = copy.CAMERA_FALLBACK_GALLERY_CTA,
+                        color = Color(0xFFD6DCEB),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
         }
     }
 }
