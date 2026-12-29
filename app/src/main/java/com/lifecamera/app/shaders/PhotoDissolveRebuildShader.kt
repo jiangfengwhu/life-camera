@@ -32,6 +32,10 @@ object PhotoDissolveRebuildShader {
     /** 完成归零阈值：大于等于此值时所有粒子、奇点、胶片、体积光束与散景层必须严格归零。 */
     const val COMPLETION_ZERO_THRESHOLD: Float = 0.999f
 
+    /** 两幕交接能量守恒微光引燃桥起点与终点（覆盖 0.40f..0.48f，于 0.44f 分界处达峰）。 */
+    const val ACT_TRANSITION_BRIDGE_START: Float = 0.40f
+    const val ACT_TRANSITION_BRIDGE_END: Float = 0.48f
+
     @Language("AGSL")
     const val SOURCE: String = """
         uniform float2 uResolution;
@@ -306,6 +310,19 @@ object PhotoDissolveRebuildShader {
             }
 
             // =================================================================
+            // 两幕交接能量守恒微光引燃桥（0.40 -> 0.48）：消除像素针收束至胶片亮起瞬间的亮度跳变与暗帧空窗
+            // =================================================================
+            float actBridgeEnv = smoothstep(0.40, 0.44, p) * (1.0 - smoothstep(0.44, 0.48, p));
+            if (actBridgeEnv > 0.001) {
+                float bridgeT = clamp((p - 0.40) / 0.08, 0.0, 1.0);
+                float bridgeRadial = exp(-length((uv - float2(0.50, mix(0.76, 0.50, bridgeT))) * float2(aspect, 1.0)) * 2.10);
+                float bridgeSweep = exp(-pow((uv.y - mix(0.84, 0.46, bridgeT)) * 4.2, 2.0));
+                float3 amberIgnition = mix(float3(1.00, 0.66, 0.22), float3(1.00, 0.93, 0.76), bridgeRadial);
+                accumRgb += amberIgnition * ((bridgeRadial * 0.48 + bridgeSweep * 0.34) * actBridgeEnv);
+                veilAlpha = max(veilAlpha, actBridgeEnv * 0.26);
+            }
+
+            // =================================================================
             // 第二幕（0.44 -> 1.00）：3D 倾斜 35mm 琥珀电影胶片 + 齿孔体积丁达尔光束 + 失焦副胶片 + 暖白显影光波
             // =================================================================
             if (act2Env > 0.001) {
@@ -335,11 +352,19 @@ object PhotoDissolveRebuildShader {
                 float innerWindow = (1.0 - smoothstep(0.245, 0.262, abs(filmUV.y)))
                                   * (1.0 - smoothstep(0.355, 0.372, abs(filmUV.x)));
 
-                // 暖琥珀赛璐珞基底（#E06D18 -> #F79B34）+ 边缘背光透射高光
+                // 暖琥珀赛璐珞基底（#E06D18 -> #F79B34）+ 胶片药膜精细银盐颗粒（Fine Halide Grain，Kodak Portra / Vision3 暗房实体质感）
                 float amberGrad = clamp(0.5 + filmUV.y * 0.8 + sin(filmUV.x * 2.2) * 0.15, 0.0, 1.0);
                 float3 amberDeep   = float3(0.878, 0.427, 0.094); // #E06D18
                 float3 amberBright = float3(0.969, 0.608, 0.204); // #F79B34
-                float3 amberFilmColor = mix(amberDeep, amberBright, amberGrad);
+                float grainCadence = floor(uTime * 18.0);
+                float halideFine = hash21(floor(filmUV * 260.0) + float2(grainCadence * 13.7, grainCadence * 7.3));
+                float halideClump = valueNoise(filmUV * 96.0 + float2(grainCadence * 0.37, -grainCadence * 0.29));
+                float halideGrain = ((halideFine - 0.5) * 0.65 + (halideClump - 0.5) * 0.35);
+                float3 amberFilmColor = clamp(
+                    mix(amberDeep, amberBright, amberGrad) + float3(halideGrain * 0.085, halideGrain * 0.068, halideGrain * 0.042),
+                    0.0,
+                    1.0
+                );
 
                 // 实体胶片边条与分隔框遮罩（齿孔挖空）
                 float celluloidSolid = clamp((inRailY + frameDivider * 0.92) * (1.0 - sprocket * 0.96), 0.0, 1.0);
@@ -354,6 +379,11 @@ object PhotoDissolveRebuildShader {
                 // 3. 屏幕空间齿孔体积丁达尔光束（sprocketGodRays）：5 步轻量定长射线步进
                 float2 backlightUv = float2(0.47 + 0.07 * act2, 0.44 - 0.05 * act2);
                 float2 backlightLocal = rot2d((backlightUv - float2(0.50, 0.50)) * float2(aspect, 1.0), tiltRad) / max(filmScale, 0.45);
+                // 齿孔边缘微倒角高光（解析方向偏移采样，零屏幕偏导，还原 35mm 冲孔切面受背光掠射反光）
+                float2 toBacklightVec = backlightLocal - filmUV;
+                float2 toBacklightDir = toBacklightVec / max(length(toBacklightVec), 0.001);
+                float sprocketBevelSample = sampleSprocketOpen(filmUV - toBacklightDir * 0.009, 0.006);
+                float sprocketBevel = clamp((sprocketBevelSample - sprocket) * 1.45, 0.0, 1.0) * inRailY;
                 float2 rayDelta = (backlightLocal - filmUV) * 0.165;
                 float godRayAccum = 0.0;
                 float rayWeight = 1.0;
@@ -415,21 +445,26 @@ object PhotoDissolveRebuildShader {
                 float developWashCore = exp(-pow(distWash * 9.0, 2.0)) * washEnv;
                 float developWash = clamp(developWashCore * 0.95 + sweepVolumetric * 0.56, 0.0, 1.25);
 
-                // 合成第二幕：琥珀胶片本体 + 齿孔亮光 + 体积丁达尔光束 + 失焦副胶片 + 散景 + 显影光波
+                // 合成第二幕：琥珀胶片本体 + 细银盐颗粒负片窗 + 齿孔亮光/微倒角高光 + 体积丁达尔光束 + 失焦副胶片 + 散景 + 显影光波
+                float3 bevelHighlightColor = float3(1.00, 0.96, 0.84);
+                float3 emulsionGrainTint = float3(0.98, 0.78, 0.52) * max(halideGrain, 0.0) * (innerWindow * negVeilFade * 0.24 * filmStripVis);
                 float3 filmBodyRgb = amberFilmColor * (celluloidSolid * 0.78 + innerWindow * negVeilFade * 0.16) * filmStripVis
-                                   + goldenCream * ((sprocket * 0.62 + sprocketRim * 0.85) * filmStripVis);
+                                   + goldenCream * ((sprocket * 0.62 + sprocketRim * 0.85) * filmStripVis)
+                                   + bevelHighlightColor * (sprocketBevel * 0.72 * filmStripVis)
+                                   + emulsionGrainTint;
                 float3 developWashRgb = mix(goldenCream, float3(1.00, 0.99, 0.96), clamp(developWashCore, 0.0, 1.0)) * (developWash * 1.15);
 
                 accumRgb += filmBodyRgb + godRayRgb + parallaxFilmRgb + bokehRgb + developWashRgb;
             }
 
-            // 合成暗房深空基底与发光层，并在尾段平滑归零
+            // 合成暗房深空基底与发光层，并在尾段平滑归零，确保 p -> 0.999 无缝零跳变落定到清晰成片
             float3 darkBase = float3(0.022, 0.018, 0.024);
-            float glowLum = clamp(max(accumRgb.r, max(accumRgb.g, accumRgb.b)), 0.0, 1.0);
-            float tailFade = 1.0 - smoothstep(0.92, 0.999, p);
-            float finalAlpha = clamp(max(veilAlpha, glowLum * 0.94) * tailFade, 0.0, 0.96);
+            float tailFade = 1.0 - smoothstep(0.915, 0.999, p);
+            float3 settledAccumRgb = accumRgb * tailFade;
+            float glowLum = clamp(max(settledAccumRgb.r, max(settledAccumRgb.g, settledAccumRgb.b)), 0.0, 1.0);
+            float finalAlpha = clamp(max(veilAlpha * tailFade, glowLum * 0.94), 0.0, 0.96);
 
-            float3 mixedRgb = mix(darkBase, clamp(accumRgb, 0.0, 1.0), clamp(glowLum / max(finalAlpha, 0.001), 0.0, 1.0));
+            float3 mixedRgb = mix(darkBase, clamp(settledAccumRgb, 0.0, 1.0), clamp(glowLum / max(finalAlpha, 0.001), 0.0, 1.0));
             // 叠加高频三角分布抖动（0.018 OLED 暗部消色带系数）彻底消除 8-bit 灰阶色带
             float n1 = hash21(floor(fragCoord) + float2(7.0, 23.0));
             float n2 = hash21(floor(fragCoord) + float2(59.0, 17.0));
@@ -489,6 +524,17 @@ object PhotoDissolveRebuildShader {
         val p = clampProgress(progress)
         if (p >= COMPLETION_ZERO_THRESHOLD) return 0f
         return (smoothstep(0.40f, 0.48f, p) * (1f - smoothstep(0.90f, COMPLETION_ZERO_THRESHOLD, p))).coerceIn(0f, 1f)
+    }
+
+    /**
+     * 两幕交接能量守恒微光引燃桥强度（覆盖 `progress ∈ [0.40f, 0.48f]`，在 `0.44f` 分界处达峰 `1.0f`，
+     * 区间外及 `progress >= 0.999f` 时严格为 `0f`）。
+     */
+    fun computeActTransitionBridgeIntensity(progress: Float): Float {
+        val p = clampProgress(progress)
+        if (p >= COMPLETION_ZERO_THRESHOLD) return 0f
+        return (smoothstep(ACT_TRANSITION_BRIDGE_START, ACT1_END_PROGRESS, p) *
+            (1f - smoothstep(ACT1_END_PROGRESS, ACT_TRANSITION_BRIDGE_END, p))).coerceIn(0f, 1f)
     }
 
     /**

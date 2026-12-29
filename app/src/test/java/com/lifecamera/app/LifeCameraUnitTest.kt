@@ -4632,6 +4632,143 @@ class LifeCameraUnitTest {
         }
     }
 
+    @Test
+    fun round20SharedElementTransitionContractDebounceAndReturnIndexPass() {
+        val contract = com.lifecamera.app.ui.motion.SharedElementTransitionContract
+
+        // 1. 共享元素键稳定性与无碰撞唯一性校验
+        val frameKeyA1 = contract.frameSharedKey("rec-alpha-01")
+        val frameKeyA2 = contract.frameSharedKey("  rec-alpha-01  ")
+        val frameKeyB = contract.frameSharedKey("rec-beta-02")
+        val artworkKeyA = contract.artworkSharedKey("rec-alpha-01")
+        val artworkKeyB = contract.artworkSharedKey("rec-beta-02")
+        assertEquals("同一 recordId（含首尾空白）生成的画框键必须稳定一致", frameKeyA1, frameKeyA2)
+        assertTrue("不同 recordId 的画框键必须唯一不碰撞", frameKeyA1 != frameKeyB)
+        assertTrue("不同 recordId 的画作键必须唯一不碰撞", artworkKeyA != artworkKeyB)
+        assertTrue("同一 recordId 的画框键与画作键必须互斥不碰撞", frameKeyA1 != artworkKeyA)
+        assertTrue("空白 recordId 应安全归一化且非空", contract.frameSharedKey("   ").startsWith(contract.FRAME_KEY_PREFIX))
+        assertTrue("空白 recordId 画作键应安全归一化且非空", contract.artworkSharedKey("").startsWith(contract.ARTWORK_KEY_PREFIX))
+
+        // 2. 进/出物理弹簧曲线契约（高阻尼无过冲、严格对齐）
+        assertTrue("进入弹簧阻尼比应处于无过冲高质感区间", contract.ENTER_DAMPING_RATIO in 0.80f..1.0f)
+        assertTrue("退出弹簧阻尼比应处于无过冲高质感区间", contract.EXIT_DAMPING_RATIO in 0.80f..1.0f)
+        assertTrue("进入与退出刚度必须为正", contract.ENTER_STIFFNESS > 200f && contract.EXIT_STIFFNESS > 200f)
+        val enterSpring = contract.boundsSpring(isEntering = true)
+        val exitSpring = contract.boundsSpring(isEntering = false)
+        assertEquals(contract.ENTER_DAMPING_RATIO, enterSpring.dampingRatio, 0.0001f)
+        assertEquals(contract.ENTER_STIFFNESS, enterSpring.stiffness, 0.0001f)
+        assertEquals(contract.EXIT_DAMPING_RATIO, exitSpring.dampingRatio, 0.0001f)
+        assertEquals(contract.EXIT_STIFFNESS, exitSpring.stiffness, 0.0001f)
+
+        // 3. NavigationDebounceGuard 防连点守卫（默认 320ms 窗口过滤与超时放行）
+        val guard = com.lifecamera.app.ui.motion.NavigationDebounceGuard()
+        assertEquals(320L, guard.windowMs)
+        assertFalse("初始状态未锁定", guard.isLocked(1_000L))
+        assertTrue("首次触发应放行", guard.tryAcquire(1_000L))
+        assertTrue("窗口内（+100ms）应处于锁定态", guard.isLocked(1_100L))
+        assertFalse("窗口内（+150ms）重复点击应被拦截", guard.tryAcquire(1_150L))
+        assertFalse("窗口边界内（+319ms）重复点击仍应被拦截", guard.tryAcquire(1_319L))
+        assertFalse("达到 320ms 窗口（+320ms）后应解除锁定", guard.isLocked(1_320L))
+        assertTrue("超时后（+320ms）再次触发应正常放行", guard.tryAcquire(1_320L))
+        assertFalse("新窗口内（+400ms）再次连点应被拦截", guard.tryAcquire(1_400L))
+        guard.reset()
+        assertFalse("reset() 后应立即解除锁定", guard.isLocked(1_400L))
+        assertTrue("reset() 后应允许立即触发", guard.tryAcquire(1_400L))
+
+        // 4. resolveReturnDeckIndex 安全归位索引解析（正常返回、展品删除后回退邻近、越界钳位、空画册归零）
+        val sampleRecords = listOf(
+            MemoryRecord(id = "r0", photoPath = "/tmp/0.jpg", note = "", location = "", timestampMillis = 100L),
+            MemoryRecord(id = "r1", photoPath = "/tmp/1.jpg", note = "", location = "", timestampMillis = 200L),
+            MemoryRecord(id = "r2", photoPath = "/tmp/2.jpg", note = "", location = "", timestampMillis = 300L),
+        )
+        assertEquals(
+            "正常返回时应精准停留于同一张展品索引",
+            1,
+            contract.resolveReturnDeckIndex(sampleRecords, returningRecordId = "r1", fallbackIndex = 0),
+        )
+        assertEquals(
+            "正常返回末张展品时应精准停留于末位索引",
+            2,
+            contract.resolveReturnDeckIndex(sampleRecords, returningRecordId = "r2", fallbackIndex = 0),
+        )
+        assertEquals(
+            "展品被删除后（中段）应回退至同位置邻近合法索引",
+            1,
+            contract.resolveReturnDeckIndex(sampleRecords.filterNot { it.id == "r1" }, returningRecordId = "r1", fallbackIndex = 1),
+        )
+        assertEquals(
+            "展品被删除后（末张）fallback 越界应安全钳位至新末位索引",
+            1,
+            contract.resolveReturnDeckIndex(sampleRecords.filterNot { it.id == "r2" }, returningRecordId = "r2", fallbackIndex = 2),
+        )
+        assertEquals(
+            "负数 fallback 应钳位至 0",
+            0,
+            contract.resolveReturnDeckIndex(sampleRecords, returningRecordId = null, fallbackIndex = -5),
+        )
+        assertEquals(
+            "空画册返回时索引必须严格归零",
+            0,
+            contract.resolveReturnDeckIndex(emptyList(), returningRecordId = "r0", fallbackIndex = 3),
+        )
+
+        // 5. 全链路接入与零 fadeIn/fadeOut/Crossfade 巡检
+        val mainSrc = File("src/main/java/com/lifecamera/app/MainActivity.kt").readText()
+        val frameSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
+        val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+        val detailSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
+        assertTrue("MainActivity 必须接入 NavigationDebounceGuard", mainSrc.contains("NavigationDebounceGuard"))
+        assertTrue("MainActivity 必须接入 SharedElementTransitionContract.resolveReturnDeckIndex", mainSrc.contains("SharedElementTransitionContract.resolveReturnDeckIndex"))
+        assertTrue("MuseumArtworkFrame 必须使用 SharedElementTransitionContract.frameSharedKey", frameSrc.contains("SharedElementTransitionContract.frameSharedKey"))
+        assertTrue("MuseumArtworkFrame 必须使用 SharedElementTransitionContract.boundsSpring", frameSrc.contains("SharedElementTransitionContract.boundsSpring"))
+        assertTrue("MuseumGalleryScreen 必须显式透传 isSharedTransitionEntering = false", gallerySrc.contains("isSharedTransitionEntering = false"))
+        assertTrue("MuseumExhibitDetailScreen 必须显式透传 isSharedTransitionEntering = true", detailSrc.contains("isSharedTransitionEntering = true"))
+        for (src in listOf(mainSrc, frameSrc, gallerySrc, detailSrc)) {
+            for (forbidden in listOf("fadeIn(", "fadeOut(", "Crossfade(")) {
+                assertFalse("共享元素过渡链路严禁出现 $forbidden", src.contains(forbidden))
+            }
+        }
+    }
+
+    @Test
+    fun round20PhotoDissolveRebuildShaderMicroRefinementContractPasses() {
+        val shader = com.lifecamera.app.shaders.PhotoDissolveRebuildShader
+        val src = shader.SOURCE
+
+        // 1. 两幕分界与交接桥常量契约
+        assertEquals(2200, shader.TOTAL_DURATION_MS)
+        assertEquals(0.44f, shader.ACT1_END_PROGRESS, 0.0001f)
+        assertEquals(0.40f, shader.ACT_TRANSITION_BRIDGE_START, 0.0001f)
+        assertEquals(0.48f, shader.ACT_TRANSITION_BRIDGE_END, 0.0001f)
+        assertEquals(0.999f, shader.COMPLETION_ZERO_THRESHOLD, 0.0001f)
+
+        // 2. 第 20 轮着色器微精修核心语义：两幕交接引燃桥、胶片药膜精细银盐颗粒、齿孔微倒角高光、0.018 TPDF 抖动与零偏导
+        assertTrue("应包含两幕交接能量守恒引燃桥 actBridgeEnv 与 amberIgnition", src.contains("actBridgeEnv") && src.contains("amberIgnition"))
+        assertTrue("应包含胶片药膜精细银盐颗粒 halideGrain", src.contains("halideGrain"))
+        assertTrue("应包含齿孔边缘微倒角高光 sprocketBevel", src.contains("sprocketBevel"))
+        assertTrue("应包含 0.018 TPDF OLED 防色带抖动", src.contains("0.018"))
+        assertTrue("应严格包含 uProgress 边界安全钳位与 p >= 0.999 零残留早退", src.contains("clamp(uProgress, 0.0, 1.0)") && src.contains("if (p >= 0.999)"))
+        assertTrue("应严格采用 Premultiplied Alpha 输出", src.contains("premulRgb"))
+        assertFalse("AGSL 源码严禁包含 dFdx", src.contains("dFdx"))
+        assertFalse("AGSL 源码严禁包含 dFdy", src.contains("dFdy"))
+
+        // 3. Kotlin 侧两幕交接能量桥函数边界与峰值校验
+        assertEquals(0f, shader.computeActTransitionBridgeIntensity(0.39f), 0.0001f)
+        assertEquals(0f, shader.computeActTransitionBridgeIntensity(0.40f), 0.0001f)
+        assertEquals(1f, shader.computeActTransitionBridgeIntensity(0.44f), 0.0001f)
+        assertTrue("交接桥在 0.42f 应平滑抬升", shader.computeActTransitionBridgeIntensity(0.42f) in 0.4f..0.6f)
+        assertTrue("交接桥在 0.46f 应平滑回落", shader.computeActTransitionBridgeIntensity(0.46f) in 0.4f..0.6f)
+        assertEquals(0f, shader.computeActTransitionBridgeIntensity(0.48f), 0.0001f)
+        assertEquals(0f, shader.computeActTransitionBridgeIntensity(0.999f), 0.0001f)
+
+        // 4. DarkroomAutoMountContract 对齐校验
+        val autoMount = com.lifecamera.app.ui.darkroom.DarkroomAutoMountContract
+        assertEquals(shader.TOTAL_DURATION_MS, autoMount.IN_FRAME_DISSOLVE_DURATION_MS)
+        assertFalse(autoMount.isInFrameDevelopSettled(0.85f))
+        assertTrue(autoMount.isInFrameDevelopSettled(0.999f))
+        assertTrue(autoMount.isInFrameDevelopSettled(1.0f))
+    }
+
     /** 提取以指定 `{` 索引开始的配对大括号代码块，用于静态审计绘制热路径零分配。 */
     private fun extractBraceBlock(source: String, openBraceIndex: Int): String {
         var depth = 0

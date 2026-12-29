@@ -708,6 +708,7 @@ fun MuseumGalleryScreen(
                                         },
                                         sharedTransitionScope = if (isCenterSlot) sharedTransitionScope else null,
                                         animatedVisibilityScope = if (isCenterSlot) animatedVisibilityScope else null,
+                                        isSharedTransitionEntering = false,
                                     )
                                 }
 
