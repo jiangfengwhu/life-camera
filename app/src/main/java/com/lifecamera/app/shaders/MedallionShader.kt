@@ -143,12 +143,13 @@ object MedallionShader {
             litColor += holo * specBroad * (prism * 0.46);
             litColor += holo * sweepGlint * prism * 0.48;
 
-            // 金属外缘锐利高光与暗边立体厚度
-            float edgeBevel = smoothstep(0.89, 0.98, r);
+            // 金属外缘锐利高光与暗边立体厚度（增强明亮日光奶白底盘上的轻 3D 珠宝糖果通透对比度）
+            float edgeBevel = smoothstep(0.88, 0.98, r);
             float rimLight = clamp(dot(normalize(p + float2(0.0001)), float2(-0.64, -0.76)), 0.0, 1.0);
             float rimDark  = clamp(dot(normalize(p + float2(0.0001)), float2(0.64, 0.76)), 0.0, 1.0);
-            litColor += highlightTint * edgeBevel * rimLight * (0.30 + uSweepBoost * 0.36);
-            litColor *= (1.0 - edgeBevel * rimDark * 0.22);
+            float3 jewelRimHighlight = mix(highlightTint, float3(1.0, 1.0, 1.0), 0.25);
+            litColor += jewelRimHighlight * edgeBevel * rimLight * (0.40 + uSweepBoost * 0.36);
+            litColor *= (1.0 - edgeBevel * rimDark * 0.26);
 
             float3 premulRgb = clamp(litColor, 0.0, 1.0) * mask;
             return half4(half3(premulRgb), half(mask));

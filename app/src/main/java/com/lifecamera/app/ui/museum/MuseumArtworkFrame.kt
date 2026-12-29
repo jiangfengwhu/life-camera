@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -55,6 +56,29 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/**
+ * 画框外围柔和环境投射阴影的多段平滑高斯/二次衰减参数：
+ * 在触达绘制边界（1.0f）之前的 0.94f 处即完全衰减为纯透明 0f，
+ * 配合椭圆比例变换彻底杜绝明亮奶油白展墙上的任何淡灰椭圆轮廓线。
+ */
+object ArtworkFrameShadowSpec {
+    val ambientAlphaStops: List<Pair<Float, Float>> = listOf(
+        0.00f to 0.14f,
+        0.35f to 0.085f,
+        0.62f to 0.032f,
+        0.82f to 0.006f,
+        0.94f to 0.0f,
+        1.00f to 0.0f,
+    )
+
+    val ambientShadowBaseColor: Color = Color(0xFF222428)
+
+    fun buildAmbientColorStops(): Array<Pair<Float, Color>> =
+        ambientAlphaStops.map { (pos, alpha) ->
+            pos to if (alpha <= 0f) Color.Transparent else ambientShadowBaseColor.copy(alpha = alpha)
+        }.toTypedArray()
+}
 
 /**
  * 现代画廊画框材质变体（原木浅橡木 / 哑光炭黑 / 浅香槟雾银）。
@@ -156,25 +180,24 @@ fun MuseumArtworkFrame(
                 val shadowShiftX = (-tiltX * 8.5f).dp.toPx()
                 val shadowShiftY = (14f + tiltY * 4.5f).dp.toPx()
 
-                // 1A. 底部与侧向大范围椭圆径向羽化软影（边缘平滑衰减至完全透明，杜绝矩形裁切线）
+                // 1A. 底部与侧向大范围椭圆径向高斯羽化软影（精确椭圆缩放 + 0.94f 处归零透明，彻底杜绝任何椭圆外缘线）
                 val ambientCx = w * 0.5f + shadowShiftX * 0.72f
                 val ambientCy = h * 0.56f + shadowShiftY * 0.85f
-                val ambientRx = w * 0.64f
-                val ambientRy = h * 0.62f
-                translate(left = ambientCx - ambientRx, top = ambientCy - ambientRy) {
-                    drawOval(
+                val ambientRx = (w * 0.68f).coerceAtLeast(1f)
+                val ambientRy = (h * 0.66f).coerceAtLeast(1f)
+                val ambientStops = ArtworkFrameShadowSpec.buildAmbientColorStops()
+                withTransform({
+                    translate(left = ambientCx, top = ambientCy)
+                    scale(scaleX = 1f, scaleY = ambientRy / ambientRx, pivot = Offset.Zero)
+                }) {
+                    drawCircle(
                         brush = Brush.radialGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color(0xFF222428).copy(alpha = 0.16f),
-                                0.48f to Color(0xFF222428).copy(alpha = 0.10f),
-                                0.76f to Color(0xFF222428).copy(alpha = 0.036f),
-                                0.92f to Color(0xFF222428).copy(alpha = 0.009f),
-                                1.0f to Color.Transparent,
-                            ),
-                            center = Offset(ambientRx, ambientRy),
-                            radius = maxOf(ambientRx, ambientRy),
+                            colorStops = ambientStops,
+                            center = Offset.Zero,
+                            radius = ambientRx,
                         ),
-                        size = Size(ambientRx * 2f, ambientRy * 2f),
+                        radius = ambientRx,
+                        center = Offset.Zero,
                     )
                 }
 

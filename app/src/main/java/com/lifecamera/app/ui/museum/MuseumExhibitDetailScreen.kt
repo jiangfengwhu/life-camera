@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -60,6 +61,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -262,6 +264,23 @@ object VerticalCuratorialLayout {
             return custom
         }
         return SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(timestampMillis))
+    }
+
+    /**
+     * 生成竖版「首尔咖啡馆明信片」左下角胶片贴纸日期与焦段文案（如 `2026.12.29 · 35MM`）。
+     * 若用户填写了自定义中文印记则原样保留，不额外拼接英文焦段。
+     */
+    fun formatPostcardStamp(colophon: String, focalLengthLabel: String = "35MM"): String {
+        val trimmed = colophon.trim()
+        if (trimmed.isEmpty()) return focalLengthLabel
+        val hasCjk = trimmed.any { ch ->
+            ch in '\u4E00'..'\u9FFF' || ch in '\u3400'..'\u4DBF'
+        }
+        return if (hasCjk || trimmed.contains(focalLengthLabel, ignoreCase = true)) {
+            trimmed
+        } else {
+            "$trimmed · $focalLengthLabel"
+        }
     }
 }
 
@@ -872,7 +891,8 @@ private fun HorizontalExhibitEditorialSection(
                 Text(
                     text = if (hasTitle) title else "给照片起个名字",
                     color = if (hasTitle) InkTitle else InkPlaceholder,
-                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 22.sp,
                     lineHeight = 30.sp,
                     letterSpacing = 0.4.sp,
@@ -1006,12 +1026,13 @@ private fun VerticalExhibitEditorialSection(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 清爽现代日韩杂志自上而下、从右向左竖排排版组件（含顶缘精致胶片色带）
+            // 清爽现代日韩杂志自上而下、从右向左竖排排版组件（首尔咖啡馆明信片左右平衡构图）
             VerticalCuratorialText(
                 title = title,
                 note = note,
                 colophon = colophon,
                 ribbonColors = matTheme.ribbonColors,
+                matTheme = matTheme,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1048,10 +1069,13 @@ private fun VerticalExhibitEditorialSection(
 }
 
 /**
- * 日韩小清新杂志/画册竖排内页组件（自上而下、从右向左）：
- * - 首列（最右侧）：现代轻盈竖排标题 + 极简多巴胺日光橘细条点缀
- * - 中间多列（从右向左自然展开）：清爽留白竖排正文，支持超长手记横向平滑滚动
- * - 末列（最左侧）：清爽现代数字胶片日期角标（如 `2026.12.29` + `35MM` 微胶囊）
+ * 日韩小清新「首尔咖啡馆明信片」杂志竖排内页组件（左右视觉平衡 + 自上而下、从右向左）：
+ * - 左侧明信片装饰区：
+ *   - 左上方：极克制轻量胶片画幅角标（`35MM · FILM`）
+ *   - 左下方：锚定精致「首尔咖啡馆明信片」胶片贴纸角标（半透明装饰胶带 + 圆角拍立得小标 + 多巴胺圆点 + 日期焦段 `2026.12.29 · 35MM`，联动当前 `ExhibitMatTheme` 氛围色）
+ * - 右侧竖排内容区（从右向左自然展开，支持超长手记横向平滑滚动）：
+ *   - 最右侧首列：现代轻盈竖排标题 + 极简多巴胺细条点缀
+ *   - 左侧多列：清爽留白竖排正文
  */
 @Composable
 fun VerticalCuratorialText(
@@ -1060,6 +1084,7 @@ fun VerticalCuratorialText(
     colophon: String,
     modifier: Modifier = Modifier,
     ribbonColors: List<Color> = ExhibitMatTheme.CREAM_OAK.ribbonColors,
+    matTheme: ExhibitMatTheme = ExhibitMatTheme.CREAM_OAK,
 ) {
     val displayTitle = title.trim().ifEmpty { "给照片起个名字" }
     val titleChars = remember(displayTitle) {
@@ -1078,18 +1103,17 @@ fun VerticalCuratorialText(
     val isCjkColophon = remember(colophon) {
         colophon.any { ch -> ch in '\u4E00'..'\u9FFF' || ch in '\u3400'..'\u4DBF' }
     }
-    val colophonChars = remember(colophon, isCjkColophon) {
-        if (isCjkColophon) {
-            colophon.trim().map { VerticalCuratorialLayout.mapVerticalPunctuation(it).toString() }
-        } else {
-            emptyList()
-        }
+    val postcardStamp = remember(colophon) {
+        VerticalCuratorialLayout.formatPostcardStamp(colophon = colophon, focalLengthLabel = "35MM")
     }
 
     val scrollState = rememberScrollState()
     val cardShape = RoundedCornerShape(16.dp)
+    val accentPrimary = ribbonColors.firstOrNull() ?: AccentSunOrange
+    val accentSecondary = ribbonColors.getOrElse(1) { AccentSoftMint }
+    val accentTertiary = ribbonColors.getOrElse(2) { AccentSakuraPink }
 
-    // 纯净奶白杂志内页卡 + 顶缘精致胶片色带 + 呼吸感留白 + 横向从右向左自然滚动
+    // 纯净奶白杂志明信片内页卡 + 顶缘精致胶片色带 + 左右平衡呼吸感构图
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1099,164 +1123,263 @@ fun VerticalCuratorialText(
     ) {
         FilmColorRibbonStrip(colors = ribbonColors)
 
-        Box(
-            contentAlignment = Alignment.CenterEnd,
+        Row(
+            verticalAlignment = Alignment.Top,
             modifier = Modifier
                 .fillMaxWidth()
-                .drawWithContent {
-                    drawContent()
-                    val fadeW = 24.dp.toPx().coerceAtMost(size.width * 0.25f)
-                    if (scrollState.canScrollForward && fadeW > 1f) {
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(GalleryCardSurface.copy(alpha = 0.94f), Color.Transparent),
-                                startX = 0f,
-                                endX = fadeW,
-                            ),
-                            topLeft = Offset.Zero,
-                            size = Size(fadeW, size.height),
-                        )
-                    }
-                    if (scrollState.canScrollBackward && fadeW > 1f) {
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(Color.Transparent, GalleryCardSurface.copy(alpha = 0.94f)),
-                                startX = size.width - fadeW,
-                                endX = size.width,
-                            ),
-                            topLeft = Offset(size.width - fadeW, 0f),
-                            size = Size(fadeW, size.height),
-                        )
-                    }
-                },
+                .heightIn(min = 232.dp)
+                .height(IntrinsicSize.Min)
+                .padding(start = 16.dp, end = 14.dp, top = 16.dp, bottom = 16.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.End,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(scrollState, reverseScrolling = true)
-                    .padding(vertical = 20.dp, horizontal = 18.dp)
-                    .height(IntrinsicSize.Min),
-            ) {
-            // 视觉最左侧：清爽现代胶片日期角标（或自定义中文竖排印记）
+            // 左侧：首尔咖啡馆明信片角标区（左上轻量胶片画幅角标 + 左下角锚定拍立得贴纸）
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Bottom,
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.Start,
                 modifier = Modifier
                     .fillMaxHeight()
-                    .padding(end = 12.dp),
+                    .width(126.dp)
+                    .padding(end = 8.dp),
             ) {
-                Spacer(modifier = Modifier.weight(1f, fill = true))
-                if (isCjkColophon) {
-                    colophonChars.forEach { ch ->
-                        val opticalMod = if (VerticalCuratorialLayout.needsTopRightOpticalOffset(ch)) {
-                            Modifier.offset(x = 2.dp, y = (-2).dp)
-                        } else {
-                            Modifier
-                        }
-                        Text(
-                            text = ch,
-                            color = InkMuted,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp,
-                            modifier = opticalMod,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                } else {
-                    // 现代日韩画册极简数字日期微胶囊
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFF6F5F1))
-                            .border(0.8.dp, GalleryHairline, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 7.dp, vertical = 7.dp),
-                    ) {
-                        Canvas(modifier = Modifier.size(5.dp)) {
-                            drawCircle(AccentSakuraPink)
-                        }
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Text(
-                            text = colophon,
-                            color = InkMuted,
-                            fontFamily = LifeFonts.TechMono,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 9.sp,
-                            letterSpacing = 0.4.sp,
-                            maxLines = 1,
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "35MM",
-                            color = AccentMistBlue,
-                            fontFamily = LifeFonts.TechMono,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 8.sp,
-                            letterSpacing = 0.6.sp,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-
-            // 视觉中部：正文多列（反转以实现逻辑索引 0 紧邻最右侧首列，干净留白无格线）
-            val visualBodyColumns = bodyColumns.reversed()
-            visualBodyColumns.forEach { columnChars ->
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
-                ) {
-                    columnChars.forEach { ch ->
-                        val opticalMod = if (VerticalCuratorialLayout.needsTopRightOpticalOffset(ch)) {
-                            Modifier.offset(x = 3.dp, y = (-2).dp)
-                        } else {
-                            Modifier
-                        }
-                        Text(
-                            text = ch,
-                            color = if (hasNote) InkBody else InkPlaceholder,
-                            fontSize = 15.sp,
-                            lineHeight = 23.sp,
-                            modifier = opticalMod,
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            // 视觉最右侧：首列（现代清爽竖排标题 + 极简多巴胺细条）
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-            ) {
-                Box(
+                // 左上方：极克制轻量胶片画幅角标 `35MM · FILM`
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier
-                        .width(3.dp)
-                        .height(14.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(ribbonColors.first()),
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                titleChars.forEach { ch ->
-                    val opticalMod = if (VerticalCuratorialLayout.needsTopRightOpticalOffset(ch)) {
-                        Modifier.offset(x = 3.5.dp, y = (-2.5).dp)
-                    } else {
-                        Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(matTheme.pageTint.copy(alpha = 0.85f))
+                        .border(0.75.dp, GalleryHairline, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                ) {
+                    Canvas(modifier = Modifier.size(4.5.dp)) {
+                        drawCircle(accentPrimary)
                     }
                     Text(
-                        text = ch,
-                        color = if (hasTitle) InkTitle else InkPlaceholder,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 20.sp,
-                        lineHeight = 28.sp,
-                        modifier = opticalMod,
+                        text = "35MM · FILM",
+                        color = InkMuted,
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 8.5.sp,
+                        letterSpacing = 0.7.sp,
+                        maxLines = 1,
+                    )
+                }
+
+                // 左下方：锚定精致「首尔咖啡馆明信片」胶片贴纸角标（柔和装饰胶带 + 圆角拍立得小标）
+                Box(
+                    contentAlignment = Alignment.TopCenter,
+                    modifier = Modifier.padding(top = 18.dp),
+                ) {
+                    // 圆角拍立得明信片小标卡片（联动当前 ExhibitMatTheme 氛围色）
+                    val stickerShape = RoundedCornerShape(10.dp)
+                    Column(
+                        horizontalAlignment = Alignment.Start,
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .fillMaxWidth()
+                            .clip(stickerShape)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFFFFFFFF),
+                                        matTheme.matTint.copy(alpha = 0.88f),
+                                    )
+                                )
+                            )
+                            .border(0.9.dp, GalleryHairline, stickerShape)
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                    ) {
+                        // 拍立得贴纸内部顶部：多巴胺三色微点 + 极简画册标识
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(3.5.dp)) {
+                                Canvas(modifier = Modifier.size(4.5.dp)) { drawCircle(accentPrimary) }
+                                Canvas(modifier = Modifier.size(4.5.dp)) { drawCircle(accentSecondary) }
+                                Canvas(modifier = Modifier.size(4.5.dp)) { drawCircle(accentTertiary) }
+                            }
+                            Text(
+                                text = "POSTCARD",
+                                color = InkMuted.copy(alpha = 0.72f),
+                                fontFamily = LifeFonts.TechMono,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 7.5.sp,
+                                letterSpacing = 0.7.sp,
+                                maxLines = 1,
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(7.dp))
+
+                        // 极细横线分隔，营造明信片邮戳质感
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(0.6.dp)
+                                .background(GalleryHairline),
+                        )
+
+                        Spacer(modifier = Modifier.height(7.dp))
+
+                        if (isCjkColophon) {
+                            Text(
+                                text = postcardStamp,
+                                color = InkBody,
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = "35MM · FILM",
+                                color = accentPrimary.copy(alpha = 0.85f),
+                                fontFamily = LifeFonts.TechMono,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 8.sp,
+                                letterSpacing = 0.6.sp,
+                                maxLines = 1,
+                            )
+                        } else {
+                            Text(
+                                text = postcardStamp,
+                                color = InkTitle.copy(alpha = 0.86f),
+                                fontFamily = LifeFonts.TechMono,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 8.8.sp,
+                                letterSpacing = 0.35.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = matTheme.displayLabel,
+                                color = InkMuted,
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Normal,
+                                fontSize = 9.5.sp,
+                                letterSpacing = 0.3.sp,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    // 顶部居中柔和半透明装饰胶带（Washi Tape），轻微倾斜营造手作明信片质感
+                    Box(
+                        modifier = Modifier
+                            .width(34.dp)
+                            .height(10.dp)
+                            .graphicsLayer { rotationZ = -3.2f }
+                            .clip(RoundedCornerShape(2.5.dp))
+                            .background(accentSecondary.copy(alpha = 0.34f))
+                            .border(0.5.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(2.5.dp)),
                     )
                 }
             }
-        }
+
+            // 右侧：自上而下、从右向左的优雅竖排手记与标题区（短文平衡、长文支持横向滚动）
+            Box(
+                contentAlignment = Alignment.TopEnd,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .drawWithContent {
+                        drawContent()
+                        val fadeW = 20.dp.toPx().coerceAtMost(size.width * 0.25f)
+                        if (scrollState.canScrollForward && fadeW > 1f) {
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(GalleryCardSurface.copy(alpha = 0.94f), Color.Transparent),
+                                    startX = 0f,
+                                    endX = fadeW,
+                                ),
+                                topLeft = Offset.Zero,
+                                size = Size(fadeW, size.height),
+                            )
+                        }
+                        if (scrollState.canScrollBackward && fadeW > 1f) {
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(Color.Transparent, GalleryCardSurface.copy(alpha = 0.94f)),
+                                    startX = size.width - fadeW,
+                                    endX = size.width,
+                                ),
+                                topLeft = Offset(size.width - fadeW, 0f),
+                                size = Size(fadeW, size.height),
+                            )
+                        }
+                    },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.End,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(scrollState, reverseScrolling = true)
+                        .padding(vertical = 4.dp, horizontal = 2.dp),
+                ) {
+                    // 视觉中部：正文多列（反转以实现逻辑索引 0 紧邻最右侧首列，干净留白无格线）
+                    val visualBodyColumns = bodyColumns.reversed()
+                    visualBodyColumns.forEach { columnChars ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
+                        ) {
+                            columnChars.forEach { ch ->
+                                val opticalMod = if (VerticalCuratorialLayout.needsTopRightOpticalOffset(ch)) {
+                                    Modifier.offset(x = 3.dp, y = (-2).dp)
+                                } else {
+                                    Modifier
+                                }
+                                Text(
+                                    text = ch,
+                                    color = if (hasNote) InkBody else InkPlaceholder,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 15.sp,
+                                    lineHeight = 23.sp,
+                                    modifier = opticalMod,
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    // 视觉最右侧：首列（现代清爽竖排标题 + 极简多巴胺细条）
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(accentPrimary),
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        titleChars.forEach { ch ->
+                            val opticalMod = if (VerticalCuratorialLayout.needsTopRightOpticalOffset(ch)) {
+                                Modifier.offset(x = 3.5.dp, y = (-2.5).dp)
+                            } else {
+                                Modifier
+                            }
+                            Text(
+                                text = ch,
+                                color = if (hasTitle) InkTitle else InkPlaceholder,
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 20.sp,
+                                lineHeight = 28.sp,
+                                modifier = opticalMod,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

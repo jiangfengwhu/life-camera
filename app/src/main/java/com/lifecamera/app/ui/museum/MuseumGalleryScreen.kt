@@ -61,6 +61,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -347,10 +348,11 @@ fun MuseumGalleryScreen(
                 Column {
                     Text(
                         text = "人生相机",
-                        color = Color(0xFF1D1D1F),
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 21.sp,
-                        letterSpacing = 1.0.sp,
+                        color = Color(0xFF1C1C1E),
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp,
+                        letterSpacing = 0.8.sp,
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     val gallerySubLabel = if (memories.isEmpty()) {
@@ -361,11 +363,11 @@ fun MuseumGalleryScreen(
                     }
                     Text(
                         text = gallerySubLabel,
-                        color = Color(0xFF84827C),
-                        fontFamily = if (memories.isEmpty()) null else LifeFonts.TechMono,
+                        color = Color(0xFF88857E),
+                        fontFamily = if (memories.isEmpty()) FontFamily.SansSerif else LifeFonts.TechMono,
                         fontWeight = FontWeight.Medium,
                         fontSize = if (memories.isEmpty()) 11.sp else 10.sp,
-                        letterSpacing = if (memories.isEmpty()) 0.4.sp else 0.9.sp,
+                        letterSpacing = if (memories.isEmpty()) 0.35.sp else 0.9.sp,
                     )
                 }
 

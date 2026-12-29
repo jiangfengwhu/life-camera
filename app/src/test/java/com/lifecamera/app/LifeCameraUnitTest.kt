@@ -1516,6 +1516,60 @@ class LifeCameraUnitTest {
             }
         }
     }
+
+    @Test
+    fun round5VisualMicroCraftSpecsEnforceSmoothShadowModernSansPostcardAndChineseMedallionBack() {
+        // 1. 画框外围柔和阴影：多段高斯衰减单调递减，且在触达绘制边界（1.0f）之前（<= 0.94f）即完全归零透明
+        val stops = com.lifecamera.app.ui.museum.ArtworkFrameShadowSpec.ambientAlphaStops
+        assertTrue("环境柔影色标至少应包含 5 段平滑衰减", stops.size >= 5)
+        assertEquals(0.00f, stops.first().first, 0.0001f)
+        assertEquals(1.00f, stops.last().first, 0.0001f)
+        assertEquals(0.0f, stops.last().second, 0.0001f)
+        for (i in 0 until stops.lastIndex) {
+            assertTrue("色标位置应严格递增", stops[i].first < stops[i + 1].first)
+            assertTrue("色标透明度应单调递减", stops[i].second >= stops[i + 1].second)
+        }
+        val firstZeroPos = stops.first { it.second <= 0f }.first
+        assertTrue("环境柔影应在到达边界前（<= 0.95f）彻底归零，避免椭圆轮廓线: $firstZeroPos", firstZeroPos <= 0.95f)
+        val colorStops = com.lifecamera.app.ui.museum.ArtworkFrameShadowSpec.buildAmbientColorStops()
+        assertEquals(stops.size, colorStops.size)
+        assertEquals(0f, colorStops.last().second.alpha, 0.0001f)
+
+        // 2. 全 App 主标题与默认排版字体统一为年轻现代无衬线（FontFamily.SansSerif）
+        assertEquals(androidx.compose.ui.text.font.FontFamily.SansSerif, com.lifecamera.app.ui.theme.LifeFonts.ModernSans)
+        assertEquals(
+            androidx.compose.ui.text.font.FontFamily.SansSerif,
+            com.lifecamera.app.ui.theme.LifeCameraTypography.titleLarge.fontFamily,
+        )
+        assertEquals(
+            androidx.compose.ui.text.font.FontFamily.SansSerif,
+            com.lifecamera.app.ui.theme.LifeCameraTypography.bodyLarge.fontFamily,
+        )
+
+        // 3. 竖版「首尔咖啡馆明信片」贴纸日期与焦段格式化
+        assertEquals(
+            "2026.12.29 · 35MM",
+            VerticalCuratorialLayout.formatPostcardStamp("2026.12.29"),
+        )
+        assertEquals(
+            "2026.12.29 · 35MM",
+            VerticalCuratorialLayout.formatPostcardStamp("2026.12.29 · 35MM"),
+        )
+        assertEquals(
+            "首尔林荫道午后",
+            VerticalCuratorialLayout.formatPostcardStamp("首尔林荫道午后"),
+        )
+
+        // 4. 3D 徽章背面标识前缀统一为活泼简洁中文 `人生相机 · ${rarity.displayName}`，零古风词
+        val forbiddenBackTerms = listOf("LIFE CAMERA", "典藏", "铭文", "鎏金", "苍翠", "皇冠")
+        for (rarity in BadgeRarity.entries) {
+            val header = com.lifecamera.app.ui.components.formatMedallionBackHeader(rarity)
+            assertEquals("人生相机 · ${rarity.displayName}", header)
+            for (term in forbiddenBackTerms) {
+                assertFalse("徽章背面标识不应包含 '$term': $header", header.contains(term))
+            }
+        }
+    }
 }
 
 /**
