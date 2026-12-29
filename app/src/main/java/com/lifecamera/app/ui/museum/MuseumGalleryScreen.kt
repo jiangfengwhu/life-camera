@@ -17,12 +17,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,6 +55,11 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -96,7 +104,7 @@ fun MuseumGalleryScreen(
     onSelectExhibit: (MemoryRecord) -> Unit,
     onTriggerPullDownCamera: () -> Unit,
     onPullDownDragDelta: (deltaPx: Float) -> Unit,
-    onPullDownDragEnd: () -> Unit,
+    onPullDownDragEnd: (velocityY: Float) -> Unit,
     modifier: Modifier = Modifier,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -180,28 +188,94 @@ fun MuseumGalleryScreen(
         }
     }
 
+    val density = LocalDensity.current
+    val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+    var rootHeightPx by remember { mutableFloatStateOf(1f) }
+    var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var frameLeftInRoot by remember { mutableFloatStateOf(0f) }
+    var frameTopInRoot by remember { mutableFloatStateOf(0f) }
+    var frameWidthPx by remember { mutableFloatStateOf(0f) }
+
+    val statusBarFraction = (statusBarTopPx / rootHeightPx.coerceAtLeast(1f)).coerceIn(0f, 0.25f)
+    val railYFraction = (statusBarFraction + 0.048f).coerceIn(0.058f, 0.18f) + tiltY * 0.004f
+
     Box(
         modifier = modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                rootHeightPx = coords.size.height.toFloat().coerceAtLeast(1f)
+                rootOriginInRoot = coords.positionInRoot()
+            }
             .museumSpotlightBackground(
                 timeSeconds = timeSeconds,
                 tiltX = tiltX,
                 tiltY = tiltY,
                 dimAmount = dimAmount,
+                statusBarFraction = statusBarFraction,
             )
-            // 展墙任意空白区向下拖拽即可实时跟手拉出上半屏朱红 Pico Cam
+            // 展墙任意空白区双向拖拽实时跟手拉出/推回上半屏朱红 Pico Cam，并接入松手速度决策
             .pointerInput(Unit) {
+                val velocityTracker = VelocityTracker()
                 detectVerticalDragGestures(
-                    onVerticalDrag = { _, dragAmount ->
-                        if (dragAmount > 0f) {
-                            onPullDownDragDelta(dragAmount)
-                        }
+                    onDragStart = { velocityTracker.resetTracking() },
+                    onVerticalDrag = { change, dragAmount ->
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        onPullDownDragDelta(dragAmount)
                     },
-                    onDragEnd = { onPullDownDragEnd() },
-                    onDragCancel = { onPullDownDragEnd() },
+                    onDragEnd = {
+                        val vy = velocityTracker.calculateVelocity().y
+                        onPullDownDragEnd(vy)
+                    },
+                    onDragCancel = { onPullDownDragEnd(0f) },
                 )
             },
     ) {
+        // 顶部挂画轨垂落至画框上缘的两条极细哑金/深灰双钢丝挂绳（增强博物馆真实空间纵深）
+        if (frameWidthPx > 1f) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val railY = railYFraction * size.height
+                val frameTopY = (frameTopInRoot - rootOriginInRoot.y).coerceAtLeast(railY)
+                if (frameTopY > railY + 4f) {
+                    val shiftX = singleOverscrollX.value
+                    val leftWireX = (frameLeftInRoot - rootOriginInRoot.x) + frameWidthPx * 0.22f + shiftX
+                    val rightWireX = (frameLeftInRoot - rootOriginInRoot.x) + frameWidthPx * 0.78f + shiftX
+                    val wireWidth = 0.85.dp.toPx()
+                    val wireShadowShift = (-tiltX * 3.5f + 1.8f).dp.toPx()
+
+                    for (wx in listOf(leftWireX, rightWireX)) {
+                        // 钢丝挂绳投射于石灰泥墙面的微弱细影
+                        drawLine(
+                            color = Color(0xFF2B241C).copy(alpha = 0.14f),
+                            start = Offset(wx + wireShadowShift, railY),
+                            end = Offset(wx + wireShadowShift, frameTopY),
+                            strokeWidth = wireWidth * 1.15f,
+                        )
+                        // 极细哑金/深灰钢丝本体
+                        drawLine(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF6B5D47).copy(alpha = 0.62f),
+                                    Color(0xFF9C8558).copy(alpha = 0.56f),
+                                    Color(0xFF4F463B).copy(alpha = 0.68f),
+                                ),
+                                startY = railY,
+                                endY = frameTopY,
+                            ),
+                            start = Offset(wx, railY),
+                            end = Offset(wx, frameTopY),
+                            strokeWidth = wireWidth,
+                        )
+                        // 挂画轨金属挂钩微铆点
+                        drawCircle(
+                            color = Color(0xFF8B7344).copy(alpha = 0.78f),
+                            radius = 1.6.dp.toPx(),
+                            center = Offset(wx, railY),
+                        )
+                    }
+                }
+            }
+        }
+
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
@@ -308,18 +382,6 @@ fun MuseumGalleryScreen(
                                 }
                             },
                         )
-                    }
-                    .pointerInput(memories.size, safeIndex, isTransitioning) {
-                        // 支持画框左右边缘轻触切换展品
-                        detectTapGestures { tapOffset ->
-                            if (memories.size > 1 && !isTransitioning) {
-                                if (tapOffset.x < size.width * 0.24f) {
-                                    triggerOpticalSwitch(-1)
-                                } else if (tapOffset.x > size.width * 0.76f) {
-                                    triggerOpticalSwitch(1)
-                                }
-                            }
-                        }
                     },
             ) {
                 Column(
@@ -367,6 +429,12 @@ fun MuseumGalleryScreen(
                         onArtworkClick = onSelectExhibit,
                         sharedTransitionScope = sharedTransitionScope,
                         animatedVisibilityScope = animatedVisibilityScope,
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            val b = coords.boundsInRoot()
+                            frameLeftInRoot = b.left
+                            frameTopInRoot = b.top
+                            frameWidthPx = b.width
+                        },
                     )
 
                     Spacer(modifier = Modifier.height(22.dp))
@@ -376,6 +444,95 @@ fun MuseumGalleryScreen(
                         moment = currentMoment,
                         tiltX = tiltX,
                         tiltY = tiltY,
+                    )
+                }
+
+                // 左右边缘独立轻触切展热区（位于画框外缘上层，避免被画框点击手势拦截）
+                if (memories.size > 1) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .width(48.dp)
+                            .fillMaxHeight()
+                            .pointerInput(memories.size, safeIndex, isTransitioning) {
+                                detectTapGestures {
+                                    if (!isTransitioning) triggerOpticalSwitch(-1)
+                                }
+                            },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .width(48.dp)
+                            .fillMaxHeight()
+                            .pointerInput(memories.size, safeIndex, isTransitioning) {
+                                detectTapGestures {
+                                    if (!isTransitioning) triggerOpticalSwitch(1)
+                                }
+                            },
+                    )
+                }
+            }
+
+            // 4. 底部护墙板上方极克制的拉丝黄铜微点页码游标（仅在馆藏 > 1 时显现，零底栏纯粹感）
+            if (memories.size > 1) {
+                MuseumBrassDotPagination(
+                    totalCount = memories.size,
+                    currentIndex = safeIndex,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 底部护墙板上方极克制的拉丝黄铜微点页码游标（零底栏纯粹感）。
+ */
+@Composable
+private fun MuseumBrassDotPagination(
+    totalCount: Int,
+    currentIndex: Int,
+    modifier: Modifier = Modifier,
+) {
+    val maxVisibleDots = 9
+    val visibleRange = if (totalCount <= maxVisibleDots) {
+        0 until totalCount
+    } else {
+        val half = maxVisibleDots / 2
+        val start = (currentIndex - half).coerceIn(0, totalCount - maxVisibleDots)
+        start until (start + maxVisibleDots)
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier,
+    ) {
+        for (i in visibleRange) {
+            val isActive = i == currentIndex
+            Canvas(
+                modifier = Modifier.size(
+                    width = if (isActive) 14.dp else 4.5.dp,
+                    height = 4.5.dp,
+                ),
+            ) {
+                if (isActive) {
+                    val r = size.height * 0.5f
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xFFA88647),
+                                Color(0xFFE3C685),
+                                Color(0xFFA88647),
+                            ),
+                        ),
+                        cornerRadius = CornerRadius(r, r),
+                    )
+                } else {
+                    drawCircle(
+                        color = Color(0xFF8C7A5B).copy(alpha = 0.40f),
+                        radius = size.minDimension * 0.45f,
                     )
                 }
             }

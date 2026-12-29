@@ -1021,6 +1021,129 @@ class LifeCameraUnitTest {
         assertEquals(1, afterBadged.unlockedBadges.size)
         assertEquals("scene_flight_window", afterBadged.unlockedBadges.first().badgeId)
     }
+
+    @Test
+    fun dualFormLayoutMetricsPreventsOverflowOnShortAndWideFoldableScreens() {
+        val cases = listOf(
+            // (screenW, screenH, statusBar, navBar) — 覆盖折叠屏展开态、宽短屏与小屏紧凑设备
+            arrayOf(600.dp, 680.dp, 28.dp, 24.dp),
+            arrayOf(480.dp, 560.dp, 24.dp, 20.dp),
+            arrayOf(720.dp, 640.dp, 28.dp, 24.dp),
+        )
+        for (cfg in cases) {
+            val m = com.lifecamera.app.ui.camera.computeDualFormLayoutMetrics(
+                screenW = cfg[0],
+                screenH = cfg[1],
+                statusBarTopDp = cfg[2],
+                navBarBottomDp = cfg[3],
+            )
+            val shutterBottomY = m.picoShutterCenterYDp + m.picoShutterDiameterDp * 0.5f
+            val labelTopY = m.picoBodyHeightDp - m.picoBottomHandleHeightDp - m.picoLabelRowHeightDp
+            assertTrue(
+                "宽短屏/折叠屏 (${cfg[0]}×${cfg[1]}) Pico 三联快门底沿($shutterBottomY)不得溢出标签顶沿($labelTopY)",
+                shutterBottomY <= labelTopY + 0.5.dp,
+            )
+            assertTrue("Pico 外框宽度(${m.picoOuterBezelDp})不应小于 120dp", m.picoOuterBezelDp >= 120.dp)
+            assertTrue("Pico 内玻璃(${m.picoInnerGlassDp})应小于外框(${m.picoOuterBezelDp})", m.picoInnerGlassDp < m.picoOuterBezelDp)
+        }
+    }
+
+    @Test
+    fun verticalCuratorialLayoutEnforcesChineseKinsokuAndCompactColophon() {
+        // 1. 中文竖排行首禁则（避头尾）：`，` 与 `。` 不得落在下一列首位，应自动吸附至上一列末尾
+        val cols = VerticalCuratorialLayout.splitColumns("一二三四，五六七八。", maxCharsPerColumn = 4)
+        assertEquals(2, cols.size)
+        assertEquals(listOf("一", "二", "三", "四", "︐"), cols[0])
+        assertEquals(listOf("五", "六", "七", "八", "︒"), cols[1])
+
+        // 2. 连续行首禁则标点（如 `。”`）也应一并吸附，不单独留在新列首
+        val consecutive = VerticalCuratorialLayout.splitColumns("一二三四。”五六", maxCharsPerColumn = 4)
+        assertEquals(2, consecutive.size)
+        assertEquals(listOf("一", "二", "三", "四", "︒", "﹂"), consecutive[0])
+        assertEquals(listOf("五", "六"), consecutive[1])
+
+        // 3. 竖排标点字形映射与右上光学偏移集合
+        assertEquals('︐', VerticalCuratorialLayout.mapVerticalPunctuation('，'))
+        assertEquals('︒', VerticalCuratorialLayout.mapVerticalPunctuation('。'))
+        assertEquals('︑', VerticalCuratorialLayout.mapVerticalPunctuation('、'))
+        assertEquals('︔', VerticalCuratorialLayout.mapVerticalPunctuation('；'))
+        assertEquals('︓', VerticalCuratorialLayout.mapVerticalPunctuation('：'))
+        assertEquals('︕', VerticalCuratorialLayout.mapVerticalPunctuation('！'))
+        assertEquals('︖', VerticalCuratorialLayout.mapVerticalPunctuation('？'))
+        assertEquals('﹁', VerticalCuratorialLayout.mapVerticalPunctuation('“'))
+        assertEquals('﹂', VerticalCuratorialLayout.mapVerticalPunctuation('”'))
+        assertEquals('﹃', VerticalCuratorialLayout.mapVerticalPunctuation('‘'))
+        assertEquals('﹄', VerticalCuratorialLayout.mapVerticalPunctuation('’'))
+        assertEquals('︻', VerticalCuratorialLayout.mapVerticalPunctuation('【'))
+        assertEquals('︼', VerticalCuratorialLayout.mapVerticalPunctuation('】'))
+        assertTrue(VerticalCuratorialLayout.needsTopRightOpticalOffset("︐"))
+        assertTrue(VerticalCuratorialLayout.needsTopRightOpticalOffset("︒"))
+        assertFalse(VerticalCuratorialLayout.needsTopRightOpticalOffset("中"))
+
+        // 4. 紧凑中文纪年落款（ASCII 默认钢印转中文纪年；中文自定义落款完整保留不截断）
+        val asciiColophon = VerticalCuratorialLayout.formatVerticalColophon("2026.12.28 · 35MM", 1_798_444_800_000L)
+        assertTrue("ASCII 默认钢印应转为紧凑中文纪年: $asciiColophon", asciiColophon.contains("二〇二六"))
+        assertFalse("ASCII 钢印不应原样拉成超长字母列: $asciiColophon", asciiColophon.contains("MM"))
+
+        val longCjkStamp = "丙午冬月二十八日午后记于西子湖畔孤山南麓晴雪初霁时"
+        assertEquals(
+            "中文落款应完整保留不做粗暴 18 字截断",
+            longCjkStamp,
+            VerticalCuratorialLayout.formatVerticalColophon(longCjkStamp, 1_798_444_800_000L),
+        )
+    }
+
+    @Test
+    fun polishedAgslShadersEnforcePremultipliedAlphaAnalyticalGradientAndContracts() {
+        val lensSrc = OpticalLensTransitionShader.SOURCE
+        assertTrue("OpticalLensTransitionShader 必须严格输出 Premultiplied Alpha", lensSrc.contains("bladePremul"))
+        assertTrue("OpticalLensTransitionShader 必须保护 rgb <= alpha", lensSrc.contains("min(clamp(finalPremul"))
+        assertTrue("OpticalLensTransitionShader 应采用双环 12 点黄金角散景采样", lensSrc.contains("innerR = blurPx * 0.45"))
+        assertTrue("OpticalLensTransitionShader 应包含内环 22.5° 错位相位", lensSrc.contains("0.39269908"))
+        assertTrue("OpticalLensTransitionShader 应包含 1.5px 金属叶片刀口高光", lensSrc.contains("bladeEdgeRim"))
+
+        val gearSrc = FocusGearRingShader.SOURCE
+        assertTrue("FocusGearRingShader 必须以 ringAlpha 预乘输出", gearSrc.contains("clamp(col, 0.0, 1.0) * ringAlpha"))
+
+        val wellSrc = CncWellChamferShader.SOURCE
+        assertTrue("CncWellChamferShader 必须使用解析圆角矩形梯度分支", wellSrc.contains("q.x > q.y"))
+        assertTrue("CncWellChamferShader 必须使用外部圆角径向解析梯度", wellSrc.contains("(radial / rLen) * signP"))
+        assertFalse("CncWellChamferShader 不应残留近似中心径向梯度", wellSrc.contains("normalize(p +"))
+
+        val chassisSrc = CncChassisShader.SOURCE
+        assertTrue("CncChassisShader 应支持陀螺仪 uTilt 微扫光", chassisSrc.contains("uniform float2 uTilt;"))
+        assertTrue("CncChassisShader 应包含呼吸高光项", chassisSrc.contains("tiltBreath"))
+
+        val spotlightSrc = MuseumSpotlightShader.SOURCE
+        assertTrue("MuseumSpotlightShader 应接收动态状态栏占比", spotlightSrc.contains("uniform float uStatusBarFraction;"))
+        assertTrue("MuseumSpotlightShader 细砂颗粒应与陀螺仪解耦", spotlightSrc.contains("valueNoise(wallUv * 110.0)"))
+        assertTrue("MuseumSpotlightShader 应加入 8-bit 有序抖动消除色带", spotlightSrc.contains("1.0 / 255.0"))
+
+        val wheelSrc = KnurledCylinderWheelShader.SOURCE
+        assertTrue("KnurledCylinderWheelShader 应按物理像素计算抗锯齿带宽", wheelSrc.contains("1.3 / max(res.x, 1.0)"))
+
+        val capSrc = MachinedGraphiteCapShader.SOURCE
+        assertTrue("MachinedGraphiteCapShader 应基于物理半径计算车床微环频率", capSrc.contains("sin(r * 1.45)"))
+
+        val shutterSrc = CeramicShutterDomeShader.SOURCE
+        assertTrue("CeramicShutterDomeShader 应支持 uAmberGlow 琥珀轮反光联动", shutterSrc.contains("uniform float uAmberGlow;"))
+
+        val allSources = listOf(
+            lensSrc,
+            gearSrc,
+            wellSrc,
+            chassisSrc,
+            spotlightSrc,
+            wheelSrc,
+            capSrc,
+            shutterSrc,
+            PaperFiberShader.SOURCE,
+        )
+        allSources.forEach { src ->
+            assertFalse("AGSL 着色器严禁 dFdx", src.contains("dFdx"))
+            assertFalse("AGSL 着色器严禁 dFdy", src.contains("dFdy"))
+        }
+    }
 }
 
 /**

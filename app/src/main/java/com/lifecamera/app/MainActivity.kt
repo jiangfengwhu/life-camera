@@ -145,13 +145,22 @@ fun LifeCameraRoot() {
     val isPullingDown = picoOpenAnim.value > 0.02f
     val museumDimAmount = (picoOpenAnim.value.coerceIn(0f, 1f) * 0.22f)
 
-    // 深色专业机身（#1F1C20）或深暗仪式舞台下状态栏图标自动切白，其余浅色展厅恢复深色图标
+    // Android 15 Edge-to-Edge 系统栏明暗完整覆盖：
+    // 半屏朱红 Pico Cam、专业机身、暗房显影页与仪式舞台下状态栏图标自动切白，全屏深色态同步切白导航栏图标
     val hostView = LocalView.current
-    val useLightStatusIcons = cameraMode == CameraFormMode.PRO_FULLSCREEN || activeCeremony != null
-    DisposableEffect(hostView, useLightStatusIcons) {
+    val useLightStatusIcons = cameraMode != CameraFormMode.CLOSED ||
+        picoOpenAnim.value > 0.35f ||
+        pendingDevelop != null ||
+        activeCeremony != null
+    val useLightNavIcons = cameraMode == CameraFormMode.PRO_FULLSCREEN ||
+        pendingDevelop != null ||
+        activeCeremony != null
+    DisposableEffect(hostView, useLightStatusIcons, useLightNavIcons) {
         val window = hostView.context.findActivity()?.window
         if (window != null) {
-            WindowInsetsControllerCompat(window, hostView).isAppearanceLightStatusBars = !useLightStatusIcons
+            val controller = WindowInsetsControllerCompat(window, hostView)
+            controller.isAppearanceLightStatusBars = !useLightStatusIcons
+            controller.isAppearanceLightNavigationBars = !useLightNavIcons
         }
         onDispose { }
     }
@@ -315,13 +324,17 @@ fun LifeCameraRoot() {
                         onTriggerPullDownCamera = { openPicoCamera() },
                         onPullDownDragDelta = { deltaPx ->
                             if (cameraMode == CameraFormMode.CLOSED && !relicBoxOpen && !watchOpen && activeCeremony == null) {
-                                val next = (picoOpenAnim.value + deltaPx / pullRangePx).coerceIn(0f, 1f)
-                                scope.launch { picoOpenAnim.snapTo(next) }
+                                val current = picoOpenAnim.value
+                                if (current > 0f || deltaPx > 0f) {
+                                    val next = (current + deltaPx / pullRangePx).coerceIn(0f, 1f)
+                                    scope.launch { picoOpenAnim.snapTo(next) }
+                                }
                             }
                         },
-                        onPullDownDragEnd = {
+                        onPullDownDragEnd = { velocityY ->
                             if (cameraMode == CameraFormMode.CLOSED) {
-                                if (picoOpenAnim.value >= 0.22f) {
+                                val shouldOpen = velocityY > 520f || (velocityY > -360f && picoOpenAnim.value >= 0.22f)
+                                if (shouldOpen) {
                                     openPicoCamera()
                                 } else if (picoOpenAnim.value > 0f) {
                                     scope.launch {
@@ -368,6 +381,8 @@ fun LifeCameraRoot() {
                 session = cameraSession,
                 memories = store.memories,
                 tactile = tactile,
+                tiltX = gyroTilt.x,
+                tiltY = gyroTilt.y,
                 onClose = { closeAllCameraForms() },
                 onExpandToPro = { expandToProCamera() },
                 onCollapseToPico = { collapseToPicoCamera() },

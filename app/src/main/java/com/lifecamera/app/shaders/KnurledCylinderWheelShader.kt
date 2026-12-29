@@ -47,8 +47,15 @@ object KnurledCylinderWheelShader {
             float ribWave = cos(phase);
             float ribSlope = -sin(phase);
 
-            // 主轴两端真实圆柱边界抗锯齿
-            float axisEdgeAlpha = 1.0 - smoothstep(0.955, 0.998, abs(axis));
+            // 主轴与横向轴按物理像素计算抗锯齿半宽（约 1.3 / uResolution），消除紫轮与琥珀轮外沿发虚模糊
+            float pxAaX = 1.3 / max(res.x, 1.0);
+            float pxAaY = 1.3 / max(res.y, 1.0);
+            float aaAxis = clamp(((uOrientation < 0.5) ? pxAaX : pxAaY) * 2.0, 0.002, 0.032);
+            float aaCross = clamp(((uOrientation < 0.5) ? pxAaY : pxAaX) * 2.0, 0.002, 0.032);
+            float aaFlute = clamp(1.3 / max(min(res.x, res.y), 1.0) * 6.0, 0.025, 0.14);
+
+            // 主轴两端真实圆柱边界物理像素级抗锯齿
+            float axisEdgeAlpha = 1.0 - smoothstep(0.992 - aaAxis, 0.992 + aaAxis, abs(axis));
 
             float3 litColor = float3(0.0);
             float silhouetteAlpha = 1.0;
@@ -60,7 +67,7 @@ object KnurledCylinderWheelShader {
                 // 真实 3D 鼓形拱顶剪影：中央随 cylZ 向外饱满拱起，两端微微收窄入井
                 float barrelCrownHalf = 0.855 + 0.125 * cylZ;
                 float crossDist = abs(crossAxis) - barrelCrownHalf;
-                float barrelAlpha = 1.0 - smoothstep(-0.028, 0.018, crossDist);
+                float barrelAlpha = 1.0 - smoothstep(-aaCross, aaCross, crossDist);
                 silhouetteAlpha = clamp(barrelAlpha * axisEdgeAlpha, 0.0, 1.0);
                 if (silhouetteAlpha < 0.002) {
                     return half4(0.0, 0.0, 0.0, 0.0);
@@ -74,7 +81,7 @@ object KnurledCylinderWheelShader {
                 float fluteHalfW = 0.23;
                 float2 fluteVec = float2(max(abs(localCycle) - fluteHalfW * 0.55, 0.0) / max(fluteHalfW, 0.01), fluteCapY / 0.145);
                 float fluteSdf = length(fluteVec);
-                float fluteMask = 1.0 - smoothstep(0.72, 1.06, fluteSdf); // 1 = 凹槽内，0 = 光滑肩部/齿脊
+                float fluteMask = 1.0 - smoothstep(0.88 - aaFlute, 0.88 + aaFlute, fluteSdf); // 1 = 凹槽内，0 = 光滑肩部/齿脊
                 float ridgeMask = 1.0 - fluteMask;
 
                 // 标杆电光紫罗兰色阶（左暗深靛蓝 -> 核心电光紫 -> 右亮电光紫罗兰脊面 -> 镜面高光）
@@ -125,8 +132,8 @@ object KnurledCylinderWheelShader {
                 float serrationAmp = 0.135 * (0.35 + 0.65 * cylZ);
                 float leftEdge = -(0.72 + 0.11 * cylZ + serrationAmp * ribHeight);
 
-                float rightAlpha = 1.0 - smoothstep(rightEdge - 0.032, rightEdge + 0.022, crossAxis);
-                float leftAlpha = smoothstep(leftEdge - 0.022, leftEdge + 0.032, crossAxis);
+                float rightAlpha = 1.0 - smoothstep(rightEdge - aaCross, rightEdge + aaCross, crossAxis);
+                float leftAlpha = smoothstep(leftEdge - aaCross, leftEdge + aaCross, crossAxis);
                 silhouetteAlpha = clamp(rightAlpha * leftAlpha * axisEdgeAlpha, 0.0, 1.0);
                 if (silhouetteAlpha < 0.002) {
                     return half4(0.0, 0.0, 0.0, 0.0);
