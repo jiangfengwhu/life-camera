@@ -25,6 +25,7 @@ import com.lifecamera.app.shaders.CncWellChamferShader
 import com.lifecamera.app.shaders.DarkroomDevelopShader
 import com.lifecamera.app.shaders.FlameAcrylicFlashCavityShader
 import com.lifecamera.app.shaders.FocusGearRingShader
+import com.lifecamera.app.shaders.FocusOpticalScaleContract
 import com.lifecamera.app.shaders.KnurledCylinderWheelShader
 import com.lifecamera.app.shaders.MachinedGraphiteCapShader
 import com.lifecamera.app.shaders.MetalFinish
@@ -3534,6 +3535,89 @@ class LifeCameraUnitTest {
                 ratingEngineSrc.contains("!decoded.isRecycled") &&
                 ratingEngineSrc.contains(".recycle()"),
         )
+    }
+
+    @Test
+    fun focusGearRingAndMachinedGraphiteCapPbrV2PassContracts() {
+        // 1. FocusGearRingShader PBR v2 AGSL 契约校验
+        val gearSrc = FocusGearRingShader.SOURCE
+        assertTrue("FocusGearRingShader 必须声明 uResolution", gearSrc.contains("uniform float2 uResolution;"))
+        assertTrue("FocusGearRingShader 必须声明 uRingAngleRad", gearSrc.contains("uniform float uRingAngleRad;"))
+        assertTrue("FocusGearRingShader 必须声明 uToothExtrusion", gearSrc.contains("uniform float uToothExtrusion;"))
+        assertTrue("FocusGearRingShader 必须声明 uRingScale", gearSrc.contains("uniform float uRingScale;"))
+        assertTrue("FocusGearRingShader 必须声明陀螺仪倾角 uniform float2 uTilt;", gearSrc.contains("uniform float2 uTilt;"))
+        assertTrue("FocusGearRingShader 必须保留 24 齿径向周期", gearSrc.contains("* 24.0"))
+        assertTrue("FocusGearRingShader 必须包含三段式 CNC 梯形截面法线 computeTrapezoidProfile", gearSrc.contains("computeTrapezoidProfile"))
+        assertTrue("FocusGearRingShader 必须包含 Google Filament GGX 各向异性高光 ggxAnisotropic", gearSrc.contains("ggxAnisotropic"))
+        assertTrue("FocusGearRingShader 必须包含阳极氧化喷砂微颗粒 microBeadGrain", gearSrc.contains("microBeadGrain"))
+        assertTrue("FocusGearRingShader 必须包含嵌入式 CNC 槽口接触 AO slotContactAO", gearSrc.contains("slotContactAO"))
+        assertTrue("FocusGearRingShader 必须包含 0.018 TPDF OLED 防色带抖动", gearSrc.contains("0.018"))
+        assertTrue("FocusGearRingShader 必须严格输出 Premultiplied Alpha", gearSrc.contains("clamp(col, 0.0, 1.0) * ringAlpha"))
+        assertTrue("FocusGearRingShader 必须定义 half4 main(float2", gearSrc.contains("half4 main(float2"))
+        assertEquals(0.018f, FocusGearRingShader.OLED_DITHER_AMPLITUDE, 0.0001f)
+        assertFalse("FocusGearRingShader 在 API 32 应安全回退", FocusGearRingShader.isAgslSupported(32))
+        assertTrue("FocusGearRingShader 在 API 33+ 应启用 AGSL", FocusGearRingShader.isAgslSupported(33))
+        assertEquals(null, FocusGearRingShader.createRuntimeShaderOrNull(32))
+
+        // 2. MachinedGraphiteCapShader PBR v2 AGSL 契约校验
+        val capSrc = MachinedGraphiteCapShader.SOURCE
+        assertTrue("MachinedGraphiteCapShader 必须声明 uResolution", capSrc.contains("uniform float2 uResolution;"))
+        assertTrue("MachinedGraphiteCapShader 必须声明 uPressed", capSrc.contains("uniform float uPressed;"))
+        assertTrue("MachinedGraphiteCapShader 必须声明 uHighlighted", capSrc.contains("uniform float uHighlighted;"))
+        assertTrue("MachinedGraphiteCapShader 必须声明陀螺仪倾角 uniform float2 uTilt;", capSrc.contains("uniform float2 uTilt;"))
+        assertTrue("MachinedGraphiteCapShader 必须包含同心圆车削微刀纹 latheMicroGrooves", capSrc.contains("latheMicroGrooves"))
+        assertTrue("MachinedGraphiteCapShader 必须保留物理像素车床微环 sin(r * 1.45)", capSrc.contains("sin(r * 1.45)"))
+        assertTrue("MachinedGraphiteCapShader 必须包含 GGX 各向异性旋光高光 ggxAnisotropic 与 anisoRadialHighlight", capSrc.contains("ggxAnisotropic") && capSrc.contains("anisoRadialHighlight"))
+        assertTrue("MachinedGraphiteCapShader 必须包含精密 45° 外沿倒角冷银捕光 chamferRim", capSrc.contains("chamferRim"))
+        assertTrue("MachinedGraphiteCapShader 必须包含底部装配槽接触 AO slotContactAO", capSrc.contains("slotContactAO"))
+        assertTrue("MachinedGraphiteCapShader 必须包含 0.018 TPDF OLED 防色带抖动", capSrc.contains("0.018"))
+        assertTrue("MachinedGraphiteCapShader 必须严格输出 Premultiplied Alpha", capSrc.contains("premulRgb"))
+        assertTrue("MachinedGraphiteCapShader 必须定义 half4 main(float2", capSrc.contains("half4 main(float2"))
+        assertEquals(0.018f, MachinedGraphiteCapShader.OLED_DITHER_AMPLITUDE, 0.0001f)
+        assertFalse("MachinedGraphiteCapShader 在 API 32 应安全回退", MachinedGraphiteCapShader.isAgslSupported(32))
+        assertTrue("MachinedGraphiteCapShader 在 API 33+ 应启用 AGSL", MachinedGraphiteCapShader.isAgslSupported(33))
+        assertEquals(null, MachinedGraphiteCapShader.createRuntimeShaderOrNull(32))
+
+        // 3. 严守零 dFdx / dFdy 生产红线
+        for (src in listOf(gearSrc, capSrc)) {
+            assertFalse("AGSL 生产着色器严禁 dFdx", src.contains("dFdx"))
+            assertFalse("AGSL 生产着色器严禁 dFdy", src.contains("dFdy"))
+        }
+
+        // 4. FocusOpticalScaleContract 光学对焦距离单调映射契约校验（0.15m / 0.3m / 0.6m / 1.2m / 3.0m / ∞）
+        assertEquals("0.15m", FocusOpticalScaleContract.formatDistanceLabel(0.00f))
+        assertEquals("0.3m", FocusOpticalScaleContract.formatDistanceLabel(0.20f))
+        assertEquals("0.6m", FocusOpticalScaleContract.formatDistanceLabel(0.40f))
+        assertEquals("1.2m", FocusOpticalScaleContract.formatDistanceLabel(0.60f))
+        assertEquals("3.0m", FocusOpticalScaleContract.formatDistanceLabel(0.80f))
+        assertEquals("∞", FocusOpticalScaleContract.formatDistanceLabel(1.00f))
+        // 越界与 NaN 安全钳位
+        assertEquals("0.15m", FocusOpticalScaleContract.formatDistanceLabel(-0.5f))
+        assertEquals("0.15m", FocusOpticalScaleContract.formatDistanceLabel(Float.NaN))
+        assertEquals("∞", FocusOpticalScaleContract.formatDistanceLabel(1.5f))
+
+        // 验证全区间严格单调递增（含有限区间严格递增至无穷远）
+        var prevDist = 0f
+        for (step in 0..100) {
+            val t = step / 100f
+            val dist = FocusOpticalScaleContract.distanceMeters(t)
+            assertTrue("对焦距离必须单调不减: t=$t, prev=$prevDist, dist=$dist", dist >= prevDist)
+            if (t < FocusOpticalScaleContract.INFINITY_THRESHOLD && step > 0) {
+                assertTrue("有限对焦区间必须严格递增: t=$t, prev=$prevDist, dist=$dist", dist > prevDist)
+            }
+            prevDist = dist
+        }
+        assertTrue(FocusOpticalScaleContract.distanceMeters(1f).isInfinite())
+
+        // 5. NotBoringCameraScreen 与 DualFormCameraHost 零分配缓存复用、陀螺仪 uTilt 联调与等宽数字 tnum 校验
+        val proScreenSrc = File("src/main/java/com/lifecamera/app/ui/camera/NotBoringCameraScreen.kt").readText()
+        val hostSrc = File("src/main/java/com/lifecamera/app/ui/camera/DualFormCameraHost.kt").readText()
+        val capFileSrc = File("src/main/java/com/lifecamera/app/shaders/MachinedHardwareCapShader.kt").readText()
+        assertTrue("ProManualFocusGearOverlay 应通过 remember + createRuntimeShaderOrNull 零分配复用", proScreenSrc.contains("FocusGearRingShader.createRuntimeShaderOrNull()"))
+        assertTrue("ProManualFocusGearOverlay 应传入实时陀螺仪 uTilt", proScreenSrc.contains("shader.setFloatUniform(\"uTilt\""))
+        assertTrue("ProManualFocusGearOverlay 应接入 FocusOpticalScaleContract", proScreenSrc.contains("FocusOpticalScaleContract.formatDistanceLabel"))
+        assertTrue("MachinedHardwareCapShader Modifier 应通过 remember + createRuntimeShaderOrNull 零分配复用", capFileSrc.contains("MachinedGraphiteCapShader.createRuntimeShaderOrNull()"))
+        assertTrue("DualFormCameraHost 应向手动对焦环与石墨盖帽透传 tiltX / tiltY", hostSrc.contains("ProManualFocusGearOverlay(") && hostSrc.contains("tiltX = tiltX"))
     }
 }
 

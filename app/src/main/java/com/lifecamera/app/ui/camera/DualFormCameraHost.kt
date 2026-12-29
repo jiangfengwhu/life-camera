@@ -1318,6 +1318,8 @@ fun DualFormCameraHost(
                         ProGraphiteCircleButton(
                             size = 48.dp,
                             enabled = isProInteractive,
+                            tiltX = tiltX,
+                            tiltY = tiltY,
                             onClick = {
                                 if (!session.isCapturing) {
                                     tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
@@ -1351,6 +1353,8 @@ fun DualFormCameraHost(
                             size = 48.dp,
                             highlighted = session.isManualMode,
                             enabled = isProInteractive,
+                            tiltX = tiltX,
+                            tiltY = tiltY,
                             onClick = {
                                 tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
                                 session.toggleManualMode()
@@ -1412,6 +1416,8 @@ fun DualFormCameraHost(
                         enabled = session.flashEnabled,
                         interactive = isProInteractive,
                         tactile = tactile,
+                        tiltX = tiltX,
+                        tiltY = tiltY,
                         onToggle = { next ->
                             if (next != session.flashEnabled) {
                                 session.setFlash(next)
@@ -1452,6 +1458,8 @@ fun DualFormCameraHost(
                         tactile = tactile,
                         extraTouchStart = zoomExtraStartDp,
                         extraTouchEnd = zoomExtraEndDp,
+                        tiltX = tiltX,
+                        tiltY = tiltY,
                         onZoomChange = { ratio ->
                             session.updateZoom(ratio)
                         },
@@ -2356,6 +2364,8 @@ fun DualFormCameraHost(
                         visible = manualFocusRingVisible,
                         initialFocusNormalized = session.manualFocusNormalized,
                         tactile = tactile,
+                        tiltX = tiltX,
+                        tiltY = tiltY,
                         onFocusNormalizedChanged = { norm ->
                             session.updateManualFocus(norm, previewViewRef)
                         },
