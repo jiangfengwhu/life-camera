@@ -184,6 +184,7 @@ fun MuseumArtworkFrame(
     } else {
         0f
     }
+    val fixationSheenStrength = DarkroomDevelopShader.computeFixationSheenIntensity(clampedDevelop)
 
     // 柔和日光色值插值：切换相框材质/氛围色时 3D 框线五色面温润过渡，绝不生硬跳变
     val frameColorSpec = remember { tween<Color>(durationMillis = 420, easing = FastOutSlowInEasing) }
@@ -268,13 +269,14 @@ fun MuseumArtworkFrame(
                     size = Size(w + 3.dp.toPx(), h + 4.dp.toPx()),
                     cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
                 )
-                if (developHaloStrength > 0.01f) {
+                val combinedHaloStrength = (developHaloStrength + fixationSheenStrength * 0.52f).coerceIn(0f, 1f)
+                if (combinedHaloStrength > 0.01f) {
                     val glowPad = 14.dp.toPx()
                     drawRoundRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color(0xFFCFE4FF).copy(alpha = 0.30f * developHaloStrength),
-                                Color(0xFFFFE4A8).copy(alpha = 0.14f * developHaloStrength),
+                                Color(0xFFCFE4FF).copy(alpha = 0.30f * combinedHaloStrength),
+                                Color(0xFFFFE4A8).copy(alpha = (0.14f + 0.12f * fixationSheenStrength) * combinedHaloStrength),
                                 Color.Transparent,
                             ),
                             center = Offset(w * 0.5f, h * 0.5f),
@@ -595,6 +597,21 @@ fun MuseumArtworkFrame(
                         end = Offset(size.width * 0.40f, size.height * 0.52f),
                     ),
                 )
+
+                // 星尘定影收尾瞬间（progress ∈ [0.92f, 1.0f)）：光学玻璃柔和星银高光漫反射，定影后严格归零
+                if (fixationSheenStrength > 0.005f) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFFEAF4FF).copy(alpha = 0.13f * fixationSheenStrength),
+                                Color(0xFFFFE8BC).copy(alpha = 0.06f * fixationSheenStrength),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.50f, size.height * 0.38f),
+                            radius = maxOf(size.width, size.height) * 0.68f,
+                        ),
+                    )
+                }
             }
         }
     }

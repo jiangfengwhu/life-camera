@@ -1313,77 +1313,110 @@ fun DualFormCameraHost(
                 }
             }
 
-            // 1E. 全屏专业相机顶部极简微胶囊下拉收起拉手（轻拉/点击回半屏 Pico Cam，深拉/快划直接回主照片墙）
+            // 1E. 全屏专业相机顶部极简微胶囊下拉收起拉手（方向锁定仅响应垂直下拉/短按，绝不与下方水平紫罗兰滚轮冲突；轻拉/点击回半屏 Pico Cam，深拉/快划直回星空首页）
             Box(
                 contentAlignment = Alignment.TopCenter,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
                     .width(164.dp)
-                    .height(26.dp)
+                    .height(22.dp)
                     .graphicsLayer {
                         val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                         val enterP = DualFormMorphChoreography.proControlStaggeredProgress(morphP, 0.06f)
                         alpha = enterP
                         translationY = (1f - enterP) * -8.dp.toPx()
                     }
-                    .pointerInput(isProInteractive, onCollapseToPico, onClose) {
-                        if (!isProInteractive) return@pointerInput
-                        detectTapGestures {
-                            if (!session.isCapturing) {
-                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                onCollapseToPico()
-                            }
-                        }
-                    }
                     .pointerInput(isProInteractive, onCollapseToPico, onClose, screenHPx) {
                         if (!isProInteractive) return@pointerInput
-                        var totalPullDownY = 0f
-                        var startPro = 1f
-                        val velocityTracker = VelocityTracker()
-                        detectVerticalDragGestures(
-                            onDragStart = {
-                                totalPullDownY = 0f
-                                startPro = proExpandAnim.value
-                                velocityTracker.resetTracking()
-                            },
-                            onVerticalDrag = { change, dragAmount ->
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                totalPullDownY += dragAmount
-                                if (!session.isCapturing && totalPullDownY > 0f) {
-                                    val nextPro = (startPro - totalPullDownY / (screenHPx * 0.36f).coerceAtLeast(1f))
-                                        .coerceIn(0f, 1f)
-                                    scope.launch { proExpandAnim.snapTo(nextPro) }
-                                }
-                            },
-                            onDragEnd = {
-                                if (!session.isCapturing) {
-                                    val vy = velocityTracker.calculateVelocity().y
-                                    when {
-                                        vy > 1350f || totalPullDownY > screenHPx * 0.46f -> {
-                                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                            onClose()
-                                        }
-                                        vy > 380f || proExpandAnim.value <= 0.78f -> {
-                                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                            onCollapseToPico()
-                                        }
-                                        else -> {
-                                            scope.launch {
-                                                proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring)
+                        val touchSlop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var verticalLocked = false
+                            val startPro = proExpandAnim.value
+                            val velocityTracker = VelocityTracker().apply {
+                                addPosition(down.uptimeMillis, down.position)
+                            }
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) {
+                                    if (!session.isCapturing) {
+                                        if (!verticalLocked) {
+                                            if (abs(totalDx) <= touchSlop && abs(totalDy) <= touchSlop) {
+                                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                                onCollapseToPico()
+                                            }
+                                        } else {
+                                            val vy = velocityTracker.calculateVelocity().y
+                                            when (
+                                                ProReturnGestureContract.resolveTopPullReturnAction(
+                                                    totalPullDownYPx = totalDy,
+                                                    velocityYPxPerSec = vy,
+                                                    currentProProgress = proExpandAnim.value,
+                                                    screenHeightPx = screenHPx,
+                                                )
+                                            ) {
+                                                ProReturnAction.CLOSE_TO_GALLERY -> {
+                                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                                    onClose()
+                                                }
+                                                ProReturnAction.COLLAPSE_TO_PICO -> {
+                                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                                    scope.launch {
+                                                        picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
+                                                    }
+                                                    onCollapseToPico()
+                                                }
+                                                ProReturnAction.STAY_PRO -> {
+                                                    scope.launch {
+                                                        launch { picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
+                                                        launch { proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring) }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
+                                    break
                                 }
-                                totalPullDownY = 0f
-                            },
-                            onDragCancel = {
-                                totalPullDownY = 0f
-                                scope.launch {
-                                    proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring)
+
+                                val delta = change.position - change.previousPosition
+                                totalDx += delta.x
+                                totalDy += delta.y
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+
+                                if (!verticalLocked) {
+                                    if (totalDy > touchSlop && abs(totalDy) > abs(totalDx)) {
+                                        verticalLocked = true
+                                        change.consume()
+                                    } else if (abs(totalDx) > touchSlop && abs(totalDx) >= abs(totalDy)) {
+                                        // 水平滑动交还给下方紫罗兰滚轮，零冲突
+                                        break
+                                    }
                                 }
-                            },
-                        )
+
+                                if (verticalLocked) {
+                                    change.consume()
+                                    if (!session.isCapturing && totalDy > 0f) {
+                                        val proRangePx = (screenHPx * ProReturnGestureContract.PRO_COLLAPSE_DRAG_RATIO)
+                                            .coerceAtLeast(1f)
+                                        val nextPro = (startPro - totalDy / proRangePx).coerceIn(0f, 1f)
+                                        val extraAfterPico = (totalDy - startPro * proRangePx).coerceAtLeast(0f)
+                                        val nextPico = if (extraAfterPico > 0f) {
+                                            (1f - extraAfterPico / (screenHPx * 0.42f).coerceAtLeast(1f)).coerceIn(0.62f, 1f)
+                                        } else {
+                                            1f
+                                        }
+                                        scope.launch {
+                                            proExpandAnim.snapTo(nextPro)
+                                            picoOpenAnim.snapTo(nextPico)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     },
             ) {
                 Canvas(
@@ -2138,6 +2171,42 @@ internal object TwoStagePullDownContract {
         hasReachedProThreshold(extraPullDp) ||
             currentProProgress >= 0.33f ||
             velocityY > STAGE2_FLICK_VELOCITY_THRESHOLD_PX
+}
+
+/**
+ * 全屏 `(Not Boring) Camera` 顶部微胶囊下拉返回决策契约（支持 JVM 单测校验）：
+ * - 轻拉或轻快下拉回半屏迷你 Pico Cam（`COLLAPSE_TO_PICO`）；
+ * - 深拉超过屏高 42% 或快速下甩（`velocityY > 1200f`）直回星空首页（`CLOSE_TO_GALLERY`）；
+ * - 轻微误触松手平滑回弹保持全屏专业相机（`STAY_PRO`）。
+ */
+internal enum class ProReturnAction {
+    STAY_PRO,
+    COLLAPSE_TO_PICO,
+    CLOSE_TO_GALLERY,
+}
+
+internal object ProReturnGestureContract {
+    const val PRO_COLLAPSE_DRAG_RATIO: Float = 0.34f
+    const val DIRECT_HOME_PULL_RATIO: Float = 0.42f
+    const val DIRECT_HOME_FLICK_VELOCITY_PX: Float = 1200f
+    const val COLLAPSE_TO_PICO_VELOCITY_PX: Float = 360f
+    const val COLLAPSE_TO_PICO_PRO_THRESHOLD: Float = 0.78f
+
+    fun resolveTopPullReturnAction(
+        totalPullDownYPx: Float,
+        velocityYPxPerSec: Float,
+        currentProProgress: Float,
+        screenHeightPx: Float,
+    ): ProReturnAction {
+        val safeH = screenHeightPx.coerceAtLeast(1f)
+        return when {
+            velocityYPxPerSec > DIRECT_HOME_FLICK_VELOCITY_PX ||
+                totalPullDownYPx > safeH * DIRECT_HOME_PULL_RATIO -> ProReturnAction.CLOSE_TO_GALLERY
+            velocityYPxPerSec > COLLAPSE_TO_PICO_VELOCITY_PX ||
+                currentProProgress <= COLLAPSE_TO_PICO_PRO_THRESHOLD -> ProReturnAction.COLLAPSE_TO_PICO
+            else -> ProReturnAction.STAY_PRO
+        }
+    }
 }
 
 /**

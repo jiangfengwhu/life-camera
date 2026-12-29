@@ -20,6 +20,11 @@ object DarkroomDevelopShader {
     /** 显影波前跨度（从 -0.12f 扫至 +1.12f，保证 1f 时彻底扫出画幅底缘）。 */
     const val WAVE_FRONT_SPAN_Y: Float = 1.24f
 
+    /** 星空显影抵达画框顶部最后 8% 区间：星尘定影微闪起止阈值与峰值透明度。 */
+    const val FIXATION_SHEEN_START: Float = 0.92f
+    const val FIXATION_SHEEN_END: Float = 1.00f
+    const val FIXATION_SHEEN_PEAK_ALPHA: Float = 0.22f
+
     @Language("AGSL")
     const val SOURCE: String = """
         uniform float2 uResolution;
@@ -161,9 +166,23 @@ object DarkroomDevelopShader {
                 float trailingVeil = (1.0 - p) * 0.14 * (1.0 - unrevealed) * shadowFade;
                 float scanAlpha = clamp(starlightScanline * 0.82, 0.0, 0.85);
 
-                float finalAlpha = clamp(shadowAlpha + trailingVeil + scanAlpha * (1.0 - shadowAlpha * 0.45), 0.0, 0.94);
-                float scanWeight = clamp(scanAlpha / max(finalAlpha, 0.001), 0.0, 1.0);
-                float3 blendedColor = mix(shadowColor, scanColor, scanWeight);
+                // 显影抵达顶部最后 8% 区间（p ∈ [0.92, 1.0)）：星尘定影高光漫反射（柔和起落，p >= 0.999 已早退归零）
+                float fixT = clamp((p - 0.92) / 0.08, 0.0, 1.0);
+                float fixationEnv = smoothstep(0.0, 0.36, fixT) * (1.0 - smoothstep(0.36, 1.0, fixT));
+                float fixRadial = exp(-pow(length((uv - float2(0.50, 0.42)) * float2(1.15, 1.05)) * 1.45, 2.0));
+                float fixDiag = exp(-pow(((uv.x * 0.65 + uv.y * 0.35) - (0.35 + fixT * 0.38)) * 3.8, 2.0));
+                float dustCell = valueNoise(uv * float2(26.0, 34.0) + float2(uTime * 0.25, -uTime * 0.18));
+                float stardustSparkle = smoothstep(0.76, 0.96, dustCell) * 0.42;
+                float fixationSheen = fixationEnv * (0.42 + 0.46 * fixRadial + 0.32 * fixDiag + stardustSparkle);
+                float fixationAlpha = clamp(fixationSheen * 0.18, 0.0, 0.22);
+                float3 fixationColor = mix(silverCore, moonlightWarm, clamp(0.45 + 0.35 * fixDiag, 0.0, 0.85));
+
+                float baseAlpha = clamp(shadowAlpha + trailingVeil + scanAlpha * (1.0 - shadowAlpha * 0.45), 0.0, 0.94);
+                float finalAlpha = clamp(baseAlpha + fixationAlpha * (1.0 - baseAlpha * 0.50), 0.0, 0.95);
+                float scanWeight = clamp(scanAlpha / max(baseAlpha, 0.001), 0.0, 1.0);
+                float3 baseColor = mix(shadowColor, scanColor, scanWeight);
+                float fixWeight = clamp(fixationAlpha / max(finalAlpha, 0.001), 0.0, 1.0);
+                float3 blendedColor = mix(baseColor, fixationColor, fixWeight);
                 blendedColor += float3(grain * 0.032, grain * 0.032, grain * 0.038);
 
                 // 严格 Premultiplied Alpha 输出
@@ -187,6 +206,25 @@ object DarkroomDevelopShader {
         val p = clampProgress(progress)
         if (p >= 0.999f) return 0f
         return ((1f - p) * 0.92f).coerceIn(0f, 0.92f)
+    }
+
+    /**
+     * 计算显影完成前最后 8% 区间（`progress ∈ [0.92f, 1.0f)`）的星尘定影高光漫反射包络强度（0f..1f）：
+     * - `progress < 0.92f` 或 `progress >= 0.999f` 严格归零，杜绝提前亮起或定影残留；
+     * - 区间内平滑上升至 `p ≈ 0.95f` 后柔和自然回落，与 AGSL Mode 2 `fixationEnv` 保持一致。
+     */
+    fun computeFixationSheenIntensity(progress: Float): Float {
+        val p = clampProgress(progress)
+        if (p < FIXATION_SHEEN_START || p >= 0.999f) return 0f
+        val t = ((p - FIXATION_SHEEN_START) / (FIXATION_SHEEN_END - FIXATION_SHEEN_START)).coerceIn(0f, 1f)
+        val rise = smoothstep(0f, 0.36f, t)
+        val fall = 1f - smoothstep(0.36f, 1f, t)
+        return (rise * fall).coerceIn(0f, 1f)
+    }
+
+    private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+        val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
     }
 
     fun createRuntimeShader(): RuntimeShader = RuntimeShader(SOURCE)

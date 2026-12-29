@@ -1990,6 +1990,176 @@ class LifeCameraUnitTest {
             lock.resolveAxis(totalDx = 4f, totalDy = -34f, touchSlopPx = slop),
         )
     }
+
+    @Test
+    fun stardustFixationSheenPeaksInFinalEightPercentAndZeroesCleanlyAtCompletion() {
+        // 1. 最后 8% 区间（[0.92f, 1.0f)）之前严格为 0，绝不提前亮起
+        assertEquals(0.92f, DarkroomDevelopShader.FIXATION_SHEEN_START, 0.0001f)
+        assertEquals(0f, DarkroomDevelopShader.computeFixationSheenIntensity(0f), 0.0001f)
+        assertEquals(0f, DarkroomDevelopShader.computeFixationSheenIntensity(0.50f), 0.0001f)
+        assertEquals(0f, DarkroomDevelopShader.computeFixationSheenIntensity(0.919f), 0.0001f)
+        assertEquals(0f, DarkroomDevelopShader.computeFixationSheenIntensity(0.92f), 0.0001f)
+
+        // 2. 区间内柔和上升并在 p ≈ 0.95f 附近达到峰值，随后自然回落
+        val early = DarkroomDevelopShader.computeFixationSheenIntensity(0.932f)
+        val peak = DarkroomDevelopShader.computeFixationSheenIntensity(0.949f)
+        val tail = DarkroomDevelopShader.computeFixationSheenIntensity(0.985f)
+        assertTrue("0.932 处应温和升起: $early", early in 0.15f..0.95f)
+        assertTrue("0.949 处应处于定影微闪高光峰值: $peak", peak > early && peak > tail && peak <= 1.0f)
+        assertTrue("0.985 处应柔和回落: $tail", tail in 0.01f..0.45f)
+
+        // 3. p >= 0.999f 及越界值严格归零，零残留
+        assertEquals(0f, DarkroomDevelopShader.computeFixationSheenIntensity(0.999f), 0.0001f)
+        assertEquals(0f, DarkroomDevelopShader.computeFixationSheenIntensity(1.0f), 0.0001f)
+        assertEquals(0f, DarkroomDevelopShader.computeFixationSheenIntensity(1.25f), 0.0001f)
+
+        // 4. AGSL 源码契约：包含星尘定影高光漫反射、严格 Premultiplied Alpha、零 dFdx/dFdy
+        val src = DarkroomDevelopShader.SOURCE
+        assertTrue(src.contains("fixationEnv"))
+        assertTrue(src.contains("stardustSparkle"))
+        assertTrue(src.contains("fixationAlpha"))
+        assertTrue(src.contains("premulRgb"))
+        assertTrue(src.contains("if (p >= 0.999)"))
+        assertFalse(src.contains("dFdx"))
+        assertFalse(src.contains("dFdy"))
+    }
+
+    @Test
+    fun cylindricalWallEdgeRubberBandDampingAndSideRimGlowStayBounded() {
+        val physics = com.lifecamera.app.ui.museum.CylindricalWallPhysics
+
+        // 1. 居中画框零星银边光，弯曲相邻画框对称呈现克制星银边光
+        assertEquals(0f, physics.computeSideRimGlowAlpha(0f), 0.0001f)
+        assertEquals(0f, physics.computeSideRimGlowAlpha(0.05f), 0.0001f)
+        val midRim = physics.computeSideRimGlowAlpha(0.55f)
+        val fullRimPos = physics.computeSideRimGlowAlpha(1.0f)
+        val fullRimNeg = physics.computeSideRimGlowAlpha(-1.0f)
+        assertTrue("中段边光应处于 (0, MAX) 区间: $midRim", midRim in 0.02f..physics.MAX_SIDE_RIM_GLOW_ALPHA)
+        assertEquals(physics.MAX_SIDE_RIM_GLOW_ALPHA, fullRimPos, 0.0001f)
+        assertEquals(fullRimPos, fullRimNeg, 0.0001f)
+
+        // 2. 景深暗角曲线在中心附近更通透（非线性平滑递增）
+        assertEquals(0f, physics.computeDepthDimAlpha(0f), 0.0001f)
+        val halfDim = physics.computeDepthDimAlpha(0.5f)
+        val fullDim = physics.computeDepthDimAlpha(1.0f)
+        assertTrue("中段暗角应低于线性中值以保持中心通透: $halfDim < ${fullDim * 0.5f}", halfDim < fullDim * 0.5f)
+        assertEquals(physics.MAX_DEPTH_DIM_ALPHA, fullDim, 0.0001f)
+
+        // 3. 边界橡胶弹性阻尼：首尾越界时严格阻尼且绝不越过 MAX_OVERSCROLL_SLOTS
+        assertEquals(0f, physics.applyDragDelta(0f, deltaX = 300f, dragStepPx = 600f, itemCount = 1), 0.0001f)
+        val inRange = physics.applyDragDelta(1.0f, deltaX = -300f, dragStepPx = 600f, itemCount = 4)
+        assertEquals(1.5f, inRange, 0.0001f)
+
+        var overscrollStart = 0f
+        repeat(12) {
+            overscrollStart = physics.applyDragDelta(overscrollStart, deltaX = 250f, dragStepPx = 600f, itemCount = 4)
+        }
+        assertTrue("左端过拉必须严格收敛在 [-0.22, 0)", overscrollStart in -physics.MAX_OVERSCROLL_SLOTS..-0.01f)
+
+        var overscrollEnd = 3f
+        repeat(12) {
+            overscrollEnd = physics.applyDragDelta(overscrollEnd, deltaX = -250f, dragStepPx = 600f, itemCount = 4)
+        }
+        assertTrue("右端过拉必须严格收敛在 (3, 3.22]", overscrollEnd in 3.01f..(3f + physics.MAX_OVERSCROLL_SLOTS))
+
+        // 4. 边界回弹弹簧为无回弹阻尼，杜绝边缘抖动
+        assertEquals(
+            androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+            physics.BoundaryReturnSpring.dampingRatio,
+            0.0001f,
+        )
+    }
+
+    @Test
+    fun proReturnGestureContractSeparatesPicoCollapseFromDirectHomeClose() {
+        val contract = com.lifecamera.app.ui.camera.ProReturnGestureContract
+        val h = 2400f
+
+        // 1. 轻微误触松手保持全屏 Pro
+        assertEquals(
+            com.lifecamera.app.ui.camera.ProReturnAction.STAY_PRO,
+            contract.resolveTopPullReturnAction(
+                totalPullDownYPx = 60f,
+                velocityYPxPerSec = 120f,
+                currentProProgress = 0.92f,
+                screenHeightPx = h,
+            ),
+        )
+
+        // 2. 适度下拉或轻快下滑返回半屏迷你 Pico Cam
+        assertEquals(
+            com.lifecamera.app.ui.camera.ProReturnAction.COLLAPSE_TO_PICO,
+            contract.resolveTopPullReturnAction(
+                totalPullDownYPx = 240f,
+                velocityYPxPerSec = 420f,
+                currentProProgress = 0.85f,
+                screenHeightPx = h,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.ProReturnAction.COLLAPSE_TO_PICO,
+            contract.resolveTopPullReturnAction(
+                totalPullDownYPx = 320f,
+                velocityYPxPerSec = 0f,
+                currentProProgress = 0.72f,
+                screenHeightPx = h,
+            ),
+        )
+
+        // 3. 深拉超过 42% H 或快速下甩直回星空首页
+        assertEquals(
+            com.lifecamera.app.ui.camera.ProReturnAction.CLOSE_TO_GALLERY,
+            contract.resolveTopPullReturnAction(
+                totalPullDownYPx = 1080f,
+                velocityYPxPerSec = 100f,
+                currentProProgress = 0.0f,
+                screenHeightPx = h,
+            ),
+        )
+        assertEquals(
+            com.lifecamera.app.ui.camera.ProReturnAction.CLOSE_TO_GALLERY,
+            contract.resolveTopPullReturnAction(
+                totalPullDownYPx = 180f,
+                velocityYPxPerSec = 1350f,
+                currentProProgress = 0.80f,
+                screenHeightPx = h,
+            ),
+        )
+    }
+
+    @Test
+    fun productionCodebaseRedlinesHaveZeroViolations() {
+        val mainJavaDir = File("src/main/java")
+        assertTrue("src/main/java 应存在", mainJavaDir.exists())
+        val ktFiles = mainJavaDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        assertTrue("应包含生产 Kotlin 源码", ktFiles.isNotEmpty())
+
+        val forbiddenTransitions = listOf("fadeIn(", "fadeOut(", "Crossfade(")
+        val forbiddenTerms = listOf(
+            "/100", "乌丝栏", "宣纸", "朱砂", "跋文", "展签", "入馆", "合匣", "徽章匣", "待发掘", "岁月", "拾光",
+        )
+
+        for (file in ktFiles) {
+            val content = file.readText()
+            for (token in forbiddenTransitions) {
+                assertFalse("生产代码严禁出现 $token: ${file.path}", content.contains(token))
+            }
+            for (term in forbiddenTerms) {
+                assertFalse("生产代码严禁出现禁用词 '$term': ${file.path}", content.contains(term))
+            }
+            if (file.path.contains("/shaders/")) {
+                // 精确提取文件内所有三引号 AGSL 着色器源码主体（排除 KDoc 注释中的说明文字）
+                val agslBodies = Regex("\"\"\"(.*?)\"\"\"", RegexOption.DOT_MATCHES_ALL)
+                    .findAll(content)
+                    .map { it.groupValues[1] }
+                    .toList()
+                for (shaderBody in agslBodies) {
+                    assertFalse("AGSL 着色器严禁 dFdx: ${file.path}", shaderBody.contains("dFdx"))
+                    assertFalse("AGSL 着色器严禁 dFdy: ${file.path}", shaderBody.contains("dFdy"))
+                }
+            }
+        }
+    }
 }
 
 /**

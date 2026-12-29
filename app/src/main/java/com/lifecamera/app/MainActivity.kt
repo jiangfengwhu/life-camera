@@ -223,8 +223,14 @@ fun LifeCameraRoot() {
     fun closeAllCameraForms() {
         cameraMode = CameraFormMode.CLOSED
         scope.launch {
-            launch { proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring) }
-            launch { picoOpenAnim.animateTo(0f, CameraMotionTokens.PicoRetractSpring) }
+            val proJob = launch { proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring) }
+            val picoJob = launch { picoOpenAnim.animateTo(0f, CameraMotionTokens.PicoRetractSpring) }
+            proJob.join()
+            picoJob.join()
+            if (cameraMode == CameraFormMode.CLOSED) {
+                proExpandAnim.snapTo(0f)
+                picoOpenAnim.snapTo(0f)
+            }
         }
     }
 
@@ -445,10 +451,7 @@ fun LifeCameraRoot() {
                                         openPicoCamera()
                                     }
                                     picoOpenAnim.value > 0f || proExpandAnim.value > 0f -> {
-                                        scope.launch {
-                                            launch { proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring) }
-                                            launch { picoOpenAnim.animateTo(0f, CameraMotionTokens.PicoRetractSpring) }
-                                        }
+                                        closeAllCameraForms()
                                     }
                                 }
                             }
