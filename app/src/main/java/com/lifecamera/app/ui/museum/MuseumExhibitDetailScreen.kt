@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -883,7 +884,7 @@ fun VerticalCuratorialText(
     val scrollState = rememberScrollState()
     val rulingColor = BrassHairline.copy(alpha = 0.45f)
 
-    // 外框配淡雅卷轴上下界栏与横向从右向左自然滚动（reverseScrolling = true 使初始视口锚定在最右首列）
+    // 外框配淡雅卷轴上下双细边栏 + 宣纸竖格「乌丝栏」暗线 + 横向从右向左自然滚动（reverseScrolling = true 使初始视口锚定在最右首列）
     Box(
         contentAlignment = Alignment.CenterEnd,
         modifier = modifier
@@ -891,6 +892,56 @@ fun VerticalCuratorialText(
             .clip(RoundedCornerShape(3.dp))
             .background(PaperCardSurface.copy(alpha = 0.55f))
             .border(0.5.dp, BrassHairline.copy(alpha = 0.55f), RoundedCornerShape(3.dp))
+            .drawBehind {
+                // 传统古籍宣纸「乌丝栏」：上下双细边栏 + 按列距等分贯穿全卡的淡赭金竖格暗线
+                val outerPadY = 8.dp.toPx()
+                val doubleGap = 2.4.dp.toPx()
+                val innerTopY = outerPadY + doubleGap
+                val innerBottomY = (size.height - outerPadY - doubleGap).coerceAtLeast(innerTopY + 1f)
+                val sidePadX = 10.dp.toPx()
+                val borderOuterColor = BrassHairline.copy(alpha = 0.22f)
+                val borderInnerColor = BrassHairline.copy(alpha = 0.14f)
+                val gridLineColor = BrassHairline.copy(alpha = 0.10f)
+
+                // 上下双细边栏
+                drawLine(
+                    color = borderOuterColor,
+                    start = Offset(sidePadX, outerPadY),
+                    end = Offset(size.width - sidePadX, outerPadY),
+                    strokeWidth = 0.9.dp.toPx(),
+                )
+                drawLine(
+                    color = borderInnerColor,
+                    start = Offset(sidePadX, innerTopY),
+                    end = Offset(size.width - sidePadX, innerTopY),
+                    strokeWidth = 0.55.dp.toPx(),
+                )
+                drawLine(
+                    color = borderInnerColor,
+                    start = Offset(sidePadX, innerBottomY),
+                    end = Offset(size.width - sidePadX, innerBottomY),
+                    strokeWidth = 0.55.dp.toPx(),
+                )
+                drawLine(
+                    color = borderOuterColor,
+                    start = Offset(sidePadX, size.height - outerPadY),
+                    end = Offset(size.width - sidePadX, size.height - outerPadY),
+                    strokeWidth = 0.9.dp.toPx(),
+                )
+
+                // 按标准东方竖排列距从右向左等分贯穿全卡的温润竖格暗线
+                val colPitch = 34.dp.toPx().coerceAtLeast(16f)
+                var x = size.width - sidePadX - colPitch
+                while (x > sidePadX + 4.dp.toPx()) {
+                    drawLine(
+                        color = gridLineColor,
+                        start = Offset(x, innerTopY),
+                        end = Offset(x, innerBottomY),
+                        strokeWidth = 0.6.dp.toPx(),
+                    )
+                    x -= colPitch
+                }
+            }
             .drawWithContent {
                 drawContent()
                 val fadeW = 24.dp.toPx().coerceAtMost(size.width * 0.25f)

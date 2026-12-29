@@ -424,27 +424,53 @@ fun RelicBoxOverlay(
                                             .fillMaxSize()
                                             .clip(CircleShape)
                                             .drawBehind {
-                                                // 温暖米白绒面凹底
+                                                // 温润洞石绒面凹底（象牙高光 #FBF8F1 到浅赭暖棕 #E8DFCF）
                                                 drawCircle(
                                                     brush = Brush.radialGradient(
                                                         colors = listOf(
-                                                            Color(0xFFF6F2EA),
-                                                            Color(0xFFECE6DC),
+                                                            Color(0xFFFBF8F1),
+                                                            Color(0xFFF1EADF),
+                                                            Color(0xFFE6DDCC),
                                                         ),
-                                                        center = Offset(size.width * 0.54f, size.height * 0.54f),
-                                                        radius = size.minDimension * 0.62f,
+                                                        center = Offset(size.width * 0.56f, size.height * 0.56f),
+                                                        radius = size.minDimension * 0.66f,
                                                     )
                                                 )
-                                                // 中心极细微凹定位环与圆点
-                                                val r = size.minDimension * 0.24f
+                                                // 凹槽中心极细微刻星盘同心圆环与四向微刻度点
+                                                val engraveColor = Color(0xFF9C896C)
+                                                val outerRingR = size.minDimension * 0.36f
+                                                val innerRingR = size.minDimension * 0.21f
                                                 drawCircle(
-                                                    color = LifeColors.InkMuted.copy(alpha = 0.20f),
-                                                    radius = r,
-                                                    style = Stroke(width = 1.dp.toPx()),
+                                                    color = engraveColor.copy(alpha = 0.22f),
+                                                    radius = outerRingR,
+                                                    center = center,
+                                                    style = Stroke(width = 0.75.dp.toPx()),
                                                 )
                                                 drawCircle(
-                                                    color = LifeColors.InkMuted.copy(alpha = 0.34f),
-                                                    radius = 2.4.dp.toPx(),
+                                                    color = engraveColor.copy(alpha = 0.30f),
+                                                    radius = innerRingR,
+                                                    center = center,
+                                                    style = Stroke(width = 0.85.dp.toPx()),
+                                                )
+                                                // 四向星盘微刻度点（北/东/南/西）
+                                                val tickR = 1.25.dp.toPx()
+                                                val cardinalOffsets = listOf(
+                                                    Offset(center.x, center.y - outerRingR),
+                                                    Offset(center.x + outerRingR, center.y),
+                                                    Offset(center.x, center.y + outerRingR),
+                                                    Offset(center.x - outerRingR, center.y),
+                                                )
+                                                for (pt in cardinalOffsets) {
+                                                    drawCircle(
+                                                        color = engraveColor.copy(alpha = 0.42f),
+                                                        radius = tickR,
+                                                        center = pt,
+                                                    )
+                                                }
+                                                // 中心定位微铆点
+                                                drawCircle(
+                                                    color = engraveColor.copy(alpha = 0.36f),
+                                                    radius = 2.0.dp.toPx(),
                                                     center = center,
                                                 )
                                             },

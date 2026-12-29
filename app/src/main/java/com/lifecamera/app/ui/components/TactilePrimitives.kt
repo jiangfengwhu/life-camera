@@ -463,13 +463,13 @@ fun RecessedCircularWell(
             .drawBehind {
                 val r = size.minDimension * 0.5f
                 val center = Offset(size.width * 0.5f, size.height * 0.5f)
-                // 1. 槽底暖瓷微凹底面（左上微暗、右下微亮体现下沉凹面）
+                // 1. 槽底温润洞石微凹底面（暖棕灰 #C6BBA8 -> 暖象牙高光 #FBF8F1，彻底去除冷灰生硬感）
                 drawCircle(
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color(0xFFDADDE3),
-                            Color(0xFFE8EAE6),
-                            Color(0xFFF6F5F1),
+                            Color(0xFFD8CEBC),
+                            Color(0xFFECE5D7),
+                            Color(0xFFFBF8F1),
                         ),
                         start = Offset(size.width * 0.10f, size.height * 0.10f),
                         end = Offset(size.width * 0.90f, size.height * 0.90f),
@@ -477,14 +477,14 @@ fun RecessedCircularWell(
                     radius = r,
                     center = center,
                 )
-                // 2. 偏心径向渐变：中心偏向右下方，使左上内缘呈现平滑连续的下沉暗影（无起止端点截断）
+                // 2. 偏心径向渐变：中心偏向右下方，使左上内缘呈现温润洞石/浅赭下沉内影（无起止端点截断）
                 drawCircle(
                     brush = Brush.radialGradient(
                         colorStops = arrayOf(
                             0.0f to Color.Transparent,
-                            0.64f to Color.Transparent,
-                            0.86f to Color(0xFF161618).copy(alpha = 0.08f),
-                            1.0f to Color(0xFF161618).copy(alpha = 0.20f),
+                            0.62f to Color.Transparent,
+                            0.84f to Color(0xFFC6BBA8).copy(alpha = 0.36f),
+                            1.0f to Color(0xFF8C7B63).copy(alpha = 0.24f),
                         ),
                         center = Offset(size.width * 0.57f, size.height * 0.57f),
                         radius = r * 1.12f,
@@ -492,14 +492,14 @@ fun RecessedCircularWell(
                     radius = r,
                     center = center,
                 )
-                // 3. 反向偏心暖白承光晕：右下内壁呈现柔和连续反光
+                // 3. 反向偏心象牙暖白承光晕（#FBF8F1）：右下内壁呈现柔和连续反光
                 drawCircle(
                     brush = Brush.radialGradient(
                         colorStops = arrayOf(
                             0.0f to Color.Transparent,
-                            0.68f to Color.Transparent,
-                            0.90f to Color.White.copy(alpha = 0.34f),
-                            1.0f to Color.White.copy(alpha = 0.68f),
+                            0.66f to Color.Transparent,
+                            0.88f to Color(0xFFFBF8F1).copy(alpha = 0.48f),
+                            1.0f to Color(0xFFFBF8F1).copy(alpha = 0.82f),
                         ),
                         center = Offset(size.width * 0.42f, size.height * 0.42f),
                         radius = r * 1.10f,
@@ -507,15 +507,15 @@ fun RecessedCircularWell(
                     radius = r,
                     center = center,
                 )
-                // 4. 柔和完整 360° 连续内描边（左上暗影 -> 右下承光边，零截断）
+                // 4. 柔和完整 360° 连续内描边（暖棕灰 #C6BBA8 -> 象牙高光 #FBF8F1，零截断）
                 val rimStroke = 1.6.dp.toPx()
                 drawCircle(
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color(0xFF161618).copy(alpha = 0.18f),
-                            Color(0xFF161618).copy(alpha = 0.06f),
-                            Color.White.copy(alpha = 0.42f),
-                            Color.White.copy(alpha = 0.92f),
+                            Color(0xFFA99B84).copy(alpha = 0.46f),
+                            Color(0xFFC6BBA8).copy(alpha = 0.28f),
+                            Color(0xFFFBF8F1).copy(alpha = 0.58f),
+                            Color(0xFFFBF8F1).copy(alpha = 0.96f),
                         ),
                         start = Offset(size.width * 0.12f, size.height * 0.12f),
                         end = Offset(size.width * 0.88f, size.height * 0.88f),

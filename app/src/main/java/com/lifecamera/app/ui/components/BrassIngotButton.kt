@@ -31,9 +31,9 @@ import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
 
 /**
- * 3D 立体哑光炭黑实体键帽主钮（用于显影落印「收入画册」）：
- * - 真实 4dp 深色 3D 挤压前立面侧壁（按压时压缩至 1dp）
- * - 顶部 1.2dp 亮白高光边 + 底部双层投影 + 物理弹簧回弹
+ * 博物馆同源「拉丝黄铜细边 + 暖黑曜石釉面」3D 实体主钮（用于暗房显影「装裱入馆」）：
+ * - 真实 4.2dp 深黑曜石 3D 挤压前立面侧壁（按压时弹簧压缩至 1dp）
+ * - 拉丝黄铜 1.2dp 渐变细边 + 顶部微弧釉面高光 + 暖香槟金衬线铭文
  */
 @Composable
 fun BrassIngotButton(
@@ -69,7 +69,7 @@ fun BrassIngotButton(
                 )
             }
     ) {
-        // 底部实心 3D 前立面侧壁 + 双层投影
+        // 底部实心 3D 暖黑曜石前立面侧壁 + 双层漫反射投影
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -77,20 +77,20 @@ fun BrassIngotButton(
                 .drawBehind {
                     val cr = CornerRadius(20.dp.toPx())
                     drawRoundRect(
-                        color = LifeColors.InkCharcoal.copy(alpha = 0.24f * (1f - press.value * 0.45f)),
-                        topLeft = Offset(1.dp.toPx(), (4f - press.value * 2f).dp.toPx()),
+                        color = Color(0xFF1F1810).copy(alpha = 0.28f * (1f - press.value * 0.45f)),
+                        topLeft = Offset(1.dp.toPx(), (4.5f - press.value * 2.2f).dp.toPx()),
                         size = size,
                         cornerRadius = cr,
                     )
                     drawRoundRect(
-                        color = Color(0xFF0A0B0D),
+                        color = Color(0xFF15120F),
                         size = size,
                         cornerRadius = cr,
                     )
                 }
         )
 
-        // 顶面 3D 哑光炭黑键帽
+        // 顶面暖黑曜石釉面 + 拉丝黄铜细边键帽
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -98,26 +98,43 @@ fun BrassIngotButton(
                 .height(52.dp)
                 .clip(shape)
                 .drawBehind {
+                    // 暖黑曜石深釉面渐变（随陀螺仪微微偏移受光重心）
+                    val lightShiftX = (tiltX * 0.18f).coerceIn(-0.22f, 0.22f)
                     drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFF393129),
+                                Color(0xFF27221D),
+                                Color(0xFF191613),
+                            ),
+                            start = Offset(size.width * (0.35f + lightShiftX), 0f),
+                            end = Offset(size.width * (0.65f - lightShiftX), size.height),
+                        )
+                    )
+                    // 顶部柔和暖釉反光带
+                    drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFF32343A),
-                                LifeColors.DarkKeycap,
-                                Color(0xFF141518),
+                                Color(0xFFFFF1CF).copy(alpha = 0.14f),
+                                Color.Transparent,
                             ),
                             startY = 0f,
-                            endY = size.height,
-                        )
+                            endY = size.height * 0.48f,
+                        ),
+                        cornerRadius = CornerRadius(20.dp.toPx()),
                     )
                 }
                 .border(
                     width = 1.2.dp,
-                    brush = Brush.verticalGradient(
+                    brush = Brush.linearGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.32f),
-                            Color.White.copy(alpha = 0.05f),
-                            Color.Transparent,
-                        )
+                            Color(0xFFE7CA8C),
+                            Color(0xFFC4A05C),
+                            Color(0xFF8C6E37),
+                            Color(0xFFD9BA78),
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(240f, 90f),
                     ),
                     shape = shape,
                 )
@@ -125,7 +142,7 @@ fun BrassIngotButton(
         ) {
             Text(
                 text = label,
-                color = Color.White,
+                color = Color(0xFFF6EAD0),
                 fontFamily = LifeFonts.DisplaySerif,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
