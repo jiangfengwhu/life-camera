@@ -536,21 +536,23 @@ class LifeCameraUnitTest {
                 navBarBottomDp = navBarBottom,
             )
 
-            // 1. 半屏朱红 Pico 机身高度严格位于 52%–56% H 区间（默认 54% H）
+            // 1. 迷你精巧版朱红 Pico 机身高度严格位于 39%–42% H 区间（默认 40.5% H）
             val picoHeightRatio = m.picoBodyHeightDp.value / screenH.value
-            assertTrue("半屏 Pico 机身高度占比应在 0.52..0.56，实际=$picoHeightRatio", picoHeightRatio in 0.52f..0.56f)
+            assertTrue("迷你 Pico 机身高度占比应在 0.39..0.42，实际=$picoHeightRatio", picoHeightRatio in 0.39f..0.42f)
 
-            // 2. Pico 三联按钮中心 Y 严格同轴共线（0dp 偏差）
+            // 2. Pico 三联按钮中心 Y 严格同轴共线（0dp 偏差），快门 48..52dp，左右功能键 34..36dp
             val sideButtonRowCenterY = m.picoControlRowTopYDp + m.picoShutterDiameterDp * 0.5f
             assertEquals(m.picoShutterCenterYDp.value, sideButtonRowCenterY.value, 0.001f)
+            assertTrue("迷你 Pico 快门直径应在 48..52dp，实际=${m.picoShutterDiameterDp}", m.picoShutterDiameterDp.value in 48f..52f)
+            assertTrue("迷你 Pico 左右键直径应在 34..36dp，实际=${m.picoSideButtonDiameterDp}", m.picoSideButtonDiameterDp.value in 34f..36f)
 
-            // 3. Pico 顶部紧贴紧凑微标栏（statusBar + 34dp），外框显著放大至 84–88% W，内活体玻璃 >= 78% W
-            assertEquals((statusBarTop + 34.dp).value, m.picoTopPaddingDp.value, 0.001f)
+            // 3. Pico 顶部紧贴精巧微标栏（statusBar + 26dp），外框精致保持 ~85% W，内活体玻璃 >= 78% W
+            assertEquals((statusBarTop + 26.dp).value, m.picoTopPaddingDp.value, 0.001f)
             val outerWidthRatio = m.picoOuterBezelWidthDp.value / screenW.value
             val innerWidthRatio = m.picoInnerGlassWidthDp.value / screenW.value
-            assertTrue("半屏 Pico 外框宽度占比应在 0.84..0.88 W，实际=$outerWidthRatio", outerWidthRatio in 0.84f..0.88f)
-            assertTrue("半屏 Pico 内玻璃宽度占比应 >= 0.78 W，实际=$innerWidthRatio", innerWidthRatio >= 0.78f)
-            assertTrue("半屏 Pico 内玻璃高度应 >= 150dp，实际=${m.picoInnerGlassHeightDp}", m.picoInnerGlassHeightDp >= 150.dp)
+            assertTrue("迷你 Pico 外框宽度占比应在 0.84..0.86 W，实际=$outerWidthRatio", outerWidthRatio in 0.84f..0.86f)
+            assertTrue("迷你 Pico 内玻璃宽度占比应 >= 0.78 W，实际=$innerWidthRatio", innerWidthRatio >= 0.78f)
+            assertTrue("迷你 Pico 内玻璃高度应 >= 80dp，实际=${m.picoInnerGlassHeightDp}", m.picoInnerGlassHeightDp >= 80.dp)
 
             // 4. Pro 顶部操控甲板底沿与 3:4 取景框顶沿恒定保留 12-16dp 黑曜石呼吸缝隙
             val topGap = (m.proViewfinderTopDp - m.proTopDeckBottomYDp).value
@@ -1811,6 +1813,130 @@ class LifeCameraUnitTest {
             assertEquals("移除照片后已解锁徽章应保留", 1, afterDelete.unlockedBadges.size)
         } finally {
             tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun starlightHeadlinerShaderContractEnforcesPremultipliedAlphaAndZeroDerivatives() {
+        val src = com.lifecamera.app.shaders.StarlightHeadlinerShader.SOURCE
+        assertTrue(src.contains("uniform float2 uResolution;"))
+        assertTrue(src.contains("uniform float uTime;"))
+        assertTrue(src.contains("uniform float2 uTilt;"))
+        assertTrue(src.contains("uniform float uDimAmount;"))
+        assertTrue(src.contains("uniform float uDevelopGlow;"))
+        assertTrue(src.contains("half4 main(float2 fragCoord)"))
+        assertTrue("应包含 8-bit 抖动防色带处理", src.contains("dither"))
+        assertFalse("严禁出现 dFdx 导数函数", src.contains("dFdx"))
+        assertFalse("严禁出现 dFdy 导数函数", src.contains("dFdy"))
+    }
+
+    @Test
+    fun cylindricalWallPhysicsEnforces3DCurveExposedEdgesBlurAndSnap() {
+        val physics = com.lifecamera.app.ui.museum.CylindricalWallPhysics
+        val screenW = 1080f
+
+        // 1. 中心帧（delta = 0）完全正面、零旋转、1.0 缩放、零模糊、零暗角、最高层级
+        assertEquals(0f, physics.computeTranslationXPx(0f, screenW), 0.001f)
+        assertEquals(0f, physics.computeRotationYDeg(0f), 0.001f)
+        assertEquals(1.0f, physics.computeScale(0f), 0.001f)
+        assertEquals(0f, physics.computeBlurDp(0f), 0.001f)
+        assertEquals(0f, physics.computeDepthDimAlpha(0f), 0.001f)
+        assertTrue(physics.computeZIndex(0f) > physics.computeZIndex(1f))
+        assertTrue(physics.computeZIndex(0f) > physics.computeZIndex(-1f))
+
+        // 2. 相邻帧（delta = ±1）沿 36° 弧面向内弯折：rotationY = ∓30.6°, scale = 0.82, blur = 8dp
+        assertEquals(-30.6f, physics.computeRotationYDeg(1f), 0.01f)
+        assertEquals(30.6f, physics.computeRotationYDeg(-1f), 0.01f)
+        assertEquals(0.82f, physics.computeScale(1f), 0.001f)
+        assertEquals(0.82f, physics.computeScale(-1f), 0.001f)
+        assertEquals(8.0f, physics.computeBlurDp(1f), 0.001f)
+        assertTrue(physics.computeDepthDimAlpha(1f) in 0.25f..0.40f)
+
+        // 3. 左右相邻画框在屏幕边缘的露出宽度严格位于 14%–18% W
+        val exposedFraction = physics.computeExposedSideEdgeFraction()
+        assertTrue("左右相邻画框边缘露出比例应在 0.14..0.18，实际=$exposedFraction", exposedFraction in 0.14f..0.18f)
+
+        // 4. 目标索引落位解析：支持轻甩与过半吸附（负速度为向左滑切下一张，正速度为向右滑切上一张）
+        assertEquals(2, physics.resolveTargetIndex(currentPos = 1.6f, velocityPxPerSec = 0f, itemCount = 5))
+        assertEquals(2, physics.resolveTargetIndex(currentPos = 1.20f, velocityPxPerSec = -900f, itemCount = 5))
+        assertEquals(0, physics.resolveTargetIndex(currentPos = 0.80f, velocityPxPerSec = 900f, itemCount = 5))
+        assertEquals(0, physics.resolveTargetIndex(currentPos = -0.4f, velocityPxPerSec = 900f, itemCount = 5))
+        assertEquals(4, physics.resolveTargetIndex(currentPos = 4.3f, velocityPxPerSec = -900f, itemCount = 5))
+    }
+
+    @Test
+    fun inFrameDevelopContractAndRepositoryAttachBadgeSupportZeroPopupDevelop() {
+        val contract = com.lifecamera.app.InFrameDevelopContract
+        assertFalse("拍完瞬间直回星空展墙，禁止再弹出独立暗房弹窗", contract.shouldShowLegacyDarkroomOverlay)
+        assertEquals(1100, contract.DEVELOP_DURATION_MS)
+        assertEquals(0f, contract.computeDevelopGlow(0f), 0.001f)
+        assertEquals(1f, contract.computeDevelopGlow(0.5f), 0.001f)
+        assertEquals(0f, contract.computeDevelopGlow(1f), 0.001f)
+
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "life_camera_attach_badge_${System.nanoTime()}")
+        tempDir.mkdirs()
+        try {
+            val photo = File(tempDir, "fresh.jpg").apply { writeBytes(byteArrayOf(7, 8, 9)) }
+            val repo = MemoryRepository(InMemorySharedPreferences(), photosDir = tempDir)
+            val initial = repo.addMemory(
+                MemoryRecord(
+                    id = "mem_fresh",
+                    photoPath = photo.absolutePath,
+                    note = "",
+                    location = "",
+                    timestampMillis = 5000L,
+                    badgeId = null,
+                ),
+            )
+            assertEquals(1, initial.memories.size)
+            assertEquals(null, initial.memories.first().badgeId)
+            assertTrue(initial.unlockedBadges.isEmpty())
+
+            val attached = repo.attachBadge(
+                memoryId = "mem_fresh",
+                badgeId = "scene_coffee_cup",
+                unlockedAtMillis = 5600L,
+            )
+            assertEquals("scene_coffee_cup", attached.memories.first().badgeId)
+            assertEquals(1, attached.unlockedBadges.size)
+            assertEquals("scene_coffee_cup", attached.unlockedBadges.first().badgeId)
+
+            // 重复挂接同一徽章不得产生重复解锁记录
+            val attachedAgain = repo.attachBadge(
+                memoryId = "mem_fresh",
+                badgeId = "scene_coffee_cup",
+                unlockedAtMillis = 5900L,
+            )
+            assertEquals(1, attachedAgain.unlockedBadges.size)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun miniPicoCamFirstPixelEmergenceAndGalleryFollowHaveZeroGap() {
+        val contract = com.lifecamera.app.ui.camera.DualFormCollapsedContract
+        val picoH = 972f // 40.5% * 2400px
+        val statusBarH = 136f
+        val safetyMargin = 144f
+
+        // 任意下拉进度 > 0.002f 时，红相机底沿 Y = picoH + translationY 必须严格等于展墙下移量（零留白无缝贴合）
+        for (p in listOf(0.01f, 0.05f, 0.25f, 0.50f, 0.85f, 1.0f)) {
+            val hostTy = contract.computeCollapsedSafeTranslationYPx(
+                revealProgress = p,
+                proExpandProgress = 0f,
+                picoBodyHeightPx = picoH,
+                statusBarHeightPx = statusBarH,
+                safetyMarginPx = safetyMargin,
+            )
+            val picoBottomY = picoH + hostTy
+            val galleryTopY = contract.computeGalleryFollowOffsetYPx(
+                revealProgress = p,
+                proExpandProgress = 0f,
+                picoBodyHeightPx = picoH,
+            )
+            assertEquals("进度 $p 时红相机底沿与展墙顶沿必须 1:1 零缝隙衔接", galleryTopY, picoBottomY, 0.01f)
+            assertEquals(p * picoH, picoBottomY, 0.01f)
         }
     }
 }

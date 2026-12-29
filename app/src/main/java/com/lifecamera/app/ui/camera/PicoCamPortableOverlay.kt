@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lifecamera.app.audio.TactileEngine
@@ -96,6 +97,7 @@ internal fun PicoOliveFlashButton(
     enabled: Boolean,
     interactive: Boolean = true,
     dischargePhaseProvider: () -> Float = { 0f },
+    buttonSize: Dp = 35.dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -105,7 +107,7 @@ internal fun PicoOliveFlashButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(48.dp)
+            .size(buttonSize)
             .graphicsLayer {
                 val p = press.value.coerceIn(0f, 1f)
                 val s = 1f - 0.07f * p
@@ -416,6 +418,7 @@ internal fun PicoOrangeShutterCap(
 @Composable
 internal fun PicoSilkscreenFlipButton(
     interactive: Boolean = true,
+    buttonSize: Dp = 35.dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -425,7 +428,7 @@ internal fun PicoSilkscreenFlipButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(48.dp)
+            .size(buttonSize)
             .graphicsLayer {
                 val p = press.value.coerceIn(0f, 1f)
                 val s = 1f - 0.07f * p

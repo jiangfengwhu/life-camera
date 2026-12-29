@@ -116,6 +116,32 @@ class MemoryRepository(
     }
 
     /**
+     * 为已立即挂墙显影的照片异步关联识别出的场景徽章，并在首次解锁时记录到已收集徽章列表。
+     */
+    fun attachBadge(memoryId: String, badgeId: String, unlockedAtMillis: Long): PersistedStore {
+        val cleanBadgeId = badgeId.trim()
+        if (cleanBadgeId.isEmpty()) return load()
+        val current = load()
+        val updatedMemories = current.memories.map { existing ->
+            if (existing.id == memoryId) existing.copy(badgeId = cleanBadgeId) else existing
+        }
+        val updatedBadges = if (current.unlockedBadges.any { it.badgeId == cleanBadgeId }) {
+            current.unlockedBadges
+        } else {
+            listOf(
+                UnlockedBadge(
+                    badgeId = cleanBadgeId,
+                    unlockedAtMillis = unlockedAtMillis,
+                    memoryId = memoryId,
+                )
+            ) + current.unlockedBadges
+        }
+        val next = current.copy(memories = updatedMemories, unlockedBadges = updatedBadges)
+        save(next)
+        return next
+    }
+
+    /**
      * 移除单张照片记录并清理其私有图片文件（保留已收集的场景徽章）。
      */
     fun deleteMemory(memoryId: String): PersistedStore {

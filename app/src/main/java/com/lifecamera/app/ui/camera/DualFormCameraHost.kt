@@ -884,14 +884,14 @@ fun DualFormCameraHost(
                     .height(picoBodyHeightDp)
                     .align(Alignment.TopCenter),
             ) {
-                // 紧凑顶部栏：左侧微立体凹槽收起箭头 + 居中极简白色无衬线微标「人生相机」（释放底部空间给大取景窗）
+                // 极简紧凑顶部栏（24dp）：左侧微立体凹槽收起箭头 + 居中白色无衬线微标「人生相机」
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 2.dp)
-                        .height(28.dp)
+                        .padding(horizontal = 16.dp, vertical = 1.dp)
+                        .height(24.dp)
                         .graphicsLayer {
                             val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                             val exitP = DualFormMorphChoreography.picoControlsExitProgress(morphP)
@@ -906,7 +906,7 @@ fun DualFormCameraHost(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .size(28.dp)
+                            .size(24.dp)
                             .clip(CircleShape)
                             .drawBehind {
                                 drawCircle(
@@ -938,14 +938,14 @@ fun DualFormCameraHost(
                                 }
                             },
                     ) {
-                        Canvas(modifier = Modifier.size(14.dp)) {
-                            val sw = 2.0.dp.toPx()
+                        Canvas(modifier = Modifier.size(12.dp)) {
+                            val sw = 1.8.dp.toPx()
                             val path = Path().apply {
                                 moveTo(size.width * 0.20f, size.height * 0.64f)
                                 lineTo(size.width * 0.50f, size.height * 0.30f)
                                 lineTo(size.width * 0.80f, size.height * 0.64f)
                             }
-                            translate(top = 0.8.dp.toPx()) {
+                            translate(top = 0.7.dp.toPx()) {
                                 drawPath(
                                     path = path,
                                     color = Color(0xFF2B0603).copy(alpha = 0.55f),
@@ -965,16 +965,16 @@ fun DualFormCameraHost(
                         color = Color.White.copy(alpha = 0.94f),
                         fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        letterSpacing = 1.2.sp,
+                        fontSize = 12.sp,
+                        letterSpacing = 1.1.sp,
                         modifier = Modifier.align(Alignment.Center),
                     )
                 }
 
-                // 下半区紧凑 Pico 三联控制排（严格锚定至 picoControlRowTopYDp，彻底删除「专业模式 ⤢」按钮）
+                // 下半区迷你卡片机 Pico 三联控制排（严格锚定至 picoControlRowTopYDp，快门 48–52dp / 侧键 34–36dp）
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = picoControlRowTopYDp, start = 20.dp, end = 20.dp)
@@ -984,6 +984,7 @@ fun DualFormCameraHost(
                         enabled = session.flashEnabled,
                         interactive = isPicoInteractive,
                         dischargePhaseProvider = { oliveFlashDischargeAnim.value },
+                        buttonSize = layoutMetrics.picoSideButtonDiameterDp,
                         onClick = {
                             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
                             session.toggleFlash()
@@ -1005,6 +1006,7 @@ fun DualFormCameraHost(
 
                     PicoSilkscreenFlipButton(
                         interactive = isPicoInteractive,
+                        buttonSize = layoutMetrics.picoSideButtonDiameterDp,
                         onClick = {
                             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK)
                             session.toggleLens()
@@ -2037,9 +2039,11 @@ internal object DualFormMorphChoreography {
 }
 
 /**
- * 半屏 Pico Cam 收起态零探头位移与隐藏契约（支持 JVM 单测校验）：
- * - 当 `revealProgress <= 0.002f` 且 `proExpandProgress <= 0.002f` 且未处于下拉手势中时，彻底隐藏机身，确保主照片墙顶栏状态栏 100% 纯净奶油白底色；
- * - 收起位移严格覆盖完整机身高度 + 系统状态栏高度 + 额外 `48dp` 安全余量，彻底消除红边或微文案探头。
+ * 迷你卡片机 Pico Cam 收起态零探头与第一像素 1:1 零空隙下拉涌出契约（支持 JVM 单测校验）：
+ * - 当 `revealProgress <= 0.002f` 且 `proExpandProgress <= 0.002f` 且未处于下拉手势中时，彻底隐藏机身并叠加 `statusBar + 48dp` 安全余量，保证 0px 红边探头；
+ * - 一旦 `revealProgress > 0.002f` 进入下拉过程，位移立即切换为 `-(1f - openP) * picoBodyHeightPx * (1f - morphP)`，
+ *   让朱红机身的圆角底缘在屏幕 `y = 0` 第一像素立即出现并 1:1 跟随手指下移，彻底消除下拉死区；
+ * - 同时提供 `computeGalleryFollowOffsetYPx`，令星空展厅内容以 `openP * picoBodyHeightPx * (1f - morphP)` 与相机底缘严丝合缝同步下移（零割裂空隙）。
  */
 internal object DualFormCollapsedContract {
     const val COLLAPSED_HIDE_THRESHOLD: Float = 0.002f
@@ -2062,10 +2066,25 @@ internal object DualFormCollapsedContract {
     ): Float {
         val openP = revealProgress.coerceIn(0f, 1.04f)
         val morphP = proExpandProgress.coerceIn(0f, 1f)
-        val safeHiddenDistancePx = picoBodyHeightPx.coerceAtLeast(0f) +
-            statusBarHeightPx.coerceAtLeast(0f) +
-            safetyMarginPx.coerceAtLeast(0f)
-        return -(1f - openP) * safeHiddenDistancePx * (1f - morphP)
+        val safeBodyH = picoBodyHeightPx.coerceAtLeast(0f)
+        if (openP <= COLLAPSED_HIDE_THRESHOLD && morphP <= COLLAPSED_HIDE_THRESHOLD) {
+            val safeHiddenDistancePx = safeBodyH +
+                statusBarHeightPx.coerceAtLeast(0f) +
+                safetyMarginPx.coerceAtLeast(0f)
+            return -safeHiddenDistancePx
+        }
+        return -(1f - openP) * safeBodyH * (1f - morphP)
+    }
+
+    fun computeGalleryFollowOffsetYPx(
+        revealProgress: Float,
+        proExpandProgress: Float,
+        picoBodyHeightPx: Float,
+    ): Float {
+        val openP = revealProgress.coerceIn(0f, 1.04f)
+        if (openP <= COLLAPSED_HIDE_THRESHOLD) return 0f
+        val morphP = proExpandProgress.coerceIn(0f, 1f)
+        return openP * picoBodyHeightPx.coerceAtLeast(0f) * (1f - morphP)
     }
 }
 
@@ -2125,6 +2144,7 @@ internal data class DualFormLayoutMetrics(
     val picoInnerGlassWidthDp: Dp,
     val picoInnerGlassHeightDp: Dp,
     val picoShutterDiameterDp: Dp,
+    val picoSideButtonDiameterDp: Dp = 35.dp,
     val picoShutterCenterYDp: Dp,
     val picoControlRowTopYDp: Dp,
     val picoShutterToLabelGapDp: Dp,
@@ -2151,10 +2171,10 @@ internal data class DualFormLayoutMetrics(
 }
 
 /**
- * 基于真实屏幕尺寸与系统状态栏 / 导航栏高度计算紧凑大取景窗半屏 Pico Cam（~54% H）与全屏 (Not Boring) Camera 精确几何坐标：
- * - Pico 半屏机身高度位于 52%–56% H（默认 54% H），顶部集成紧凑 30dp 微标栏，大幅压实上下左右留白
- * - Pico 取景框显著放大至 86% W（常规竖屏严格位于 84%–88% W），4:3 舒展比例 + 6dp 极窄光学黑框
- * - Pico 三联按钮中心 Y 恒定与 `picoShutterCenterYDp` 共线（偏差 0dp）
+ * 基于真实屏幕尺寸与系统状态栏 / 导航栏高度计算小巧精致卡片机版 Pico Cam（39%–42% H，默认 40.5% H）与全屏 (Not Boring) Camera 精确几何坐标：
+ * - Pico 迷你机身高度压缩至 39%–42% H（默认 40.5% H），顶部集成 24dp 极简微标栏，压实上下留白
+ * - Pico 取景窗宽占 84%–86% W（默认 85% W），极窄 4dp 单边光学黑框（双边 8dp）
+ * - Pico 橘橙快门直径收敛至 48dp–52dp，左右功能键 34dp–36dp，三联中心 Y 严格同轴共线（偏差 0dp）
  * - Pro 顶部操控甲板底沿与 3:4 取景框顶沿恒定保留 14dp 黑曜石呼吸缝隙（绝不裁切遮挡）
  */
 internal fun computeDualFormLayoutMetrics(
@@ -2163,33 +2183,34 @@ internal fun computeDualFormLayoutMetrics(
     statusBarTopDp: Dp,
     navBarBottomDp: Dp,
 ): DualFormLayoutMetrics {
-    // ================= 1. 顶部下拉紧凑大视窗半屏朱红 Pico Cam（~54% H）精准坐标 =================
-    val picoBodyHeightDp = (screenH * 0.54f).coerceIn(screenH * 0.52f, screenH * 0.56f)
-    // 顶部 30dp 紧凑栏（左收起箭头 + 居中「人生相机」）+ 4dp 极窄缝隙
-    val picoTopPaddingDp = statusBarTopDp + 34.dp
-    val picoShutterDiameterDp = (screenH * 0.084f).coerceIn(66.dp, 76.dp)
+    // ================= 1. 顶部下拉小巧卡片机版朱红 Pico Cam（39%–42% H，默认 40.5% H）精准坐标 =================
+    val picoBodyHeightDp = (screenH * 0.405f).coerceIn(screenH * 0.39f, screenH * 0.42f)
+    // 顶部 24dp 紧凑栏（左收起箭头 + 居中「人生相机」）+ 2dp 极窄缝隙
+    val picoTopPaddingDp = statusBarTopDp + 26.dp
+    val picoShutterDiameterDp = (screenH * 0.060f).coerceIn(48.dp, 52.dp)
+    val picoSideButtonDiameterDp = (screenH * 0.042f).coerceIn(34.dp, 36.dp)
     val picoLabelRowHeightDp = 0.dp
-    val picoBottomHandleHeightDp = 28.dp
+    val picoBottomHandleHeightDp = 22.dp
 
-    val viewfinderToShutterMinGapDp = 8.dp
-    val shutterToHandleMinGapDp = 6.dp
+    val viewfinderToShutterMinGapDp = 6.dp
+    val shutterToHandleMinGapDp = 4.dp
     val maxBezelHeight = (
         picoBodyHeightDp - picoTopPaddingDp - picoShutterDiameterDp -
             picoBottomHandleHeightDp - viewfinderToShutterMinGapDp - shutterToHandleMinGapDp
-        ).coerceAtLeast(120.dp)
+        ).coerceAtLeast(88.dp)
 
-    val desiredOuterWidth = (screenW * 0.86f).coerceIn(screenW * 0.84f, screenW * 0.88f)
-    val picoOuterBezelHeightDp = (desiredOuterWidth / 1.333f)
+    val desiredOuterWidth = (screenW * 0.85f).coerceIn(screenW * 0.84f, screenW * 0.86f)
+    val picoOuterBezelHeightDp = (desiredOuterWidth / 1.48f)
         .coerceAtMost(maxBezelHeight)
-        .coerceAtLeast(120.dp)
-    // 常规竖屏直取 86% W；超宽折叠屏限制最大宽高比 <= 1.9:1，保证视觉饱满不扁长
+        .coerceAtLeast(88.dp)
+    // 常规竖屏与紧凑 9:16 均直取 85% W；超宽折叠屏限制最大宽高比 <= 2.45:1，保证视觉饱满不扁长
     val picoOuterBezelWidthDp = desiredOuterWidth
-        .coerceAtMost((picoOuterBezelHeightDp * 1.90f).coerceAtLeast(160.dp))
+        .coerceAtMost((picoOuterBezelHeightDp * 2.45f).coerceAtLeast(160.dp))
         .coerceAtLeast(140.dp)
 
-    val bezelBorderTotalDp = 12.dp // 单边 6dp 极窄光学黑框
+    val bezelBorderTotalDp = 8.dp // 单边 4dp 极窄光学黑框
     val picoInnerGlassWidthDp = (picoOuterBezelWidthDp - bezelBorderTotalDp).coerceAtLeast(120.dp)
-    val picoInnerGlassHeightDp = (picoOuterBezelHeightDp - bezelBorderTotalDp).coerceAtLeast(100.dp)
+    val picoInnerGlassHeightDp = (picoOuterBezelHeightDp - bezelBorderTotalDp).coerceAtLeast(80.dp)
 
     val picoViewfinderBottomDp = picoTopPaddingDp + picoOuterBezelHeightDp
     val picoHandleTopYDp = picoBodyHeightDp - picoBottomHandleHeightDp
@@ -2230,6 +2251,7 @@ internal fun computeDualFormLayoutMetrics(
         picoInnerGlassWidthDp = picoInnerGlassWidthDp,
         picoInnerGlassHeightDp = picoInnerGlassHeightDp,
         picoShutterDiameterDp = picoShutterDiameterDp,
+        picoSideButtonDiameterDp = picoSideButtonDiameterDp,
         picoShutterCenterYDp = picoShutterCenterYDp,
         picoControlRowTopYDp = picoControlRowTopYDp,
         picoShutterToLabelGapDp = picoShutterToLabelGapDp,
