@@ -1,12 +1,19 @@
 package com.lifecamera.app.data
 
+import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
+import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.lifecamera.app.camera.ViewfinderAspectContract
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -33,6 +40,162 @@ object PhotoStorage {
         val dir = File(context.filesDir, "photos")
         if (!dir.exists()) dir.mkdirs()
         return dir
+    }
+
+    fun sharedPhotosCacheDir(context: Context): File {
+        val dir = File(context.cacheDir, PhotoExportContract.SHARED_PHOTOS_CACHE_DIR)
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    /**
+     * 高保真 EXIF 系统相册导出（Android 13+ `MediaStore.Images.Media` + `IS_PENDING = 1 -> 0` 原子写入）：
+     * - 严格运行在 `Dispatchers.IO`；
+     * - 直接流式拷贝原图字节至 `Pictures/人生相机/`，零二次重压缩画质损失，100% 保留完整 EXIF；
+     * - 写入过程任意异常自动 `contentResolver.delete` 清理半成品，绝不残留空条目。
+     */
+    suspend fun exportPhotoToSystemGallery(
+        context: Context,
+        sourcePath: String,
+        recordId: String,
+        capturedAtMillis: Long,
+    ): PhotoExportOutcome = withContext(Dispatchers.IO) {
+        if (!PhotoPersistenceContract.isValidLocalImageFile(sourcePath)) {
+            return@withContext PhotoExportOutcome.Failed(
+                reason = "source_missing_or_empty",
+                userMessage = "原图暂时找不到了",
+            )
+        }
+        val sourceFile = File(sourcePath)
+        val displayName = PhotoExportContract.buildExportDisplayName(
+            recordId = recordId,
+            capturedAtMillis = capturedAtMillis,
+        )
+        val resolver = context.applicationContext.contentResolver
+        val nowSeconds = System.currentTimeMillis() / 1000L
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Images.Media.MIME_TYPE, PhotoExportContract.ExportMimeType)
+            put(MediaStore.Images.Media.RELATIVE_PATH, PhotoExportContract.ExportRelativePath)
+            put(MediaStore.Images.Media.DATE_ADDED, nowSeconds)
+            put(MediaStore.Images.Media.DATE_MODIFIED, nowSeconds)
+            if (capturedAtMillis > 0L) {
+                put(MediaStore.Images.Media.DATE_TAKEN, capturedAtMillis)
+            }
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+
+        val insertedUri = runCatching {
+            resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        }.getOrNull() ?: return@withContext PhotoExportOutcome.Failed(
+            reason = "mediastore_insert_failed",
+            userMessage = "暂时存不进相册",
+        )
+
+        return@withContext try {
+            val outStream = resolver.openOutputStream(insertedUri)
+                ?: error("无法打开 MediaStore 输出流")
+            sourceFile.inputStream().use { input ->
+                outStream.use { output ->
+                    val copiedBytes = input.copyTo(output)
+                    output.flush()
+                    require(copiedBytes > 0L) { "写入字节数为 0" }
+                }
+            }
+            val commitValues = ContentValues().apply {
+                put(MediaStore.Images.Media.IS_PENDING, 0)
+            }
+            resolver.update(insertedUri, commitValues, null, null)
+            PhotoExportOutcome.SavedToGallery(
+                displayName = displayName,
+                relativePath = PhotoExportContract.ExportRelativePath,
+                mediaUri = insertedUri.toString(),
+            )
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(insertedUri, null, null) }
+            PhotoExportOutcome.Failed(
+                reason = t.message ?: t.javaClass.simpleName,
+                userMessage = "存进相册失败了",
+            )
+        }
+    }
+
+    /**
+     * 通过 `FileProvider` 生成带读权限的安全 `content://` 分享 `Uri`，彻底杜绝 `FileUriExposedException`：
+     * - 严格运行在 `Dispatchers.IO`；
+     * - 若源文件位于暴露目录（`filesDir/photos` 或 `cacheDir/shared_photos`）内，直接生成 `content://`；
+     * - 若源文件在外部路径或非暴露目录，安全流式复制到受控 `cacheDir/shared_photos/` 并完整保留原始字节与 EXIF。
+     */
+    suspend fun createShareablePhotoUri(
+        context: Context,
+        sourcePath: String,
+    ): Uri? = withContext(Dispatchers.IO) {
+        if (!PhotoPersistenceContract.isValidLocalImageFile(sourcePath)) return@withContext null
+        val appCtx = context.applicationContext
+        val sourceFile = File(sourcePath)
+        val authority = "${appCtx.packageName}.fileprovider"
+
+        runCatching {
+            val canonicalSource = sourceFile.canonicalFile
+            val canonicalPhotosDir = photosDir(appCtx).canonicalFile
+            val canonicalShareDir = sharedPhotosCacheDir(appCtx).canonicalFile
+
+            val isInsideExposedDir =
+                isFileInsideDirectory(canonicalSource, canonicalPhotosDir) ||
+                    isFileInsideDirectory(canonicalSource, canonicalShareDir)
+
+            val shareTarget = if (isInsideExposedDir) {
+                canonicalSource
+            } else {
+                pruneStaleSharedCache(canonicalShareDir, maxKeep = 12)
+                val safeName = PhotoExportContract.buildExportDisplayName(
+                    recordId = UUID.randomUUID().toString(),
+                    capturedAtMillis = System.currentTimeMillis(),
+                )
+                val cachedCopy = File(canonicalShareDir, safeName)
+                canonicalSource.inputStream().use { input ->
+                    cachedCopy.outputStream().use { output ->
+                        input.copyTo(output)
+                        output.flush()
+                    }
+                }
+                if (cachedCopy.length() <= 0L) return@runCatching null
+                cachedCopy
+            }
+
+            FileProvider.getUriForFile(appCtx, authority, shareTarget)
+        }.getOrNull()
+    }
+
+    /**
+     * 构建零崩溃标准系统分享面板 Intent（附带 `ClipData` 与 `FLAG_GRANT_READ_URI_PERMISSION`）。
+     */
+    fun createPhotoShareChooserIntent(
+        shareUri: Uri,
+        chooserTitle: String = "分享原图",
+    ): Intent {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = PhotoExportContract.ExportMimeType
+            putExtra(Intent.EXTRA_STREAM, shareUri)
+            clipData = ClipData.newRawUri("photo", shareUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return Intent.createChooser(sendIntent, chooserTitle).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    private fun isFileInsideDirectory(file: File, dir: File): Boolean {
+        val dirPath = dir.path.trimEnd(File.separatorChar) + File.separatorChar
+        return file.path.startsWith(dirPath)
+    }
+
+    private fun pruneStaleSharedCache(cacheDir: File, maxKeep: Int) {
+        val files = cacheDir.listFiles { f -> f.isFile } ?: return
+        if (files.size <= maxKeep) return
+        files.sortedByDescending { it.lastModified() }
+            .drop(maxKeep)
+            .forEach { old -> runCatching { old.delete() } }
     }
 
     fun createCaptureFile(context: Context): File {

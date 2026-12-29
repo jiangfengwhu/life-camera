@@ -42,6 +42,7 @@ import com.lifecamera.app.audio.rememberGyroTilt
 import com.lifecamera.app.data.CaptureSceneMeta
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MemoryRepository
+import com.lifecamera.app.data.PersistedStore
 import com.lifecamera.app.data.PhotoRatingEngine
 import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
@@ -108,7 +109,7 @@ fun LifeCameraRoot() {
 
     val repository = remember { MemoryRepository.create(context) }
 
-    var store by remember { mutableStateOf(repository.load()) }
+    var store by remember { mutableStateOf(PersistedStore()) }
     val tactile = remember { TactileEngine(context) }
     val cameraSession = rememberCameraHardwareSession(context)
 
@@ -167,9 +168,11 @@ fun LifeCameraRoot() {
         cameraSession.updateActiveOwner(nextOwner)
     }
 
-    // 启动后后台静默补齐老数据（rating == null）的照片评级，不阻塞首帧
-    LaunchedEffect(Unit) {
-        val unrated = store.memories.filter { it.rating == null }
+    // 启动后在 Dispatchers.IO 原子加载/自愈索引，并后台静默补齐老数据（rating == null）的照片评级，绝不阻塞首帧
+    LaunchedEffect(repository) {
+        val loaded = repository.loadAsync()
+        store = loaded
+        val unrated = loaded.memories.filter { it.rating == null }
         if (unrated.isNotEmpty()) {
             launch(Dispatchers.Default) {
                 for (record in unrated) {
@@ -183,8 +186,9 @@ fun LifeCameraRoot() {
                             meta = CaptureSceneMeta(hourOfDay = hour),
                         )
                     }.getOrNull() ?: continue
+                    val updated = repository.updateRatingAsync(record.id, rating)
                     withContext(Dispatchers.Main) {
-                        store = repository.updateRating(record.id, rating)
+                        store = updated
                     }
                 }
             }
@@ -256,8 +260,9 @@ fun LifeCameraRoot() {
             val rating = runCatching {
                 PhotoRatingEngine.rateFromFile(photoFile, meta)
             }.getOrNull() ?: return@launch
+            val updated = repository.updateRatingAsync(recordId, rating)
             withContext(Dispatchers.Main) {
-                store = repository.updateRating(recordId, rating)
+                store = updated
             }
         }
     }
@@ -297,7 +302,7 @@ fun LifeCameraRoot() {
             focalLengthMm = cameraSession.opticalFocalLengthMm(),
         )
 
-        // 1. 立即持久化并挂上首页 3D 照片卡组中心（index 0），瞬间收起相机回星空主页
+        // 1. 立即挂上首页 3D 照片卡组中心（index 0）并在 Dispatchers.IO 原子双备份落盘，瞬间收起相机回星空主页
         val newRecord = MemoryRecord(
             id = recordId,
             photoPath = photoFile.absolutePath,
@@ -306,7 +311,10 @@ fun LifeCameraRoot() {
             timestampMillis = nowMillis,
             stampText = stampText,
         )
-        store = repository.addMemory(newRecord)
+        store = store.copy(memories = listOf(newRecord) + store.memories.filterNot { it.id == newRecord.id })
+        scope.launch {
+            store = repository.addMemoryAsync(newRecord)
+        }
         galleryIndex = 0
         selectedExhibitId = null
         closeAllCameraForms()
@@ -343,7 +351,7 @@ fun LifeCameraRoot() {
                 stampText = importedMeta.stampText,
                 sourceMediaUri = uri.toString(),
             )
-            store = repository.addMemory(newRecord)
+            store = repository.addMemoryAsync(newRecord)
             galleryIndex = 0
             selectedExhibitId = null
 
@@ -556,12 +564,21 @@ fun LifeCameraRoot() {
                         sharedTransitionScope = this@SharedTransitionLayout,
                         animatedVisibilityScope = this@AnimatedContent,
                         onSaveRecord = { updated ->
-                            store = repository.updateMemory(updated)
+                            store = store.copy(
+                                memories = store.memories.map { if (it.id == updated.id) updated else it },
+                            )
+                            scope.launch {
+                                store = repository.updateMemoryAsync(updated)
+                            }
                         },
                         onDeleteRecord = { target ->
-                            store = repository.deleteMemory(target.id)
-                            galleryIndex = galleryIndex.coerceAtMost((store.memories.size - 1).coerceAtLeast(0))
+                            val remaining = store.memories.filterNot { it.id == target.id }
+                            store = store.copy(memories = remaining)
+                            galleryIndex = galleryIndex.coerceAtMost((remaining.size - 1).coerceAtLeast(0))
                             selectedExhibitId = null
+                            scope.launch {
+                                store = repository.deleteMemoryAsync(target.id)
+                            }
                         },
                         onBack = {
                             tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)

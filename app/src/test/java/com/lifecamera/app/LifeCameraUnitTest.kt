@@ -4413,6 +4413,225 @@ class LifeCameraUnitTest {
         assertTrue("rememberGyroTilt 必须调用 unregisterListener", tactileSrc.contains("unregisterListener(listener)"))
     }
 
+    @Test
+    fun round19PhotoPersistenceContractCoversAtomicBackupSelfHealingAndInvalidPruning() {
+        val contract = com.lifecamera.app.data.PhotoPersistenceContract
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "life_camera_r19_persist_${System.nanoTime()}")
+        tempDir.mkdirs()
+
+        try {
+            val primary = File(tempDir, "memories_index.json")
+            val backup = File(tempDir, "memories_index.json.bak")
+
+            // 1. 正常原子写 + .bak 滚动双备份（无残余 .tmp 文件）
+            val v1Payload = """["rec_1"]"""
+            val v2Payload = """["rec_1","rec_2"]"""
+            assertTrue("第一版原子写入必须成功", contract.writeAtomicallyWithBackup(primary, backup, v1Payload))
+            assertEquals(v1Payload, primary.readText(Charsets.UTF_8))
+            assertFalse("初始写入后主文件尚未存在旧版，不应产生空 .bak", backup.exists())
+            assertFalse("写入完成后不得残余 .tmp 文件", File(tempDir, "${primary.name}.tmp").exists())
+
+            assertTrue("第二版原子写入必须成功并滚动更新 .bak", contract.writeAtomicallyWithBackup(primary, backup, v2Payload))
+            assertEquals(v2Payload, primary.readText(Charsets.UTF_8))
+            assertTrue(".bak 必须自动保留上一版合法内容", backup.exists())
+            assertEquals(v1Payload, backup.readText(Charsets.UTF_8))
+            assertFalse("滚动写入后不得残余 .tmp 文件", File(tempDir, "${primary.name}.tmp").exists())
+            assertFalse("滚动写入后不得残余 .bak.tmp 文件", File(tempDir, "${backup.name}.tmp").exists())
+
+            // 2. 主文件截断/乱码时自动回退 .bak 并自愈回写主文件
+            primary.writeText("""["rec_1", CORRUPTED_TRUNCATED""", Charsets.UTF_8)
+            val healed = contract.readWithBackupFallback(
+                primaryFile = primary,
+                backupFile = backup,
+                parse = { raw -> json.decodeFromString<List<String>>(raw) },
+            )
+            assertEquals(listOf("rec_1"), healed.value)
+            assertEquals(com.lifecamera.app.data.PersistenceRecoverySource.BACKUP_HEALED, healed.source)
+            assertTrue("从 .bak 恢复后应自动自愈回写主文件", healed.healedPrimary)
+            assertTrue("自愈读取应记录诊断信息", !healed.diagnostic.isNullOrBlank())
+            assertEquals("主文件必须已被无损修复为 .bak 内容", v1Payload, primary.readText(Charsets.UTF_8))
+
+            // 3. 主文件与 .bak 双损坏时安全降级返回空集合并记录诊断信息，绝不崩溃
+            primary.writeText("{broken_primary", Charsets.UTF_8)
+            backup.writeText("{broken_backup", Charsets.UTF_8)
+            val degraded = contract.readWithBackupFallback(
+                primaryFile = primary,
+                backupFile = backup,
+                parse = { raw -> json.decodeFromString<List<String>>(raw) },
+            )
+            assertTrue("双损坏应安全返回空集合", degraded.value.isEmpty())
+            assertEquals(com.lifecamera.app.data.PersistenceRecoverySource.EMPTY_FALLBACK, degraded.source)
+            assertFalse(degraded.healedPrimary)
+            assertTrue("双损坏应记录诊断信息", !degraded.diagnostic.isNullOrBlank())
+
+            // 4. 损坏/0 字节/路径穿越图片记录自动清理，严格保留合法记录原有顺序
+            val validPhotoA = File(tempDir, "valid_a.jpg").apply { writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1, 2)) }
+            val validPhotoB = File(tempDir, "valid_b.jpg").apply { writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 3, 4)) }
+            val emptyPhoto = File(tempDir, "empty.jpg").apply { writeBytes(ByteArray(0)) }
+            val missingPhoto = File(tempDir, "missing.jpg")
+
+            val mixedRecords = listOf(
+                MemoryRecord(id = "ok_1", photoPath = validPhotoA.absolutePath, note = "a", location = "", timestampMillis = 1000L),
+                MemoryRecord(id = "blank_path", photoPath = "   ", note = "", location = "", timestampMillis = 1001L),
+                MemoryRecord(id = "traversal_path", photoPath = "${tempDir.absolutePath}/../valid_a.jpg", note = "", location = "", timestampMillis = 1002L),
+                MemoryRecord(id = "missing_file", photoPath = missingPhoto.absolutePath, note = "", location = "", timestampMillis = 1003L),
+                MemoryRecord(id = "zero_byte", photoPath = emptyPhoto.absolutePath, note = "", location = "", timestampMillis = 1004L),
+                MemoryRecord(id = "ok_2", photoPath = validPhotoB.absolutePath, note = "b", location = "", timestampMillis = 1005L),
+            )
+            val pruned = contract.pruneInvalidImageRecords(mixedRecords)
+            assertEquals(listOf("ok_1", "ok_2"), pruned.map { it.id })
+
+            // 5. MemoryRepository 接入原子写、.bak 断电自愈、旧数据迁移与全字段兼容（frameStyle/rating/title/note）
+            val repoStoreFile = File(tempDir, "store/memories_index.json")
+            val repoBackupFile = File(tempDir, "store/memories_index.json.bak")
+            val legacyPrefs = InMemorySharedPreferences()
+            val legacyRepo = MemoryRepository(legacyPrefs)
+            val legacyRecord = MemoryRecord(
+                id = "legacy_mig_1",
+                photoPath = validPhotoA.absolutePath,
+                note = "海边落日余晖",
+                location = "厦门",
+                timestampMillis = 1_798_500_000_000L,
+                title = "晚风时刻",
+                frameStyle = MemoryRecord.FRAME_STYLE_BRUSHED_BRONZE,
+                matTheme = MemoryRecord.MAT_THEME_MINT_SALT,
+            )
+            val brokenLegacyRecord = MemoryRecord(
+                id = "legacy_broken_zero",
+                photoPath = emptyPhoto.absolutePath,
+                note = "",
+                location = "",
+                timestampMillis = 1_798_499_000_000L,
+            )
+            legacyRepo.save(PersistedStore(memories = listOf(legacyRecord, brokenLegacyRecord)))
+
+            val atomicRepo = MemoryRepository(
+                prefs = legacyPrefs,
+                photosDir = tempDir,
+                storeFile = repoStoreFile,
+                backupFile = repoBackupFile,
+                pruneInvalidRecordsOnLoad = true,
+            )
+            val migratedStore = atomicRepo.load()
+            assertEquals("迁移后应保留合法记录并清理 0 字节损坏条目", listOf("legacy_mig_1"), migratedStore.memories.map { it.id })
+            assertEquals(MemoryRecord.FRAME_STYLE_BRUSHED_BRONZE, migratedStore.memories.first().frameStyle)
+            assertTrue("迁移后应立即落盘主索引文件", repoStoreFile.exists() && repoStoreFile.length() > 0L)
+
+            // 二次写入后应滚动产生 .bak，模拟主索引断电损坏后仍可无损恢复
+            atomicRepo.addMemory(
+                MemoryRecord(
+                    id = "fresh_shot_2",
+                    photoPath = validPhotoB.absolutePath,
+                    note = "雨后霓虹",
+                    location = "",
+                    timestampMillis = 1_798_510_000_000L,
+                    title = "夜色倒影",
+                ),
+            )
+            assertTrue("二次写入后必须存在 .bak 备份文件", repoBackupFile.exists() && repoBackupFile.length() > 0L)
+
+            repoStoreFile.writeText("{\"memories\":[{\"id\":\"corrupted", Charsets.UTF_8)
+            val recoveredStore = atomicRepo.load()
+            assertEquals("主文件损坏后应从 .bak 自动无损恢复", listOf("legacy_mig_1"), recoveredStore.memories.map { it.id })
+            assertEquals("晚风时刻", recoveredStore.memories.first().title)
+            assertEquals("海边落日余晖", recoveredStore.memories.first().note)
+            assertEquals(MemoryRecord.FRAME_STYLE_BRUSHED_BRONZE, recoveredStore.memories.first().frameStyle)
+            assertTrue("自愈后应保留诊断信息", !atomicRepo.lastRecoveryDiagnostic.isNullOrBlank())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun round19PhotoExportContractAndFileProviderManifestAudit() {
+        val exportContract = com.lifecamera.app.data.PhotoExportContract
+
+        // 1. 导出目录与 MIME 契约常量校验
+        assertEquals("Pictures/人生相机", exportContract.ExportRelativePath)
+        assertEquals("image/jpeg", exportContract.ExportMimeType)
+        assertEquals("shared_photos", exportContract.SHARED_PHOTOS_CACHE_DIR)
+
+        // 2. 导出文件名规范化与路径穿越字符防御
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        // 2026-12-29 08:30:45 UTC -> 1798533045000L
+        val sampleTimeMillis = 1_798_533_045_000L
+        val normalName = exportContract.buildExportDisplayName(
+            recordId = "9f3a2c1b-8821-4a7d",
+            capturedAtMillis = sampleTimeMillis,
+            timeZone = utc,
+        )
+        assertEquals("LifeCamera_20261229_083045_9f3a2c1b.jpg", normalName)
+
+        val hostileIds = listOf(
+            "../../etc/passwd",
+            "..\\..\\Windows\\System32",
+            "bad/name\\with\u0000\n\r\tchars",
+            "   ",
+            ".././../",
+        )
+        val safePattern = Regex("""^LifeCamera_\d{8}_\d{6}_[A-Za-z0-9]{1,8}\.jpg$""")
+        for (rawId in hostileIds) {
+            val generated = exportContract.buildExportDisplayName(
+                recordId = rawId,
+                capturedAtMillis = sampleTimeMillis,
+                timeZone = utc,
+            )
+            assertTrue("导出文件名必须满足严格安全格式: $generated", safePattern.matches(generated))
+            assertFalse("导出文件名严禁包含路径穿越 '..': $generated", generated.contains(".."))
+            assertFalse("导出文件名严禁包含 '/': $generated", generated.contains('/'))
+            assertFalse("导出文件名严禁包含 '\\': $generated", generated.contains('\\'))
+            assertFalse("导出文件名严禁包含控制字符: $generated", generated.any { it.code < 0x20 || it.code == 0x7F })
+        }
+
+        // 3. PhotoExportOutcome 三态模型校验
+        val savedOutcome = com.lifecamera.app.data.PhotoExportOutcome.SavedToGallery(
+            displayName = normalName,
+            relativePath = exportContract.ExportRelativePath,
+            mediaUri = "content://media/external/images/media/42",
+        )
+        val shareOutcome = com.lifecamera.app.data.PhotoExportOutcome.ShareReady(
+            displayName = normalName,
+            contentUri = "content://com.lifecamera.app.fileprovider/app_photos/shot_1.jpg",
+        )
+        val failedOutcome = com.lifecamera.app.data.PhotoExportOutcome.Failed(
+            reason = "io_error",
+            userMessage = "存进相册失败了",
+        )
+        assertEquals(exportContract.ExportMimeType, shareOutcome.mimeType)
+        assertEquals(exportContract.ExportRelativePath, savedOutcome.relativePath)
+        assertEquals("存进相册失败了", failedOutcome.userMessage)
+
+        // 4. 静态清单与 FileProvider 路径配置巡检
+        val manifestFile = File("src/main/AndroidManifest.xml")
+        assertTrue("AndroidManifest.xml 必须存在", manifestFile.exists())
+        val manifestSrc = manifestFile.readText()
+        assertTrue("Manifest 必须声明 androidx.core.content.FileProvider", manifestSrc.contains("androidx.core.content.FileProvider"))
+        assertTrue("FileProvider authorities 必须使用 \${applicationId}.fileprovider", manifestSrc.contains("\${applicationId}.fileprovider"))
+        assertTrue("FileProvider 必须设置 android:exported=\"false\"", manifestSrc.contains("android:exported=\"false\""))
+        assertTrue("FileProvider 必须开启 android:grantUriPermissions=\"true\"", manifestSrc.contains("android:grantUriPermissions=\"true\""))
+        assertTrue("FileProvider 必须引用 @xml/file_paths", manifestSrc.contains("@xml/file_paths"))
+
+        val filePathsXml = File("src/main/res/xml/file_paths.xml")
+        assertTrue("res/xml/file_paths.xml 必须存在", filePathsXml.exists())
+        val pathsSrc = filePathsXml.readText()
+        assertTrue("file_paths.xml 必须映射 files-path", pathsSrc.contains("<files-path"))
+        assertTrue("file_paths.xml 必须映射 photos/ 目录", pathsSrc.contains("path=\"photos/\""))
+        assertTrue("file_paths.xml 必须映射 cache-path", pathsSrc.contains("<cache-path"))
+        assertTrue("file_paths.xml 必须映射 shared_photos/ 目录", pathsSrc.contains("path=\"shared_photos/\""))
+
+        // 5. 详情页交付入口接入与红线巡检
+        val detailSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
+        assertTrue("详情页必须接入「存到相册」入口", detailSrc.contains("存到相册"))
+        assertTrue("详情页必须接入「分享」入口", detailSrc.contains("分享"))
+        assertTrue("详情页必须接入「已存进相册」弹簧微反馈", detailSrc.contains("已存进相册"))
+        assertTrue("详情页必须调用 PhotoStorage.exportPhotoToSystemGallery", detailSrc.contains("PhotoStorage.exportPhotoToSystemGallery("))
+        assertTrue("详情页必须调用 PhotoStorage.createShareablePhotoUri", detailSrc.contains("PhotoStorage.createShareablePhotoUri("))
+        for (forbidden in listOf("fadeIn(", "fadeOut(", "Crossfade(", "/100", "第一次", "初次", "首次")) {
+            assertFalse("MuseumExhibitDetailScreen 严禁出现禁用标记: $forbidden", detailSrc.contains(forbidden))
+        }
+    }
+
     /** 提取以指定 `{` 索引开始的配对大括号代码块，用于静态审计绘制热路径零分配。 */
     private fun extractBraceBlock(source: String, openBraceIndex: Int): String {
         var depth = 0

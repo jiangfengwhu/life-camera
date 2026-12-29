@@ -76,6 +76,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -91,10 +92,13 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
+import com.lifecamera.app.data.PhotoExportOutcome
 import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.PhotoRating
+import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.starlightHeadlinerBackground
 import com.lifecamera.app.ui.theme.LifeFonts
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -352,6 +356,7 @@ fun MuseumExhibitDetailScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val scrollState = rememberScrollState()
@@ -396,8 +401,75 @@ fun MuseumExhibitDetailScreen(
         isAtScrollTop = scrollState.value == 0,
     )
 
-    // 保存成功物理弹簧微反馈（纯 graphicsLayer，零 fadeIn/fadeOut）
+    // 保存与相册导出物理弹簧微反馈（纯 graphicsLayer，零 fadeIn/fadeOut/Crossfade）
     val savedToastProgress = remember(record.id) { Animatable(0f) }
+    var toastMessage by remember(record.id) { mutableStateOf("已收进画册") }
+    var toastIsError by remember(record.id) { mutableStateOf(false) }
+    var toastJob by remember(record.id) { mutableStateOf<Job?>(null) }
+    var isExportingToGallery by remember(record.id) { mutableStateOf(false) }
+    var isPreparingShare by remember(record.id) { mutableStateOf(false) }
+
+    fun showSpringFeedbackToast(message: String, isError: Boolean = false) {
+        toastMessage = message
+        toastIsError = isError
+        toastJob?.cancel()
+        toastJob = scope.launch {
+            savedToastProgress.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 460f))
+            delay(1350L)
+            savedToastProgress.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 360f))
+        }
+    }
+
+    fun handleSaveToGallery() {
+        if (isExportingToGallery) return
+        isExportingToGallery = true
+        scope.launch {
+            val outcome = PhotoStorage.exportPhotoToSystemGallery(
+                context = context,
+                sourcePath = record.photoPath,
+                recordId = record.id,
+                capturedAtMillis = record.timestampMillis,
+            )
+            isExportingToGallery = false
+            when (outcome) {
+                is PhotoExportOutcome.SavedToGallery -> {
+                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.80f)
+                    showSpringFeedbackToast("已存进相册", isError = false)
+                }
+                is PhotoExportOutcome.Failed -> {
+                    tactile.haptic(HapticCue.TICK)
+                    showSpringFeedbackToast(outcome.userMessage, isError = true)
+                }
+                is PhotoExportOutcome.ShareReady -> Unit
+            }
+        }
+    }
+
+    fun handleSharePhoto() {
+        if (isPreparingShare) return
+        isPreparingShare = true
+        scope.launch {
+            val shareUri = PhotoStorage.createShareablePhotoUri(
+                context = context,
+                sourcePath = record.photoPath,
+            )
+            isPreparingShare = false
+            if (shareUri == null) {
+                tactile.haptic(HapticCue.TICK)
+                showSpringFeedbackToast("原图暂时找不到了", isError = true)
+                return@launch
+            }
+            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.74f)
+            val chooserIntent = PhotoStorage.createPhotoShareChooserIntent(
+                shareUri = shareUri,
+                chooserTitle = "分享原图",
+            )
+            val launched = runCatching { context.startActivity(chooserIntent) }.isSuccess
+            if (!launched) {
+                showSpringFeedbackToast("暂时打不开分享面板", isError = true)
+            }
+        }
+    }
 
     fun animateLoupeTo(target: ExhibitLoupeState) {
         val loupeSpring = spring<Float>(dampingRatio = 0.84f, stiffness = 390f)
@@ -455,11 +527,7 @@ fun MuseumExhibitDetailScreen(
         onSaveRecord(updated)
         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.82f)
         isEditing = false
-        scope.launch {
-            savedToastProgress.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 460f))
-            delay(1300L)
-            savedToastProgress.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 360f))
-        }
+        showSpringFeedbackToast("已收进画册", isError = false)
     }
 
     fun switchEditorialLayout(nextLayout: String) {
@@ -882,6 +950,14 @@ fun MuseumExhibitDetailScreen(
                             selectedTheme = currentMatTheme,
                             onSelectTheme = { switchMatTheme(it) },
                         )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        // 极克制的实体金属原图交付微操入口：「存到相册」与「分享」（随放大检视态物理弹簧退让）
+                        ExhibitDeliveryActionRow(
+                            isSavingToGallery = isExportingToGallery,
+                            isPreparingShare = isPreparingShare,
+                            onSaveToGallery = { handleSaveToGallery() },
+                            onSharePhoto = { handleSharePhoto() },
+                        )
                         Spacer(modifier = Modifier.height(14.dp))
                         // 照片下方干净优雅展示：7 格等宽极细评级刻度标尺 + 右侧极简等级名，轻触柔和展开 4 维微光条与简评
                         PhotoRatingScaleSection(
@@ -1002,9 +1078,10 @@ fun MuseumExhibitDetailScreen(
             }
         }
 
-        // 轻盈物理弹簧「已保存」微反馈胶囊（纯 graphicsLayer，零弹窗、零 fadeIn/fadeOut）
+        // 轻盈物理弹簧微反馈胶囊（纯 graphicsLayer，零弹窗、零 fadeIn/fadeOut）
         if (savedToastProgress.value > 0.02f) {
             val toastShape = RoundedCornerShape(999.dp)
+            val toastAccent = if (toastIsError) AccentSunOrange else AccentSoftMint
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1022,14 +1099,14 @@ fun MuseumExhibitDetailScreen(
                     }
                     .clip(toastShape)
                     .background(Color(0xFF10131A).copy(alpha = 0.92f))
-                    .border(0.5.dp, AccentSoftMint.copy(alpha = 0.45f), toastShape)
+                    .border(0.5.dp, toastAccent.copy(alpha = 0.45f), toastShape)
                     .padding(horizontal = 13.dp, vertical = 6.dp),
             ) {
                 Canvas(modifier = Modifier.size(5.dp)) {
-                    drawCircle(AccentSoftMint)
+                    drawCircle(toastAccent)
                 }
                 Text(
-                    text = "已收进画册",
+                    text = toastMessage,
                     color = InkTitle,
                     fontWeight = FontWeight.Medium,
                     fontSize = 11.5.sp,
@@ -1622,6 +1699,130 @@ private fun ExhibitFrameMaterialSwatchRow(
         Text(
             text = selectedTheme.materialLabel,
             color = InkBody.copy(alpha = 0.90f),
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp,
+            letterSpacing = 0.45.sp,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * 展品详情页极克制原图交付金属微操条（「存到相册」与「分享」）：
+ * - 延续纯黑画廊美学与 `0.5.dp` 冷金属描边语言；
+ * - 复用 `Path` 零每帧分配绘制精简矢量图标，按压具备物理弹簧微缩触感反馈。
+ */
+@Composable
+private fun ExhibitDeliveryActionRow(
+    isSavingToGallery: Boolean,
+    isPreparingShare: Boolean,
+    onSaveToGallery: () -> Unit,
+    onSharePhoto: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val containerShape = RoundedCornerShape(999.dp)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .clip(containerShape)
+            .background(Color(0xFF090A0E).copy(alpha = 0.88f))
+            .border(width = 0.5.dp, color = GalleryCoolMetalRim.copy(alpha = 0.16f), shape = containerShape)
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+    ) {
+        ExhibitDeliveryMicroButton(
+            label = if (isSavingToGallery) "存入中…" else "存到相册",
+            isShareIcon = false,
+            enabled = !isSavingToGallery,
+            onClick = onSaveToGallery,
+        )
+
+        Box(
+            modifier = Modifier
+                .width(0.6.dp)
+                .height(12.dp)
+                .background(GalleryHairline),
+        )
+
+        ExhibitDeliveryMicroButton(
+            label = if (isPreparingShare) "准备中…" else "分享",
+            isShareIcon = true,
+            enabled = !isPreparingShare,
+            onClick = onSharePhoto,
+        )
+    }
+}
+
+@Composable
+private fun ExhibitDeliveryMicroButton(
+    label: String,
+    isShareIcon: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val pressScale = remember(isShareIcon) { Animatable(1f) }
+    val iconPath = remember(isShareIcon) { Path() }
+    val itemShape = RoundedCornerShape(999.dp)
+    val contentAlpha = if (enabled) 0.92f else 0.50f
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .graphicsLayer {
+                val s = pressScale.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(itemShape)
+            .pointerInput(enabled, onClick) {
+                if (!enabled) return@pointerInput
+                detectTapGestures(
+                    onPress = {
+                        scope.launch {
+                            pressScale.animateTo(0.93f, spring(dampingRatio = 0.76f, stiffness = 1100f))
+                        }
+                        val released = tryAwaitRelease()
+                        scope.launch {
+                            pressScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 460f))
+                        }
+                        if (released) onClick()
+                    },
+                )
+            }
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+    ) {
+        Canvas(modifier = Modifier.size(12.dp)) {
+            val stroke = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val tint = GalleryCoolMetalRim.copy(alpha = contentAlpha)
+            iconPath.reset()
+            if (isShareIcon) {
+                // 极简向上外发箭头 + 托盘底框
+                iconPath.moveTo(size.width * 0.5f, size.height * 0.68f)
+                iconPath.lineTo(size.width * 0.5f, size.height * 0.14f)
+                iconPath.moveTo(size.width * 0.28f, size.height * 0.36f)
+                iconPath.lineTo(size.width * 0.5f, size.height * 0.14f)
+                iconPath.lineTo(size.width * 0.72f, size.height * 0.36f)
+                iconPath.moveTo(size.width * 0.18f, size.height * 0.58f)
+                iconPath.lineTo(size.width * 0.18f, size.height * 0.86f)
+                iconPath.lineTo(size.width * 0.82f, size.height * 0.86f)
+                iconPath.lineTo(size.width * 0.82f, size.height * 0.58f)
+            } else {
+                // 极简向下收纳箭头 + 相册底槽
+                iconPath.moveTo(size.width * 0.5f, size.height * 0.14f)
+                iconPath.lineTo(size.width * 0.5f, size.height * 0.66f)
+                iconPath.moveTo(size.width * 0.28f, size.height * 0.44f)
+                iconPath.lineTo(size.width * 0.5f, size.height * 0.66f)
+                iconPath.lineTo(size.width * 0.72f, size.height * 0.44f)
+                iconPath.moveTo(size.width * 0.18f, size.height * 0.84f)
+                iconPath.lineTo(size.width * 0.82f, size.height * 0.84f)
+            }
+            drawPath(path = iconPath, color = tint, style = stroke)
+        }
+        Text(
+            text = label,
+            color = InkBody.copy(alpha = contentAlpha),
             fontWeight = FontWeight.Medium,
             fontSize = 11.sp,
             letterSpacing = 0.45.sp,
