@@ -114,7 +114,9 @@ import com.lifecamera.app.data.ThumbnailDecodeSize
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.camera.DualCameraResilienceContract
 import com.lifecamera.app.ui.camera.PermissionUiState
+import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
+import com.lifecamera.app.ui.theme.MuseumTypographyTokens
 import kotlinx.coroutines.launch
 
 /**
@@ -327,8 +329,8 @@ private val SheetSurfaceBg = Color(0xFF0B0B0F)
 private val SheetTopRimHighlight = Color(0xFFF2F6FF)
 private val SheetTopRimColor = Color(0xFFE6EAF5).copy(alpha = 0.22f)
 private val SheetHairline = Color(0xFF23252E)
-private val SheetTitleInk = Color(0xFFF3F5FA)
-private val SheetMutedInk = Color(0xFF8C92A3)
+private val SheetTitleInk = ContrastTypographyContract.GalleryTextPrimary
+private val SheetMutedInk = ContrastTypographyContract.GalleryTextMuted
 private val SheetChipBg = Color(0xFF15161D)
 private val SheetChipActiveBg = Color(0xFF252936)
 private val SheetGlassCardBg = Color(0xFF12141B)
@@ -1066,7 +1068,7 @@ private fun DarkroomAlbumBucketBar(
                 label = "bucket_text_${bucket.id}",
             )
             val countCol by animateColorAsState(
-                targetValue = if (active) SheetTopRimHighlight.copy(alpha = 0.78f) else SheetMutedInk.copy(alpha = 0.65f),
+                targetValue = if (active) ContrastTypographyContract.GalleryTextPrimary else ContrastTypographyContract.GalleryTextMuted,
                 animationSpec = BucketColorSpring,
                 label = "bucket_count_${bucket.id}",
             )
@@ -1301,7 +1303,7 @@ private fun ContactSheetDateHeaderRow(
     ) {
         Text(
             text = filmEdgeHeader,
-            color = Color(0xFFD2D8E6),
+            color = ContrastTypographyContract.GalleryTextSecondary,
             style = TextStyle(
                 fontFamily = LifeFonts.TechMono,
                 fontWeight = FontWeight.Medium,
@@ -1318,11 +1320,9 @@ private fun ContactSheetDateHeaderRow(
         )
         Text(
             text = framesLabel,
-            color = SheetMutedInk.copy(alpha = 0.82f),
-            style = TextStyle(
-                fontFamily = LifeFonts.TechMono,
+            color = ContrastTypographyContract.GalleryTextMuted,
+            style = MuseumTypographyTokens.microMonoMetaStyle.copy(
                 fontWeight = FontWeight.Normal,
-                fontSize = 9.5.sp,
                 letterSpacing = 0.95.sp,
                 fontFeatureSettings = "tnum",
             ),

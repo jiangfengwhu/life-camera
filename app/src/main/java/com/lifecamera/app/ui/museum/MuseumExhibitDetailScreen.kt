@@ -106,7 +106,9 @@ import com.lifecamera.app.data.PhotoRating
 import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.starlightHeadlinerBackground
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
+import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
+import com.lifecamera.app.ui.theme.MuseumTypographyTokens
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -122,10 +124,10 @@ private val GalleryFrostedTop = Color(0xFF12141B)
 private val GalleryFrostedBottom = Color(0xFF07080C)
 private val GalleryCoolMetalRim = Color(0xFFDCE4F2)
 private val GalleryHairline = Color(0xFF1F2128)
-private val InkTitle = Color(0xFFF6F6F9)
-private val InkBody = Color(0xFFDADCE4)
-private val InkMuted = Color(0xFFA2A5B0)
-private val InkPlaceholder = Color(0xFF747782)
+private val InkTitle = ContrastTypographyContract.GalleryTextPrimary
+private val InkBody = ContrastTypographyContract.GalleryTextBody
+private val InkMuted = ContrastTypographyContract.GalleryTextSecondary
+private val InkPlaceholder = ContrastTypographyContract.GalleryTextMuted
 private val AccentSunOrange = Color(0xFFFF6B3D)
 private val AccentSoftMint = Color(0xFF4BE3C1)
 private val AccentMistBlue = Color(0xFF7FB2E5)
@@ -1088,11 +1090,7 @@ fun MuseumExhibitDetailScreen(
                 Text(
                     text = ExhibitLoupeContract.formatZoomLabel(loupeScale.value),
                     color = InkTitle,
-                    style = TextStyle(
-                        fontFamily = LifeFonts.TechMono,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 11.sp,
-                        letterSpacing = 0.8.sp,
+                    style = MuseumTypographyTokens.loupeBadgeStyle.copy(
                         fontFeatureSettings = "tnum",
                     ),
                 )
@@ -1450,12 +1448,8 @@ private fun PhotoRatingScaleSection(
         ) {
             Text(
                 text = if (rarity != null) "T0${rarity.tierIndex}" else "T--",
-                color = InkMuted.copy(alpha = 0.82f),
-                style = TextStyle(
-                    fontFamily = LifeFonts.TechMono,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 9.5.sp,
-                    letterSpacing = 0.9.sp,
+                color = ContrastTypographyContract.GalleryTextSecondary,
+                style = MuseumTypographyTokens.microMonoMetaStyle.copy(
                     fontFeatureSettings = "tnum",
                 ),
             )
@@ -1552,11 +1546,8 @@ private fun PhotoRatingScaleSection(
                 )
                 Text(
                     text = rating.comment,
-                    color = InkBody.copy(alpha = 0.92f),
-                    fontFamily = FontFamily.SansSerif,
-                    fontSize = 12.5.sp,
-                    lineHeight = 20.5.sp,
-                    letterSpacing = 0.35.sp,
+                    color = InkBody,
+                    style = MuseumTypographyTokens.curatorialCommentStyle,
                 )
             }
         }
@@ -1799,7 +1790,7 @@ private fun ExhibitFrameMaterialSwatchRow(
         )
         Text(
             text = selectedTheme.materialLabel,
-            color = InkBody.copy(alpha = 0.90f),
+            color = InkBody,
             fontWeight = FontWeight.Medium,
             fontSize = 11.sp,
             letterSpacing = 0.45.sp,
@@ -2279,10 +2270,13 @@ fun VerticalCuratorialText(
                     Text(
                         text = "35MM · FILM",
                         color = InkMuted,
-                        fontFamily = LifeFonts.TechMono,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 8.5.sp,
-                        letterSpacing = 0.7.sp,
+                        style = TextStyle(
+                            fontFamily = LifeFonts.TechMono,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 8.5.sp,
+                            letterSpacing = 0.7.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
                         maxLines = 1,
                     )
                 }
@@ -2359,11 +2353,14 @@ fun VerticalCuratorialText(
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = "35MM · FILM",
-                                color = accentPrimary.copy(alpha = 0.85f),
-                                fontFamily = LifeFonts.TechMono,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 8.sp,
-                                letterSpacing = 0.6.sp,
+                                color = accentPrimary.copy(alpha = 0.92f),
+                                style = TextStyle(
+                                    fontFamily = LifeFonts.TechMono,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 8.sp,
+                                    letterSpacing = 0.6.sp,
+                                    fontFeatureSettings = "tnum",
+                                ),
                                 maxLines = 1,
                             )
                         } else {
@@ -2639,6 +2636,7 @@ private fun MuseumExhibitEditorCard(
                 fontWeight = FontWeight.Medium,
                 fontSize = 12.sp,
                 letterSpacing = 0.6.sp,
+                fontFeatureSettings = "tnum",
             ),
             singleLine = true,
         )

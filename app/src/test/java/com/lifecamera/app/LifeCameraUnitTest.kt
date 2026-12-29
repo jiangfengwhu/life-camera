@@ -38,6 +38,7 @@ import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.components.RiveMechanicalState
 import com.lifecamera.app.ui.components.computeTriggersToFire
 import com.lifecamera.app.ui.motion.LifeCameraMotion
+import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -5680,6 +5681,127 @@ class LifeCameraUnitTest {
         assertTrue("DarkroomContactSheetDrawer 需接入 AccessibilitySemanticsContract", darkroomSrc.contains("AccessibilitySemanticsContract"))
         assertTrue("DarkroomContactSheetDrawer 需使用 buildCameraControlDescription", darkroomSrc.contains("buildCameraControlDescription"))
         assertTrue("DarkroomContactSheetDrawer 需应用 minimumInteractiveComponentSize", darkroomSrc.contains("minimumInteractiveComponentSize()"))
+    }
+
+    @Test
+    fun round27ContrastTypographyContractMathAndWcagCompliance() {
+        val pureWhite = 0xFFFFFFFF.toInt()
+        val pureBlack = 0xFF000000.toInt()
+        val galleryBg = ContrastTypographyContract.GALLERY_PURE_BLACK_ARGB
+
+        // 1. 相对亮度边界校验
+        assertEquals(1.0, ContrastTypographyContract.computeRelativeLuminance(pureWhite), 1e-6)
+        assertEquals(0.0, ContrastTypographyContract.computeRelativeLuminance(pureBlack), 1e-6)
+
+        // 2. 纯白/纯黑对比度 21.0:1，同色对比度 1.0:1，且不透明色满足对称性
+        assertEquals(21.0, ContrastTypographyContract.computeContrastRatio(pureWhite, pureBlack), 0.01)
+        assertEquals(1.0, ContrastTypographyContract.computeContrastRatio(galleryBg, galleryBg), 1e-6)
+        assertEquals(
+            ContrastTypographyContract.computeContrastRatio(ContrastTypographyContract.GALLERY_TEXT_PRIMARY_ARGB, galleryBg),
+            ContrastTypographyContract.computeContrastRatio(galleryBg, ContrastTypographyContract.GALLERY_TEXT_PRIMARY_ARGB),
+            1e-6,
+        )
+
+        // 3. 半透明前景精确 Alpha 合成校验
+        val transparentWhite = 0x00FFFFFF
+        assertEquals(1.0, ContrastTypographyContract.computeContrastRatio(transparentWhite, galleryBg), 1e-6)
+
+        val halfAlphaWhite = 0x80FFFFFF.toInt()
+        val compositedHalfWhite = ContrastTypographyContract.compositeOverBackground(halfAlphaWhite, galleryBg)
+        assertEquals(
+            ContrastTypographyContract.computeContrastRatio(compositedHalfWhite, galleryBg),
+            ContrastTypographyContract.computeContrastRatio(halfAlphaWhite, galleryBg),
+            1e-6,
+        )
+        assertTrue(
+            "50% 白叠加纯黑的对比度应严格低于不透明纯白且高于 4.5:1",
+            ContrastTypographyContract.computeContrastRatio(halfAlphaWhite, galleryBg) in 4.5..7.5,
+        )
+
+        // 4. OLED 防炫光/防烧屏温和亮度校验：拒绝刺眼纯白与低于 AA 阈值的死灰
+        assertFalse("纯白 #FFFFFF 过于刺眼，不应通过 isOledGentleHighlight", ContrastTypographyContract.isOledGentleHighlight(pureWhite))
+        val deadGray = 0xFF555963.toInt()
+        assertFalse("死灰 #555963 低于 WCAG AA，不应通过 isOledGentleHighlight", ContrastTypographyContract.isOledGentleHighlight(deadGray))
+        assertFalse("死灰 #555963 不应满足 WCAG AA 正文标准", ContrastTypographyContract.meetsWcagAaNormalText(deadGray, galleryBg))
+        assertTrue("次级图形 3.0 阈值校验应准确区分大号 UI 可读性", ContrastTypographyContract.meetsWcagAaLargeOrUi(0xFF6B7280.toInt(), galleryBg))
+
+        // 5. 全套画廊色板在 #010102、暗房抽屉与展品卡片基底下全部通过 WCAG AA，且通过 OLED 温和高亮校验
+        assertTrue("主标题必须满足 WCAG AAA (>= 7.0:1)", ContrastTypographyContract.meetsWcagAaaNormalText(ContrastTypographyContract.GALLERY_TEXT_PRIMARY_ARGB, galleryBg))
+        assertTrue("黄铜铭牌文字必须满足 WCAG AAA (>= 7.0:1)", ContrastTypographyContract.meetsWcagAaaNormalText(ContrastTypographyContract.BRASS_PLAQUE_TEXT_ARGB, galleryBg))
+        for (colorArgb in ContrastTypographyContract.allGalleryTextPaletteArgb) {
+            assertTrue(
+                "画廊色板 0x${colorArgb.toUInt().toString(16)} 在 #010102 上必须通过 WCAG AA",
+                ContrastTypographyContract.meetsWcagAaNormalText(colorArgb, galleryBg),
+            )
+            assertTrue(
+                "画廊色板 0x${colorArgb.toUInt().toString(16)} 在暗房基底 #0B0B0F 上必须通过 WCAG AA",
+                ContrastTypographyContract.meetsWcagAaNormalText(colorArgb, ContrastTypographyContract.DARKROOM_SURFACE_ARGB),
+            )
+            assertTrue(
+                "画廊色板 0x${colorArgb.toUInt().toString(16)} 在展品卡片基底 #08090C 上必须通过 WCAG AA",
+                ContrastTypographyContract.meetsWcagAaNormalText(colorArgb, ContrastTypographyContract.EXHIBIT_CARD_SURFACE_ARGB),
+            )
+            assertTrue(
+                "画廊色板 0x${colorArgb.toUInt().toString(16)} 必须符合 OLED 防烧屏温和高亮合约",
+                ContrastTypographyContract.isOledGentleHighlight(colorArgb),
+            )
+        }
+
+        // 6. OLED 呼吸微节律波谷依然满足 WCAG AA 且防 NaN/越界
+        val minBreathAlpha = ContrastTypographyContract.computeOledBreathAlpha(-1f)
+        val maxBreathAlpha = ContrastTypographyContract.computeOledBreathAlpha(2f)
+        val nanBreathAlpha = ContrastTypographyContract.computeOledBreathAlpha(Float.NaN)
+        assertEquals(0.78f, minBreathAlpha, 1e-4f)
+        assertEquals(0.96f, maxBreathAlpha, 1e-4f)
+        assertTrue(nanBreathAlpha in 0.78f..0.96f)
+        val valleyAlphaByte = (minBreathAlpha * 255f).toInt().coerceIn(0, 255)
+        val valleyGuideArgb = (valleyAlphaByte shl 24) or (ContrastTypographyContract.GALLERY_TEXT_SECONDARY_ARGB and 0x00FFFFFF)
+        assertTrue(
+            "呼吸引导文字在最低波谷透明度下仍须满足 WCAG AA",
+            ContrastTypographyContract.meetsWcagAaNormalText(valleyGuideArgb, galleryBg),
+        )
+        assertEquals("tnum", ContrastTypographyContract.TabularNumFeature)
+    }
+
+    @Test
+    fun round27AllTargetUiScreensWireContrastContractAndTabularNumerals() {
+        val contractFile = File("src/main/java/com/lifecamera/app/ui/theme/ContrastTypographyContract.kt")
+        val themeSrc = File("src/main/java/com/lifecamera/app/ui/theme/Theme.kt").readText()
+        val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+        val frameSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
+        val detailSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
+        val proSrc = File("src/main/java/com/lifecamera/app/ui/camera/NotBoringCameraScreen.kt").readText()
+        val darkroomSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
+
+        assertTrue("ContrastTypographyContract.kt 必须存在", contractFile.exists())
+        assertTrue("Theme.kt 需升级 StarlightMuted 至 ContrastTypographyContract.GalleryTextMuted", themeSrc.contains("ContrastTypographyContract.GalleryTextMuted"))
+        assertFalse("Theme.kt 不得保留低对比死灰 0xFF6B7280", themeSrc.contains("0xFF6B7280"))
+
+        // 画廊与画框：接入色板契约、OLED 呼吸节律与 tnum，无低对比死灰回归
+        assertTrue("MuseumGalleryScreen 需接入 ContrastTypographyContract", gallerySrc.contains("ContrastTypographyContract"))
+        assertTrue("MuseumGalleryScreen 需接入 MuseumTypographyTokens", gallerySrc.contains("MuseumTypographyTokens"))
+        assertTrue("MuseumGalleryScreen 需启用 tnum 等宽数字", gallerySrc.contains("fontFeatureSettings = \"tnum\""))
+        assertFalse("MuseumGalleryScreen 不得保留低对比死灰 0xFF7B8396", gallerySrc.contains("0xFF7B8396"))
+
+        assertTrue("MuseumArtworkFrame 需接入 ContrastTypographyContract", frameSrc.contains("ContrastTypographyContract"))
+        assertTrue("MuseumArtworkFrame 需接入 MuseumTypographyTokens", frameSrc.contains("MuseumTypographyTokens"))
+        assertTrue("MuseumArtworkFrame 需启用 tnum 等宽数字", frameSrc.contains("fontFeatureSettings = \"tnum\""))
+
+        // 展品详情页：接入色板契约与排印令牌，无低对比占位死灰回归
+        assertTrue("MuseumExhibitDetailScreen 需接入 ContrastTypographyContract", detailSrc.contains("ContrastTypographyContract"))
+        assertTrue("MuseumExhibitDetailScreen 需接入 MuseumTypographyTokens", detailSrc.contains("MuseumTypographyTokens"))
+        assertTrue("MuseumExhibitDetailScreen 需启用 tnum 等宽数字", detailSrc.contains("fontFeatureSettings = \"tnum\""))
+        assertFalse("MuseumExhibitDetailScreen 不得保留低对比死灰 0xFF747782", detailSrc.contains("0xFF747782"))
+
+        // Pro 专业相机与暗房抽屉：接入色板契约与 tnum，无低对比计数回归
+        assertTrue("NotBoringCameraScreen 需接入 ContrastTypographyContract", proSrc.contains("ContrastTypographyContract"))
+        assertTrue("NotBoringCameraScreen 需接入 MuseumTypographyTokens", proSrc.contains("MuseumTypographyTokens"))
+        assertTrue("NotBoringCameraScreen 需启用 tnum 等宽数字", proSrc.contains("fontFeatureSettings = \"tnum\""))
+
+        assertTrue("DarkroomContactSheetDrawer 需接入 ContrastTypographyContract", darkroomSrc.contains("ContrastTypographyContract"))
+        assertTrue("DarkroomContactSheetDrawer 需接入 MuseumTypographyTokens", darkroomSrc.contains("MuseumTypographyTokens"))
+        assertTrue("DarkroomContactSheetDrawer 需启用 tnum 等宽数字", darkroomSrc.contains("fontFeatureSettings = \"tnum\""))
+        assertFalse("DarkroomContactSheetDrawer 不得保留低对比 0.65f 透明计数", darkroomSrc.contains("SheetMutedInk.copy(alpha = 0.65f)"))
     }
 
     /** 提取以指定 `{` 索引开始的配对大括号代码块，用于静态审计绘制热路径零分配。 */

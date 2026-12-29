@@ -62,7 +62,7 @@ object LifeColors {
     val StarlightWhite = Color(0xFFF6F7FB)
     val StarlightBody = Color(0xFFD6DAE2)
     val StarlightSilver = Color(0xFFA5AEBE)
-    val StarlightMuted = Color(0xFF6B7280)
+    val StarlightMuted = ContrastTypographyContract.GalleryTextMuted
     val StarlightCoral = Color(0xFFFF6B3D)
     val StarlightMint = Color(0xFF4BE3C1)
     val StarlightWarmStar = Color(0xFFFFF9EE)
