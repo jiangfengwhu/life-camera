@@ -106,6 +106,9 @@ class CameraHardwareSession(
     var zoomRange by mutableStateOf(0.5f..5f)
         private set
 
+    var hardwareZoomRange by mutableStateOf(0.5f..5f)
+        private set
+
     var exposureIndex by mutableIntStateOf(0)
         private set
 
@@ -205,28 +208,54 @@ class CameraHardwareSession(
         selectStyle(styleIndex + delta)
     }
 
+    /**
+     * 更新硬件实际支持的变焦区间（兼容单镜头与模拟器：若硬件上限接近下限，UI 仍保持 1.0×..5.0× 灵敏交互，硬件调用安全钳位）。
+     */
+    fun configureHardwareZoomRange(minZoom: Float, maxZoom: Float) {
+        val safeMin = minZoom.coerceAtLeast(0.5f)
+        val safeMax = maxZoom.coerceAtLeast(safeMin)
+        hardwareZoomRange = safeMin..safeMax
+        val uiMin = safeMin.coerceAtMost(1f)
+        val uiMax = if (safeMax <= uiMin + 0.05f) {
+            5f
+        } else {
+            safeMax.coerceIn(1f, 8f)
+        }
+        zoomRange = uiMin..uiMax
+        zoomRatio = zoomRatio.coerceIn(zoomRange.start, zoomRange.endInclusive)
+        val hwClamped = zoomRatio.coerceIn(hardwareZoomRange.start, hardwareZoomRange.endInclusive)
+        runCatching { boundCamera?.cameraControl?.setZoomRatio(hwClamped) }
+    }
+
     fun updateZoom(ratio: Float) {
         val clamped = ratio.coerceIn(zoomRange.start, zoomRange.endInclusive)
         zoomRatio = clamped
-        runCatching { boundCamera?.cameraControl?.setZoomRatio(clamped) }
+        val hwClamped = clamped.coerceIn(hardwareZoomRange.start, hardwareZoomRange.endInclusive)
+        runCatching { boundCamera?.cameraControl?.setZoomRatio(hwClamped) }
     }
 
     /**
-     * 焦段档位切换：0.5× / 1× / 2× / 5×。
+     * 焦段档位切换：在当前有效 zoomRange 内于预设档位（0.5× / 1× / 2× / 5×）循环切换，单镜头不支持 0.5× 时自动跳过绝不卡死。
      */
     fun cycleZoomPreset(direction: Int = 1): Float {
-        val presets = ZOOM_PRESETS
+        val effectivePresets = ZOOM_PRESETS
+            .filter { it >= zoomRange.start - 0.02f && it <= zoomRange.endInclusive + 0.02f }
+            .map { it.coerceIn(zoomRange.start, zoomRange.endInclusive) }
+            .distinct()
+            .ifEmpty { listOf(zoomRange.start, zoomRange.endInclusive).distinct() }
+
         var nearestIdx = 0
         var bestDist = Float.MAX_VALUE
-        for (i in presets.indices) {
-            val d = abs(presets[i] - zoomRatio)
+        for (i in effectivePresets.indices) {
+            val d = abs(effectivePresets[i] - zoomRatio)
             if (d < bestDist) {
                 bestDist = d
                 nearestIdx = i
             }
         }
-        val nextIdx = ((nearestIdx + direction) % presets.size + presets.size) % presets.size
-        val target = presets[nextIdx].coerceIn(zoomRange.start, zoomRange.endInclusive)
+        val step = if (direction >= 0) 1 else -1
+        val nextIdx = ((nearestIdx + step) % effectivePresets.size + effectivePresets.size) % effectivePresets.size
+        val target = effectivePresets[nextIdx]
         updateZoom(target)
         return zoomRatio
     }
@@ -234,10 +263,12 @@ class CameraHardwareSession(
     fun currentZoomLabel(): String {
         val r = zoomRatio
         return when {
-            r < 0.75f -> "0.5×"
-            abs(r - 1f) < 0.15f -> "1×"
-            abs(r - 2f) < 0.25f -> "2×"
-            abs(r - 5f) < 0.4f -> "5×"
+            abs(r - 0.5f) < 0.04f -> "0.5×"
+            abs(r - 1f) < 0.04f -> "1×"
+            abs(r - 2f) < 0.04f -> "2×"
+            abs(r - 3f) < 0.04f -> "3×"
+            abs(r - 4f) < 0.04f -> "4×"
+            abs(r - 5f) < 0.04f -> "5×"
             else -> String.format(Locale.US, "%.1f×", r)
         }
     }
@@ -375,11 +406,9 @@ class CameraHardwareSession(
                 cameraAvailable = true
 
                 val zState = cam.cameraInfo.zoomState.value
-                val minZ = (zState?.minZoomRatio ?: 1f).coerceAtMost(1f)
-                val maxZ = (zState?.maxZoomRatio ?: 5f).coerceIn(1f, 8f)
-                zoomRange = minZ..maxZ
-                zoomRatio = zoomRatio.coerceIn(minZ, maxZ)
-                runCatching { cam.cameraControl.setZoomRatio(zoomRatio) }
+                val minZ = (zState?.minZoomRatio ?: 1f).coerceAtLeast(0.5f)
+                val maxZ = (zState?.maxZoomRatio ?: 5f).coerceAtLeast(minZ)
+                configureHardwareZoomRange(minZ, maxZ)
 
                 val expState = cam.cameraInfo.exposureState
                 val range: Range<Int> = expState.exposureCompensationRange

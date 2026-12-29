@@ -150,14 +150,17 @@ fun DualFormCameraHost(
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var manualFocusRingVisible by remember { mutableStateOf(false) }
 
-    // 瞬态 HUD 活跃状态（紫色风格滚轮 / 琥珀曝光滚轮）
+    // 瞬态 HUD 活跃状态（紫色风格滚轮 / 琥珀曝光滚轮 / 左侧变焦滑槽）
     var styleScrollActive by remember { mutableStateOf(false) }
     var exposureScrollActive by remember { mutableStateOf(false) }
+    var zoomScrollActive by remember { mutableStateOf(false) }
     val styleHudAnim = remember { Animatable(0f) }
     val evHudAnim = remember { Animatable(0f) }
+    val zoomHudAnim = remember { Animatable(0f) }
     val gridDimAnim = remember { Animatable(1f) }
     var styleHideJob by remember { mutableStateOf<Job?>(null) }
     var evHideJob by remember { mutableStateOf<Job?>(null) }
+    var zoomHideJob by remember { mutableStateOf<Job?>(null) }
 
     // 取景器机械黑幕、频闪、镜头光学微弹与橄榄闪光灯放电状态
     val shutterCurtainAlpha = remember { Animatable(0f) }
@@ -397,6 +400,22 @@ fun DualFormCameraHost(
         }
     }
 
+    // 左侧焦段滑槽变焦刻度尺显隐联动
+    fun handleZoomScrollActive(active: Boolean) {
+        zoomScrollActive = active
+        zoomHideJob?.cancel()
+        if (active) {
+            scope.launch {
+                zoomHudAnim.animateTo(1f, tween(50, easing = CameraMotionTokens.HudSnapInEasing))
+            }
+        } else {
+            zoomHideJob = scope.launch {
+                delay(CameraMotionTokens.HUD_HOLD_AFTER_STOP_MS)
+                zoomHudAnim.animateTo(0f, tween(CameraMotionTokens.HUD_FADE_OUT_MS, easing = CameraMotionTokens.HudFadeOutEasing))
+            }
+        }
+    }
+
     // 焦段切换触发取景玻璃光学微弹（放大 1.0→1.035→1.0 / 缩小 1.0→0.97→1.0）
     fun triggerOpticalLensBounce(direction: Int) {
         scope.launch {
@@ -546,75 +565,18 @@ fun DualFormCameraHost(
         val proViewfinderTopDp = layoutMetrics.proViewfinderTopDp
         val proShutterCenterYDp = layoutMetrics.proShutterCenterYDp
 
-        // 下半屏透明博物馆展厅交互层（仅在半屏 Pico 态激活：点击下半屏或向上滑动流畅收起 Pico Cam）
-        if (isPicoInteractive && proExpandAnim.value < 0.08f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height((screenH - picoBodyHeightDp).coerceAtLeast(1.dp))
-                    .align(Alignment.BottomCenter)
-                    .pointerInput(onClose) {
-                        detectTapGestures {
-                            if (!session.isCapturing) {
-                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                onClose()
-                            }
-                        }
-                    }
-                    .pointerInput(onClose, picoBodyHeightPx) {
-                        var localUpDragY = 0f
-                        var startPicoOpen = 1f
-                        val velocityTracker = VelocityTracker()
-                        detectVerticalDragGestures(
-                            onDragStart = {
-                                localUpDragY = 0f
-                                startPicoOpen = picoOpenAnim.value
-                                velocityTracker.resetTracking()
-                            },
-                            onVerticalDrag = { change, dragAmount ->
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                localUpDragY += dragAmount
-                                if (!session.isCapturing) {
-                                    val next = (startPicoOpen + localUpDragY / picoBodyHeightPx.coerceAtLeast(1f))
-                                        .coerceIn(0f, 1f)
-                                    scope.launch { picoOpenAnim.snapTo(next) }
-                                }
-                            },
-                            onDragEnd = {
-                                if (!session.isCapturing) {
-                                    val vy = velocityTracker.calculateVelocity().y
-                                    val shouldClose = vy < -480f || (vy < 320f && picoOpenAnim.value <= 0.76f)
-                                    if (shouldClose) {
-                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                        onClose()
-                                    } else {
-                                        scope.launch {
-                                            picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
-                                        }
-                                    }
-                                }
-                                localUpDragY = 0f
-                            },
-                            onDragCancel = {
-                                localUpDragY = 0f
-                                scope.launch {
-                                    picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
-                                }
-                            },
-                        )
-                    },
-            )
-        }
-
-        // 收起态（revealProgress <= 0.002f 且未处于下拉手势或 Pro 展开态）彻底跳过机身渲染，确保顶栏状态栏 100% 纯净奶油白展墙底色零探头
+        // 收起态（revealProgress <= 0.002f 且未处于下拉手势或 Pro 展开态）彻底跳过机身渲染，确保顶栏状态栏 100% 纯净零探头
         val shouldHideCollapsedChassis = DualFormCollapsedContract.shouldHideCollapsedHost(
             revealProgress = picoOpenAnim.value,
             proExpandProgress = proExpandAnim.value,
             isPullingDown = isStage2Pulling || cameraMode != CameraFormMode.CLOSED,
         )
         if (!shouldHideCollapsedChassis) {
-        // 顶部下拉整体相机滑出容器（openP = 0f 时收于顶部屏外并叠加 statusBar + 48dp 安全余量，openP = 1f 时停靠上半屏 40.5% H）
-        // 全机身单指纵向拖拽热区（预览区、AndroidView 取景窗上方透明层、快门区、侧键区、底部微胶囊均可 1:1 顺手继续下拉切专业相机，短按零干扰按钮点击）
+        // 顶部下拉整体相机滑出容器 + 全屏级统一垂直手势热区：
+        // - 展开 Pico Cam 后，收回手势热区覆盖整个屏幕（上方预览区、下方按钮区空白处、底部 indicator、以及下方展墙暗幕区），
+        //   与下拉唤出完全同等灵敏 1:1 跟手；
+        // - 向下继续深拉无缝衔接变形进入 `(Not Boring) Camera` 专业相机；
+        // - 短按绝不消费事件，100% 透传给快门/闪光/翻转/对焦；点击机身外暗幕区域直接收起 Pico Cam。
         val latestOnClose by rememberUpdatedState(onClose)
         val latestOnExpandToPro by rememberUpdatedState(onExpandToPro)
         Box(
@@ -623,7 +585,6 @@ fun DualFormCameraHost(
                 .pointerInput(isPicoInteractive, picoBodyHeightPx, density) {
                     if (!isPicoInteractive) return@pointerInput
                     val touchSlop = viewConfiguration.touchSlop
-                    val hotspotBottomSlackPx = 28f * density
                     awaitEachGesture {
                         val down = awaitFirstDown(
                             requireUnconsumed = false,
@@ -634,9 +595,7 @@ fun DualFormCameraHost(
                             screenHeightPx = size.height.toFloat(),
                             morphP = proExpandAnim.value.coerceIn(0f, 1f),
                         )
-                        if (down.position.y > curChassisBottomPx + hotspotBottomSlackPx) {
-                            return@awaitEachGesture
-                        }
+                        val startedBelowChassis = down.position.y > curChassisBottomPx
 
                         var totalDx = 0f
                         var totalDy = 0f
@@ -665,7 +624,12 @@ fun DualFormCameraHost(
 
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) {
-                                if (dragging && !session.isCapturing) {
+                                if (!dragging && !session.isCapturing && startedBelowChassis &&
+                                    abs(totalDx) <= touchSlop && abs(totalDy) <= touchSlop
+                                ) {
+                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                    latestOnClose()
+                                } else if (dragging && !session.isCapturing) {
                                     val vy = velocityTracker.calculateVelocity().y
                                     val finalPullDp = localStage2PullDp
                                     when {
@@ -680,7 +644,7 @@ fun DualFormCameraHost(
                                             }
                                         }
                                         picoOpenAnim.value < 0.99f -> {
-                                            if (vy < -480f || (vy < 320f && picoOpenAnim.value <= 0.76f)) {
+                                            if (PicoDismissGestureContract.shouldDismissPico(picoOpenAnim.value, vy)) {
                                                 tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
                                                 latestOnClose()
                                             } else {
@@ -974,10 +938,52 @@ fun DualFormCameraHost(
                     )
                 }
 
-                // 下半区迷你卡片机 Pico 三联控制排（严格锚定至 picoControlRowTopYDp，快门 48–52dp / 侧键 34–36dp）
+                // 下半区独立操控按钮甲板（与上方预览窗清晰视觉分离，全程随机身与手势 1:1 同步移动）
+                val deckTopDp = (picoControlRowTopYDp - 7.dp).coerceAtLeast(picoTopPaddingDp + picoOuterBezelHeightDp + 3.dp)
+                val deckHeightDp = (picoShutterDiameterDp + 14.dp).coerceAtMost((picoBodyHeightDp - deckTopDp - picoBottomHandleHeightDp).coerceAtLeast(picoShutterDiameterDp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = deckTopDp, start = 18.dp, end = 18.dp)
+                        .height(deckHeightDp)
+                        .graphicsLayer {
+                            val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+                            val exitP = DualFormMorphChoreography.picoControlsExitProgress(morphP)
+                            val s = DualFormMorphChoreography.picoControlsScale(morphP)
+                            scaleX = s
+                            scaleY = s
+                            translationY = -exitP * 8.dp.toPx()
+                            alpha = DualFormMorphChoreography.picoControlsAlpha(morphP)
+                        }
+                        .drawBehind {
+                            val corner = 18.dp.toPx()
+                            // 独立操控按钮微凹托盘，将下方按钮操作区与上方取景预览区清晰物理分离
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        PicoPalette.SoftShadowRed.copy(alpha = 0.36f),
+                                        PicoPalette.DeepShadowRed.copy(alpha = 0.24f),
+                                    ),
+                                ),
+                                cornerRadius = CornerRadius(corner, corner),
+                            )
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        PicoPalette.DebossMaroon.copy(alpha = 0.28f),
+                                        Color.White.copy(alpha = 0.16f),
+                                    ),
+                                ),
+                                cornerRadius = CornerRadius(corner, corner),
+                                style = Stroke(width = 1.dp.toPx()),
+                            )
+                        },
+                )
+
+                // 下半区迷你卡片机 Pico 三联控制排（严格锚定至 picoControlRowTopYDp，全程随手势 1:1 同步显现与移动）
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = picoControlRowTopYDp, start = 20.dp, end = 20.dp)
@@ -994,13 +1000,12 @@ fun DualFormCameraHost(
                         },
                         modifier = Modifier.graphicsLayer {
                             val morphP = proExpandAnim.value.coerceIn(0f, 1f)
-                            val pop = picoSideButtonsPopAnim.value.coerceIn(0f, 1.15f)
                             val exitP = DualFormMorphChoreography.picoControlsExitProgress(morphP)
-                            val s = (0.72f + 0.28f * pop) * DualFormMorphChoreography.picoControlsScale(morphP)
+                            val s = DualFormMorphChoreography.picoControlsScale(morphP)
                             scaleX = s
                             scaleY = s
                             translationX = exitP * 12.dp.toPx()
-                            translationY = (1f - pop) * 14.dp.toPx() - exitP * 10.dp.toPx()
+                            translationY = -exitP * 10.dp.toPx()
                             alpha = DualFormMorphChoreography.picoControlsAlpha(morphP)
                         },
                     )
@@ -1016,42 +1021,21 @@ fun DualFormCameraHost(
                         },
                         modifier = Modifier.graphicsLayer {
                             val morphP = proExpandAnim.value.coerceIn(0f, 1f)
-                            val pop = picoSideButtonsPopAnim.value.coerceIn(0f, 1.15f)
                             val exitP = DualFormMorphChoreography.picoControlsExitProgress(morphP)
-                            val s = (0.72f + 0.28f * pop) * DualFormMorphChoreography.picoControlsScale(morphP)
+                            val s = DualFormMorphChoreography.picoControlsScale(morphP)
                             scaleX = s
                             scaleY = s
                             translationX = -exitP * 12.dp.toPx()
-                            translationY = (1f - pop) * 14.dp.toPx() - exitP * 10.dp.toPx()
+                            translationY = -exitP * 10.dp.toPx()
                             alpha = DualFormMorphChoreography.picoControlsAlpha(morphP)
                         },
                     )
                 }
             }
 
-            // 1C-Bottom. 跟随统一机身底沿实时弹性延展的拉手与微胶囊提示（底色柔和半透明白 → 活力珊瑚橙/奶油白高亮，文案 1:1 跟手切换）
+            // 1C-Bottom. 极简底部拖动 Indicator 横条（零文字提示，随统一机身底沿 1:1 跟手移动，越过 Pro 阈值时轻微增亮加宽）
             val pullThresholdRatio = TwoStagePullDownContract.computeThresholdRatio(activeStage2PullDp)
             val reachedProThreshold = TwoStagePullDownContract.hasReachedProThreshold(activeStage2PullDp)
-            val capsuleShape = RoundedCornerShape(999.dp)
-            val capsuleBgColor = if (reachedProThreshold) {
-                Color(0xFFFFF7EC).copy(alpha = 0.96f)
-            } else {
-                lerpColor(
-                    Color.White.copy(alpha = 0.14f),
-                    Color(0xFFFF7A45).copy(alpha = 0.72f),
-                    pullThresholdRatio,
-                )
-            }
-            val capsuleBorderColor = if (reachedProThreshold) {
-                Color(0xFFFF7A45).copy(alpha = 0.95f)
-            } else {
-                Color.White.copy(alpha = 0.24f + 0.34f * pullThresholdRatio)
-            }
-            val capsuleTextColor = if (reachedProThreshold) {
-                Color(0xFFD93F14)
-            } else {
-                Color.White.copy(alpha = 0.88f + 0.12f * pullThresholdRatio)
-            }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -1068,33 +1052,28 @@ fun DualFormCameraHost(
                             DualFormMorphChoreography.picoControlsAlpha(morphP)
                         }
                         alpha = baseAlpha
-                        val s = 1f + 0.04f * pullThresholdRatio + (if (reachedProThreshold) 0.02f else 0f)
-                        scaleX = s
-                        scaleY = s
                     },
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .clip(capsuleShape)
-                        .background(capsuleBgColor)
-                        .border(0.9.dp, capsuleBorderColor, capsuleShape)
-                        .padding(horizontal = 12.dp, vertical = 3.dp),
+                Canvas(
+                    modifier = Modifier.size(width = 44.dp, height = 4.dp),
                 ) {
-                    PicoBottomPullBar(
-                        modifier = Modifier.graphicsLayer {
-                            scaleX = 0.55f
-                            scaleY = 0.85f
-                        },
-                    )
-                    Text(
-                        text = TwoStagePullDownContract.computeHintText(activeStage2PullDp),
-                        color = capsuleTextColor,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-                        fontWeight = if (reachedProThreshold) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = 10.sp,
-                        letterSpacing = 0.45.sp,
+                    val barW = size.width * (0.86f + 0.14f * pullThresholdRatio)
+                    val left = (size.width - barW) * 0.5f
+                    val r = size.height * 0.5f
+                    val barColor = if (reachedProThreshold) {
+                        Color(0xFFFFF7EC).copy(alpha = 0.92f)
+                    } else {
+                        lerpColor(
+                            Color.White.copy(alpha = 0.44f),
+                            Color(0xFFFFF7EC).copy(alpha = 0.82f),
+                            pullThresholdRatio,
+                        )
+                    }
+                    drawRoundRect(
+                        color = barColor,
+                        topLeft = Offset(left, 0f),
+                        size = Size(barW, size.height),
+                        cornerRadius = CornerRadius(r, r),
                     )
                 }
             }
@@ -1252,8 +1231,13 @@ fun DualFormCameraHost(
                         width = proSideColWidthDp,
                         height = (proShutterDiameterDp - 8.dp).coerceAtLeast(106.dp),
                         zoomRatio = session.zoomRatio,
+                        zoomRange = session.zoomRange,
                         zoomLabel = session.currentZoomLabel(),
                         interactive = isProInteractive,
+                        tactile = tactile,
+                        onZoomChange = { ratio ->
+                            session.updateZoom(ratio)
+                        },
                         onStep = { dir ->
                             val prevZoom = session.zoomRatio
                             val nextZoom = session.cycleZoomPreset(dir)
@@ -1261,6 +1245,7 @@ fun DualFormCameraHost(
                             triggerOpticalLensBounce(actualDir)
                             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
                         },
+                        onDragActiveChanged = { active -> handleZoomScrollActive(active) },
                         modifier = Modifier.graphicsLayer {
                             val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                             val enterP = DualFormMorphChoreography.proControlStaggeredProgress(morphP, 0.09f)
@@ -1508,27 +1493,20 @@ fun DualFormCameraHost(
 
         // 动态圆角裁剪 Shape：仅在 graphicsLayer / Draw 阶段读取 Animatable.value，零 Composition 重组
         // 取景窗连续平滑放大与定位严格按 0.15f -> 0.85f 阶段推进，全程零黑屏、零跳帧
-        val morphViewfinderClipShape = remember(picoInnerGlassWPx, picoInnerGlassHPx, proVfW, proVfH, capsuleW, capsuleH) {
+        val morphViewfinderClipShape = remember(picoInnerGlassWPx, picoInnerGlassHPx, proVfW, proVfH) {
             object : Shape {
                 override fun createOutline(
                     size: Size,
                     layoutDirection: LayoutDirection,
                     density: Density,
                 ): Outline {
-                    val openP = picoOpenAnim.value.coerceIn(0f, 1f)
                     val vfP = DualFormMorphChoreography.viewfinderMorphProgress(proExpandAnim.value)
 
-                    // 弹出期由顶部胶囊撑开至宽阔 4:3 内玻璃，形变期由 4:3 内玻璃平滑延展至 3:4 CNC 满幅
-                    val picoW = CameraMotionTokens.lerp(capsuleW, picoInnerGlassWPx, openP)
-                    val picoH = CameraMotionTokens.lerp(capsuleH, picoInnerGlassHPx, openP)
-                    val targetW = CameraMotionTokens.lerp(picoW, proVfW, vfP)
-                    val targetH = CameraMotionTokens.lerp(picoH, proVfH, vfP)
+                    // 取景窗在 Pico 态保持完整尺寸随整机 1:1 同步滑出/收回，形变期平滑延展至 3:4 CNC 满幅
+                    val targetW = CameraMotionTokens.lerp(picoInnerGlassWPx, proVfW, vfP)
+                    val targetH = CameraMotionTokens.lerp(picoInnerGlassHPx, proVfH, vfP)
 
-                    val cornerDp = CameraMotionTokens.lerp(
-                        CameraMotionTokens.lerp(17f, 16f, openP),
-                        9f,
-                        vfP,
-                    )
+                    val cornerDp = CameraMotionTokens.lerp(16f, 9f, vfP)
                     val cr = with(density) { cornerDp.dp.toPx() }
                     val left = (size.width - targetW) * 0.5f
                     val top = (size.height - targetH) * 0.5f
@@ -1548,10 +1526,8 @@ fun DualFormCameraHost(
                 .align(Alignment.TopCenter)
                 .size(width = maxOf(proViewfinderActualWidthDp, picoOuterBezelWidthDp), height = maxOf(proViewfinderHeightDp, picoOuterBezelHeightDp))
                 .graphicsLayer {
-                    val openP = picoOpenAnim.value.coerceIn(0f, 1f)
                     val vfP = DualFormMorphChoreography.viewfinderMorphProgress(proExpandAnim.value)
-                    val startCenter = CameraMotionTokens.lerp(36.dp.toPx(), viewfinderCenterYStartPx, openP)
-                    val centerY = CameraMotionTokens.lerp(startCenter, viewfinderCenterYEndPx, vfP)
+                    val centerY = CameraMotionTokens.lerp(viewfinderCenterYStartPx, viewfinderCenterYEndPx, vfP)
                     translationY = centerY - size.height * 0.5f
                 },
         ) {
@@ -1559,19 +1535,12 @@ fun DualFormCameraHost(
             val viewfinderWellShader = remember { CncWellChamferShader.createRuntimeShader() }
             val viewfinderWellBrush = remember(viewfinderWellShader) { ShaderBrush(viewfinderWellShader) }
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val openP = picoOpenAnim.value.coerceIn(0f, 1f)
                 val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                 val vfP = DualFormMorphChoreography.viewfinderMorphProgress(morphP)
 
-                val picoOuterW = CameraMotionTokens.lerp(capsuleW, picoOuterBezelWPx, openP)
-                val picoOuterH = CameraMotionTokens.lerp(capsuleH, picoOuterBezelHPx, openP)
-                val outerW = CameraMotionTokens.lerp(picoOuterW, proVfW, vfP)
-                val outerH = CameraMotionTokens.lerp(picoOuterH, proVfH, vfP)
-                val outerCorner = CameraMotionTokens.lerp(
-                    CameraMotionTokens.lerp(17f, 22f, openP),
-                    9f,
-                    vfP,
-                ).dp.toPx()
+                val outerW = CameraMotionTokens.lerp(picoOuterBezelWPx, proVfW, vfP)
+                val outerH = CameraMotionTokens.lerp(picoOuterBezelHPx, proVfH, vfP)
+                val outerCorner = CameraMotionTokens.lerp(22f, 9f, vfP).dp.toPx()
 
                 val left = (size.width - outerW) * 0.5f
                 val top = (size.height - outerH) * 0.5f
@@ -1806,6 +1775,19 @@ fun DualFormCameraHost(
                     )
                 }
 
+                // 左侧竖向瞬态变焦刻度尺（焦段滑槽滑动时弹显）
+                if (zoomScrollActive || zoomHudAnim.value > 0.01f) {
+                    ProVerticalZoomRulerHud(
+                        zoomRatio = session.zoomRatio,
+                        zoomRange = session.zoomRange,
+                        zoomLabel = session.currentZoomLabel(),
+                        progressProvider = { zoomHudAnim.value },
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 10.dp),
+                    )
+                }
+
                 // 右侧竖向瞬态 EV 刻度尺（琥珀曝光滚轮活跃时弹显）
                 if (exposureScrollActive || evHudAnim.value > 0.01f) {
                     ProVerticalEvRulerHud(
@@ -1882,12 +1864,11 @@ fun DualFormCameraHost(
                 .graphicsLayer {
                     val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                     val moveP = CameraMotionTokens.shutterMorphProgress(morphP)
-                    val pop = if (morphP < 0.05f) picoShutterPopAnim.value.coerceIn(0f, 1.15f) else 1f
 
                     val centerY = CameraMotionTokens.lerp(picoShutterCenterYPx, proShutterCenterYPx, moveP)
-                    translationY = centerY - size.height * 0.5f + (1f - pop) * 18.dp.toPx()
+                    translationY = centerY - size.height * 0.5f
 
-                    val targetScale = CameraMotionTokens.lerp(picoBaseScale, 1f, moveP) * (0.72f + 0.28f * pop)
+                    val targetScale = CameraMotionTokens.lerp(picoBaseScale, 1f, moveP)
                     scaleX = targetScale
                     scaleY = targetScale
                 }
@@ -2132,19 +2113,17 @@ internal object DualFormCollapsedContract {
 }
 
 /**
- * 两段式连续下拉切专业相机手势契约（零「专业模式」按钮，支持 JVM 单测校验）：
+ * 两段式连续下拉切专业相机手势契约（零「专业模式」按钮、零提示文字，底部仅保留极简 indicator 横条）：
  * - 第一段：在主照片墙向下拉，展开半屏朱红 Pico Cam；
- * - 第二段：在半屏 Pico Cam 全机身任意区域继续下拉（或从主照片墙一口气深拉）超过 `STAGE2_PRO_THRESHOLD_DP = 80dp`（或轻快向下甩滑 `velocityY > 750f`）：
- *   - 整块机身高度、底部微胶囊底色与微文案（`继续下拉切专业相机` → `松手进入专业相机 ✨`）1:1 弹性跟手反馈，并触发 `HapticCue.TICK`；
+ * - 第二段：在半屏 Pico Cam 全屏任意区域继续下拉（或从主照片墙一口气深拉）超过 `STAGE2_PRO_THRESHOLD_DP = 80dp`（或轻快向下甩滑 `velocityY > 750f`）：
+ *   - 整块机身高度与底部极简 indicator 横条 1:1 弹性跟手反馈，并触发 `HapticCue.TICK`；
  *   - 松手后丝滑一体变形进入全屏 `(Not Boring) Camera` 专业模式。
  */
 internal object TwoStagePullDownContract {
     const val STAGE2_PRO_THRESHOLD_DP: Float = 80f
     const val STAGE2_FULL_DRAG_RANGE_DP: Float = 240f
     const val STAGE2_FLICK_VELOCITY_THRESHOLD_PX: Float = 750f
-
-    const val HINT_PULL_MORE: String = "继续下拉切专业相机"
-    const val HINT_RELEASE_FOR_PRO: String = "松手进入专业相机 ✨"
+    const val SHOW_PULL_HINT_TEXT: Boolean = false
 
     fun hasReachedProThreshold(extraPullDp: Float): Boolean =
         extraPullDp >= STAGE2_PRO_THRESHOLD_DP
@@ -2158,19 +2137,33 @@ internal object TwoStagePullDownContract {
 
     /**
      * 将第二段下拉距离（dp）单调映射至 `proExpandAnim`（0f..1f）：
-     * - 拉满阈值 `80dp` 时约推进至 `0.333f`，让朱红底边产生明显弹性延展并维持底部微胶囊清晰可见；
+     * - 拉满阈值 `80dp` 时约推进至 `0.333f`，让朱红底边产生明显弹性延展；
      * - 继续下拉至 `240dp` 可一路平滑推满至 `1.0f`。
      */
     fun computeProProgressFromPullDp(extraPullDp: Float): Float =
         (extraPullDp.coerceAtLeast(0f) / STAGE2_FULL_DRAG_RANGE_DP).coerceIn(0f, 1f)
 
-    fun computeHintText(extraPullDp: Float): String =
-        if (hasReachedProThreshold(extraPullDp)) HINT_RELEASE_FOR_PRO else HINT_PULL_MORE
-
     fun shouldExpandToPro(extraPullDp: Float, currentProProgress: Float, velocityY: Float): Boolean =
         hasReachedProThreshold(extraPullDp) ||
             currentProProgress >= 0.33f ||
             velocityY > STAGE2_FLICK_VELOCITY_THRESHOLD_PX
+}
+
+/**
+ * Pico Cam 全屏级收回手势热区与松手决策契约（支持 JVM 单测校验）：
+ * - 收回手势热区覆盖整个屏幕高度（与下拉唤出完全一样大），无论是预览区、按钮区空白处、底部 indicator 还是下方暗幕区上滑均同等响应。
+ */
+internal object PicoDismissGestureContract {
+    const val DISMISS_FLICK_VELOCITY_Y_PX: Float = -420f
+    const val DISMISS_PROGRESS_THRESHOLD: Float = 0.78f
+    const val DISMISS_CANCEL_DOWN_VELOCITY_Y_PX: Float = 280f
+
+    fun isPointInDismissHotzone(touchY: Float, screenHeightPx: Float): Boolean =
+        screenHeightPx > 0f && touchY in 0f..screenHeightPx
+
+    fun shouldDismissPico(currentOpenProgress: Float, velocityYPxPerSec: Float): Boolean =
+        velocityYPxPerSec < DISMISS_FLICK_VELOCITY_Y_PX ||
+            (velocityYPxPerSec < DISMISS_CANCEL_DOWN_VELOCITY_Y_PX && currentOpenProgress <= DISMISS_PROGRESS_THRESHOLD)
 }
 
 /**
@@ -2263,16 +2256,16 @@ internal fun computeDualFormLayoutMetrics(
     navBarBottomDp: Dp,
 ): DualFormLayoutMetrics {
     // ================= 1. 顶部下拉小巧卡片机版朱红 Pico Cam（39%–42% H，默认 40.5% H）精准坐标 =================
-    val picoBodyHeightDp = (screenH * 0.405f).coerceIn(screenH * 0.39f, screenH * 0.42f)
+    val picoBodyHeightDp = (screenH * 0.415f).coerceIn(screenH * 0.39f, screenH * 0.42f)
     // 顶部 24dp 紧凑栏（左收起箭头 + 居中「人生相机」）+ 2dp 极窄缝隙
     val picoTopPaddingDp = statusBarTopDp + 26.dp
     val picoShutterDiameterDp = (screenH * 0.060f).coerceIn(48.dp, 52.dp)
     val picoSideButtonDiameterDp = (screenH * 0.042f).coerceIn(34.dp, 36.dp)
     val picoLabelRowHeightDp = 0.dp
-    val picoBottomHandleHeightDp = 22.dp
+    val picoBottomHandleHeightDp = 16.dp
 
-    val viewfinderToShutterMinGapDp = 6.dp
-    val shutterToHandleMinGapDp = 4.dp
+    val viewfinderToShutterMinGapDp = 12.dp
+    val shutterToHandleMinGapDp = 8.dp
     val maxBezelHeight = (
         picoBodyHeightDp - picoTopPaddingDp - picoShutterDiameterDp -
             picoBottomHandleHeightDp - viewfinderToShutterMinGapDp - shutterToHandleMinGapDp
