@@ -66,6 +66,7 @@ import com.lifecamera.app.ui.theme.LifeCameraTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Calendar
@@ -89,13 +90,14 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * 拍照后秒退相机 + 主页 3D 画框内直出 AGSL 显影水波纹契约（支持 JVM 单测校验）：
+ * 拍照后秒退相机 + 主页 3D 画框内直出 AGSL 星光显影波契约（支持 JVM 单测校验）：
  * - 不再弹出独立暗房浮层（`shouldShowLegacyDarkroomOverlay = false`）；
- * - 快门触发后立即落盘并挂入展厅中央 3D 画框，在画框内部播放 ~1100ms AGSL 显影水波纹；
+ * - 快门触发后立即落盘并挂入展厅中央 3D 画框，退回首页后延迟 120ms 启波，播放 1350ms AGSL 星光显影波；
  * - 显影期间通过 `computeDevelopGlow` 联动背景劳斯莱斯星空顶微亮涟漪。
  */
 internal object InFrameDevelopContract {
-    const val DEVELOP_DURATION_MS: Int = 1100
+    const val DEVELOP_DURATION_MS: Int = 1350
+    const val DEVELOP_START_DELAY_MS: Long = 120L
     const val shouldShowLegacyDarkroomOverlay: Boolean = false
 
     fun computeDevelopGlow(progress: Float): Float {
@@ -268,10 +270,11 @@ fun LifeCameraRoot() {
             )
         }
 
-        // 3. 在主页 3D 画框内直接播放 ~1100ms AGSL 显影水波纹，完成后无缝挂载徽章并触发仪式
+        // 3. 退回星空首页后延迟 120ms 启波，在主页 3D 画框内播放 1350ms AGSL 星光显影波，完成后无缝挂载徽章并触发仪式
         activeDevelopJob?.cancel()
         activeDevelopJob = scope.launch {
             inFrameDevelopAnim.snapTo(0f)
+            delay(InFrameDevelopContract.DEVELOP_START_DELAY_MS)
             inFrameDevelopAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(

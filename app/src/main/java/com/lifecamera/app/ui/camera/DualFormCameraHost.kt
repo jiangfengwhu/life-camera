@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -612,15 +613,17 @@ fun DualFormCameraHost(
             isPullingDown = isStage2Pulling || cameraMode != CameraFormMode.CLOSED,
         )
         if (!shouldHideCollapsedChassis) {
-        // 顶部下拉整体相机滑出容器（openP = 0f 时收于顶部屏外并叠加 statusBar + 48dp 安全余量，openP = 1f 时停靠上半屏 54% H）
-        // 全机身单指纵向拖拽热区（预览区、快门区、侧键区、底部拉手均可顺手继续下拉切专业相机，短按零干扰按钮点击）
+        // 顶部下拉整体相机滑出容器（openP = 0f 时收于顶部屏外并叠加 statusBar + 48dp 安全余量，openP = 1f 时停靠上半屏 40.5% H）
+        // 全机身单指纵向拖拽热区（预览区、AndroidView 取景窗上方透明层、快门区、侧键区、底部微胶囊均可 1:1 顺手继续下拉切专业相机，短按零干扰按钮点击）
+        val latestOnClose by rememberUpdatedState(onClose)
+        val latestOnExpandToPro by rememberUpdatedState(onExpandToPro)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(isPicoInteractive, onClose, onExpandToPro, picoBodyHeightPx, density) {
+                .pointerInput(isPicoInteractive, picoBodyHeightPx, density) {
                     if (!isPicoInteractive) return@pointerInput
                     val touchSlop = viewConfiguration.touchSlop
-                    val hotspotBottomSlackPx = 24f * density
+                    val hotspotBottomSlackPx = 28f * density
                     awaitEachGesture {
                         val down = awaitFirstDown(
                             requireUnconsumed = false,
@@ -641,7 +644,9 @@ fun DualFormCameraHost(
                         var prevPullDp = 0f
                         val startProExpand = proExpandAnim.value
                         val startPicoOpen = picoOpenAnim.value
-                        val velocityTracker = VelocityTracker()
+                        val velocityTracker = VelocityTracker().apply {
+                            addPosition(down.uptimeMillis, down.position)
+                        }
 
                         while (true) {
                             val event = awaitPointerEvent(pass = PointerEventPass.Initial)
@@ -667,7 +672,7 @@ fun DualFormCameraHost(
                                         proExpandAnim.value > 0.01f || finalPullDp > 0f -> {
                                             if (TwoStagePullDownContract.shouldExpandToPro(finalPullDp, proExpandAnim.value, vy)) {
                                                 tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                                onExpandToPro()
+                                                latestOnExpandToPro()
                                             } else {
                                                 scope.launch {
                                                     proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
@@ -677,7 +682,7 @@ fun DualFormCameraHost(
                                         picoOpenAnim.value < 0.99f -> {
                                             if (vy < -480f || (vy < 320f && picoOpenAnim.value <= 0.76f)) {
                                                 tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                                onClose()
+                                                latestOnClose()
                                             } else {
                                                 scope.launch {
                                                     picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
@@ -693,21 +698,19 @@ fun DualFormCameraHost(
                             val delta = change.position - change.previousPosition
                             totalDx += delta.x
                             totalDy += delta.y
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
 
                             if (!dragging) {
-                                if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx) * 1.15f) {
+                                if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx)) {
                                     dragging = true
-                                    velocityTracker.resetTracking()
-                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
                                     change.consume()
-                                } else if (abs(totalDx) > touchSlop * 1.35f) {
+                                } else if (abs(totalDx) > touchSlop && abs(totalDx) >= abs(totalDy)) {
                                     break
                                 }
                             }
 
                             if (dragging) {
                                 change.consume()
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
                                 if (!session.isCapturing) {
                                     val pullDp = (totalDy / density).coerceAtLeast(0f)
                                     if (pullDp > 0f || startProExpand > 0f) {
@@ -1644,9 +1647,16 @@ fun DualFormCameraHost(
                             PreviewView(ctx).apply {
                                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                                 scaleType = PreviewView.ScaleType.FILL_CENTER
+                                isClickable = false
+                                isFocusable = false
+                                setOnTouchListener { _, _ -> false }
                                 previewViewRef = this
                             }
                         },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    // PreviewView 上方透明 Compose 触摸拦截层：短按响应对焦/M 环，纵向拖拽 100% 透传给外层全机身二段下拉检测器
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .pointerInput(session, isProInteractive) {
@@ -2091,14 +2101,14 @@ internal object DualFormCollapsedContract {
 /**
  * 两段式连续下拉切专业相机手势契约（零「专业模式」按钮，支持 JVM 单测校验）：
  * - 第一段：在主照片墙向下拉，展开半屏朱红 Pico Cam；
- * - 第二段：在半屏 Pico Cam 全机身任意区域继续下拉（或从主照片墙一口气深拉）超过 `STAGE2_PRO_THRESHOLD_DP = 88dp`（或轻快向下甩滑 `velocityY > 850f`）：
+ * - 第二段：在半屏 Pico Cam 全机身任意区域继续下拉（或从主照片墙一口气深拉）超过 `STAGE2_PRO_THRESHOLD_DP = 80dp`（或轻快向下甩滑 `velocityY > 750f`）：
  *   - 整块机身高度、底部微胶囊底色与微文案（`继续下拉切专业相机` → `松手进入专业相机 ✨`）1:1 弹性跟手反馈，并触发 `HapticCue.TICK`；
  *   - 松手后丝滑一体变形进入全屏 `(Not Boring) Camera` 专业模式。
  */
 internal object TwoStagePullDownContract {
-    const val STAGE2_PRO_THRESHOLD_DP: Float = 88f
-    const val STAGE2_FULL_DRAG_RANGE_DP: Float = 264f
-    const val STAGE2_FLICK_VELOCITY_THRESHOLD_PX: Float = 850f
+    const val STAGE2_PRO_THRESHOLD_DP: Float = 80f
+    const val STAGE2_FULL_DRAG_RANGE_DP: Float = 240f
+    const val STAGE2_FLICK_VELOCITY_THRESHOLD_PX: Float = 750f
 
     const val HINT_PULL_MORE: String = "继续下拉切专业相机"
     const val HINT_RELEASE_FOR_PRO: String = "松手进入专业相机 ✨"
@@ -2115,8 +2125,8 @@ internal object TwoStagePullDownContract {
 
     /**
      * 将第二段下拉距离（dp）单调映射至 `proExpandAnim`（0f..1f）：
-     * - 拉满阈值 `88dp` 时约推进至 `0.33f`，让朱红底边产生明显弹性延展并维持底部微胶囊清晰可见；
-     * - 继续下拉至 `264dp` 可一路平滑推满至 `1.0f`。
+     * - 拉满阈值 `80dp` 时约推进至 `0.333f`，让朱红底边产生明显弹性延展并维持底部微胶囊清晰可见；
+     * - 继续下拉至 `240dp` 可一路平滑推满至 `1.0f`。
      */
     fun computeProProgressFromPullDp(extraPullDp: Float): Float =
         (extraPullDp.coerceAtLeast(0f) / STAGE2_FULL_DRAG_RANGE_DP).coerceIn(0f, 1f)
