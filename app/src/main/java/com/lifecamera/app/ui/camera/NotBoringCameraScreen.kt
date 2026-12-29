@@ -54,6 +54,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -342,7 +343,7 @@ internal fun ProElectricPurpleLutWheel(
             shader.setFloatUniform("uAmbientGlow", glow)
             shader.setFloatUniform("uColorRidge", 0.408f, 0.086f, 0.769f)  // #6816C4
             shader.setFloatUniform("uColorMid", 0.298f, 0.059f, 0.663f)    // #4C0FA9
-            shader.setFloatUniform("uColorValley", 0.118f, 0.000f, 0.518f) // #1E0084
+            shader.setFloatUniform("uColorValley", 0.086f, 0.000f, 0.400f) // #160066
 
             drawRoundRect(
                 brush = shaderBrush,
@@ -374,7 +375,7 @@ internal fun ProAmberVerticalExposureWheel(
 ) {
     val scope = rememberCoroutineScope()
     val wheelAngleAnim = remember { Animatable(0f) }
-    val activeGlowAnim = remember { Animatable(0.28f) }
+    val activeGlowAnim = remember { Animatable(0.36f) }
     var lastDetentIndex by remember { mutableIntStateOf(0) }
 
     val shader = remember { KnurledCylinderWheelShader.createRuntimeShader() }
@@ -406,7 +407,7 @@ internal fun ProAmberVerticalExposureWheel(
                     onDragStart = {
                         velocityTracker.resetTracking()
                         onScrollActiveChanged(true)
-                        scope.launch { activeGlowAnim.animateTo(0.48f, tween(50)) }
+                        scope.launch { activeGlowAnim.animateTo(0.58f, tween(50)) }
                     },
                     onVerticalDrag = { change, dy ->
                         change.consume()
@@ -440,7 +441,7 @@ internal fun ProAmberVerticalExposureWheel(
                             ) {
                                 checkDetentCrossing(value)
                             }
-                            activeGlowAnim.animateTo(0.28f, tween(180))
+                            activeGlowAnim.animateTo(0.36f, tween(180))
                             onScrollActiveChanged(false)
                         }
                     },
@@ -451,7 +452,7 @@ internal fun ProAmberVerticalExposureWheel(
                                 detentStepRad = CameraMotionTokens.AMBER_WHEEL_DETENT_RAD,
                             )
                             wheelAngleAnim.animateTo(snapped, CameraMotionTokens.WheelDetentSnapSpring)
-                            activeGlowAnim.animateTo(0.28f, tween(180))
+                            activeGlowAnim.animateTo(0.36f, tween(180))
                             onScrollActiveChanged(false)
                         }
                     },
@@ -463,19 +464,21 @@ internal fun ProAmberVerticalExposureWheel(
             val glowFactor = ambientGlowFactorProvider().coerceIn(0f, 1f)
             val ambientGlow = activeGlowAnim.value * glowFactor
 
-            // 向井壁溢出的柔和暖橙环境反光（活跃态由 0.28f → 0.48f）
+            // 向井壁与周边黑曜石甲板溢出的柔和暖橙环境漫反射光晕（常驻 0.36f → 活跃 0.58f）
+            val glowSpread = 10.dp.toPx()
             drawRoundRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFFFF8E0A).copy(alpha = ambientGlow.coerceIn(0f, 0.55f)),
+                        Color(0xFFFF9514).copy(alpha = (ambientGlow * 1.15f).coerceIn(0f, 0.68f)),
+                        Color(0xFFFF7A00).copy(alpha = (ambientGlow * 0.45f).coerceIn(0f, 0.32f)),
                         Color.Transparent,
                     ),
                     center = Offset(size.width * 0.5f, size.height * 0.5f),
-                    radius = size.maxDimension * 0.78f,
+                    radius = size.maxDimension * 0.94f,
                 ),
-                topLeft = Offset(-5.dp.toPx(), -5.dp.toPx()),
-                size = Size(size.width + 10.dp.toPx(), size.height + 10.dp.toPx()),
-                cornerRadius = CornerRadius(outerR + 5.dp.toPx(), outerR + 5.dp.toPx()),
+                topLeft = Offset(-glowSpread, -glowSpread),
+                size = Size(size.width + glowSpread * 2f, size.height + glowSpread * 2f),
+                cornerRadius = CornerRadius(outerR + glowSpread, outerR + glowSpread),
             )
 
             // CNC 深槽 #040001
@@ -498,7 +501,7 @@ internal fun ProAmberVerticalExposureWheel(
             shader.setFloatUniform("uAmbientGlow", ambientGlow)
             shader.setFloatUniform("uColorRidge", 1.000f, 0.729f, 0.012f)  // #FFBA03
             shader.setFloatUniform("uColorMid", 0.996f, 0.706f, 0.008f)    // #FEB402
-            shader.setFloatUniform("uColorValley", 0.929f, 0.431f, 0.000f) // #ED6E00
+            shader.setFloatUniform("uColorValley", 0.769f, 0.302f, 0.000f) // #C44D00
 
             drawRoundRect(
                 brush = shaderBrush,
@@ -762,7 +765,7 @@ internal fun ProVerticalZoomSlider(
         }
 
         // 滑帽（独立 graphicsLayer 渲染期读取 slideAnim.value & slideAnim.velocity 叠加挤压形变）
-        val knobDiameter = width - 10.dp
+        val knobDiameter = width - 8.dp
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -813,8 +816,12 @@ internal fun ProVerticalZoomSlider(
                 text = zoomLabel,
                 color = Color.White,
                 fontFamily = LifeFonts.TechMono,
-                fontWeight = FontWeight.Bold,
-                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = if (zoomLabel.length >= 4) 16.sp else 17.sp,
+                letterSpacing = if (zoomLabel.length >= 4) (-0.6).sp else 0.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }
@@ -896,9 +903,9 @@ internal fun ProCeramicWhiteShutterCap(
                 center = center,
             )
 
-            // 居中蚀刻深石墨极简十字准星 `+`（#4B484C）
-            val arm = 8.dp.toPx()
-            val sw = 1.8.dp.toPx()
+            // 居中蚀刻深石墨极简十字准星 `+`（总臂长约快门直径 29%，线宽 2.6dp）
+            val arm = size.minDimension * 0.16f
+            val sw = 2.6.dp.toPx()
             drawLine(
                 color = ProPalette.CeramicCrosshair,
                 start = Offset(center.x - arm, center.y),
@@ -1352,7 +1359,7 @@ internal object ProPalette {
     val LutWellDark = Color(0xFF020005)
     val LutRidgeMid = Color(0xFF4C0FA9)
     val LutRidgeBright = Color(0xFF6816C4)
-    val LutValleyDeep = Color(0xFF1E0084)
+    val LutValleyDeep = Color(0xFF160066)
     val LutValleyMid = Color(0xFF280086)
     val LutEdgeDark = Color(0xFF200084)
 
@@ -1377,6 +1384,6 @@ internal object ProPalette {
     val AmberWellDark = Color(0xFF040001)
     val AmberRidgeBright = Color(0xFFFFBA03)
     val AmberMid = Color(0xFFFEB402)
-    val AmberValley = Color(0xFFED6E00)
+    val AmberValley = Color(0xFFC44D00)
     val AmberAmbientGlow = Color(0x47FF8E0A) // rgba(255, 142, 10, 0.28)
 }

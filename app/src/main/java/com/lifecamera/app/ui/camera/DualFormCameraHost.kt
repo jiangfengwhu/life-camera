@@ -24,13 +24,16 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -71,6 +74,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -482,24 +486,32 @@ fun DualFormCameraHost(
     ) {
         val screenW = maxWidth
         val screenH = maxHeight
+        val localDensity = LocalDensity.current
+        val statusBarTopDp = with(localDensity) { WindowInsets.statusBars.getTop(this).toDp() }
+        val navBarBottomDp = with(localDensity) { WindowInsets.navigationBars.getBottom(this).toDp() }
 
         // ================= 精确几何坐标计算（Pico 1:1 与 Pro 3:4 连续插值基准） =================
-        val picoOuterBezelDp = screenW * 0.653f
-        val picoInnerGlassDp = screenW * 0.481f
-        val proViewfinderWidthDp = screenW * 0.863f
-        val proShutterDiameterDp = (screenW * 0.379f).coerceIn(112.dp, 148.dp)
-        val proTopDeckHeightDp = 112.dp
-        val proSideColWidthDp = 58.dp
-        val proViewfinderMaxHeightDp = (screenH - proTopDeckHeightDp - proShutterDiameterDp - 110.dp).coerceAtLeast(240.dp)
-        val proViewfinderHeightDp = (proViewfinderWidthDp / 0.75f).coerceAtMost(proViewfinderMaxHeightDp)
-        val proViewfinderActualWidthDp = (proViewfinderHeightDp * 0.75f).coerceAtMost(proViewfinderWidthDp)
+        val layoutMetrics = computeDualFormLayoutMetrics(
+            screenW = screenW,
+            screenH = screenH,
+            statusBarTopDp = statusBarTopDp,
+            navBarBottomDp = navBarBottomDp,
+        )
+        val picoOuterBezelDp = layoutMetrics.picoOuterBezelDp
+        val picoInnerGlassDp = layoutMetrics.picoInnerGlassDp
+        val picoShutterDiameterDp = layoutMetrics.picoShutterDiameterDp
+        val picoTopPaddingDp = layoutMetrics.picoTopPaddingDp
+        val picoShutterCenterYDp = layoutMetrics.picoShutterCenterYDp
+        val picoControlRowTopYDp = layoutMetrics.picoControlRowTopYDp
 
-        val picoTopPaddingDp = 56.dp
-        val proViewfinderTopDp = proTopDeckHeightDp + 52.dp
-
-        // Pico 橘橙快门中心 Y 与 Pro 陶瓷白快门中心 Y
-        val picoShutterCenterYDp = picoTopPaddingDp + picoOuterBezelDp + 22.dp + 45.dp
-        val proShutterCenterYDp = screenH - 42.dp - proShutterDiameterDp * 0.5f
+        val proViewfinderWidthDp = layoutMetrics.proViewfinderWidthDp
+        val proShutterDiameterDp = layoutMetrics.proShutterDiameterDp
+        val proTopDeckHeightDp = layoutMetrics.proTopDeckHeightDp
+        val proSideColWidthDp = layoutMetrics.proSideColWidthDp
+        val proViewfinderHeightDp = layoutMetrics.proViewfinderHeightDp
+        val proViewfinderActualWidthDp = layoutMetrics.proViewfinderActualWidthDp
+        val proViewfinderTopDp = layoutMetrics.proViewfinderTopDp
+        val proShutterCenterYDp = layoutMetrics.proShutterCenterYDp
 
         // =========================================================================
         // 层 1（底层）：(Not Boring) Camera CNC 黑曜石甲板（#1F1C20，scale 0.96 → 1.0 抬升）
@@ -541,7 +553,7 @@ fun DualFormCameraHost(
                 verticalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(vertical = 10.dp),
+                    .padding(vertical = layoutMetrics.proTopDeckTopPaddingDp),
             ) {
                 // 顶部操控甲板（错峰入槽：+60ms 紫轮 / +95ms 闪光 / +110ms 顶左双键）
                 Row(
@@ -616,10 +628,10 @@ fun DualFormCameraHost(
                         }
                     }
 
-                    // 顶部电光紫 10 齿横向滚轮（+60ms 入槽 + 1.5 齿距自转）
+                    // 顶部电光紫 10 齿横向滚轮（+60ms 入槽 + 1.5 齿距自转，饱满高度 88dp、宽 39.5% W）
                     ProElectricPurpleLutWheel(
-                        width = screenW * 0.378f,
-                        height = 68.dp,
+                        width = layoutMetrics.proPurpleWheelWidthDp,
+                        height = layoutMetrics.proPurpleWheelHeightDp,
                         enabled = isProInteractive,
                         recessDepthProvider = { proExpandAnim.value.coerceIn(0f, 1f) },
                         seatSpinOffsetProvider = { seatPurpleSpinAnim.value },
@@ -666,7 +678,7 @@ fun DualFormCameraHost(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .width(proViewfinderWidthDp)
-                        .height(proShutterDiameterDp + 6.dp),
+                        .height(layoutMetrics.proBottomDeckHeightDp),
                 ) {
                     ProVerticalZoomSlider(
                         width = proSideColWidthDp,
@@ -718,13 +730,13 @@ fun DualFormCameraHost(
 
         // =========================================================================
         // 层 2（中层）：朱红壳体上下对开剥离（Mechanical Clamshell Split，p ∈ [0, 0.72]）
+        // 对开线严格锚定至三联控制排顶沿 picoControlRowTopYDp，保证三枚按钮与快门中心 Y 零偏差共线
         // =========================================================================
-        // 2A. 上片朱红外壳（向上物理滑离）
-        val splitYRatio = 0.56f
+        // 2A. 上片朱红外壳（向上物理滑离，下沿多延伸 2dp 避免形变起点接缝）
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(splitYRatio)
+                .height((picoControlRowTopYDp + 2.dp).coerceAtLeast(1.dp))
                 .align(Alignment.TopCenter)
                 .graphicsLayer {
                     val splitP = CameraMotionTokens.clamshellSplitProgress(proExpandAnim.value)
@@ -796,11 +808,11 @@ fun DualFormCameraHost(
             }
         }
 
-        // 2B. 下片朱红外壳（携暗梅托盘 #2D1C27 与左右键、专业机身拨片向下翻折滑出 rotationX = -12°）
+        // 2B. 下片朱红外壳（顶沿严格锚定至 picoControlRowTopYDp，携暗梅托盘 #2D1C27 与左右键向下翻折滑出 rotationX = -12°）
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(1f - splitYRatio + 0.02f)
+                .height((screenH - picoControlRowTopYDp).coerceAtLeast(1.dp))
                 .align(Alignment.BottomCenter)
                 .graphicsLayer {
                     cameraDistance = 14f * density
@@ -809,23 +821,20 @@ fun DualFormCameraHost(
                     translationY = splitP * size.height * 1.18f
                     rotationX = -12f * splitP
                 }
-                .background(PicoPalette.BodyVermilion)
-                .navigationBarsPadding(),
+                .background(PicoPalette.BodyVermilion),
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = 6.dp),
+                modifier = Modifier.fillMaxSize(),
             ) {
-                // R09.16 三键控制排左右键（居中快门由层 4 共享 180° 翻转快门承载）
+                // R08.5–R09.5 三联控制排左右键（中心 Y = picoControlRowTopYDp + 45dp == picoShutterCenterYDp，严格 0dp 偏差）
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp)
-                        .height(90.dp),
+                        .height(picoShutterDiameterDp),
                 ) {
                     PicoOliveFlashButton(
                         enabled = session.flashEnabled,
@@ -844,7 +853,7 @@ fun DualFormCameraHost(
                         },
                     )
 
-                    Spacer(modifier = Modifier.size(90.dp))
+                    Spacer(modifier = Modifier.size(picoShutterDiameterDp))
 
                     PicoSilkscreenFlipButton(
                         interactive = isPicoInteractive,
@@ -862,14 +871,14 @@ fun DualFormCameraHost(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(layoutMetrics.picoShutterToLabelGapDp))
 
                 // R11–R12 中央纯白衬线微标 + 右侧凹印机械展开拨片「专业机身 ⤢」
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 15.dp)
-                        .height(34.dp),
+                        .height(layoutMetrics.picoLabelRowHeightDp),
                 ) {
                     Text(
                         text = "人生相机",
@@ -901,9 +910,9 @@ fun DualFormCameraHost(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(layoutMetrics.picoLabelToTrayGapDp))
 
-                // 底部暗梅黑即影托盘（#2D1C27）
+                // 底部暗梅黑即影托盘（#2D1C27，加高并贴近屏幕底边，内部适配 navigationBarsPadding）
                 PicoPolaroidTrayPanel(
                     memories = memories,
                     modifier = Modifier
@@ -1252,7 +1261,7 @@ fun DualFormCameraHost(
         // =========================================================================
         val picoShutterCenterYPx = with(LocalDensity.current) { picoShutterCenterYDp.toPx() }
         val proShutterCenterYPx = with(LocalDensity.current) { proShutterCenterYDp.toPx() }
-        val picoBaseScale = 90.dp / proShutterDiameterDp
+        val picoBaseScale = picoShutterDiameterDp / proShutterDiameterDp
 
         Box(
             contentAlignment = Alignment.Center,
@@ -1364,4 +1373,116 @@ private fun SharedViewfinderFallback(
             )
         }
     }
+}
+
+/**
+ * 双形态相机 9×16 像素级几何对齐度量（纯计算结构，支持不同屏幕尺寸与系统栏高度下的零偏差单测校验）。
+ */
+internal data class DualFormLayoutMetrics(
+    val picoTopPaddingDp: Dp,
+    val picoOuterBezelDp: Dp,
+    val picoInnerGlassDp: Dp,
+    val picoShutterDiameterDp: Dp,
+    val picoShutterCenterYDp: Dp,
+    val picoControlRowTopYDp: Dp,
+    val picoShutterToLabelGapDp: Dp,
+    val picoLabelRowHeightDp: Dp,
+    val picoLabelToTrayGapDp: Dp,
+    val picoTrayHeightDp: Dp,
+    val proViewfinderWidthDp: Dp,
+    val proViewfinderActualWidthDp: Dp,
+    val proViewfinderHeightDp: Dp,
+    val proTopDeckTopPaddingDp: Dp,
+    val proTopDeckHeightDp: Dp,
+    val proTopDeckBottomYDp: Dp,
+    val proViewfinderTopDp: Dp,
+    val proPurpleWheelWidthDp: Dp,
+    val proPurpleWheelHeightDp: Dp,
+    val proSideColWidthDp: Dp,
+    val proShutterDiameterDp: Dp,
+    val proBottomDeckHeightDp: Dp,
+    val proShutterCenterYDp: Dp,
+)
+
+/**
+ * 基于真实屏幕尺寸与系统状态栏 / 导航栏高度计算 Pico Cam 与 (Not Boring) Camera 精确几何坐标：
+ * - Pico 三联按钮中心 Y 恒定与 `picoShutterCenterYDp` 共线（偏差 0dp）
+ * - Pro 顶部操控甲板底沿与 3:4 取景框顶沿恒定保留 14dp 黑曜石呼吸缝隙（绝不裁切遮挡）
+ */
+internal fun computeDualFormLayoutMetrics(
+    screenW: Dp,
+    screenH: Dp,
+    statusBarTopDp: Dp,
+    navBarBottomDp: Dp,
+): DualFormLayoutMetrics {
+    // ================= 1. Pico Cam 便携入口 9×16 精准坐标 =================
+    val picoTopPaddingDp = statusBarTopDp + 10.dp
+    val picoOuterBezelDp = screenW * 0.69f
+    val picoInnerGlassDp = screenW * 0.50f
+    val picoShutterDiameterDp = 90.dp
+    val picoLabelRowHeightDp = 34.dp
+    val picoLabelToTrayGapDp = 10.dp
+
+    val picoViewfinderBottomDp = picoTopPaddingDp + picoOuterBezelDp
+    val desiredTrayHeightDp = (screenH * 0.295f).coerceIn(140.dp, 300.dp)
+    val minControlBandDp = picoShutterDiameterDp + 24.dp
+    val maxTrayHeightDp = (screenH - picoViewfinderBottomDp - minControlBandDp - picoLabelRowHeightDp - picoLabelToTrayGapDp)
+        .coerceAtLeast(110.dp)
+    val picoTrayHeightDp = desiredTrayHeightDp.coerceAtMost(maxTrayHeightDp)
+
+    val picoLabelTopYDp = screenH - picoTrayHeightDp - picoLabelToTrayGapDp - picoLabelRowHeightDp
+    val picoShutterCenterYDp = (picoViewfinderBottomDp + picoLabelTopYDp) * 0.5f
+    val picoControlRowTopYDp = picoShutterCenterYDp - picoShutterDiameterDp * 0.5f
+    val picoShutterToLabelGapDp = (picoLabelTopYDp - (picoShutterCenterYDp + picoShutterDiameterDp * 0.5f))
+        .coerceAtLeast(10.dp)
+
+    // ================= 2. (Not Boring) Camera 专业机身 9×16 精准坐标 =================
+    val proViewfinderWidthDp = screenW * 0.863f
+    val proShutterDiameterDp = (screenW * 0.40f).coerceIn(124.dp, 164.dp)
+    val proTopDeckTopPaddingDp = 10.dp
+    val proTopDeckHeightDp = 112.dp
+    val proSideColWidthDp = 60.dp
+    val proPurpleWheelWidthDp = screenW * 0.395f
+    val proPurpleWheelHeightDp = 88.dp
+
+    val proTopDeckBottomYDp = statusBarTopDp + proTopDeckTopPaddingDp + proTopDeckHeightDp
+    val proTopDeckToViewfinderGapDp = 14.dp
+    val proViewfinderTopDp = proTopDeckBottomYDp + proTopDeckToViewfinderGapDp
+
+    val proBottomDeckHeightDp = proShutterDiameterDp + 6.dp
+    val proBottomDeckBottomYDp = screenH - navBarBottomDp - proTopDeckTopPaddingDp
+    val proBottomDeckTopYDp = proBottomDeckBottomYDp - proBottomDeckHeightDp
+    val proShutterCenterYDp = proBottomDeckBottomYDp - proBottomDeckHeightDp * 0.5f
+
+    val proViewfinderToBottomDeckGapDp = 14.dp
+    val proViewfinderMaxHeightDp = (proBottomDeckTopYDp - proViewfinderTopDp - proViewfinderToBottomDeckGapDp)
+        .coerceAtLeast(220.dp)
+    val proViewfinderHeightDp = (proViewfinderWidthDp / 0.75f).coerceAtMost(proViewfinderMaxHeightDp)
+    val proViewfinderActualWidthDp = (proViewfinderHeightDp * 0.75f).coerceAtMost(proViewfinderWidthDp)
+
+    return DualFormLayoutMetrics(
+        picoTopPaddingDp = picoTopPaddingDp,
+        picoOuterBezelDp = picoOuterBezelDp,
+        picoInnerGlassDp = picoInnerGlassDp,
+        picoShutterDiameterDp = picoShutterDiameterDp,
+        picoShutterCenterYDp = picoShutterCenterYDp,
+        picoControlRowTopYDp = picoControlRowTopYDp,
+        picoShutterToLabelGapDp = picoShutterToLabelGapDp,
+        picoLabelRowHeightDp = picoLabelRowHeightDp,
+        picoLabelToTrayGapDp = picoLabelToTrayGapDp,
+        picoTrayHeightDp = picoTrayHeightDp,
+        proViewfinderWidthDp = proViewfinderWidthDp,
+        proViewfinderActualWidthDp = proViewfinderActualWidthDp,
+        proViewfinderHeightDp = proViewfinderHeightDp,
+        proTopDeckTopPaddingDp = proTopDeckTopPaddingDp,
+        proTopDeckHeightDp = proTopDeckHeightDp,
+        proTopDeckBottomYDp = proTopDeckBottomYDp,
+        proViewfinderTopDp = proViewfinderTopDp,
+        proPurpleWheelWidthDp = proPurpleWheelWidthDp,
+        proPurpleWheelHeightDp = proPurpleWheelHeightDp,
+        proSideColWidthDp = proSideColWidthDp,
+        proShutterDiameterDp = proShutterDiameterDp,
+        proBottomDeckHeightDp = proBottomDeckHeightDp,
+        proShutterCenterYDp = proShutterCenterYDp,
+    )
 }
