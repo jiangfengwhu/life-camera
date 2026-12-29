@@ -6,12 +6,23 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.BlendMode
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Shader
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.lifecamera.app.camera.ViewfinderAspectContract
+import com.lifecamera.app.ui.camera.FilmColorProfile
+import com.lifecamera.app.ui.camera.FilmColorScienceContract
+import com.lifecamera.app.ui.camera.FilmStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -297,14 +308,18 @@ object PhotoStorage {
 
     /**
      * 将拍摄落盘的原图按 EXIF 旋转角旋正并精确中心裁剪至 [targetAspectRatio]（与 `PreviewView.ScaleType.FILL_CENTER` 几何 100% 一致），
+     * 若传入 Pro 模式非直出 [filmStyle]，则在同一次内存管线内应用对应的 4×5 胶片色彩矩阵与克制有机银盐颗粒（零二次压缩），
      * 以 JPEG 95 高质量回写至 [file]，写回 `ORIENTATION_NORMAL` 并无损保留原始拍摄时间、焦段与机身 EXIF 标签。
      */
     fun cropCapturedPhotoToAspectRatio(
         file: File,
         targetAspectRatio: Float,
+        filmStyle: FilmStyle? = null,
     ): Boolean {
         if (!file.exists() || file.length() <= 0L) return false
         val safeRatio = targetAspectRatio.coerceAtLeast(0.01f)
+        val filmProfile = filmStyle?.let { FilmColorScienceContract.profileFor(it) }
+        val needsFilmGrade = filmProfile != null && !filmProfile.isOriginalBypass
         return runCatching {
             val originalExif = runCatching { ExifInterface(file.absolutePath) }.getOrNull()
             val orientation = originalExif?.getAttributeInt(
@@ -333,7 +348,7 @@ object PhotoStorage {
             val needsRotationFix = orientation != ExifInterface.ORIENTATION_NORMAL &&
                 orientation != ExifInterface.ORIENTATION_UNDEFINED
 
-            if (!needsCrop && !needsRotationFix) {
+            if (!needsCrop && !needsRotationFix && !needsFilmGrade) {
                 if (!upright.isRecycled) upright.recycle()
                 return true
             }
@@ -365,13 +380,23 @@ object PhotoStorage {
                 }
             }
 
+            val finalBitmap = if (needsFilmGrade) {
+                try {
+                    applyFilmColorScienceToBitmap(cropped, filmProfile!!)
+                } finally {
+                    if (!cropped.isRecycled) cropped.recycle()
+                }
+            } else {
+                cropped
+            }
+
             val tempFile = File(file.parentFile ?: file.absoluteFile.parentFile, "${file.name}.crop.tmp")
             val compressed = try {
                 tempFile.outputStream().use { out ->
-                    cropped.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
                 }
             } finally {
-                if (!cropped.isRecycled) cropped.recycle()
+                if (!finalBitmap.isRecycled) finalBitmap.recycle()
             }
 
             if (!compressed || !tempFile.exists() || tempFile.length() <= 0L) {
@@ -390,6 +415,91 @@ object PhotoStorage {
             }
             file.exists() && file.length() > 0L
         }.getOrDefault(false)
+    }
+
+    /**
+     * 对单帧成片安全施加胶片色彩科学 4×5 矩阵与克制有机银盐颗粒（ARGB_8888）：
+     * - 原片直出卷（`isOriginalBypass == true`）直接返回源图零额外分配；
+     * - 颗粒采用 256×256 确定性零均值平铺纹理 + `BlendMode.SOFT_LIGHT` 合成，峰值额外内存仅约 256KB，
+     *   并在 `try/finally` 中及时回收临时颗粒纹理防 OOM。
+     */
+    fun applyFilmColorScienceToBitmap(
+        source: Bitmap,
+        profile: FilmColorProfile,
+    ): Bitmap {
+        if (profile.isOriginalBypass) return source
+        val outW = source.width.coerceAtLeast(1)
+        val outH = source.height.coerceAtLeast(1)
+        val graded = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(graded)
+            val colorPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(ColorMatrix(profile.copyColorMatrix4x5()))
+            }
+            canvas.drawBitmap(source, 0f, 0f, colorPaint)
+            if (profile.grainStrength > 0.001f) {
+                drawOrganicFilmGrain(
+                    canvas = canvas,
+                    width = outW,
+                    height = outH,
+                    grainStrength = profile.grainStrength,
+                    seed = profile.id.hashCode(),
+                )
+            }
+            return graded
+        } catch (t: Throwable) {
+            if (!graded.isRecycled) graded.recycle()
+            throw t
+        }
+    }
+
+    /**
+     * 在目标画布上叠加确定性、零均值有机银盐颗粒（Soft-Light 柔和混合，不压死暗部亦不削平高光）。
+     */
+    internal fun drawOrganicFilmGrain(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        grainStrength: Float,
+        seed: Int = 0x51A7F3,
+    ) {
+        val clampedStrength = grainStrength.coerceIn(0f, FilmColorScienceContract.MAX_GRAIN_STRENGTH)
+        if (clampedStrength <= 0.001f || width <= 0 || height <= 0) return
+
+        val tileSize = 256
+        val pixels = IntArray(tileSize * tileSize)
+        var state = if (seed == 0) 0x243F6A88 else seed
+        val amplitude = (clampedStrength * 220f).coerceIn(4f, 44f)
+        val tileAlpha = (clampedStrength * 255f * 0.90f).roundToInt().coerceIn(8, 48)
+
+        for (i in pixels.indices) {
+            // 双重 Xorshift32 生成三角形概率密度（TPDF）零均值有机银盐颗粒
+            state = state xor (state shl 13)
+            state = state xor (state ushr 17)
+            state = state xor (state shl 5)
+            val u1 = ((state ushr 8) and 0xFFFF) / 65535f
+
+            state = state xor (state shl 13)
+            state = state xor (state ushr 17)
+            state = state xor (state shl 5)
+            val u2 = ((state ushr 8) and 0xFFFF) / 65535f
+
+            val triNoise = (u1 - u2) // [-1f, 1f]，零均值有机分布
+            val luma = (128f + triNoise * amplitude).roundToInt().coerceIn(0, 255)
+            pixels[i] = Color.argb(tileAlpha, luma, luma, luma)
+        }
+
+        val grainTile = Bitmap.createBitmap(tileSize, tileSize, Bitmap.Config.ARGB_8888)
+        try {
+            grainTile.setPixels(pixels, 0, tileSize, 0, 0, tileSize, tileSize)
+            val grainPaint = Paint(Paint.DITHER_FLAG).apply {
+                shader = BitmapShader(grainTile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+                blendMode = BlendMode.SOFT_LIGHT
+            }
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), grainPaint)
+        } finally {
+            if (!grainTile.isRecycled) grainTile.recycle()
+        }
     }
 
     /**

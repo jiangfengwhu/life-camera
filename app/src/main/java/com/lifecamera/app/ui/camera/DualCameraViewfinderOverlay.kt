@@ -48,6 +48,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -224,6 +225,7 @@ internal fun DualSecondaryPreviewContent(
     showSyncLabel: Boolean,
     onSecondaryPreviewReady: (PreviewView) -> Unit,
     modifier: Modifier = Modifier,
+    filmRenderEffectProvider: () -> RenderEffect? = { null },
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "dual_stage2_breath")
     val stageTwoPulse by infiniteTransition.animateFloat(
@@ -239,6 +241,9 @@ internal fun DualSecondaryPreviewContent(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .graphicsLayer {
+                renderEffect = filmRenderEffectProvider()
+            }
             .background(Color(0xFF0E0E12)),
     ) {
         if (captureMode == DualCaptureMode.HARDWARE_CONCURRENT) {
@@ -386,6 +391,7 @@ internal fun DualSecondaryPipWindow(
     onAnchorCommitted: (PipAnchor) -> Unit,
     onPipBoundsInRootChanged: (Rect) -> Unit,
     modifier: Modifier = Modifier,
+    filmRenderEffectProvider: () -> RenderEffect? = { null },
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -627,6 +633,7 @@ internal fun DualSecondaryPipWindow(
             isCapturingStageTwo = isCapturingStageTwo,
             showSyncLabel = showSyncLabel && shape != DualLayoutShape.CAPSULE,
             onSecondaryPreviewReady = onSecondaryPreviewReady,
+            filmRenderEffectProvider = filmRenderEffectProvider,
         )
 
         // 顶部边缘光学掠射微光（静止克制，拖起放大 1.04× 时同步增强顶部边缘微光）

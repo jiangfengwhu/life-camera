@@ -980,6 +980,7 @@ class CameraHardwareSession(
         onSaved: (File) -> Unit,
         onError: () -> Unit,
         targetAspectRatio: Float = com.lifecamera.app.camera.ViewfinderAspectContract.PRO_ASPECT_RATIO,
+        filmStyle: FilmStyle? = null,
     ) {
         val capture = imageCapture
         if (capture == null || !hasCameraPermission || !cameraAvailable) {
@@ -1007,7 +1008,11 @@ class CameraHardwareSession(
                         markCaptureProcessing()
                         CoroutineScope(Dispatchers.IO).launch {
                             runCatching {
-                                PhotoStorage.cropCapturedPhotoToAspectRatio(outFile, targetAspectRatio)
+                                PhotoStorage.cropCapturedPhotoToAspectRatio(
+                                    file = outFile,
+                                    targetAspectRatio = targetAspectRatio,
+                                    filmStyle = filmStyle,
+                                )
                             }
                             mainExecutor.execute { onSaved(outFile) }
                         }
@@ -1042,6 +1047,7 @@ class CameraHardwareSession(
         onSaved: (File) -> Unit,
         onError: () -> Unit,
         targetAspectRatio: Float = com.lifecamera.app.camera.ViewfinderAspectContract.PRO_ASPECT_RATIO,
+        filmStyle: FilmStyle? = null,
     ) {
         val primaryCap = imageCapture
         if (primaryCap == null || !hasCameraPermission || !cameraAvailable) {
@@ -1085,6 +1091,7 @@ class CameraHardwareSession(
                             secondaryIsFront = capturedSecondaryIsFront,
                             focalLengthMm = capturedFocalMm,
                             targetAspectRatio = targetAspectRatio,
+                            filmStyle = filmStyle,
                         )
                     }
                     if (composed != null) {
@@ -1168,6 +1175,7 @@ class CameraHardwareSession(
                             secondaryIsFront = capturedSecondaryIsFront,
                             focalLengthMm = capturedFocalMm,
                             targetAspectRatio = targetAspectRatio,
+                            filmStyle = filmStyle,
                         )
                     }
                     if (composed != null) {

@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
@@ -17,6 +19,8 @@ import com.lifecamera.app.camera.ViewfinderCropRect
 import com.lifecamera.app.ui.camera.DualCameraContract
 import com.lifecamera.app.ui.camera.DualLayoutShape
 import com.lifecamera.app.ui.camera.DualViewportRect
+import com.lifecamera.app.ui.camera.FilmColorScienceContract
+import com.lifecamera.app.ui.camera.FilmStyle
 import com.lifecamera.app.ui.camera.PipAnchor
 import java.io.File
 import kotlin.math.max
@@ -389,6 +393,7 @@ object DualPhotoCompositor {
         focalLengthMm: Int = 35,
         timestampMillis: Long = System.currentTimeMillis(),
         targetAspectRatio: Float? = null,
+        filmStyle: FilmStyle? = null,
     ): File? {
         // 先提取主图完整 EXIF（包含焦距/光圈/ISO/快门/机身/镜头/时间/GPS）
         val sourceExifAttributes = PhotoStorage.readPreservedExifAttributes(primaryFile)
@@ -424,6 +429,7 @@ object DualPhotoCompositor {
                 mirrorPrimary = DualPhotoCompositorContract.shouldMirrorHorizontally(primaryIsFront),
                 mirrorSecondary = effectiveSecondaryMirror,
                 targetAspectRatio = targetAspectRatio,
+                filmStyle = filmStyle,
             )
         } catch (_: Throwable) {
             composed?.let { if (!it.isRecycled) it.recycle() }
@@ -476,6 +482,7 @@ object DualPhotoCompositor {
         mirrorPrimary: Boolean,
         mirrorSecondary: Boolean,
         targetAspectRatio: Float? = null,
+        filmStyle: FilmStyle? = null,
     ): Bitmap {
         val layout = DualCompositeGeometryContract.computeLayout(
             primaryWidth = primary.width,
@@ -487,13 +494,19 @@ object DualPhotoCompositor {
         val outW = layout.outputWidth
         val outH = layout.outputHeight
         val optical = layout.opticalMetrics
+        val filmProfile = filmStyle?.let { FilmColorScienceContract.profileFor(it) }
+            ?.takeUnless { it.isOriginalBypass }
 
         val output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(output)
             canvas.drawColor(Color.parseColor("#060609"))
 
-            val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+            val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
+                if (filmProfile != null) {
+                    colorFilter = ColorMatrixColorFilter(ColorMatrix(filmProfile.copyColorMatrix4x5()))
+                }
+            }
 
             if (shape.isSplit) {
                 val firstRect = layout.splitPrimaryRect!!
@@ -514,6 +527,15 @@ object DualPhotoCompositor {
                     mirrorHorizontal = mirrorSecondary,
                     paint = bitmapPaint,
                 )
+                if (filmProfile != null && filmProfile.grainStrength > 0.001f) {
+                    PhotoStorage.drawOrganicFilmGrain(
+                        canvas = canvas,
+                        width = outW,
+                        height = outH,
+                        grainStrength = filmProfile.grainStrength,
+                        seed = filmProfile.id.hashCode(),
+                    )
+                }
                 drawAnodizedSplitDivider(
                     canvas = canvas,
                     shape = shape,
@@ -529,6 +551,15 @@ object DualPhotoCompositor {
                     mirrorHorizontal = mirrorPrimary,
                     paint = bitmapPaint,
                 )
+                if (filmProfile != null && filmProfile.grainStrength > 0.001f) {
+                    PhotoStorage.drawOrganicFilmGrain(
+                        canvas = canvas,
+                        width = outW,
+                        height = outH,
+                        grainStrength = filmProfile.grainStrength,
+                        seed = filmProfile.id.hashCode(),
+                    )
+                }
 
                 val pip = layout.pipRect!!
                 val pipRectF = RectF(pip.left, pip.top, pip.right, pip.bottom)
