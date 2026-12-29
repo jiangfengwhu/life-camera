@@ -366,6 +366,10 @@ internal object DarkroomSurfaceDitherShader {
     """
 
     fun createRuntimeShader(): RuntimeShader = RuntimeShader(SOURCE)
+
+    /** API 33 以下安全回退构造入口：不支持时返回 `null`。 */
+    fun createRuntimeShaderOrNull(sdkInt: Int = Build.VERSION.SDK_INT): RuntimeShader? =
+        com.lifecamera.app.shaders.AgslRuntimeGuard.createRuntimeShaderOrNull(SOURCE, sdkInt)
 }
 
 private fun queryCurrentMediaAccessState(context: Context): DarkroomMediaAccessState {
@@ -618,8 +622,8 @@ fun DarkroomContactSheetDrawer(
 
     val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp().value }
     val sheetHeightDp = with(density) { (screenHeightPx * ContactSheetDrawerPhysics.FULL_SHEET_FRACTION).toDp() }
-    val ditherShader = remember { DarkroomSurfaceDitherShader.createRuntimeShader() }
-    val ditherBrush = remember(ditherShader) { ShaderBrush(ditherShader) }
+    val ditherShader = remember { DarkroomSurfaceDitherShader.createRuntimeShaderOrNull() }
+    val ditherBrush = remember(ditherShader) { ditherShader?.let(::ShaderBrush) }
 
     Box(modifier = modifier.fillMaxSize()) {
         // 外部暗幕遮罩（动画值读取下沉至 drawBehind，拖拽抽屉零整树重组）
@@ -652,7 +656,7 @@ fun DarkroomContactSheetDrawer(
                 .drawWithCache {
                     val w = size.width.coerceAtLeast(1f)
                     val h = size.height.coerceAtLeast(1f)
-                    ditherShader.setFloatUniform("uResolution", w, h)
+                    ditherShader?.setFloatUniform("uResolution", w, h)
                     val r = 28.dp.toPx()
                     val rimTopLeft = Offset(0.5.dp.toPx(), 0.25.dp.toPx())
                     val rimSize = Size(w - 1.dp.toPx(), h)
@@ -669,7 +673,11 @@ fun DarkroomContactSheetDrawer(
                         endY = h,
                     )
                     onDrawBehind {
-                        drawRect(brush = ditherBrush)
+                        if (ditherBrush != null) {
+                            drawRect(brush = ditherBrush)
+                        } else {
+                            drawRect(color = SheetSurfaceBg)
+                        }
                         // 0.5.dp 冷白高光顶沿（顶部冷白掠射高光沿圆角柔和衰减至深暗）
                         drawRoundRect(
                             brush = rimBrush,

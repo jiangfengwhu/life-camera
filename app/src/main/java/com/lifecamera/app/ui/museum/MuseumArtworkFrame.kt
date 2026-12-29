@@ -261,19 +261,26 @@ fun MuseumArtworkFrame(
     }
 
     // 物理 PBR 3D 实木/金属画框着色器（API 33+ 启用 AGSL RuntimeShader，低版本安全回退矢量框体）
-    val supportsPbrFrameShader = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val framePbrShader = remember(supportsPbrFrameShader) {
-        if (supportsPbrFrameShader) MuseumFramePbrShader.createRuntimeShader() else null
-    }
+    val framePbrShader = remember { MuseumFramePbrShader.createRuntimeShaderOrNull() }
     val framePbrBrush = remember(framePbrShader) {
         framePbrShader?.let { ShaderBrush(it) }
     }
 
-    // 轻量 AGSL 无酸棉纸纤维着色器 + 两幕式消融再重建着色器
-    val matPaperShader = remember { PaperFiberShader.createRuntimeShader() }
-    val matPaperBrush = remember(matPaperShader) { ShaderBrush(matPaperShader) }
-    val dissolveRebuildShader = remember { PhotoDissolveRebuildShader.createRuntimeShader() }
-    val dissolveRebuildBrush = remember(dissolveRebuildShader) { ShaderBrush(dissolveRebuildShader) }
+    // 轻量 AGSL 无酸棉纸纤维着色器 + 两幕式消融再重建着色器（统一 API 33 安全回退与零每帧分配缓存）
+    val matPaperShader = remember { PaperFiberShader.createRuntimeShaderOrNull() }
+    val matPaperBrush = remember(matPaperShader) { matPaperShader?.let(::ShaderBrush) }
+    val dissolveRebuildShader = remember { PhotoDissolveRebuildShader.createRuntimeShaderOrNull() }
+    val dissolveRebuildBrush = remember(dissolveRebuildShader) { dissolveRebuildShader?.let(::ShaderBrush) }
+    val ambientShadowStops = remember { ArtworkFrameShadowSpec.buildAmbientColorStops() }
+    val rightThicknessPath = remember { Path() }
+    val bottomThicknessPath = remember { Path() }
+    val topMiterPath = remember { Path() }
+    val bottomMiterPath = remember { Path() }
+    val leftMiterPath = remember { Path() }
+    val rightMiterPath = remember { Path() }
+    val bevelPath = remember { Path() }
+    val glassGlareMainPath = remember { Path() }
+    val glassGlareThinPath = remember { Path() }
     val clampedDevelop = PhotoDissolveRebuildShader.clampProgress(developProgress)
     val isDevelopActive = !PhotoDissolveRebuildShader.isCompleteAndZeroed(clampedDevelop)
     val developHaloStrength = PhotoDissolveRebuildShader.computeOuterAuraHaloIntensity(clampedDevelop)
@@ -357,14 +364,13 @@ fun MuseumArtworkFrame(
                 val ambientCy = h * 0.57f + shadowShiftY * 0.86f
                 val ambientRx = (w * 0.70f).coerceAtLeast(1f)
                 val ambientRy = (h * 0.68f).coerceAtLeast(1f)
-                val ambientStops = ArtworkFrameShadowSpec.buildAmbientColorStops()
                 withTransform({
                     translate(left = ambientCx, top = ambientCy)
                     scale(scaleX = 1f, scaleY = ambientRy / ambientRx, pivot = Offset.Zero)
                 }) {
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colorStops = ambientStops,
+                            colorStops = ambientShadowStops,
                             center = Offset.Zero,
                             radius = ambientRx,
                         ),
@@ -401,18 +407,17 @@ fun MuseumArtworkFrame(
                     cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
                 )
 
-                // 2A. 实体 3D 外框厚度立面（右侧与底侧物理厚边挤压，随陀螺仪微调透视露边）
+                // 2A. 实体 3D 外框厚度立面（右侧与底侧物理厚边挤压，随陀螺仪微调透视露边，复用 Path 零每帧分配）
                 val extrudeRight = (3.6f - tiltX * 1.1f).coerceIn(2.0f, 5.2f).dp.toPx()
                 val extrudeBottom = (4.4f + tiltY * 1.0f).coerceIn(2.8f, 6.0f).dp.toPx()
-                val rightThicknessFace = Path().apply {
-                    moveTo(w, 0f)
-                    lineTo(w + extrudeRight, extrudeBottom * 0.72f)
-                    lineTo(w + extrudeRight, h + extrudeBottom)
-                    lineTo(w, h)
-                    close()
-                }
+                rightThicknessPath.reset()
+                rightThicknessPath.moveTo(w, 0f)
+                rightThicknessPath.lineTo(w + extrudeRight, extrudeBottom * 0.72f)
+                rightThicknessPath.lineTo(w + extrudeRight, h + extrudeBottom)
+                rightThicknessPath.lineTo(w, h)
+                rightThicknessPath.close()
                 drawPath(
-                    path = rightThicknessFace,
+                    path = rightThicknessPath,
                     brush = Brush.verticalGradient(
                         colors = listOf(
                             animatedShadeFace,
@@ -423,15 +428,14 @@ fun MuseumArtworkFrame(
                         endY = h + extrudeBottom,
                     ),
                 )
-                val bottomThicknessFace = Path().apply {
-                    moveTo(0f, h)
-                    lineTo(w, h)
-                    lineTo(w + extrudeRight, h + extrudeBottom)
-                    lineTo(extrudeRight * 0.72f, h + extrudeBottom)
-                    close()
-                }
+                bottomThicknessPath.reset()
+                bottomThicknessPath.moveTo(0f, h)
+                bottomThicknessPath.lineTo(w, h)
+                bottomThicknessPath.lineTo(w + extrudeRight, h + extrudeBottom)
+                bottomThicknessPath.lineTo(extrudeRight * 0.72f, h + extrudeBottom)
+                bottomThicknessPath.close()
                 drawPath(
-                    path = bottomThicknessFace,
+                    path = bottomThicknessPath,
                     brush = Brush.horizontalGradient(
                         colors = listOf(
                             animatedSideWall,
@@ -538,18 +542,26 @@ fun MuseumArtworkFrame(
                 size = Size(filletW, filletH),
             )
 
-            // === 层 4：博物馆无酸棉纸卡纸（AGSL PaperFiberShader 现代棉纸肌理） ===
+            // === 层 4：博物馆无酸棉纸卡纸（AGSL PaperFiberShader 现代棉纸肌理，API 33 安全回退） ===
             val matLeft = filletLeft + filletPx
             val matTop = filletTop + filletPx
             val matW = (filletW - filletPx * 2f).coerceAtLeast(1f)
             val matH = (filletH - filletPx * 2f).coerceAtLeast(1f)
-            matPaperShader.setFloatUniform("uResolution", matW, matH)
-            matPaperShader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
-            matPaperShader.setFloatUniform("uWarmth", matWarmth)
-            matPaperShader.setFloatUniform("uDeboss", 0.0f)
-            translate(left = matLeft, top = matTop) {
+            if (matPaperShader != null && matPaperBrush != null) {
+                matPaperShader.setFloatUniform("uResolution", matW, matH)
+                matPaperShader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
+                matPaperShader.setFloatUniform("uWarmth", matWarmth)
+                matPaperShader.setFloatUniform("uDeboss", 0.0f)
+                translate(left = matLeft, top = matTop) {
+                    drawRect(
+                        brush = matPaperBrush,
+                        size = Size(matW, matH),
+                    )
+                }
+            } else {
                 drawRect(
-                    brush = matPaperBrush,
+                    color = Color(0xFFF7F4EE),
+                    topLeft = Offset(matLeft, matTop),
                     size = Size(matW, matH),
                 )
             }
@@ -574,34 +586,35 @@ fun MuseumArtworkFrame(
                 val outerLipPx = framePx * 0.22f
                 val innerSlopeStart = framePx * 0.76f
 
-                val topMiter = Path().apply {
-                    moveTo(0f, 0f)
-                    lineTo(w, 0f)
-                    lineTo(w - framePx, framePx)
-                    lineTo(framePx, framePx)
-                    close()
-                }
-                val bottomMiter = Path().apply {
-                    moveTo(0f, h)
-                    lineTo(framePx, h - framePx)
-                    lineTo(w - framePx, h - framePx)
-                    lineTo(w, h)
-                    close()
-                }
-                val leftMiter = Path().apply {
-                    moveTo(0f, 0f)
-                    lineTo(framePx, framePx)
-                    lineTo(framePx, h - framePx)
-                    lineTo(0f, h)
-                    close()
-                }
-                val rightMiter = Path().apply {
-                    moveTo(w, 0f)
-                    lineTo(w, h)
-                    lineTo(w - framePx, h - framePx)
-                    lineTo(w - framePx, framePx)
-                    close()
-                }
+                topMiterPath.reset()
+                topMiterPath.moveTo(0f, 0f)
+                topMiterPath.lineTo(w, 0f)
+                topMiterPath.lineTo(w - framePx, framePx)
+                topMiterPath.lineTo(framePx, framePx)
+                topMiterPath.close()
+                bottomMiterPath.reset()
+                bottomMiterPath.moveTo(0f, h)
+                bottomMiterPath.lineTo(framePx, h - framePx)
+                bottomMiterPath.lineTo(w - framePx, h - framePx)
+                bottomMiterPath.lineTo(w, h)
+                bottomMiterPath.close()
+                leftMiterPath.reset()
+                leftMiterPath.moveTo(0f, 0f)
+                leftMiterPath.lineTo(framePx, framePx)
+                leftMiterPath.lineTo(framePx, h - framePx)
+                leftMiterPath.lineTo(0f, h)
+                leftMiterPath.close()
+                rightMiterPath.reset()
+                rightMiterPath.moveTo(w, 0f)
+                rightMiterPath.lineTo(w, h)
+                rightMiterPath.lineTo(w - framePx, h - framePx)
+                rightMiterPath.lineTo(w - framePx, framePx)
+                rightMiterPath.close()
+
+                val topMiter = topMiterPath
+                val bottomMiter = bottomMiterPath
+                val leftMiter = leftMiterPath
+                val rightMiter = rightMiterPath
 
                 drawPath(
                     path = topMiter,
@@ -776,15 +789,15 @@ fun MuseumArtworkFrame(
             val winInR = winOutR - bevelPx
             val winInB = winOutB - bevelPx
 
-            // 上斜切面（背顶光，较深棉纸截面）
+            // 上斜切面（背顶光，较深棉纸截面，复用 bevelPath 零每帧分配）
+            bevelPath.reset()
+            bevelPath.moveTo(winOutL, winOutT)
+            bevelPath.lineTo(winOutR, winOutT)
+            bevelPath.lineTo(winInR, winInT)
+            bevelPath.lineTo(winInL, winInT)
+            bevelPath.close()
             drawPath(
-                path = Path().apply {
-                    moveTo(winOutL, winOutT)
-                    lineTo(winOutR, winOutT)
-                    lineTo(winInR, winInT)
-                    lineTo(winInL, winInT)
-                    close()
-                },
+                path = bevelPath,
                 brush = Brush.verticalGradient(
                     colors = listOf(Color(0xFFD5D0C6), Color(0xFFC7C1B6)),
                     startY = winOutT,
@@ -792,36 +805,36 @@ fun MuseumArtworkFrame(
                 ),
             )
             // 左斜切面（侧背光，柔和中灰棉纸截面）
+            bevelPath.reset()
+            bevelPath.moveTo(winOutL, winOutT)
+            bevelPath.lineTo(winInL, winInT)
+            bevelPath.lineTo(winInL, winInB)
+            bevelPath.lineTo(winOutL, winOutB)
+            bevelPath.close()
             drawPath(
-                path = Path().apply {
-                    moveTo(winOutL, winOutT)
-                    lineTo(winInL, winInT)
-                    lineTo(winInL, winInB)
-                    lineTo(winOutL, winOutB)
-                    close()
-                },
+                path = bevelPath,
                 color = Color(0xFFDFDBD2),
             )
             // 下斜切面（朝上承接顶灯直射，纯净高亮白边）
+            bevelPath.reset()
+            bevelPath.moveTo(winOutL, winOutB)
+            bevelPath.lineTo(winInL, winInB)
+            bevelPath.lineTo(winInR, winInB)
+            bevelPath.lineTo(winOutR, winOutB)
+            bevelPath.close()
             drawPath(
-                path = Path().apply {
-                    moveTo(winOutL, winOutB)
-                    lineTo(winInL, winInB)
-                    lineTo(winInR, winInB)
-                    lineTo(winOutR, winOutB)
-                    close()
-                },
+                path = bevelPath,
                 color = Color(0xFFFFFFFF),
             )
             // 右斜切面（次亮暖白截面）
+            bevelPath.reset()
+            bevelPath.moveTo(winOutR, winOutT)
+            bevelPath.lineTo(winOutR, winOutB)
+            bevelPath.lineTo(winInR, winInB)
+            bevelPath.lineTo(winInR, winInT)
+            bevelPath.close()
             drawPath(
-                path = Path().apply {
-                    moveTo(winOutR, winOutT)
-                    lineTo(winOutR, winOutB)
-                    lineTo(winInR, winInB)
-                    lineTo(winInR, winInT)
-                    close()
-                },
+                path = bevelPath,
                 color = Color(0xFFF7F5F0),
             )
             // 内窗外沿极细折角阴影线，让卡纸切口立体边界一目了然
@@ -873,7 +886,7 @@ fun MuseumArtworkFrame(
                     modifier = Modifier.fillMaxSize(),
                 )
                 // 首页 3D 画框内直接播放 AGSL 两幕式「RGB 像素针漏斗奇点 → 3D 倾斜 35mm 琥珀胶片齿孔体积光显影」动效（progress >= 0.999 严格归零无残留）
-                if (isDevelopActive) {
+                if (isDevelopActive && dissolveRebuildShader != null && dissolveRebuildBrush != null) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         dissolveRebuildShader.setFloatUniform(
                             "uResolution",
@@ -931,15 +944,14 @@ fun MuseumArtworkFrame(
                 val skyGlareAlpha = (0.028f + schlickFresnel * 0.24f).coerceIn(0.026f, 0.068f)
 
                 val shift = tiltX * size.width * 0.085f
-                val glassGlareMain = Path().apply {
-                    moveTo(-size.width * 0.08f + shift, 0f)
-                    lineTo(size.width * 0.36f + shift, 0f)
-                    lineTo(size.width * 0.04f + shift, size.height * 0.48f)
-                    lineTo(-size.width * 0.14f + shift, size.height * 0.30f)
-                    close()
-                }
+                glassGlareMainPath.reset()
+                glassGlareMainPath.moveTo(-size.width * 0.08f + shift, 0f)
+                glassGlareMainPath.lineTo(size.width * 0.36f + shift, 0f)
+                glassGlareMainPath.lineTo(size.width * 0.04f + shift, size.height * 0.48f)
+                glassGlareMainPath.lineTo(-size.width * 0.14f + shift, size.height * 0.30f)
+                glassGlareMainPath.close()
                 drawPath(
-                    path = glassGlareMain,
+                    path = glassGlareMainPath,
                     brush = Brush.linearGradient(
                         colors = listOf(
                             Color(0xFFEEF6FF).copy(alpha = skyGlareAlpha),
@@ -950,15 +962,14 @@ fun MuseumArtworkFrame(
                         end = Offset(size.width * 0.34f, size.height * 0.44f),
                     ),
                 )
-                val glassGlareThin = Path().apply {
-                    moveTo(size.width * 0.46f + shift * 1.12f, 0f)
-                    lineTo(size.width * 0.52f + shift * 1.12f, 0f)
-                    lineTo(size.width * 0.14f + shift * 1.12f, size.height * 0.56f)
-                    lineTo(size.width * 0.09f + shift * 1.12f, size.height * 0.51f)
-                    close()
-                }
+                glassGlareThinPath.reset()
+                glassGlareThinPath.moveTo(size.width * 0.46f + shift * 1.12f, 0f)
+                glassGlareThinPath.lineTo(size.width * 0.52f + shift * 1.12f, 0f)
+                glassGlareThinPath.lineTo(size.width * 0.14f + shift * 1.12f, size.height * 0.56f)
+                glassGlareThinPath.lineTo(size.width * 0.09f + shift * 1.12f, size.height * 0.51f)
+                glassGlareThinPath.close()
                 drawPath(
-                    path = glassGlareThin,
+                    path = glassGlareThinPath,
                     brush = Brush.linearGradient(
                         colors = listOf(
                             Color(0xFFEAF4FF).copy(alpha = skyGlareAlpha * 0.58f),
@@ -1116,6 +1127,7 @@ fun PhotoRarityMicroDot(
 
     val hasSoftHalo = rarity != null && rarity.tierIndex >= PhotoRarity.RARE.tierIndex
     val isDiamond = rarity?.isDiamondDot == true
+    val diamondPath = remember { Path() }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -1141,15 +1153,14 @@ fun PhotoRarityMicroDot(
             }
 
             if (isDiamond) {
-                val diamond = Path().apply {
-                    moveTo(c.x, c.y - radius * 1.15f)
-                    lineTo(c.x + radius * 1.15f, c.y)
-                    lineTo(c.x, c.y + radius * 1.15f)
-                    lineTo(c.x - radius * 1.15f, c.y)
-                    close()
-                }
+                diamondPath.reset()
+                diamondPath.moveTo(c.x, c.y - radius * 1.15f)
+                diamondPath.lineTo(c.x + radius * 1.15f, c.y)
+                diamondPath.lineTo(c.x, c.y + radius * 1.15f)
+                diamondPath.lineTo(c.x - radius * 1.15f, c.y)
+                diamondPath.close()
                 drawPath(
-                    path = diamond,
+                    path = diamondPath,
                     color = animatedColor.copy(alpha = animatedAlpha),
                 )
             } else {
@@ -1270,6 +1281,7 @@ fun MuseumBrassPlaque(
             ),
     ) {
         // 7 级克制微标点（神器为 45° 菱形微点，稀有以上附极克制微光晕）
+        val plaqueDiamondPath = remember { Path() }
         Canvas(modifier = Modifier.size(8.dp)) {
             val c = Offset(size.width * 0.5f, size.height * 0.5f)
             val r = (microDotDp * 0.5f).dp.toPx()
@@ -1288,14 +1300,13 @@ fun MuseumBrassPlaque(
                 )
             }
             if (isDiamondDot) {
-                val diamond = Path().apply {
-                    moveTo(c.x, c.y - r * 1.15f)
-                    lineTo(c.x + r * 1.15f, c.y)
-                    lineTo(c.x, c.y + r * 1.15f)
-                    lineTo(c.x - r * 1.15f, c.y)
-                    close()
-                }
-                drawPath(path = diamond, color = rarityColor.copy(alpha = 0.88f))
+                plaqueDiamondPath.reset()
+                plaqueDiamondPath.moveTo(c.x, c.y - r * 1.15f)
+                plaqueDiamondPath.lineTo(c.x + r * 1.15f, c.y)
+                plaqueDiamondPath.lineTo(c.x, c.y + r * 1.15f)
+                plaqueDiamondPath.lineTo(c.x - r * 1.15f, c.y)
+                plaqueDiamondPath.close()
+                drawPath(path = plaqueDiamondPath, color = rarityColor.copy(alpha = 0.88f))
             } else {
                 drawCircle(
                     color = rarityColor.copy(alpha = 0.86f),

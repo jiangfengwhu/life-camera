@@ -4275,6 +4275,160 @@ class LifeCameraUnitTest {
             assertFalse("MuseumExhibitDetailScreen 严禁出现禁用标记或文案: $forbidden", detailSrc.contains(forbidden))
         }
     }
+
+    @Test
+    fun round18AllAgslShadersPassZeroAllocationAndStaticGuardAudit() {
+        val guard = com.lifecamera.app.shaders.AgslRuntimeGuard
+
+        // 1. 统一 AGSL 运行时守卫契约校验（API 32 回退、API 33+ 启用、0.018 TPDF 标准常量）
+        assertEquals(33, guard.MIN_AGSL_SDK_INT)
+        assertEquals(0.018f, guard.OLED_TPDF_DITHER_AMPLITUDE, 0.0001f)
+        assertFalse("API 32 必须安全回退", guard.isAgslSupported(32))
+        assertTrue("API 33 必须启用 AGSL", guard.isAgslSupported(33))
+        assertEquals(null, guard.createRuntimeShaderOrNull("half4 main(float2 p){return half4(0);}", sdkInt = 32))
+        assertTrue(guard.isValidAgslSource("half4 main(float2 fragCoord) { return half4(0.0); }"))
+        assertFalse(guard.isValidAgslSource("half4 main(float2 p) { return half4(dF" + "dx(p.x)); }"))
+        assertFalse(guard.isValidAgslSource("half4 main(float2 p) { return half4(dF" + "dy(p.y)); }"))
+
+        // 2. 扫描全仓 shaders/ 目录下全部 .kt 文件：零 dFdx/dFdy、统一 API 33 守卫、零绘制热路径每帧 RuntimeShader/ShaderBrush 构造
+        val shaderDir = File("src/main/java/com/lifecamera/app/shaders")
+        assertTrue("shaders 目录必须存在", shaderDir.exists() && shaderDir.isDirectory)
+        val shaderFiles = shaderDir.listFiles { file -> file.isFile && file.extension == "kt" }?.sortedBy { it.name }.orEmpty()
+        assertTrue("全仓应至少包含 15 个着色器与守卫源文件", shaderFiles.size >= 15)
+
+        val forbiddenDx = "dF" + "dx"
+        val forbiddenDy = "dF" + "dy"
+        val agslLiteralRegex = Regex("\"\"\"([\\s\\S]*?)\"\"\"")
+        val drawBlockRegex = Regex("""(?:drawBehind|drawWithContent|onDrawBehind|Canvas\s*\([^)]*\))\s*\{""")
+        var auditedShaderLiteralCount = 0
+
+        for (file in shaderFiles) {
+            val content = file.readText()
+            assertTrue(
+                "${file.name} 必须包含 isAgslSupported 或 AgslRuntimeGuard 版本守卫",
+                content.contains("isAgslSupported") || content.contains("AgslRuntimeGuard"),
+            )
+
+            // 校验文件内所有 AGSL 三引号着色器源码字面量：零 dFdx/dFdy 且符合标准入口签名
+            agslLiteralRegex.findAll(content).forEach { match ->
+                val agslBody = match.groupValues[1]
+                if (agslBody.contains("half4 main(")) {
+                    auditedShaderLiteralCount++
+                    assertFalse("${file.name} AGSL 源码严禁包含屏幕空间偏导 $forbiddenDx", agslBody.contains(forbiddenDx))
+                    assertFalse("${file.name} AGSL 源码严禁包含屏幕空间偏导 $forbiddenDy", agslBody.contains(forbiddenDy))
+                    assertTrue("${file.name} AGSL 源码必须通过 AgslRuntimeGuard.isValidAgslSource 校验", guard.isValidAgslSource(agslBody))
+                }
+            }
+
+            // 校验每个绘制热路径回调内部均无每帧构造 RuntimeShader( 或 ShaderBrush(
+            drawBlockRegex.findAll(content).forEach { match ->
+                val blockBody = extractBraceBlock(content, match.range.last)
+                assertFalse(
+                    "${file.name} 绘制热路径严禁每帧构造 RuntimeShader(",
+                    blockBody.contains("RuntimeShader("),
+                )
+                assertFalse(
+                    "${file.name} 绘制热路径严禁每帧构造 ShaderBrush(",
+                    blockBody.contains("ShaderBrush("),
+                )
+            }
+        }
+        assertTrue("应至少扫描校验 18 个 AGSL 着色器源码块，实际=$auditedShaderLiteralCount", auditedShaderLiteralCount >= 18)
+
+        // 3. 历史着色器 DarkroomDevelopShader 与 WalnutDeskShader 全面对齐 PBR v2（0.018 TPDF + Premultiplied Alpha + API 33 回退）
+        assertEquals(0.018f, DarkroomDevelopShader.OLED_TPDF_DITHER_AMPLITUDE, 0.0001f)
+        assertTrue("DarkroomDevelopShader 必须包含 0.018 TPDF 抖动", DarkroomDevelopShader.SOURCE.contains("0.018 * 0.25"))
+        assertTrue("DarkroomDevelopShader 必须输出 Premultiplied Alpha", DarkroomDevelopShader.SOURCE.contains("premulRgb"))
+        assertFalse(DarkroomDevelopShader.isAgslSupported(32))
+        assertTrue(DarkroomDevelopShader.isAgslSupported(33))
+        assertEquals(null, DarkroomDevelopShader.createRuntimeShaderOrNull(32))
+
+        assertEquals(0.018f, WalnutDeskShader.OLED_TPDF_DITHER_AMPLITUDE, 0.0001f)
+        assertTrue("WalnutDeskShader 必须包含 0.018 TPDF 抖动", WalnutDeskShader.SOURCE.contains("0.018 * 0.25"))
+        assertTrue("WalnutDeskShader 必须输出 Premultiplied Alpha", WalnutDeskShader.SOURCE.contains("premulRgb"))
+        assertFalse(WalnutDeskShader.isAgslSupported(32))
+        assertTrue(WalnutDeskShader.isAgslSupported(33))
+        assertEquals(null, WalnutDeskShader.createRuntimeShaderOrNull(32))
+    }
+
+    @Test
+    fun round18GyroTiltFilterContractCoversFrameRateInvarianceDeadzoneAndLifecycle() {
+        val filter = com.lifecamera.app.ui.motion.GyroTiltFilterContract
+
+        assertEquals(0.004f, filter.DEADZONE, 0.00001f)
+
+        // 1. 60Hz vs 90Hz vs 120Hz 帧率无关收敛一致性（相同 200ms 物理时长后应收敛到同一倾角）
+        val target = com.lifecamera.app.ui.motion.GyroTiltFilterContract.TiltSample(x = 0.80f, y = -0.60f)
+        var s60 = com.lifecamera.app.ui.motion.GyroTiltFilterContract.TiltSample(0f, 0f)
+        repeat(12) { s60 = filter.step(s60, target, dtMs = 200f / 12f) }
+
+        var s90 = com.lifecamera.app.ui.motion.GyroTiltFilterContract.TiltSample(0f, 0f)
+        repeat(18) { s90 = filter.step(s90, target, dtMs = 200f / 18f) }
+
+        var s120 = com.lifecamera.app.ui.motion.GyroTiltFilterContract.TiltSample(0f, 0f)
+        repeat(24) { s120 = filter.step(s120, target, dtMs = 200f / 24f) }
+
+        assertEquals("60Hz 与 120Hz X 轴收敛必须一致", s60.x, s120.x, 0.002f)
+        assertEquals("60Hz 与 120Hz Y 轴收敛必须一致", s60.y, s120.y, 0.002f)
+        assertEquals("90Hz 与 120Hz X 轴收敛必须一致", s90.x, s120.x, 0.002f)
+        assertEquals("90Hz 与 120Hz Y 轴收敛必须一致", s90.y, s120.y, 0.002f)
+        assertTrue("200ms 后应明显向目标收敛", s120.x > 0.65f && s120.y < -0.48f)
+
+        // 2. 微小噪声死区过滤（平放微抖 < 0.004f 严格屏蔽不产生状态抖动）
+        val resting = com.lifecamera.app.ui.motion.GyroTiltFilterContract.TiltSample(x = 0.25f, y = -0.15f)
+        val jitterTarget = com.lifecamera.app.ui.motion.GyroTiltFilterContract.TiltSample(x = 0.252f, y = -0.149f)
+        val afterJitter = filter.step(resting, jitterTarget, dtMs = 8.33f)
+        assertEquals("死区内微抖必须被彻底抑制", resting, afterJitter)
+
+        // 3. 越界钳位与 NaN/Infinity 安全归零
+        assertEquals(-1f, filter.sanitizeAndClamp(-4.5f), 0.0001f)
+        assertEquals(1f, filter.sanitizeAndClamp(3.8f), 0.0001f)
+        assertEquals(0f, filter.sanitizeAndClamp(Float.NaN), 0.0001f)
+        assertEquals(0f, filter.sanitizeAndClamp(Float.POSITIVE_INFINITY), 0.0001f)
+        assertEquals(0f, filter.sanitizeAndClamp(Float.NEGATIVE_INFINITY), 0.0001f)
+
+        val nanSample = filter.normalizeGravitySensor(Float.NaN, Float.POSITIVE_INFINITY)
+        assertEquals(0f, nanSample.x, 0.0001f)
+        assertEquals(0f, nanSample.y, 0.0001f)
+
+        val clampedFromNan = filter.step(
+            current = com.lifecamera.app.ui.motion.GyroTiltFilterContract.TiltSample(Float.NaN, Float.NEGATIVE_INFINITY),
+            rawTarget = com.lifecamera.app.ui.motion.GyroTiltFilterContract.TiltSample(5.0f, -5.0f),
+            dtMs = 16.67f,
+        )
+        assertTrue("异常态恢复后 X 必须落于 [-1, 1]", clampedFromNan.x in -1f..1f)
+        assertTrue("异常态恢复后 Y 必须落于 [-1, 1]", clampedFromNan.y in -1f..1f)
+
+        // 4. 生命周期暂停态复位与 TactileEngine 省电监听源码级校验
+        val paused = filter.resetOnLifecyclePause()
+        assertEquals(0f, paused.x, 0.0001f)
+        assertEquals(0f, paused.y, 0.0001f)
+
+        val tactileSrc = File("src/main/java/com/lifecamera/app/audio/TactileEngine.kt").readText()
+        assertTrue("rememberGyroTilt 必须接入 GyroTiltFilterContract", tactileSrc.contains("GyroTiltFilterContract.step("))
+        assertTrue("rememberGyroTilt 必须绑定 LocalLifecycleOwner", tactileSrc.contains("LocalLifecycleOwner.current"))
+        assertTrue("rememberGyroTilt 必须在 ON_PAUSE 反注册", tactileSrc.contains("Lifecycle.Event.ON_PAUSE"))
+        assertTrue("rememberGyroTilt 必须在 ON_STOP 反注册", tactileSrc.contains("Lifecycle.Event.ON_STOP"))
+        assertTrue("rememberGyroTilt 必须在 ON_RESUME 重新注册", tactileSrc.contains("Lifecycle.Event.ON_RESUME"))
+        assertTrue("rememberGyroTilt 必须调用 unregisterListener", tactileSrc.contains("unregisterListener(listener)"))
+    }
+
+    /** 提取以指定 `{` 索引开始的配对大括号代码块，用于静态审计绘制热路径零分配。 */
+    private fun extractBraceBlock(source: String, openBraceIndex: Int): String {
+        var depth = 0
+        var i = openBraceIndex
+        while (i < source.length) {
+            when (source[i]) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) return source.substring(openBraceIndex, i + 1)
+                }
+            }
+            i++
+        }
+        return source.substring(openBraceIndex)
+    }
 }
 
 /**

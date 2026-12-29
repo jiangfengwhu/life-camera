@@ -5,7 +5,7 @@ import android.os.Build
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -289,32 +289,37 @@ fun Modifier.cncObsidianChassis(
 ): Modifier = composed {
     val shader = remember { CncChassisShader.createRuntimeShaderOrNull() }
     val brush = remember(shader) { shader?.let(::ShaderBrush) }
-    drawBehind {
-        val w = size.width.coerceAtLeast(1f)
-        val h = size.height.coerceAtLeast(1f)
-        if (shader != null && brush != null) {
-            val rect = amberWellRectProvider()
-            shader.setFloatUniform("uResolution", w, h)
-            shader.setFloatUniform(
-                "uAmberWellRect",
-                rect.left,
-                rect.top,
-                rect.width.coerceAtLeast(0f),
-                rect.height.coerceAtLeast(0f),
-            )
-            shader.setFloatUniform("uAmberGlowIntensity", amberGlowIntensityProvider().coerceIn(0f, 1.35f))
-            shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
-            drawRect(brush = brush)
-        } else {
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF1E2025),
-                        Color(0xFF141519),
-                        Color(0xFF101114),
-                    ),
+    drawWithCache {
+        val fallbackBrush = if (brush == null) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFF1E2025),
+                    Color(0xFF141519),
+                    Color(0xFF101114),
                 ),
             )
+        } else {
+            null
+        }
+        onDrawBehind {
+            val w = size.width.coerceAtLeast(1f)
+            val h = size.height.coerceAtLeast(1f)
+            if (shader != null && brush != null) {
+                val rect = amberWellRectProvider()
+                shader.setFloatUniform("uResolution", w, h)
+                shader.setFloatUniform(
+                    "uAmberWellRect",
+                    rect.left,
+                    rect.top,
+                    rect.width.coerceAtLeast(0f),
+                    rect.height.coerceAtLeast(0f),
+                )
+                shader.setFloatUniform("uAmberGlowIntensity", amberGlowIntensityProvider().coerceIn(0f, 1.35f))
+                shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
+                drawRect(brush = brush)
+            } else if (fallbackBrush != null) {
+                drawRect(brush = fallbackBrush)
+            }
         }
     }
 }
@@ -330,7 +335,7 @@ fun Modifier.cncRecessedWell(
 ): Modifier = composed {
     val shader = remember { CncWellChamferShader.createRuntimeShaderOrNull() }
     val brush = remember(shader) { shader?.let(::ShaderBrush) }
-    drawBehind {
+    drawWithCache {
         val w = size.width.coerceAtLeast(1f)
         val h = size.height.coerceAtLeast(1f)
         val radiusPx = if (isCircle) {
@@ -338,32 +343,42 @@ fun Modifier.cncRecessedWell(
         } else {
             cornerRadius.toPx()
         }
-        if (shader != null && brush != null) {
-            shader.setFloatUniform("uResolution", w, h)
-            shader.setFloatUniform("uCornerRadius", radiusPx)
-            shader.setFloatUniform("uDepth", depth.coerceIn(0f, 1.2f))
-            shader.setFloatUniform("uWarmBounce", warmBounce.coerceIn(0f, 1f))
-            drawRect(brush = brush)
-        } else {
-            val cr = CornerRadius(radiusPx, radiusPx)
-            drawRoundRect(
-                color = Color(0xFF060408),
-                cornerRadius = cr,
-            )
-            drawRoundRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFF020004),
-                        Color(0xFF4A4852).copy(alpha = 0.55f),
-                    ),
-                    start = Offset.Zero,
-                    end = Offset(w, h),
+        val fallbackCr = CornerRadius(radiusPx, radiusPx)
+        val fallbackRimBrush = if (brush == null) {
+            Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF020004),
+                    Color(0xFF4A4852).copy(alpha = 0.55f),
                 ),
-                topLeft = Offset(0.5.dp.toPx(), 0.5.dp.toPx()),
-                size = Size((w - 1.dp.toPx()).coerceAtLeast(1f), (h - 1.dp.toPx()).coerceAtLeast(1f)),
-                cornerRadius = cr,
-                style = Stroke(width = 1.dp.toPx()),
+                start = Offset.Zero,
+                end = Offset(w, h),
             )
+        } else {
+            null
+        }
+        val insetPx = 0.5.dp.toPx()
+        val rimStroke = Stroke(width = 1.dp.toPx())
+        val rimSize = Size((w - 1.dp.toPx()).coerceAtLeast(1f), (h - 1.dp.toPx()).coerceAtLeast(1f))
+        onDrawBehind {
+            if (shader != null && brush != null) {
+                shader.setFloatUniform("uResolution", w, h)
+                shader.setFloatUniform("uCornerRadius", radiusPx)
+                shader.setFloatUniform("uDepth", depth.coerceIn(0f, 1.2f))
+                shader.setFloatUniform("uWarmBounce", warmBounce.coerceIn(0f, 1f))
+                drawRect(brush = brush)
+            } else if (fallbackRimBrush != null) {
+                drawRoundRect(
+                    color = Color(0xFF060408),
+                    cornerRadius = fallbackCr,
+                )
+                drawRoundRect(
+                    brush = fallbackRimBrush,
+                    topLeft = Offset(insetPx, insetPx),
+                    size = rimSize,
+                    cornerRadius = fallbackCr,
+                    style = rimStroke,
+                )
+            }
         }
     }
 }

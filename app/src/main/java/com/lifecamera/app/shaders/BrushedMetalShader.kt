@@ -5,7 +5,7 @@ import android.os.Build
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
@@ -266,14 +266,8 @@ fun Modifier.brushedMetalBackground(
 ): Modifier = composed {
     val shader = remember { BrushedMetalShader.createRuntimeShaderOrNull() }
     val brush = remember(shader) { shader?.let { ShaderBrush(it) } }
-    drawBehind {
-        if (shader != null && brush != null) {
-            shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-            shader.setFloatUniform("uMetalMode", finish.modeValue)
-            shader.setFloatUniform("uLightOffset", lightOffset)
-            shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
-            drawRect(brush = brush)
-        } else {
+    drawWithCache {
+        val fallbackBrush = if (brush == null) {
             val (dark, light) = when (finish) {
                 MetalFinish.GUNMETAL_TITANIUM -> Color(0xFFB3BAC7) to Color(0xFFEBF2FA)
                 MetalFinish.OBSIDIAN_STEEL -> Color(0xFFBABFC7) to Color(0xFFF0F2F7)
@@ -284,7 +278,20 @@ fun Modifier.brushedMetalBackground(
                 MetalFinish.SUNFLOWER_GOLD -> Color(0xFFDB8F03) to Color(0xFFFFE070)
                 MetalFinish.ELECTRIC_ORANGE -> Color(0xFFD63608) to Color(0xFFFF8042)
             }
-            drawRect(brush = Brush.verticalGradient(colors = listOf(light, dark)))
+            Brush.verticalGradient(colors = listOf(light, dark))
+        } else {
+            null
+        }
+        onDrawBehind {
+            if (shader != null && brush != null) {
+                shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+                shader.setFloatUniform("uMetalMode", finish.modeValue)
+                shader.setFloatUniform("uLightOffset", lightOffset)
+                shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
+                drawRect(brush = brush)
+            } else if (fallbackBrush != null) {
+                drawRect(brush = fallbackBrush)
+            }
         }
     }
 }

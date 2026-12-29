@@ -1,6 +1,7 @@
 package com.lifecamera.app.shaders
 
 import android.graphics.RuntimeShader
+import android.os.Build
 import org.intellij.lang.annotations.Language
 
 /**
@@ -539,5 +540,13 @@ object PhotoDissolveRebuildShader {
         return t * t * (3f - 2f * t)
     }
 
+    /** 判断当前系统版本是否支持 AGSL `RuntimeShader`（Android 13 / API 33+）。 */
+    fun isAgslSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        AgslRuntimeGuard.isAgslSupported(sdkInt)
+
     fun createRuntimeShader(): RuntimeShader = RuntimeShader(SOURCE)
+
+    /** API 33 以下安全回退构造入口：不支持时返回 `null`。 */
+    fun createRuntimeShaderOrNull(sdkInt: Int = Build.VERSION.SDK_INT): RuntimeShader? =
+        AgslRuntimeGuard.createRuntimeShaderOrNull(SOURCE, sdkInt)
 }

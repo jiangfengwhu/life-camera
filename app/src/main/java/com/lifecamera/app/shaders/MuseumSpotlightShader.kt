@@ -5,7 +5,7 @@ import android.os.Build
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -231,40 +231,44 @@ fun Modifier.museumSpotlightBackground(
 ): Modifier = composed {
     val shader = remember { MuseumSpotlightShader.createRuntimeShaderOrNull() }
     val brush = remember(shader) { shader?.let { ShaderBrush(it) } }
-    drawBehind {
-        if (shader != null && brush != null) {
-            shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-            shader.setFloatUniform("uTime", timeSeconds)
-            shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
-            shader.setFloatUniform("uDimAmount", dimAmount.coerceIn(0f, 0.65f))
-            shader.setFloatUniform("uStatusBarFraction", statusBarFraction.coerceIn(0f, 0.25f))
-            shader.setFloatUniform(
-                "uPictureRailFraction",
-                if (pictureRailFraction > 0.001f) {
-                    pictureRailFraction.coerceIn(
-                        MuseumSpotlightShader.MIN_PICTURE_RAIL_FRACTION,
-                        MuseumSpotlightShader.MAX_PICTURE_RAIL_FRACTION,
-                    )
-                } else {
-                    0f
-                },
-            )
-            drawRect(brush = brush)
-        } else {
-            // API 33 以下安全回退：柔和顶部体积聚光径向微晕，保护顶部星空纯黑
-            val dimScale = 1f - dimAmount.coerceIn(0f, 0.65f)
-            val center = Offset(size.width * (0.50f + tiltX.coerceIn(-1f, 1f) * 0.04f), size.height * 0.46f)
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFFE6D9C6).copy(alpha = 0.08f * dimScale),
-                        Color(0xFFC8D4E8).copy(alpha = 0.03f * dimScale),
-                        Color.Transparent,
-                    ),
-                    center = center,
-                    radius = size.minDimension * 0.65f,
+    drawWithCache {
+        val fallbackBrush = if (brush == null) {
+            Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFE6D9C6).copy(alpha = 0.08f),
+                    Color(0xFFC8D4E8).copy(alpha = 0.03f),
+                    Color.Transparent,
                 ),
+                center = Offset(size.width * 0.50f, size.height * 0.46f),
+                radius = (size.minDimension * 0.65f).coerceAtLeast(1f),
             )
+        } else {
+            null
+        }
+        onDrawBehind {
+            if (shader != null && brush != null) {
+                shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+                shader.setFloatUniform("uTime", timeSeconds)
+                shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
+                shader.setFloatUniform("uDimAmount", dimAmount.coerceIn(0f, 0.65f))
+                shader.setFloatUniform("uStatusBarFraction", statusBarFraction.coerceIn(0f, 0.25f))
+                shader.setFloatUniform(
+                    "uPictureRailFraction",
+                    if (pictureRailFraction > 0.001f) {
+                        pictureRailFraction.coerceIn(
+                            MuseumSpotlightShader.MIN_PICTURE_RAIL_FRACTION,
+                            MuseumSpotlightShader.MAX_PICTURE_RAIL_FRACTION,
+                        )
+                    } else {
+                        0f
+                    },
+                )
+                drawRect(brush = brush)
+            } else if (fallbackBrush != null) {
+                // API 33 以下安全回退：柔和顶部体积聚光径向微晕，保护顶部星空纯黑
+                val dimScale = (1f - dimAmount.coerceIn(0f, 0.65f)).coerceIn(0f, 1f)
+                drawRect(brush = fallbackBrush, alpha = dimScale)
+            }
         }
     }
 }

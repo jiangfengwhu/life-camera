@@ -746,6 +746,8 @@ internal fun DualSplitDividerSwapButton(
                 )
             },
     ) {
+        val arrowPath1 = remember { Path() }
+        val arrowPath2 = remember { Path() }
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
@@ -780,40 +782,36 @@ internal fun DualSplitDividerSwapButton(
                 // 上排向右箭头
                 val y1 = cy - offset
                 drawLine(arrowColor, Offset(cx - span, y1), Offset(cx + span, y1), sw, StrokeCap.Round)
-                val p1 = Path().apply {
-                    moveTo(cx + span - head, y1 - head)
-                    lineTo(cx + span, y1)
-                    lineTo(cx + span - head, y1 + head)
-                }
-                drawPath(p1, arrowColor, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                arrowPath1.reset()
+                arrowPath1.moveTo(cx + span - head, y1 - head)
+                arrowPath1.lineTo(cx + span, y1)
+                arrowPath1.lineTo(cx + span - head, y1 + head)
+                drawPath(arrowPath1, arrowColor, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 // 下排向左箭头
                 val y2 = cy + offset
                 drawLine(arrowColor, Offset(cx + span, y2), Offset(cx - span, y2), sw, StrokeCap.Round)
-                val p2 = Path().apply {
-                    moveTo(cx - span + head, y2 - head)
-                    lineTo(cx - span, y2)
-                    lineTo(cx - span + head, y2 + head)
-                }
-                drawPath(p2, arrowColor, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                arrowPath2.reset()
+                arrowPath2.moveTo(cx - span + head, y2 - head)
+                arrowPath2.lineTo(cx - span, y2)
+                arrowPath2.lineTo(cx - span + head, y2 + head)
+                drawPath(arrowPath2, arrowColor, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
             } else {
                 // 左列向上箭头
                 val x1 = cx - offset
                 drawLine(arrowColor, Offset(x1, cy + span), Offset(x1, cy - span), sw, StrokeCap.Round)
-                val p1 = Path().apply {
-                    moveTo(x1 - head, cy - span + head)
-                    lineTo(x1, cy - span)
-                    lineTo(x1 + head, cy - span + head)
-                }
-                drawPath(p1, arrowColor, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                arrowPath1.reset()
+                arrowPath1.moveTo(x1 - head, cy - span + head)
+                arrowPath1.lineTo(x1, cy - span)
+                arrowPath1.lineTo(x1 + head, cy - span + head)
+                drawPath(arrowPath1, arrowColor, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 // 右列向下箭头
                 val x2 = cx + offset
                 drawLine(arrowColor, Offset(x2, cy - span), Offset(x2, cy + span), sw, StrokeCap.Round)
-                val p2 = Path().apply {
-                    moveTo(x2 - head, cy + span - head)
-                    lineTo(x2, cy + span)
-                    lineTo(x2 + head, cy + span - head)
-                }
-                drawPath(p2, arrowColor, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                arrowPath2.reset()
+                arrowPath2.moveTo(x2 - head, cy + span - head)
+                arrowPath2.lineTo(x2, cy + span)
+                arrowPath2.lineTo(x2 + head, cy + span - head)
+                drawPath(arrowPath2, arrowColor, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
     }
