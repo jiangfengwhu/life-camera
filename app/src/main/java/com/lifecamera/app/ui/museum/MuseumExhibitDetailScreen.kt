@@ -44,10 +44,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,7 +79,7 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MomentDefinition
-import com.lifecamera.app.shaders.cottonPaperBackground
+import com.lifecamera.app.shaders.starlightHeadlinerBackground
 import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
@@ -85,22 +87,22 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val GalleryPaperBg = Color(0xFFFAF9F6)
-private val GalleryCardSurface = Color(0xFFFFFFFF)
-private val GalleryHairline = Color(0xFFEAE6DF)
-private val InkTitle = Color(0xFF1C1C1E)
-private val InkBody = Color(0xFF3A3A3C)
-private val InkMuted = Color(0xFF8A8884)
-private val InkPlaceholder = Color(0xFFB5B2AC)
+private val GalleryPaperBg = Color(0xFF070910)
+private val GalleryCardSurface = Color(0xFF121725)
+private val GalleryHairline = Color(0xFF252E44)
+private val InkTitle = Color(0xFFF6F7FB)
+private val InkBody = Color(0xFFD5DCE8)
+private val InkMuted = Color(0xFFA5AEBE)
+private val InkPlaceholder = Color(0xFF6E788D)
 private val AccentSunOrange = Color(0xFFFF6B3D)
-private val AccentSoftMint = Color(0xFF5AC8B8)
+private val AccentSoftMint = Color(0xFF4BE3C1)
 private val AccentMistBlue = Color(0xFF7FB2E5)
 private val AccentSakuraPink = Color(0xFFF2A2B4)
 
 /**
- * 详情页 3 款日韩小清新画框/卡纸氛围色（原木奶油 / 纯白极简 / 薄荷海盐）：
- * 同时联动 3D 画框材质、卡纸纸面色温、页面柔雾底色与画册胶片色带，
- * 让每张照片都像首尔/东京小众咖啡馆摄影画册。
+ * 详情页 3 款星夜质感画框/卡纸氛围色（星夜胡桃木 / 极简冷白卡纸 / 月光薄荷）：
+ * 同时联动 3D 画框材质、卡纸纸面色温、星空柔雾洗色与画册胶片色带，
+ * 让每张照片都在深邃星空暗幕下呈现高定美术馆展陈质感。
  */
 enum class ExhibitMatTheme(
     val key: String,
@@ -114,33 +116,33 @@ enum class ExhibitMatTheme(
 ) {
     CREAM_OAK(
         key = MemoryRecord.MAT_THEME_CREAM_OAK,
-        displayLabel = "原木奶油",
+        displayLabel = "星夜胡桃木",
         frameStyle = MuseumFrameStyle.WALNUT,
-        swatchColor = Color(0xFFD6B995),
-        matTint = Color(0xFFFFF8EE),
-        matWarmth = 0.09f,
-        pageTint = Color(0xFFFAF7F1),
-        ribbonColors = listOf(Color(0xFFFF6B3D), Color(0xFFFFD166), Color(0xFFF2A2B4)),
+        swatchColor = Color(0xFF8C6440),
+        matTint = Color(0xFF1A171C),
+        matWarmth = 0.08f,
+        pageTint = Color(0xFF12101A),
+        ribbonColors = listOf(Color(0xFFFF6B3D), Color(0xFFFFE4A8), Color(0xFFF2A2B4)),
     ),
     PURE_MINIMAL(
         key = MemoryRecord.MAT_THEME_PURE_MINIMAL,
-        displayLabel = "纯白极简",
+        displayLabel = "极简冷白卡纸",
         frameStyle = MuseumFrameStyle.MATTE_EBONY,
-        swatchColor = Color(0xFF252629),
-        matTint = Color(0xFFFFFFFF),
+        swatchColor = Color(0xFFE6ECF5),
+        matTint = Color(0xFFF2F5FA),
         matWarmth = 0.0f,
-        pageTint = Color(0xFFFAFAFC),
-        ribbonColors = listOf(Color(0xFF1C1C1E), Color(0xFF7FB2E5), Color(0xFF5AC8B8)),
+        pageTint = Color(0xFF0A0F1C),
+        ribbonColors = listOf(Color(0xFFCFE4FF), Color(0xFF7FB2E5), Color(0xFF4BE3C1)),
     ),
     MINT_SALT(
         key = MemoryRecord.MAT_THEME_MINT_SALT,
-        displayLabel = "薄荷海盐",
+        displayLabel = "月光薄荷",
         frameStyle = MuseumFrameStyle.BRUSHED_BRONZE,
-        swatchColor = Color(0xFF7DD3C4),
-        matTint = Color(0xFFE7F5F2),
+        swatchColor = Color(0xFF4BE3C1),
+        matTint = Color(0xFF122126),
         matWarmth = -0.02f,
-        pageTint = Color(0xFFF2F8F6),
-        ribbonColors = listOf(Color(0xFF5AC8B8), Color(0xFF7FB2E5), Color(0xFFFFD166)),
+        pageTint = Color(0xFF09151B),
+        ribbonColors = listOf(Color(0xFF4BE3C1), Color(0xFFCFE4FF), Color(0xFFFFE4A8)),
     );
 
     companion object {
@@ -461,18 +463,28 @@ fun MuseumExhibitDetailScreen(
         label = "detail_top_spacer_dp",
     )
 
+    var timeSeconds by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val startNanos = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                timeSeconds = ((now - startNanos) / 1_000_000_000.0).toFloat()
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            // 清透日光奶油白艺术画册纸底纹 + 氛围色柔和洗色（如日光漫过画纸般顺滑过渡）
-            .cottonPaperBackground(
+            // 劳斯莱斯星空顶丝绒暗幕 + 氛围色柔和洗色
+            .starlightHeadlinerBackground(
+                timeSeconds = timeSeconds,
                 tiltX = tiltX,
                 tiltY = tiltY,
-                warmth = animatedMatWarmth.coerceAtLeast(0f),
-                deboss = 0.04f,
+                dimAmount = 0.06f,
             )
             .drawBehind {
-                drawRect(color = animatedPageTint.copy(alpha = 0.42f))
+                drawRect(color = animatedPageTint.copy(alpha = 0.28f))
             },
     ) {
         Column(
@@ -679,7 +691,7 @@ private fun MuseumExhibitTopBar(
                 .clip(actionShape)
                 .then(
                     if (isEditing) {
-                        Modifier.background(InkTitle)
+                        Modifier.background(AccentSunOrange)
                     } else {
                         Modifier
                             .background(GalleryCardSurface)
@@ -718,7 +730,7 @@ private fun EditorialLayoutSegmentedToggle(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .clip(containerShape)
-            .background(Color(0xFFF0EEE9))
+            .background(Color(0xFF0E1320))
             .border(0.8.dp, GalleryHairline, containerShape)
             .padding(3.dp),
     ) {
@@ -744,7 +756,7 @@ private fun SegmentedOptionChip(
 ) {
     val chipShape = RoundedCornerShape(999.dp)
     val bgColor by animateColorAsState(
-        targetValue = if (selected) Color.White else Color.Transparent,
+        targetValue = if (selected) Color(0xFF20283D) else Color.Transparent,
         animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "segment_bg_$label",
     )
@@ -806,12 +818,12 @@ private fun ExhibitMatThemeSelectorRow(
             val pressScale = remember(theme.key) { Animatable(1f) }
             val chipShape = RoundedCornerShape(999.dp)
             val chipBg by animateColorAsState(
-                targetValue = if (selected) Color.White else Color(0xFFF3F1EC).copy(alpha = 0.85f),
+                targetValue = if (selected) Color(0xFF1D2538) else Color(0xFF101522).copy(alpha = 0.88f),
                 animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
                 label = "theme_chip_bg_${theme.key}",
             )
             val chipBorder by animateColorAsState(
-                targetValue = if (selected) InkTitle.copy(alpha = 0.78f) else GalleryHairline,
+                targetValue = if (selected) AccentSoftMint.copy(alpha = 0.72f) else GalleryHairline,
                 animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
                 label = "theme_chip_border_${theme.key}",
             )
@@ -858,7 +870,7 @@ private fun ExhibitMatThemeSelectorRow(
                         .size(10.dp)
                         .clip(CircleShape)
                         .background(theme.swatchColor)
-                        .border(0.8.dp, Color.Black.copy(alpha = 0.10f), CircleShape),
+                        .border(0.8.dp, Color.White.copy(alpha = 0.25f), CircleShape),
                 )
                 Text(
                     text = theme.displayLabel,
@@ -1272,8 +1284,8 @@ fun VerticalCuratorialText(
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color(0xFFFFFFFF),
-                                        (matTintOverride ?: matTheme.matTint).copy(alpha = 0.88f),
+                                        Color(0xFF182032),
+                                        Color(0xFF111624),
                                     )
                                 )
                             )
@@ -1366,8 +1378,8 @@ fun VerticalCuratorialText(
                             .height(10.dp)
                             .graphicsLayer { rotationZ = -3.2f }
                             .clip(RoundedCornerShape(2.5.dp))
-                            .background(accentSecondary.copy(alpha = 0.34f))
-                            .border(0.5.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(2.5.dp)),
+                            .background(accentSecondary.copy(alpha = 0.30f))
+                            .border(0.5.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(2.5.dp)),
                     )
                 }
             }
@@ -1615,7 +1627,7 @@ private fun MuseumExhibitEditorCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(999.dp))
-                .background(InkTitle)
+                .background(AccentSunOrange)
                 .pointerInput(Unit) {
                     detectTapGestures { onDone() }
                 }
@@ -1638,7 +1650,7 @@ private fun MuseumExhibitEditorCard(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(999.dp))
                     .background(
-                        if (confirmDeleteArmed) Color(0xFFFFEFEA) else Color.Transparent,
+                        if (confirmDeleteArmed) Color(0xFF2D1519) else Color.Transparent,
                     )
                     .pointerInput(confirmDeleteArmed, onDelete) {
                         detectTapGestures {
@@ -1653,7 +1665,7 @@ private fun MuseumExhibitEditorCard(
             ) {
                 Text(
                     text = if (confirmDeleteArmed) "再点一次移除这张照片" else "移除照片",
-                    color = if (confirmDeleteArmed) Color(0xFFD93B2B) else InkMuted,
+                    color = if (confirmDeleteArmed) Color(0xFFFF7A6B) else InkMuted,
                     fontWeight = if (confirmDeleteArmed) FontWeight.SemiBold else FontWeight.Medium,
                     fontSize = 12.sp,
                     letterSpacing = 0.4.sp,

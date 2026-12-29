@@ -452,6 +452,7 @@ fun SculptedShutterAssembly(
 fun RecessedCircularWell(
     modifier: Modifier = Modifier,
     wellPadding: Dp = 7.dp,
+    darkVelvet: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
@@ -462,67 +463,129 @@ fun RecessedCircularWell(
             .drawBehind {
                 val r = size.minDimension * 0.5f
                 val center = Offset(size.width * 0.5f, size.height * 0.5f)
-                // 1. 槽底温润日光奶白微凹底面
-                drawCircle(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFFEEECE5),
-                            Color(0xFFF6F4EE),
-                            Color(0xFFFFFEFB),
+                if (darkVelvet) {
+                    // 暗色天鹅绒星空下沉圆槽（衬托 3D 金属与宝石徽章璀璨光泽）
+                    drawCircle(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFF070A12),
+                                Color(0xFF0E1422),
+                                Color(0xFF151D30),
+                            ),
+                            start = Offset(size.width * 0.10f, size.height * 0.10f),
+                            end = Offset(size.width * 0.90f, size.height * 0.90f),
                         ),
-                        start = Offset(size.width * 0.10f, size.height * 0.10f),
-                        end = Offset(size.width * 0.90f, size.height * 0.90f),
-                    ),
-                    radius = r,
-                    center = center,
-                )
-                // 2. 偏心径向渐变：中心偏向右下方，使左上内缘呈现暖中性灰轻柔内阴影
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Transparent,
-                            0.64f to Color.Transparent,
-                            0.85f to Color(0xFFD9D3C7).copy(alpha = 0.36f),
-                            1.0f to Color(0xFFBEB7A9).copy(alpha = 0.24f),
+                        radius = r,
+                        center = center,
+                    )
+                    // 左上深邃内凹暗影
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.62f to Color.Transparent,
+                                0.85f to Color(0xFF020409).copy(alpha = 0.65f),
+                                1.0f to Color(0xFF000000).copy(alpha = 0.78f),
+                            ),
+                            center = Offset(size.width * 0.58f, size.height * 0.58f),
+                            radius = r * 1.12f,
                         ),
-                        center = Offset(size.width * 0.57f, size.height * 0.57f),
-                        radius = r * 1.12f,
-                    ),
-                    radius = r,
-                    center = center,
-                )
-                // 3. 反向偏心暖白柔光承光晕：右下内壁呈现通透奶油柔光边
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Transparent,
-                            0.66f to Color.Transparent,
-                            0.88f to Color(0xFFFFFDF9).copy(alpha = 0.62f),
-                            1.0f to Color.White.copy(alpha = 0.94f),
+                        radius = r,
+                        center = center,
+                    )
+                    // 右下星光银蓝微弱承光内缘
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.68f to Color.Transparent,
+                                0.89f to Color(0xFFCFE4FF).copy(alpha = 0.12f),
+                                1.0f to Color(0xFFFFF8EB).copy(alpha = 0.24f),
+                            ),
+                            center = Offset(size.width * 0.42f, size.height * 0.42f),
+                            radius = r * 1.10f,
                         ),
-                        center = Offset(size.width * 0.42f, size.height * 0.42f),
-                        radius = r * 1.10f,
-                    ),
-                    radius = r,
-                    center = center,
-                )
-                // 4. 柔和完整 360° 温润奶白亚克力内描边
-                val rimStroke = 1.4.dp.toPx()
-                drawCircle(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFFD4CEC2).copy(alpha = 0.44f),
-                            Color(0xFFE8E4DA).copy(alpha = 0.30f),
-                            Color(0xFFFFFDF9).copy(alpha = 0.76f),
-                            Color.White.copy(alpha = 0.98f),
+                        radius = r,
+                        center = center,
+                    )
+                    val rimStroke = 1.2.dp.toPx()
+                    drawCircle(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFF05070D).copy(alpha = 0.85f),
+                                Color(0xFF202A42).copy(alpha = 0.55f),
+                                Color(0xFF47577A).copy(alpha = 0.48f),
+                            ),
+                            start = Offset(size.width * 0.12f, size.height * 0.12f),
+                            end = Offset(size.width * 0.88f, size.height * 0.88f),
                         ),
-                        start = Offset(size.width * 0.12f, size.height * 0.12f),
-                        end = Offset(size.width * 0.88f, size.height * 0.88f),
-                    ),
-                    radius = r - rimStroke * 0.5f,
-                    center = center,
-                    style = Stroke(width = rimStroke),
-                )
+                        radius = r - rimStroke * 0.5f,
+                        center = center,
+                        style = Stroke(width = rimStroke),
+                    )
+                } else {
+                    // 1. 槽底温润日光奶白微凹底面
+                    drawCircle(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFFEEECE5),
+                                Color(0xFFF6F4EE),
+                                Color(0xFFFFFEFB),
+                            ),
+                            start = Offset(size.width * 0.10f, size.height * 0.10f),
+                            end = Offset(size.width * 0.90f, size.height * 0.90f),
+                        ),
+                        radius = r,
+                        center = center,
+                    )
+                    // 2. 偏心径向渐变：中心偏向右下方，使左上内缘呈现暖中性灰轻柔内阴影
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.64f to Color.Transparent,
+                                0.85f to Color(0xFFD9D3C7).copy(alpha = 0.36f),
+                                1.0f to Color(0xFFBEB7A9).copy(alpha = 0.24f),
+                            ),
+                            center = Offset(size.width * 0.57f, size.height * 0.57f),
+                            radius = r * 1.12f,
+                        ),
+                        radius = r,
+                        center = center,
+                    )
+                    // 3. 反向偏心暖白柔光承光晕：右下内壁呈现通透奶油柔光边
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.66f to Color.Transparent,
+                                0.88f to Color(0xFFFFFDF9).copy(alpha = 0.62f),
+                                1.0f to Color.White.copy(alpha = 0.94f),
+                            ),
+                            center = Offset(size.width * 0.42f, size.height * 0.42f),
+                            radius = r * 1.10f,
+                        ),
+                        radius = r,
+                        center = center,
+                    )
+                    // 4. 柔和完整 360° 温润奶白亚克力内描边
+                    val rimStroke = 1.4.dp.toPx()
+                    drawCircle(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFFD4CEC2).copy(alpha = 0.44f),
+                                Color(0xFFE8E4DA).copy(alpha = 0.30f),
+                                Color(0xFFFFFDF9).copy(alpha = 0.76f),
+                                Color.White.copy(alpha = 0.98f),
+                            ),
+                            start = Offset(size.width * 0.12f, size.height * 0.12f),
+                            end = Offset(size.width * 0.88f, size.height * 0.88f),
+                        ),
+                        radius = r - rimStroke * 0.5f,
+                        center = center,
+                        style = Stroke(width = rimStroke),
+                    )
+                }
             }
             .padding(wellPadding),
         content = content,

@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MomentDefinition
+import com.lifecamera.app.shaders.DarkroomDevelopShader
 import com.lifecamera.app.shaders.PaperFiberShader
 import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.theme.LifeFonts
@@ -60,6 +61,8 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * 画框外围柔和环境投射阴影的多段平滑高斯/二次衰减参数：
@@ -95,25 +98,25 @@ enum class MuseumFrameStyle(
     val miterSeam: Color,
 ) {
     WALNUT(
-        litFace = Color(0xFFD6B995),
-        midFace = Color(0xFFC2A07A),
-        shadeFace = Color(0xFF9F7E59),
-        grainTint = Color(0xFF7D6040),
-        miterSeam = Color(0xFF8A6B49),
+        litFace = Color(0xFF8C6446),
+        midFace = Color(0xFF63442E),
+        shadeFace = Color(0xFF3E291B),
+        grainTint = Color(0xFF2B1B11),
+        miterSeam = Color(0xFF28180E),
     ),
     MATTE_EBONY(
-        litFace = Color(0xFF3A3B3E),
-        midFace = Color(0xFF252629),
-        shadeFace = Color(0xFF18191B),
-        grainTint = Color(0xFF101113),
-        miterSeam = Color(0xFF0E0F11),
+        litFace = Color(0xFF3C4354),
+        midFace = Color(0xFF252A36),
+        shadeFace = Color(0xFF151822),
+        grainTint = Color(0xFF0E1018),
+        miterSeam = Color(0xFF0A0C12),
     ),
     BRUSHED_BRONZE(
-        litFace = Color(0xFFE5DFD5),
-        midFace = Color(0xFFD1C9BC),
-        shadeFace = Color(0xFFB3AA9C),
-        grainTint = Color(0xFF8E8577),
-        miterSeam = Color(0xFF988F82),
+        litFace = Color(0xFFA7B8C4),
+        midFace = Color(0xFF7D90A0),
+        shadeFace = Color(0xFF566775),
+        grainTint = Color(0xFF3A4754),
+        miterSeam = Color(0xFF384552),
     ),
 }
 
@@ -140,6 +143,8 @@ fun MuseumArtworkFrame(
     widthFraction: Float = 0.84f,
     matTintColor: Color? = null,
     matWarmth: Float = 0.06f,
+    developProgress: Float = 1f,
+    developTimeSeconds: Float = 0f,
     onArtworkClick: ((MemoryRecord) -> Unit)? = null,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
@@ -168,9 +173,17 @@ fun MuseumArtworkFrame(
         Modifier
     }
 
-    // 轻量 AGSL 无酸棉纸纤维着色器（替代每帧 CPU 数百次点阵循环）
+    // 轻量 AGSL 无酸棉纸纤维着色器 + 画框内显影波着色器
     val matPaperShader = remember { PaperFiberShader.createRuntimeShader() }
     val matPaperBrush = remember(matPaperShader) { ShaderBrush(matPaperShader) }
+    val developShader = remember { DarkroomDevelopShader.createRuntimeShader() }
+    val developBrush = remember(developShader) { ShaderBrush(developShader) }
+    val clampedDevelop = developProgress.coerceIn(0f, 1f)
+    val developHaloStrength = if (clampedDevelop < 0.999f) {
+        sin(clampedDevelop * PI).toFloat().coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
     // 柔和日光色值插值：切换相框材质/氛围色时 3D 框线五色面温润过渡，绝不生硬跳变
     val frameColorSpec = remember { tween<Color>(durationMillis = 420, easing = FastOutSlowInEasing) }
@@ -233,13 +246,30 @@ fun MuseumArtworkFrame(
                     )
                 }
 
-                // 1C. 贴墙近距接触影（AO 紧贴画框四周背缘）
+                // 1C. 贴墙近距接触影（AO 紧贴画框四周背缘）+ 显影波星空外缘柔光呼应
                 drawRoundRect(
-                    color = Color(0xFF1E2024).copy(alpha = 0.16f),
-                    topLeft = Offset(-1.2.dp.toPx(), 2.5.dp.toPx()),
-                    size = Size(w + 2.4.dp.toPx(), h + 3.dp.toPx()),
+                    color = Color(0xFF02040A).copy(alpha = 0.56f),
+                    topLeft = Offset(-1.5.dp.toPx(), 3.dp.toPx()),
+                    size = Size(w + 3.dp.toPx(), h + 4.dp.toPx()),
                     cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
                 )
+                if (developHaloStrength > 0.01f) {
+                    val glowPad = 14.dp.toPx()
+                    drawRoundRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFFCFE4FF).copy(alpha = 0.30f * developHaloStrength),
+                                Color(0xFFFFE4A8).copy(alpha = 0.14f * developHaloStrength),
+                                Color.Transparent,
+                            ),
+                            center = Offset(w * 0.5f, h * 0.5f),
+                            radius = maxOf(w, h) * 0.72f,
+                        ),
+                        topLeft = Offset(-glowPad, -glowPad),
+                        size = Size(w + glowPad * 2f, h + glowPad * 2f),
+                        cornerRadius = CornerRadius(18.dp.toPx(), 18.dp.toPx()),
+                    )
+                }
             }
             .graphicsLayer {
                 // 极克制的陀螺仪 3D 微倾，与墙面定向投影和玻璃斜光反光形成物理闭环
@@ -500,8 +530,35 @@ fun MuseumArtworkFrame(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
+                // 首页 3D 画框内直接播放 AGSL 显影波动画（从朦胧星雾/未显影胶片态自下而上清晰浮现）
+                if (clampedDevelop < 0.999f) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        developShader.setFloatUniform(
+                            "uResolution",
+                            size.width.coerceAtLeast(1f),
+                            size.height.coerceAtLeast(1f),
+                        )
+                        developShader.setFloatUniform("uTime", developTimeSeconds)
+                        developShader.setFloatUniform("uProgress", clampedDevelop)
+                        developShader.setFloatUniform("uExposure", 0f)
+                        developShader.setFloatUniform("uMode", 1f)
+                        drawRect(brush = developBrush)
+                        // 叠加柔和星空午夜雾感，与劳斯莱斯星空顶浑然一体
+                        val starMistAlpha = ((1f - clampedDevelop) * 0.42f).coerceIn(0f, 0.42f)
+                        if (starMistAlpha > 0.005f) {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFF0D111C).copy(alpha = starMistAlpha * 0.55f),
+                                        Color(0xFF1B243A).copy(alpha = starMistAlpha),
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                }
             } else {
-                // 空展厅态（严格零内置样片）：精致亚麻画布肌理与策展引导
+                // 空展厅态（严格零内置样片）：深邃星空绒画布肌理与引导
                 EmptyLinenCanvas(modifier = Modifier.fillMaxSize())
             }
 
@@ -553,11 +610,11 @@ fun MuseumArtworkFrame(
 private fun EmptyLinenCanvas(modifier: Modifier = Modifier) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.background(Color(0xFFF6F5F1)),
+        modifier = modifier.background(Color(0xFF0E1320)),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val step = 14.dp.toPx()
-            val dotColor = Color(0xFFD2D0C8).copy(alpha = 0.42f)
+            val dotColor = Color(0xFFCFE4FF).copy(alpha = 0.14f)
             var y = step
             while (y < size.height) {
                 var x = step
@@ -567,16 +624,16 @@ private fun EmptyLinenCanvas(modifier: Modifier = Modifier) {
                 }
                 y += step
             }
-            // 中央极简现代取景准星 + 日光橘小圆点
+            // 中央极简现代取景准星 + 电光珊瑚橙小圆点
             val cx = size.width * 0.5f
             val cy = size.height * 0.36f
             val arm = 10.dp.toPx()
             val stroke = 1.2.dp.toPx()
-            val accent = Color(0xFF9A9892).copy(alpha = 0.55f)
+            val accent = Color(0xFFA5AEBE).copy(alpha = 0.52f)
             drawCircle(accent, radius = 19.dp.toPx(), center = Offset(cx, cy), style = Stroke(width = stroke))
             drawLine(accent, Offset(cx - arm * 0.5f, cy), Offset(cx + arm * 0.5f, cy), stroke, cap = StrokeCap.Round)
             drawLine(accent, Offset(cx, cy - arm * 0.5f), Offset(cx, cy + arm * 0.5f), stroke, cap = StrokeCap.Round)
-            drawCircle(Color(0xFFFF6B3D), radius = 2.6.dp.toPx(), center = Offset(cx + 13.5.dp.toPx(), cy - 13.5.dp.toPx()))
+            drawCircle(Color(0xFFFF6B3D), radius = 2.8.dp.toPx(), center = Offset(cx + 13.5.dp.toPx(), cy - 13.5.dp.toPx()))
         }
 
         Column(
@@ -587,7 +644,7 @@ private fun EmptyLinenCanvas(modifier: Modifier = Modifier) {
             Spacer(modifier = Modifier.height(54.dp))
             Text(
                 text = "照片墙还空着呢",
-                color = Color(0xFF2C2C2E),
+                color = Color(0xFFF6F7FB),
                 fontWeight = FontWeight.Medium,
                 fontSize = 15.sp,
                 letterSpacing = 0.6.sp,
@@ -596,7 +653,7 @@ private fun EmptyLinenCanvas(modifier: Modifier = Modifier) {
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "下拉屏幕，马上拍一张吧 ✨",
-                color = Color(0xFF8A8884),
+                color = Color(0xFFA5AEBE),
                 fontSize = 12.sp,
                 letterSpacing = 0.3.sp,
                 textAlign = TextAlign.Center,
@@ -606,8 +663,8 @@ private fun EmptyLinenCanvas(modifier: Modifier = Modifier) {
 }
 
 /**
- * 现代画廊奶白亚克力照片铭牌（MuseumBrassPlaque）：
- * - 位于画框正下方居中，清爽奶白亚克力/浅香槟细边质感 + 极简多巴胺微色点 + 等宽胶片信息（如 `2026.12.29 · 35MM`）
+ * 暗色星空通透玻璃照片铭牌（MuseumBrassPlaque）：
+ * - 位于画框正下方居中，深邃午夜玻璃质感 + 星光银蓝细边 + 电光珊瑚橙/星光薄荷青微色点 + 等宽胶片信息
  * - 右侧嵌一枚 1:1 正圆 3D PBR `MedallionCoin`（仅在存在关联徽章时展示）
  */
 @Composable
@@ -637,31 +694,31 @@ fun MuseumBrassPlaque(
         modifier = modifier
             .clip(plaqueShape)
             .drawBehind {
-                // 清爽柔光悬浮底影
+                // 星空深邃悬浮底影
                 drawRoundRect(
-                    color = Color(0xFF202226).copy(alpha = 0.08f),
+                    color = Color(0xFF02040A).copy(alpha = 0.45f),
                     topLeft = Offset(0f, 2.dp.toPx()),
                     size = size,
                     cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
                 )
-                // 轻透奶白亚克力渐变底板
+                // 通透午夜暗色玻璃底板
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFFFFFFFF).copy(alpha = 0.96f),
-                            Color(0xFFFAF8F4).copy(alpha = 0.94f),
+                            Color(0xFF171E30).copy(alpha = 0.88f),
+                            Color(0xFF0F1422).copy(alpha = 0.92f),
                         ),
                         startY = 0f,
                         endY = size.height,
                     ),
                     cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
                 )
-                // 精致浅香槟银描边
+                // 星光冰蓝高光细描边
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.95f),
-                            Color(0xFFE3DDD2),
+                            Color(0xFFCFE4FF).copy(alpha = 0.28f),
+                            Color(0xFF28324A).copy(alpha = 0.72f),
                         ),
                     ),
                     cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
@@ -675,10 +732,10 @@ fun MuseumBrassPlaque(
                 bottom = 8.dp,
             ),
     ) {
-        // 极简多巴胺胶片微色点（日光橘 / 淡薄荷）
+        // 电光珊瑚橙 / 星光薄荷青微色点
         Canvas(modifier = Modifier.size(6.dp)) {
             drawCircle(
-                color = if (moment != null) Color(0xFFFF6B3D) else Color(0xFF6BCBB8),
+                color = if (moment != null) Color(0xFFFF6B3D) else Color(0xFF4BE3C1),
                 radius = size.minDimension * 0.5f,
             )
         }
@@ -689,7 +746,7 @@ fun MuseumBrassPlaque(
         ) {
             Text(
                 text = plaqueText,
-                color = Color(0xFF222224),
+                color = Color(0xFFF6F7FB),
                 fontFamily = LifeFonts.TechMono,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 11.sp,
@@ -709,7 +766,7 @@ fun MuseumBrassPlaque(
                 Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = subtitle,
-                    color = Color(0xFF72706B),
+                    color = Color(0xFFA5AEBE),
                     fontWeight = FontWeight.Medium,
                     fontSize = 11.sp,
                     letterSpacing = 0.3.sp,
