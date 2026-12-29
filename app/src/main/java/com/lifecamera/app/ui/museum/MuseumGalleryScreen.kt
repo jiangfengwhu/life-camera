@@ -75,6 +75,7 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MomentDefinition
+import com.lifecamera.app.shaders.curvedGalleryWallOverlay
 import com.lifecamera.app.shaders.starlightHeadlinerBackground
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.Job
@@ -206,6 +207,14 @@ fun MuseumGalleryScreen(
             }
             .starlightHeadlinerBackground(
                 timeSeconds = timeSeconds,
+                tiltX = tiltX,
+                tiltY = tiltY,
+                dimAmount = dimAmount,
+                developGlow = activeDevelopGlow,
+            )
+            // 环形弯曲实体展墙建筑空间层（位于纯黑星空穹顶之下，墙面立柱拼缝与圆柱画框同角速度旋转）
+            .curvedGalleryWallOverlay(
+                wallPhase = scrollPosition.value,
                 tiltX = tiltX,
                 tiltY = tiltY,
                 dimAmount = dimAmount,
@@ -487,6 +496,8 @@ fun MuseumGalleryScreen(
                                 .graphicsLayer {
                                     cameraDistance = CylindricalWallPhysics.CAMERA_DISTANCE_FACTOR * density.density
                                     translationX = tx + if (memories.size <= 1) singleOverscrollX.value else 0f
+                                    // 沿环形弯曲墙面自然下沉少许透视弧度，让左右画框紧密贴合弯曲展墙
+                                    translationY = absDelta * absDelta * 7.dp.toPx()
                                     rotationY = rotY
                                     scaleX = scale
                                     scaleY = scale
@@ -699,14 +710,14 @@ private fun MuseumBrassDotPagination(
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF171F32).copy(alpha = 0.88f),
-                            Color(0xFF0E1320).copy(alpha = 0.86f),
+                            Color(0xFF15161B).copy(alpha = 0.88f),
+                            Color(0xFF0A0B0F).copy(alpha = 0.90f),
                         ),
                     ),
                     cornerRadius = CornerRadius(r, r),
                 )
                 drawRoundRect(
-                    color = Color(0xFF2D3854).copy(alpha = 0.85f),
+                    color = Color(0xFF282A33).copy(alpha = 0.85f),
                     cornerRadius = CornerRadius(r, r),
                     style = Stroke(width = 0.9.dp.toPx()),
                 )
@@ -752,7 +763,7 @@ private fun MuseumBrassDotPagination(
                         )
                     } else {
                         drawCircle(
-                            color = Color(0xFF47536E).copy(alpha = 0.82f),
+                            color = Color(0xFF454854).copy(alpha = 0.82f),
                             radius = size.minDimension * 0.46f,
                         )
                     }
@@ -783,7 +794,7 @@ private fun MuseumTopPullHandle(
         Canvas(modifier = Modifier.size(width = 40.dp, height = 4.dp)) {
             val r = size.height * 0.5f
             drawRoundRect(
-                color = Color(0xFF4E5975),
+                color = Color(0xFF4C4F5A),
                 cornerRadius = CornerRadius(r, r),
             )
         }
@@ -863,8 +874,8 @@ private fun MuseumHeaderBrassBadgePill(
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF192236).copy(alpha = 0.92f),
-                            Color(0xFF101625).copy(alpha = 0.92f),
+                            Color(0xFF16171C).copy(alpha = 0.92f),
+                            Color(0xFF0B0C10).copy(alpha = 0.94f),
                         ),
                     ),
                     cornerRadius = CornerRadius(r, r),
@@ -877,7 +888,7 @@ private fun MuseumHeaderBrassBadgePill(
                     )
                 }
                 drawRoundRect(
-                    color = if (glow > 0.05f) Color(0xFFFF7A45).copy(alpha = 0.85f) else Color(0xFF313D5A),
+                    color = if (glow > 0.05f) Color(0xFFFF7A45).copy(alpha = 0.85f) else Color(0xFF2B2D36),
                     cornerRadius = CornerRadius(r, r),
                     style = Stroke(width = 1.dp.toPx()),
                 )
@@ -956,8 +967,8 @@ private fun DevelopingStarlightBadge(
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF1A243A).copy(alpha = 0.90f),
-                            Color(0xFF101727).copy(alpha = 0.92f),
+                            Color(0xFF16171D).copy(alpha = 0.92f),
+                            Color(0xFF0C0D12).copy(alpha = 0.94f),
                         ),
                     ),
                     cornerRadius = CornerRadius(r, r),
@@ -1054,7 +1065,7 @@ internal object CylindricalWallPhysics {
     const val CAMERA_DISTANCE_FACTOR: Float = 14f
     const val FLING_VELOCITY_THRESHOLD_PX: Float = 480f
 
-    val DEPTH_DIM_COLOR: Color = Color(0xFF070910)
+    val DEPTH_DIM_COLOR: Color = Color(0xFF020204)
 
     val SnapSpring = spring<Float>(
         dampingRatio = 0.86f,

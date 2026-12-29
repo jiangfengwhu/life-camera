@@ -342,7 +342,7 @@ fun LifeCameraRoot() {
     }
 
     val pullRangePx = remember(context) {
-        (context.resources.displayMetrics.heightPixels * 0.405f).coerceAtLeast(240f)
+        (context.resources.displayMetrics.heightPixels * 0.415f).coerceAtLeast(240f)
     }
     val screenDensity = remember(context) {
         context.resources.displayMetrics.density.coerceAtLeast(1f)

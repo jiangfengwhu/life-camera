@@ -9,12 +9,12 @@ import androidx.compose.ui.graphics.ShaderBrush
 import org.intellij.lang.annotations.Language
 
 /**
- * 劳斯莱斯星空顶（Rolls-Royce Starlight Headliner）旗舰级暗色 AGSL 着色器：
+ * 劳斯莱斯星空顶（Rolls-Royce Starlight Headliner）旗舰级纯黑夜空 AGSL 着色器：
  * - 严守 Android 13+ AGSL 生产红线：minSdk = 33、零 dFdx/dFdy、严格 Premultiplied Alpha；
- * - 深邃丝绒午夜底色：#070910 → #0D111C 径向深空渐变，彻底告别刺眼白底；
- * - 三层光纤微星点阵（主星、次星、微尘光纤点），带极克制的随机呼吸闪烁：
- *   - 暖白星光 #FFF8EB、冰蓝星辉 #CFE4FF、极少量香槟金星芒 #FFE4A8；
- * - 画面上方柔和汇聚穹顶聚光辉光，随陀螺仪 uTilt 产生细腻空间视差；
+ * - 极深纯黑 / 黑曜石夜空基底（#010102 → #040407），绝不发灰、绝不偏廉价藏蓝；
+ * - 三层极细针尖级光纤星点（稀疏、有层次的 3 种微尺寸）：
+ *   - 主体微暖白 #FFF9EE 与极淡冷星白 #EEF4FF，极少量点缀克制香槟金 #F6DFB0；
+ * - 极克制柔和的呼吸微闪与顶部微弱穹顶聚光氛围，随陀螺仪 uTilt 产生细腻空间视差；
  * - 支持 uDevelopGlow 在首页画框内显影波播放时让外围星空聚光轻轻呼应点亮；
  * - 加入 8-bit 有序微抖动（1.0 / 255.0）彻底消除暗色渐变色带。
  */
@@ -40,7 +40,7 @@ object StarlightHeadlinerShader {
             return float2(n, m);
         }
 
-        // 单层光纤星点场：返回 (亮度, 色温随机值)
+        // 单层针尖级光纤星点场：返回 (亮度, 色温随机值)
         float2 starFiberLayer(
             float2 aspectUv,
             float gridScale,
@@ -58,29 +58,30 @@ object StarlightHeadlinerShader {
             if (rnd < densityThreshold) {
                 return float2(0.0, 0.0);
             }
-            float2 jitter = (hash22(cell + float2(seed * 2.1, seed * 0.7)) - 0.5) * 0.68;
+            float2 jitter = (hash22(cell + float2(seed * 2.1, seed * 0.7)) - 0.5) * 0.72;
             float d = length(local - jitter);
 
-            // 极克制的呼吸闪烁（保底亮度 0.62，绝不刺眼频闪）
-            float phase = rnd * 37.0 + hash21(cell + float2(7.3, 13.7)) * 11.0;
-            float twinkle = 0.62 + 0.38 * sin(time * (twinkleSpeed + rnd * 0.85) + phase);
+            // 极柔和克制的贵族呼吸闪烁（保底亮度 0.78，绝不浮夸频闪）
+            float phase = rnd * 43.0 + hash21(cell + float2(7.3, 13.7)) * 13.0;
+            float twinkle = 0.78 + 0.22 * sin(time * (twinkleSpeed + rnd * 0.42) + phase);
 
-            float core = exp(-pow(d / max(coreSize, 0.004), 2.0));
-            float halo = exp(-pow(d / max(haloSize, 0.010), 2.0)) * 0.32;
+            // 针尖光纤实心核心 + 极收敛光学微晕
+            float core = exp(-pow(d / max(coreSize, 0.003), 2.2));
+            float halo = exp(-pow(d / max(haloSize, 0.008), 2.0)) * 0.22;
             float intensity = (core + halo) * twinkle;
             float colorKey = hash21(cell + float2(31.7, seed * 3.1));
             return float2(intensity, colorKey);
         }
 
-        // 劳斯莱斯星空顶三色微星光谱：暖白 #FFF8EB / 冰蓝 #CFE4FF / 极少量香槟金 #FFE4A8
+        // 劳斯莱斯星空顶光纤光谱：主体微暖白 #FFF9EE / 极淡冷星白 #EEF4FF / 极少量克制香槟金 #F6DFB0
         float3 sampleStarColor(float colorKey) {
-            float3 warmWhite = float3(1.000, 0.973, 0.922);     // #FFF8EB
-            float3 iceBlue = float3(0.812, 0.894, 1.000);       // #CFE4FF
-            float3 champagneGold = float3(1.000, 0.894, 0.659); // #FFE4A8
-            if (colorKey > 0.88) {
+            float3 warmWhite = float3(1.000, 0.976, 0.933);     // #FFF9EE
+            float3 coolStarWhite = float3(0.933, 0.957, 1.000); // #EEF4FF
+            float3 champagneGold = float3(0.965, 0.875, 0.690); // #F6DFB0
+            if (colorKey > 0.94) {
                 return champagneGold;
             }
-            return mix(warmWhite, iceBlue, smoothstep(0.35, 0.78, colorKey));
+            return mix(warmWhite, coolStarWhite, smoothstep(0.42, 0.86, colorKey));
         }
 
         half4 main(float2 fragCoord) {
@@ -88,84 +89,86 @@ object StarlightHeadlinerShader {
             float2 uv = fragCoord / res;
             float aspect = res.x / res.y;
 
-            // 1. 深邃丝绒午夜底色（#070910 -> #0D111C 径向深空渐变）
-            float3 voidBlack = float3(0.0275, 0.0353, 0.0627);    // #070910
-            float3 midnightVelvet = float3(0.0510, 0.0667, 0.1098); // #0D111C
-            float3 domeHaloTint = float3(0.118, 0.155, 0.245);
+            // 1. 真正深邃高级的纯黑 / 极深黑曜石基底（#010102 -> #040407，零蓝灰脏感）
+            float3 pureObsidian = float3(0.0039, 0.0039, 0.0078); // #010102
+            float3 deepCanopy = float3(0.0157, 0.0157, 0.0275);   // #040407
+            float3 domeSheenTint = float3(0.028, 0.027, 0.034);   // 极克制中性微光
 
-            float2 domeCenter = float2(0.50 + uTilt.x * 0.055, 0.16 + uTilt.y * 0.030);
-            float2 domeVec = (uv - domeCenter) * float2(1.05, 0.82);
+            float2 domeCenter = float2(0.50 + uTilt.x * 0.045, 0.08 + uTilt.y * 0.022);
+            float2 domeVec = (uv - domeCenter) * float2(1.08, 1.15);
             float domeDist = length(domeVec);
-            float radialGlow = exp(-domeDist * domeDist * 2.15);
+            float radialDome = exp(-domeDist * domeDist * 2.85);
 
-            float3 col = mix(voidBlack, midnightVelvet, clamp(radialGlow * 0.95 + (1.0 - uv.y) * 0.22, 0.0, 1.0));
+            float3 col = mix(pureObsidian, deepCanopy, clamp(radialDome * 0.88, 0.0, 1.0));
 
-            // 顶部穹顶柔和聚光辉光（随陀螺仪微倾轻盈漂移）
-            float2 lampVec = (uv - float2(0.50 + uTilt.x * 0.070, -0.04 + uTilt.y * 0.025)) * float2(1.25, 1.0);
-            float canopyBeam = exp(-dot(lampVec, lampVec) * 2.4) * smoothstep(0.95, 0.0, uv.y);
-            col += domeHaloTint * (canopyBeam * 0.42);
+            // 顶部极克制高级穹顶微弱聚光氛围（随陀螺仪轻轻漂移）
+            float2 lampVec = (uv - float2(0.50 + uTilt.x * 0.060, -0.05 + uTilt.y * 0.020)) * float2(1.35, 1.25);
+            float canopyBeam = exp(-dot(lampVec, lampVec) * 3.1) * smoothstep(0.62, 0.0, uv.y);
+            col += domeSheenTint * (canopyBeam * 0.36);
 
-            // 中央画框背后微弱星云承托光 + 显影波呼应辉光（uDevelopGlow）
-            float2 frameCenter = float2(0.50 + uTilt.x * 0.035, 0.48 + uTilt.y * 0.025);
-            float2 frameVec = (uv - frameCenter) * float2(1.45, 1.15);
-            float frameAura = exp(-dot(frameVec, frameVec) * 2.2);
+            // 显影波呼应微光（仅在 uDevelopGlow > 0 时于画框外围轻轻点亮，平时零多余蓝光）
             float devBoost = clamp(uDevelopGlow, 0.0, 1.0);
-            col += float3(0.145, 0.185, 0.285) * (frameAura * (0.14 + devBoost * 0.46));
-            col += float3(1.000, 0.894, 0.659) * (frameAura * devBoost * 0.085);
+            if (devBoost > 0.001) {
+                float2 frameCenter = float2(0.50 + uTilt.x * 0.030, 0.48 + uTilt.y * 0.020);
+                float2 frameVec = (uv - frameCenter) * float2(1.50, 1.20);
+                float frameAura = exp(-dot(frameVec, frameVec) * 2.4);
+                col += float3(0.110, 0.118, 0.145) * (frameAura * devBoost * 0.34);
+                col += float3(0.965, 0.875, 0.690) * (frameAura * devBoost * 0.065);
+            }
 
-            // 2. 三层光纤微光星点（带陀螺仪分层深度视差）
+            // 2. 三层针尖级光纤微光星点（稀疏有层次，带极细腻陀螺仪视差）
             float2 aspectUv = float2(uv.x * aspect, uv.y);
-            float2 parallaxFar = uTilt * float2(0.008, 0.006);
-            float2 parallaxMid = uTilt * float2(0.016, 0.012);
-            float2 parallaxNear = uTilt * float2(0.024, 0.018);
+            float2 parallaxFar = uTilt * float2(0.006, 0.004);
+            float2 parallaxMid = uTilt * float2(0.012, 0.009);
+            float2 parallaxNear = uTilt * float2(0.018, 0.013);
 
-            // 穹顶星点密度在画面中上部略更饱满，底部自然克制留白
-            float canopyWeight = mix(0.52, 1.0, smoothstep(1.05, 0.08, uv.y));
+            // 穹顶星空主要集中于中上部，向下进入展墙区域自然隐退克制
+            float canopyWeight = mix(0.18, 1.0, smoothstep(0.78, 0.04, uv.y));
 
-            // 2A. 主星光纤点（稀疏、明亮、带柔光星晕）
+            // 2A. 主光纤点（极稀疏、清亮针尖、克制微晕）
             float2 primaryStar = starFiberLayer(
                 aspectUv + parallaxNear,
-                10.5,
-                0.865,
-                0.034,
-                0.135,
-                0.75,
+                11.5,
+                0.922,
+                0.017,
+                0.056,
+                0.42,
                 uTime,
                 3.17
             );
-            // 2B. 次星光纤点（中等密度、细腻通透）
+            // 2B. 次光纤点（细针尖、柔和通透）
             float2 secondaryStar = starFiberLayer(
                 aspectUv + parallaxMid,
-                19.0,
-                0.805,
-                0.028,
-                0.095,
-                1.05,
+                21.0,
+                0.885,
+                0.013,
+                0.038,
+                0.62,
                 uTime,
                 11.43
             );
-            // 2C. 微尘光纤星点（细密如真丝绒星空顶）
+            // 2C. 极微光纤尘点（隐约点缀纯黑天幕）
             float2 microFiber = starFiberLayer(
                 aspectUv + parallaxFar,
-                34.0,
-                0.760,
-                0.024,
-                0.068,
-                1.35,
+                36.0,
+                0.865,
+                0.010,
+                0.025,
+                0.85,
                 uTime,
                 27.91
             );
 
             float3 starAccum = float3(0.0);
-            starAccum += sampleStarColor(primaryStar.y) * (primaryStar.x * 0.88);
-            starAccum += sampleStarColor(secondaryStar.y) * (secondaryStar.x * 0.56);
-            starAccum += sampleStarColor(microFiber.y) * (microFiber.x * 0.30);
+            starAccum += sampleStarColor(primaryStar.y) * (primaryStar.x * 0.92);
+            starAccum += sampleStarColor(secondaryStar.y) * (secondaryStar.x * 0.54);
+            starAccum += sampleStarColor(microFiber.y) * (microFiber.x * 0.28);
 
-            col += starAccum * canopyWeight * (1.0 + devBoost * 0.25);
+            col += starAccum * canopyWeight * (1.0 + devBoost * 0.22);
 
-            // 3. 四周极细腻丝绒暗角 + 下拉相机时的自然压暗 + 8-bit 有序微抖动
-            float edgeDist = length((uv - float2(0.5, 0.48)) * float2(1.15, 1.05));
-            col *= (1.0 - smoothstep(0.55, 1.20, edgeDist) * 0.28);
+            // 3. 四周极细腻黑曜石暗角 + 下拉相机时的自然压暗 + 8-bit 有序微抖动
+            float edgeDist = length((uv - float2(0.5, 0.45)) * float2(1.18, 1.06));
+            col *= (1.0 - smoothstep(0.52, 1.18, edgeDist) * 0.34);
 
             float dim = clamp(uDimAmount, 0.0, 0.65);
             col *= (1.0 - dim);

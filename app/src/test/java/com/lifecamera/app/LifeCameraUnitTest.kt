@@ -1654,15 +1654,14 @@ class LifeCameraUnitTest {
         assertEquals(240f, contract.STAGE2_FULL_DRAG_RANGE_DP, 0.001f)
         assertEquals(750f, contract.STAGE2_FLICK_VELOCITY_THRESHOLD_PX, 0.001f)
 
-        // 2. 低于阈值提示「继续下拉切专业相机」，达到/超过 80dp 切换为「松手进入专业相机 ✨」
+        // 2. 底部仅保留极简短横条 indicator，绝不显示「继续下拉切专业相机 / 松手进入专业相机」文字提示
+        assertFalse(contract.SHOW_PULL_HINT_TEXT)
         assertFalse(contract.hasReachedProThreshold(0f))
         assertFalse(contract.hasReachedProThreshold(79.5f))
-        assertEquals("继续下拉切专业相机", contract.computeHintText(40f))
         assertEquals(0.5f, contract.computeThresholdRatio(40f), 0.001f)
 
         assertTrue(contract.hasReachedProThreshold(80f))
         assertTrue(contract.hasReachedProThreshold(140f))
-        assertEquals("松手进入专业相机 ✨", contract.computeHintText(80f))
         assertEquals(1.0f, contract.computeThresholdRatio(120f), 0.001f)
 
         // 3. 跨阈值触觉阻尼咔哒仅在穿越 80dp 时双向触发
@@ -1829,6 +1828,100 @@ class LifeCameraUnitTest {
         assertTrue("应包含 8-bit 抖动防色带处理", src.contains("dither"))
         assertFalse("严禁出现 dFdx 导数函数", src.contains("dFdx"))
         assertFalse("严禁出现 dFdy 导数函数", src.contains("dFdy"))
+    }
+
+    @Test
+    fun curvedGalleryWallShaderFollowsAgslProductionContract() {
+        val src = com.lifecamera.app.shaders.CurvedGalleryWallShader.SOURCE
+        assertTrue(src.contains("uniform float2 uResolution;"))
+        assertTrue(src.contains("uniform float uWallPhase;"))
+        assertTrue(src.contains("uniform float2 uTilt;"))
+        assertTrue(src.contains("uniform float uDimAmount;"))
+        assertTrue(src.contains("uniform float uDevelopGlow;"))
+        assertTrue(src.contains("half4 main(float2 fragCoord)"))
+        assertTrue("应包含 Premultiplied Alpha 输出", src.contains("premulRgb"))
+        assertTrue("应包含 8-bit 抖动防色带处理", src.contains("dither"))
+        assertFalse("严禁出现 dFdx 导数函数", src.contains("dFdx"))
+        assertFalse("严禁出现 dFdy 导数函数", src.contains("dFdy"))
+    }
+
+    @Test
+    fun picoDismissGestureContractCoversFullScreenHotzoneAndThresholds() {
+        val contract = com.lifecamera.app.ui.camera.PicoDismissGestureContract
+        val screenH = 2400f
+
+        // 1. 全屏任意纵向坐标（取景区、按钮区、拉手条、下方展厅区域）均处于向上收回热区内
+        assertTrue(contract.isPointInDismissHotzone(touchY = 0f, screenHeightPx = screenH))
+        assertTrue(contract.isPointInDismissHotzone(touchY = 260f, screenHeightPx = screenH))
+        assertTrue(contract.isPointInDismissHotzone(touchY = 820f, screenHeightPx = screenH))
+        assertTrue(contract.isPointInDismissHotzone(touchY = 1800f, screenHeightPx = screenH))
+        assertTrue(contract.isPointInDismissHotzone(touchY = screenH, screenHeightPx = screenH))
+        assertFalse(contract.isPointInDismissHotzone(touchY = -10f, screenHeightPx = screenH))
+
+        // 2. 上滑过阈值或轻快上甩均可收回，轻微误触或向下取消则保持展开
+        assertFalse(contract.shouldDismissPico(currentOpenProgress = 0.85f, velocityYPxPerSec = -120f))
+        assertTrue(contract.shouldDismissPico(currentOpenProgress = 0.72f, velocityYPxPerSec = 0f))
+        assertTrue(contract.shouldDismissPico(currentOpenProgress = 0.92f, velocityYPxPerSec = -500f))
+        assertFalse(contract.shouldDismissPico(currentOpenProgress = 0.70f, velocityYPxPerSec = 320f))
+    }
+
+    @Test
+    fun proZoomSliderContractAndSessionZoomClampingWorkContinuouslyAndSafely() {
+        val slider = com.lifecamera.app.ui.camera.ProZoomSliderContract
+        val minZ = 0.5f
+        val maxZ = 5.0f
+
+        // 1. 对数焦段映射可逆且严格单调递增
+        assertEquals(0f, slider.progressFromRatio(minZ, minZ, maxZ), 0.001f)
+        assertEquals(1f, slider.progressFromRatio(maxZ, minZ, maxZ), 0.001f)
+        assertEquals(minZ, slider.ratioFromProgress(0f, minZ, maxZ), 0.001f)
+        assertEquals(maxZ, slider.ratioFromProgress(1f, minZ, maxZ), 0.001f)
+        val p2x = slider.progressFromRatio(2.0f, minZ, maxZ)
+        assertEquals(2.0f, slider.ratioFromProgress(p2x, minZ, maxZ), 0.01f)
+
+        // 2. 向上滑动（totalDeltaYPx < 0）放大变焦倍数，向下滑动缩小，并钳位在合法边界内
+        val p1x = slider.progressFromRatio(1.0f, minZ, maxZ)
+        val zoomedIn = slider.applyVerticalDrag(
+            startProgress = p1x,
+            totalDeltaYPx = -120f,
+            travelPx = 240f,
+            minZoom = minZ,
+            maxZoom = maxZ,
+        )
+        assertTrue("向上拖拽应平滑增大变焦倍数: $zoomedIn", zoomedIn > 1.8f && zoomedIn <= maxZ)
+        val zoomedOut = slider.applyVerticalDrag(
+            startProgress = p2x,
+            totalDeltaYPx = 120f,
+            travelPx = 240f,
+            minZoom = minZ,
+            maxZoom = maxZ,
+        )
+        assertTrue("向下拖拽应平滑减小变焦倍数: $zoomedOut", zoomedOut < 1.2f && zoomedOut >= minZ)
+        assertEquals(maxZ, slider.applyVerticalDrag(0.9f, -500f, 240f, minZ, maxZ), 0.001f)
+        assertEquals(minZ, slider.applyVerticalDrag(0.1f, 500f, 240f, minZ, maxZ), 0.001f)
+
+        // 3. 触觉刻度跨越检测（每 0.1× 桶或关键焦段档位）
+        assertFalse(slider.didCrossTactileTick(1.00f, 1.02f))
+        assertTrue(slider.didCrossTactileTick(1.02f, 1.14f))
+        assertTrue(slider.didCrossTactileTick(1.96f, 2.02f))
+
+        // 4. CameraHardwareSession 硬件变焦安全钳位与单摄/模拟器降级不卡死
+        val singleLensSession = com.lifecamera.app.ui.camera.CameraHardwareSession(initialHasPermission = true)
+        singleLensSession.configureHardwareZoomRange(minZoom = 1.0f, maxZoom = 1.0f)
+        assertEquals(1.0f..5.0f, singleLensSession.zoomRange)
+        assertEquals(1.0f..1.0f, singleLensSession.hardwareZoomRange)
+        singleLensSession.updateZoom(2.4f)
+        assertEquals(2.4f, singleLensSession.zoomRatio, 0.001f)
+        assertEquals("2.4×", singleLensSession.currentZoomLabel())
+
+        // 单摄仅支持 1×..4× 时，循环切档应在 [1×, 2×] 间正常切换，不会卡在 0.5×
+        val teleSession = com.lifecamera.app.ui.camera.CameraHardwareSession(initialHasPermission = true)
+        teleSession.configureHardwareZoomRange(minZoom = 1.0f, maxZoom = 4.0f)
+        assertEquals("1×", teleSession.currentZoomLabel())
+        teleSession.cycleZoomPreset(1)
+        assertEquals("2×", teleSession.currentZoomLabel())
+        teleSession.cycleZoomPreset(1)
+        assertEquals("1×", teleSession.currentZoomLabel())
     }
 
     @Test

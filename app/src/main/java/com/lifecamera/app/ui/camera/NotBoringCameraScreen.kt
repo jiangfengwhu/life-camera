@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,8 @@ import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
@@ -614,83 +617,208 @@ internal fun ProMechanicalFlashSwitch(
 }
 
 /**
- * 底部左侧竖向焦段滑槽（0.5× / 1× / 2× / 5×，150–167ms）：
- * - 支持点击循环与槽内上下拖拽
- * - ZoomTrackSlideSpring 驱动滑帽移动并叠加速度驱动的轻微挤压形变（scaleX = 1 - 0.04*v, scaleY = 1 + 0.04*v）
- * - 回调方向（+1 放大 / -1 缩小）联动取景玻璃触发 OpticalLensBounceSpring
+ * 专业相机竖向变焦滑槽纯数学映射与钳位契约（支持 JVM 单测校验）：
+ * - 采用人眼感知均匀的对数映射（0.5× → 1× → 2× → 4× 等距感），避免高倍端过快、低倍端过慢；
+ * - 拖拽位移 deltaY（向上为负 = 放大，向下为正 = 缩小）直接按滑轨有效行程线性映射至进度 [0, 1]；
+ * - 兼容单镜头/模拟器退化区间（maxZoom <= minZoom + 0.05f 时自动安全钳位绝不 NaN 或卡死）。
+ */
+internal object ProZoomSliderContract {
+    val KEY_DETENT_RATIOS: List<Float> = listOf(0.5f, 1.0f, 2.0f, 3.0f, 5.0f)
+
+    fun progressFromRatio(
+        ratio: Float,
+        minZoom: Float,
+        maxZoom: Float,
+    ): Float {
+        val safeMin = minZoom.coerceAtLeast(0.1f)
+        val safeMax = maxZoom.coerceAtLeast(safeMin)
+        if (safeMax <= safeMin + 0.01f) return 0f
+        val clamped = ratio.coerceIn(safeMin, safeMax)
+        val logSpan = ln((safeMax / safeMin).toDouble())
+        if (logSpan <= 1e-6) return 0f
+        return (ln((clamped / safeMin).toDouble()) / logSpan).toFloat().coerceIn(0f, 1f)
+    }
+
+    fun ratioFromProgress(
+        progress: Float,
+        minZoom: Float,
+        maxZoom: Float,
+    ): Float {
+        val safeMin = minZoom.coerceAtLeast(0.1f)
+        val safeMax = maxZoom.coerceAtLeast(safeMin)
+        val t = progress.coerceIn(0f, 1f)
+        if (safeMax <= safeMin + 0.01f) return safeMin
+        val raw = safeMin * (safeMax / safeMin).toDouble().pow(t.toDouble()).toFloat()
+        return raw.coerceIn(safeMin, safeMax)
+    }
+
+    fun applyVerticalDrag(
+        startProgress: Float,
+        totalDeltaYPx: Float,
+        travelPx: Float,
+        minZoom: Float,
+        maxZoom: Float,
+    ): Float {
+        val safeTravel = travelPx.coerceAtLeast(1f)
+        // 向上拖拽（totalDeltaYPx < 0）增大变焦倍数，向下拖拽减小变焦倍数
+        val nextProgress = (startProgress - totalDeltaYPx / safeTravel).coerceIn(0f, 1f)
+        return ratioFromProgress(nextProgress, minZoom, maxZoom)
+    }
+
+    fun didCrossTactileTick(prevRatio: Float, currentRatio: Float): Boolean {
+        val prevBucket = (prevRatio * 10f).roundToInt()
+        val curBucket = (currentRatio * 10f).roundToInt()
+        if (prevBucket != curBucket) return true
+        return KEY_DETENT_RATIOS.any { detent ->
+            (prevRatio < detent && currentRatio >= detent) ||
+                (prevRatio > detent && currentRatio <= detent)
+        }
+    }
+}
+
+/**
+ * 底部左侧竖向焦段滑槽（连续跟手变焦 + 短按切档）：
+ * - 单一 `awaitEachGesture` 手势通道：超过微阈值的纵向拖拽立即 `change.consume()`，防止被外层容器吞噬；
+ * - 实时按对数曲线连续映射变焦倍数（0.5× ~ 5.0× 或设备真实 `zoomRange`），1:1 驱动滑帽与 CameraX `setZoomRatio`；
+ * - 拖拽时联动左侧瞬态变焦刻度 HUD 与 0.1× 细腻触觉咔哒；短按滑槽仍支持快捷档位循环并触发取景玻璃微弹。
  */
 @Composable
 internal fun ProVerticalZoomSlider(
     width: Dp,
     height: Dp,
     zoomRatio: Float,
+    zoomRange: ClosedFloatingPointRange<Float>,
     zoomLabel: String,
     interactive: Boolean = true,
+    tactile: TactileEngine,
+    onZoomChange: (Float) -> Unit,
     onStep: (Int) -> Unit,
+    onDragActiveChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    // 将当前焦段映射为 4 档归一化槽位（0 = 底部 0.5×，1 = 顶部 5×）
-    val targetSlot = remember(zoomRatio) {
-        val presets = CameraHardwareSession.ZOOM_PRESETS
-        var nearest = 1
-        var best = Float.MAX_VALUE
-        for (i in presets.indices) {
-            val d = abs(presets[i] - zoomRatio)
-            if (d < best) {
-                best = d
-                nearest = i
-            }
-        }
-        nearest.toFloat() / (presets.size - 1).toFloat()
-    }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val targetSlot = ProZoomSliderContract.progressFromRatio(
+        ratio = zoomRatio,
+        minZoom = zoomRange.start,
+        maxZoom = zoomRange.endInclusive,
+    )
 
     val slideAnim = remember { Animatable(targetSlot) }
-    LaunchedEffect(targetSlot) {
-        slideAnim.animateTo(
-            targetValue = targetSlot,
-            animationSpec = CameraMotionTokens.ZoomTrackSlideSpring,
-        )
+    var isDragging by remember { mutableStateOf(false) }
+
+    val latestZoomRatio by rememberUpdatedState(zoomRatio)
+    val latestZoomRange by rememberUpdatedState(zoomRange)
+    val latestOnZoomChange by rememberUpdatedState(onZoomChange)
+    val latestOnStep by rememberUpdatedState(onStep)
+    val latestOnDragActiveChanged by rememberUpdatedState(onDragActiveChanged)
+
+    LaunchedEffect(targetSlot, isDragging) {
+        if (!isDragging) {
+            slideAnim.animateTo(
+                targetValue = targetSlot,
+                animationSpec = CameraMotionTokens.ZoomTrackSlideSpring,
+            )
+        }
+    }
+
+    val knobDiameter = width - 8.dp
+    val travelPx = with(density) {
+        val innerH = (height - 8.dp).toPx()
+        val knobPx = knobDiameter.toPx()
+        (innerH - knobPx - 4.dp.toPx()).coerceAtLeast(36.dp.toPx())
     }
 
     Box(
         modifier = modifier
             .size(width = width, height = height)
             .cncRecessedWell(cornerRadius = width * 0.5f, depth = 1.0f)
-            .pointerInput(interactive) {
+            .pointerInput(interactive, travelPx) {
                 if (!interactive) return@pointerInput
-                detectTapGestures { onStep(1) }
-            }
-            .pointerInput(interactive) {
-                if (!interactive) return@pointerInput
-                var accum = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { accum = 0f },
-                    onVerticalDrag = { _, dy ->
-                        accum += dy
-                        if (accum < -24f) {
-                            onStep(1)
-                            accum = 0f
-                        } else if (accum > 24f) {
-                            onStep(-1)
-                            accum = 0f
+                val dragThresholdPx = (viewConfiguration.touchSlop * 0.42f).coerceAtLeast(6f)
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var lockedDrag = false
+                    val range = latestZoomRange
+                    val startProgress = ProZoomSliderContract.progressFromRatio(
+                        ratio = latestZoomRatio,
+                        minZoom = range.start,
+                        maxZoom = range.endInclusive,
+                    )
+                    var lastAppliedRatio = latestZoomRatio
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null || !change.pressed) {
+                            if (lockedDrag) {
+                                isDragging = false
+                                latestOnDragActiveChanged(false)
+                            } else if (abs(totalDx) <= viewConfiguration.touchSlop &&
+                                abs(totalDy) <= viewConfiguration.touchSlop
+                            ) {
+                                latestOnStep(1)
+                            }
+                            break
                         }
-                    },
-                )
+
+                        val delta = change.position - change.previousPosition
+                        totalDx += delta.x
+                        totalDy += delta.y
+
+                        if (!lockedDrag) {
+                            if (abs(totalDy) > dragThresholdPx && abs(totalDy) >= abs(totalDx) * 0.75f) {
+                                lockedDrag = true
+                                isDragging = true
+                                latestOnDragActiveChanged(true)
+                                change.consume()
+                            } else if (abs(totalDx) > viewConfiguration.touchSlop && abs(totalDx) > abs(totalDy) * 1.35f) {
+                                break
+                            }
+                        }
+
+                        if (lockedDrag) {
+                            change.consume()
+                            val activeRange = latestZoomRange
+                            val nextRatio = ProZoomSliderContract.applyVerticalDrag(
+                                startProgress = startProgress,
+                                totalDeltaYPx = totalDy,
+                                travelPx = travelPx,
+                                minZoom = activeRange.start,
+                                maxZoom = activeRange.endInclusive,
+                            )
+                            val nextProgress = ProZoomSliderContract.progressFromRatio(
+                                ratio = nextRatio,
+                                minZoom = activeRange.start,
+                                maxZoom = activeRange.endInclusive,
+                            )
+                            scope.launch { slideAnim.snapTo(nextProgress) }
+                            if (ProZoomSliderContract.didCrossTactileTick(lastAppliedRatio, nextRatio)) {
+                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.45f)
+                            }
+                            lastAppliedRatio = nextRatio
+                            latestOnZoomChange(nextRatio)
+                        }
+                    }
+                }
             },
     ) {
-        // 跑道槽内腔与上半槽居中 1 枚克制银白定位点（#B5B2B6）
+        // 跑道槽内腔精细刻度点（底部/中部/顶部清晰视觉导轨，提示可上下连续滑动）
         Canvas(modifier = Modifier.fillMaxSize()) {
             val dotX = size.width * 0.5f
-            val dotY = size.height * 0.25f
-            drawCircle(
-                color = ProPalette.ZoomDotLight.copy(alpha = 0.78f),
-                radius = 2.0.dp.toPx(),
-                center = Offset(dotX, dotY),
-            )
+            val fractions = floatArrayOf(0.20f, 0.38f, 0.56f, 0.74f)
+            for (f in fractions) {
+                drawCircle(
+                    color = ProPalette.ZoomDotLight.copy(alpha = if (isDragging) 0.86f else 0.55f),
+                    radius = if (f == 0.20f) 2.0.dp.toPx() else 1.25.dp.toPx(),
+                    center = Offset(dotX, size.height * f),
+                )
+            }
         }
 
         // 精密车削石墨滑帽（独立 graphicsLayer 渲染期读取 slideAnim.value & slideAnim.velocity 叠加挤压形变）
-        val knobDiameter = width - 8.dp
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -711,15 +839,15 @@ internal fun ProVerticalZoomSlider(
                     scaleX = sx
                     scaleY = sy
                 }
-                .machinedGraphiteCap(),
+                .machinedGraphiteCap(highlighted = isDragging),
         ) {
             Text(
                 text = zoomLabel,
-                color = Color.White,
+                color = if (isDragging) ProPalette.AmberGoldHud else Color.White,
                 fontFamily = LifeFonts.TechMono,
                 fontWeight = FontWeight.ExtraBold,
-                fontSize = if (zoomLabel.length >= 4) 16.sp else 17.sp,
-                letterSpacing = if (zoomLabel.length >= 4) (-0.2).sp else 0.4.sp,
+                fontSize = if (zoomLabel.length >= 4) 15.sp else 17.sp,
+                letterSpacing = if (zoomLabel.length >= 4) (-0.3).sp else 0.4.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 softWrap = false,
@@ -1051,6 +1179,80 @@ internal fun ProVerticalEvRulerHud(
             fontFamily = LifeFonts.TechMono,
             fontWeight = FontWeight.SemiBold,
             fontSize = 9.sp,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
+    }
+}
+
+/**
+ * 左侧竖向瞬态变焦刻度尺（焦段滑槽滑动时弹显，停手 200ms 后 180ms 退隐）。
+ */
+@Composable
+internal fun ProVerticalZoomRulerHud(
+    zoomRatio: Float,
+    zoomRange: ClosedFloatingPointRange<Float>,
+    zoomLabel: String,
+    progressProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val activeFrac = ProZoomSliderContract.progressFromRatio(
+        ratio = zoomRatio,
+        minZoom = zoomRange.start,
+        maxZoom = zoomRange.endInclusive,
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .graphicsLayer {
+                val p = progressProvider().coerceIn(0f, 1f)
+                val s = 0.88f + 0.12f * p
+                scaleX = s
+                scaleY = s
+                translationX = (1f - p) * -28f
+                alpha = p
+            }
+            .clip(RoundedCornerShape(10.dp))
+            .background(ProPalette.CncWellDeep.copy(alpha = 0.88f))
+            .border(0.8.dp, ProPalette.AmberGoldHud.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 7.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = "ZOOM",
+            color = ProPalette.AmberGoldHud,
+            fontFamily = LifeFonts.TechMono,
+            fontWeight = FontWeight.Bold,
+            fontSize = 8.5.sp,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Canvas(modifier = Modifier.size(width = 18.dp, height = 84.dp)) {
+            val total = 13
+            val activeIdx = ((1f - activeFrac) * (total - 1)).roundToInt().coerceIn(0, total - 1)
+            val stepY = size.height / (total - 1)
+            for (i in 0 until total) {
+                val y = i * stepY
+                val isMajor = i == 0 || i == total - 1 || i == total / 2
+                val isActive = i == activeIdx
+                val w = when {
+                    isActive -> size.width
+                    isMajor -> size.width * 0.72f
+                    else -> size.width * 0.42f
+                }
+                drawLine(
+                    color = if (isActive) ProPalette.AmberGoldHud else Color.White.copy(alpha = 0.42f),
+                    start = Offset(0f, y),
+                    end = Offset(w, y),
+                    strokeWidth = if (isActive) 2.dp.toPx() else 1.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = zoomLabel,
+            color = ProPalette.AmberGoldHud,
+            fontFamily = LifeFonts.TechMono,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 9.5.sp,
             style = TextStyle(fontFeatureSettings = "tnum"),
         )
     }

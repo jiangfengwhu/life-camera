@@ -45,29 +45,29 @@ object LifeFonts {
 }
 
 /**
- * 劳斯莱斯星空顶（Rolls-Royce Starlight Headliner）旗舰暗色色板：
- * - 深邃丝绒午夜底色（#070910 → #0D111C）与通透暗色玻璃面板（#121725 / #171E30）
- * - 高对比度年轻星光文字（主标题星光白 #F6F7FB，次级银灰 #A5AEBE）
+ * 劳斯莱斯星空顶（Rolls-Royce Starlight Headliner）旗舰纯黑暗色色板：
+ * - 极深纯黑 / 黑曜石基底（#010102 → #040407）与克制炭黑玻璃面板（#0B0B0F / #101116）
+ * - 高对比度清晰星光文字（主标题星光白 #F6F7FB，次级银灰 #A5AEBE）
  * - 点缀活力电光珊瑚橙（#FF6B3D）与星光薄荷青（#4BE3C1），与朱红 Pico Cam 及黑曜石专业相机天然融合
  */
 object LifeColors {
-    // 劳斯莱斯星空顶核心暗色体系
-    val StarlightVoid = Color(0xFF070910)
-    val StarlightMidnight = Color(0xFF0D111C)
-    val StarlightSurface = Color(0xFF121725)
-    val StarlightCard = Color(0xFF161D2E)
-    val StarlightElevated = Color(0xFF1C2438)
-    val StarlightBorder = Color(0xFF28324A)
-    val StarlightHairline = Color(0xFF222B40)
+    // 劳斯莱斯星空顶核心纯黑 / 黑曜石暗色体系
+    val StarlightVoid = Color(0xFF010102)
+    val StarlightMidnight = Color(0xFF040407)
+    val StarlightSurface = Color(0xFF0B0B0F)
+    val StarlightCard = Color(0xFF101116)
+    val StarlightElevated = Color(0xFF16171E)
+    val StarlightBorder = Color(0xFF23252E)
+    val StarlightHairline = Color(0xFF1B1D24)
     val StarlightWhite = Color(0xFFF6F7FB)
-    val StarlightBody = Color(0xFFD5DCE8)
+    val StarlightBody = Color(0xFFD6DAE2)
     val StarlightSilver = Color(0xFFA5AEBE)
-    val StarlightMuted = Color(0xFF6E788D)
+    val StarlightMuted = Color(0xFF6B7280)
     val StarlightCoral = Color(0xFFFF6B3D)
     val StarlightMint = Color(0xFF4BE3C1)
-    val StarlightWarmStar = Color(0xFFFFF8EB)
-    val StarlightIceBlue = Color(0xFFCFE4FF)
-    val StarlightChampagne = Color(0xFFFFE4A8)
+    val StarlightWarmStar = Color(0xFFFFF9EE)
+    val StarlightIceBlue = Color(0xFFEEF4FF)
+    val StarlightChampagne = Color(0xFFF6DFB0)
 
     // 保留旧语义槽位以保持全仓组件兼容
     val StudioSunCream = Color(0xFFFFF5E6)
