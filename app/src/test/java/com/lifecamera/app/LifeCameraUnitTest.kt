@@ -1831,18 +1831,39 @@ class LifeCameraUnitTest {
     }
 
     @Test
-    fun curvedGalleryWallShaderFollowsAgslProductionContract() {
-        val src = com.lifecamera.app.shaders.CurvedGalleryWallShader.SOURCE
+    fun photoAmbientAuraShaderAndColorExtractorFollowAgslAndCacheContracts() {
+        val src = com.lifecamera.app.shaders.PhotoAmbientAuraShader.SOURCE
         assertTrue(src.contains("uniform float2 uResolution;"))
-        assertTrue(src.contains("uniform float uWallPhase;"))
+        assertTrue(src.contains("uniform float uTime;"))
         assertTrue(src.contains("uniform float2 uTilt;"))
+        assertTrue(src.contains("uniform float3 uPrimaryColor;"))
+        assertTrue(src.contains("uniform float3 uSecondaryColor;"))
         assertTrue(src.contains("uniform float uDimAmount;"))
         assertTrue(src.contains("uniform float uDevelopGlow;"))
+        assertTrue(src.contains("uniform float uAuraIntensity;"))
         assertTrue(src.contains("half4 main(float2 fragCoord)"))
+        assertTrue("应包含顶栏星空顶保护遮罩", src.contains("topStarlightGuard"))
         assertTrue("应包含 Premultiplied Alpha 输出", src.contains("premulRgb"))
         assertTrue("应包含 8-bit 抖动防色带处理", src.contains("dither"))
         assertFalse("严禁出现 dFdx 导数函数", src.contains("dFdx"))
         assertFalse("严禁出现 dFdy 导数函数", src.contains("dFdy"))
+
+        // 照片主色提取器：空数组回退至克制极暗香槟金/深夜微光
+        val extractor = com.lifecamera.app.data.PhotoAmbientColorExtractor
+        extractor.clearCache()
+        assertEquals(extractor.FALLBACK_PALETTE, extractor.extractFromArgb(IntArray(0)))
+
+        // 暖橙日落主色图片：提取结果主色偏暖红/琥珀且明度收敛在暗色画廊高级区间
+        val sunsetPixels = IntArray(64) { 0xFF_E86A28.toInt() }
+        val sunsetPalette = extractor.extractFromArgb(sunsetPixels)
+        assertTrue("暖橙照片主色红通道应显著高于蓝通道", sunsetPalette.primaryColor.red > sunsetPalette.primaryColor.blue)
+        assertTrue("主色明度应克制在暗色光晕区间", sunsetPalette.primaryColor.red <= 0.86f)
+
+        // 按 memoryId 缓存命中校验
+        extractor.putCached("mem_sunset_1", sunsetPalette)
+        assertEquals(sunsetPalette, extractor.getCached("mem_sunset_1"))
+        extractor.clearCache()
+        assertEquals(null, extractor.getCached("mem_sunset_1"))
     }
 
     @Test
@@ -1925,55 +1946,69 @@ class LifeCameraUnitTest {
     }
 
     @Test
-    fun cylindricalWallPhysicsEnforces3DCurveExposedEdgesBlurAndSnap() {
-        val physics = com.lifecamera.app.ui.museum.CylindricalWallPhysics
+    fun photoDeckPhysicsEnforcesFanned3DDeckScaleTiltZOrderAndSnap() {
+        val deck = com.lifecamera.app.ui.museum.PhotoDeckPhysics
         val screenW = 1080f
 
-        // 1. 中心帧（delta = 0）完全正面、零旋转、1.0 缩放、零模糊、零暗角、最高层级
-        assertEquals(0f, physics.computeTranslationXPx(0f, screenW), 0.001f)
-        assertEquals(0f, physics.computeRotationYDeg(0f), 0.001f)
-        assertEquals(1.0f, physics.computeScale(0f), 0.001f)
-        assertEquals(0f, physics.computeBlurDp(0f), 0.001f)
-        assertEquals(0f, physics.computeDepthDimAlpha(0f), 0.001f)
-        assertTrue(physics.computeZIndex(0f) > physics.computeZIndex(1f))
-        assertTrue(physics.computeZIndex(0f) > physics.computeZIndex(-1f))
+        // 1. 当前焦点画框（delta = 0）居中满尺寸、零倾角、零压暗、最高层级
+        assertEquals(0f, deck.computeTranslationXPx(0f, screenW), 0.001f)
+        assertEquals(0f, deck.computeTranslationYDp(0f), 0.001f)
+        assertEquals(0f, deck.computeRotationZDeg(0f), 0.001f)
+        assertEquals(1.0f, deck.computeScale(0f), 0.001f)
+        assertEquals(0f, deck.computeDepthDimAlpha(0f), 0.001f)
+        assertTrue(deck.computeZIndex(0f) > deck.computeZIndex(1f))
+        assertTrue(deck.computeZIndex(0f) > deck.computeZIndex(-1f))
 
-        // 2. 相邻帧（delta = ±1）沿 36° 弧面向内弯折：rotationY = ∓30.6°, scale = 0.82, blur = 8dp
-        assertEquals(-30.6f, physics.computeRotationYDeg(1f), 0.01f)
-        assertEquals(30.6f, physics.computeRotationYDeg(-1f), 0.01f)
-        assertEquals(0.82f, physics.computeScale(1f), 0.001f)
-        assertEquals(0.82f, physics.computeScale(-1f), 0.001f)
-        assertEquals(8.0f, physics.computeBlurDp(1f), 0.001f)
-        assertTrue(physics.computeDepthDimAlpha(1f) in 0.25f..0.40f)
+        // 2. 左右相邻画框（delta = ±1）落于立体扇形卡组区间：scale ∈ [0.87, 0.90]、|rotationZ| ∈ [4.5°, 6.5°]
+        val rightScale = deck.computeScale(1f)
+        val leftScale = deck.computeScale(-1f)
+        assertTrue("后方邻卡缩放应在 0.87..0.90，实际=$rightScale", rightScale in 0.87f..0.90f)
+        assertEquals(rightScale, leftScale, 0.0001f)
 
-        // 3. 左右相邻画框在屏幕边缘的露出宽度严格位于 14%–18% W
-        val exposedFraction = physics.computeExposedSideEdgeFraction()
-        assertTrue("左右相邻画框边缘露出比例应在 0.14..0.18，实际=$exposedFraction", exposedFraction in 0.14f..0.18f)
+        val rightRotZ = deck.computeRotationZDeg(1f)
+        val leftRotZ = deck.computeRotationZDeg(-1f)
+        assertTrue("右邻卡扇形倾角应在 4.5..6.5°，实际=$rightRotZ", rightRotZ in 4.5f..6.5f)
+        assertEquals(-rightRotZ, leftRotZ, 0.001f)
+        assertTrue("邻卡应有适度水平错位露边", kotlin.math.abs(deck.computeTranslationXPx(1f, screenW)) in (screenW * 0.18f)..(screenW * 0.30f))
+        assertTrue("邻卡应有柔和景深压层暗角", deck.computeDepthDimAlpha(1f) in 0.28f..0.48f)
 
-        // 4. 目标索引落位解析：支持轻甩与过半吸附（负速度为向左滑切下一张，正速度为向右滑切上一张）
-        assertEquals(2, physics.resolveTargetIndex(currentPos = 1.6f, velocityPxPerSec = 0f, itemCount = 5))
-        assertEquals(2, physics.resolveTargetIndex(currentPos = 1.20f, velocityPxPerSec = -900f, itemCount = 5))
-        assertEquals(0, physics.resolveTargetIndex(currentPos = 0.80f, velocityPxPerSec = 900f, itemCount = 5))
-        assertEquals(0, physics.resolveTargetIndex(currentPos = -0.4f, velocityPxPerSec = 900f, itemCount = 5))
-        assertEquals(4, physics.resolveTargetIndex(currentPos = 4.3f, velocityPxPerSec = -900f, itemCount = 5))
+        // 3. 拖拽中段（|delta| = 0.5）跟手扇形弧线滑离与实时越阈触觉检测
+        val midArcX = kotlin.math.abs(deck.computeTranslationXPx(0.5f, screenW))
+        assertTrue("拖拽中段应划出扇形滑离弧线: $midArcX", midArcX > screenW * 0.22f)
+        assertFalse(deck.didCrossSwitchThreshold(0.10f, 0.42f, itemCount = 4))
+        assertTrue(deck.didCrossSwitchThreshold(0.42f, 0.56f, itemCount = 4))
+        assertTrue(deck.didCrossSwitchThreshold(1.58f, 1.44f, itemCount = 4))
+
+        // 4. 目标索引落位解析：支持轻甩与过半吸附
+        assertEquals(2, deck.resolveTargetIndex(currentPos = 1.6f, velocityPxPerSec = 0f, itemCount = 5))
+        assertEquals(2, deck.resolveTargetIndex(currentPos = 1.20f, velocityPxPerSec = -900f, itemCount = 5))
+        assertEquals(0, deck.resolveTargetIndex(currentPos = 0.80f, velocityPxPerSec = 900f, itemCount = 5))
+        assertEquals(0, deck.resolveTargetIndex(currentPos = -0.4f, velocityPxPerSec = 900f, itemCount = 5))
+        assertEquals(4, deck.resolveTargetIndex(currentPos = 4.3f, velocityPxPerSec = -900f, itemCount = 5))
     }
 
     @Test
     fun inFrameDevelopContractAndRepositoryAttachBadgeSupportZeroPopupDevelop() {
         val contract = com.lifecamera.app.InFrameDevelopContract
-        assertFalse("拍完瞬间直回星空展墙，禁止再弹出独立暗房弹窗", contract.shouldShowLegacyDarkroomOverlay)
-        assertEquals(1350, contract.DEVELOP_DURATION_MS)
-        assertEquals(120L, contract.DEVELOP_START_DELAY_MS)
+        assertFalse("拍完瞬间直回星空首页，禁止再弹出独立暗房弹窗", contract.shouldShowLegacyDarkroomOverlay)
+        assertEquals(1650, contract.DEVELOP_DURATION_MS)
+        assertEquals(80L, contract.DEVELOP_START_DELAY_MS)
         assertEquals(0f, contract.computeDevelopGlow(0f), 0.001f)
-        assertEquals(1f, contract.computeDevelopGlow(0.5f), 0.001f)
+        assertTrue("两幕交界能量核处外围呼应光晕应显著亮起", contract.computeDevelopGlow(0.42f) > 0.70f)
+        assertEquals(0f, contract.computeDevelopGlow(0.999f), 0.001f)
         assertEquals(0f, contract.computeDevelopGlow(1f), 0.001f)
+        assertTrue(contract.isComplete(0.999f))
+        assertFalse(contract.isComplete(0.95f))
 
-        // 校验 AGSL Mode 2 星光柔辉扫光线契约：零 dFdx/dFdy 且严格 Premultiplied Alpha
-        val developSrc = DarkroomDevelopShader.SOURCE
-        assertTrue("应包含星光柔辉扫光线计算", developSrc.contains("starlightScanline"))
-        assertTrue("应严格采用 Premultiplied Alpha 输出", developSrc.contains("premulRgb"))
-        assertFalse("AGSL 严禁 dFdx", developSrc.contains("dFdx"))
-        assertFalse("AGSL 严禁 dFdy", developSrc.contains("dFdy"))
+        // 校验 AGSL 两幕式「消融粒子流 → 光束散景再重建」着色器红线：零 dFdx/dFdy 且严格 Premultiplied Alpha
+        val dissolveSrc = com.lifecamera.app.shaders.PhotoDissolveRebuildShader.SOURCE
+        assertTrue("应包含 RGB 色散粒子流计算", dissolveSrc.contains("prismRedOrange") && dissolveSrc.contains("prismCyanBlue"))
+        assertTrue("应包含暖白/琥珀金能量光核计算", dissolveSrc.contains("coreBright") && dissolveSrc.contains("coreAmber"))
+        assertTrue("应包含暖金斜向体积光束与漂浮散景光斑", dissolveSrc.contains("sweepVolumetric") && dissolveSrc.contains("bokehDisc"))
+        assertTrue("应严格在 p >= 0.999 早退归零", dissolveSrc.contains("if (p >= 0.999)"))
+        assertTrue("应严格采用 Premultiplied Alpha 输出", dissolveSrc.contains("premulRgb"))
+        assertFalse("AGSL 严禁 dFdx", dissolveSrc.contains("dFdx"))
+        assertFalse("AGSL 严禁 dFdy", dissolveSrc.contains("dFdy"))
 
         val tempDir = File(System.getProperty("java.io.tmpdir"), "life_camera_attach_badge_${System.nanoTime()}")
         tempDir.mkdirs()
@@ -2056,13 +2091,13 @@ class LifeCameraUnitTest {
             lock.resolveAxis(totalDx = 18f, totalDy = 15f, touchSlopPx = slop),
         )
 
-        // 2. 横向位移超过 touchSlop 且 |dx| > |dy|：锁定 3D 圆柱水平旋转
+        // 2. 横向位移超过 touchSlop 且 |dx| > |dy|：锁定 3D 扇形照片卡组水平滑动
         assertEquals(
-            com.lifecamera.app.ui.museum.GalleryGestureAxis.HORIZONTAL_CYLINDER,
+            com.lifecamera.app.ui.museum.GalleryGestureAxis.HORIZONTAL_DECK,
             lock.resolveAxis(totalDx = 36f, totalDy = 10f, touchSlopPx = slop, allowHorizontal = true),
         )
         assertEquals(
-            com.lifecamera.app.ui.museum.GalleryGestureAxis.HORIZONTAL_CYLINDER,
+            com.lifecamera.app.ui.museum.GalleryGestureAxis.HORIZONTAL_DECK,
             lock.resolveAxis(totalDx = -42f, totalDy = -12f, touchSlopPx = slop, allowHorizontal = true),
         )
         // 顶栏区域（allowHorizontal = false）横向滑动忽略不消费
@@ -2118,47 +2153,37 @@ class LifeCameraUnitTest {
     }
 
     @Test
-    fun cylindricalWallEdgeRubberBandDampingAndSideRimGlowStayBounded() {
-        val physics = com.lifecamera.app.ui.museum.CylindricalWallPhysics
+    fun photoDeckEdgeRubberBandDampingAndNarrowMatProportionsStayBounded() {
+        val deck = com.lifecamera.app.ui.museum.PhotoDeckPhysics
 
-        // 1. 居中画框零星银边光，弯曲相邻画框对称呈现克制星银边光
-        assertEquals(0f, physics.computeSideRimGlowAlpha(0f), 0.0001f)
-        assertEquals(0f, physics.computeSideRimGlowAlpha(0.05f), 0.0001f)
-        val midRim = physics.computeSideRimGlowAlpha(0.55f)
-        val fullRimPos = physics.computeSideRimGlowAlpha(1.0f)
-        val fullRimNeg = physics.computeSideRimGlowAlpha(-1.0f)
-        assertTrue("中段边光应处于 (0, MAX) 区间: $midRim", midRim in 0.02f..physics.MAX_SIDE_RIM_GLOW_ALPHA)
-        assertEquals(physics.MAX_SIDE_RIM_GLOW_ALPHA, fullRimPos, 0.0001f)
-        assertEquals(fullRimPos, fullRimNeg, 0.0001f)
+        // 1. 窄卡纸留白比例契约：左右/上/下卡纸均严格收窄在 4.dp..7.dp 紧凑精致区间，照片面积占比饱满 (>= 0.72)
+        val props = com.lifecamera.app.ui.museum.ArtworkFrameProportions
+        assertTrue("左右卡纸宽度应在 4..7dp，实际=${props.MAT_SIDE_DP}", props.MAT_SIDE_DP in 4.0f..7.0f)
+        assertTrue("顶部卡纸宽度应在 4..7dp，实际=${props.MAT_TOP_DP}", props.MAT_TOP_DP in 4.0f..7.0f)
+        assertTrue("底部卡纸宽度应在 4..7dp，实际=${props.MAT_BOTTOM_DP}", props.MAT_BOTTOM_DP in 4.0f..7.0f)
+        assertTrue("收窄卡纸后照片面积占比应 >= 0.72，实际=${props.computePhotoAreaRatio()}", props.computePhotoAreaRatio() >= 0.72f)
 
-        // 2. 景深暗角曲线在中心附近更通透（非线性平滑递增）
-        assertEquals(0f, physics.computeDepthDimAlpha(0f), 0.0001f)
-        val halfDim = physics.computeDepthDimAlpha(0.5f)
-        val fullDim = physics.computeDepthDimAlpha(1.0f)
-        assertTrue("中段暗角应低于线性中值以保持中心通透: $halfDim < ${fullDim * 0.5f}", halfDim < fullDim * 0.5f)
-        assertEquals(physics.MAX_DEPTH_DIM_ALPHA, fullDim, 0.0001f)
-
-        // 3. 边界橡胶弹性阻尼：首尾越界时严格阻尼且绝不越过 MAX_OVERSCROLL_SLOTS
-        assertEquals(0f, physics.applyDragDelta(0f, deltaX = 300f, dragStepPx = 600f, itemCount = 1), 0.0001f)
-        val inRange = physics.applyDragDelta(1.0f, deltaX = -300f, dragStepPx = 600f, itemCount = 4)
+        // 2. 边界橡皮筋阻尼：首尾越界时严格阻尼且绝不越过 MAX_OVERSCROLL_SLOTS
+        assertEquals(0f, deck.applyDragDelta(0f, deltaX = 300f, dragStepPx = 600f, itemCount = 1), 0.0001f)
+        val inRange = deck.applyDragDelta(1.0f, deltaX = -300f, dragStepPx = 600f, itemCount = 4)
         assertEquals(1.5f, inRange, 0.0001f)
 
         var overscrollStart = 0f
         repeat(12) {
-            overscrollStart = physics.applyDragDelta(overscrollStart, deltaX = 250f, dragStepPx = 600f, itemCount = 4)
+            overscrollStart = deck.applyDragDelta(overscrollStart, deltaX = 250f, dragStepPx = 600f, itemCount = 4)
         }
-        assertTrue("左端过拉必须严格收敛在 [-0.22, 0)", overscrollStart in -physics.MAX_OVERSCROLL_SLOTS..-0.01f)
+        assertTrue("左端过拉必须严格收敛在 [-0.24, 0)", overscrollStart in -deck.MAX_OVERSCROLL_SLOTS..-0.01f)
 
         var overscrollEnd = 3f
         repeat(12) {
-            overscrollEnd = physics.applyDragDelta(overscrollEnd, deltaX = -250f, dragStepPx = 600f, itemCount = 4)
+            overscrollEnd = deck.applyDragDelta(overscrollEnd, deltaX = -250f, dragStepPx = 600f, itemCount = 4)
         }
-        assertTrue("右端过拉必须严格收敛在 (3, 3.22]", overscrollEnd in 3.01f..(3f + physics.MAX_OVERSCROLL_SLOTS))
+        assertTrue("右端过拉必须严格收敛在 (3, 3.24]", overscrollEnd in 3.01f..(3f + deck.MAX_OVERSCROLL_SLOTS))
 
-        // 4. 边界回弹弹簧为无回弹阻尼，杜绝边缘抖动
+        // 3. 边界回弹弹簧为无回弹阻尼，杜绝边缘抖动
         assertEquals(
             androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-            physics.BoundaryReturnSpring.dampingRatio,
+            deck.BoundaryReturnSpring.dampingRatio,
             0.0001f,
         )
     }
@@ -2221,18 +2246,34 @@ class LifeCameraUnitTest {
     }
 
     @Test
-    fun newCycleRound1CurvedWallAndZoomCapsuleContractsPass() {
-        // 1. 弧形展墙 AGSL 着色器必须具备轨道射灯、洗墙光锥、镜面反射地板与 Premultiplied Alpha，且严禁 dFdx/dFdy
-        val curvedSrc = com.lifecamera.app.shaders.CurvedGalleryWallShader.SOURCE
-        assertTrue(curvedSrc.contains("museumConeWash"))
-        assertTrue(curvedSrc.contains("trackLampGlint"))
-        assertTrue(curvedSrc.contains("mirrorFloorReflect"))
-        assertTrue(curvedSrc.contains("premulRgb"))
-        assertTrue(curvedSrc.contains("dither"))
-        assertFalse(curvedSrc.contains("dFdx"))
-        assertFalse(curvedSrc.contains("dFdy"))
+    fun photoDissolveRebuildTwoActProgressAndZeroResidueContractsPass() {
+        val shader = com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 
-        // 2. 变焦滑块扩宽触摸热区与实时悬浮变焦胶囊（倍率 · 连续等效焦距）契约
+        // 1. 总时长 1650ms、两幕分界 0.42f（Act 1 ~700ms 消融粒子流 / Act 2 ~950ms 光束散景再重建）
+        assertEquals(1650, shader.TOTAL_DURATION_MS)
+        assertEquals(0.42f, shader.ACT1_END_PROGRESS, 0.0001f)
+        assertEquals(0f, shader.computeAct1Progress(0f), 0.0001f)
+        assertEquals(1f, shader.computeAct1Progress(0.42f), 0.0001f)
+        assertEquals(0f, shader.computeAct2Progress(0.42f), 0.0001f)
+        assertEquals(1f, shader.computeAct2Progress(1f), 0.0001f)
+
+        // 2. 第一幕消融粒子流在 [0.04, 0.36] 活跃，第二幕光束散景在 [0.46, 0.88] 活跃，能量核在 0.42 达峰
+        assertTrue(shader.computeAct1Intensity(0.20f) > 0.90f)
+        assertEquals(0f, shader.computeAct1Intensity(0.60f), 0.001f)
+        assertEquals(1.0f, shader.computeEnergyCoreIntensity(0.42f), 0.001f)
+        assertTrue(shader.computeAct2RebuildIntensity(0.68f) > 0.90f)
+        assertEquals(0f, shader.computeAct2RebuildIntensity(0.20f), 0.001f)
+
+        // 3. p >= 0.999f 严格 100% 归零退出，零视觉残留
+        for (endP in listOf(0.999f, 1.0f, 1.25f)) {
+            assertTrue(shader.isCompleteAndZeroed(endP))
+            assertEquals(0f, shader.computeAct1Intensity(endP), 0.0001f)
+            assertEquals(0f, shader.computeEnergyCoreIntensity(endP), 0.0001f)
+            assertEquals(0f, shader.computeAct2RebuildIntensity(endP), 0.0001f)
+            assertEquals(0f, shader.computeOuterAuraHaloIntensity(endP), 0.0001f)
+        }
+
+        // 4. 变焦滑块扩宽触摸热区与实时悬浮变焦胶囊（倍率 · 连续等效焦距）契约持续有效
         assertTrue(com.lifecamera.app.ui.camera.ProZoomSliderContract.TOUCH_HOTZONE_EXTRA_START_DP >= 12f)
         assertTrue(com.lifecamera.app.ui.camera.ProZoomSliderContract.TOUCH_HOTZONE_EXTRA_END_DP >= 12f)
         assertTrue(com.lifecamera.app.ui.camera.ProZoomSliderContract.TOUCH_HOTZONE_EXTRA_VERTICAL_DP >= 6f)
@@ -2245,28 +2286,14 @@ class LifeCameraUnitTest {
     }
 
     @Test
-    fun round2GalleryWallStarlightMaskZoomHoldAndBadgeInspectorContractsPass() {
-        // 1. 展墙 3D 圆柱包覆感：更紧凑透视距离 + 非线性景深缩放 + 外侧贴壁接触影 + 垂直弧度下沉
-        val wall = com.lifecamera.app.ui.museum.CylindricalWallPhysics
-        assertEquals(8.5f, wall.CAMERA_DISTANCE_FACTOR, 0.001f)
-        assertEquals(1f, wall.computeScale(0f), 0.0001f)
-        assertEquals(0.82f, wall.computeScale(1f), 0.0001f)
-        assertTrue(
-            "非线性圆柱缩放应在 delta=0.5 处略高于线性中点 0.91",
-            wall.computeScale(0.5f) > 0.91f,
-        )
-        assertEquals(0f, wall.computeWallContactShadowAlpha(0f), 0.0001f)
-        assertEquals(
-            wall.MAX_WALL_CONTACT_SHADOW_ALPHA,
-            wall.computeWallContactShadowAlpha(1f),
-            0.0001f,
-        )
-        assertEquals(0f, wall.computeVerticalArcOffsetDp(0f), 0.0001f)
-        assertEquals(
-            wall.MAX_VERTICAL_ARC_OFFSET_DP,
-            wall.computeVerticalArcOffsetDp(-1f),
-            0.0001f,
-        )
+    fun round2AndRound3StarlightMaskZoomHoldAndBadgeInspectorContractsPass() {
+        // 1. 3D 扇形照片卡组景深层级与缩放连续性校验
+        val deck = com.lifecamera.app.ui.museum.PhotoDeckPhysics
+        assertEquals(1f, deck.computeScale(0f), 0.0001f)
+        assertEquals(deck.SIDE_SCALE, deck.computeScale(1f), 0.0001f)
+        assertEquals(0f, deck.computeTranslationYDp(0f), 0.0001f)
+        assertEquals(deck.SIDE_VERTICAL_DROP_DP, deck.computeTranslationYDp(-1f), 0.0001f)
+        assertTrue(deck.computeZIndex(0.4f) > deck.computeZIndex(0.6f))
 
         // 2. 顶部星空顶标题/胶囊安全柔光遮罩（保留纯黑 #010102 底色，零 dFdx/dFdy）
         val starlightSrc = com.lifecamera.app.shaders.StarlightHeadlinerShader.SOURCE
@@ -2396,6 +2423,12 @@ class LifeCameraUnitTest {
         val forbiddenTerms = listOf(
             "/100", "乌丝栏", "宣纸", "朱砂", "跋文", "展签", "入馆", "合匣", "徽章匣", "待发掘", "岁月", "拾光",
         )
+        val removedLegacySymbols = listOf("CurvedGalleryWallShader", "curvedGalleryWallOverlay", "CylindricalWallPhysics")
+
+        assertFalse(
+            "旧圆柱墙面着色器文件必须彻底删除",
+            File("src/main/java/com/lifecamera/app/shaders/CurvedGalleryWallShader.kt").exists(),
+        )
 
         for (file in ktFiles) {
             val content = file.readText()
@@ -2404,6 +2437,9 @@ class LifeCameraUnitTest {
             }
             for (term in forbiddenTerms) {
                 assertFalse("生产代码严禁出现禁用词 '$term': ${file.path}", content.contains(term))
+            }
+            for (legacy in removedLegacySymbols) {
+                assertFalse("生产代码严禁残留已废弃旧圆柱代码 '$legacy': ${file.path}", content.contains(legacy))
             }
             if (file.path.contains("/shaders/")) {
                 // 精确提取文件内所有三引号 AGSL 着色器源码主体（排除 KDoc 注释中的说明文字）

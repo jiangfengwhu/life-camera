@@ -3,8 +3,9 @@ package com.lifecamera.app.ui.museum
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,8 +43,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -75,7 +72,9 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MomentDefinition
-import com.lifecamera.app.shaders.curvedGalleryWallOverlay
+import com.lifecamera.app.data.PhotoAmbientColorExtractor
+import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
+import com.lifecamera.app.shaders.photoAmbientAuraOverlay
 import com.lifecamera.app.shaders.starlightHeadlinerBackground
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.Job
@@ -87,16 +86,18 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * 劳斯莱斯星空顶 3D 圆柱弧形画廊展厅主空间（全 App 零底部导航栏）：
- * - 背景：AGSL `StarlightHeadlinerShader` 深邃丝绒午夜星空顶（3 层光纤星点微呼吸 + 陀螺仪微视差 + 显影星光涟漪）
+ * 纯黑劳斯莱斯星空顶 + 照片主色环境光晕 + 3D 立体叠放扇形照片卡组主空间（全 App 零底部导航栏）：
+ * - 背景：AGSL `StarlightHeadlinerShader`（`#010102` 纯黑劳斯莱斯星空顶 + 顶栏星点安全遮罩）
+ *   叠合 `PhotoAmbientAuraShader`（随当前焦点照片主色平滑流动呼吸的柔雾环境光晕）；
  * - 顶部栏区：
  *   - 顶部居中：极简星银「下拉拍一张～」拉手，支持点击或向下拖拽 1:1 跟手无缝唤起迷你朱红 Pico Cam
  *   - 左上：「人生相机」标识与清透状态副标
  *   - 右上：深空星光玻璃徽章胶囊（`徽章 N`）进入我的徽章
- * - 中央展品区：3D 圆柱弧形环绕画廊墙（`CylindricalWallPhysics`）
- *   - 同时渲染最多 3 张实体装裱画框（左/中/右），左右相邻画框沿圆柱弧面内弯透视、硬件虚化并微露 14%–18% 边缘
- *   - 左右拖动 1:1 连续旋转圆柱画廊墙，松手弹簧吸合 + `HapticCue.TICK`；轻触左右虚化边缘自动旋转切换
- *   - 拍照后新照片直接在居中 3D 画框内播放 AGSL 显影水波纹（零弹窗中断）
+ * - 中央展品区：3D 立体叠放扇形照片卡组（`PhotoDeckPhysics`，对标 Retro / Cosmos / Not Boring Vibes）
+ *   - 焦点 3D 装裱画框居中满尺寸（`scale = 1.0f`）清晰呈现；左右相邻画框以 `scale ≈ 0.885`、`rotationZ ≈ ±5.5°`
+ *     自然扇形错位露边衬于后方景深层 + 柔和压层暗角（零假墙面）；
+ *   - 左右跟手拖拽带自然微倾角与物理弹簧阻尼，越过切换阈值实时触发 `HapticCue.TICK`，边缘带橡皮筋回弹；
+ *   - 拍照后新照片直接在居中 3D 画框内播放两幕式「消融粒子流 → 光束散景再重建」动效（零弹窗中断）。
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -140,7 +141,7 @@ fun MuseumGalleryScreen(
 
     val safeIndex = if (memories.isEmpty()) 0 else currentIndex.coerceIn(0, memories.lastIndex)
 
-    // 3D 圆柱弧形画廊墙连续旋转位置状态（0f .. memories.lastIndex）
+    // 3D 立体叠放扇形照片卡组连续滑动位置状态（0f .. memories.lastIndex）
     val scrollPosition = remember { Animatable(safeIndex.toFloat()) }
     val singleOverscrollX = remember { Animatable(0f) }
     var activeSnapJob by remember { mutableStateOf<Job?>(null) }
@@ -154,7 +155,42 @@ fun MuseumGalleryScreen(
     val latestOnPullDownDragDelta by rememberUpdatedState(onPullDownDragDelta)
     val latestOnPullDownDragEnd by rememberUpdatedState(onPullDownDragEnd)
 
-    // 外部索引变更（例如拍照新挂画至 index 0 或删除照片）时平滑同步圆柱位置
+    // 照片主色环境光晕提取与平滑插值（按 memoryId 缓存，空画廊回退至极暗香槟金/深夜微光）
+    val focusedDeckIndex = if (memories.isEmpty()) {
+        0
+    } else {
+        scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
+    }
+    val focusedRecord = memories.getOrNull(focusedDeckIndex)
+    var ambientPalette by remember {
+        mutableStateOf(
+            focusedRecord?.let { PhotoAmbientColorExtractor.getCached(it.id) }
+                ?: PhotoAmbientColorExtractor.FALLBACK_PALETTE,
+        )
+    }
+    LaunchedEffect(focusedRecord?.id, focusedRecord?.photoPath) {
+        ambientPalette = if (focusedRecord == null) {
+            PhotoAmbientColorExtractor.FALLBACK_PALETTE
+        } else {
+            PhotoAmbientColorExtractor.extractForMemory(
+                memoryId = focusedRecord.id,
+                photoPath = focusedRecord.photoPath,
+            )
+        }
+    }
+    val auraColorSpec = remember { tween<Color>(durationMillis = 540, easing = FastOutSlowInEasing) }
+    val animatedAuraPrimary by animateColorAsState(
+        targetValue = ambientPalette.primaryColor,
+        animationSpec = auraColorSpec,
+        label = "ambient_aura_primary",
+    )
+    val animatedAuraSecondary by animateColorAsState(
+        targetValue = ambientPalette.secondaryColor,
+        animationSpec = auraColorSpec,
+        label = "ambient_aura_secondary",
+    )
+
+    // 外部索引变更（例如拍照新挂画至 index 0 或删除照片）时平滑同步照片卡组位置
     LaunchedEffect(safeIndex, memories.size) {
         if (memories.isEmpty()) {
             activeSnapJob?.cancel()
@@ -165,7 +201,7 @@ fun MuseumGalleryScreen(
             activeSnapJob = scope.launch {
                 scrollPosition.animateTo(
                     targetValue = safeIndex.toFloat(),
-                    animationSpec = if (fromOverscroll) CylindricalWallPhysics.BoundaryReturnSpring else CylindricalWallPhysics.SnapSpring,
+                    animationSpec = if (fromOverscroll) PhotoDeckPhysics.BoundaryReturnSpring else PhotoDeckPhysics.SnapSpring,
                 )
             }
         }
@@ -184,7 +220,7 @@ fun MuseumGalleryScreen(
         activeSnapJob = scope.launch {
             scrollPosition.animateTo(
                 targetValue = clampedTarget.toFloat(),
-                animationSpec = if (fromOverscroll) CylindricalWallPhysics.BoundaryReturnSpring else CylindricalWallPhysics.SnapSpring,
+                animationSpec = if (fromOverscroll) PhotoDeckPhysics.BoundaryReturnSpring else PhotoDeckPhysics.SnapSpring,
             )
         }
     }
@@ -195,7 +231,7 @@ fun MuseumGalleryScreen(
         if (developingRecordId == null) {
             0f
         } else {
-            sin(developProgress.coerceIn(0f, 1f) * PI).toFloat().coerceIn(0f, 1f)
+            PhotoDissolveRebuildShader.computeOuterAuraHaloIntensity(developProgress)
         }
     }
 
@@ -212,17 +248,20 @@ fun MuseumGalleryScreen(
                 dimAmount = dimAmount,
                 developGlow = activeDevelopGlow,
             )
-            // 环形弯曲实体展墙建筑空间层（位于纯黑星空穹顶之下，墙面立柱拼缝与圆柱画框同角速度旋转）
-            .curvedGalleryWallOverlay(
-                wallPhase = scrollPosition.value,
+            // 照片主色环境光晕背景层（叠于纯黑劳斯莱斯星空顶之上、3D 扇形照片卡组之下，随当前照片平滑流动）
+            .photoAmbientAuraOverlay(
+                timeSeconds = timeSeconds,
+                primaryColor = animatedAuraPrimary,
+                secondaryColor = animatedAuraSecondary,
                 tiltX = tiltX,
                 tiltY = tiltY,
                 dimAmount = dimAmount,
                 developGlow = activeDevelopGlow,
+                auraIntensity = if (memories.isEmpty()) 0.52f else 0.90f,
             )
             // 统一 touchSlop 方向锁定手势调度（Initial 通道）：
             // - 手指按下与未超过 touchSlop 的短按绝不消费事件，确保中央画框/铭牌/侧边/徽章胶囊 100% 灵敏点击；
-            // - |dx| > touchSlop && |dx| > |dy|（在 3D 展墙区域内）锁定横向 3D 圆柱旋转；
+            // - |dx| > touchSlop && |dx| > |dy|（在 3D 卡组区域内）锁定横向 3D 扇形照片卡组滑动；
             // - dy > touchSlop && |dy| > |dx| 锁定纵向 1:1 实时跟手下拉迷你朱红 Pico Cam。
             .pointerInput(Unit) {
                 val touchSlop = viewConfiguration.touchSlop
@@ -248,7 +287,7 @@ fun MuseumGalleryScreen(
                         val change = event.changes.firstOrNull { it.id == down.id }
                         if (change == null || !change.pressed || pressedCount >= 2) {
                             when (lockedAxis) {
-                                GalleryGestureAxis.HORIZONTAL_CYLINDER -> {
+                                GalleryGestureAxis.HORIZONTAL_DECK -> {
                                     isHorizontalDragging = false
                                     val count = latestMemoriesSize
                                     if (count <= 1) {
@@ -263,7 +302,7 @@ fun MuseumGalleryScreen(
                                         }
                                     } else {
                                         val vx = if (pressedCount >= 2) 0f else velocityTracker.calculateVelocity().x
-                                        val targetIdx = CylindricalWallPhysics.resolveTargetIndex(
+                                        val targetIdx = PhotoDeckPhysics.resolveTargetIndex(
                                             currentPos = scrollPosition.value,
                                             velocityPxPerSec = vx,
                                             itemCount = count,
@@ -298,27 +337,31 @@ fun MuseumGalleryScreen(
                             }
                             if (resolved != GalleryGestureAxis.NONE) {
                                 lockedAxis = resolved
-                                if (lockedAxis == GalleryGestureAxis.HORIZONTAL_CYLINDER) {
+                                if (lockedAxis == GalleryGestureAxis.HORIZONTAL_DECK) {
                                     isHorizontalDragging = true
                                     activeSnapJob?.cancel()
                                     dragPos = scrollPosition.value
                                 }
                                 change.consume()
                                 // 首次锁定时平滑衔接已累计的位移
-                                if (lockedAxis == GalleryGestureAxis.HORIZONTAL_CYLINDER) {
+                                if (lockedAxis == GalleryGestureAxis.HORIZONTAL_DECK) {
                                     val count = latestMemoriesSize
                                     if (count <= 1) {
                                         val damped = (totalDx * 0.14f).coerceIn(-22f, 22f)
                                         scope.launch { singleOverscrollX.snapTo(damped) }
                                     } else {
-                                        val dragStepPx = (stageWidthPx * CylindricalWallPhysics.DRAG_STEP_WIDTH_RATIO)
+                                        val dragStepPx = (stageWidthPx * PhotoDeckPhysics.DRAG_STEP_WIDTH_RATIO)
                                             .coerceAtLeast(1f)
-                                        dragPos = CylindricalWallPhysics.applyDragDelta(
+                                        val prevPos = dragPos
+                                        dragPos = PhotoDeckPhysics.applyDragDelta(
                                             currentPos = dragPos,
                                             deltaX = delta.x,
                                             dragStepPx = dragStepPx,
                                             itemCount = count,
                                         )
+                                        if (PhotoDeckPhysics.didCrossSwitchThreshold(prevPos, dragPos, count)) {
+                                            tactile.haptic(HapticCue.TICK)
+                                        }
                                         val targetPos = dragPos
                                         scope.launch { scrollPosition.snapTo(targetPos) }
                                     }
@@ -328,20 +371,24 @@ fun MuseumGalleryScreen(
                             }
                         } else {
                             change.consume()
-                            if (lockedAxis == GalleryGestureAxis.HORIZONTAL_CYLINDER) {
+                            if (lockedAxis == GalleryGestureAxis.HORIZONTAL_DECK) {
                                 val count = latestMemoriesSize
                                 if (count <= 1) {
                                     val damped = (totalDx * 0.14f).coerceIn(-22f, 22f)
                                     scope.launch { singleOverscrollX.snapTo(damped) }
                                 } else {
-                                    val dragStepPx = (stageWidthPx * CylindricalWallPhysics.DRAG_STEP_WIDTH_RATIO)
+                                    val dragStepPx = (stageWidthPx * PhotoDeckPhysics.DRAG_STEP_WIDTH_RATIO)
                                         .coerceAtLeast(1f)
-                                    dragPos = CylindricalWallPhysics.applyDragDelta(
+                                    val prevPos = dragPos
+                                    dragPos = PhotoDeckPhysics.applyDragDelta(
                                         currentPos = dragPos,
                                         deltaX = delta.x,
                                         dragStepPx = dragStepPx,
                                         itemCount = count,
                                     )
+                                    if (PhotoDeckPhysics.didCrossSwitchThreshold(prevPos, dragPos, count)) {
+                                        tactile.haptic(HapticCue.TICK)
+                                    }
                                     val targetPos = dragPos
                                     scope.launch { scrollPosition.snapTo(targetPos) }
                                 }
@@ -456,7 +503,7 @@ fun MuseumGalleryScreen(
                 )
             }
 
-            // 3. 展厅中央 3D 圆柱弧形环绕画廊墙（最多渲染左/中/右 3 帧，零 fadeIn/fadeOut/Crossfade）
+            // 3. 展厅中央 3D 立体叠放扇形照片卡组（最多渲染左/中/右 3 帧，零假墙面，零 fadeIn/fadeOut/Crossfade）
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -487,7 +534,7 @@ fun MuseumGalleryScreen(
                             tiltX = tiltX,
                             tiltY = tiltY,
                             onEmptyFrameClick = onTriggerPullDownCamera,
-                            widthFraction = CylindricalWallPhysics.FRAME_WIDTH_FRACTION,
+                            widthFraction = PhotoDeckPhysics.FRAME_WIDTH_FRACTION,
                         )
                         Spacer(modifier = Modifier.height(20.dp))
                         MuseumBrassPlaque(
@@ -512,17 +559,14 @@ fun MuseumGalleryScreen(
                         val defaultStyle = styles[slotIndex % styles.size]
                         val matTheme = ExhibitMatTheme.resolve(record.matTheme, defaultStyle)
 
-                        val tx = CylindricalWallPhysics.computeTranslationXPx(delta, stageWidthPx)
-                        val tyDp = CylindricalWallPhysics.computeVerticalArcOffsetDp(delta)
-                        val rotY = CylindricalWallPhysics.computeRotationYDeg(delta)
-                        val scale = CylindricalWallPhysics.computeScale(delta)
-                        val blurDp = CylindricalWallPhysics.computeBlurDp(delta)
-                        val dimAlpha = CylindricalWallPhysics.computeDepthDimAlpha(delta)
-                        val rimGlowAlpha = CylindricalWallPhysics.computeSideRimGlowAlpha(delta)
-                        val wallContactShadowAlpha = CylindricalWallPhysics.computeWallContactShadowAlpha(delta)
-                        val z = CylindricalWallPhysics.computeZIndex(delta)
-                        val plaqueAlpha = (1f - absDelta * 0.85f).coerceIn(0f, 1f)
-                        val isDeveloping = record.id == developingRecordId && developProgress < 0.999f
+                        val tx = PhotoDeckPhysics.computeTranslationXPx(delta, stageWidthPx)
+                        val tyDp = PhotoDeckPhysics.computeTranslationYDp(delta)
+                        val rotZ = PhotoDeckPhysics.computeRotationZDeg(delta)
+                        val scale = PhotoDeckPhysics.computeScale(delta)
+                        val dimAlpha = PhotoDeckPhysics.computeDepthDimAlpha(delta)
+                        val z = PhotoDeckPhysics.computeZIndex(delta)
+                        val plaqueAlpha = (1f - absDelta * 1.15f).coerceIn(0f, 1f)
+                        val isDeveloping = record.id == developingRecordId && !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)
                         val isCenterSlot = slotIndex == centerSlot && absDelta < 0.28f
 
                         Column(
@@ -532,129 +576,23 @@ fun MuseumGalleryScreen(
                                 .fillMaxWidth()
                                 .zIndex(z)
                                 .graphicsLayer {
-                                    cameraDistance = CylindricalWallPhysics.CAMERA_DISTANCE_FACTOR * density.density
+                                    cameraDistance = PhotoDeckPhysics.CAMERA_DISTANCE_FACTOR * density.density
                                     translationX = tx + if (memories.size <= 1) singleOverscrollX.value else 0f
-                                    // 沿环形弯曲墙面自然下沉透视弧度，让左右画框紧密贴合弯曲展墙
                                     translationY = tyDp.dp.toPx()
-                                    rotationY = rotY
+                                    rotationZ = rotZ
                                     scaleX = scale
                                     scaleY = scale
-                                }
-                                .then(
-                                    if (blurDp > 0.1f) {
-                                        Modifier.blur(
-                                            radius = blurDp.dp,
-                                            edgeTreatment = BlurredEdgeTreatment.Unbounded,
-                                        )
-                                    } else {
-                                        Modifier
-                                    }
-                                ),
+                                },
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .drawBehind {
-                                        // 贴合环形曲墙的定向深暗贴墙投影（外侧退后墙缝方向加厚压深，令画框“钉”在曲墙上而非悬浮卡片）
-                                        if (wallContactShadowAlpha > 0.005f) {
-                                            val shiftDir = if (delta < 0f) -1f else 1f
-                                            val padX = 14.dp.toPx()
-                                            val padY = 10.dp.toPx()
-                                            val shadowOffsetX = shiftDir * 12.dp.toPx() * absDelta.coerceAtMost(1.1f)
-                                            val shadowOffsetY = 6.dp.toPx() * absDelta.coerceAtMost(1.1f)
-                                            val shadowBrush = if (delta < 0f) {
-                                                Brush.horizontalGradient(
-                                                    colorStops = arrayOf(
-                                                        0.00f to Color(0xFF010102).copy(alpha = wallContactShadowAlpha),
-                                                        0.36f to Color(0xFF010102).copy(alpha = wallContactShadowAlpha * 0.72f),
-                                                        0.78f to Color(0xFF010102).copy(alpha = wallContactShadowAlpha * 0.24f),
-                                                        1.00f to Color.Transparent,
-                                                    ),
-                                                )
-                                            } else {
-                                                Brush.horizontalGradient(
-                                                    colorStops = arrayOf(
-                                                        0.00f to Color.Transparent,
-                                                        0.22f to Color(0xFF010102).copy(alpha = wallContactShadowAlpha * 0.24f),
-                                                        0.64f to Color(0xFF010102).copy(alpha = wallContactShadowAlpha * 0.72f),
-                                                        1.00f to Color(0xFF010102).copy(alpha = wallContactShadowAlpha),
-                                                    ),
-                                                )
-                                            }
-                                            drawRoundRect(
-                                                brush = shadowBrush,
-                                                topLeft = Offset(shadowOffsetX - padX * 0.5f, shadowOffsetY - padY * 0.25f),
-                                                size = androidx.compose.ui.geometry.Size(
-                                                    size.width + padX,
-                                                    size.height + padY,
-                                                ),
-                                                cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
-                                            )
-                                        }
-                                    }
                                     .drawWithContent {
                                         drawContent()
+                                        // 后方叠放卡组柔和景深压层暗角（焦点居中卡片严格 0，零假墙面）
                                         if (dimAlpha > 0.005f) {
-                                            // 方向性 3D 圆柱曲率景深暗角：贴墙外侧缘重度压暗融入弯曲墙影，朝向观众的内侧露边保持通透
-                                            val nearAlpha = (dimAlpha * 0.62f).coerceIn(0f, 0.40f)
-                                            val midAlpha = (dimAlpha * 1.05f).coerceIn(0f, 0.48f)
-                                            val farAlpha = (dimAlpha * 1.62f).coerceIn(0f, 0.68f)
-                                            val dimColors = if (delta < 0f) {
-                                                listOf(
-                                                    CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = farAlpha),
-                                                    CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = midAlpha),
-                                                    CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = nearAlpha),
-                                                )
-                                            } else {
-                                                listOf(
-                                                    CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = nearAlpha),
-                                                    CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = midAlpha),
-                                                    CylindricalWallPhysics.DEPTH_DIM_COLOR.copy(alpha = farAlpha),
-                                                )
-                                            }
                                             drawRect(
-                                                brush = Brush.horizontalGradient(colors = dimColors),
-                                            )
-                                        }
-                                        if (rimGlowAlpha > 0.005f) {
-                                            // 弯曲退后画框朝向观众一侧的极细微星银漫反射边光
-                                            val rimColor = Color(0xFFCFE4FF).copy(alpha = rimGlowAlpha)
-                                            val rimBrush = if (delta < 0f) {
-                                                Brush.horizontalGradient(
-                                                    colorStops = arrayOf(
-                                                        0.00f to Color.Transparent,
-                                                        0.78f to Color.Transparent,
-                                                        0.94f to rimColor.copy(alpha = rimGlowAlpha * 0.45f),
-                                                        1.00f to rimColor,
-                                                    ),
-                                                )
-                                            } else {
-                                                Brush.horizontalGradient(
-                                                    colorStops = arrayOf(
-                                                        0.00f to rimColor,
-                                                        0.06f to rimColor.copy(alpha = rimGlowAlpha * 0.45f),
-                                                        0.22f to Color.Transparent,
-                                                        1.00f to Color.Transparent,
-                                                    ),
-                                                )
-                                            }
-                                            drawRect(brush = rimBrush)
-                                        }
-                                        // 居中 3D 画框承接穹顶射灯锥形聚光：顶部边框倒角极细腻暖白受光微辉
-                                        val centerSpotlightWeight = (1f - absDelta * 2.2f).coerceIn(0f, 1f)
-                                        if (centerSpotlightWeight > 0.01f) {
-                                            val topGlintH = (size.height * 0.14f).coerceAtLeast(12.dp.toPx())
-                                            drawRect(
-                                                brush = Brush.verticalGradient(
-                                                    colors = listOf(
-                                                        Color(0xFFFFF6E8).copy(alpha = 0.095f * centerSpotlightWeight),
-                                                        Color(0xFFFFF6E8).copy(alpha = 0.024f * centerSpotlightWeight),
-                                                        Color.Transparent,
-                                                    ),
-                                                    startY = 0f,
-                                                    endY = topGlintH,
-                                                ),
-                                                size = androidx.compose.ui.geometry.Size(size.width, topGlintH),
+                                                color = PhotoDeckPhysics.DEPTH_DIM_COLOR.copy(alpha = dimAlpha),
                                             )
                                         }
                                     },
@@ -665,7 +603,7 @@ fun MuseumGalleryScreen(
                                     tiltX = if (isCenterSlot) tiltX else 0f,
                                     tiltY = if (isCenterSlot) tiltY else 0f,
                                     onEmptyFrameClick = onTriggerPullDownCamera,
-                                    widthFraction = CylindricalWallPhysics.FRAME_WIDTH_FRACTION,
+                                    widthFraction = PhotoDeckPhysics.FRAME_WIDTH_FRACTION,
                                     matTintColor = matTheme.matTint,
                                     matWarmth = matTheme.matWarmth,
                                     developProgress = if (isDeveloping) developProgress else 1f,
@@ -690,7 +628,7 @@ fun MuseumGalleryScreen(
                                     alpha = plaqueAlpha
                                 },
                             ) {
-                                // 显影期间在画框下方呈现轻盈星银微标「正在显影 ✨」，完成后无痕退去并显现照片铭牌（零 fadeIn/fadeOut/Crossfade）
+                                // 消融重建期间在画框下方呈现轻盈星银微标「正在显影 ✨」，完成后无痕退去并显现照片铭牌（零 fadeIn/fadeOut/Crossfade）
                                 val developBadgeVis = if (isDeveloping) {
                                     (1f - ((developProgress - 0.86f) / 0.14f).coerceIn(0f, 1f))
                                 } else {
@@ -731,15 +669,15 @@ fun MuseumGalleryScreen(
                         }
                     }
 
-                    // 左右微露边缘轻触旋转热区（点击左侧/右侧虚化画框边缘即自动旋转至该画框）
+                    // 左右微露扇形卡组边缘轻触切换热区（点击左侧/右侧露边卡组即流畅升至前台中心）
                     if (memories.size > 1) {
                         if (centerSlot > 0) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.CenterStart)
-                                    .width(52.dp)
+                                    .width(48.dp)
                                     .fillMaxHeight()
-                                    .zIndex(20f)
+                                    .zIndex(25f)
                                     .pointerInput(centerSlot) {
                                         detectTapGestures { animateToSlot(centerSlot - 1) }
                                     },
@@ -749,9 +687,9 @@ fun MuseumGalleryScreen(
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
-                                    .width(52.dp)
+                                    .width(48.dp)
                                     .fillMaxHeight()
-                                    .zIndex(20f)
+                                    .zIndex(25f)
                                     .pointerInput(centerSlot, memories.size) {
                                         detectTapGestures { animateToSlot(centerSlot + 1) }
                                     },
@@ -1100,14 +1038,14 @@ private fun DevelopingStarlightBadge(
 }
 
 /**
- * 3D 圆柱画廊 touchSlop 方向锁定协议（支持 JVM 单元测试校验）：
+ * 3D 立体叠放照片卡组 touchSlop 方向锁定协议（支持 JVM 单元测试校验）：
  * - 手指按下及总位移未超过 `touchSlopPx` 时返回 `NONE`（绝不消费，让中央画框与铭牌短按 100% 穿透）；
- * - 超过 `touchSlopPx` 且 `|dx| > |dy|`（在展墙区域内）锁定 `HORIZONTAL_CYLINDER` 驱动 3D 圆柱旋转；
- * - 超过 `touchSlopPx` 且 `dy > 0`、` |dy| > |dx|` 锁定 `VERTICAL_PULL_DOWN` 驱动顶部下拉迷你 Pico Cam。
+ * - 超过 `touchSlopPx` 且 `|dx| > |dy|`（在卡组舞台区域内）锁定 `HORIZONTAL_DECK` 驱动 3D 扇形照片卡组滑动；
+ * - 超过 `touchSlopPx` 且 `dy > 0`、`|dy| > |dx|` 锁定 `VERTICAL_PULL_DOWN` 驱动顶部下拉迷你 Pico Cam。
  */
 internal enum class GalleryGestureAxis {
     NONE,
-    HORIZONTAL_CYLINDER,
+    HORIZONTAL_DECK,
     VERTICAL_PULL_DOWN,
     IGNORED,
 }
@@ -1127,7 +1065,7 @@ internal object GalleryGestureLockContract {
         }
         return when {
             absDx > slop && absDx > absDy -> {
-                if (allowHorizontal) GalleryGestureAxis.HORIZONTAL_CYLINDER else GalleryGestureAxis.IGNORED
+                if (allowHorizontal) GalleryGestureAxis.HORIZONTAL_DECK else GalleryGestureAxis.IGNORED
             }
             totalDy > slop && absDy > absDx -> GalleryGestureAxis.VERTICAL_PULL_DOWN
             absDy > slop && absDy >= absDx -> GalleryGestureAxis.IGNORED
@@ -1140,97 +1078,104 @@ internal object GalleryGestureLockContract {
 }
 
 /**
- * 3D 圆柱弧形环绕画廊墙纯数学与物理契约（支持 JVM 单元测试校验）：
- * - 相邻展品沿圆柱弧面分布，角距 `THETA_STEP_DEG = 36f`；
- * - 左右相邻画框在屏幕边缘精准露出 `14%–18%`（约 `16.0%` W），伴随内弯 3D 透视（`rotationY = -angleDeg * 0.85f`）、
- *   微缩（`1.0f -> 0.82f`）、景深硬件虚化（`0dp -> 8dp`）与柔和深空景深压暗（`0f -> 0.34f`）；
- * - 支持 1:1 连续横向拖拽旋转圆柱并带速度预测与平滑弹簧吸合。
+ * 3D 立体叠放照片卡组 / 景深视差扇形滑动切换物理契约（对标 Retro / Cosmos / Not Boring Vibes，支持 JVM 单测校验）：
+ * - 当前焦点画框居中满尺寸（`scale = 1.0f`、`rotationZ = 0°`、`zIndex = 20f`）；
+ * - 左右相邻画框以精致的立体叠放扇形卡组衬于后方景深层：
+ *   - 缩放 `SIDE_SCALE = 0.885f`（位于 `0.87–0.90` 区间）
+ *   - 扇形物理倾角 `SIDE_FAN_ROTATION_Z_DEG = 5.5f`（左 `-5.5°` / 右 `+5.5°`，位于 `±4.5°–6.5°` 区间）
+ *   - 适度水平错位露边 + 轻微垂直景深落差 + 柔和景深暗化压层（无任何假墙面）
+ * - 左右跟手拖动时，焦点画框带自然跟手微倾角弧线滑离，下一张画框从后方景深层优雅升至前景中心（`zIndex` 于 `|delta| = 0.5` 平滑交接），
+ *   越过切换阈值实时触发 `HapticCue.TICK`，首尾边缘带细腻橡皮筋回弹阻尼。
  */
-internal object CylindricalWallPhysics {
-    const val THETA_STEP_DEG: Float = 36f
-    const val ROTATION_Y_FACTOR: Float = 0.85f
-    const val SIDE_SCALE: Float = 0.82f
-    const val MAX_BLUR_DP: Float = 8f
-    const val MAX_DEPTH_DIM_ALPHA: Float = 0.34f
-    const val MAX_SIDE_RIM_GLOW_ALPHA: Float = 0.22f
-    const val MAX_WALL_CONTACT_SHADOW_ALPHA: Float = 0.58f
-    const val MAX_VERTICAL_ARC_OFFSET_DP: Float = 10f
-    const val MAX_OVERSCROLL_SLOTS: Float = 0.22f
-    const val FRAME_WIDTH_FRACTION: Float = 0.76f
-    const val CYLINDER_RADIUS_WIDTH_RATIO: Float = 1.035f
-    const val DRAG_STEP_WIDTH_RATIO: Float = 0.62f
-    const val CAMERA_DISTANCE_FACTOR: Float = 8.5f
-    const val FLING_VELOCITY_THRESHOLD_PX: Float = 480f
+internal object PhotoDeckPhysics {
+    const val FRAME_WIDTH_FRACTION: Float = 0.78f
+    const val SIDE_SCALE: Float = 0.885f
+    const val SIDE_FAN_ROTATION_Z_DEG: Float = 5.5f
+    const val DRAG_TILT_BOOST_DEG: Float = 2.0f
+    const val SIDE_PEEK_OFFSET_RATIO: Float = 0.235f
+    const val SWIPE_FAN_ARC_RATIO: Float = 0.16f
+    const val SIDE_VERTICAL_DROP_DP: Float = 14f
+    const val MAX_DEPTH_DIM_ALPHA: Float = 0.42f
+    const val MAX_OVERSCROLL_SLOTS: Float = 0.24f
+    const val DRAG_STEP_WIDTH_RATIO: Float = 0.58f
+    const val CAMERA_DISTANCE_FACTOR: Float = 12f
+    const val FLING_VELOCITY_THRESHOLD_PX: Float = 460f
 
-    val DEPTH_DIM_COLOR: Color = Color(0xFF020204)
+    val DEPTH_DIM_COLOR: Color = Color(0xFF010102)
 
     val SnapSpring = spring<Float>(
-        dampingRatio = 0.86f,
-        stiffness = 340f,
+        dampingRatio = 0.80f,
+        stiffness = 360f,
     )
 
-    /** 越界弹性拉回专用无回弹阻尼弹簧，确保首尾边界零抖动收口。 */
+    /** 越界橡皮筋回弹专用无回弹阻尼弹簧，确保首尾边界干脆收敛不抖动。 */
     val BoundaryReturnSpring = spring<Float>(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 420f,
+        stiffness = 440f,
     )
 
-    fun computeAngleDeg(delta: Float): Float = delta * THETA_STEP_DEG
-
+    /**
+     * 计算卡组水平错位与拖拽扇形弧线位移（px）：
+     * - `delta = 0`：严格居中 `0f`；
+     * - `0 < |delta| < 1`：跟手划出柔和扇形滑离弧线，为后方新卡升格让出通透视野；
+     * - `delta = ±1`：收束至 `±0.235 * stageWidthPx` 精致扇形露边叠放位。
+     */
     fun computeTranslationXPx(delta: Float, stageWidthPx: Float): Float {
-        val radiusPx = stageWidthPx.coerceAtLeast(1f) * CYLINDER_RADIUS_WIDTH_RATIO
-        val angleRad = Math.toRadians(computeAngleDeg(delta).toDouble())
-        return (sin(angleRad) * radiusPx).toFloat()
+        val w = stageWidthPx.coerceAtLeast(1f)
+        val sign = if (delta >= 0f) 1f else -1f
+        val absD = abs(delta).coerceAtMost(1.5f)
+        val baseOffset = SIDE_PEEK_OFFSET_RATIO * absD
+        val swipeArc = sin(absD.coerceAtMost(1f) * PI).toFloat() * SWIPE_FAN_ARC_RATIO
+        return sign * w * (baseOffset + swipeArc)
     }
 
-    fun computeRotationYDeg(delta: Float): Float = -computeAngleDeg(delta) * ROTATION_Y_FACTOR
-
-    fun computeScale(delta: Float): Float {
-        val t = abs(delta).coerceIn(0f, 1.25f)
-        // 非线性圆柱景深缩放：居中保持充沛张力，沿弧面弯折至两侧加速收深（t = 1 时严格落位 SIDE_SCALE = 0.82f）
-        val curved = t * (0.62f + 0.38f * t.coerceAtMost(1f))
-        return (1f - (1f - SIDE_SCALE) * curved).coerceIn(0.70f, 1f)
-    }
-
-    /** 侧框沿环形弯曲墙面自然下沉的垂直弧度偏移（dp），增强贴墙弧面透视感。 */
-    fun computeVerticalArcOffsetDp(delta: Float): Float {
-        val t = abs(delta).coerceIn(0f, 1.25f)
-        return (t * t * MAX_VERTICAL_ARC_OFFSET_DP).coerceIn(0f, 16f)
-    }
-
-    /** 侧框外侧边缘贴合曲墙的定向深暗投影强度（居中严格为 0，随弯折深度平滑增强）。 */
-    fun computeWallContactShadowAlpha(delta: Float): Float {
-        val absD = abs(delta)
-        if (absD <= 0.05f) return 0f
-        val norm = ((absD - 0.05f) / 0.95f).coerceIn(0f, 1f)
-        val smooth = norm * (0.40f + 0.60f * norm)
-        return (smooth * MAX_WALL_CONTACT_SHADOW_ALPHA).coerceIn(0f, MAX_WALL_CONTACT_SHADOW_ALPHA)
-    }
-
-    fun computeBlurDp(delta: Float): Float {
-        val t = abs(delta).coerceIn(0f, 1.25f)
-        return (t * MAX_BLUR_DP).coerceAtLeast(0f)
-    }
-
-    fun computeDepthDimAlpha(delta: Float): Float {
-        val t = abs(delta).coerceIn(0f, 1.25f)
-        val smooth = t * (0.45f + 0.55f * t.coerceAtMost(1f))
-        return (smooth * MAX_DEPTH_DIM_ALPHA).coerceIn(0f, 0.45f)
-    }
-
-    /** 计算左右弯曲退后画框朝向观众一侧的星银漫反射边光透明度（居中画框严格为 0）。 */
-    fun computeSideRimGlowAlpha(delta: Float): Float {
-        val absD = abs(delta)
-        if (absD <= 0.08f) return 0f
-        val norm = ((absD - 0.08f) / 0.92f).coerceIn(0f, 1f)
-        val smooth = norm * norm * (3f - 2f * norm)
-        return (smooth * MAX_SIDE_RIM_GLOW_ALPHA).coerceIn(0f, MAX_SIDE_RIM_GLOW_ALPHA)
+    /** 后方叠放卡组轻微垂直下沉偏移（dp），强化前景焦点与后景卡组的立体层次。 */
+    fun computeTranslationYDp(delta: Float): Float {
+        val absD = abs(delta).coerceIn(0f, 1.5f)
+        return (SIDE_VERTICAL_DROP_DP * absD * (0.55f + 0.45f * absD.coerceAtMost(1f))).coerceIn(0f, 22f)
     }
 
     /**
-     * 对横向拖拽增量施加边界橡胶弹性阻尼：
-     * - 在合法槽位 `[0, itemCount - 1]` 内保持 1:1 丝滑跟手；
-     * - 越过首尾边界时施加渐进弹性阻尼，严格钳位在 `[-MAX_OVERSCROLL_SLOTS, lastIndex + MAX_OVERSCROLL_SLOTS]` 零越界。
+     * 物理扇形倾角（`rotationZ`，单位：度）：
+     * - `delta = 0`：严格 `0°`；
+     * - `delta = ±1`：严格 `±5.5°`（落在 `±4.5°–6.5°` 区间）；
+     * - 拖拽中段叠合柔和跟手微倾角增强触觉真实感。
+     */
+    fun computeRotationZDeg(delta: Float): Float {
+        val sign = if (delta >= 0f) 1f else -1f
+        val absD = abs(delta).coerceIn(0f, 1.4f)
+        val dragBoost = sin(absD.coerceAtMost(1f) * PI).toFloat() * DRAG_TILT_BOOST_DEG
+        return sign * (SIDE_FAN_ROTATION_Z_DEG * absD + dragBoost)
+    }
+
+    /** 景深缩放：焦点卡严格 `1.0f`，左右邻卡精准落位 `SIDE_SCALE = 0.885f`。 */
+    fun computeScale(delta: Float): Float {
+        val absD = abs(delta).coerceIn(0f, 1.4f)
+        return (1f - (1f - SIDE_SCALE) * absD).coerceIn(0.80f, 1f)
+    }
+
+    /** 后方卡组柔和景深压层暗角透明度（焦点卡严格 `0f`，邻卡平滑压暗突出前景焦点）。 */
+    fun computeDepthDimAlpha(delta: Float): Float {
+        val t = abs(delta).coerceIn(0f, 1.3f)
+        return (t * t * MAX_DEPTH_DIM_ALPHA).coerceIn(0f, 0.55f)
+    }
+
+    /** 景深渲染层级：在 `|delta| = 0.5` 处平滑交接，确保升格新卡自然浮至最前层。 */
+    fun computeZIndex(delta: Float): Float = 20f - abs(delta) * 10f
+
+    /** 检测拖拽是否实时跨越了卡片切换阈值（用于即时触发 `HapticCue.TICK` 触觉反馈）。 */
+    fun didCrossSwitchThreshold(previousPos: Float, currentPos: Float, itemCount: Int): Boolean {
+        if (itemCount <= 1) return false
+        val maxIdx = itemCount - 1
+        val prevIdx = previousPos.roundToInt().coerceIn(0, maxIdx)
+        val currIdx = currentPos.roundToInt().coerceIn(0, maxIdx)
+        return prevIdx != currIdx
+    }
+
+    /**
+     * 对横向拖拽增量施加首尾边界橡皮筋阻尼：
+     * - 合法槽位 `[0, itemCount - 1]` 内 1:1 丝滑跟手；
+     * - 越过首尾边界时施加渐进弹性阻尼，严格钳位在 `[-MAX_OVERSCROLL_SLOTS, lastIndex + MAX_OVERSCROLL_SLOTS]`。
      */
     fun applyDragDelta(
         currentPos: Float,
@@ -1251,21 +1196,6 @@ internal object CylindricalWallPhysics {
             step
         }
         return (currentPos + effectiveStep).coerceIn(-MAX_OVERSCROLL_SLOTS, maxIndex + MAX_OVERSCROLL_SLOTS)
-    }
-
-    fun computeZIndex(delta: Float): Float = 10f - abs(delta)
-
-    /**
-     * 计算 `delta = ±1` 时左右相邻画框在屏幕边缘露出的宽度占屏幕总宽度的比例（设计目标严格落入 `14%–18%`）。
-     */
-    fun computeExposedSideEdgeFraction(stageWidthPx: Float = 1000f): Float {
-        val w = stageWidthPx.coerceAtLeast(1f)
-        val tx = abs(computeTranslationXPx(1f, w))
-        val rotRad = Math.toRadians(abs(computeRotationYDeg(1f)).toDouble())
-        val projectedHalfFrameW = 0.5f * (w * FRAME_WIDTH_FRACTION) * computeScale(1f) * cos(rotRad).toFloat()
-        val innerEdgeFromCenter = tx - projectedHalfFrameW
-        val exposedPx = (0.5f * w - innerEdgeFromCenter).coerceAtLeast(0f)
-        return exposedPx / w
     }
 
     fun resolveTargetIndex(

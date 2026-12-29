@@ -17,7 +17,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -50,6 +50,7 @@ import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.data.MomentManifestLoader
 import com.lifecamera.app.data.SceneBadgeDecisionEngine
 import com.lifecamera.app.data.SceneDecisionResult
+import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import com.lifecamera.app.ui.camera.CameraFormMode
 import com.lifecamera.app.ui.camera.CameraSurfaceOwner
 import com.lifecamera.app.ui.camera.DualFormCameraHost
@@ -90,22 +91,20 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * 拍照后秒退相机 + 主页 3D 画框内直出 AGSL 星光显影波契约（支持 JVM 单测校验）：
+ * 拍照后秒退相机 + 主页 3D 画框内直出 AGSL 两幕式「消融粒子流 → 光束散景再重建」契约（支持 JVM 单测校验）：
  * - 不再弹出独立暗房浮层（`shouldShowLegacyDarkroomOverlay = false`）；
- * - 快门触发后立即落盘并挂入展厅中央 3D 画框，退回首页后延迟 120ms 启波，播放 1350ms AGSL 星光显影波；
- * - 显影期间通过 `computeDevelopGlow` 联动背景劳斯莱斯星空顶微亮涟漪。
+ * - 快门触发后立即落盘并挂入首页 3D 照片卡组中心（index 0），退回首页后延迟 80ms 启播，播放 1650ms 两幕式消融再重建动效；
+ * - 显影期间通过 `computeDevelopGlow` 联动背景劳斯莱斯星空顶与照片主色环境光晕微亮呼应，`progress >= 0.999` 严格归零。
  */
 internal object InFrameDevelopContract {
-    const val DEVELOP_DURATION_MS: Int = 1350
-    const val DEVELOP_START_DELAY_MS: Long = 120L
+    const val DEVELOP_DURATION_MS: Int = PhotoDissolveRebuildShader.TOTAL_DURATION_MS
+    const val DEVELOP_START_DELAY_MS: Long = 80L
     const val shouldShowLegacyDarkroomOverlay: Boolean = false
 
-    fun computeDevelopGlow(progress: Float): Float {
-        val p = progress.coerceIn(0f, 1f)
-        return sin(p * PI).toFloat().coerceIn(0f, 1f)
-    }
+    fun computeDevelopGlow(progress: Float): Float =
+        PhotoDissolveRebuildShader.computeOuterAuraHaloIntensity(progress)
 
-    fun isComplete(progress: Float): Boolean = progress >= 0.999f
+    fun isComplete(progress: Float): Boolean = PhotoDissolveRebuildShader.isCompleteAndZeroed(progress)
 }
 
 private data class ActiveCeremonyState(
@@ -276,7 +275,7 @@ fun LifeCameraRoot() {
             )
         }
 
-        // 3. 退回星空首页后延迟 120ms 启波，在主页 3D 画框内播放 1350ms AGSL 星光显影波，完成后无缝挂载徽章并触发仪式
+        // 3. 退回星空首页后延迟 80ms 启播，在主页 3D 画框内播放 1650ms 两幕式「消融粒子流 → 光束散景再重建」动效，完成后无缝挂载徽章并触发仪式
         activeDevelopJob?.cancel()
         activeDevelopJob = scope.launch {
             inFrameDevelopAnim.snapTo(0f)
@@ -285,7 +284,7 @@ fun LifeCameraRoot() {
                 targetValue = 1f,
                 animationSpec = tween(
                     durationMillis = InFrameDevelopContract.DEVELOP_DURATION_MS,
-                    easing = FastOutSlowInEasing,
+                    easing = LinearEasing,
                 ),
             )
             tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
