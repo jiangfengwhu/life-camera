@@ -1181,7 +1181,7 @@ fun DualFormCameraHost(
 
                 Spacer(modifier = Modifier.height(layoutMetrics.picoShutterToLabelGapDp))
 
-                // 机身底沿：居中极简白色衬线微标「人生相机」+ 右侧凹印机械触发拨片「专业机身 ⤢」
+                // 机身底沿：居中极简白色无衬线微标「人生相机」+ 右侧凹印机械触发拨片「专业机身 ⤢」
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1191,10 +1191,10 @@ fun DualFormCameraHost(
                     Text(
                         text = "人生相机",
                         color = Color.White.copy(alpha = 0.94f),
-                        fontFamily = LifeFonts.DisplaySerif,
-                        fontWeight = FontWeight.Medium,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
+                        fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp,
-                        letterSpacing = 1.6.sp,
+                        letterSpacing = 1.4.sp,
                         modifier = Modifier.align(Alignment.Center),
                     )
 
@@ -1694,9 +1694,9 @@ private fun SharedViewfinderFallback(
             .padding(14.dp),
     ) {
         Text(
-            text = if (hasPermission) "未检测到相机硬件" else "需要相机权限",
-            color = Color.White.copy(alpha = 0.84f),
-            fontFamily = LifeFonts.DisplaySerif,
+            text = if (hasPermission) "还没连上相机哦" else "点一下开启相机权限吧 ✨",
+            color = Color.White.copy(alpha = 0.88f),
+            fontWeight = FontWeight.Medium,
             fontSize = 12.sp,
         )
         Spacer(modifier = Modifier.height(10.dp))
@@ -1713,11 +1713,10 @@ private fun SharedViewfinderFallback(
                 .padding(horizontal = 14.dp, vertical = 7.dp),
         ) {
             Text(
-                text = if (hasPermission) "从相册选图" else "开启相机",
+                text = if (hasPermission) "从相册挑一张" else "打开相机",
                 color = Color.White,
-                fontFamily = LifeFonts.DisplaySerif,
                 fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }

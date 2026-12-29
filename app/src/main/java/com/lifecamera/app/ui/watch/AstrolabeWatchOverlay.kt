@@ -5,6 +5,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -28,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,15 +51,27 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.AppSettings
+import com.lifecamera.app.shaders.cottonPaperBackground
 import com.lifecamera.app.ui.components.TactileDarkPillButton
-import com.lifecamera.app.ui.theme.LifeColors
 import com.lifecamera.app.ui.theme.LifeFonts
+import kotlinx.coroutines.launch
+
+private val SettingsCardBorderTop = Color(0xFFFFFFFF)
+private val SettingsCardBorderMid = Color(0xFFEAE8E3)
+private val SettingsCardBorderBottom = Color(0xFFDFDDD7)
+private val SettingsDividerColor = Color(0xFFEEECE7)
+private val SettingsInkPrimary = Color(0xFF1C1C1E)
+private val SettingsInkSecondary = Color(0xFF8A8884)
+private val SettingsAccentOrange = Color(0xFFFF6B3D)
+private val SettingsAccentMint = Color(0xFF5AC8B8)
+private val SettingsAccentBlue = Color(0xFF7FB2E5)
+private val SettingsDangerBg = Color(0xFFFFF0EB)
 
 /**
- * 暖阳柔焦遮罩上的厚实暖白瓷悬浮设置卡片：
- * - 暖阳柔焦半透明遮罩 + 暖白陶瓷悬浮卡片（#FCFBF8，圆角 28.dp，顶部 1.5dp 瓷釉高光 + 深厚桌面投影）
- * - 3 项清爽开关保留 iOS 级电光橙滑动胶囊开关
- * - 底部「清空相册记录」两步安全确认
+ * 日韩小清新奶白磨砂亚克力设置卡片（与「我的徽章」和主画廊完全同源）：
+ * - 清透日光奶油白底纹 + 轻量磨砂奶白亚克力悬浮卡片（#FFFFFF → #FAF9F6 → #F4F3EF，28dp 圆角）
+ * - 3 项轻快多巴胺小开关（咔嚓音效 / 震动反馈 / 陀螺仪光影）+ 活泼口语说明
+ * - 底部「清空所有照片」两步安全确认
  */
 @Composable
 fun AstrolabeWatchOverlay(
@@ -70,8 +86,10 @@ fun AstrolabeWatchOverlay(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current.density
+    val scope = rememberCoroutineScope()
     val clamped = openProgress.coerceIn(0f, 1f)
     var confirmClear by remember { mutableStateOf(false) }
+    val clearPress = remember { Animatable(0f) }
 
     BackHandler(enabled = clamped > 0.05f) {
         confirmClear = false
@@ -80,6 +98,7 @@ fun AstrolabeWatchOverlay(
     }
 
     val cardShape = RoundedCornerShape(28.dp)
+    val panelShape = RoundedCornerShape(20.dp)
 
     Box(
         contentAlignment = Alignment.Center,
@@ -97,18 +116,20 @@ fun AstrolabeWatchOverlay(
                 val scale = 0.30f + 0.70f * clamped
                 scaleX = scale
                 scaleY = scale
-                translationY = (1f - clamped) * size.height * 0.40f
-                translationX = (1f - clamped) * size.width * 0.24f
+                // 空间同源：从右上角设置按钮处轻快弹出与收回
+                translationY = (1f - clamped) * -size.height * 0.36f
+                translationX = (1f - clamped) * size.width * 0.32f
                 transformOrigin = TransformOrigin(0.5f, 0.5f)
             }
+            .cottonPaperBackground(tiltX = tiltX, tiltY = tiltY, warmth = 0.05f, deboss = 0.03f)
             .drawBehind {
-                // 暖阳柔焦遮罩（与首页暖阳画室色温一致）
+                // 清透奶油白磨砂柔光遮罩
                 drawRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            LifeColors.StudioSunCream.copy(alpha = 0.88f),
-                            LifeColors.StudioWarmApricot.copy(alpha = 0.90f),
-                            LifeColors.StudioWarmHoney.copy(alpha = 0.90f),
+                            Color(0xFFFAF9F6).copy(alpha = 0.72f),
+                            Color(0xFFF6F5F1).copy(alpha = 0.78f),
+                            Color(0xFFF1F0EC).copy(alpha = 0.80f),
                         ),
                         startY = 0f,
                         endY = size.height,
@@ -117,26 +138,26 @@ fun AstrolabeWatchOverlay(
             }
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 20.dp),
+            .padding(horizontal = 22.dp, vertical = 20.dp),
     ) {
-        // 厚实暖白瓷悬浮卡片（增强实体倒角与桌面投影深度）
+        // 轻透奶白磨砂亚克力悬浮卡片
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .shadow(
-                    elevation = 24.dp,
+                    elevation = 20.dp,
                     shape = cardShape,
-                    ambientColor = LifeColors.WarmShadow.copy(alpha = 0.54f),
-                    spotColor = LifeColors.InkCharcoal.copy(alpha = 0.30f),
+                    ambientColor = Color(0xFF1F2226).copy(alpha = 0.14f),
+                    spotColor = Color(0xFF1F2226).copy(alpha = 0.10f),
                 )
                 .clip(cardShape)
                 .drawBehind {
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                LifeColors.CeramicShell,
-                                Color(0xFFF7F4EE),
-                                Color(0xFFF0EAE0),
+                                Color(0xFFFFFFFF),
+                                Color(0xFFFAF9F6),
+                                Color(0xFFF4F3EF),
                             ),
                             startY = 0f,
                             endY = size.height,
@@ -144,35 +165,56 @@ fun AstrolabeWatchOverlay(
                     )
                 }
                 .border(
-                    width = 1.5.dp,
+                    width = 1.4.dp,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.96f),
-                            LifeColors.StoneHairline,
-                            Color(0xFFD2C9BC),
+                            SettingsCardBorderTop,
+                            SettingsCardBorderMid,
+                            SettingsCardBorderBottom,
                         )
                     ),
                     shape = cardShape,
                 )
                 .pointerInput(Unit) {
-                    // 严格消费卡片内部空白点击，防止误关或穿透底层工作台
+                    // 严格消费卡片内部空白点击，防止误关或穿透底层画廊
                     detectTapGestures { }
                 }
-                .padding(24.dp),
+                .padding(horizontal = 22.dp, vertical = 22.dp),
         ) {
+            // 顶栏：与「我的徽章」完全同源的 LIFE CAMERA 微标 + 设置标题 + 利落「收起」
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    text = "设置",
-                    color = LifeColors.InkCharcoal,
-                    fontFamily = LifeFonts.DisplaySerif,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 24.sp,
-                    letterSpacing = 1.2.sp,
-                )
+                Column {
+                    Text(
+                        text = "LIFE CAMERA",
+                        color = Color(0xFF94969C),
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.2.sp,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "小设置",
+                            color = SettingsInkPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 23.sp,
+                            letterSpacing = 0.6.sp,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Canvas(modifier = Modifier.size(5.dp)) { drawCircle(SettingsAccentOrange) }
+                            Canvas(modifier = Modifier.size(5.dp)) { drawCircle(SettingsAccentMint) }
+                            Canvas(modifier = Modifier.size(5.dp)) { drawCircle(SettingsAccentBlue) }
+                        }
+                    }
+                }
 
                 TactileDarkPillButton(
                     label = "收起",
@@ -184,72 +226,108 @@ fun AstrolabeWatchOverlay(
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
-            SettingsToggleRow(
-                label = "机械音效",
-                checked = settings.soundEnabled,
-                onToggle = {
-                    val next = settings.copy(soundEnabled = !settings.soundEnabled)
-                    onUpdateSettings(next)
-                    tactile.haptic(HapticCue.TICK)
-                },
-            )
+            // 内嵌轻透白瓷开关面板
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(panelShape)
+                    .background(Color(0xFFFFFFFF))
+                    .border(1.dp, SettingsDividerColor, panelShape)
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
+                SettingsToggleRow(
+                    label = "咔嚓音效",
+                    subtitle = "快门和按钮的清脆小声音",
+                    accentColor = SettingsAccentOrange,
+                    checked = settings.soundEnabled,
+                    onToggle = {
+                        val next = settings.copy(soundEnabled = !settings.soundEnabled)
+                        onUpdateSettings(next)
+                        tactile.haptic(HapticCue.TICK)
+                    },
+                )
 
-            SettingsHairlineDivider()
+                SettingsHairlineDivider()
 
-            SettingsToggleRow(
-                label = "触觉反馈",
-                checked = settings.hapticsEnabled,
-                onToggle = {
-                    val next = settings.copy(hapticsEnabled = !settings.hapticsEnabled)
-                    onUpdateSettings(next)
-                    tactile.play(MechanicalSound.DIAL_TICK, volume = 0.6f)
-                },
-            )
+                SettingsToggleRow(
+                    label = "震动反馈",
+                    subtitle = "按下去哒哒的小手感",
+                    accentColor = SettingsAccentMint,
+                    checked = settings.hapticsEnabled,
+                    onToggle = {
+                        val next = settings.copy(hapticsEnabled = !settings.hapticsEnabled)
+                        onUpdateSettings(next)
+                        tactile.play(MechanicalSound.DIAL_TICK, volume = 0.6f)
+                    },
+                )
 
-            SettingsHairlineDivider()
+                SettingsHairlineDivider()
 
-            SettingsToggleRow(
-                label = "陀螺仪光影",
-                checked = settings.gyroEnabled,
-                onToggle = {
-                    val next = settings.copy(gyroEnabled = !settings.gyroEnabled)
-                    onUpdateSettings(next)
-                    tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.6f)
-                },
-            )
+                SettingsToggleRow(
+                    label = "陀螺仪光影",
+                    subtitle = "晃一晃手机，徽章会闪闪发光",
+                    accentColor = SettingsAccentBlue,
+                    checked = settings.gyroEnabled,
+                    onToggle = {
+                        val next = settings.copy(gyroEnabled = !settings.gyroEnabled)
+                        onUpdateSettings(next)
+                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.6f)
+                    },
+                )
+            }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
-            // 底部清爽次级文字按钮：清空相册记录（两步安全确认）
+            // 底部轻量次级胶囊按钮：清空所有照片（两步安全确认 + 弹性按压反馈）
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (confirmClear) LifeColors.ElectricOrangeSoft else Color.Transparent)
-                    .pointerInput(confirmClear) {
-                        detectTapGestures {
-                            if (!confirmClear) {
-                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
-                                confirmClear = true
-                            } else {
-                                tactile.feedback(MechanicalSound.BRASS_STAMP_THUD, HapticCue.HEAVY_THUD)
-                                confirmClear = false
-                                onClearRecords()
-                            }
-                        }
+                    .graphicsLayer {
+                        val s = 1f - clearPress.value * 0.03f
+                        scaleX = s
+                        scaleY = s
                     }
-                    .padding(vertical = 12.dp),
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (confirmClear) SettingsDangerBg else Color(0xFFF6F5F1))
+                    .border(
+                        width = 1.dp,
+                        color = if (confirmClear) SettingsAccentOrange.copy(alpha = 0.35f) else SettingsDividerColor,
+                        shape = RoundedCornerShape(16.dp),
+                    )
+                    .pointerInput(confirmClear) {
+                        detectTapGestures(
+                            onPress = {
+                                scope.launch {
+                                    clearPress.animateTo(1f, spring(stiffness = Spring.StiffnessHigh, dampingRatio = 0.72f))
+                                }
+                                val released = tryAwaitRelease()
+                                scope.launch {
+                                    clearPress.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.58f))
+                                }
+                                if (released) {
+                                    if (!confirmClear) {
+                                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
+                                        confirmClear = true
+                                    } else {
+                                        tactile.feedback(MechanicalSound.BRASS_STAMP_THUD, HapticCue.HEAVY_THUD)
+                                        confirmClear = false
+                                        onClearRecords()
+                                    }
+                                }
+                            }
+                        )
+                    }
+                    .padding(vertical = 13.dp),
             ) {
                 Text(
-                    text = if (confirmClear) "再次轻触确认清空" else "清空相册记录",
-                    color = if (confirmClear) LifeColors.ElectricOrange else LifeColors.InkMuted,
-                    fontFamily = LifeFonts.DisplaySerif,
-                    fontWeight = FontWeight.Normal,
+                    text = if (confirmClear) "再点一次，真的会清空哦" else "清空所有照片",
+                    color = if (confirmClear) SettingsAccentOrange else SettingsInkSecondary,
+                    fontWeight = if (confirmClear) FontWeight.SemiBold else FontWeight.Medium,
                     fontSize = 13.sp,
-                    letterSpacing = 0.8.sp,
+                    letterSpacing = 0.4.sp,
                 )
             }
         }
@@ -262,13 +340,15 @@ private fun SettingsHairlineDivider() {
         modifier = Modifier
             .fillMaxWidth()
             .height(0.8.dp)
-            .background(LifeColors.StoneHairline),
+            .background(SettingsDividerColor),
     )
 }
 
 @Composable
 private fun SettingsToggleRow(
     label: String,
+    subtitle: String,
+    accentColor: Color,
     checked: Boolean,
     onToggle: () -> Unit,
 ) {
@@ -280,36 +360,63 @@ private fun SettingsToggleRow(
             .pointerInput(checked) {
                 detectTapGestures { onToggle() }
             }
-            .padding(vertical = 15.dp),
+            .padding(vertical = 14.dp),
     ) {
-        Text(
-            text = label,
-            color = LifeColors.InkCharcoal,
-            fontFamily = LifeFonts.DisplaySerif,
-            fontWeight = FontWeight.Medium,
-            fontSize = 15.sp,
-            letterSpacing = 0.6.sp,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (checked) accentColor else Color(0xFFD5D3CD)),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = label,
+                    color = SettingsInkPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    letterSpacing = 0.3.sp,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    color = SettingsInkSecondary,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 11.sp,
+                    letterSpacing = 0.2.sp,
+                )
+            }
+        }
 
-        IosCapsuleSwitch(checked = checked)
+        Spacer(modifier = Modifier.width(12.dp))
+
+        DopamineCapsuleSwitch(
+            checked = checked,
+            activeColor = accentColor,
+        )
     }
 }
 
 /**
- * 干脆利落的 iOS 级滑动胶囊开关（开启为电光橘红 #FF4F17，关闭为 #E2DFD8）。
+ * 轻快多巴胺小开关（弹簧回弹圆钮 + 柔和雾灰关闭态）。
  */
 @Composable
-private fun IosCapsuleSwitch(
+private fun DopamineCapsuleSwitch(
     checked: Boolean,
+    activeColor: Color,
 ) {
     val trackColor by animateColorAsState(
-        targetValue = if (checked) LifeColors.ElectricOrange else LifeColors.MatteAluminum,
+        targetValue = if (checked) activeColor else Color(0xFFE4E2DC),
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "switch_track",
     )
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 20.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = spring(dampingRatio = 0.66f, stiffness = Spring.StiffnessMediumLow),
         label = "switch_thumb",
     )
 
@@ -328,8 +435,8 @@ private fun IosCapsuleSwitch(
                 .shadow(
                     elevation = 2.5.dp,
                     shape = CircleShape,
-                    ambientColor = LifeColors.InkCharcoal.copy(alpha = 0.28f),
-                    spotColor = LifeColors.InkCharcoal.copy(alpha = 0.28f),
+                    ambientColor = Color(0xFF1F2226).copy(alpha = 0.22f),
+                    spotColor = Color(0xFF1F2226).copy(alpha = 0.18f),
                 )
                 .clip(CircleShape)
                 .background(Color.White),

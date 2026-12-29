@@ -21,10 +21,15 @@ data class MemoryRecord(
     val title: String = "",
     /** 展品详情页图文版式："HORIZONTAL"（日韩画册横排）或 "VERTICAL"（杂志竖排卡片） */
     val editorialLayout: String = EDITORIAL_LAYOUT_HORIZONTAL,
+    /** 画框与卡纸氛围色偏好："CREAM_OAK" / "PURE_MINIMAL" / "MINT_SALT"（空串时按默认规则匹配） */
+    val matTheme: String = "",
 ) {
     companion object {
         const val EDITORIAL_LAYOUT_HORIZONTAL = "HORIZONTAL"
         const val EDITORIAL_LAYOUT_VERTICAL = "VERTICAL"
+        const val MAT_THEME_CREAM_OAK = "CREAM_OAK"
+        const val MAT_THEME_PURE_MINIMAL = "PURE_MINIMAL"
+        const val MAT_THEME_MINT_SALT = "MINT_SALT"
     }
 }
 

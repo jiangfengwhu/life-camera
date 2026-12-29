@@ -209,10 +209,9 @@ fun DomedCeramicKeycap(
             Text(
                 text = label,
                 color = contentColor,
-                fontFamily = LifeFonts.DisplaySerif,
                 fontWeight = FontWeight.Medium,
                 fontSize = 11.sp,
-                letterSpacing = 0.8.sp,
+                letterSpacing = 0.5.sp,
             )
         }
     }
@@ -710,10 +709,9 @@ fun TactileDarkPillButton(
         Text(
             text = label,
             color = Color.White,
-            fontFamily = LifeFonts.DisplaySerif,
             fontWeight = FontWeight.Medium,
             fontSize = 13.sp,
-            letterSpacing = 1.0.sp,
+            letterSpacing = 0.6.sp,
         )
     }
 }
