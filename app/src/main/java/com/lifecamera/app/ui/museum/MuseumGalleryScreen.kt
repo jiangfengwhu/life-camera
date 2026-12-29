@@ -107,6 +107,7 @@ fun MuseumGalleryScreen(
     onPullDownDragDelta: (deltaPx: Float) -> Unit,
     onPullDownDragEnd: (velocityY: Float) -> Unit,
     modifier: Modifier = Modifier,
+    cameraRevealOffsetPx: Float = 0f,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     onBrassBadgeAnchorChanged: (Offset) -> Unit = {},
@@ -204,7 +205,7 @@ fun MuseumGalleryScreen(
     val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
     val railBelowHeaderOffsetPx = with(density) { 12.dp.toPx() }
     var rootHeightPx by remember { mutableFloatStateOf(1f) }
-    var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var contentOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var headerBottomInRoot by remember { mutableFloatStateOf(0f) }
     var frameLeftInRoot by remember { mutableFloatStateOf(0f) }
     var frameTopInRoot by remember { mutableFloatStateOf(0f) }
@@ -212,8 +213,8 @@ fun MuseumGalleryScreen(
 
     val statusBarFraction = (statusBarTopPx / rootHeightPx.coerceAtLeast(1f)).coerceIn(0f, 0.25f)
     val pictureRailBaseFraction = MuseumSpotlightShader.computePictureRailFraction(
-        headerBottomPx = headerBottomInRoot - rootOriginInRoot.y,
-        frameTopPx = frameTopInRoot - rootOriginInRoot.y,
+        headerBottomPx = headerBottomInRoot - contentOriginInRoot.y,
+        frameTopPx = frameTopInRoot - contentOriginInRoot.y,
         rootHeightPx = rootHeightPx,
         offsetBelowHeaderPx = railBelowHeaderOffsetPx,
         fallbackStatusBarFraction = statusBarFraction,
@@ -225,7 +226,6 @@ fun MuseumGalleryScreen(
             .fillMaxSize()
             .onGloballyPositioned { coords ->
                 rootHeightPx = coords.size.height.toFloat().coerceAtLeast(1f)
-                rootOriginInRoot = coords.positionInRoot()
             }
             .museumSpotlightBackground(
                 timeSeconds = timeSeconds,
@@ -235,7 +235,7 @@ fun MuseumGalleryScreen(
                 statusBarFraction = statusBarFraction,
                 pictureRailFraction = pictureRailBaseFraction,
             )
-            // 展墙任意空白区双向拖拽实时跟手拉出/推回上半屏朱红 Pico Cam，并接入松手速度决策
+            // 展墙任意空白区双向拖拽实时跟手拉出/推回迷你朱红 Pico Cam，并接入松手速度决策
             .pointerInput(Unit) {
                 val velocityTracker = VelocityTracker()
                 detectVerticalDragGestures(
@@ -252,18 +252,29 @@ fun MuseumGalleryScreen(
                 )
             },
     ) {
+        // 前景展墙内容容器：随朱红 Pico 机身底边 1:1 向下避让同步位移（背景日光墙体与手势接收容器不动，零黑缝零抖动）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = cameraRevealOffsetPx
+                }
+                .onGloballyPositioned { coords ->
+                    contentOriginInRoot = coords.positionInRoot()
+                },
+        ) {
         // 顶部挂画轨垂落至画框上缘的两条极细哑金/深灰双钢丝挂绳（增强博物馆真实空间纵深）
         if (frameWidthPx > 1f) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val railY = railYFraction * size.height
-                val frameTopY = (frameTopInRoot - rootOriginInRoot.y).coerceAtLeast(railY)
+                val frameTopY = (frameTopInRoot - contentOriginInRoot.y).coerceAtLeast(railY)
                 if (frameTopY > railY + 4f) {
                     val glideVal = glideOffset.value
                     val shiftX = singleOverscrollX.value +
                         DaylightParallaxGlide.computeTranslationXPx(glideVal, stageWidthPx)
                     val wireFade = (1f - abs(glideVal) * 0.78f).coerceIn(0.18f, 1f)
-                    val leftWireX = (frameLeftInRoot - rootOriginInRoot.x) + frameWidthPx * 0.22f + shiftX
-                    val rightWireX = (frameLeftInRoot - rootOriginInRoot.x) + frameWidthPx * 0.78f + shiftX
+                    val leftWireX = (frameLeftInRoot - contentOriginInRoot.x) + frameWidthPx * 0.22f + shiftX
+                    val rightWireX = (frameLeftInRoot - contentOriginInRoot.x) + frameWidthPx * 0.78f + shiftX
                     val wireWidth = 0.85.dp.toPx()
                     val wireShadowShift = (-tiltX * 3.5f + 1.8f).dp.toPx()
 
@@ -582,6 +593,7 @@ fun MuseumGalleryScreen(
                         },
                 )
             }
+        }
         }
     }
 }

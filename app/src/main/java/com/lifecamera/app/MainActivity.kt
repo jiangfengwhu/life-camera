@@ -20,7 +20,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -34,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
@@ -53,6 +58,7 @@ import com.lifecamera.app.ui.camera.CameraSurfaceOwner
 import com.lifecamera.app.ui.camera.DualFormCameraHost
 import com.lifecamera.app.ui.camera.DualFormCollapsedContract
 import com.lifecamera.app.ui.camera.TwoStagePullDownContract
+import com.lifecamera.app.ui.camera.computeDualFormLayoutMetrics
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.camera.rememberCameraHardwareSession
 import com.lifecamera.app.ui.ceremony.SceneBadgeCeremonyOverlay
@@ -145,10 +151,11 @@ fun LifeCameraRoot() {
     var galleryIndex by remember { mutableIntStateOf(0) }
     var brassBadgeAnchorInRoot by remember { mutableStateOf<Offset?>(null) }
     var brassBadgePulseNonce by remember { mutableIntStateOf(0) }
-    // 从主照片墙一口气两段式深拉时的第二段溢出距离（dp）
+    // 从主照片墙一口气两段式深拉时的第二段溢出距离（dp）与第一像素实时下拉标记
     var galleryStage2PullDp by remember { mutableFloatStateOf(0f) }
+    var isGalleryPullingDown by remember { mutableStateOf(false) }
 
-    val isPullingDown = picoOpenAnim.value > 0.02f
+    val isPullingDown = isGalleryPullingDown || picoOpenAnim.value > DualFormCollapsedContract.COLLAPSED_HIDE_THRESHOLD
     val museumDimAmount = (picoOpenAnim.value.coerceIn(0f, 1f) * 0.22f)
 
     // Android 15 Edge-to-Edge 系统栏明暗完整覆盖：
@@ -283,14 +290,27 @@ fun LifeCameraRoot() {
         }
     }
 
-    val pullRangePx = remember(context) {
-        (context.resources.displayMetrics.heightPixels * 0.42f).coerceAtLeast(320f)
-    }
     val screenDensity = remember(context) {
         context.resources.displayMetrics.density.coerceAtLeast(1f)
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val localDensity = LocalDensity.current
+        val statusBarTopDp = with(localDensity) { WindowInsets.statusBars.getTop(this).toDp() }
+        val navBarBottomDp = with(localDensity) { WindowInsets.navigationBars.getBottom(this).toDp() }
+        val picoBodyHeightPx = with(localDensity) {
+            computeDualFormLayoutMetrics(
+                screenW = maxWidth,
+                screenH = maxHeight,
+                statusBarTopDp = statusBarTopDp,
+                navBarBottomDp = navBarBottomDp,
+            ).picoBodyHeightDp.toPx()
+        }.coerceAtLeast(1f)
+        val galleryRevealOffsetPx = DualFormCollapsedContract.computeGalleryAvoidanceTranslationYPx(
+            revealProgress = picoOpenAnim.value,
+            picoBodyHeightPx = picoBodyHeightPx,
+        )
+
         // 1. 博物馆展墙 ↔ 展品详情页 Shared Element Transition 共享元素物理飞跃
         SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
             AnimatedContent(
@@ -309,6 +329,7 @@ fun LifeCameraRoot() {
                         currentIndex = galleryIndex,
                         onCurrentIndexChange = { galleryIndex = it },
                         dimAmount = museumDimAmount,
+                        cameraRevealOffsetPx = galleryRevealOffsetPx,
                         tactile = tactile,
                         tiltX = gyroTilt.x,
                         tiltY = gyroTilt.y,
@@ -329,7 +350,8 @@ fun LifeCameraRoot() {
                                 val currentPico = picoOpenAnim.value
                                 val prevStage2Dp = galleryStage2PullDp
                                 if (currentPico >= 0.999f && (prevStage2Dp > 0f || deltaPx > 0f)) {
-                                    // 第二段连续下拉：已拉满半屏 Pico Cam 后继续向下拖拽，弹性延展进入专业相机
+                                    isGalleryPullingDown = true
+                                    // 第二段连续下拉：已拉满迷你 Pico Cam 后继续向下拖拽，弹性延展进入专业相机
                                     val nextStage2Dp = (prevStage2Dp + deltaPx / screenDensity).coerceAtLeast(0f)
                                     if (TwoStagePullDownContract.didCrossProThreshold(prevStage2Dp, nextStage2Dp)) {
                                         tactile.haptic(HapticCue.TICK)
@@ -339,15 +361,16 @@ fun LifeCameraRoot() {
                                     scope.launch {
                                         proExpandAnim.snapTo(nextPro)
                                         if (nextStage2Dp <= 0f && deltaPx < 0f) {
-                                            val backPico = (currentPico + deltaPx / pullRangePx).coerceIn(0f, 1f)
+                                            val backPico = (currentPico + deltaPx / picoBodyHeightPx).coerceIn(0f, 1f)
                                             picoOpenAnim.snapTo(backPico)
                                         }
                                     }
                                 } else if (currentPico > 0f || deltaPx > 0f) {
-                                    // 第一段下拉：从主照片墙展开半屏朱红 Pico Cam
-                                    val rawNext = currentPico + deltaPx / pullRangePx
+                                    isGalleryPullingDown = true
+                                    // 第一段 1:1 下拉：revealProgress = pullDownPx / picoBodyHeightPx，第一像素起机身与画廊无缝贴合同步
+                                    val rawNext = currentPico + deltaPx / picoBodyHeightPx
                                     if (rawNext > 1f) {
-                                        val overflowPx = (rawNext - 1f) * pullRangePx
+                                        val overflowPx = (rawNext - 1f) * picoBodyHeightPx
                                         val nextStage2Dp = (overflowPx / screenDensity).coerceAtLeast(0f)
                                         if (TwoStagePullDownContract.didCrossProThreshold(prevStage2Dp, nextStage2Dp)) {
                                             tactile.haptic(HapticCue.TICK)
@@ -369,6 +392,7 @@ fun LifeCameraRoot() {
                             }
                         },
                         onPullDownDragEnd = { velocityY ->
+                            isGalleryPullingDown = false
                             if (cameraMode == CameraFormMode.CLOSED) {
                                 val finalStage2Dp = galleryStage2PullDp
                                 galleryStage2PullDp = 0f
@@ -432,11 +456,11 @@ fun LifeCameraRoot() {
             }
         }
 
-        // 2. 顶部下拉半屏朱红 Pico Cam ↔ 全屏专业机身统一宿主（严格遵循 0.002f 收起零探头契约）
+        // 2. 顶部下拉迷你朱红 Pico Cam ↔ 全屏专业机身统一宿主（严格遵循 0.002f 收起零探头与第一像素 1:1 探出契约）
         val showCameraHost = !DualFormCollapsedContract.shouldHideCollapsedHost(
             revealProgress = picoOpenAnim.value,
             proExpandProgress = proExpandAnim.value,
-            isPullingDown = cameraMode != CameraFormMode.CLOSED || galleryStage2PullDp > 0.5f,
+            isPullingDown = cameraMode != CameraFormMode.CLOSED || isGalleryPullingDown || galleryStage2PullDp > 0.5f,
         )
         if (showCameraHost) {
             DualFormCameraHost(
@@ -453,6 +477,7 @@ fun LifeCameraRoot() {
                 onCollapseToPico = { collapseToPicoCamera() },
                 onPhotoCaptured = { photoFile -> handlePhotoCaptured(photoFile) },
                 externalStage2PullDp = galleryStage2PullDp,
+                externalPullingDown = isGalleryPullingDown,
             )
         }
 

@@ -536,21 +536,29 @@ class LifeCameraUnitTest {
                 navBarBottomDp = navBarBottom,
             )
 
-            // 1. 半屏朱红 Pico 机身高度严格位于 52%–56% H 区间（默认 54% H）
+            // 1. 掌上迷你朱红 Pico 机身高度严格位于 39%–42% H 区间（常规高屏 800dp+ 严格落于 330dp–360dp）
             val picoHeightRatio = m.picoBodyHeightDp.value / screenH.value
-            assertTrue("半屏 Pico 机身高度占比应在 0.52..0.56，实际=$picoHeightRatio", picoHeightRatio in 0.52f..0.56f)
+            assertTrue("迷你 Pico 机身高度占比应在 0.39..0.42，实际=$picoHeightRatio", picoHeightRatio in 0.39f..0.42f)
+            if (screenH >= 800.dp) {
+                assertTrue("常规高屏迷你机身高度应在 330..360dp，实际=${m.picoBodyHeightDp}", m.picoBodyHeightDp in 330.dp..360.dp)
+            }
 
-            // 2. Pico 三联按钮中心 Y 严格同轴共线（0dp 偏差）
+            // 2. Pico 三联按钮中心 Y 严格同轴共线（0dp 偏差），中央快门 48-52dp、左右键 34-36dp、底沿拉手 16dp
             val sideButtonRowCenterY = m.picoControlRowTopYDp + m.picoShutterDiameterDp * 0.5f
             assertEquals(m.picoShutterCenterYDp.value, sideButtonRowCenterY.value, 0.001f)
+            assertTrue("中央快门直径应在 48..52dp，实际=${m.picoShutterDiameterDp}", m.picoShutterDiameterDp in 48.dp..52.dp)
+            assertTrue("左右侧键直径应在 34..36dp，实际=${m.picoSideButtonDiameterDp}", m.picoSideButtonDiameterDp in 34.dp..36.dp)
+            assertEquals(16f, m.picoBottomHandleHeightDp.value, 0.001f)
 
-            // 3. Pico 顶部紧贴紧凑微标栏（statusBar + 34dp），外框显著放大至 84–88% W，内活体玻璃 >= 78% W
-            assertEquals((statusBarTop + 34.dp).value, m.picoTopPaddingDp.value, 0.001f)
+            // 3. Pico 顶部紧贴 24dp 微标栏（statusBar + 26dp），极窄 4dp 黑框（双边 8dp），外框占宽 84–86% W，内活体玻璃 >= 78% W
+            assertEquals((statusBarTop + 26.dp).value, m.picoTopPaddingDp.value, 0.001f)
+            assertEquals(8f, (m.picoOuterBezelWidthDp - m.picoInnerGlassWidthDp).value, 0.01f)
+            assertEquals(8f, (m.picoOuterBezelHeightDp - m.picoInnerGlassHeightDp).value, 0.01f)
             val outerWidthRatio = m.picoOuterBezelWidthDp.value / screenW.value
             val innerWidthRatio = m.picoInnerGlassWidthDp.value / screenW.value
-            assertTrue("半屏 Pico 外框宽度占比应在 0.84..0.88 W，实际=$outerWidthRatio", outerWidthRatio in 0.84f..0.88f)
-            assertTrue("半屏 Pico 内玻璃宽度占比应 >= 0.78 W，实际=$innerWidthRatio", innerWidthRatio >= 0.78f)
-            assertTrue("半屏 Pico 内玻璃高度应 >= 150dp，实际=${m.picoInnerGlassHeightDp}", m.picoInnerGlassHeightDp >= 150.dp)
+            assertTrue("迷你 Pico 外框宽度占比应在 0.84..0.86 W，实际=$outerWidthRatio", outerWidthRatio in 0.84f..0.86f)
+            assertTrue("迷你 Pico 内玻璃宽度占比应 >= 0.78 W，实际=$innerWidthRatio", innerWidthRatio >= 0.78f)
+            assertTrue("迷你 Pico 内玻璃高度应 >= 130dp，实际=${m.picoInnerGlassHeightDp}", m.picoInnerGlassHeightDp >= 130.dp)
 
             // 4. Pro 顶部操控甲板底沿与 3:4 取景框顶沿恒定保留 12-16dp 黑曜石呼吸缝隙
             val topGap = (m.proViewfinderTopDp - m.proTopDeckBottomYDp).value
@@ -1690,40 +1698,33 @@ class LifeCameraUnitTest {
     fun dualFormCollapsedContractGuaranteesZeroStatusBarPeekWhenCollapsed() {
         val contract = com.lifecamera.app.ui.camera.DualFormCollapsedContract
         assertEquals(0.002f, contract.COLLAPSED_HIDE_THRESHOLD, 0.00001f)
-        assertEquals(48f, contract.COLLAPSED_SAFETY_MARGIN_DP, 0.001f)
 
-        // 1. revealProgress <= 0.002f 且未处于下拉手势中时彻底隐藏机身
+        // 1. 收起态（revealProgress <= 0.002f 且未处于下拉手势中）彻底隐藏机身，严格 0 像素露红边
         assertTrue(contract.shouldHideCollapsedHost(revealProgress = 0f, proExpandProgress = 0f, isPullingDown = false))
         assertTrue(contract.shouldHideCollapsedHost(revealProgress = 0.002f, proExpandProgress = 0f, isPullingDown = false))
         assertFalse(contract.shouldHideCollapsedHost(revealProgress = 0.003f, proExpandProgress = 0f, isPullingDown = false))
         assertFalse(contract.shouldHideCollapsedHost(revealProgress = 0f, proExpandProgress = 0f, isPullingDown = true))
         assertFalse(contract.shouldHideCollapsedHost(revealProgress = 0f, proExpandProgress = 0.1f, isPullingDown = false))
 
-        // 2. 收起态平移量严格覆盖完整机身高度 + statusBarHeight + 48dp 安全余量
-        val picoH = 1296f
-        val statusBarH = 136f
-        val safetyMargin = 144f // 48dp @ 3x
-        val collapsedY = contract.computeCollapsedSafeTranslationYPx(
-            revealProgress = 0f,
-            proExpandProgress = 0f,
-            picoBodyHeightPx = picoH,
-            statusBarHeightPx = statusBarH,
-            safetyMarginPx = safetyMargin,
-        )
-        assertEquals(-(picoH + statusBarH + safetyMargin), collapsedY, 0.01f)
-        assertTrue("收起态底部必须严格位于屏幕顶缘上方安全余量外", collapsedY + picoH <= -(statusBarH + safetyMargin))
+        // 2. 第一像素起（pullDownPx > 0）1:1 零空档探出：
+        //    revealProgress = (pullDownPx / picoBodyHeightPx).coerceIn(0f, 1f)
+        //    translationY = -(picoBodyHeightPx * (1f - revealProgress))
+        //    机身底边 Y == pullDownPx == 画廊向下避让位移（全程零空白断层）
+        val picoH = 945f // ~360dp @ 2.625x
+        for (pullPx in listOf(0f, 1f, 24f, 180f, 472.5f, picoH)) {
+            val reveal = contract.computeRevealProgressFromPullPx(pullPx, picoH)
+            val camY = contract.computeCameraTranslationYPx(reveal, proExpandProgress = 0f, picoBodyHeightPx = picoH)
+            val picoBottomY = contract.computePicoBottomEdgeYPx(reveal, picoBodyHeightPx = picoH)
+            val galleryOffsetY = contract.computeGalleryAvoidanceTranslationYPx(reveal, picoBodyHeightPx = picoH)
+
+            assertEquals(-(picoH * (1f - reveal)), camY, 0.01f)
+            assertEquals("机身底边应严格 1:1 等于下拉像素 (pullPx=$pullPx)", pullPx, picoBottomY, 0.01f)
+            assertEquals("画廊避让位移应严格贴合机身底边零空档 (pullPx=$pullPx)", picoBottomY, galleryOffsetY, 0.01f)
+        }
 
         // 3. 完全展开（Pico 或 Pro）时位移归零
-        assertEquals(
-            0f,
-            contract.computeCollapsedSafeTranslationYPx(1f, 0f, picoH, statusBarH, safetyMargin),
-            0.01f,
-        )
-        assertEquals(
-            0f,
-            contract.computeCollapsedSafeTranslationYPx(0f, 1f, picoH, statusBarH, safetyMargin),
-            0.01f,
-        )
+        assertEquals(0f, contract.computeCameraTranslationYPx(1f, 0f, picoH), 0.01f)
+        assertEquals(0f, contract.computeCameraTranslationYPx(0f, 1f, picoH), 0.01f)
     }
 
     @Test
