@@ -27,3 +27,6 @@
 }
 -dontwarn app.rive.runtime.kotlin.**
 
+# Keep FileProvider for safe content:// photo sharing in Release builds
+-keep class androidx.core.content.FileProvider { *; }
+

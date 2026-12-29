@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 应用私有原图目录（filesDir/photos） -->
+    <files-path
+        name="app_photos"
+        path="photos/" />
+    <!-- 受控分享缓存目录（cacheDir/shared_photos） -->
+    <cache-path
+        name="shared_photos"
+        path="shared_photos/" />
+</paths>
