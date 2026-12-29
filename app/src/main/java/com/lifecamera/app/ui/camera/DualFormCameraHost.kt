@@ -45,6 +45,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -82,6 +83,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -89,6 +91,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
@@ -155,6 +159,7 @@ fun DualFormCameraHost(
     var liveMirrorRefBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var pipBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
+    var focusGeneration by remember { mutableIntStateOf(0) }
     var manualFocusRingVisible by remember { mutableStateOf(false) }
 
     // 瞬态 HUD 活跃状态（紫色风格滚轮 / 琥珀曝光滚轮 / 左侧变焦滑槽）
@@ -333,8 +338,10 @@ fun DualFormCameraHost(
     }
 
     // 单一共享活 Surface 绑定：在 PICO 与 PRO 形态之间全程保持 SHARED 零解绑、零黑帧；
-    // 开启前后置同框时自动尝试 CameraX ConcurrentCamera 真并发，不支持时无缝降级分时双拍。
+    // 开启前后置同框时自动尝试 CameraX ConcurrentCamera 真并发，不支持时无缝降级分时双拍；
+    // 监听 Lifecycle ON_STOP 及时释放硬件并安全复位快门状态机，ON_START 自动恢复绑定。
     DisposableEffect(
+        lifecycleOwner,
         session.activeSurfaceOwner,
         session.hasCameraPermission,
         session.useFrontCamera,
@@ -343,21 +350,42 @@ fun DualFormCameraHost(
         secondaryPreviewViewRef,
     ) {
         val pv = previewViewRef
-        if (session.activeSurfaceOwner == CameraSurfaceOwner.SHARED &&
-            session.hasCameraPermission &&
-            pv != null
-        ) {
-            session.bindSurface(
-                owner = CameraSurfaceOwner.SHARED,
-                context = context,
-                lifecycleOwner = lifecycleOwner,
-                previewView = pv,
-                secondaryPreviewView = if (session.dualCameraEnabled) secondaryPreviewViewRef else null,
-            )
-        } else if (session.activeSurfaceOwner == CameraSurfaceOwner.NONE) {
-            session.unbindSurface(CameraSurfaceOwner.SHARED)
+        fun bindIfReady() {
+            if (session.activeSurfaceOwner == CameraSurfaceOwner.SHARED &&
+                session.hasCameraPermission &&
+                pv != null
+            ) {
+                session.bindSurface(
+                    owner = CameraSurfaceOwner.SHARED,
+                    context = context,
+                    lifecycleOwner = lifecycleOwner,
+                    previewView = pv,
+                    secondaryPreviewView = if (session.dualCameraEnabled) secondaryPreviewViewRef else null,
+                )
+            } else if (session.activeSurfaceOwner == CameraSurfaceOwner.NONE) {
+                session.unbindSurface(CameraSurfaceOwner.SHARED)
+            }
         }
+        bindIfReady()
+
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    session.unbindSurface(CameraSurfaceOwner.SHARED)
+                    session.resetCaptureOnError()
+                }
+                Lifecycle.Event.ON_START -> {
+                    if (session.boundOwner == CameraSurfaceOwner.NONE) {
+                        bindIfReady()
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             session.unbindSurface(CameraSurfaceOwner.SHARED)
         }
     }
@@ -398,13 +426,7 @@ fun DualFormCameraHost(
         }
     }
 
-    // 自动对焦准星收起
-    LaunchedEffect(focusPoint) {
-        if (focusPoint != null) {
-            delay(1000L)
-            focusPoint = null
-        }
-    }
+    // 光学对焦测光角标收起由 OpticalFocusReticle 内置 1200ms 物理弹簧节拍自主驱动
 
     // 紫色风格滚轮 HUD 显隐 + 3×3 构图线 67ms 柔隐 / 停手 200ms 后 180ms 恢复
     fun handleStyleScrollActive(active: Boolean) {
@@ -2002,7 +2024,7 @@ fun DualFormCameraHost(
                                     }
                                 },
                         )
-                        // PreviewView 上方透明 Compose 触摸拦截层：短按响应对焦/M 环，纵向拖拽 100% 透传给外层全机身二段下拉检测器
+                        // PreviewView 上方透明 Compose 触摸拦截层：短按响应光学对焦/M 环，纵向拖拽 100% 透传给外层全机身二段下拉检测器
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -2014,9 +2036,18 @@ fun DualFormCameraHost(
                                             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.55f)
                                         } else {
                                             focusPoint = offset
+                                            focusGeneration++
                                             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.45f)
                                             previewViewRef?.let { pv ->
-                                                session.focusAt(pv, offset.x, offset.y)
+                                                val w = size.width.coerceAtLeast(1).toFloat()
+                                                val h = size.height.coerceAtLeast(1).toFloat()
+                                                session.tapToFocus(
+                                                    normalizedX = offset.x / w,
+                                                    normalizedY = offset.y / h,
+                                                    meteringPointFactory = pv.meteringPointFactory,
+                                                    surfaceWidth = pv.width.coerceAtLeast(1).toFloat(),
+                                                    surfaceHeight = pv.height.coerceAtLeast(1).toFloat(),
+                                                )
                                             }
                                         }
                                     }
@@ -2209,33 +2240,21 @@ fun DualFormCameraHost(
                         drawLine(gridColor, Offset(0f, h3 * 2f), Offset(size.width, h3 * 2f), sw)
                     }
 
-                    focusPoint?.let { fp ->
-                        if (morphP < 0.5f) {
-                            drawCircle(
-                                color = PicoPalette.ShutterOrange,
-                                radius = 18.dp.toPx(),
-                                center = fp,
-                                style = Stroke(width = 1.6.dp.toPx()),
-                            )
-                            drawCircle(color = Color.White, radius = 2.dp.toPx(), center = fp)
-                        } else {
-                            val half = 20.dp.toPx()
-                            drawRoundRect(
-                                color = ProPalette.AmberGoldHud,
-                                topLeft = Offset(fp.x - half, fp.y - half),
-                                size = Size(half * 2f, half * 2f),
-                                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                                style = Stroke(width = 1.5.dp.toPx()),
-                            )
-                        }
-                    }
-
                     // 轻微曝光脉冲微光（快门闭合瞬间的银盐快门反光，静止态完全跳过）
                     val pulse = viewfinderPulseAlpha.value.coerceIn(0f, 0.25f)
                     if (pulse > 0.005f) {
                         drawRect(color = Color(0xFFFFF6E8).copy(alpha = pulse))
                     }
                 }
+
+                // Halide / Leica 级 0.75.dp 四折角光学对焦测光角标（物理弹簧锁焦 + 1200ms 平滑缩放隐退，零 fadeIn/fadeOut，Pico 零提示文字）
+                OpticalFocusReticle(
+                    focusPoint = focusPoint,
+                    focusGeneration = focusGeneration,
+                    isProMode = proExpandAnim.value >= 0.5f,
+                    onReticleDismissed = { focusPoint = null },
+                    modifier = Modifier.fillMaxSize(),
+                )
 
                 // 8 叶片枪灰金属机械光圈隔膜（Leica M11 / Hasselblad X2D 质感；完全张开后 <= 0.005f 零像素残留、零触摸事件拦截）
                 val irisClosure = CameraMotionTokens.computeMechanicalIrisClosure(
@@ -2314,6 +2333,39 @@ fun DualFormCameraHost(
                     )
                 } else if (pipBoundsInRoot != Rect.Zero) {
                     pipBoundsInRoot = Rect.Zero
+                }
+
+                // 取景器左上角 Pro 专属实时 35mm 光学焦段微标（仅 Pro 形态可见，由 OpticalFocalLengthContract + tnum 驱动，Pico 严格不显示）
+                if (isProInteractive && proExpandAnim.value > 0.45f) {
+                    val focalLabel = session.opticalFocalLengthLabel()
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(top = 10.dp, start = 10.dp)
+                            .graphicsLayer {
+                                val enterP = DualFormMorphChoreography.proControlStaggeredProgress(proExpandAnim.value, 0.10f)
+                                val s = 0.84f + 0.16f * enterP
+                                scaleX = s
+                                scaleY = s
+                                translationY = (1f - enterP) * -8.dp.toPx()
+                            }
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF06070A).copy(alpha = 0.72f))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = focalLabel,
+                            color = ProPalette.TopIconLight,
+                            fontFamily = LifeFonts.TechMono,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.5.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
 
                 // 取景器右上角机械双矩形叠窗开关按键（Pro 全屏机身与迷你 Pico Cam 均一键直达，Pico 零提示文字）
@@ -2435,6 +2487,10 @@ fun DualFormCameraHost(
                 .pointerInput(isProInteractive, isPicoInteractive) {
                     detectTapGestures(
                         onPress = {
+                            if (!session.canAcceptShutterTap()) {
+                                tryAwaitRelease()
+                                return@detectTapGestures
+                            }
                             val pressSpring = if (proExpandAnim.value >= 0.5f) {
                                 CameraMotionTokens.ProShutterPressSpring
                             } else {
@@ -2448,7 +2504,7 @@ fun DualFormCameraHost(
                             scope.launch { shutterPressAnim.animateTo(1f, pressSpring) }
                             val released = tryAwaitRelease()
                             scope.launch { shutterPressAnim.animateTo(0f, reboundSpring) }
-                            if (released) triggerCapture()
+                            if (released && session.canAcceptShutterTap()) triggerCapture()
                         },
                     )
                 },

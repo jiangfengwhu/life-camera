@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -798,14 +799,14 @@ internal object ProZoomSliderContract {
         return didCrossKeyDetent(prevRatio, currentRatio)
     }
 
-    /** 连续光学变焦倍率映射至 35mm 等效焦距（以主摄 1.0× = 24mm 为基准，范围 12mm..240mm） */
+    /** 连续光学变焦倍率映射至 35mm 等效焦距（统一委托 [OpticalFocalLengthContract]，主摄 1.0× = 24mm） */
     fun continuousFocalLengthMm(zoomRatio: Float): Int {
-        return (zoomRatio.coerceAtLeast(0.5f) * 24f).roundToInt().coerceIn(12, 240)
+        return OpticalFocalLengthContract.zoomRatioToFocalLengthMm(zoomRatio)
     }
 
-    /** 实时悬浮变焦胶囊展示文案（例如 `2.4× · 58mm`） */
+    /** 实时悬浮变焦胶囊展示文案（例如 `2.4× · 58mm`，统一委托 [OpticalFocalLengthContract]） */
     fun formatFloatingZoomCapsule(zoomRatio: Float, zoomLabel: String): String {
-        return "$zoomLabel · ${continuousFocalLengthMm(zoomRatio)}mm"
+        return OpticalFocalLengthContract.formatZoomAndFocalCapsule(zoomRatio, zoomLabel)
     }
 }
 
@@ -1757,6 +1758,119 @@ internal suspend fun playProShutterPulse(
             easing = FastOutSlowInEasing,
         ),
     )
+}
+
+/**
+ * Halide / Leica 级点击光学对焦测光角标纯 Kotlin 契约（支持 JVM 单元测试）：
+ * - 线宽精密锁定 `0.75.dp` 四折角光学细线（Pro 琥珀金 / Pico 冷银）；
+ * - 触点触发时从 `1.32×` 经物理阻尼弹簧微缩锁焦至 `1.0×`，驻留 `1200ms` 后纯缩放收隐（严禁 `fadeIn`/`fadeOut`）；
+ * - 严格零文字提示，确保 Pico 形态纯净无字。
+ */
+internal object OpticalFocusReticleContract {
+    const val STROKE_WIDTH_DP: Float = 0.75f
+    const val RETICLE_BOX_SIZE_DP: Float = 56f
+    const val CORNER_ARM_FRACTION: Float = 0.24f
+    const val ENTRY_START_SCALE: Float = 1.32f
+    const val LOCKED_SCALE: Float = 1.0f
+    const val HOLD_DURATION_MS: Long = 1200L
+    const val RETRACT_DURATION_MS: Int = 220
+    const val SHOW_HINT_TEXT: Boolean = false
+}
+
+/**
+ * 精密四折角光学对焦测光角标（`0.75.dp` 四折角细线 + 物理阻尼微缩锁焦弹簧 + 1200ms 平滑缩放隐退）：
+ * - 不消费任何触摸事件，不干扰下拉/上滑手势；
+ * - 绝不使用 `fadeIn` / `fadeOut` / `Crossfade`，全链路依靠 `Animatable` + `spring()` 物理缩放入退场；
+ * - 严禁渲染任何文字，严格守护 Pico 零提示文字红线。
+ */
+@Composable
+internal fun OpticalFocusReticle(
+    focusPoint: Offset?,
+    focusGeneration: Int,
+    isProMode: Boolean,
+    onReticleDismissed: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scaleAnim = remember { Animatable(0f) }
+    val reticleColor = if (isProMode) ProPalette.AmberGoldHud else Color(0xFFE6ECF5)
+    val latestOnDismiss by rememberUpdatedState(onReticleDismissed)
+
+    LaunchedEffect(focusPoint, focusGeneration) {
+        if (focusPoint != null) {
+            scaleAnim.snapTo(OpticalFocusReticleContract.ENTRY_START_SCALE)
+            scaleAnim.animateTo(
+                targetValue = OpticalFocusReticleContract.LOCKED_SCALE,
+                animationSpec = spring(
+                    dampingRatio = 0.68f,
+                    stiffness = 780f,
+                ),
+            )
+            delay(OpticalFocusReticleContract.HOLD_DURATION_MS)
+            scaleAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = OpticalFocusReticleContract.RETRACT_DURATION_MS,
+                    easing = CameraMotionTokens.HudFadeOutEasing,
+                ),
+            )
+            latestOnDismiss()
+        } else {
+            scaleAnim.snapTo(0f)
+        }
+    }
+
+    val fp = focusPoint ?: return
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val currentScale = scaleAnim.value
+        if (currentScale <= 0.01f) return@Canvas
+
+        val half = (OpticalFocusReticleContract.RETICLE_BOX_SIZE_DP * 0.5f).dp.toPx() * currentScale
+        val arm = half * 2f * OpticalFocusReticleContract.CORNER_ARM_FRACTION
+        val strokePx = OpticalFocusReticleContract.STROKE_WIDTH_DP.dp.toPx()
+        val left = fp.x - half
+        val right = fp.x + half
+        val top = fp.y - half
+        val bottom = fp.y + half
+
+        // 极轻外暗影底线提升亮背景可读性
+        val shadowColor = Color(0xFF050508).copy(alpha = 0.42f)
+        val shadowStroke = strokePx + 1.0.dp.toPx()
+
+        fun drawFourCorners(color: Color, width: Float) {
+            // 左上折角
+            drawLine(color, Offset(left, top + arm), Offset(left, top), width, cap = StrokeCap.Square)
+            drawLine(color, Offset(left, top), Offset(left + arm, top), width, cap = StrokeCap.Square)
+            // 右上折角
+            drawLine(color, Offset(right - arm, top), Offset(right, top), width, cap = StrokeCap.Square)
+            drawLine(color, Offset(right, top), Offset(right, top + arm), width, cap = StrokeCap.Square)
+            // 左下折角
+            drawLine(color, Offset(left, bottom - arm), Offset(left, bottom), width, cap = StrokeCap.Square)
+            drawLine(color, Offset(left, bottom), Offset(left + arm, bottom), width, cap = StrokeCap.Square)
+            // 右下折角
+            drawLine(color, Offset(right - arm, bottom), Offset(right, bottom), width, cap = StrokeCap.Square)
+            drawLine(color, Offset(right, bottom), Offset(right, bottom - arm), width, cap = StrokeCap.Square)
+        }
+
+        drawFourCorners(shadowColor, shadowStroke)
+        drawFourCorners(reticleColor, strokePx)
+
+        // 中心微测光锚点（随缩放同步收束）
+        val centerCross = 2.6.dp.toPx() * currentScale.coerceAtMost(1.05f)
+        drawLine(
+            color = reticleColor.copy(alpha = 0.88f),
+            start = Offset(fp.x - centerCross, fp.y),
+            end = Offset(fp.x + centerCross, fp.y),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = reticleColor.copy(alpha = 0.88f),
+            start = Offset(fp.x, fp.y - centerCross),
+            end = Offset(fp.x, fp.y + centerCross),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round,
+        )
+    }
 }
 
 /**

@@ -294,7 +294,7 @@ fun LifeCameraRoot() {
             useFrontCamera = cameraSession.useFrontCamera,
             flashEnabled = cameraSession.flashEnabled,
             isDualCamera = cameraSession.dualCameraEnabled,
-            focalLengthMm = cameraSession.equivalentFocalLengthMm(),
+            focalLengthMm = cameraSession.opticalFocalLengthMm(),
         )
 
         // 1. 立即持久化并挂上首页 3D 照片卡组中心（index 0），瞬间收起相机回星空主页
