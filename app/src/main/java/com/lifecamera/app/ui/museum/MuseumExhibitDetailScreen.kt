@@ -565,6 +565,7 @@ fun MuseumExhibitDetailScreen(
         } else {
             MemoryRecord.EDITORIAL_LAYOUT_HORIZONTAL
         }
+        currentMatTheme = ExhibitMatTheme.resolveForRecord(record, frameStyle)
         isEditing = false
     }
 
@@ -626,7 +627,7 @@ fun MuseumExhibitDetailScreen(
                 )
                 val fastDownFlick = available.y > 900f && currentDrag > dismissThresholdPx * 0.45f
                 if (feedback.shouldDismiss || fastDownFlick) {
-                    pullDismissDragPx.snapTo(0f)
+                    // 保持当前下拉物理位置直接交棒共享元素弹簧归位，杜绝退回前瞬时归零造成的 1 帧跳闪
                     onBack()
                 } else {
                     pullDismissDragPx.animateTo(
@@ -917,7 +918,7 @@ fun MuseumExhibitDetailScreen(
                             translationY = loupeOffsetY.value
                         },
                 ) {
-                    // Shared Element 承接的博物馆 3D 装裱画框（key 与展墙完全一致）
+                    // Shared Element 承接的博物馆 3D 装裱画框（由 SharedElementTransitionContract 统一键与进入物理弹簧）
                     MuseumArtworkFrame(
                         record = record,
                         frameStyle = currentMatTheme.frameStyle,
@@ -930,6 +931,7 @@ fun MuseumExhibitDetailScreen(
                         developTimeSeconds = timeSeconds,
                         sharedTransitionScope = sharedTransitionScope,
                         animatedVisibilityScope = animatedVisibilityScope,
+                        isSharedTransitionEntering = true,
                     )
                 }
 

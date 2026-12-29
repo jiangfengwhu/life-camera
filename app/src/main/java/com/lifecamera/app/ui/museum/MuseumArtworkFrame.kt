@@ -66,6 +66,7 @@ import com.lifecamera.app.data.PhotoRating
 import com.lifecamera.app.shaders.MuseumFramePbrShader
 import com.lifecamera.app.shaders.PaperFiberShader
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
+import com.lifecamera.app.ui.motion.SharedElementTransitionContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import java.io.File
 import java.text.SimpleDateFormat
@@ -235,6 +236,7 @@ fun MuseumArtworkFrame(
     onArtworkClick: ((MemoryRecord) -> Unit)? = null,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
+    isSharedTransitionEntering: Boolean = false,
 ) {
     val outerFrameDp = ArtworkFrameProportions.OUTER_FRAME_DP.dp
     val brassFilletDp = ArtworkFrameProportions.BRASS_FILLET_DP.dp
@@ -247,13 +249,17 @@ fun MuseumArtworkFrame(
     val innerInsetTop = outerFrameDp + brassFilletDp + matTopDp + bevelDp
     val innerInsetBottom = outerFrameDp + brassFilletDp + matBottomDp + bevelDp
 
-    // 单一外层画框容器共享元素物理弹簧修饰符（消除嵌套双 sharedElement 抖动，画廊 ↔ 展品详情页无缝飞跃）
+    // 单一外层画框容器共享元素物理弹簧修饰符（由 SharedElementTransitionContract 统一键与无过冲物理弹簧，消除双层抖动与闪烁）
     val frameSharedModifier = if (record != null && sharedTransitionScope != null && animatedVisibilityScope != null) {
         with(sharedTransitionScope) {
             Modifier.sharedElement(
-                state = rememberSharedContentState(key = "exhibit-frame-${record.id}"),
+                state = rememberSharedContentState(
+                    key = SharedElementTransitionContract.frameSharedKey(record.id),
+                ),
                 animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> spring(dampingRatio = 0.84f, stiffness = 320f) },
+                boundsTransform = { _, _ ->
+                    SharedElementTransitionContract.boundsSpring(isEntering = isSharedTransitionEntering)
+                },
             )
         }
     } else {

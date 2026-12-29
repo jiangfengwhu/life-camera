@@ -55,6 +55,8 @@ import com.lifecamera.app.ui.camera.DualFormCollapsedContract
 import com.lifecamera.app.ui.camera.TwoStagePullDownContract
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.camera.rememberCameraHardwareSession
+import com.lifecamera.app.ui.motion.NavigationDebounceGuard
+import com.lifecamera.app.ui.motion.SharedElementTransitionContract
 import com.lifecamera.app.ui.museum.MuseumExhibitDetailScreen
 import com.lifecamera.app.ui.museum.MuseumFrameStyle
 import com.lifecamera.app.ui.museum.MuseumGalleryScreen
@@ -140,6 +142,7 @@ fun LifeCameraRoot() {
     var activeDevelopJob by remember { mutableStateOf<Job?>(null) }
     var selectedExhibitId by remember { mutableStateOf<String?>(null) }
     var galleryIndex by remember { mutableIntStateOf(0) }
+    val exhibitNavDebounceGuard = remember { NavigationDebounceGuard() }
     // 从主照片墙一口气两段式深拉时的第二段溢出距离（dp）
     var galleryStage2PullDp by remember { mutableFloatStateOf(0f) }
 
@@ -372,6 +375,36 @@ fun LifeCameraRoot() {
         }
     }
 
+    fun enterExhibitDetail(record: MemoryRecord) {
+        if (cameraMode != CameraFormMode.CLOSED || isAlbumDrawerOpen) return
+        if (selectedExhibitId != null) return
+        val nowMs = System.nanoTime() / 1_000_000L
+        if (!exhibitNavDebounceGuard.tryAcquire(nowMs)) return
+        galleryIndex = SharedElementTransitionContract.resolveReturnDeckIndex(
+            records = store.memories,
+            returningRecordId = record.id,
+            fallbackIndex = galleryIndex,
+        )
+        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.72f)
+        selectedExhibitId = record.id
+    }
+
+    fun returnFromExhibitDetail(
+        returningRecordId: String? = selectedExhibitId,
+        bypassDebounce: Boolean = false,
+    ) {
+        if (selectedExhibitId == null) return
+        val nowMs = System.nanoTime() / 1_000_000L
+        if (!bypassDebounce && !exhibitNavDebounceGuard.tryAcquire(nowMs)) return
+        galleryIndex = SharedElementTransitionContract.resolveReturnDeckIndex(
+            records = store.memories,
+            returningRecordId = returningRecordId,
+            fallbackIndex = galleryIndex,
+        )
+        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
+        selectedExhibitId = null
+    }
+
     // 系统返回键逐级回退：暗房印样抽屉 → PRO_FULLSCREEN → PICO_PORTABLE → 展品详情页飞回展墙
     BackHandler(
         enabled = isAlbumDrawerOpen || cameraMode != CameraFormMode.CLOSED || selectedExhibitId != null
@@ -390,8 +423,7 @@ fun LifeCameraRoot() {
                 closeAllCameraForms()
             }
             selectedExhibitId != null -> {
-                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
-                selectedExhibitId = null
+                returnFromExhibitDetail(returningRecordId = selectedExhibitId)
             }
         }
     }
@@ -442,10 +474,7 @@ fun LifeCameraRoot() {
                         tiltX = gyroTilt.x,
                         tiltY = gyroTilt.y,
                         onSelectExhibit = { record ->
-                            if (cameraMode == CameraFormMode.CLOSED && !isAlbumDrawerOpen) {
-                                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.72f)
-                                selectedExhibitId = record.id
-                            }
+                            enterExhibitDetail(record)
                         },
                         onTriggerPullDownCamera = { openPicoCamera() },
                         onPullDownDragDelta = { deltaPx ->
@@ -574,15 +603,19 @@ fun LifeCameraRoot() {
                         onDeleteRecord = { target ->
                             val remaining = store.memories.filterNot { it.id == target.id }
                             store = store.copy(memories = remaining)
-                            galleryIndex = galleryIndex.coerceAtMost((remaining.size - 1).coerceAtLeast(0))
+                            galleryIndex = SharedElementTransitionContract.resolveReturnDeckIndex(
+                                records = remaining,
+                                returningRecordId = target.id,
+                                fallbackIndex = galleryIndex,
+                            )
+                            exhibitNavDebounceGuard.reset()
                             selectedExhibitId = null
                             scope.launch {
                                 store = repository.deleteMemoryAsync(target.id)
                             }
                         },
                         onBack = {
-                            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
-                            selectedExhibitId = null
+                            returnFromExhibitDetail(returningRecordId = selectedRecord.id)
                         },
                     )
                 }
