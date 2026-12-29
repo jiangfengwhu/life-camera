@@ -3,6 +3,8 @@ package com.lifecamera.app.ui.camera
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -16,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +42,7 @@ import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.ui.motion.LifeCameraMotion
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -95,13 +99,34 @@ internal fun PicoOliveFlashButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val press = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(48.dp)
+            .graphicsLayer {
+                val p = press.value.coerceIn(0f, 1f)
+                val s = 1f - 0.07f * p
+                scaleX = s
+                scaleY = s
+                translationY = p * 1.6.dp.toPx()
+            }
             .pointerInput(enabled, interactive) {
                 if (!interactive) return@pointerInput
-                detectTapGestures { onClick() }
+                detectTapGestures(
+                    onPress = {
+                        scope.launch {
+                            press.animateTo(1f, spring(stiffness = Spring.StiffnessHigh, dampingRatio = 0.76f))
+                        }
+                        val released = tryAwaitRelease()
+                        scope.launch {
+                            press.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.58f))
+                        }
+                        if (released) onClick()
+                    },
+                )
             },
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -271,16 +296,16 @@ internal fun PicoOrangeShutterCap(
             )
         }
 
-        // 橘橙球顶（Ø 77dp / 90dp ≈ 0.855f）+ 装配缝（按压时收窄）+ #FFCE6B 径向暖白频闪核心
+        // 橘橙釉面球冠穹顶（Ø 77dp / 90dp ≈ 0.855f）+ 精密金属外环 + 顶部弧面高光月牙 + 物理沉降
         Canvas(
             modifier = Modifier
                 .fillMaxSize(0.855f)
                 .graphicsLayer {
-                    val p = pressProgressProvider()
-                    val s = 1f - 0.065f * p // 1.0 → 0.935×
+                    val p = pressProgressProvider().coerceIn(0f, 1.1f)
+                    val s = 1f - 0.082f * p // 按下物理沉降缩放（1.0 → 0.918×）
                     scaleX = s
                     scaleY = s
-                    translationY = p * 2.5.dp.toPx()
+                    translationY = p * 3.4.dp.toPx()
                 },
         ) {
             val r = size.minDimension * 0.5f
@@ -288,26 +313,82 @@ internal fun PicoOrangeShutterCap(
             val press = pressProgressProvider().coerceIn(0f, 1f)
             val strobe = strobeIntensityProvider().coerceIn(0f, 1f)
 
-            // 物理装配缝 #42280C（按压下沉时收窄）
-            val seamWidth = (1.3f - 0.65f * press).coerceAtLeast(0.5f).dp.toPx()
-            drawCircle(
-                color = PicoPalette.AssemblySeam,
-                radius = r,
-                center = center,
-            )
+            // 1. 精密暗金属 CNC 外环（含顶部冷暖金属微倒角与按压收窄装配缝）
+            val bezelRingW = (2.6f - 0.55f * press).coerceAtLeast(1.4f).dp.toPx()
             drawCircle(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        PicoPalette.ShutterOrangeTop,
-                        PicoPalette.ShutterOrange,
-                        PicoPalette.ShutterOrangeBottom,
+                        Color(0xFF6B4C30),
+                        Color(0xFF3E2816),
+                        Color(0xFF211409),
                     ),
                 ),
-                radius = (r - seamWidth).coerceAtLeast(1f),
+                radius = r,
+                center = center,
+            )
+            // 精密金属外环顶沿高光微棱
+            drawCircle(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFFFD8A8).copy(alpha = 0.45f),
+                        Color.Transparent,
+                        Color(0xFF140B04).copy(alpha = 0.55f),
+                    ),
+                ),
+                radius = r - 0.7.dp.toPx(),
+                center = center,
+                style = Stroke(width = 1.1.dp.toPx()),
+            )
+
+            // 2. 橘橙釉面立体穹顶（左上偏心径向渐变 + 底部温润反光，媲美 Pro 陶瓷白穹顶把玩质感）
+            val domeR = (r - bezelRingW).coerceAtLeast(1f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color(0xFFFFB24A),
+                        0.34f to PicoPalette.ShutterOrangeTop,
+                        0.72f to PicoPalette.ShutterOrange,
+                        0.94f to Color(0xFFC84D00),
+                        1.0f to Color(0xFF9F3900),
+                    ),
+                    center = Offset(center.x - domeR * 0.20f, center.y - domeR * 0.28f),
+                    radius = domeR * 1.24f,
+                ),
+                radius = domeR,
                 center = center,
             )
 
-            // +33ms 键帽内部径向暖白频闪核心（#FFCE6B，峰值 0.85f）
+            // 3. 顶部弧面高光月牙（Glaze Specular Crescent，按压时轻微柔和内收）
+            val crescentAlpha = (0.48f - 0.14f * press).coerceIn(0.24f, 0.52f)
+            drawArc(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFFFF5DC).copy(alpha = crescentAlpha),
+                        Color(0xFFFFD99B).copy(alpha = crescentAlpha * 0.22f),
+                        Color.Transparent,
+                    ),
+                    startY = center.y - domeR,
+                    endY = center.y - domeR * 0.12f,
+                ),
+                startAngle = 212f,
+                sweepAngle = 116f,
+                useCenter = false,
+                topLeft = Offset(center.x - domeR + 4.dp.toPx(), center.y - domeR + 3.2.dp.toPx()),
+                size = Size((domeR - 4.dp.toPx()) * 2f, (domeR - 3.2.dp.toPx()) * 1.55f),
+                style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round),
+            )
+            // 底部微弱朱红机身漫反射回光弧
+            drawArc(
+                color = Color(0xFFFFAE52).copy(alpha = 0.24f),
+                startAngle = 38f,
+                sweepAngle = 104f,
+                useCenter = false,
+                topLeft = Offset(center.x - domeR + 2.5.dp.toPx(), center.y - domeR + 2.5.dp.toPx()),
+                size = Size((domeR - 2.5.dp.toPx()) * 2f, (domeR - 2.5.dp.toPx()) * 2f),
+                style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round),
+            )
+
+            // 4. +33ms 键帽内部径向暖白频闪核心（#FFCE6B，峰值 0.85f）
             if (strobe > 0.01f) {
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -317,29 +398,20 @@ internal fun PicoOrangeShutterCap(
                             Color.Transparent,
                         ),
                         center = center,
-                        radius = r * 0.92f,
+                        radius = domeR * 0.92f,
                     ),
-                    radius = (r - seamWidth).coerceAtLeast(1f),
+                    radius = domeR,
                     center = center,
                 )
             }
-
-            // 顶缘克制球冠受光高光
-            drawArc(
-                color = Color.White.copy(alpha = 0.24f),
-                startAngle = 215f,
-                sweepAngle = 110f,
-                useCenter = false,
-                topLeft = Offset(3.dp.toPx(), 3.dp.toPx()),
-                size = Size(size.width - 6.dp.toPx(), size.height - 6.dp.toPx()),
-                style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
-            )
         }
     }
 }
 
 /**
- * 右键：翻转镜头丝印环（Ø 51dp，完全扁平无凸起无投影，仅 1.5dp 深栗红 #4A0E06 细环 + 内部双旋转箭头）。
+ * 右键：翻转镜头暗色阳极氧化 CNC 凹槽物理按键（Ø 48dp，与左侧闪光灯键完全同源材质与体量）：
+ * - 含同色深红底部投影、暗色阳极氧化 CNC 立体键帽、内倒角高光弧与按压缩放物理触感
+ * - 中央清晰暖象牙色双旋转镜头符号，左右双键视觉重量完全平衡
  */
 @Composable
 internal fun PicoSilkscreenFlipButton(
@@ -347,30 +419,95 @@ internal fun PicoSilkscreenFlipButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val press = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(51.dp)
+            .size(48.dp)
+            .graphicsLayer {
+                val p = press.value.coerceIn(0f, 1f)
+                val s = 1f - 0.07f * p
+                scaleX = s
+                scaleY = s
+                translationY = p * 1.6.dp.toPx()
+            }
             .pointerInput(interactive) {
                 if (!interactive) return@pointerInput
-                detectTapGestures { onClick() }
+                detectTapGestures(
+                    onPress = {
+                        scope.launch {
+                            press.animateTo(1f, spring(stiffness = Spring.StiffnessHigh, dampingRatio = 0.76f))
+                        }
+                        val released = tryAwaitRelease()
+                        scope.launch {
+                            press.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.58f))
+                        }
+                        if (released) onClick()
+                    },
+                )
             },
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val stroke = 1.5.dp.toPx()
-            val radius = size.minDimension * 0.5f - stroke
+            val r = size.minDimension * 0.5f
             val center = Offset(size.width * 0.5f, size.height * 0.5f)
+            val p = press.value.coerceIn(0f, 1f)
+
+            // 1. 与左侧闪光灯键完全同源的深红底部立体落影（按压时微收）
             drawCircle(
-                color = PicoPalette.DebossMaroon,
-                radius = radius,
-                center = center,
-                style = Stroke(width = stroke),
+                color = PicoPalette.DeepShadowRed.copy(alpha = 0.62f * (1f - p * 0.35f)),
+                radius = r,
+                center = Offset(center.x, center.y + (3.0f - p * 1.4f).dp.toPx()),
             )
+
+            // 2. 暗色阳极氧化 CNC 键帽主体（与左键暗橄榄同色温系，深暖石墨青铜）
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF534A3B),
+                        Color(0xFF3A3329),
+                        Color(0xFF231F1A),
+                    ),
+                    center = Offset(center.x - r * 0.22f, center.y - r * 0.26f),
+                    radius = r * 1.18f,
+                ),
+                radius = r,
+                center = center,
+            )
+
+            // 3. CNC 内倒角受光高光弧
+            drawArc(
+                color = Color(0xFFB5A47A).copy(alpha = 0.44f),
+                startAngle = 210f,
+                sweepAngle = 120f,
+                useCenter = false,
+                topLeft = Offset(3.dp.toPx(), 3.dp.toPx()),
+                size = Size(size.width - 6.dp.toPx(), size.height - 6.dp.toPx()),
+                style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round),
+            )
+
+            // 4. 外圈阳极氧化金属倒角环（与左键高光环视觉重量完全对齐）
+            drawCircle(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF9F9065),
+                        Color(0xFF6B5F41),
+                    ),
+                ),
+                radius = r - 0.9.dp.toPx(),
+                center = center,
+                style = Stroke(width = 1.7.dp.toPx()),
+            )
+
+            // 5. 内部精致双旋转镜头箭头（暖象牙金高对比度）
+            val glyphColor = Color(0xFFF0E4CA)
+            val stroke = 1.65.dp.toPx()
             val arcInset = size.minDimension * 0.29f
             val arcSize = Size(size.width - arcInset * 2f, size.height - arcInset * 2f)
             val arcTopLeft = Offset(arcInset, arcInset)
             drawArc(
-                color = PicoPalette.DebossMaroon,
+                color = glyphColor,
                 startAngle = 205f,
                 sweepAngle = 135f,
                 useCenter = false,
@@ -379,7 +516,7 @@ internal fun PicoSilkscreenFlipButton(
                 style = Stroke(width = stroke, cap = StrokeCap.Round),
             )
             drawArc(
-                color = PicoPalette.DebossMaroon,
+                color = glyphColor,
                 startAngle = 25f,
                 sweepAngle = 135f,
                 useCenter = false,
@@ -387,17 +524,17 @@ internal fun PicoSilkscreenFlipButton(
                 size = arcSize,
                 style = Stroke(width = stroke, cap = StrokeCap.Round),
             )
-            val arrowLen = 3.8.dp.toPx()
+            val arrowLen = 3.6.dp.toPx()
             val topTip = Offset(arcTopLeft.x + arcSize.width * 0.90f, arcTopLeft.y + arcSize.height * 0.26f)
             drawLine(
-                PicoPalette.DebossMaroon,
+                glyphColor,
                 topTip,
                 Offset(topTip.x - arrowLen, topTip.y - arrowLen * 0.25f),
                 stroke,
                 cap = StrokeCap.Round,
             )
             drawLine(
-                PicoPalette.DebossMaroon,
+                glyphColor,
                 topTip,
                 Offset(topTip.x + arrowLen * 0.2f, topTip.y - arrowLen),
                 stroke,
@@ -405,14 +542,14 @@ internal fun PicoSilkscreenFlipButton(
             )
             val bottomTip = Offset(arcTopLeft.x + arcSize.width * 0.10f, arcTopLeft.y + arcSize.height * 0.74f)
             drawLine(
-                PicoPalette.DebossMaroon,
+                glyphColor,
                 bottomTip,
                 Offset(bottomTip.x + arrowLen, bottomTip.y + arrowLen * 0.25f),
                 stroke,
                 cap = StrokeCap.Round,
             )
             drawLine(
-                PicoPalette.DebossMaroon,
+                glyphColor,
                 bottomTip,
                 Offset(bottomTip.x - arrowLen * 0.2f, bottomTip.y + arrowLen),
                 stroke,
@@ -423,7 +560,7 @@ internal fun PicoSilkscreenFlipButton(
 }
 
 /**
- * 右侧凹印机械展开拨片「专业机身 ⤢」（89×27dp 全圆角胶囊）。
+ * 右侧凹印机械展开拨片「专业机身 ⤢」（92×28dp 全圆角胶囊，高对比度暖栗黑凹槽 + 微立体金属描边）。
  */
 @Composable
 internal fun PicoProExpandPill(
@@ -431,28 +568,48 @@ internal fun PicoProExpandPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val shape = RoundedCornerShape(999.dp)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(width = 89.dp, height = 27.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(PicoPalette.ToggleRecessRed)
+            .size(width = 92.dp, height = 28.dp)
+            .clip(shape)
             .drawBehind {
+                // 深暖栗黑凹槽釉面，在亮朱红机身上呈现极高辨识度与金属铭牌质感
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF4C100B),
+                            Color(0xFF64150E),
+                            Color(0xFF771B13),
+                        ),
+                    ),
+                )
+                // 顶部凹槽内暗影与底部受光微高光唇边
                 val strokePx = 1.dp.toPx()
                 drawLine(
-                    color = PicoPalette.BaseBottomRed,
-                    start = Offset(10.dp.toPx(), strokePx * 1.4f),
-                    end = Offset(size.width - 10.dp.toPx(), strokePx * 1.4f),
+                    color = Color(0xFF280603).copy(alpha = 0.75f),
+                    start = Offset(10.dp.toPx(), strokePx * 1.2f),
+                    end = Offset(size.width - 10.dp.toPx(), strokePx * 1.2f),
                     strokeWidth = strokePx,
                 )
                 drawLine(
-                    color = PicoPalette.HighlightRed.copy(alpha = 0.85f),
-                    start = Offset(10.dp.toPx(), size.height - strokePx * 1.1f),
-                    end = Offset(size.width - 10.dp.toPx(), size.height - strokePx * 1.1f),
+                    color = Color(0xFFFF9888).copy(alpha = 0.62f),
+                    start = Offset(10.dp.toPx(), size.height - strokePx * 1.0f),
+                    end = Offset(size.width - 10.dp.toPx(), size.height - strokePx * 1.0f),
                     strokeWidth = strokePx,
                 )
             }
-            .border(1.4.dp, PicoPalette.DebossMaroon, RoundedCornerShape(999.dp))
+            .border(
+                width = 1.15.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF2D0704).copy(alpha = 0.85f),
+                        Color(0xFFFFD8B8).copy(alpha = 0.56f),
+                    ),
+                ),
+                shape = shape,
+            )
             .pointerInput(interactive) {
                 if (!interactive) return@pointerInput
                 detectTapGestures { onClick() }
@@ -460,11 +617,11 @@ internal fun PicoProExpandPill(
     ) {
         Text(
             text = "专业机身 ⤢",
-            color = PicoPalette.DebossMaroon,
+            color = Color(0xFFFFF4E6),
             fontFamily = LifeFonts.DisplaySerif,
             fontWeight = FontWeight.SemiBold,
             fontSize = 11.sp,
-            letterSpacing = 0.4.sp,
+            letterSpacing = 0.5.sp,
         )
     }
 }

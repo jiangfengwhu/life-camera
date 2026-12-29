@@ -26,6 +26,7 @@ object MuseumSpotlightShader {
         uniform float2 uTilt;
         uniform float uDimAmount;
         uniform float uStatusBarFraction;
+        uniform float uPictureRailFraction;
 
         float hash21(float2 p) {
             p = fract(p * float2(127.1, 311.7));
@@ -112,8 +113,11 @@ object MuseumSpotlightShader {
             lit += warmSpotLight * (conicalBeam * 0.085);
             lit += float3(plasterTex, plasterTex * 0.97, plasterTex * 0.92);
 
-            // 3. 顶部画廊挂画轨（Picture Rail，动态锚定于状态栏与下拉拉手正下方，杜绝穿透状态栏）
-            float railY = clamp(uStatusBarFraction + 0.048, 0.058, 0.18) + uTilt.y * 0.004;
+            // 3. 顶部画廊挂画轨（Picture Rail，精准下移至顶栏下方与画框上沿之间的留白处，彻底杜绝切割顶栏文字与黄铜铭牌）
+            float baseRail = uPictureRailFraction > 0.001
+                ? clamp(uPictureRailFraction, 0.10, 0.38)
+                : clamp(uStatusBarFraction + 0.135, 0.12, 0.30);
+            float railY = baseRail + uTilt.y * 0.004;
             float railDist = uv.y - railY;
             float railHighlight = exp(-pow((railDist + 0.0025) / 0.0018, 2.0)) * 0.085;
             float railBar = smoothstep(0.0048, 0.0012, abs(railDist));
@@ -153,6 +157,39 @@ object MuseumSpotlightShader {
         }
     """
 
+    /** 挂画轨道纵向占比安全下限（确保始终位于状态栏与顶栏下方）。 */
+    const val MIN_PICTURE_RAIL_FRACTION: Float = 0.10f
+
+    /** 挂画轨道纵向占比安全上限（避免下沉过深侵占画框区域）。 */
+    const val MAX_PICTURE_RAIL_FRACTION: Float = 0.38f
+
+    /**
+     * 计算挂画轨道在展墙高度中的归一化位置（[MIN_PICTURE_RAIL_FRACTION]..[MAX_PICTURE_RAIL_FRACTION]）：
+     * - 精准定位在顶栏底部下方 [offsetBelowHeaderPx]（默认约 12dp）处；
+     * - 若已测得画框顶边 [frameTopPx]，则保证轨道始终落在顶栏底部与画框顶边之间的安全留白内；
+     * - 首帧尚未完成测量时，回退至 `fallbackStatusBarFraction + 0.135f`。
+     */
+    fun computePictureRailFraction(
+        headerBottomPx: Float,
+        frameTopPx: Float,
+        rootHeightPx: Float,
+        offsetBelowHeaderPx: Float,
+        fallbackStatusBarFraction: Float = 0.045f,
+    ): Float {
+        if (rootHeightPx <= 1f || headerBottomPx <= 1f) {
+            return (fallbackStatusBarFraction.coerceIn(0f, 0.25f) + 0.135f)
+                .coerceIn(0.12f, 0.30f)
+        }
+        val desiredY = headerBottomPx + offsetBelowHeaderPx.coerceAtLeast(0f)
+        val safeY = if (frameTopPx > headerBottomPx + 4f) {
+            val maxAllowedY = (frameTopPx - 8f).coerceAtLeast(headerBottomPx + 2f)
+            desiredY.coerceAtMost(maxAllowedY)
+        } else {
+            desiredY
+        }
+        return (safeY / rootHeightPx).coerceIn(MIN_PICTURE_RAIL_FRACTION, MAX_PICTURE_RAIL_FRACTION)
+    }
+
     fun createRuntimeShader(): RuntimeShader = RuntimeShader(SOURCE)
 }
 
@@ -165,6 +202,7 @@ fun Modifier.museumSpotlightBackground(
     tiltY: Float = 0f,
     dimAmount: Float = 0f,
     statusBarFraction: Float = 0.04f,
+    pictureRailFraction: Float = 0f,
 ): Modifier = composed {
     val shader = remember { MuseumSpotlightShader.createRuntimeShader() }
     val brush = remember(shader) { ShaderBrush(shader) }
@@ -174,6 +212,17 @@ fun Modifier.museumSpotlightBackground(
         shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
         shader.setFloatUniform("uDimAmount", dimAmount.coerceIn(0f, 0.65f))
         shader.setFloatUniform("uStatusBarFraction", statusBarFraction.coerceIn(0f, 0.25f))
+        shader.setFloatUniform(
+            "uPictureRailFraction",
+            if (pictureRailFraction > 0.001f) {
+                pictureRailFraction.coerceIn(
+                    MuseumSpotlightShader.MIN_PICTURE_RAIL_FRACTION,
+                    MuseumSpotlightShader.MAX_PICTURE_RAIL_FRACTION,
+                )
+            } else {
+                0f
+            },
+        )
         drawRect(brush = brush)
     }
 }

@@ -1321,6 +1321,102 @@ class LifeCameraUnitTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun darkroomDevelopShaderSilverHalideWaveFollowsPhysicalAndPremultipliedContract() {
+        // 1. 标准 950ms 物理银盐显影时长与边界钳位
+        assertEquals(950, DarkroomDevelopShader.SILVER_HALIDE_DEVELOP_DURATION_MS)
+        assertEquals(0f, DarkroomDevelopShader.clampProgress(-0.35f), 0.0001f)
+        assertEquals(0.45f, DarkroomDevelopShader.clampProgress(0.45f), 0.0001f)
+        assertEquals(1f, DarkroomDevelopShader.clampProgress(1.8f), 0.0001f)
+
+        // 2. 自上而下显影波前单调推进：-0.12f -> 0.50f -> 1.12f
+        val yStart = DarkroomDevelopShader.computeWaveFrontY(0f)
+        val yMid = DarkroomDevelopShader.computeWaveFrontY(0.5f)
+        val yEnd = DarkroomDevelopShader.computeWaveFrontY(1f)
+        assertEquals(DarkroomDevelopShader.WAVE_FRONT_START_Y, yStart, 0.0001f)
+        assertEquals(0.50f, yMid, 0.0001f)
+        assertEquals(1.12f, yEnd, 0.0001f)
+        assertTrue("显影波前应随进度单调下移", yStart < yMid && yMid < yEnd)
+
+        // 3. 暖琥珀潜影遮罩强度随显影单调衰减并在定影完成时严格归零
+        val veil0 = DarkroomDevelopShader.computeLatentVeilOpacity(0f)
+        val veil50 = DarkroomDevelopShader.computeLatentVeilOpacity(0.5f)
+        val veilDone = DarkroomDevelopShader.computeLatentVeilOpacity(1f)
+        val veilNearDone = DarkroomDevelopShader.computeLatentVeilOpacity(0.9995f)
+        assertTrue("显影初段潜影应明显", veil0 > 0.85f)
+        assertTrue("显影中段潜影应严格低于初段", veil50 < veil0 && veil50 > 0.35f)
+        assertEquals(0f, veilDone, 0.0001f)
+        assertEquals(0f, veilNearDone, 0.0001f)
+
+        // 4. AGSL 契约：声明 uProgress、严格 Premultiplied Alpha、完成态早退、零 dFdx/dFdy
+        val src = DarkroomDevelopShader.SOURCE
+        assertTrue("DarkroomDevelopShader 必须声明 uProgress", src.contains("uniform float uProgress;"))
+        assertTrue("DarkroomDevelopShader 必须严格使用 Premultiplied Alpha", src.contains("premulRgb"))
+        assertTrue("DarkroomDevelopShader 必须在 p >= 0.999 时早退返回透明", src.contains("p >= 0.999"))
+        assertFalse("DarkroomDevelopShader 严禁使用 dFdx", src.contains("dFdx"))
+        assertFalse("DarkroomDevelopShader 严禁使用 dFdy", src.contains("dFdy"))
+    }
+
+    @Test
+    fun museumSpotlightPictureRailStaysBelowHeaderAndAboveFrame() {
+        // 1. AGSL 契约：支持 uPictureRailFraction 且无 dFdx/dFdy
+        val src = MuseumSpotlightShader.SOURCE
+        assertTrue(
+            "MuseumSpotlightShader 必须声明 uniform float uPictureRailFraction;",
+            src.contains("uniform float uPictureRailFraction;"),
+        )
+        assertFalse("MuseumSpotlightShader 严禁使用 dFdx", src.contains("dFdx"))
+        assertFalse("MuseumSpotlightShader 严禁使用 dFdy", src.contains("dFdy"))
+
+        // 2. 常规 2400px 屏高：顶栏底 336px，下移 32px（~12dp），画框顶 520px -> 精确落在 368/2400
+        val normalFrac = MuseumSpotlightShader.computePictureRailFraction(
+            headerBottomPx = 336f,
+            frameTopPx = 520f,
+            rootHeightPx = 2400f,
+            offsetBelowHeaderPx = 32f,
+        )
+        assertEquals(368f / 2400f, normalFrac, 0.0001f)
+        assertTrue("挂画轨必须严格位于顶栏底部之下", normalFrac * 2400f > 336f)
+        assertTrue("挂画轨必须严格位于画框顶部之上", normalFrac * 2400f < 520f)
+
+        // 3. 紧凑空间：画框顶边靠近顶栏时，挂画轨自动收缩在两者安全留白内
+        val tightFrac = MuseumSpotlightShader.computePictureRailFraction(
+            headerBottomPx = 360f,
+            frameTopPx = 382f,
+            rootHeightPx = 2400f,
+            offsetBelowHeaderPx = 48f,
+        )
+        assertEquals(374f / 2400f, tightFrac, 0.0001f)
+        assertTrue("紧凑空间挂画轨仍不得切割顶栏", tightFrac * 2400f > 360f)
+        assertTrue("紧凑空间挂画轨仍不得侵入画框", tightFrac * 2400f < 382f)
+
+        // 4. 边界钳位与首帧未测量回退
+        val clampedLow = MuseumSpotlightShader.computePictureRailFraction(
+            headerBottomPx = 80f,
+            frameTopPx = 500f,
+            rootHeightPx = 2400f,
+            offsetBelowHeaderPx = 10f,
+        )
+        assertEquals(MuseumSpotlightShader.MIN_PICTURE_RAIL_FRACTION, clampedLow, 0.0001f)
+
+        val clampedHigh = MuseumSpotlightShader.computePictureRailFraction(
+            headerBottomPx = 1100f,
+            frameTopPx = 1500f,
+            rootHeightPx = 2400f,
+            offsetBelowHeaderPx = 32f,
+        )
+        assertEquals(MuseumSpotlightShader.MAX_PICTURE_RAIL_FRACTION, clampedHigh, 0.0001f)
+
+        val fallback = MuseumSpotlightShader.computePictureRailFraction(
+            headerBottomPx = 0f,
+            frameTopPx = 0f,
+            rootHeightPx = 0f,
+            offsetBelowHeaderPx = 32f,
+            fallbackStatusBarFraction = 0.045f,
+        )
+        assertEquals(0.18f, fallback, 0.0001f)
+    }
 }
 
 /**

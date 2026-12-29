@@ -967,7 +967,7 @@ fun DualFormCameraHost(
                     )
                 },
         ) {
-            // 左上角深栗红凹印向上收起微标
+            // 左上角微立体凹槽向上收起箭头（高对比度暖象牙箭头 + 微立体描边，在亮朱红机身上更清晰精致）
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -975,6 +975,26 @@ fun DualFormCameraHost(
                     .padding(horizontal = 16.dp, vertical = 6.dp)
                     .size(32.dp)
                     .clip(CircleShape)
+                    .drawBehind {
+                        drawCircle(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF53120B).copy(alpha = 0.72f),
+                                    Color(0xFF7B1B13).copy(alpha = 0.62f),
+                                ),
+                            ),
+                        )
+                        drawCircle(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF2B0603).copy(alpha = 0.65f),
+                                    Color(0xFFFFCBB8).copy(alpha = 0.52f),
+                                ),
+                            ),
+                            radius = size.minDimension * 0.5f - 0.7.dp.toPx(),
+                            style = Stroke(width = 1.1.dp.toPx()),
+                        )
+                    }
                     .pointerInput(isPicoInteractive) {
                         if (!isPicoInteractive) return@pointerInput
                         detectTapGestures {
@@ -986,15 +1006,23 @@ fun DualFormCameraHost(
                     },
             ) {
                 Canvas(modifier = Modifier.size(16.dp)) {
-                    val sw = 1.8.dp.toPx()
+                    val sw = 2.0.dp.toPx()
                     val path = Path().apply {
-                        moveTo(size.width * 0.2f, size.height * 0.65f)
-                        lineTo(size.width * 0.5f, size.height * 0.32f)
-                        lineTo(size.width * 0.8f, size.height * 0.65f)
+                        moveTo(size.width * 0.20f, size.height * 0.64f)
+                        lineTo(size.width * 0.50f, size.height * 0.30f)
+                        lineTo(size.width * 0.80f, size.height * 0.64f)
+                    }
+                    // 极细暗红投影衬底增强清晰度
+                    translate(top = 0.8.dp.toPx()) {
+                        drawPath(
+                            path = path,
+                            color = Color(0xFF2B0603).copy(alpha = 0.55f),
+                            style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                        )
                     }
                     drawPath(
                         path = path,
-                        color = PicoPalette.DebossMaroon.copy(alpha = 0.72f),
+                        color = Color(0xFFFFF4E8),
                         style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round),
                     )
                 }

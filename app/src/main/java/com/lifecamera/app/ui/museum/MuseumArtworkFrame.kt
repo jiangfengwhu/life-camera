@@ -147,8 +147,66 @@ fun MuseumArtworkFrame(
             .then(frameSharedModifier)
             .fillMaxWidth(widthFraction)
             .aspectRatio(0.79f)
+            // 层 1：置于外层无裁切画布的墙面漫反射软阴影，避免 3D graphicsLayer 边界裁切出底部硬边
+            .drawBehind {
+                val w = size.width
+                val h = size.height
+                val shadowShiftX = (-tiltX * 8.5f).dp.toPx()
+                val shadowShiftY = (14f + tiltY * 4.5f).dp.toPx()
+
+                // 1A. 底部与侧向大范围椭圆径向羽化软影（边缘平滑衰减至完全透明，杜绝矩形裁切线）
+                val ambientCx = w * 0.5f + shadowShiftX * 0.72f
+                val ambientCy = h * 0.56f + shadowShiftY * 0.85f
+                val ambientRx = w * 0.64f
+                val ambientRy = h * 0.62f
+                translate(left = ambientCx - ambientRx, top = ambientCy - ambientRy) {
+                    drawOval(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color(0xFF1F1B16).copy(alpha = 0.22f),
+                                0.48f to Color(0xFF1F1B16).copy(alpha = 0.14f),
+                                0.76f to Color(0xFF1F1B16).copy(alpha = 0.05f),
+                                0.92f to Color(0xFF1F1B16).copy(alpha = 0.012f),
+                                1.0f to Color.Transparent,
+                            ),
+                            center = Offset(ambientRx, ambientRy),
+                            radius = maxOf(ambientRx, ambientRy),
+                        ),
+                        size = Size(ambientRx * 2f, ambientRy * 2f),
+                    )
+                }
+
+                // 1B. 多层次二次平滑衰减的定向漫反射软投影（从外到内逐层柔和递增，无突兀阶梯边）
+                val softLayers = 7
+                for (layer in softLayers downTo 1) {
+                    val t = layer / softLayers.toFloat()
+                    val spreadX = t * 18.dp.toPx()
+                    val spreadY = t * 20.dp.toPx()
+                    val falloff = (1f - t) * (1f - t)
+                    val alpha = (0.008f + falloff * 0.068f).coerceIn(0f, 0.08f)
+                    val corner = (6f + t * 16f).dp.toPx()
+                    drawRoundRect(
+                        color = Color(0xFF1F1B16).copy(alpha = alpha),
+                        topLeft = Offset(
+                            x = shadowShiftX * t - spreadX * 0.42f,
+                            y = shadowShiftY * t - spreadY * 0.18f,
+                        ),
+                        size = Size(w + spreadX * 0.84f, h + spreadY * 0.56f),
+                        cornerRadius = CornerRadius(corner, corner),
+                    )
+                }
+
+                // 1C. 贴墙近距接触影（AO 紧贴画框四周背缘）
+                drawRoundRect(
+                    color = Color(0xFF1B1713).copy(alpha = 0.22f),
+                    topLeft = Offset(-1.2.dp.toPx(), 2.5.dp.toPx()),
+                    size = Size(w + 2.4.dp.toPx(), h + 3.dp.toPx()),
+                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                )
+            }
             .graphicsLayer {
                 // 极克制的陀螺仪 3D 微倾，与墙面定向投影和玻璃斜光反光形成物理闭环
+                clip = false
                 cameraDistance = 16f * density
                 rotationX = (-tiltY * 1.8f).coerceIn(-2.5f, 2.5f)
                 rotationY = (tiltX * 2.2f).coerceIn(-3.0f, 3.0f)
@@ -161,7 +219,7 @@ fun MuseumArtworkFrame(
                 }
             },
     ) {
-        // 层 1–5：墙面定向投影 + 45° 斜接外框 + 拉丝黄铜内衬线 + 无酸棉纸卡纸 + 45° 斜切内窗倒角
+        // 层 2–5：45° 斜接外框 + 拉丝黄铜内衬线 + 无酸棉纸卡纸 + 45° 斜切内窗倒角
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
@@ -171,34 +229,6 @@ fun MuseumArtworkFrame(
             val matTopPx = matTopDp.toPx()
             val matBottomPx = matBottomDp.toPx()
             val bevelPx = bevelDp.toPx()
-
-            // === 层 1：随顶置射灯与陀螺仪联动的真实墙面定向投影（Cast Shadow） ===
-            val shadowShiftX = (-tiltX * 9f).dp.toPx()
-            val shadowShiftY = (16f + tiltY * 5f).dp.toPx()
-            for (layer in 4 downTo 1) {
-                val spread = layer * 5.5.dp.toPx()
-                val alpha = when (layer) {
-                    4 -> 0.055f
-                    3 -> 0.085f
-                    2 -> 0.135f
-                    else -> 0.21f
-                }
-                drawRoundRect(
-                    color = Color(0xFF1F1B16).copy(alpha = alpha),
-                    topLeft = Offset(
-                        x = shadowShiftX * (layer / 4f) - spread * 0.25f,
-                        y = shadowShiftY * (layer / 4f) - spread * 0.12f,
-                    ),
-                    size = Size(w + spread * 0.5f, h + spread * 0.55f),
-                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                )
-            }
-            // 贴墙近距接触影
-            drawRect(
-                color = Color(0xFF1B1713).copy(alpha = 0.28f),
-                topLeft = Offset(-1.5.dp.toPx(), 3.dp.toPx()),
-                size = Size(w + 3.dp.toPx(), h + 3.5.dp.toPx()),
-            )
 
             // === 层 2：45° 斜接实木/拉丝黄铜外框线（受光面与背光面立体倒角明暗） ===
             val topMiter = Path().apply {

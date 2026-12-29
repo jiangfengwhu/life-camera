@@ -68,6 +68,7 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MomentDefinition
+import com.lifecamera.app.shaders.MuseumSpotlightShader
 import com.lifecamera.app.shaders.OpticalLensTransitionShader
 import com.lifecamera.app.shaders.museumSpotlightBackground
 import com.lifecamera.app.ui.theme.LifeFonts
@@ -192,14 +193,23 @@ fun MuseumGalleryScreen(
 
     val density = LocalDensity.current
     val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+    val railBelowHeaderOffsetPx = with(density) { 12.dp.toPx() }
     var rootHeightPx by remember { mutableFloatStateOf(1f) }
     var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var headerBottomInRoot by remember { mutableFloatStateOf(0f) }
     var frameLeftInRoot by remember { mutableFloatStateOf(0f) }
     var frameTopInRoot by remember { mutableFloatStateOf(0f) }
     var frameWidthPx by remember { mutableFloatStateOf(0f) }
 
     val statusBarFraction = (statusBarTopPx / rootHeightPx.coerceAtLeast(1f)).coerceIn(0f, 0.25f)
-    val railYFraction = (statusBarFraction + 0.048f).coerceIn(0.058f, 0.18f) + tiltY * 0.004f
+    val pictureRailBaseFraction = MuseumSpotlightShader.computePictureRailFraction(
+        headerBottomPx = headerBottomInRoot - rootOriginInRoot.y,
+        frameTopPx = frameTopInRoot - rootOriginInRoot.y,
+        rootHeightPx = rootHeightPx,
+        offsetBelowHeaderPx = railBelowHeaderOffsetPx,
+        fallbackStatusBarFraction = statusBarFraction,
+    )
+    val railYFraction = pictureRailBaseFraction + tiltY * 0.004f
 
     Box(
         modifier = modifier
@@ -214,6 +224,7 @@ fun MuseumGalleryScreen(
                 tiltY = tiltY,
                 dimAmount = dimAmount,
                 statusBarFraction = statusBarFraction,
+                pictureRailFraction = pictureRailBaseFraction,
             )
             // 展墙任意空白区双向拖拽实时跟手拉出/推回上半屏朱红 Pico Cam，并接入松手速度决策
             .pointerInput(Unit) {
@@ -267,11 +278,33 @@ fun MuseumGalleryScreen(
                             end = Offset(wx, frameTopY),
                             strokeWidth = wireWidth,
                         )
-                        // 挂画轨金属挂钩微铆点
+                        // 挂画轨小型拉丝黄铜挂钩（扣于轨道上方，配顶部高光与底部微影）
+                        val hookW = 5.4.dp.toPx()
+                        val hookH = 4.2.dp.toPx()
+                        drawRoundRect(
+                            color = Color(0xFF2B241C).copy(alpha = 0.26f),
+                            topLeft = Offset(wx - hookW * 0.5f + 0.6.dp.toPx(), railY - hookH * 0.42f + 1.0.dp.toPx()),
+                            size = androidx.compose.ui.geometry.Size(hookW, hookH),
+                            cornerRadius = CornerRadius(1.4.dp.toPx(), 1.4.dp.toPx()),
+                        )
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFFE7CA8C),
+                                    Color(0xFFB59252),
+                                    Color(0xFF7B5E2A),
+                                ),
+                                startY = railY - hookH * 0.5f,
+                                endY = railY + hookH * 0.5f,
+                            ),
+                            topLeft = Offset(wx - hookW * 0.5f, railY - hookH * 0.5f),
+                            size = androidx.compose.ui.geometry.Size(hookW, hookH),
+                            cornerRadius = CornerRadius(1.4.dp.toPx(), 1.4.dp.toPx()),
+                        )
                         drawCircle(
-                            color = Color(0xFF8B7344).copy(alpha = 0.78f),
-                            radius = 1.6.dp.toPx(),
-                            center = Offset(wx, railY),
+                            color = Color(0xFFFFF4D5).copy(alpha = 0.78f),
+                            radius = 1.05.dp.toPx(),
+                            center = Offset(wx, railY - 0.5.dp.toPx()),
                         )
                     }
                 }
@@ -297,6 +330,9 @@ fun MuseumGalleryScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        headerBottomInRoot = coords.boundsInRoot().bottom
+                    }
                     .padding(horizontal = 22.dp, vertical = 6.dp),
             ) {
                 Column {
