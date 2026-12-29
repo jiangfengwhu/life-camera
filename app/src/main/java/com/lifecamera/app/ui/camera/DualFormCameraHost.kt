@@ -97,6 +97,7 @@ import com.lifecamera.app.camera.ViewfinderAspectContract
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.CncWellChamferShader
+import com.lifecamera.app.shaders.PicoAnodizedChassisShader
 import com.lifecamera.app.shaders.cncObsidianChassis
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.theme.LifeFonts
@@ -900,7 +901,9 @@ fun DualFormCameraHost(
                     shape = unifiedChassisClipShape
                 },
         ) {
-            // 1A. 统一底壳纯色插值层（朱红 -> 黑曜石整面连贯过渡，配合朱红高光与底缘倒角平滑隐去）
+            // 1A. 统一底壳纯色插值层 + Pico 缎面朱红物理 PBR 着色器（微珠喷砂 + 陀螺仪光影 + 微倒角捕光 + 底部暗梅槽 AO，API < 33 安全回退）
+            val picoChassisShader = remember { PicoAnodizedChassisShader.createChassisRuntimeShader() }
+            val picoChassisBrush = remember(picoChassisShader) { picoChassisShader?.let(::ShaderBrush) }
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                 val colorBlend = DualFormMorphChoreography.chassisColorBlendProgress(morphP)
@@ -915,34 +918,43 @@ fun DualFormCameraHost(
                 if (picoFinishAlpha > 0.01f) {
                     val curH = DualFormMorphChoreography.chassisHeightPx(picoBodyHeightPx, size.height, morphP)
                     val cornerPx = DualFormMorphChoreography.chassisBottomCornerDp(morphP).dp.toPx()
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                PicoPalette.HighlightRed.copy(alpha = 0.36f * picoFinishAlpha),
-                                Color.Transparent,
+                    if (picoChassisShader != null && picoChassisBrush != null) {
+                        picoChassisShader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+                        picoChassisShader.setFloatUniform("uTiltX", tiltX.coerceIn(-1f, 1f))
+                        picoChassisShader.setFloatUniform("uTiltY", tiltY.coerceIn(-1f, 1f))
+                        picoChassisShader.setFloatUniform("uCornerRadius", cornerPx)
+                        picoChassisShader.setFloatUniform("uBodyHeight", curH)
+                        picoChassisShader.setFloatUniform("uFinishAlpha", picoFinishAlpha)
+                        drawRect(brush = picoChassisBrush)
+                    } else {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    PicoPalette.HighlightRed.copy(alpha = 0.36f * picoFinishAlpha),
+                                    Color.Transparent,
+                                ),
+                                startY = 0f,
+                                endY = 26.dp.toPx(),
                             ),
-                            startY = 0f,
-                            endY = 26.dp.toPx(),
-                        ),
-                    )
-                    // 朱红机身底沿 CNC 阳极氧化弧面倒角：柔和暗红曲率渐变 + 极克制微香槟珊瑚内倒角过渡，杜绝生硬亮线
-                    val bottomLipH = 22.dp.toPx()
-                    val lipTop = (curH - bottomLipH).coerceAtLeast(0f)
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.00f to Color.Transparent,
-                                0.55f to PicoPalette.DeepShadowRed.copy(alpha = 0.14f * picoFinishAlpha),
-                                0.88f to Color(0xFF6E1109).copy(alpha = 0.32f * picoFinishAlpha),
-                                1.00f to Color(0xFF450804).copy(alpha = 0.44f * picoFinishAlpha),
+                        )
+                        val bottomLipH = 22.dp.toPx()
+                        val lipTop = (curH - bottomLipH).coerceAtLeast(0f)
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.00f to Color.Transparent,
+                                    0.55f to PicoPalette.DeepShadowRed.copy(alpha = 0.14f * picoFinishAlpha),
+                                    0.88f to Color(0xFF6E1109).copy(alpha = 0.32f * picoFinishAlpha),
+                                    1.00f to Color(0xFF450804).copy(alpha = 0.44f * picoFinishAlpha),
+                                ),
+                                startY = lipTop,
+                                endY = curH,
                             ),
-                            startY = lipTop,
-                            endY = curH,
-                        ),
-                        topLeft = Offset(0f, lipTop),
-                        size = Size(size.width, bottomLipH),
-                    )
-                    // 贴合圆角底沿的 CNC 阳极氧化微倒角柔光棱线（内缩 1.2dp，低饱和柔和过渡）
+                            topLeft = Offset(0f, lipTop),
+                            size = Size(size.width, bottomLipH),
+                        )
+                    }
+                    // 贴合圆角底沿的 CNC 阳极氧化微倒角柔光棱线（内缩 1.1dp，增强实体壳体 R 角捕光）
                     val bevelInset = 1.1.dp.toPx()
                     val bevelCorner = (cornerPx - bevelInset).coerceAtLeast(0f)
                     drawRoundRect(
@@ -950,8 +962,8 @@ fun DualFormCameraHost(
                             colorStops = arrayOf(
                                 0.00f to Color.Transparent,
                                 0.72f to Color.Transparent,
-                                0.92f to Color(0xFFFFD8C8).copy(alpha = 0.18f * picoFinishAlpha),
-                                1.00f to Color(0xFF540A05).copy(alpha = 0.36f * picoFinishAlpha),
+                                0.92f to Color(0xFFFFD8C8).copy(alpha = 0.20f * picoFinishAlpha),
+                                1.00f to Color(0xFF540A05).copy(alpha = 0.38f * picoFinishAlpha),
                             ),
                             startY = 0f,
                             endY = curH,
@@ -1164,6 +1176,8 @@ fun DualFormCameraHost(
                         interactive = isPicoInteractive,
                         dischargePhaseProvider = { oliveFlashDischargeAnim.value },
                         buttonSize = layoutMetrics.picoSideButtonDiameterDp,
+                        tiltX = tiltX,
+                        tiltY = tiltY,
                         onClick = {
                             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
                             session.toggleFlash()
@@ -1234,20 +1248,37 @@ fun DualFormCameraHost(
                     val barW = size.width * (0.86f + 0.14f * pullThresholdRatio)
                     val left = (size.width - barW) * 0.5f
                     val r = size.height * 0.5f
-                    val barColor = if (reachedProThreshold) {
-                        Color(0xFFFFF7EC).copy(alpha = 0.92f)
-                    } else {
-                        lerpColor(
-                            Color.White.copy(alpha = 0.44f),
-                            Color(0xFFFFF7EC).copy(alpha = 0.82f),
-                            pullThresholdRatio,
-                        )
-                    }
+                    // 底部拉丝金属指示条微凹槽暗影
                     drawRoundRect(
-                        color = barColor,
+                        color = PicoPalette.DebossMaroon.copy(alpha = 0.46f),
+                        topLeft = Offset(left, 0.6.dp.toPx()),
+                        size = Size(barW, size.height),
+                        cornerRadius = CornerRadius(r, r),
+                    )
+                    // 拉丝金属光泽渐变条（零文字提示，越过 Pro 阈值轻微增亮）
+                    val edgeAlpha = if (reachedProThreshold) 0.72f else (0.36f + 0.30f * pullThresholdRatio)
+                    val centerAlpha = if (reachedProThreshold) 0.96f else (0.64f + 0.28f * pullThresholdRatio)
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xFFFFD8CC).copy(alpha = edgeAlpha),
+                                Color(0xFFFFF8F0).copy(alpha = centerAlpha),
+                                Color(0xFFFFD8CC).copy(alpha = edgeAlpha),
+                            ),
+                            startX = left,
+                            endX = left + barW,
+                        ),
                         topLeft = Offset(left, 0f),
                         size = Size(barW, size.height),
                         cornerRadius = CornerRadius(r, r),
+                    )
+                    // 顶沿 0.5dp 细腻拉丝高光
+                    drawLine(
+                        color = Color.White.copy(alpha = if (reachedProThreshold) 0.62f else 0.38f),
+                        start = Offset(left + r, 0.5.dp.toPx()),
+                        end = Offset(left + barW - r, 0.5.dp.toPx()),
+                        strokeWidth = 0.5.dp.toPx(),
+                        cap = StrokeCap.Round,
                     )
                 }
             }
@@ -1763,7 +1794,7 @@ fun DualFormCameraHost(
                     }
                 }
 
-                // 外光学黑壳体（#000000）
+                // 外光学黑壳体（高光黑树脂/蓝宝石光学取景器外壳）
                 drawRoundRect(
                     color = PicoPalette.OpticalBlack,
                     topLeft = Offset(left, top),
@@ -1771,8 +1802,25 @@ fun DualFormCameraHost(
                     cornerRadius = CornerRadius(outerCorner, outerCorner),
                 )
 
-                // Pico 1.8dp 微凸红塑料唇边
+                // Pico 1:1 双层光学取景器外壳精密工艺：
+                // 1) 外缘 1.dp 真实内陷装配暗缝 AO；2) 1.8dp 微凸朱红唇边；3) 顶沿 0.5.dp 蓝宝石微高光
                 if (redShadowAlpha > 0.01f) {
+                    val seamPad = 1.dp.toPx()
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFF3A0502).copy(alpha = 0.82f * redShadowAlpha),
+                                Color(0xFF560A06).copy(alpha = 0.62f * redShadowAlpha),
+                                Color(0xFF2B0302).copy(alpha = 0.72f * redShadowAlpha),
+                            ),
+                            startY = top - seamPad,
+                            endY = top + outerH + seamPad,
+                        ),
+                        topLeft = Offset(left - seamPad, top - seamPad),
+                        size = Size(outerW + seamPad * 2f, outerH + seamPad * 2f),
+                        cornerRadius = CornerRadius(outerCorner + seamPad, outerCorner + seamPad),
+                        style = Stroke(width = 1.dp.toPx()),
+                    )
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
@@ -1785,6 +1833,28 @@ fun DualFormCameraHost(
                         size = Size(outerW, outerH),
                         cornerRadius = CornerRadius(outerCorner, outerCorner),
                         style = Stroke(width = 1.8.dp.toPx()),
+                    )
+                    // 黑色光学外壳顶沿 0.5.dp 蓝宝石微高光（冷蓝白镀膜捕光）
+                    val sapphireInset = 1.5.dp.toPx()
+                    val sapphireCorner = (outerCorner - sapphireInset).coerceAtLeast(1f)
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.00f to Color(0xFFD8ECFF).copy(alpha = 0.42f * redShadowAlpha),
+                                0.14f to Color(0xFFA8D4FF).copy(alpha = 0.14f * redShadowAlpha),
+                                0.35f to Color.Transparent,
+                                1.00f to Color.Transparent,
+                            ),
+                            startY = top + sapphireInset,
+                            endY = top + outerH - sapphireInset,
+                        ),
+                        topLeft = Offset(left + sapphireInset, top + sapphireInset),
+                        size = Size(
+                            (outerW - sapphireInset * 2f).coerceAtLeast(1f),
+                            (outerH - sapphireInset * 2f).coerceAtLeast(1f),
+                        ),
+                        cornerRadius = CornerRadius(sapphireCorner, sapphireCorner),
+                        style = Stroke(width = 0.5.dp.toPx()),
                     )
                 }
             }
@@ -1963,6 +2033,50 @@ fun DualFormCameraHost(
 
                     val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                     val curtainAlpha = shutterCurtainAlpha.value
+
+                    // Pico 1:1 内玻璃 0.5.dp 蓝宝石镀膜掠射反光（严格保持 1:1 视野通透不发灰）
+                    val picoGlassAlpha = (1f - DualFormMorphChoreography.chassisColorBlendProgress(morphP)).coerceIn(0f, 1f)
+                    if (picoGlassAlpha > 0.01f) {
+                        val vfP = DualFormMorphChoreography.viewfinderMorphProgress(morphP)
+                        val glassW = CameraMotionTokens.lerp(picoInnerGlassWPx, proVfW, vfP)
+                        val glassH = CameraMotionTokens.lerp(picoInnerGlassHPx, proVfH, vfP)
+                        val glassCorner = CameraMotionTokens.lerp(16f, 9f, vfP).dp.toPx()
+                        val gLeft = (size.width - glassW) * 0.5f
+                        val gTop = (size.height - glassH) * 0.5f
+                        // 左上极克制蓝宝石镀膜对角掠射微光
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFFD2E8FF).copy(alpha = 0.055f * picoGlassAlpha),
+                                    Color(0xFFEAF4FF).copy(alpha = 0.018f * picoGlassAlpha),
+                                    Color.Transparent,
+                                ),
+                                start = Offset(gLeft, gTop),
+                                end = Offset(gLeft + glassW * 0.52f, gTop + glassH * 0.44f),
+                            ),
+                            topLeft = Offset(gLeft, gTop),
+                            size = Size(glassW, glassH),
+                            cornerRadius = CornerRadius(glassCorner, glassCorner),
+                        )
+                        // 内玻璃边缘 0.5.dp 光学镀膜掠射反光描边
+                        val strokeHalf = 0.5.dp.toPx()
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFFCCE6FF).copy(alpha = 0.34f * picoGlassAlpha),
+                                    Color(0xFF8CC4FF).copy(alpha = 0.08f * picoGlassAlpha),
+                                    Color.Transparent,
+                                    Color(0xFFBBD8FF).copy(alpha = 0.16f * picoGlassAlpha),
+                                ),
+                                start = Offset(gLeft, gTop),
+                                end = Offset(gLeft + glassW, gTop + glassH),
+                            ),
+                            topLeft = Offset(gLeft + strokeHalf, gTop + strokeHalf),
+                            size = Size((glassW - strokeHalf * 2f).coerceAtLeast(1f), (glassH - strokeHalf * 2f).coerceAtLeast(1f)),
+                            cornerRadius = CornerRadius((glassCorner - strokeHalf).coerceAtLeast(1f), (glassCorner - strokeHalf).coerceAtLeast(1f)),
+                            style = Stroke(width = 0.5.dp.toPx()),
+                        )
+                    }
 
                     // 左上角极微弱对角光学玻璃反光（alpha = 0.045f 渐变至透明）
                     if (morphP > 0.35f) {
@@ -2245,6 +2359,8 @@ fun DualFormCameraHost(
                     pressProgressProvider = { shutterPressAnim.value },
                     strobeIntensityProvider = { picoStrobeAnim.value },
                     baseRingScaleProvider = { 1f - CameraMotionTokens.segmentProgress(proExpandAnim.value, 0.05f, 0.45f) },
+                    tiltX = tiltX,
+                    tiltY = tiltY,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
