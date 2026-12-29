@@ -478,7 +478,7 @@ fun LifeCameraRoot() {
             )
         }
 
-        // 6. 星盘怀表设置浮层
+        // 6. 设置浮层
         if (watchOpen || watchAnim.value > 0.01f) {
             AstrolabeWatchOverlay(
                 openProgress = watchAnim.value,

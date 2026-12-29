@@ -753,13 +753,13 @@ class LifeCameraUnitTest {
         assertEquals(listOf("五", "六", "︽", "七"), wrapped[1])
         assertEquals(listOf("八", "︾"), wrapped[2])
 
-        // 4. 展签编号行格式化
+        // 4. 胶片展签编号行格式化
         val plate = VerticalCuratorialLayout.formatPlateHeader(
             exhibitNumber = 3,
             stampText = "2026.12.29 · 35MM · FUJI",
             timestampMillis = 1_798_444_800_000L,
         )
-        assertEquals("PLATE NO. 03 · 2026.12.29 · 35MM · FUJI", plate)
+        assertEquals("FILM 03 · 2026.12.29 · 35MM · FUJI", plate)
     }
 
     @Test
@@ -1031,9 +1031,12 @@ class LifeCameraUnitTest {
         assertTrue(VerticalCuratorialLayout.needsTopRightOpticalOffset("︒"))
         assertFalse(VerticalCuratorialLayout.needsTopRightOpticalOffset("中"))
 
-        // 4. 紧凑中文纪年落款（ASCII 默认钢印转中文纪年；中文自定义落款完整保留不截断）
+        // 4. 现代数字日期落款（ASCII 默认钢印转标准 yyyy.MM.dd；中文自定义落款完整保留不截断）
         val asciiColophon = VerticalCuratorialLayout.formatVerticalColophon("2026.12.28 · 35MM", 1_798_444_800_000L)
-        assertTrue("ASCII 默认钢印应转为紧凑中文纪年: $asciiColophon", asciiColophon.contains("二〇二六"))
+        assertTrue(
+            "ASCII 默认钢印应转为现代数字日期 yyyy.MM.dd: $asciiColophon",
+            Regex("^\\d{4}\\.\\d{2}\\.\\d{2}$").matches(asciiColophon),
+        )
         assertFalse("ASCII 钢印不应原样拉成超长字母列: $asciiColophon", asciiColophon.contains("MM"))
 
         val longCjkStamp = "丙午冬月二十八日午后记于西子湖畔孤山南麓晴雪初霁时"

@@ -19,7 +19,7 @@ data class MemoryRecord(
     val stampText: String = "",
     /** 展品题名（向后兼容默认空字符串） */
     val title: String = "",
-    /** 展品详情页图文版式："HORIZONTAL"（典藏画册横排）或 "VERTICAL"（东方卷轴竖排题跋） */
+    /** 展品详情页图文版式："HORIZONTAL"（日韩画册横排）或 "VERTICAL"（杂志竖排卡片） */
     val editorialLayout: String = EDITORIAL_LAYOUT_HORIZONTAL,
 ) {
     companion object {

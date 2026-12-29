@@ -445,9 +445,9 @@ fun SculptedShutterAssembly(
 }
 
 /**
- * 博物馆级下沉圆形展槽（RecessedCircularWell）：
+ * 日韩潮玩收藏盘轻透奶白雾面下沉圆槽（RecessedCircularWell）：
  * - 使用平滑连续的偏心径向渐变（Brush.radialGradient）+ 柔和完整 360° 内描边
- *   模拟真实陶瓷下沉槽口的左上内暗影与右下承光边，彻底消除圆弧起止端点截断痕迹
+ *   模拟轻透亚克力奶油托盘的细腻柔光内凹与右下亮白反光边，干净年轻
  */
 @Composable
 fun RecessedCircularWell(
@@ -463,13 +463,13 @@ fun RecessedCircularWell(
             .drawBehind {
                 val r = size.minDimension * 0.5f
                 val center = Offset(size.width * 0.5f, size.height * 0.5f)
-                // 1. 槽底温润洞石微凹底面（暖棕灰 #C6BBA8 -> 暖象牙高光 #FBF8F1，彻底去除冷灰生硬感）
+                // 1. 槽底轻透奶白/雾面浅灰暖白微凹底面
                 drawCircle(
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color(0xFFD8CEBC),
-                            Color(0xFFECE5D7),
-                            Color(0xFFFBF8F1),
+                            Color(0xFFECEEF2),
+                            Color(0xFFF5F6F8),
+                            Color(0xFFFFFFFF),
                         ),
                         start = Offset(size.width * 0.10f, size.height * 0.10f),
                         end = Offset(size.width * 0.90f, size.height * 0.90f),
@@ -477,14 +477,14 @@ fun RecessedCircularWell(
                     radius = r,
                     center = center,
                 )
-                // 2. 偏心径向渐变：中心偏向右下方，使左上内缘呈现温润洞石/浅赭下沉内影（无起止端点截断）
+                // 2. 偏心径向渐变：中心偏向右下方，使左上内缘呈现轻柔雾面内阴影
                 drawCircle(
                     brush = Brush.radialGradient(
                         colorStops = arrayOf(
                             0.0f to Color.Transparent,
-                            0.62f to Color.Transparent,
-                            0.84f to Color(0xFFC6BBA8).copy(alpha = 0.36f),
-                            1.0f to Color(0xFF8C7B63).copy(alpha = 0.24f),
+                            0.64f to Color.Transparent,
+                            0.85f to Color(0xFFD5D9E2).copy(alpha = 0.34f),
+                            1.0f to Color(0xFFB5BCC9).copy(alpha = 0.22f),
                         ),
                         center = Offset(size.width * 0.57f, size.height * 0.57f),
                         radius = r * 1.12f,
@@ -492,14 +492,14 @@ fun RecessedCircularWell(
                     radius = r,
                     center = center,
                 )
-                // 3. 反向偏心象牙暖白承光晕（#FBF8F1）：右下内壁呈现柔和连续反光
+                // 3. 反向偏心纯白柔光承光晕：右下内壁呈现清透亚克力反光
                 drawCircle(
                     brush = Brush.radialGradient(
                         colorStops = arrayOf(
                             0.0f to Color.Transparent,
                             0.66f to Color.Transparent,
-                            0.88f to Color(0xFFFBF8F1).copy(alpha = 0.48f),
-                            1.0f to Color(0xFFFBF8F1).copy(alpha = 0.82f),
+                            0.88f to Color.White.copy(alpha = 0.56f),
+                            1.0f to Color.White.copy(alpha = 0.92f),
                         ),
                         center = Offset(size.width * 0.42f, size.height * 0.42f),
                         radius = r * 1.10f,
@@ -507,15 +507,15 @@ fun RecessedCircularWell(
                     radius = r,
                     center = center,
                 )
-                // 4. 柔和完整 360° 连续内描边（暖棕灰 #C6BBA8 -> 象牙高光 #FBF8F1，零截断）
-                val rimStroke = 1.6.dp.toPx()
+                // 4. 柔和完整 360° 轻透亚克力内描边
+                val rimStroke = 1.4.dp.toPx()
                 drawCircle(
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color(0xFFA99B84).copy(alpha = 0.46f),
-                            Color(0xFFC6BBA8).copy(alpha = 0.28f),
-                            Color(0xFFFBF8F1).copy(alpha = 0.58f),
-                            Color(0xFFFBF8F1).copy(alpha = 0.96f),
+                            Color(0xFFCFD4DE).copy(alpha = 0.42f),
+                            Color(0xFFE3E6ED).copy(alpha = 0.28f),
+                            Color.White.copy(alpha = 0.70f),
+                            Color.White.copy(alpha = 0.98f),
                         ),
                         start = Offset(size.width * 0.12f, size.height * 0.12f),
                         end = Offset(size.width * 0.88f, size.height * 0.88f),
