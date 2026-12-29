@@ -2694,6 +2694,55 @@ class LifeCameraUnitTest {
         assertEquals(0f, shader.computeOuterAuraHaloIntensity(0.999f), 0.0001f)
         assertTrue(shader.isCompleteAndZeroed(0.999f))
     }
+
+    @Test
+    fun museumFramePbrShaderAndMaterialCraftContractsPass() {
+        val pbr = com.lifecamera.app.shaders.MuseumFramePbrShader
+        val src = pbr.SOURCE
+
+        // 1. 必备 Uniform 与入口契约
+        assertTrue("应声明 uResolution", src.contains("uniform float2 uResolution;"))
+        assertTrue("应声明 uFrameWidth", src.contains("uniform float uFrameWidth;"))
+        assertTrue("应声明 uTilt", src.contains("uniform float2 uTilt;"))
+        assertTrue("应声明 uMaterialMode", src.contains("uniform float uMaterialMode;"))
+        assertTrue("应声明 uRabbetShadowWidth", src.contains("uniform float uRabbetShadowWidth;"))
+        assertTrue("应定义 AGSL half4 main(float2", src.contains("half4 main(float2"))
+
+        // 2. 45° 斜接拼角、3D 铣削截面法线、GGX 微表面高光、三种 PBR 材质、物理内槽 AO 与防色带抖动
+        assertTrue("应包含 45° 斜接拼角逻辑 miter / miterSeam", src.contains("miter") && src.contains("miterSeam"))
+        assertTrue("应包含解析 3D 铣削截面法线 profileNormal", src.contains("profileNormal"))
+        assertTrue("应包含 GGX 微表面高光 ggx / ggxSpecular", src.contains("ggx") && src.contains("ggxSpecular"))
+        assertTrue("应包含黑胡桃实木程序化 PBR walnut", src.contains("walnut"))
+        assertTrue("应包含拉丝香槟青铜 PBR brushed", src.contains("brushed"))
+        assertTrue("应包含喷砂阳极氧化黑曜石 PBR anodized", src.contains("anodized"))
+        assertTrue("应包含物理内槽环境光遮蔽 rabbetAO", src.contains("rabbetAO"))
+        assertTrue("应包含 0.018 OLED 暗部三角形抖动防色带", src.contains("0.018"))
+
+        // 3. 严格遵守 Android 13+ AGSL 红线：零 dFdx/dFdy、严格 Premultiplied Alpha
+        assertFalse("AGSL 严禁 dFdx", src.contains("dFdx"))
+        assertFalse("AGSL 严禁 dFdy", src.contains("dFdy"))
+        assertTrue("AGSL 必须严格 Premultiplied Alpha 输出 premulRgb", src.contains("premulRgb"))
+
+        // 4. 三种材质预设与 MuseumFrameStyle 精准一一映射
+        assertEquals(0f, pbr.MATERIAL_WALNUT, 0.0001f)
+        assertEquals(1f, pbr.MATERIAL_EBONY, 0.0001f)
+        assertEquals(2f, pbr.MATERIAL_BRONZE, 0.0001f)
+        val styles = com.lifecamera.app.ui.museum.MuseumFrameStyle.entries
+        assertEquals(3, styles.size)
+        assertEquals(3, styles.map { it.pbrMaterialMode }.toSet().size)
+        assertEquals(pbr.MATERIAL_WALNUT, com.lifecamera.app.ui.museum.MuseumFrameStyle.WALNUT.pbrMaterialMode, 0.0001f)
+        assertEquals(pbr.MATERIAL_EBONY, com.lifecamera.app.ui.museum.MuseumFrameStyle.MATTE_EBONY.pbrMaterialMode, 0.0001f)
+        assertEquals(pbr.MATERIAL_BRONZE, com.lifecamera.app.ui.museum.MuseumFrameStyle.BRUSHED_BRONZE.pbrMaterialMode, 0.0001f)
+
+        // 5. MuseumArtworkFrame 源码接入 PBR 着色器并保留动态宽高比、0.5dp 精密倒角/铭牌描边、等宽数字与 7 级微标点
+        val frameSource = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
+        assertTrue("MuseumArtworkFrame 必须接入 MuseumFramePbrShader", frameSource.contains("MuseumFramePbrShader"))
+        assertTrue("MuseumArtworkFrame 必须保留动态宽高比 .aspectRatio(frameAspectRatio)", frameSource.contains(".aspectRatio(frameAspectRatio)"))
+        assertFalse("MuseumArtworkFrame 不得退回硬编码 .aspectRatio(0.79f)", frameSource.contains(".aspectRatio(0.79f)"))
+        assertTrue("光学玻璃与铭牌应包含 0.5.dp 精密描边与内唇捕光", frameSource.contains("0.5.dp.toPx()"))
+        assertTrue("MuseumBrassPlaque 应启用等宽数字排印 fontFeatureSettings = \"tnum\"", frameSource.contains("fontFeatureSettings = \"tnum\""))
+        assertTrue("MuseumArtworkFrame 应保留 7 级克制微标点 PhotoRarityMicroDot 与菱形微标点", frameSource.contains("fun PhotoRarityMicroDot") && frameSource.contains("isDiamondDot"))
+    }
 }
 
 /**
