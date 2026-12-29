@@ -182,13 +182,29 @@ fun DualFormCameraHost(
     var zoomHideJob by remember { mutableStateOf<Job?>(null) }
     var zoomCapsuleHideJob by remember { mutableStateOf<Job?>(null) }
 
-    // 取景器机械黑幕、频闪、镜头光学微弹与橄榄闪光灯放电状态
+    // 取景器机械黑幕、频闪、镜头光学微弹与橄榄闪光灯充能/放电状态
     val shutterCurtainAlpha = remember { Animatable(0f) }
     val viewfinderPulseAlpha = remember { Animatable(0f) }
     val lensBounceScale = remember { Animatable(1f) }
     val shutterPressAnim = remember { Animatable(0f) }
     val picoStrobeAnim = remember { Animatable(0f) }
     val oliveFlashDischargeAnim = remember { Animatable(0f) }
+    val oliveFlashChargeElapsedMs = remember { Animatable(PicoCameraPhysicsContract.FLASH_CHARGE_DURATION_MS) }
+    var oliveFlashChargeJob by remember { mutableStateOf<Job?>(null) }
+
+    fun triggerOliveFlashChargePulse() {
+        oliveFlashChargeJob?.cancel()
+        oliveFlashChargeJob = scope.launch {
+            oliveFlashChargeElapsedMs.snapTo(0f)
+            oliveFlashChargeElapsedMs.animateTo(
+                targetValue = PicoCameraPhysicsContract.FLASH_CHARGE_DURATION_MS,
+                animationSpec = tween(
+                    durationMillis = PicoCameraPhysicsContract.FLASH_CHARGE_DURATION_MS.toInt(),
+                    easing = LinearEasing,
+                ),
+            )
+        }
+    }
 
     // Pico 三键错峰弹升（快门先出 → 左右键与拨片 +40ms 跟进）
     val picoShutterPopAnim = remember { Animatable(0f) }
@@ -831,12 +847,26 @@ fun DualFormCameraHost(
                                             }
                                         }
                                         picoOpenAnim.value < 0.99f -> {
-                                            if (PicoDismissGestureContract.shouldDismissPico(picoOpenAnim.value, vy)) {
-                                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                                latestOnClose()
-                                            } else {
-                                                scope.launch {
-                                                    picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
+                                            when (
+                                                PicoCameraPhysicsContract.evaluateFullAreaSwipeUpDismiss(
+                                                    dragUpPx = (-totalDy).coerceAtLeast(0f),
+                                                    velocityUpPxPerSec = -vy,
+                                                    containerHeightPx = picoBodyHeightPx,
+                                                    touchSlopPx = touchSlop,
+                                                )
+                                            ) {
+                                                PicoDismissGestureDecision.DISMISS_FLICK,
+                                                PicoDismissGestureDecision.DISMISS_DRAG,
+                                                -> {
+                                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                                    latestOnClose()
+                                                }
+                                                PicoDismissGestureDecision.SNAP_BACK,
+                                                PicoDismissGestureDecision.TAP_PASSTHROUGH,
+                                                -> {
+                                                    scope.launch {
+                                                        picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
+                                                    }
                                                 }
                                             }
                                         }
@@ -879,8 +909,11 @@ fun DualFormCameraHost(
                                     } else {
                                         prevPullDp = 0f
                                         localStage2PullDp = 0f
-                                        val desiredPico = (startPicoOpen + totalDy / picoBodyHeightPx.coerceAtLeast(1f))
-                                            .coerceIn(0f, 1f)
+                                        val rubberBandProgress = PicoCameraPhysicsContract.computeSwipeUpRubberBandProgress(
+                                            dragUpPx = (-totalDy).coerceAtLeast(0f),
+                                            containerHeightPx = picoBodyHeightPx,
+                                        )
+                                        val desiredPico = (startPicoOpen - rubberBandProgress).coerceIn(0f, 1f)
                                         scope.launch {
                                             if (proExpandAnim.value > 0f) proExpandAnim.snapTo(0f)
                                             picoOpenAnim.snapTo(desiredPico)
@@ -1249,12 +1282,16 @@ fun DualFormCameraHost(
                         enabled = session.flashEnabled,
                         interactive = isPicoInteractive,
                         dischargePhaseProvider = { oliveFlashDischargeAnim.value },
+                        chargePulseProvider = {
+                            PicoCameraPhysicsContract.computeFlashChargePulse(oliveFlashChargeElapsedMs.value)
+                        },
                         buttonSize = layoutMetrics.picoSideButtonDiameterDp,
                         tiltX = tiltX,
                         tiltY = tiltY,
                         onClick = {
                             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
                             session.toggleFlash()
+                            triggerOliveFlashChargePulse()
                         },
                         modifier = Modifier.graphicsLayer {
                             val morphP = proExpandAnim.value.coerceIn(0f, 1f)
@@ -2581,26 +2618,33 @@ fun DualFormCameraHost(
                     scaleY = targetScale
                 }
                 .pointerInput(isProInteractive, isPicoInteractive) {
+                    if (!isProInteractive && !isPicoInteractive) return@pointerInput
                     detectTapGestures(
                         onPress = {
                             if (!session.canAcceptShutterTap()) {
                                 tryAwaitRelease()
                                 return@detectTapGestures
                             }
-                            val pressSpring = if (proExpandAnim.value >= 0.5f) {
+                            val inProNow = proExpandAnim.value >= 0.5f
+                            val pressSpring = if (inProNow) {
                                 CameraMotionTokens.ProShutterPressSpring
                             } else {
                                 CameraMotionTokens.PicoShutterPressSpring
                             }
-                            val reboundSpring = if (proExpandAnim.value >= 0.5f) {
+                            val reboundSpring = if (inProNow) {
                                 CameraMotionTokens.ProShutterReboundSpring
                             } else {
                                 CameraMotionTokens.PicoShutterReboundSpring
                             }
+                            if (!inProNow) {
+                                // Pico 实体快门前段轻按微触觉（松手释放再触发完整快门声景与多段触觉）
+                                tactile.haptic(HapticCue.TICK)
+                            }
                             scope.launch { shutterPressAnim.animateTo(1f, pressSpring) }
                             val released = tryAwaitRelease()
                             scope.launch { shutterPressAnim.animateTo(0f, reboundSpring) }
-                            if (released && session.canAcceptShutterTap()) triggerCapture()
+                            val canFire = isProInteractive || picoOpenAnim.value >= 0.92f
+                            if (released && canFire && session.canAcceptShutterTap()) triggerCapture()
                         },
                     )
                 },

@@ -141,12 +141,14 @@ object PicoAnodizedChassisShader {
     @Language("AGSL")
     const val DOME_BUTTON_SOURCE: String = """
         uniform float2 uResolution;
-        uniform float uButtonKind;  // 0.0 = 橘橙釉面球冠快门, 1.0 = 橄榄透光亚克力闪光灯
-        uniform float uPressed;     // 0.0..1.0 按压深度
-        uniform float uActive;      // 0.0..1.0 闪光灯开启态
-        uniform float uPulse;       // 0.0..1.0 快门暖白频闪核心 / 闪光灯放电冷却脉冲
-        uniform float uTiltX;       // -1.0..1.0 陀螺仪水平倾角
-        uniform float uTiltY;       // -1.0..1.0 陀螺仪垂直倾角
+        uniform float uButtonKind;     // 0.0 = 橘橙釉面球冠快门, 1.0 = 橄榄透光亚克力闪光灯
+        uniform float uPressed;        // 0.0..1.0 按压深度
+        uniform float uActive;         // 0.0..1.0 闪光灯开启态
+        uniform float uPulse;          // 0.0..1.0 快门暖白频闪核心 / 闪光灯放电冷却脉冲
+        uniform float uChargePulse;    // 0.0..1.0 橄榄亚克力闪光灯电容充能暖光微脉冲
+        uniform float2 uSpecularShift; // 快门压感驱动的球冠清漆镜面高光偏移
+        uniform float uTiltX;          // -1.0..1.0 陀螺仪水平倾角
+        uniform float uTiltY;          // -1.0..1.0 陀螺仪垂直倾角
 
         float hash21(float2 p) {
             p = fract(p * float2(127.1, 311.7));
@@ -187,6 +189,8 @@ object PicoAnodizedChassisShader {
             float press = clamp(uPressed, 0.0, 1.0);
             float active = clamp(uActive, 0.0, 1.0);
             float pulse = clamp(uPulse, 0.0, 1.0);
+            float chargePulse = clamp(uChargePulse, 0.0, 1.0);
+            float2 specShift = clamp(uSpecularShift, float2(-0.25, -0.25), float2(0.25, 0.25));
             float2 tilt = clamp(float2(uTiltX, uTiltY), float2(-1.0, -1.0), float2(1.0, 1.0));
 
             // 球冠半径与按压槽底接触阴影（按压时阴影收紧加深）
@@ -212,8 +216,12 @@ object PicoAnodizedChassisShader {
             float domeZ = sqrt(max(1.0 - r2 * 0.86, 0.06));
             float3 domeNormal = normalize(float3(normXY * 0.92, domeZ));
 
-            // 按压时光源方向轻微偏转，强化实体按下俯仰感
-            float3 lightDir = normalize(float3(-0.46 + tilt.x * 0.24, -0.68 + tilt.y * 0.22 + press * 0.16, 0.66 - press * 0.10));
+            // 按压时结合 uSpecularShift 偏转主光方向，强化球冠镜面高光位移与实体俯仰感
+            float3 lightDir = normalize(float3(
+                -0.46 + tilt.x * 0.24 + specShift.x,
+                -0.68 + tilt.y * 0.22 + press * 0.14 + specShift.y,
+                0.66 - press * 0.10
+            ));
             float3 viewDir = normalize(float3(tilt.x * 0.12, tilt.y * 0.12, 1.0));
             float NdotL = max(dot(domeNormal, lightDir), 0.0);
             float NdotV = max(dot(domeNormal, viewDir), 0.001);
@@ -238,7 +246,7 @@ object PicoAnodizedChassisShader {
                 float subsurfaceRim = fresnel * (0.45 + 0.55 * wrapDiffuse) + bottomBounce * smoothstep(0.35, 0.98, sqrt(r2)) * 0.36;
                 float3 sssColor = float3(1.000, 0.620, 0.180) * (subsurfaceRim * 0.48);
 
-                // Google Filament GGX Clearcoat 清漆镜面高光（左上清晰高光）
+                // Google Filament GGX Clearcoat 清漆镜面高光（左上清晰高光，随压感平滑位移）
                 float clearcoatRough = mix(0.14, 0.22, press);
                 float3 clearcoatSpec = ggxSpecular(domeNormal, viewDir, lightDir, clearcoatRough, float3(0.045)) * (NdotL * mix(1.25, 0.88, press));
                 float3 broadSpec = ggxSpecular(domeNormal, viewDir, lightDir, 0.38, float3(0.04)) * (NdotL * 0.35);
@@ -284,6 +292,13 @@ object PicoAnodizedChassisShader {
                 domeCol += mix(oliveRim, warmAmber, active * 0.72) * (acrylicCaustic * (0.36 + 0.42 * active));
                 domeCol += mix(oliveRim, warmAmber, active * 0.65) * (subsurfaceRim * 0.42);
                 domeCol += glassSpec * float3(1.00, 0.98, 0.90);
+
+                // 物理电容充能暖光微脉冲（开启/切换闪光灯瞬间极克制地由内向外微亮回落）
+                if (chargePulse > 0.005) {
+                    float chargeCore = exp(-r2 * 2.3) * chargePulse;
+                    float chargeRim = smoothstep(0.22, 0.92, sqrt(r2)) * chargePulse;
+                    domeCol += warmAmber * (chargeCore * 0.44 + chargeRim * 0.16);
+                }
 
                 // 开启态自内而外透出的暖琥珀中心灯丝次表面辉光
                 if (active > 0.01) {
