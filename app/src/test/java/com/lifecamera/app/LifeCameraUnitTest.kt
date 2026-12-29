@@ -2902,6 +2902,66 @@ class LifeCameraUnitTest {
             assertFalse("展品详情页严禁出现老气古风或徽章图鉴文案: $archaic", detailSrc.contains(archaic))
         }
     }
+
+    @Test
+    fun round7StarlightDiffractionAndAuraParallaxContractsPass() {
+        // 1. 劳斯莱斯星空顶物理光纤衍射微光 v2（StarlightHeadlinerShader）契约校验
+        val starlight = com.lifecamera.app.shaders.StarlightHeadlinerShader
+        val starSrc = starlight.SOURCE
+        assertEquals(0.018f, starlight.OLED_TPDF_DITHER_AMPLITUDE, 0.0001f)
+        assertTrue(
+            "主星密度应严格落在 4%~6% 区间（阈值 0.94..0.96）",
+            starlight.HERO_STAR_DENSITY_THRESHOLD in 0.94f..0.96f,
+        )
+        assertFalse("星空顶 AGSL 严禁出现 dFdx", starSrc.contains("dFdx"))
+        assertFalse("星空顶 AGSL 严禁出现 dFdy", starSrc.contains("dFdy"))
+        assertTrue("星空顶 AGSL 必须保留纯黑丝绒基底 #010102", starSrc.contains("float3(0.0039, 0.0039, 0.0078)"))
+        assertTrue("星空顶 AGSL 必须包含 Premultiplied Alpha 输出", starSrc.contains("premulRgb"))
+        assertTrue("星空顶 AGSL 必须升级为 0.018 三角形 OLED 抖动（TPDF）", starSrc.contains("0.018") && starSrc.contains("tpdfA - tpdfB"))
+        assertFalse("星空顶 AGSL 不应残留旧版均匀 1.0 / 255.0 抖动", starSrc.contains("1.0 / 255.0"))
+        assertTrue("星空顶 AGSL 应包含普朗克黑体 4 档色温映射", starSrc.contains("samplePlanckStarColor") && starSrc.contains("planck9000K") && starSrc.contains("planck3800K"))
+        assertTrue("星空顶 AGSL 应包含双频非周期呼吸闪烁", starSrc.contains("aperiodicTwinkle") && starSrc.contains("1.6180339"))
+        assertTrue("星空顶 AGSL 应包含 Airy 核心与 4 芒光学光纤衍射微光", starSrc.contains("airyCore") && starSrc.contains("diffractionCross") && starSrc.contains("heroDiffractionStarLayer"))
+        assertTrue("星空顶 AGSL 应保留顶栏安全星光衰减遮罩", starSrc.contains("headerStarSafeMask"))
+
+        // 2. 光色氛围视差散射 v2（PhotoAmbientAuraShader）契约校验
+        val aura = com.lifecamera.app.shaders.PhotoAmbientAuraShader
+        val auraSrc = aura.SOURCE
+        assertEquals(0.24f, aura.TOP_STARLIGHT_GUARD_CUTOFF_Y, 0.0001f)
+        assertEquals(0.018f, aura.OLED_TPDF_DITHER_AMPLITUDE, 0.0001f)
+        assertFalse("光色氛围 AGSL 严禁出现 dFdx", auraSrc.contains("dFdx"))
+        assertFalse("光色氛围 AGSL 严禁出现 dFdy", auraSrc.contains("dFdy"))
+        assertTrue("光色氛围 AGSL 必须包含视差位移 uniform uParallaxOffset", auraSrc.contains("uniform float uParallaxOffset;"))
+        assertTrue("光色氛围 AGSL 必须包含滑动速度 uniform uSwipeVelocity", auraSrc.contains("uniform float uSwipeVelocity;"))
+        assertTrue("光色氛围 AGSL 必须在顶部 y < 0.24 严格衰减归零保护星空顶", auraSrc.contains("smoothstep(0.24, 0.44, uv.y)"))
+        assertTrue("光色氛围 AGSL 必须包含三点非对称散射光瓣与暖暗微反光", auraSrc.contains("mainLobe") && auraSrc.contains("subLobeA") && auraSrc.contains("subLobeB") && auraSrc.contains("warmDarkBounce"))
+        assertTrue("光色氛围 AGSL 必须包含 0.018 三角形 OLED 抖动（TPDF）", auraSrc.contains("0.018") && auraSrc.contains("tpdfA - tpdfB"))
+        assertTrue("光色氛围 AGSL 必须包含 Premultiplied Alpha 输出", auraSrc.contains("premulRgb"))
+
+        // 视差与速度限幅函数边界校验
+        assertEquals(0f, aura.computeClampedParallaxOffset(0f), 0.0001f)
+        assertEquals(0f, aura.computeClampedParallaxOffset(Float.NaN), 0.0001f)
+        assertEquals(1f, aura.computeClampedParallaxOffset(10f), 0.0001f)
+        assertEquals(-1f, aura.computeClampedParallaxOffset(-10f), 0.0001f)
+        assertTrue("小幅滑动视差应保持克制且与方向一致", aura.computeClampedParallaxOffset(0.5f) in 0.25f..0.45f)
+
+        assertEquals(0f, aura.computeClampedSwipeVelocity(0f), 0.0001f)
+        assertEquals(0f, aura.computeClampedSwipeVelocity(Float.POSITIVE_INFINITY), 0.0001f)
+        assertEquals(1f, aura.computeClampedSwipeVelocity(40f), 0.0001f)
+        assertEquals(-1f, aura.computeClampedSwipeVelocity(-40f), 0.0001f)
+
+        // 3. 画廊主页联调与零分配缓存契约校验（MuseumGalleryScreen）
+        val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+        val starlightIdx = gallerySrc.indexOf(".starlightHeadlinerBackground(")
+        val auraIdx = gallerySrc.indexOf(".photoAmbientAuraOverlay(")
+        assertTrue("星空顶必须叠放于光色氛围层之下（先绘制星空顶再叠加氛围层）", starlightIdx > 0 && auraIdx > starlightIdx)
+        assertTrue("画廊主页应将平滑视差位移与速度传递给 photoAmbientAuraOverlay", gallerySrc.contains("parallaxOffset = smoothAuraParallaxOffset") && gallerySrc.contains("swipeVelocity = smoothAuraSwipeVelocity"))
+
+        val starlightFileSrc = File("src/main/java/com/lifecamera/app/shaders/StarlightHeadlinerShader.kt").readText()
+        val auraFileSrc = File("src/main/java/com/lifecamera/app/shaders/PhotoAmbientAuraShader.kt").readText()
+        assertTrue("StarlightHeadlinerShader 必须通过 remember 缓存 RuntimeShader 与 ShaderBrush", starlightFileSrc.contains("val shader = remember") && starlightFileSrc.contains("val brush = remember(shader)"))
+        assertTrue("PhotoAmbientAuraShader 必须通过 remember 缓存 RuntimeShader 与 ShaderBrush", auraFileSrc.contains("val shader = remember") && auraFileSrc.contains("val brush = remember(shader)"))
+    }
 }
 
 /**
