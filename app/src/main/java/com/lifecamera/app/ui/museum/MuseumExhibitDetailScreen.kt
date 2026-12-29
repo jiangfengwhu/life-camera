@@ -4,9 +4,14 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -407,18 +412,66 @@ fun MuseumExhibitDetailScreen(
         )
     }
 
+    val matColorSpec = remember { tween<Color>(durationMillis = 420, easing = FastOutSlowInEasing) }
+    val animatedPageTint by animateColorAsState(
+        targetValue = currentMatTheme.pageTint,
+        animationSpec = matColorSpec,
+        label = "detail_page_tint",
+    )
+    val animatedMatTint by animateColorAsState(
+        targetValue = currentMatTheme.matTint,
+        animationSpec = matColorSpec,
+        label = "detail_mat_tint",
+    )
+    val animatedMatWarmth by animateFloatAsState(
+        targetValue = currentMatTheme.matWarmth,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 220f),
+        label = "detail_mat_warmth",
+    )
+    val animatedRibbon0 by animateColorAsState(
+        targetValue = currentMatTheme.ribbonColors.getOrElse(0) { AccentSunOrange },
+        animationSpec = matColorSpec,
+        label = "detail_ribbon_0",
+    )
+    val animatedRibbon1 by animateColorAsState(
+        targetValue = currentMatTheme.ribbonColors.getOrElse(1) { AccentSoftMint },
+        animationSpec = matColorSpec,
+        label = "detail_ribbon_1",
+    )
+    val animatedRibbon2 by animateColorAsState(
+        targetValue = currentMatTheme.ribbonColors.getOrElse(2) { AccentSakuraPink },
+        animationSpec = matColorSpec,
+        label = "detail_ribbon_2",
+    )
+    val animatedRibbonColors = listOf(animatedRibbon0, animatedRibbon1, animatedRibbon2)
+
+    val animatedFrameWidthFraction by animateFloatAsState(
+        targetValue = when {
+            isEditing -> 0.56f
+            currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL -> 0.68f
+            else -> 0.86f
+        },
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 340f),
+        label = "detail_frame_width_fraction",
+    )
+    val animatedTopSpacerDp by animateDpAsState(
+        targetValue = if (currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL && !isEditing) 18.dp else 24.dp,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 340f),
+        label = "detail_top_spacer_dp",
+    )
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            // 清透日光奶油白艺术画册纸底纹 + 氛围色柔和洗色
+            // 清透日光奶油白艺术画册纸底纹 + 氛围色柔和洗色（如日光漫过画纸般顺滑过渡）
             .cottonPaperBackground(
                 tiltX = tiltX,
                 tiltY = tiltY,
-                warmth = currentMatTheme.matWarmth.coerceAtLeast(0f),
+                warmth = animatedMatWarmth.coerceAtLeast(0f),
                 deboss = 0.04f,
             )
             .drawBehind {
-                drawRect(color = currentMatTheme.pageTint.copy(alpha = 0.42f))
+                drawRect(color = animatedPageTint.copy(alpha = 0.42f))
             },
     ) {
         Column(
@@ -462,23 +515,18 @@ fun MuseumExhibitDetailScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp),
             ) {
-                Spacer(modifier = Modifier.height(if (currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL && !isEditing) 18.dp else 24.dp))
+                Spacer(modifier = Modifier.height(animatedTopSpacerDp))
 
                 // Shared Element 承接的博物馆 6 层 3D 装裱画框（key 与展墙完全一致）
-                val frameWidthFraction = when {
-                    isEditing -> 0.56f
-                    currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL -> 0.68f
-                    else -> 0.86f
-                }
                 MuseumArtworkFrame(
                     record = record,
                     frameStyle = currentMatTheme.frameStyle,
                     tiltX = tiltX,
                     tiltY = tiltY,
                     onEmptyFrameClick = {},
-                    widthFraction = frameWidthFraction,
-                    matTintColor = currentMatTheme.matTint,
-                    matWarmth = currentMatTheme.matWarmth,
+                    widthFraction = animatedFrameWidthFraction,
+                    matTintColor = animatedMatTint,
+                    matWarmth = animatedMatWarmth,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope,
                 )
@@ -519,6 +567,9 @@ fun MuseumExhibitDetailScreen(
                         ),
                         moment = moment,
                         matTheme = currentMatTheme,
+                        animatedRibbonColors = animatedRibbonColors,
+                        animatedPageTint = animatedPageTint,
+                        animatedMatTint = animatedMatTint,
                         tiltX = tiltX,
                         tiltY = tiltY,
                         onRequestEdit = {
@@ -536,7 +587,7 @@ fun MuseumExhibitDetailScreen(
                             SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(record.timestampMillis))
                         },
                         moment = moment,
-                        matTheme = currentMatTheme,
+                        animatedRibbonColors = animatedRibbonColors,
                         tiltX = tiltX,
                         tiltY = tiltY,
                         onRequestEdit = {
@@ -683,11 +734,21 @@ private fun SegmentedOptionChip(
     onClick: () -> Unit,
 ) {
     val chipShape = RoundedCornerShape(999.dp)
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) Color.White else Color.Transparent,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "segment_bg_$label",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) InkTitle else InkMuted,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "segment_text_$label",
+    )
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .clip(chipShape)
-            .background(if (selected) Color.White else Color.Transparent)
+            .background(bgColor)
             .pointerInput(selected) {
                 detectTapGestures { onClick() }
             }
@@ -695,7 +756,7 @@ private fun SegmentedOptionChip(
     ) {
         Text(
             text = label,
-            color = if (selected) InkTitle else InkMuted,
+            color = textColor,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             fontSize = 12.sp,
             letterSpacing = 0.4.sp,
@@ -735,6 +796,21 @@ private fun ExhibitMatThemeSelectorRow(
             val selected = theme == selectedTheme
             val pressScale = remember(theme.key) { Animatable(1f) }
             val chipShape = RoundedCornerShape(999.dp)
+            val chipBg by animateColorAsState(
+                targetValue = if (selected) Color.White else Color(0xFFF3F1EC).copy(alpha = 0.85f),
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                label = "theme_chip_bg_${theme.key}",
+            )
+            val chipBorder by animateColorAsState(
+                targetValue = if (selected) InkTitle.copy(alpha = 0.78f) else GalleryHairline,
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                label = "theme_chip_border_${theme.key}",
+            )
+            val chipText by animateColorAsState(
+                targetValue = if (selected) InkTitle else InkMuted,
+                animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                label = "theme_chip_text_${theme.key}",
+            )
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -746,10 +822,10 @@ private fun ExhibitMatThemeSelectorRow(
                         scaleY = s
                     }
                     .clip(chipShape)
-                    .background(if (selected) Color.White else Color(0xFFF3F1EC).copy(alpha = 0.85f))
+                    .background(chipBg)
                     .border(
                         width = if (selected) 1.2.dp else 0.8.dp,
-                        color = if (selected) InkTitle.copy(alpha = 0.78f) else GalleryHairline,
+                        color = chipBorder,
                         shape = chipShape,
                     )
                     .pointerInput(theme.key, selected) {
@@ -777,7 +853,7 @@ private fun ExhibitMatThemeSelectorRow(
                 )
                 Text(
                     text = theme.displayLabel,
-                    color = if (selected) InkTitle else InkMuted,
+                    color = chipText,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     fontSize = 11.sp,
                     letterSpacing = 0.3.sp,
@@ -821,7 +897,7 @@ private fun HorizontalExhibitEditorialSection(
     note: String,
     stampText: String,
     moment: MomentDefinition?,
-    matTheme: ExhibitMatTheme,
+    animatedRibbonColors: List<Color>,
     tiltX: Float,
     tiltY: Float,
     onRequestEdit: () -> Unit,
@@ -837,7 +913,7 @@ private fun HorizontalExhibitEditorialSection(
             .border(1.dp, GalleryHairline, cardShape),
     ) {
         // 顶缘精致胶片色带点缀
-        FilmColorRibbonStrip(colors = matTheme.ribbonColors)
+        FilmColorRibbonStrip(colors = animatedRibbonColors)
 
         Column(
             modifier = Modifier
@@ -864,7 +940,7 @@ private fun HorizontalExhibitEditorialSection(
                         modifier = Modifier.weight(1f),
                     ) {
                         Canvas(modifier = Modifier.size(6.dp)) {
-                            drawCircle(matTheme.ribbonColors.first(), radius = size.minDimension * 0.5f)
+                            drawCircle(animatedRibbonColors.first(), radius = size.minDimension * 0.5f)
                         }
                         Text(
                             text = plateHeader,
@@ -878,7 +954,7 @@ private fun HorizontalExhibitEditorialSection(
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        matTheme.ribbonColors.forEach { dotColor ->
+                        animatedRibbonColors.forEach { dotColor ->
                             Canvas(modifier = Modifier.size(5.dp)) { drawCircle(dotColor) }
                         }
                     }
@@ -989,6 +1065,9 @@ private fun VerticalExhibitEditorialSection(
     colophon: String,
     moment: MomentDefinition?,
     matTheme: ExhibitMatTheme,
+    animatedRibbonColors: List<Color>,
+    animatedPageTint: Color,
+    animatedMatTint: Color,
     tiltX: Float,
     tiltY: Float,
     onRequestEdit: () -> Unit,
@@ -1011,7 +1090,7 @@ private fun VerticalExhibitEditorialSection(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Canvas(modifier = Modifier.size(5.5.dp)) { drawCircle(matTheme.ribbonColors.first()) }
+                Canvas(modifier = Modifier.size(5.5.dp)) { drawCircle(animatedRibbonColors.first()) }
                 Text(
                     text = plateHeader,
                     color = InkMuted,
@@ -1031,8 +1110,10 @@ private fun VerticalExhibitEditorialSection(
                 title = title,
                 note = note,
                 colophon = colophon,
-                ribbonColors = matTheme.ribbonColors,
+                ribbonColors = animatedRibbonColors,
                 matTheme = matTheme,
+                pageTintOverride = animatedPageTint,
+                matTintOverride = animatedMatTint,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1085,6 +1166,8 @@ fun VerticalCuratorialText(
     modifier: Modifier = Modifier,
     ribbonColors: List<Color> = ExhibitMatTheme.CREAM_OAK.ribbonColors,
     matTheme: ExhibitMatTheme = ExhibitMatTheme.CREAM_OAK,
+    pageTintOverride: Color? = null,
+    matTintOverride: Color? = null,
 ) {
     val displayTitle = title.trim().ifEmpty { "给照片起个名字" }
     val titleChars = remember(displayTitle) {
@@ -1146,7 +1229,7 @@ fun VerticalCuratorialText(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(matTheme.pageTint.copy(alpha = 0.85f))
+                        .background((pageTintOverride ?: matTheme.pageTint).copy(alpha = 0.85f))
                         .border(0.75.dp, GalleryHairline, RoundedCornerShape(6.dp))
                         .padding(horizontal = 7.dp, vertical = 4.dp),
                 ) {
@@ -1181,7 +1264,7 @@ fun VerticalCuratorialText(
                                 Brush.verticalGradient(
                                     colors = listOf(
                                         Color(0xFFFFFFFF),
-                                        matTheme.matTint.copy(alpha = 0.88f),
+                                        (matTintOverride ?: matTheme.matTint).copy(alpha = 0.88f),
                                     )
                                 )
                             )

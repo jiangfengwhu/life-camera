@@ -809,7 +809,7 @@ private fun MuseumHeaderBrassBadgePill(
 }
 
 /**
- * 顶部展墙右上角：极简现代奶白亚克力设置按钮（附轻快弹簧按压与光圈微旋动效）。
+ * 顶部展墙右上角：极简现代奶白亚克力设置按钮（双滑块极简图标 + 电光橘点缀圆点 + 轻快弹簧按压反馈）。
  */
 @Composable
 private fun MuseumCuratorSealButton(
@@ -819,7 +819,7 @@ private fun MuseumCuratorSealButton(
     val shape = RoundedCornerShape(10.dp)
     val scope = rememberCoroutineScope()
     val pressScale = remember { Animatable(1f) }
-    val iconSpin = remember { Animatable(0f) }
+    val knobNudge = remember { Animatable(0f) }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -854,34 +854,76 @@ private fun MuseumCuratorSealButton(
                             pressScale.animateTo(0.89f, spring(dampingRatio = 0.72f, stiffness = 1200f))
                         }
                         scope.launch {
-                            iconSpin.animateTo(iconSpin.value + 45f, spring(dampingRatio = 0.58f, stiffness = 480f))
+                            knobNudge.animateTo(1f, spring(dampingRatio = 0.65f, stiffness = 860f))
                         }
                         val released = tryAwaitRelease()
                         scope.launch {
                             pressScale.animateTo(1f, spring(dampingRatio = 0.50f, stiffness = 460f))
+                        }
+                        scope.launch {
+                            knobNudge.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 480f))
                         }
                         if (released) onClick()
                     },
                 )
             },
     ) {
-        // 极简现代相机光圈/设置图标
+        // 现代极简双滑块设置图标：2 条圆头清爽横线 + 错落小圆点 + 电光橘点缀圆点（呼应小设置多巴胺开关）
         Canvas(
-            modifier = Modifier
-                .size(15.dp)
-                .graphicsLayer { rotationZ = iconSpin.value },
+            modifier = Modifier.size(15.dp),
         ) {
-            val cx = size.width * 0.5f
-            val cy = size.height * 0.5f
             val ink = Color(0xFF2C2C2E)
-            val sw = 1.3.dp.toPx()
-            drawCircle(ink, radius = size.minDimension * 0.36f, center = Offset(cx, cy), style = Stroke(width = sw))
-            drawCircle(Color(0xFFFF6B3D), radius = 1.7.dp.toPx(), center = Offset(cx, cy))
-            // 四向极简刻度
-            drawLine(ink, Offset(cx, 0.8.dp.toPx()), Offset(cx, 3.0.dp.toPx()), sw, cap = StrokeCap.Round)
-            drawLine(ink, Offset(cx, size.height - 3.0.dp.toPx()), Offset(cx, size.height - 0.8.dp.toPx()), sw, cap = StrokeCap.Round)
-            drawLine(ink, Offset(0.8.dp.toPx(), cy), Offset(3.0.dp.toPx(), cy), sw, cap = StrokeCap.Round)
-            drawLine(ink, Offset(size.width - 3.0.dp.toPx(), cy), Offset(size.width - 0.8.dp.toPx(), cy), sw, cap = StrokeCap.Round)
+            val coralOrange = Color(0xFFFF6B3D)
+            val surfaceCream = Color(0xFFFAF8F4)
+            val sw = 1.45.dp.toPx()
+            val insetX = 1.2.dp.toPx()
+            val trackStart = insetX
+            val trackEnd = size.width - insetX
+            val trackSpan = (trackEnd - trackStart).coerceAtLeast(1f)
+            val yTop = size.height * 0.30f
+            val yBottom = size.height * 0.70f
+            val knobR = 2.15.dp.toPx()
+            val nudge = knobNudge.value
+
+            // 上横线 + 偏左电光橘滑块圆点
+            drawLine(
+                color = ink.copy(alpha = 0.85f),
+                start = Offset(trackStart, yTop),
+                end = Offset(trackEnd, yTop),
+                strokeWidth = sw,
+                cap = StrokeCap.Round,
+            )
+            val topKnobX = trackStart + trackSpan * (0.32f + 0.14f * nudge)
+            drawCircle(
+                color = surfaceCream,
+                radius = knobR + 0.7.dp.toPx(),
+                center = Offset(topKnobX, yTop),
+            )
+            drawCircle(
+                color = coralOrange,
+                radius = knobR,
+                center = Offset(topKnobX, yTop),
+            )
+
+            // 下横线 + 偏右深炭黑滑块圆点
+            drawLine(
+                color = ink.copy(alpha = 0.85f),
+                start = Offset(trackStart, yBottom),
+                end = Offset(trackEnd, yBottom),
+                strokeWidth = sw,
+                cap = StrokeCap.Round,
+            )
+            val bottomKnobX = trackStart + trackSpan * (0.68f - 0.14f * nudge)
+            drawCircle(
+                color = surfaceCream,
+                radius = knobR + 0.7.dp.toPx(),
+                center = Offset(bottomKnobX, yBottom),
+            )
+            drawCircle(
+                color = ink,
+                radius = knobR,
+                center = Offset(bottomKnobX, yBottom),
+            )
         }
     }
 }

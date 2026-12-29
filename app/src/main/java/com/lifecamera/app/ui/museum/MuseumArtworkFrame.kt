@@ -3,7 +3,11 @@ package com.lifecamera.app.ui.museum
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -168,6 +172,14 @@ fun MuseumArtworkFrame(
     val matPaperShader = remember { PaperFiberShader.createRuntimeShader() }
     val matPaperBrush = remember(matPaperShader) { ShaderBrush(matPaperShader) }
 
+    // 柔和日光色值插值：切换相框材质/氛围色时 3D 框线五色面温润过渡，绝不生硬跳变
+    val frameColorSpec = remember { tween<Color>(durationMillis = 420, easing = FastOutSlowInEasing) }
+    val animatedLitFace by animateColorAsState(frameStyle.litFace, frameColorSpec, label = "frame_lit_face")
+    val animatedMidFace by animateColorAsState(frameStyle.midFace, frameColorSpec, label = "frame_mid_face")
+    val animatedShadeFace by animateColorAsState(frameStyle.shadeFace, frameColorSpec, label = "frame_shade_face")
+    val animatedGrainTint by animateColorAsState(frameStyle.grainTint, frameColorSpec, label = "frame_grain_tint")
+    val animatedMiterSeam by animateColorAsState(frameStyle.miterSeam, frameColorSpec, label = "frame_miter_seam")
+
     Box(
         modifier = modifier
             .then(frameSharedModifier)
@@ -289,7 +301,7 @@ fun MuseumArtworkFrame(
             drawPath(
                 path = topMiter,
                 brush = Brush.verticalGradient(
-                    colors = listOf(frameStyle.litFace, frameStyle.midFace),
+                    colors = listOf(animatedLitFace, animatedMidFace),
                     startY = 0f,
                     endY = framePx,
                 ),
@@ -298,7 +310,7 @@ fun MuseumArtworkFrame(
             drawPath(
                 path = bottomMiter,
                 brush = Brush.verticalGradient(
-                    colors = listOf(frameStyle.midFace, frameStyle.shadeFace),
+                    colors = listOf(animatedMidFace, animatedShadeFace),
                     startY = h - framePx,
                     endY = h,
                 ),
@@ -307,7 +319,7 @@ fun MuseumArtworkFrame(
             drawPath(
                 path = leftMiter,
                 brush = Brush.horizontalGradient(
-                    colors = listOf(frameStyle.litFace, frameStyle.midFace, frameStyle.shadeFace),
+                    colors = listOf(animatedLitFace, animatedMidFace, animatedShadeFace),
                     startX = 0f,
                     endX = framePx,
                 ),
@@ -316,14 +328,14 @@ fun MuseumArtworkFrame(
             drawPath(
                 path = rightMiter,
                 brush = Brush.horizontalGradient(
-                    colors = listOf(frameStyle.midFace, frameStyle.shadeFace),
+                    colors = listOf(animatedMidFace, animatedShadeFace),
                     startX = w - framePx,
                     endX = w,
                 ),
             )
 
             // 细腻实木/拉丝条纹肌理
-            val grainColor = frameStyle.grainTint.copy(alpha = 0.22f)
+            val grainColor = animatedGrainTint.copy(alpha = 0.22f)
             val grainSteps = 4
             for (i in 1..grainSteps) {
                 val inset = framePx * (i / (grainSteps + 1f))
@@ -345,10 +357,10 @@ fun MuseumArtworkFrame(
 
             // 四角 45° 斜接拼角微细接缝线
             val seamStroke = 0.9.dp.toPx()
-            drawLine(frameStyle.miterSeam.copy(alpha = 0.72f), Offset(0f, 0f), Offset(framePx, framePx), seamStroke)
-            drawLine(frameStyle.miterSeam.copy(alpha = 0.72f), Offset(w, 0f), Offset(w - framePx, framePx), seamStroke)
-            drawLine(frameStyle.miterSeam.copy(alpha = 0.72f), Offset(0f, h), Offset(framePx, h - framePx), seamStroke)
-            drawLine(frameStyle.miterSeam.copy(alpha = 0.72f), Offset(w, h), Offset(w - framePx, h - framePx), seamStroke)
+            drawLine(animatedMiterSeam.copy(alpha = 0.72f), Offset(0f, 0f), Offset(framePx, framePx), seamStroke)
+            drawLine(animatedMiterSeam.copy(alpha = 0.72f), Offset(w, 0f), Offset(w - framePx, framePx), seamStroke)
+            drawLine(animatedMiterSeam.copy(alpha = 0.72f), Offset(0f, h), Offset(framePx, h - framePx), seamStroke)
+            drawLine(animatedMiterSeam.copy(alpha = 0.72f), Offset(w, h), Offset(w - framePx, h - framePx), seamStroke)
 
             // === 层 3：极细浅香槟银内衬线（Gallery Inner Fillet） ===
             val filletLeft = framePx
