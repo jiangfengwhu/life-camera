@@ -6,22 +6,22 @@ import org.intellij.lang.annotations.Language
 /**
  * 复刻 `docs/照片动画.mp4` 两幕式电影级「消融粒子流 → 光束散景再重建」原生 AGSL 着色器：
  * - 严守 Android 13+ AGSL 生产红线：minSdk = 33、零 dFdx/dFdy、严格 Premultiplied Alpha、8-bit 抖动；
- * - 总时长建议 1650ms（由 [TOTAL_DURATION_MS] 定义），全程 60fps 丝滑无卡顿：
- *   - **第一幕 · 消融粒子流（`progress ∈ [0.00, 0.42)`，约 700ms）**：
- *     刚拍下的画面自底向上逐步消融瓦解，化作密集的 **RGB 色散流光粒子束**（红/橙/琥珀/青/电蓝棱镜色散尾迹），
+ * - 总时长 1800ms（由 [TOTAL_DURATION_MS] 定义），全程 60fps 丝滑无卡顿：
+ *   - **第一幕 · 消融粒子流（`progress ∈ [0.00, 0.46)`，约 828ms）**：
+ *     刚拍下的画面自底向上逐步消融瓦解，化作高密度 **RGB 棱镜色散流光粒子束**（绯红/琥珀/青/电蓝四色棱镜丝线与径向引力汇聚拖尾），
  *     汇聚向画框中下部明亮的**暖白/琥珀金能量光核**，伴随柔和放射状棱镜光线与微光散景；
- *   - **第二幕 · 光束与散景再重建（`progress ∈ [0.42, 1.00)`，约 950ms）**：
+ *   - **第二幕 · 光束与散景再重建（`progress ∈ [0.46, 1.00)`，约 972ms）**：
  *     从发光能量核顺势在 3D 画框内展开，一道穿透画面的**暖金琥珀斜向体积光束扫光（volumetric light sweep）**
- *     与柔和漂浮的**散景光斑（bokeh orbs）**扫过画框，完整高清照片从光影中清晰重建显影出来；
+ *     与柔和漂浮的**六边形球差散景光斑（bokeh orbs）**扫过画框，完整高清照片从光影中清晰重建显影出来；
  *   - **零残留完成契约**：当 `progress >= 0.999` 时立即早退返回全透明 `half4(0.0)`，所有粒子、光束与散景层 100% 归零退出。
  */
 object PhotoDissolveRebuildShader {
 
     /** 两幕式消融再重建总时长（毫秒）。 */
-    const val TOTAL_DURATION_MS: Int = 1650
+    const val TOTAL_DURATION_MS: Int = 1800
 
     /** 第一幕（消融粒子流汇聚能量光核）结束 / 第二幕（光束散景再重建）起始分界进度。 */
-    const val ACT1_END_PROGRESS: Float = 0.42f
+    const val ACT1_END_PROGRESS: Float = 0.46f
 
     /** 完成归零阈值：大于等于此值时所有粒子、光核、体积光束与散景层必须严格归零。 */
     const val COMPLETION_ZERO_THRESHOLD: Float = 0.999f
@@ -97,12 +97,12 @@ object PhotoDissolveRebuildShader {
             float2 uv = fragCoord / res;
             float aspect = res.x / res.y;
 
-            // 两幕归一化进度：Act 1 [0.00, 0.42] 消融粒子流；Act 2 [0.42, 1.00] 光束散景再重建
-            float act1 = clamp(p / 0.42, 0.0, 1.0);
-            float act2 = clamp((p - 0.42) / 0.58, 0.0, 1.0);
+            // 两幕归一化进度：Act 1 [0.00, 0.46] 消融粒子流（~828ms）；Act 2 [0.46, 1.00] 光束散景再重建（~972ms）
+            float act1 = clamp(p / 0.46, 0.0, 1.0);
+            float act2 = clamp((p - 0.46) / 0.54, 0.0, 1.0);
 
-            float act1Env = (1.0 - smoothstep(0.36, 0.48, p)) * smoothstep(0.0, 0.04, p);
-            float act2Env = smoothstep(0.38, 0.46, p) * (1.0 - smoothstep(0.88, 0.999, p));
+            float act1Env = (1.0 - smoothstep(0.40, 0.52, p)) * smoothstep(0.0, 0.035, p);
+            float act2Env = smoothstep(0.42, 0.50, p) * (1.0 - smoothstep(0.88, 0.999, p));
 
             // 底部中央暖白/琥珀金能量光核坐标
             float2 corePos = float2(0.50, 0.85);
@@ -113,58 +113,87 @@ object PhotoDissolveRebuildShader {
             float veilAlpha = 0.0;
 
             // =================================================================
-            // 第一幕（0.00 -> 0.42）：自底向上消融 + RGB 色散流光粒子束汇聚能量光核
+            // 第一幕（0.00 -> 0.46）：自底向上消融 + 高密度四色 RGB 棱镜色散粒子流与径向引力汇聚拖尾
             // =================================================================
             if (act1Env > 0.001) {
-                // 消融前锋自底部 0.95 向上推进至顶部 0.08
-                float dissolveNoise = valueNoise(float2(uv.x * 16.0, uv.y * 12.0 + uTime * 2.2));
-                float dissolveFrontY = mix(0.96, 0.06, act1) + (dissolveNoise - 0.5) * 0.08;
+                // 消融前锋自底部 0.96 向上推进至顶部 0.05
+                float dissolveNoise = valueNoise(float2(uv.x * 18.0, uv.y * 14.0 + uTime * 2.4));
+                float dissolveFrontY = mix(0.96, 0.05, act1) + (dissolveNoise - 0.5) * 0.085;
 
-                // 已消融的下方区域逐步沉入纯黑深空，等待第二幕从能量核中重新显影
-                float dissolvedRegion = smoothstep(dissolveFrontY - 0.08, dissolveFrontY + 0.06, uv.y);
-                float darkChamber = mix(0.28, 0.92, smoothstep(0.0, 0.65, act1));
+                // 已消融的下方区域逐步沉入纯黑深空，凸显高对比度 RGB 棱镜色散丝线
+                float dissolvedRegion = smoothstep(dissolveFrontY - 0.08, dissolveFrontY + 0.055, uv.y);
+                float darkChamber = mix(0.34, 0.94, smoothstep(0.0, 0.62, act1));
                 veilAlpha = max(veilAlpha, dissolvedRegion * darkChamber * act1Env);
 
-                // 消融前沿棱镜色散破碎粒子带（复刻视频中画面底部崩解成彩色像素粒子）
-                float frontBand = exp(-pow((uv.y - dissolveFrontY) * 18.0, 2.0));
-                float grainCell = valueNoise(float2(uv.x * 42.0, uv.y * 36.0 - act1 * 9.0));
-                float breakupSpark = frontBand * smoothstep(0.45, 0.92, grainCell) * act1Env;
+                // 消融前沿棱镜色散破碎粒子带（清晰呈现自底向上瓦解的红/琥珀/青/电蓝碎点）
+                float frontBand = exp(-pow((uv.y - dissolveFrontY) * 16.5, 2.0));
+                float grainCell = valueNoise(float2(uv.x * 52.0, uv.y * 44.0 - act1 * 11.0));
+                float breakupSpark = frontBand * smoothstep(0.38, 0.88, grainCell) * act1Env;
 
-                // 漏斗形汇聚坐标：粒子自上而下向 corePos(0.50, 0.85) 弯曲收缩
-                float tVert = clamp((corePos.y - uv.y) / 0.82, 0.0, 1.0);
-                float funnelWidth = mix(0.045, 0.34, pow(tVert, 0.72));
-                float streamU = (uv.x - corePos.x) / max(funnelWidth, 0.03);
-                float inFunnel = exp(-streamU * streamU * 1.45) * smoothstep(0.0, 0.06, corePos.y - uv.y) *
-                                 smoothstep(dissolveFrontY - 0.14, dissolveFrontY + 0.08, uv.y);
+                // 漏斗形汇聚坐标：粒子自上而下向 corePos(0.50, 0.85) 弯曲加速收缩
+                float tVert = clamp((corePos.y - uv.y) / 0.84, 0.0, 1.0);
+                float funnelWidth = mix(0.042, 0.38, pow(tVert, 0.70));
+                float streamU = (uv.x - corePos.x) / max(funnelWidth, 0.028);
+                float inFunnel = exp(-streamU * streamU * 1.25) * smoothstep(0.0, 0.055, corePos.y - uv.y) *
+                                 smoothstep(dissolveFrontY - 0.16, dissolveFrontY + 0.07, uv.y);
 
-                // 三通道 RGB 色散粒子流束（红/橙偏左、琥珀金居中、青/电蓝偏右，形成强烈棱镜色散流光）
-                float flowSpeed = uTime * 3.8 + act1 * 10.0;
-                float laneR = sin(streamU * 26.0 + 0.85 + valueNoise(float2(streamU * 6.0, uv.y * 8.0 - flowSpeed * 0.4)) * 3.0);
-                float laneG = sin(streamU * 28.0 + valueNoise(float2(streamU * 6.5, uv.y * 9.0 - flowSpeed * 0.45)) * 3.0);
-                float laneB = sin(streamU * 26.0 - 0.85 + valueNoise(float2(streamU * 6.0, uv.y * 8.5 - flowSpeed * 0.5)) * 3.0);
+                // 高密度四通道 RGB 棱镜色散粒子丝线（绯红/琥珀/青/电蓝错位排布，30fps 下棱镜丝线感清晰突出）
+                float flowSpeed = uTime * 4.2 + act1 * 11.5;
+                float warpField = valueNoise(float2(streamU * 7.5, uv.y * 10.5 - flowSpeed * 0.42)) * 3.4;
+                float laneCrimson = sin(streamU * 34.0 + 1.05 + warpField);
+                float laneAmber   = sin(streamU * 38.0 + 0.20 + warpField * 1.06);
+                float laneCyan    = sin(streamU * 36.0 - 0.65 + warpField * 0.94);
+                float laneBlue    = sin(streamU * 32.0 - 1.35 + warpField * 1.12);
 
-                float streakR = pow(max(laneR * 0.5 + 0.5, 0.0), 4.0) * (0.45 + 0.55 * hash21(float2(floor(streamU * 14.0), floor(uv.y * 22.0 - flowSpeed))));
-                float streakG = pow(max(laneG * 0.5 + 0.5, 0.0), 4.2) * (0.45 + 0.55 * hash21(float2(floor(streamU * 15.0 + 3.0), floor(uv.y * 24.0 - flowSpeed * 1.1))));
-                float streakB = pow(max(laneB * 0.5 + 0.5, 0.0), 4.0) * (0.45 + 0.55 * hash21(float2(floor(streamU * 14.0 + 7.0), floor(uv.y * 22.0 - flowSpeed * 1.2))));
+                float streakCrimson = pow(max(laneCrimson * 0.5 + 0.5, 0.0), 3.3)
+                    * (0.48 + 0.52 * hash21(float2(floor(streamU * 18.0), floor(uv.y * 28.0 - flowSpeed))));
+                float streakAmber = pow(max(laneAmber * 0.5 + 0.5, 0.0), 3.5)
+                    * (0.46 + 0.54 * hash21(float2(floor(streamU * 19.0 + 3.0), floor(uv.y * 30.0 - flowSpeed * 1.08))));
+                float streakCyan = pow(max(laneCyan * 0.5 + 0.5, 0.0), 3.3)
+                    * (0.48 + 0.52 * hash21(float2(floor(streamU * 18.0 + 7.0), floor(uv.y * 28.0 - flowSpeed * 1.16))));
+                float streakBlue = pow(max(laneBlue * 0.5 + 0.5, 0.0), 3.4)
+                    * (0.46 + 0.54 * hash21(float2(floor(streamU * 17.0 + 11.0), floor(uv.y * 26.0 - flowSpeed * 1.24))));
 
-                float3 prismRedOrange = float3(1.00, 0.36, 0.14);
-                float3 prismAmberGold = float3(1.00, 0.82, 0.38);
-                float3 prismCyanBlue  = float3(0.24, 0.78, 1.00);
+                // 径向引力汇聚拖尾（radialTrail）：沿核心极角向能量核高速拉丝汇聚，强化棱镜色散对比度
+                float pullAngle = atan(toCore.y, toCore.x);
+                float radialMask = exp(-coreDist * 1.75) * smoothstep(0.03, 0.16, coreDist)
+                    * smoothstep(dissolveFrontY - 0.12, dissolveFrontY + 0.10, uv.y);
+                float radialPulse = 0.55 + 0.45 * sin(coreDist * 26.0 + flowSpeed * 1.45);
+                float radialTrailR = pow(max(sin(pullAngle * 22.0 + 0.18 + warpField * 0.35) * 0.5 + 0.5, 0.0), 4.2) * radialPulse;
+                float radialTrailG = pow(max(sin(pullAngle * 24.0 + warpField * 0.32) * 0.5 + 0.5, 0.0), 4.5) * radialPulse;
+                float radialTrailB = pow(max(sin(pullAngle * 22.0 - 0.18 + warpField * 0.38) * 0.5 + 0.5, 0.0), 4.2) * radialPulse;
 
-                float3 streamColor = prismRedOrange * streakR * 1.15
-                    + prismAmberGold * streakG * 1.05
-                    + prismCyanBlue * streakB * 1.15;
+                float3 prismCrimson      = float3(1.00, 0.26, 0.22);
+                float3 prismAmber        = float3(1.00, 0.76, 0.28);
+                float3 prismCyan         = float3(0.18, 0.88, 1.00);
+                float3 prismElectricBlue = float3(0.28, 0.54, 1.00);
 
-                // 消融前沿棱镜碎点叠加
-                float3 breakupColor = mix(prismCyanBlue, prismAmberGold, hash21(floor(uv * 64.0)));
-                accumRgb += streamColor * (inFunnel * act1Env * 1.28) + breakupColor * (breakupSpark * 0.95);
+                float3 streamColor = prismCrimson * streakCrimson * 1.18
+                    + prismAmber * streakAmber * 1.08
+                    + prismCyan * streakCyan * 1.22
+                    + prismElectricBlue * streakBlue * 1.12;
+
+                float3 radialTrailColor = prismCrimson * radialTrailR * 0.92
+                    + prismAmber * radialTrailG * 0.84
+                    + mix(prismCyan, prismElectricBlue, 0.45) * radialTrailB * 0.98;
+
+                // 消融前沿四色棱镜碎点叠加
+                float frontHue = hash21(floor(uv * 72.0));
+                float3 breakupColor = mix(
+                    mix(prismCyan, prismElectricBlue, smoothstep(0.0, 0.45, frontHue)),
+                    mix(prismAmber, prismCrimson, smoothstep(0.55, 1.0, frontHue)),
+                    smoothstep(0.35, 0.65, frontHue)
+                );
+                accumRgb += streamColor * (inFunnel * act1Env * 1.42)
+                          + radialTrailColor * (radialMask * act1Env * 1.15)
+                          + breakupColor * (breakupSpark * 1.18);
             }
 
             // =================================================================
-            // 能量光核与放射状光线（跨越 Act 1 后半至 Act 2 初段，在 p ≈ 0.42 达峰）
+            // 能量光核与放射状光线（跨越 Act 1 后半至 Act 2 初段，在 p ≈ 0.46 达峰）
             // =================================================================
-            float coreRise = smoothstep(0.08, 0.42, p);
-            float coreDecay = 1.0 - smoothstep(0.42, 0.68, p);
+            float coreRise = smoothstep(0.10, 0.46, p);
+            float coreDecay = 1.0 - smoothstep(0.46, 0.72, p);
             float coreEnv = coreRise * coreDecay;
             if (coreEnv > 0.001) {
                 float coreBright = exp(-coreDist * coreDist * 26.0);
@@ -185,7 +214,7 @@ object PhotoDissolveRebuildShader {
             }
 
             // =================================================================
-            // 第二幕（0.42 -> 1.00）：暖金琥珀斜向体积光束扫光 + 漂浮散景光斑再重建
+            // 第二幕（0.46 -> 1.00）：暖金琥珀斜向体积光束扫光 + 漂浮散景光斑再重建
             // =================================================================
             if (act2Env > 0.001) {
                 // 斜向体积光束主轴：自画框左下/中下部斜向右上推进扫过整张照片
@@ -219,7 +248,7 @@ object PhotoDissolveRebuildShader {
                 float b5 = bokehDisc(uv, float2(0.28, 0.24 - bokehDrift * 0.6), 0.056, aspect);
                 float b6 = bokehHexOrb(uv, float2(0.56, 0.78 - bokehDrift * 1.3), 0.072, aspect, -0.18);
 
-                float bokehFade = smoothstep(0.42, 0.54, p) * (1.0 - smoothstep(0.84, 0.999, p));
+                float bokehFade = smoothstep(0.46, 0.58, p) * (1.0 - smoothstep(0.85, 0.999, p));
                 float3 bokehWarm = float3(1.00, 0.78, 0.42);
                 float3 bokehPearl = float3(1.00, 0.95, 0.86);
                 accumRgb += bokehWarm * ((b1 * 0.42 + b2 * 0.36 + b6 * 0.38) * bokehFade)
@@ -230,7 +259,7 @@ object PhotoDissolveRebuildShader {
             float3 darkBase = float3(0.024, 0.020, 0.028);
             float glowLum = clamp(max(accumRgb.r, max(accumRgb.g, accumRgb.b)), 0.0, 1.0);
             float tailFade = 1.0 - smoothstep(0.92, 0.999, p);
-            float finalAlpha = clamp(max(veilAlpha, glowLum * 0.92) * tailFade, 0.0, 0.96);
+            float finalAlpha = clamp(max(veilAlpha, glowLum * 0.94) * tailFade, 0.0, 0.96);
 
             // 合并颜色：暗影区与发光层自然混合
             float3 mixedRgb = mix(darkBase, clamp(accumRgb, 0.0, 1.0), clamp(glowLum / max(finalAlpha, 0.001), 0.0, 1.0));
@@ -253,7 +282,7 @@ object PhotoDissolveRebuildShader {
     fun isCompleteAndZeroed(progress: Float): Boolean = clampProgress(progress) >= COMPLETION_ZERO_THRESHOLD
 
     /**
-     * 第一幕「自底向上消融 + RGB 色散粒子流」归一化进度（`0f..1f`，覆盖 `progress ∈ [0.00f, 0.42f]`）。
+     * 第一幕「自底向上消融 + RGB 棱镜色散粒子流」归一化进度（`0f..1f`，覆盖 `progress ∈ [0.00f, 0.46f]`）。
      */
     fun computeAct1Progress(progress: Float): Float {
         val p = clampProgress(progress)
@@ -261,7 +290,7 @@ object PhotoDissolveRebuildShader {
     }
 
     /**
-     * 第二幕「暖金体积光束扫光 + 散景再重建」归一化进度（`0f..1f`，覆盖 `progress ∈ [0.42f, 1.00f]`）。
+     * 第二幕「暖金体积光束扫光 + 散景再重建」归一化进度（`0f..1f`，覆盖 `progress ∈ [0.46f, 1.00f]`）。
      */
     fun computeAct2Progress(progress: Float): Float {
         val p = clampProgress(progress)
@@ -274,16 +303,16 @@ object PhotoDissolveRebuildShader {
     fun computeAct1Intensity(progress: Float): Float {
         val p = clampProgress(progress)
         if (p >= COMPLETION_ZERO_THRESHOLD) return 0f
-        return (smoothstep(0f, 0.04f, p) * (1f - smoothstep(0.36f, 0.48f, p))).coerceIn(0f, 1f)
+        return (smoothstep(0f, 0.035f, p) * (1f - smoothstep(0.40f, 0.52f, p))).coerceIn(0f, 1f)
     }
 
     /**
-     * 暖白/琥珀金能量光核强度（在两幕交界 `p ≈ 0.42f` 处达到峰值，`p >= 0.999f` 时严格归零）。
+     * 暖白/琥珀金能量光核强度（在两幕交界 `p ≈ 0.46f` 处达到峰值，`p >= 0.999f` 时严格归零）。
      */
     fun computeEnergyCoreIntensity(progress: Float): Float {
         val p = clampProgress(progress)
         if (p >= COMPLETION_ZERO_THRESHOLD) return 0f
-        return (smoothstep(0.08f, ACT1_END_PROGRESS, p) * (1f - smoothstep(ACT1_END_PROGRESS, 0.68f, p))).coerceIn(0f, 1f)
+        return (smoothstep(0.10f, ACT1_END_PROGRESS, p) * (1f - smoothstep(ACT1_END_PROGRESS, 0.72f, p))).coerceIn(0f, 1f)
     }
 
     /**
@@ -292,7 +321,7 @@ object PhotoDissolveRebuildShader {
     fun computeAct2RebuildIntensity(progress: Float): Float {
         val p = clampProgress(progress)
         if (p >= COMPLETION_ZERO_THRESHOLD) return 0f
-        return (smoothstep(0.38f, 0.46f, p) * (1f - smoothstep(0.88f, COMPLETION_ZERO_THRESHOLD, p))).coerceIn(0f, 1f)
+        return (smoothstep(0.42f, 0.50f, p) * (1f - smoothstep(0.88f, COMPLETION_ZERO_THRESHOLD, p))).coerceIn(0f, 1f)
     }
 
     /**

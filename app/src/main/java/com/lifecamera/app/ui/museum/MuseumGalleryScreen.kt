@@ -462,17 +462,11 @@ fun MuseumGalleryScreen(
                         letterSpacing = 0.8.sp,
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    val activeDisplayIndex = if (memories.isEmpty()) {
-                        0
-                    } else {
-                        scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
-                    }
-                    val gallerySubLabel = if (memories.isEmpty()) {
-                        "今天还没拍照哦 ✨"
-                    } else {
-                        val idxStr = (activeDisplayIndex + 1).toString().padStart(2, '0')
-                        "NO.$idxStr · 35MM"
-                    }
+                    val gallerySubLabel = GalleryHeaderContract.formatHeaderSubLabel(
+                        activeIndex = focusedDeckIndex,
+                        record = focusedRecord,
+                        isEmpty = memories.isEmpty(),
+                    )
                     Text(
                         text = gallerySubLabel,
                         color = Color(0xFFA5AEBE),
@@ -492,7 +486,7 @@ fun MuseumGalleryScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(bottom = 14.dp)
+                    .padding(bottom = GalleryHeaderContract.STAGE_BOTTOM_LIFT_DP.dp)
                     .graphicsLayer {
                         scaleX = stageYieldScale
                         scaleY = stageYieldScale
@@ -695,7 +689,7 @@ fun MuseumGalleryScreen(
                 MuseumBrassDotPagination(
                     totalCount = memories.size,
                     currentIndex = activeDotIndex,
-                    modifier = Modifier.padding(bottom = 8.dp),
+                    modifier = Modifier.padding(bottom = GalleryHeaderContract.PAGINATION_TO_RAIL_GAP_DP.dp),
                 )
             }
 
@@ -914,6 +908,40 @@ private fun DevelopingStarlightBadge(
             fontSize = 11.5.sp,
             letterSpacing = 0.6.sp,
         )
+    }
+}
+
+/**
+ * 星空展厅顶栏副标真实 EXIF 焦段同步与底部垂直呼吸间距契约（支持 JVM 单元测试校验）：
+ * - 左上角副标实时绑定当前焦点照片 `stampText` 中的真实 EXIF 焦段（如 `85MM` / `28MM`），无 EXIF 时优雅回退 `35MM`；
+ * - 适度抬升 3D 画框舞台并拉开页码胶囊与底部暗房胶片光轨把手之间的垂直留白（`22.dp`，较旧版增加 `14.dp`）。
+ */
+internal object GalleryHeaderContract {
+    const val DEFAULT_FOCAL_LENGTH_LABEL: String = "35MM"
+    const val EMPTY_GALLERY_SUB_LABEL: String = "今天还没拍照哦 ✨"
+    const val STAGE_BOTTOM_LIFT_DP: Float = 22f
+    const val PAGINATION_TO_RAIL_GAP_DP: Float = 22f
+
+    private val FOCAL_MM_REGEX = Regex("""(?<!\d)(\d{2,3})\s*MM\b""", RegexOption.IGNORE_CASE)
+
+    /** 从照片钢印 `stampText` 中解析真实等效焦段（如 `2026.12.29 · 85MM` -> `85MM`），无 EXIF 时优雅回退 `35MM`。 */
+    fun resolveFocalLengthLabel(stampText: String?): String {
+        if (stampText.isNullOrBlank()) return DEFAULT_FOCAL_LENGTH_LABEL
+        val match = FOCAL_MM_REGEX.find(stampText) ?: return DEFAULT_FOCAL_LENGTH_LABEL
+        val mm = match.groupValues.getOrNull(1)?.toIntOrNull() ?: return DEFAULT_FOCAL_LENGTH_LABEL
+        return if (mm in 10..600) "${mm}MM" else DEFAULT_FOCAL_LENGTH_LABEL
+    }
+
+    /** 格式化首页左上角副标：空画廊展示轻盈邀请，有作品时实时同步 `NO.XX · <真实焦段>`。 */
+    fun formatHeaderSubLabel(
+        activeIndex: Int,
+        record: MemoryRecord?,
+        isEmpty: Boolean,
+    ): String {
+        if (isEmpty || record == null) return EMPTY_GALLERY_SUB_LABEL
+        val idxStr = (activeIndex.coerceAtLeast(0) + 1).toString().padStart(2, '0')
+        val focalLabel = resolveFocalLengthLabel(record.stampText)
+        return "NO.$idxStr · $focalLabel"
     }
 }
 
