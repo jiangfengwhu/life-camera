@@ -1,5 +1,9 @@
 package com.lifecamera.app.ui.museum
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -92,6 +96,7 @@ enum class MuseumFrameStyle(
  *
  * 空展厅态严格零内置样片：内窗呈现精致亚麻画布肌理与策展引导，点击画框可唤起半屏 Pico Cam。
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun MuseumArtworkFrame(
     record: MemoryRecord?,
@@ -100,6 +105,10 @@ fun MuseumArtworkFrame(
     tiltY: Float,
     onEmptyFrameClick: () -> Unit,
     modifier: Modifier = Modifier,
+    widthFraction: Float = 0.84f,
+    onArtworkClick: ((MemoryRecord) -> Unit)? = null,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val outerFrameDp = 15.dp
     val brassFilletDp = 2.dp
@@ -112,13 +121,41 @@ fun MuseumArtworkFrame(
     val innerInsetTop = outerFrameDp + brassFilletDp + matTopDp + bevelDp
     val innerInsetBottom = outerFrameDp + brassFilletDp + matBottomDp + bevelDp
 
+    // 画框外缘与照片本体的共享元素物理弹簧修饰符（展墙 ↔ 展品详情页无缝飞跃）
+    val frameSharedModifier = if (record != null && sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedElement(
+                state = rememberSharedContentState(key = "exhibit-frame-${record.id}"),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = { _, _ -> spring(dampingRatio = 0.84f, stiffness = 320f) },
+            )
+        }
+    } else {
+        Modifier
+    }
+
+    val photoSharedModifier = if (record != null && sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedElement(
+                state = rememberSharedContentState(key = "exhibit-photo-${record.id}"),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = { _, _ -> spring(dampingRatio = 0.84f, stiffness = 320f) },
+            )
+        }
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = modifier
-            .fillMaxWidth(0.84f)
+            .then(frameSharedModifier)
+            .fillMaxWidth(widthFraction)
             .aspectRatio(0.79f)
-            .pointerInput(record == null) {
+            .pointerInput(record?.id, onArtworkClick != null) {
                 if (record == null) {
                     detectTapGestures { onEmptyFrameClick() }
+                } else if (onArtworkClick != null) {
+                    detectTapGestures { onArtworkClick(record) }
                 }
             },
     ) {
@@ -407,7 +444,9 @@ fun MuseumArtworkFrame(
                     model = File(record.photoPath),
                     contentDescription = "博物馆装裱展品",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(photoSharedModifier),
                 )
             } else {
                 // 空展厅态（严格零内置样片）：精致亚麻画布肌理与策展引导
@@ -639,10 +678,18 @@ fun MuseumBrassPlaque(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (moment != null) {
+            val subtitle = remember(record?.title, moment?.title) {
+                val customTitle = record?.title?.trim().orEmpty()
+                when {
+                    customTitle.isNotEmpty() -> customTitle
+                    moment != null -> moment.title
+                    else -> ""
+                }
+            }
+            if (subtitle.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(1.dp))
                 Text(
-                    text = moment.title,
+                    text = subtitle,
                     color = Color(0xFF4B391C),
                     fontFamily = LifeFonts.DisplaySerif,
                     fontWeight = FontWeight.Medium,

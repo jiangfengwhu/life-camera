@@ -10,6 +10,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -19,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,6 +49,8 @@ import com.lifecamera.app.ui.camera.DualFormCameraHost
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.camera.rememberCameraHardwareSession
 import com.lifecamera.app.ui.darkroom.DarkroomDevelopOverlay
+import com.lifecamera.app.ui.museum.MuseumExhibitDetailScreen
+import com.lifecamera.app.ui.museum.MuseumFrameStyle
 import com.lifecamera.app.ui.museum.MuseumGalleryScreen
 import com.lifecamera.app.ui.relicbox.RelicBoxOverlay
 import com.lifecamera.app.ui.theme.LifeCameraTheme
@@ -77,6 +86,7 @@ private data class PendingDevelopSession(
     val matchedMoment: MomentDefinition,
 )
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun LifeCameraRoot() {
     val context = LocalContext.current
@@ -114,6 +124,8 @@ fun LifeCameraRoot() {
     var relicBoxOpen by remember { mutableStateOf(false) }
     var watchOpen by remember { mutableStateOf(false) }
     var pendingDevelop by remember { mutableStateOf<PendingDevelopSession?>(null) }
+    var selectedExhibitId by remember { mutableStateOf<String?>(null) }
+    var galleryIndex by remember { mutableIntStateOf(0) }
 
     // 连续三段形态进度（0f = 展厅闭态，0.52f = 半屏朱红便携机身，1.0f = 全屏专业机身）
     val isPullingDown = picoOpenAnim.value > 0.02f
@@ -202,8 +214,8 @@ fun LifeCameraRoot() {
         )
     }
 
-    // 系统返回键逐级回退：PRO_FULLSCREEN → PICO_PORTABLE → CLOSED
-    BackHandler(enabled = cameraMode != CameraFormMode.CLOSED || relicBoxOpen || watchOpen) {
+    // 系统返回键逐级回退：浮层 → PRO_FULLSCREEN → PICO_PORTABLE → 展品详情页飞回展墙
+    BackHandler(enabled = cameraMode != CameraFormMode.CLOSED || relicBoxOpen || watchOpen || selectedExhibitId != null) {
         when {
             watchOpen -> {
                 tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
@@ -223,6 +235,10 @@ fun LifeCameraRoot() {
                 tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
                 closeAllCameraForms()
             }
+            selectedExhibitId != null -> {
+                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
+                selectedExhibitId = null
+            }
         }
     }
 
@@ -231,44 +247,90 @@ fun LifeCameraRoot() {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. 沉浸式艺术博物馆展厅主空间（全 App 零底部导航栏，支持顶部下拉唤起半屏 Pico Cam）
-        MuseumGalleryScreen(
-            memories = store.memories,
-            catalogById = catalogById,
-            unlockedBadgeCount = store.unlockedBadges.size,
-            dimAmount = museumDimAmount,
-            tactile = tactile,
-            tiltX = gyroTilt.x,
-            tiltY = gyroTilt.y,
-            onOpenRelicBox = {
-                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                relicBoxOpen = true
-                animateOverlay(relicBoxAnim, 1f)
-            },
-            onOpenWatch = {
-                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
-                watchOpen = true
-                animateOverlay(watchAnim, 1f)
-            },
-            onTriggerPullDownCamera = { openPicoCamera() },
-            onPullDownDragDelta = { deltaPx ->
-                if (cameraMode == CameraFormMode.CLOSED && !relicBoxOpen && !watchOpen) {
-                    val next = (picoOpenAnim.value + deltaPx / pullRangePx).coerceIn(0f, 1f)
-                    scope.launch { picoOpenAnim.snapTo(next) }
+        // 1. 博物馆展墙 ↔ 展品详情页 Shared Element Transition 共享元素物理飞跃（零淡入淡出）
+        SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+            AnimatedContent(
+                targetState = selectedExhibitId,
+                transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+                label = "museum_exhibit_shared_transition",
+            ) { targetExhibitId ->
+                val selectedRecord = targetExhibitId?.let { id ->
+                    store.memories.firstOrNull { it.id == id }
                 }
-            },
-            onPullDownDragEnd = {
-                if (cameraMode == CameraFormMode.CLOSED) {
-                    if (picoOpenAnim.value >= 0.22f) {
-                        openPicoCamera()
-                    } else if (picoOpenAnim.value > 0f) {
-                        scope.launch {
-                            picoOpenAnim.animateTo(0f, CameraMotionTokens.PicoRetractSpring)
-                        }
-                    }
+                if (selectedRecord == null) {
+                    // 沉浸式艺术博物馆展厅主空间（全 App 零底部导航栏，支持顶部下拉唤起半屏 Pico Cam）
+                    MuseumGalleryScreen(
+                        memories = store.memories,
+                        catalogById = catalogById,
+                        unlockedBadgeCount = store.unlockedBadges.size,
+                        currentIndex = galleryIndex,
+                        onCurrentIndexChange = { galleryIndex = it },
+                        dimAmount = museumDimAmount,
+                        tactile = tactile,
+                        tiltX = gyroTilt.x,
+                        tiltY = gyroTilt.y,
+                        onOpenRelicBox = {
+                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                            relicBoxOpen = true
+                            animateOverlay(relicBoxAnim, 1f)
+                        },
+                        onOpenWatch = {
+                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
+                            watchOpen = true
+                            animateOverlay(watchAnim, 1f)
+                        },
+                        onSelectExhibit = { record ->
+                            if (cameraMode == CameraFormMode.CLOSED && !relicBoxOpen && !watchOpen) {
+                                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.72f)
+                                selectedExhibitId = record.id
+                            }
+                        },
+                        onTriggerPullDownCamera = { openPicoCamera() },
+                        onPullDownDragDelta = { deltaPx ->
+                            if (cameraMode == CameraFormMode.CLOSED && !relicBoxOpen && !watchOpen) {
+                                val next = (picoOpenAnim.value + deltaPx / pullRangePx).coerceIn(0f, 1f)
+                                scope.launch { picoOpenAnim.snapTo(next) }
+                            }
+                        },
+                        onPullDownDragEnd = {
+                            if (cameraMode == CameraFormMode.CLOSED) {
+                                if (picoOpenAnim.value >= 0.22f) {
+                                    openPicoCamera()
+                                } else if (picoOpenAnim.value > 0f) {
+                                    scope.launch {
+                                        picoOpenAnim.animateTo(0f, CameraMotionTokens.PicoRetractSpring)
+                                    }
+                                }
+                            }
+                        },
+                        sharedTransitionScope = this@SharedTransitionLayout,
+                        animatedVisibilityScope = this@AnimatedContent,
+                    )
+                } else {
+                    val exhibitIndex = store.memories.indexOfFirst { it.id == selectedRecord.id }.coerceAtLeast(0)
+                    val styles = MuseumFrameStyle.entries
+                    val frameStyle = styles[exhibitIndex % styles.size]
+                    MuseumExhibitDetailScreen(
+                        record = selectedRecord,
+                        exhibitNumber = exhibitIndex + 1,
+                        frameStyle = frameStyle,
+                        moment = catalogById[selectedRecord.badgeId],
+                        tactile = tactile,
+                        tiltX = gyroTilt.x,
+                        tiltY = gyroTilt.y,
+                        sharedTransitionScope = this@SharedTransitionLayout,
+                        animatedVisibilityScope = this@AnimatedContent,
+                        onSaveRecord = { updated ->
+                            store = repository.updateMemory(updated)
+                        },
+                        onBack = {
+                            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
+                            selectedExhibitId = null
+                        },
+                    )
                 }
-            },
-        )
+            }
+        }
 
         // 2. 顶部下拉半屏朱红 Pico Cam ↔ 全屏专业机身统一宿主（单一活取景器，零黑帧、零淡入淡出）
         if (cameraMode != CameraFormMode.CLOSED || picoOpenAnim.value > 0.01f || proExpandAnim.value > 0.01f) {
@@ -311,6 +373,8 @@ fun LifeCameraRoot() {
                         stampText = session.stampText,
                     )
                     store = repository.addMemory(record)
+                    galleryIndex = 0
+                    selectedExhibitId = null
                     pendingDevelop = null
                     closeAllCameraForms()
                 },
@@ -346,6 +410,8 @@ fun LifeCameraRoot() {
                 },
                 onClearRecords = {
                     store = repository.clearAllRecords()
+                    galleryIndex = 0
+                    selectedExhibitId = null
                 },
                 onClose = {
                     watchOpen = false

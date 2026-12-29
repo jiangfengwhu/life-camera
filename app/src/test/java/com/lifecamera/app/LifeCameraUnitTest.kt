@@ -1,13 +1,16 @@
 package com.lifecamera.app
 
+import android.content.SharedPreferences
 import androidx.compose.ui.unit.dp
 import com.lifecamera.app.data.AppSettings
 import com.lifecamera.app.data.MemoryRecord
+import com.lifecamera.app.data.MemoryRepository
 import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.data.MomentManifestLoader
 import com.lifecamera.app.data.MomentMatcher
 import com.lifecamera.app.data.PersistedStore
 import com.lifecamera.app.data.UnlockedBadge
+import com.lifecamera.app.ui.museum.VerticalCuratorialLayout
 import com.lifecamera.app.shaders.BrushedMetalShader
 import com.lifecamera.app.shaders.CeramicShutterDomeShader
 import com.lifecamera.app.shaders.CncChassisShader
@@ -686,6 +689,172 @@ class LifeCameraUnitTest {
         for (src in cncSuite) {
             assertFalse("AGSL 生产着色器严禁 dFdx", src.contains("dFdx"))
             assertFalse("AGSL 生产着色器严禁 dFdy", src.contains("dFdy"))
+        }
+    }
+
+    @Test
+    fun memoryRecordTitleAndEditorialLayoutSerializationIsBackwardCompatible() {
+        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+        // 1. 兼容旧版 JSON（缺少 title 与 editorialLayout 字段）
+        val legacyJson = """
+            {
+              "id": "legacy_1",
+              "photoPath": "/tmp/legacy.jpg",
+              "note": "秋日银杏大道",
+              "location": "北京",
+              "timestampMillis": 1735300000000,
+              "badgeId": "exp_001_first_steps",
+              "stampText": "2026.12.28 · 35MM"
+            }
+        """.trimIndent()
+        val decodedLegacy = json.decodeFromString<MemoryRecord>(legacyJson)
+        assertEquals("", decodedLegacy.title)
+        assertEquals(MemoryRecord.EDITORIAL_LAYOUT_HORIZONTAL, decodedLegacy.editorialLayout)
+        assertEquals("秋日银杏大道", decodedLegacy.note)
+
+        // 2. 新版横/竖排字段与题名往返序列化
+        val verticalRecord = decodedLegacy.copy(
+            title = "秋窗微澜",
+            editorialLayout = MemoryRecord.EDITORIAL_LAYOUT_VERTICAL,
+        )
+        val encoded = json.encodeToString(verticalRecord)
+        val decoded = json.decodeFromString<MemoryRecord>(encoded)
+        assertEquals("秋窗微澜", decoded.title)
+        assertEquals(MemoryRecord.EDITORIAL_LAYOUT_VERTICAL, decoded.editorialLayout)
+        assertEquals(verticalRecord, decoded)
+    }
+
+    @Test
+    fun memoryRepositoryUpdateMemoryPersistsEditedFieldsAndPreservesOrder() {
+        val fakePrefs = InMemorySharedPreferences()
+        val repo = MemoryRepository(fakePrefs)
+
+        val first = MemoryRecord(
+            id = "exhibit_1",
+            photoPath = "/tmp/e1.jpg",
+            note = "",
+            location = "",
+            timestampMillis = 1_798_444_800_000L,
+            badgeId = "exp_001_first_steps",
+            stampText = "2026.12.28 · 35MM",
+        )
+        val second = MemoryRecord(
+            id = "exhibit_2",
+            photoPath = "/tmp/e2.jpg",
+            note = "",
+            location = "",
+            timestampMillis = 1_798_445_800_000L,
+            badgeId = "exp_002_first_icecream",
+            stampText = "2026.12.29 · 50MM · FUJI",
+        )
+
+        repo.addMemory(first)
+        repo.addMemory(second)
+
+        // 更新第一条展品的题名、手记、落款与竖排偏好
+        val editedFirst = first.copy(
+            title = "冬日暖阳",
+            note = "午后三点，窗棂投下细长的光影。",
+            stampText = "2026.12.28 · 35MM · WES",
+            editorialLayout = MemoryRecord.EDITORIAL_LAYOUT_VERTICAL,
+        )
+        val updatedStore = repo.updateMemory(editedFirst)
+
+        // 验证列表顺序保持不变（second 在前，first 在后）且内容即时落盘
+        assertEquals(2, updatedStore.memories.size)
+        assertEquals("exhibit_2", updatedStore.memories[0].id)
+        assertEquals("exhibit_1", updatedStore.memories[1].id)
+        assertEquals("冬日暖阳", updatedStore.memories[1].title)
+        assertEquals("午后三点，窗棂投下细长的光影。", updatedStore.memories[1].note)
+        assertEquals("2026.12.28 · 35MM · WES", updatedStore.memories[1].stampText)
+        assertEquals(MemoryRecord.EDITORIAL_LAYOUT_VERTICAL, updatedStore.memories[1].editorialLayout)
+
+        // 重新从磁盘反序列化验证持久化生效
+        val reloaded = repo.load()
+        assertEquals(updatedStore, reloaded)
+        assertEquals(2, reloaded.unlockedBadges.size)
+    }
+
+    @Test
+    fun verticalCuratorialLayoutSplitsColumnsAndMapsPunctuation() {
+        // 1. 空文本返回空列集合
+        assertTrue(VerticalCuratorialLayout.splitColumns("   \n  ").isEmpty())
+
+        // 2. 显式换行拆分为独立列（索引 0 为最右侧首列）
+        val multiLine = VerticalCuratorialLayout.splitColumns("山色空蒙\n雨亦奇", maxCharsPerColumn = 10)
+        assertEquals(2, multiLine.size)
+        assertEquals(listOf("山", "色", "空", "蒙"), multiLine[0])
+        assertEquals(listOf("雨", "亦", "奇"), multiLine[1])
+
+        // 3. 长段落自动按列上限折行，并正确转换竖排标点
+        val longText = "一二三四五六《七八》"
+        val wrapped = VerticalCuratorialLayout.splitColumns(longText, maxCharsPerColumn = 4)
+        assertEquals(3, wrapped.size)
+        assertEquals(listOf("一", "二", "三", "四"), wrapped[0])
+        assertEquals(listOf("五", "六", "︽", "七"), wrapped[1])
+        assertEquals(listOf("八", "︾"), wrapped[2])
+
+        // 4. 展签编号行格式化
+        val plate = VerticalCuratorialLayout.formatPlateHeader(
+            exhibitNumber = 3,
+            stampText = "2026.12.29 · 35MM · FUJI",
+            timestampMillis = 1_798_444_800_000L,
+        )
+        assertEquals("PLATE NO. 03 · 2026.12.29 · 35MM · FUJI", plate)
+    }
+}
+
+/**
+ * JVM 单元测试用内存 SharedPreferences 桩实现。
+ */
+private class InMemorySharedPreferences : SharedPreferences {
+    private val map = linkedMapOf<String, Any?>()
+
+    override fun getAll(): MutableMap<String, *> = map.toMutableMap()
+    override fun getString(key: String?, defValue: String?): String? = map[key] as? String ?: defValue
+    override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+    override fun getInt(key: String?, defValue: Int): Int = map[key] as? Int ?: defValue
+    override fun getLong(key: String?, defValue: Long): Long = map[key] as? Long ?: defValue
+    override fun getFloat(key: String?, defValue: Float): Float = map[key] as? Float ?: defValue
+    override fun getBoolean(key: String?, defValue: Boolean): Boolean = map[key] as? Boolean ?: defValue
+    override fun contains(key: String?): Boolean = map.containsKey(key)
+    override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+    override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+
+    override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+        private val pending = linkedMapOf<String, Any?>()
+        private var clearAll = false
+
+        override fun putString(key: String?, value: String?): SharedPreferences.Editor = apply {
+            if (key != null) pending[key] = value
+        }
+        override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = this
+        override fun putInt(key: String?, value: Int): SharedPreferences.Editor = apply {
+            if (key != null) pending[key] = value
+        }
+        override fun putLong(key: String?, value: Long): SharedPreferences.Editor = apply {
+            if (key != null) pending[key] = value
+        }
+        override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = apply {
+            if (key != null) pending[key] = value
+        }
+        override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = apply {
+            if (key != null) pending[key] = value
+        }
+        override fun remove(key: String?): SharedPreferences.Editor = apply {
+            if (key != null) pending[key] = null
+        }
+        override fun clear(): SharedPreferences.Editor = apply { clearAll = true }
+        override fun commit(): Boolean {
+            apply()
+            return true
+        }
+        override fun apply() {
+            if (clearAll) map.clear()
+            for ((k, v) in pending) {
+                if (v == null) map.remove(k) else map[k] = v
+            }
         }
     }
 }
