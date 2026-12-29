@@ -1,22 +1,36 @@
 package com.lifecamera.app.shaders
 
 import android.graphics.RuntimeShader
+import android.os.Build
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import org.intellij.lang.annotations.Language
 
 /**
- * 现代日韩独立摄影展厅日光白墙与顶置柔光 AGSL 着色器：
- * - 墙面基调：清透日光奶白墙（#F9F8F5 → #F0EEEA → #E1DFDA），不发黄不陈旧，叠加极细腻微砂肌理
- * - 建筑细部：极简现代画廊挂画轨（Picture Rail，位于顶栏下方避让文字）与轻盈踢脚线（Dado Rail）
- * - 光学照明：顶置柔光日光光束，中心自然明亮，边缘轻盈呼吸感
- * - 空气氛围：随 uTime 缓慢漂浮的细微日光微粒
- * - 动态联动：接入陀螺仪 uTilt 驱动微视差；支持 uDimAmount 在顶部下拉 Pico Cam 时自然压暗展厅（~22%）
+ * 美术馆顶置体积聚光灯 AGSL 着色器 v2（Android 13+，`minSdk = 33`）：
+ * - 对标私人暗房美术馆「待展星空展台」光学照明：叠于 `#010102` 纯黑劳斯莱斯光纤星空顶之上；
+ * - 真实圆锥光学软衰减（`conicalBeam` + 柔光半影 + 展台聚焦光池），光线克制通透不刺眼；
+ * - 极低对比瑞利空气尘埃微散射（`rayleighScatter` + 双频 `dustLayer` + 陀螺仪解耦微粒空气感），不脏暗部画面；
+ * - 严格顶部劳斯莱斯星空顶纯净保护（`topStarlightGuard`），顶部星点零发灰零污染；
+ * - 接入标准 `0.018` TPDF（三角形概率密度分布）OLED 防色带抖动，彻底消除暗部光束阶梯色带；
+ * - 严格遵守零 `dFdx`/`dFdy`、Premultiplied Alpha 输出与 API 33 安全回退。
  */
 object MuseumSpotlightShader {
+
+    /** 标准 OLED 暗部三角形概率密度分布（TPDF）防色带抖动系数。 */
+    const val OLED_DITHER_AMPLITUDE: Float = 0.018f
+
+    /** Android 13 / API 33 AGSL RuntimeShader 最低系统版本。 */
+    const val MIN_AGSL_SDK_INT: Int = 33
+
+    /** 顶部劳斯莱斯星空顶纯净保护起始截止线。 */
+    const val TOP_STARLIGHT_GUARD_Y: Float = 0.14f
 
     @Language("AGSL")
     const val SOURCE: String = """
@@ -44,23 +58,24 @@ object MuseumSpotlightShader {
             return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
         }
 
+        // 极克制瑞利空气浮尘微粒层（仅在圆锥光束内微弱被照亮）
         float dustLayer(float2 uv, float t, float scale, float speed, float seed) {
             float2 p = uv * scale;
             p.y += t * speed;
-            p.x += sin(t * 0.45 + p.y * 0.7 + seed) * 0.25;
+            p.x += sin(t * 0.36 + p.y * 0.65 + seed) * 0.22;
             float2 cell = floor(p);
             float2 local = fract(p) - 0.5;
             float rnd = hash21(cell + float2(seed, seed * 1.37));
-            if (rnd < 0.78) {
+            if (rnd < 0.84) {
                 return 0.0;
             }
             float2 jitter = float2(
                 hash21(cell + float2(11.3, seed)) - 0.5,
                 hash21(cell + float2(seed, 27.9)) - 0.5
-            ) * 0.56;
+            ) * 0.54;
             float d = length(local - jitter);
-            float twinkle = 0.55 + 0.45 * sin(t * (1.2 + rnd * 2.0) + rnd * 19.0);
-            float mote = smoothstep(0.11, 0.015, d) * twinkle;
+            float twinkle = 0.50 + 0.50 * sin(t * (0.95 + rnd * 1.65) + rnd * 17.0);
+            float mote = smoothstep(0.095, 0.012, d) * twinkle;
             return mote;
         }
 
@@ -68,91 +83,89 @@ object MuseumSpotlightShader {
             float2 res = max(uResolution, float2(1.0, 1.0));
             float2 uv = fragCoord / res;
             float aspect = res.x / res.y;
+            float2 tilt = clamp(uTilt, float2(-1.0, -1.0), float2(1.0, 1.0));
 
-            // 陀螺仪驱动微视差（墙面与光轴解耦形成空间纵深）
-            float2 wallParallax = uTilt * float2(0.014, 0.010);
-            float2 wallUv = uv + wallParallax;
+            // 1. 顶部劳斯莱斯星空顶绝对纯净保护（避让顶栏与挂画轨上方纯黑星海）
+            float guardStart = max(
+                0.14,
+                uPictureRailFraction > 0.001
+                    ? clamp(uPictureRailFraction * 0.82, 0.14, 0.28)
+                    : clamp(uStatusBarFraction + 0.10, 0.14, 0.24)
+            );
+            float topStarlightGuard = smoothstep(guardStart, guardStart + 0.19, uv.y);
+            if (topStarlightGuard <= 0.0001) {
+                return half4(0.0, 0.0, 0.0, 0.0);
+            }
 
-            // 1. 清透日光奶白画廊墙基底（#F9F8F5 -> #F0EEEA -> #E1DFDA，不发黄不陈旧）
-            float3 plasterBase   = float3(0.976, 0.973, 0.962); // #F9F8F5
-            float3 plasterMid    = float3(0.941, 0.935, 0.918); // #F0EEEA
-            float3 plasterEdge   = float3(0.882, 0.875, 0.855); // #E1DFDA
-            float3 warmSpotLight = float3(1.000, 0.996, 0.984);
+            // 陀螺仪微视差空气采样坐标（与像素网格解耦避免闪烁）
+            float2 wallUv = uv + tilt * float2(0.012, 0.008);
 
-            // 双频微砂墙面肌理：极克制低频云纹 + 与陀螺仪连续偏移解耦的高频细腻微砂（消除雪花闪烁）
-            float lowPlaster = valueNoise(wallUv * float2(6.5, 11.0)) * 0.65
-                + valueNoise(wallUv * float2(15.0, 24.0)) * 0.35;
-            float fineSand = (valueNoise(wallUv * 110.0) - 0.5) * 0.72
-                + (hash21(floor(fragCoord)) - 0.5) * 0.28;
-            float plasterTex = (lowPlaster - 0.5) * 0.018 + fineSand * 0.010;
-
-            // 2. 顶置柔和日光光束（Conical Spotlight Beam）
-            float2 lampPos = float2(0.50 + uTilt.x * 0.065, -0.05 + uTilt.y * 0.02);
+            // 2. 真实圆锥光学软衰减（Conical Optical Falloff + 柔光半影）
+            float2 lampPos = float2(0.50 + tilt.x * 0.048, 0.06 + tilt.y * 0.016);
             float dy = max(uv.y - lampPos.y, 0.001);
-            float coneHalfWidth = 0.14 + dy * 0.64;
-            float dx = abs(uv.x - (lampPos.x + uTilt.x * dy * 0.08));
-            float coneCore = exp(-pow(dx / max(coneHalfWidth, 0.02), 2.15));
-            float verticalFalloff = exp(-dy * 1.05) * smoothstep(-0.02, 0.10, uv.y);
-            float conicalBeam = coneCore * verticalFalloff;
+            float beamAxisX = lampPos.x + tilt.x * dy * 0.075;
+            float dx = abs(uv.x - beamAxisX);
 
-            // 中央画框墙面柔和椭圆日光光斑（聚焦于展品悬挂中心）
-            float2 focusCenter = float2(0.50 + uTilt.x * 0.045, 0.44 + uTilt.y * 0.030);
-            float2 ellip = (uv - focusCenter) * float2(1.0 / 0.50, 1.0 / 0.42);
-            float wallHalo = exp(-dot(ellip, ellip) * 1.15);
+            // 主光束内锥 + 柔和外半影双层光学衰减（类反平方柔和衰减）
+            float innerHalfWidth = 0.085 + dy * 0.34;
+            float outerHalfWidth = 0.165 + dy * 0.56;
+            float innerCone = exp(-pow(dx / max(innerHalfWidth, 0.02), 2.10));
+            float outerPenumbra = exp(-pow(dx / max(outerHalfWidth, 0.02), 1.85)) * 0.42;
+            float axialFalloff = (1.0 / (1.0 + dy * dy * 2.15)) * (1.0 - smoothstep(0.68, 0.96, uv.y));
+            float conicalBeam = clamp((innerCone * 0.72 + outerPenumbra) * axialFalloff, 0.0, 1.0) * topStarlightGuard;
 
-            // 展厅四周极轻盈呼吸感微暗角（#F9F8F5 -> #F0EEEA -> #E1DFDA）
-            float2 vigVec = (uv - float2(0.50, 0.46)) * float2(1.12, 1.02);
-            float vigDist = length(vigVec);
-            float3 wallTone = mix(plasterBase, plasterMid, smoothstep(0.28, 0.72, vigDist));
-            wallTone = mix(wallTone, plasterEdge, smoothstep(0.64, 1.08, vigDist));
+            // 中央空画框展台柔和椭圆形聚焦光池
+            float2 poolCenter = float2(0.50 + tilt.x * 0.032, 0.48 + tilt.y * 0.020);
+            float2 poolVec = (uv - poolCenter) * float2(1.0 / 0.36, 1.0 / 0.28);
+            float stagePool = exp(-dot(poolVec, poolVec) * 1.45) * topStarlightGuard;
 
-            // 融合柔光高光与体积日光光束
-            float spotEnergy = clamp(wallHalo * 0.52 + conicalBeam * 0.36, 0.0, 0.85);
-            float3 lit = mix(wallTone, warmSpotLight, spotEnergy * 0.46);
-            lit += warmSpotLight * (conicalBeam * 0.045);
-            lit += float3(plasterTex, plasterTex * 0.99, plasterTex * 0.97);
+            // 极温和呼吸节律（零频闪）
+            float breath = 0.94 + 0.06 * sin(uTime * 0.62);
 
-            // 3. 顶部极简现代画廊挂画轨（Picture Rail，精准下移至顶栏下方与画框上沿之间的留白处，彻底杜绝切割顶栏文字与徽章胶囊）
-            float baseRail = uPictureRailFraction > 0.001
-                ? clamp(uPictureRailFraction, 0.10, 0.38)
-                : clamp(uStatusBarFraction + 0.135, 0.12, 0.30);
-            float railY = baseRail + uTilt.y * 0.004;
-            float railDist = uv.y - railY;
-            float railHighlight = exp(-pow((railDist + 0.0025) / 0.0018, 2.0)) * 0.060;
-            float railBar = smoothstep(0.0042, 0.0011, abs(railDist));
-            float railShadow = smoothstep(0.001, 0.005, railDist) * exp(-max(railDist - 0.003, 0.0) / 0.010) * 0.075;
-            lit = mix(lit, lit * 0.91, railBar * 0.55);
-            lit += float3(railHighlight);
-            lit *= (1.0 - railShadow);
+            // 3. 柔和瑞利空气尘埃微散射（Rayleigh Forward Scattering，极低对比不脏画面）
+            float2 beamDir = normalize(float2(uv.x - beamAxisX, dy));
+            float cosTheta = clamp(beamDir.y, 0.0, 1.0);
+            float rayleighPhase = 0.75 * (1.0 + cosTheta * cosTheta);
+            float airMist = valueNoise(wallUv * float2(5.2, 8.4) + float2(uTime * 0.014, -uTime * 0.018));
+            float fineAirGrain = (valueNoise(wallUv * 110.0) - 0.5) * 0.010;
+            float rayleighScatter = clamp(
+                conicalBeam * rayleighPhase * (0.14 + 0.08 * airMist),
+                0.0,
+                0.28
+            );
 
-            // 4. 底部极简画廊踢脚线（Dado Rail）
-            float dadoY = 0.885 + uTilt.y * 0.005;
-            float dadoDist = uv.y - dadoY;
-            float dadoMolding = smoothstep(0.0048, 0.0011, abs(dadoDist));
-            float dadoTopLit = exp(-pow((dadoDist + 0.0032) / 0.0018, 2.0)) * 0.075;
-            float dadoUnderShadow = smoothstep(0.002, 0.006, dadoDist) * exp(-max(dadoDist - 0.004, 0.0) / 0.012) * 0.065;
-            float wainscotMask = smoothstep(dadoY + 0.004, dadoY + 0.014, uv.y);
-            // 下部墙裙微弱分层，保持轻盈通透
-            lit *= (1.0 - wainscotMask * 0.032);
-            lit = mix(lit, lit * 0.93, dadoMolding * 0.45);
-            lit += float3(dadoTopLit);
-            lit *= (1.0 - dadoUnderShadow);
-
-            // 5. 随 uTime 缓慢漂浮的体积空气浮尘微粒（仅在顶置射灯光锥内微弱被照亮）
+            // 双层慢漂浮空气浮尘微粒（严格约束在光锥内部）
             float2 aspectUv = float2(uv.x * aspect, uv.y);
-            float dust1 = dustLayer(aspectUv, uTime, 11.0, -0.055, 3.1);
-            float dust2 = dustLayer(aspectUv, uTime, 19.0, -0.032, 8.7);
-            float dustVisibility = clamp(conicalBeam * 0.95 + wallHalo * 0.30, 0.0, 1.0);
-            float dustGlow = (dust1 * 0.65 + dust2 * 0.45) * dustVisibility * 0.24;
-            lit += float3(1.00, 0.97, 0.89) * dustGlow;
+            float dust1 = dustLayer(aspectUv, uTime, 12.0, -0.028, 3.1);
+            float dust2 = dustLayer(aspectUv, uTime, 21.0, -0.018, 8.7);
+            float dustGlow = (dust1 * 0.55 + dust2 * 0.38) * conicalBeam * 0.14;
 
-            // 6. 顶部下拉半屏 Pico Cam 时的展厅自然压暗（~22%）与 ±0.5/255 细微抖动（消除暗角 8-bit 色带）
+            // 4. 冷月银与微暖香槟美术馆射灯色温融合
+            float3 coolGalleryBeam = float3(0.76, 0.81, 0.90);
+            float3 warmChampagneCore = float3(0.95, 0.88, 0.78);
+            float coreMix = clamp(innerCone * 0.62 + stagePool * 0.38, 0.0, 1.0);
+            float3 beamColor = mix(coolGalleryBeam, warmChampagneCore, coreMix);
+            beamColor += float3(0.98, 0.93, 0.84) * dustGlow;
+            beamColor += float3(fineAirGrain);
+
+            // 下拉相机时的自然压暗（~22%~65%）
             float dim = clamp(uDimAmount, 0.0, 0.65);
-            lit *= (1.0 - dim);
-            float dither = (hash21(floor(fragCoord) + float2(17.0, 31.0)) - 0.5) * (1.0 / 255.0);
-            lit += float3(dither);
+            float rawAlpha = clamp(
+                (conicalBeam * 0.145 + stagePool * 0.055 + rayleighScatter * 0.24 + dustGlow * 0.40) * breath,
+                0.0,
+                0.24
+            );
+            float alpha = rawAlpha * (1.0 - dim);
 
-            return half4(half3(clamp(lit, 0.0, 1.0)), half(1.0));
+            // 5. 0.018 TPDF OLED 暗部防色带抖动 + 8-bit 量化平滑（彻底消除光束阶梯色带）
+            float tpdfA = hash21(floor(fragCoord) + float2(17.0, 31.0));
+            float tpdfB = hash21(floor(fragCoord) + float2(53.0, 19.0));
+            float dither = (tpdfA - tpdfB) * (0.018 * 0.25) + (tpdfA - 0.5) * (1.0 / 255.0) * 0.18;
+            float3 finalRgb = clamp(beamColor + float3(dither), 0.0, 1.0);
+
+            // 严格 Premultiplied Alpha 输出
+            float3 premulRgb = finalRgb * alpha;
+            return half4(half3(premulRgb), half(alpha));
         }
     """
 
@@ -161,6 +174,11 @@ object MuseumSpotlightShader {
 
     /** 挂画轨道纵向占比安全上限（避免下沉过深侵占画框区域）。 */
     const val MAX_PICTURE_RAIL_FRACTION: Float = 0.38f
+
+    /**
+     * 判断当前系统版本是否支持 AGSL `RuntimeShader`（Android 13 / API 33+）。
+     */
+    fun isAgslSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean = sdkInt >= MIN_AGSL_SDK_INT
 
     /**
      * 计算挂画轨道在展墙高度中的归一化位置（[MIN_PICTURE_RAIL_FRACTION]..[MAX_PICTURE_RAIL_FRACTION]）：
@@ -190,10 +208,18 @@ object MuseumSpotlightShader {
     }
 
     fun createRuntimeShader(): RuntimeShader = RuntimeShader(SOURCE)
+
+    /**
+     * API 33 以下安全回退构造入口：不支持时返回 `null`，由调用方优雅回退至柔和径向渐变。
+     */
+    fun createRuntimeShaderOrNull(sdkInt: Int = Build.VERSION.SDK_INT): RuntimeShader? {
+        if (!isAgslSupported(sdkInt)) return null
+        return runCatching { RuntimeShader(SOURCE) }.getOrNull()
+    }
 }
 
 /**
- * 博物馆顶置锥形射灯与手工石灰泥展墙背景修饰符。
+ * 美术馆顶置体积聚光灯背景叠层修饰符（`remember` 缓存零每帧分配 + API 33 安全回退）。
  */
 fun Modifier.museumSpotlightBackground(
     timeSeconds: Float = 0f,
@@ -203,25 +229,42 @@ fun Modifier.museumSpotlightBackground(
     statusBarFraction: Float = 0.04f,
     pictureRailFraction: Float = 0f,
 ): Modifier = composed {
-    val shader = remember { MuseumSpotlightShader.createRuntimeShader() }
-    val brush = remember(shader) { ShaderBrush(shader) }
+    val shader = remember { MuseumSpotlightShader.createRuntimeShaderOrNull() }
+    val brush = remember(shader) { shader?.let { ShaderBrush(it) } }
     drawBehind {
-        shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-        shader.setFloatUniform("uTime", timeSeconds)
-        shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
-        shader.setFloatUniform("uDimAmount", dimAmount.coerceIn(0f, 0.65f))
-        shader.setFloatUniform("uStatusBarFraction", statusBarFraction.coerceIn(0f, 0.25f))
-        shader.setFloatUniform(
-            "uPictureRailFraction",
-            if (pictureRailFraction > 0.001f) {
-                pictureRailFraction.coerceIn(
-                    MuseumSpotlightShader.MIN_PICTURE_RAIL_FRACTION,
-                    MuseumSpotlightShader.MAX_PICTURE_RAIL_FRACTION,
-                )
-            } else {
-                0f
-            },
-        )
-        drawRect(brush = brush)
+        if (shader != null && brush != null) {
+            shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+            shader.setFloatUniform("uTime", timeSeconds)
+            shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
+            shader.setFloatUniform("uDimAmount", dimAmount.coerceIn(0f, 0.65f))
+            shader.setFloatUniform("uStatusBarFraction", statusBarFraction.coerceIn(0f, 0.25f))
+            shader.setFloatUniform(
+                "uPictureRailFraction",
+                if (pictureRailFraction > 0.001f) {
+                    pictureRailFraction.coerceIn(
+                        MuseumSpotlightShader.MIN_PICTURE_RAIL_FRACTION,
+                        MuseumSpotlightShader.MAX_PICTURE_RAIL_FRACTION,
+                    )
+                } else {
+                    0f
+                },
+            )
+            drawRect(brush = brush)
+        } else {
+            // API 33 以下安全回退：柔和顶部体积聚光径向微晕，保护顶部星空纯黑
+            val dimScale = 1f - dimAmount.coerceIn(0f, 0.65f)
+            val center = Offset(size.width * (0.50f + tiltX.coerceIn(-1f, 1f) * 0.04f), size.height * 0.46f)
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFFE6D9C6).copy(alpha = 0.08f * dimScale),
+                        Color(0xFFC8D4E8).copy(alpha = 0.03f * dimScale),
+                        Color.Transparent,
+                    ),
+                    center = center,
+                    radius = size.minDimension * 0.65f,
+                ),
+            )
+        }
     }
 }
