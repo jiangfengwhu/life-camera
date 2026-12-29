@@ -178,16 +178,15 @@ fun MedallionCoin(
     val rotYRad = (rotationYDeg * PI / 180.0).toFloat()
     val rotXRad = (rotationXDeg * PI / 180.0).toFloat()
     val sinY = sin(rotYRad)
-    val showThicknessRim = abs(sinY) > 0.35f
     val isBackFace = LifeCameraMotion.isBadgeBackFaceVisible(rotationYDeg)
 
     // 7 级稀有度 4 层 3D 侧壁厚棱颜色
     val edgeColors = remember(rarity) {
         listOf(
+            lerp(rarity.shadowEdge, Color.Black, 0.22f),
             rarity.shadowEdge,
-            lerp(rarity.shadowEdge, rarity.metalBase, 0.55f),
-            lerp(rarity.metalBase, rarity.highlightRim, 0.45f),
-            lerp(rarity.shadowEdge, Color.Black, 0.18f),
+            lerp(rarity.shadowEdge, rarity.metalBase, 0.58f),
+            lerp(rarity.metalBase, rarity.highlightRim, 0.42f),
         )
     }
 
@@ -195,10 +194,11 @@ fun MedallionCoin(
         contentAlignment = Alignment.Center,
         modifier = modifier.aspectRatio(1f),
     ) {
-        // 3D 金属厚边挤出层：|sin(rotationY)| > 0.35f 时叠加 4 层沿 X 轴错位 ±1.2dp * sin(rotationY) 的金属厚边
-        if (showThicknessRim) {
-            val offsets = floatArrayOf(-1.2f, -0.4f, 0.4f, 1.2f)
-            offsets.forEachIndexed { idx, factor ->
+        // 连续无跳变 3D 金属单侧厚边挤出层：沿 -sign(sinY) 方向随 |sinY| 连续生长，消除阈值突变
+        if (abs(sinY) > 0.005f) {
+            val extrudeDir = if (sinY >= 0f) -1f else 1f
+            val depthStepsDp = floatArrayOf(3.2f, 2.3f, 1.4f, 0.6f)
+            depthStepsDp.forEachIndexed { idx, depthDp ->
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -206,11 +206,11 @@ fun MedallionCoin(
                             cameraDistance = 12f * density
                             rotationY = rotationYDeg
                             rotationX = rotationXDeg
-                            translationX = (factor * sinY).dp.toPx()
+                            translationX = (extrudeDir * depthDp * abs(sinY)).dp.toPx()
                         }
                         .clip(CircleShape)
                         .background(edgeColors[idx])
-                        .border(1.dp, rarity.highlightRim.copy(alpha = 0.28f), CircleShape)
+                        .border(0.8.dp, rarity.highlightRim.copy(alpha = 0.24f), CircleShape)
                 )
             }
         }
@@ -273,13 +273,14 @@ fun MedallionCoin(
                     drawCircle(brush = shaderBrush)
                 }
             } else {
-                // 背面：7 级稀有度拉丝金属与篆刻场景名/年份（水平翻转校正，使文字正向可读）
+                // 背面：7 级稀有度拉丝金属与篆刻场景名/年份（水平翻转校正，耦合 rotationYDeg 动态扫光）
                 MedallionEngravedBackFace(
                     moment = moment,
                     rarity = rarity,
                     inscriptionYear = inscriptionYear,
                     tiltX = tiltX,
                     tiltY = tiltY,
+                    rotationYDeg = rotationYDeg,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { scaleX = -1f },
@@ -296,6 +297,7 @@ private fun MedallionEngravedBackFace(
     inscriptionYear: String,
     tiltX: Float,
     tiltY: Float,
+    rotationYDeg: Float,
     modifier: Modifier = Modifier,
 ) {
     val baseColors = remember(rarity) {
@@ -308,6 +310,7 @@ private fun MedallionEngravedBackFace(
     val inkColor = remember(rarity) {
         lerp(rarity.shadowEdge, Color(0xFF141210), 0.62f)
     }
+    val sweepShift = sin(rotationYDeg * PI / 180.0).toFloat()
 
     Box(
         contentAlignment = Alignment.Center,
@@ -316,12 +319,33 @@ private fun MedallionEngravedBackFace(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val r = size.minDimension * 0.5f
             val center = Offset(size.width * 0.5f, size.height * 0.5f)
-            // 7 级金属拉丝底面渐变
+            // 7 级金属拉丝底面渐变（随旋转角与陀螺仪动态流动）
             drawCircle(
                 brush = Brush.linearGradient(
                     colors = baseColors,
-                    start = Offset(size.width * (0.15f + tiltX * 0.12f), size.height * (0.10f + tiltY * 0.12f)),
-                    end = Offset(size.width * 0.88f, size.height * 0.90f),
+                    start = Offset(
+                        size.width * (0.15f + tiltX * 0.14f + sweepShift * 0.22f),
+                        size.height * (0.10f + tiltY * 0.14f),
+                    ),
+                    end = Offset(
+                        size.width * (0.88f + sweepShift * 0.12f),
+                        size.height * 0.90f,
+                    ),
+                ),
+                radius = r,
+                center = center,
+            )
+            // 耦合旋转角的斜向金属高光扫带
+            val bandCenter = (0.5f + sweepShift * 0.36f + tiltX * 0.14f).coerceIn(0.08f, 0.92f)
+            drawCircle(
+                brush = Brush.linearGradient(
+                    colorStops = arrayOf(
+                        (bandCenter - 0.24f).coerceIn(0f, 1f) to Color.Transparent,
+                        bandCenter to rarity.highlightRim.copy(alpha = 0.34f),
+                        (bandCenter + 0.24f).coerceIn(0f, 1f) to Color.Transparent,
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(size.width, size.height),
                 ),
                 radius = r,
                 center = center,

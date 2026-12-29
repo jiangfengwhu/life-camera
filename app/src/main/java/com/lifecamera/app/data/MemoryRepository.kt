@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 
 @Serializable
 data class MemoryRecord(
@@ -54,6 +55,7 @@ data class PersistedStore(
  */
 class MemoryRepository(
     private val prefs: SharedPreferences,
+    private val photosDir: File? = null,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -116,6 +118,19 @@ class MemoryRepository(
 
     fun clearAllRecords(): PersistedStore {
         val current = load()
+        // 清理已入馆记录关联的照片文件
+        current.memories.forEach { record ->
+            val path = record.photoPath
+            if (path.isNotBlank()) {
+                runCatching { File(path).takeIf { it.isFile }?.delete() }
+            }
+        }
+        // 同步清理应用私有照片目录中的孤儿文件，防止磁盘膨胀
+        photosDir?.listFiles()?.forEach { file ->
+            if (file.isFile) {
+                runCatching { file.delete() }
+            }
+        }
         val next = current.copy(memories = emptyList(), unlockedBadges = emptyList())
         save(next)
         return next
@@ -126,8 +141,9 @@ class MemoryRepository(
         private const val KEY_STORE = "persisted_store_json"
 
         fun create(context: Context): MemoryRepository {
-            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            return MemoryRepository(prefs)
+            val appCtx = context.applicationContext
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return MemoryRepository(prefs, PhotoStorage.photosDir(appCtx))
         }
     }
 }

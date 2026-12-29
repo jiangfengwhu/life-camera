@@ -46,12 +46,14 @@ object LifeCameraMotion {
     const val BadgeFlingFriction       = 1.8f
 
     /**
-     * 计算 3D 徽章在 [352°, 368°] 过冲区的高斯扫光脉冲强度：
-     * uSweepBoost = exp(-pow((rotYDeg - 364.0) / 5.5, 2.0))
+     * 计算 3D 徽章在任意 180°/360° 归正面附近 [-8°, +8°] 过冲区的高斯扫光脉冲强度：
+     * 峰值位于过冲 +4° 处（如 4°、184°、364°、544° 等），窗口外返回 0f。
      */
     fun computeBadgeSweepBoost(rotYDeg: Float): Float {
-        if (rotYDeg !in 352f..368f) return 0f
-        val normalized = (rotYDeg - 364.0) / 5.5
+        val mod180 = ((rotYDeg % 180f) + 180f) % 180f
+        val delta = if (mod180 > 90f) mod180 - 180f else mod180
+        if (delta !in -8f..8f) return 0f
+        val normalized = (delta - 4.0) / 5.5
         return exp(-normalized.pow(2.0)).toFloat().coerceIn(0f, 1f)
     }
 

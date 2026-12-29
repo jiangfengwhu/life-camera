@@ -101,9 +101,11 @@ fun DarkroomDevelopOverlay(
     var isDetached by remember(photoFile.absolutePath) { mutableStateOf(false) }
     var isReadyToMount by remember(photoFile.absolutePath) { mutableStateOf(false) }
     var isDismissing by remember(photoFile.absolutePath) { mutableStateOf(false) }
+    var isCollecting by remember(photoFile.absolutePath) { mutableStateOf(false) }
 
     fun dismissWithAnimation() {
-        if (isDismissing) return
+        // 防重入锁：正在装裱入馆或正在退出时禁止重拍与重复删除文件
+        if (isDismissing || isCollecting) return
         isDismissing = true
         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
         scope.launch {
@@ -115,7 +117,7 @@ fun DarkroomDevelopOverlay(
         }
     }
 
-    BackHandler(enabled = !isDismissing) {
+    BackHandler(enabled = !isDismissing && !isCollecting) {
         dismissWithAnimation()
     }
 
@@ -132,6 +134,8 @@ fun DarkroomDevelopOverlay(
     LaunchedEffect(photoFile.absolutePath) {
         isDetached = false
         isReadyToMount = false
+        isDismissing = false
+        isCollecting = false
         slotOpen.snapTo(0f)
         feedProgress.snapTo(0f)
         detachProgress.snapTo(0f)
@@ -415,10 +419,12 @@ fun DarkroomDevelopOverlay(
             ) {
                 if (isReadyToMount && actionPresence.value > 0.02f) {
                     BrassIngotButton(
-                        label = "装裱入馆",
+                        label = if (isCollecting) "装裱中…" else "装裱入馆",
                         tiltX = tiltX,
                         tiltY = tiltY,
                         onClick = {
+                            if (isCollecting || isDismissing) return@BrassIngotButton
+                            isCollecting = true
                             tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
                             onCollectToAlbum()
                         },

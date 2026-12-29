@@ -2,6 +2,7 @@ package com.lifecamera.app
 
 import android.content.SharedPreferences
 import androidx.compose.ui.unit.dp
+import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.AppSettings
 import com.lifecamera.app.data.BadgeRarity
 import com.lifecamera.app.data.CaptureSceneMeta
@@ -10,7 +11,6 @@ import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MemoryRepository
 import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.data.MomentManifestLoader
-import com.lifecamera.app.data.MomentMatcher
 import com.lifecamera.app.data.PersistedStore
 import com.lifecamera.app.data.SceneBadgeDecisionEngine
 import com.lifecamera.app.data.SceneDecisionResult
@@ -31,7 +31,6 @@ import com.lifecamera.app.shaders.MedallionShader
 import com.lifecamera.app.shaders.MetalFinish
 import com.lifecamera.app.shaders.MuseumSpotlightShader
 import com.lifecamera.app.shaders.OpticalLensTransitionShader
-import com.lifecamera.app.shaders.PageCurlShader
 import com.lifecamera.app.shaders.PaperFiberShader
 import com.lifecamera.app.shaders.WalnutDeskShader
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
@@ -89,48 +88,9 @@ class LifeCameraUnitTest {
     }
 
     @Test
-    fun momentMatcherMatchesKeywordsAndPrefersUncollected() {
-        val catalog = listOf(
-            MomentDefinition(
-                id = "exp_001_first_steps",
-                title = "初试蹒跚",
-                albedoAsset = "assets/badges/first_steps_albedo.png",
-                keywords = listOf("学会走路", "第一步"),
-            ),
-            MomentDefinition(
-                id = "exp_002_first_icecream",
-                title = "夏雪初尝",
-                albedoAsset = "assets/badges/sweet_icecream_albedo.png",
-                keywords = listOf("雪糕", "冰淇淋"),
-            ),
-        )
-
-        val matched = MomentMatcher.match(
-            note = "下午买了第一支冰淇淋",
-            location = "",
-            catalog = catalog,
-            alreadyUnlockedIds = emptySet(),
-            seed = 1L,
-        )
-        assertNotNull(matched)
-        assertEquals("exp_002_first_icecream", matched?.id)
-        assertEquals("badges/sweet_icecream_albedo.png", matched?.normalizedAlbedoAsset())
-
-        // Fallback picks uncollected badge when note has no keyword match
-        val fallback = MomentMatcher.match(
-            note = "",
-            location = "",
-            catalog = catalog,
-            alreadyUnlockedIds = setOf("exp_001_first_steps"),
-            seed = 42L,
-        )
-        assertEquals("exp_002_first_icecream", fallback?.id)
-    }
-
-    @Test
     fun momentsManifestAssetParsesCleanly() {
-        val manifestFile = File("src/main/assets/config/moments_manifest.json")
-        assertTrue("moments_manifest.json should exist", manifestFile.exists())
+        val manifestFile = File("src/main/assets/badges/manifest.json")
+        assertTrue("badges/manifest.json should exist", manifestFile.exists())
         val moments = MomentManifestLoader.parse(manifestFile.readText())
         assertTrue("Manifest should contain moments", moments.isNotEmpty())
         assertTrue(moments.all { it.id.isNotBlank() && it.title.isNotBlank() })
@@ -145,20 +105,12 @@ class LifeCameraUnitTest {
             MedallionShader.SOURCE,
             DarkroomDevelopShader.SOURCE,
             PaperFiberShader.SOURCE,
-            PageCurlShader.SOURCE,
+            BadgeCeremonyAuraShader.SOURCE,
         )
         for (src in shaders) {
             assertTrue("Shader must declare uResolution", src.contains("uniform float2 uResolution;"))
             assertTrue("Shader must define half4 main(float2", src.contains("half4 main(float2"))
         }
-        assertTrue(
-            "PageCurlShader must declare uContent input shader",
-            PageCurlShader.SOURCE.contains("uniform shader uContent;"),
-        )
-        assertTrue(
-            "PageCurlShader must declare uProgress uniform",
-            PageCurlShader.SOURCE.contains("uniform float uProgress;"),
-        )
         assertTrue(
             "PaperFiberShader must declare uDeboss uniform",
             PaperFiberShader.SOURCE.contains("uniform float uDeboss;"),
@@ -339,10 +291,9 @@ class LifeCameraUnitTest {
         assertTrue(MedallionShader.SOURCE.contains("uniform float uSweepBoost;"))
         assertTrue(MedallionShader.SOURCE.contains("pow(ndoth, 24.0)"))
         assertTrue(MedallionShader.SOURCE.contains("pow(ndoth, 120.0)"))
-
-        assertTrue(PageCurlShader.SOURCE.contains("uniform float uCurlRadius;"))
-        assertTrue(PageCurlShader.SOURCE.contains("mix(backTex, paperBase, 0.72)"))
-        assertTrue(PageCurlShader.SOURCE.contains("exp(-dist / 0.032) * 0.34"))
+        assertTrue(MedallionShader.SOURCE.contains("albedoSample.a"))
+        assertTrue(MedallionShader.SOURCE.contains("reliefAo"))
+        assertTrue(MedallionShader.SOURCE.contains("rarityNorm"))
     }
 
     @Test
@@ -1142,6 +1093,232 @@ class LifeCameraUnitTest {
         allSources.forEach { src ->
             assertFalse("AGSL 着色器严禁 dFdx", src.contains("dFdx"))
             assertFalse("AGSL 着色器严禁 dFdy", src.contains("dFdy"))
+        }
+    }
+
+    @Test
+    fun sceneBadgeDecisionEngineMatchesAllSevenRaritiesAndPrioritizesHighRarityThenUncollected() {
+        val scenes = MomentManifestLoader.parse(File("src/main/assets/badges/manifest.json").readText())
+
+        // 1. COMMON：午后咖啡馆（室内暖琥珀色调）
+        val coffeeRes = SceneBadgeDecisionEngine.evaluate(
+            SceneVisualFeatures(
+                warmAmberRatio = 0.62f,
+                upperLumaMean = 0.44f,
+                lowerLumaMean = 0.42f,
+                globalLumaMean = 0.43f,
+                contrastStdDev = 0.34f,
+                edgeGradientDensity = 0.28f,
+            ),
+            CaptureSceneMeta(hourOfDay = 15),
+            scenes,
+            emptySet(),
+        )
+        assertTrue("应命中午后咖啡馆: $coffeeRes", coffeeRes is SceneDecisionResult.FirstUnlock)
+        assertEquals(BadgeRarity.COMMON, (coffeeRes as SceneDecisionResult.FirstUnlock).rarity)
+
+        // 2. UNCOMMON：雨夜街灯（暗夜 + 暖点光源 + 湿润柔焦灯晕，修复乘积过压后可稳定命中）
+        val rainyNightRes = SceneBadgeDecisionEngine.evaluate(
+            SceneVisualFeatures(
+                darkNightRatio = 0.66f,
+                localHighlightRatio = 0.14f,
+                warmAmberRatio = 0.32f,
+                upperLumaMean = 0.18f,
+                lowerLumaMean = 0.24f,
+                globalLumaMean = 0.21f,
+                contrastStdDev = 0.58f,
+                edgeGradientDensity = 0.24f,
+            ),
+            CaptureSceneMeta(hourOfDay = 22),
+            scenes,
+            emptySet(),
+        )
+        assertTrue("应命中雨夜街灯: $rainyNightRes", rainyNightRes is SceneDecisionResult.FirstUnlock)
+        assertEquals("scene_rainy_night_lamp", (rainyNightRes as SceneDecisionResult.FirstUnlock).scene.id)
+        assertEquals(BadgeRarity.UNCOMMON, rainyNightRes.rarity)
+
+        // 3. ARTIFACT：云海日出（高光云毯 + 暖金晨曦 + 清晨时段）
+        val cloudSeaRes = SceneBadgeDecisionEngine.evaluate(
+            SceneVisualFeatures(
+                snowCloudWhiteRatio = 0.54f,
+                warmAmberRatio = 0.48f,
+                upperBlueSkyRatio = 0.26f,
+                upperLumaMean = 0.70f,
+                lowerLumaMean = 0.58f,
+                globalLumaMean = 0.64f,
+                contrastStdDev = 0.52f,
+                edgeGradientDensity = 0.30f,
+            ),
+            CaptureSceneMeta(hourOfDay = 6),
+            scenes,
+            emptySet(),
+        )
+        assertTrue("应命中云海日出: $cloudSeaRes", cloudSeaRes is SceneDecisionResult.FirstUnlock)
+        assertEquals("scene_cloud_sea_dawn", (cloudSeaRes as SceneDecisionResult.FirstUnlock).scene.id)
+        assertEquals(BadgeRarity.ARTIFACT, cloudSeaRes.rarity)
+
+        // 4. LEGENDARY：日照金山（雪白山脊 + 炽热金红暖光 + 锐利山脊轮廓）
+        val alpenglowRes = SceneBadgeDecisionEngine.evaluate(
+            SceneVisualFeatures(
+                snowCloudWhiteRatio = 0.48f,
+                warmAmberRatio = 0.52f,
+                edgeGradientDensity = 0.58f,
+                contrastStdDev = 0.66f,
+                upperLumaMean = 0.64f,
+                lowerLumaMean = 0.48f,
+                globalLumaMean = 0.56f,
+            ),
+            CaptureSceneMeta(hourOfDay = 18),
+            scenes,
+            emptySet(),
+        )
+        assertTrue("应命中日照金山: $alpenglowRes", alpenglowRes is SceneDecisionResult.FirstUnlock)
+        assertEquals("scene_summit_alpenglow", (alpenglowRes as SceneDecisionResult.FirstUnlock).scene.id)
+        assertEquals(BadgeRarity.LEGENDARY, alpenglowRes.rarity)
+
+        // 5. EPIC：大漠银河（深暗夜幕 + 星点微光 + 高对比 + 深夜时段，之前不可达，现应稳定命中）
+        val milkyWayRes = SceneBadgeDecisionEngine.evaluate(
+            SceneVisualFeatures(
+                darkNightRatio = 0.80f,
+                localHighlightRatio = 0.08f,
+                warmAmberRatio = 0.16f,
+                upperLumaMean = 0.12f,
+                lowerLumaMean = 0.18f,
+                globalLumaMean = 0.15f,
+                contrastStdDev = 0.58f,
+                edgeGradientDensity = 0.28f,
+            ),
+            CaptureSceneMeta(hourOfDay = 23),
+            scenes,
+            emptySet(),
+        )
+        assertTrue("应命中大漠银河: $milkyWayRes", milkyWayRes is SceneDecisionResult.FirstUnlock)
+        assertEquals("scene_desert_milkyway", (milkyWayRes as SceneDecisionResult.FirstUnlock).scene.id)
+        assertEquals(BadgeRarity.EPIC, milkyWayRes.rarity)
+
+        // 6. LEGENDARY：极光穹顶（深暗夜空 + 极光翠绿荧光带 + 深夜时段）
+        val auroraRes = SceneBadgeDecisionEngine.evaluate(
+            SceneVisualFeatures(
+                darkNightRatio = 0.76f,
+                auroraCyanVioletRatio = 0.48f,
+                upperLumaMean = 0.22f,
+                lowerLumaMean = 0.12f,
+                globalLumaMean = 0.18f,
+                contrastStdDev = 0.62f,
+                edgeGradientDensity = 0.30f,
+            ),
+            CaptureSceneMeta(hourOfDay = 1),
+            scenes,
+            emptySet(),
+        )
+        assertTrue("应命中极光穹顶: $auroraRes", auroraRes is SceneDecisionResult.FirstUnlock)
+        assertEquals("scene_aurora_dome", (auroraRes as SceneDecisionResult.FirstUnlock).scene.id)
+        assertEquals(BadgeRarity.LEGENDARY, auroraRes.rarity)
+
+        // 7. 竞争排序：高稀有度（ARTIFACT 雪山晴岚）压倒低稀有度（RARE 坐飞机）
+        val dualSnowFlight = SceneVisualFeatures(
+            upperBlueSkyRatio = 0.75f,
+            snowCloudWhiteRatio = 0.65f,
+            upperLumaMean = 0.74f,
+            lowerLumaMean = 0.68f,
+            globalLumaMean = 0.71f,
+            contrastStdDev = 0.72f,
+            edgeGradientDensity = 0.74f,
+        )
+        val winnerHighRarity = SceneBadgeDecisionEngine.evaluate(
+            dualSnowFlight,
+            CaptureSceneMeta(hourOfDay = 13),
+            scenes,
+            emptySet(),
+        )
+        assertTrue(winnerHighRarity is SceneDecisionResult.FirstUnlock)
+        assertEquals(BadgeRarity.ARTIFACT, (winnerHighRarity as SceneDecisionResult.FirstUnlock).rarity)
+    }
+
+    @Test
+    fun imageFeatureExtractorDetectsSolarEclipseRingOnWide16By9Frame() {
+        // 构造 128×72（16:9 宽幅）日全食合成帧：中心暗盘 + 同心日冕亮环 + 深暗天空背景
+        val w = 128
+        val h = 72
+        val pixels = IntArray(w * h)
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val halfMin = minOf(w, h) * 0.5f
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val nx = (x - cx) / halfMin
+                val ny = (y - cy) / halfMin
+                val r = kotlin.math.sqrt(nx * nx + ny * ny)
+                val argb = when {
+                    r < 0.20f -> 0xFF060608.toInt() // 日全食本影暗核
+                    r in 0.23f..0.42f -> 0xFFFFF4DC.toInt() // 日冕亮环
+                    else -> 0xFF0B0D14.toInt() // 深暗天幕
+                }
+                pixels[y * w + x] = argb
+            }
+        }
+        val features = ImageFeatureExtractor.extractFromArgb(pixels, w, h)
+        assertTrue(
+            "16:9 宽幅中心裁剪正方形应稳定识别日全食亮环，实际=${features.solarEclipseRingScore}",
+            features.solarEclipseRingScore > 0.75f,
+        )
+    }
+
+    @Test
+    fun badgeSweepBoostTriggersAtEvery180And360MultipleAndTactileSynthesizesAll7RarityChords() {
+        // 多圈旋转 180°/360° 过冲扫光均应准确触发
+        assertEquals(1.0f, LifeCameraMotion.computeBadgeSweepBoost(4f), 0.0001f)
+        assertEquals(1.0f, LifeCameraMotion.computeBadgeSweepBoost(184f), 0.0001f)
+        assertEquals(1.0f, LifeCameraMotion.computeBadgeSweepBoost(364f), 0.0001f)
+        assertEquals(1.0f, LifeCameraMotion.computeBadgeSweepBoost(544f), 0.0001f)
+        assertEquals(1.0f, LifeCameraMotion.computeBadgeSweepBoost(-176f), 0.0001f)
+        assertEquals(0f, LifeCameraMotion.computeBadgeSweepBoost(90f), 0.0001f)
+        assertEquals(0f, LifeCameraMotion.computeBadgeSweepBoost(270f), 0.0001f)
+
+        // 7 级稀有度程序化金属谐波 PCM 合成均应生成非静音有效音频，且随稀有度余韵增长
+        var prevLen = 0
+        for (rarity in BadgeRarity.entries) {
+            val pcm = TactileEngine.synthesizeMetallicChordPcm(rarity)
+            assertTrue("${rarity.name} PCM 长度应大于 0", pcm.size > 2000)
+            assertTrue("${rarity.name} 余韵应不短于上一级", pcm.size >= prevLen)
+            assertTrue("${rarity.name} PCM 应包含非零波形", pcm.any { it != 0.toShort() })
+            prevLen = pcm.size
+        }
+
+        // BadgeCeremonyAuraShader 第 2 轮契约：零残留早退 + uTierNorm 分级控制
+        val auraSrc = BadgeCeremonyAuraShader.SOURCE
+        assertTrue("BadgeCeremonyAuraShader 应声明 uTierNorm", auraSrc.contains("uniform float uTierNorm;"))
+        assertTrue("BadgeCeremonyAuraShader 应在 uStageReveal <= 0.001 时早退返回透明", auraSrc.contains("uStageReveal <= 0.001"))
+    }
+
+    @Test
+    fun memoryRepositoryClearAllRecordsDeletesReferencedAndOrphanedPhotoFiles() {
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "life_camera_clear_test_${System.nanoTime()}")
+        tempDir.mkdirs()
+        try {
+            val trackedPhoto = File(tempDir, "shot_tracked.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val orphanPhoto = File(tempDir, "shot_orphan.jpg").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+            assertTrue(trackedPhoto.exists())
+            assertTrue(orphanPhoto.exists())
+
+            val repo = MemoryRepository(InMemorySharedPreferences(), photosDir = tempDir)
+            repo.addMemory(
+                MemoryRecord(
+                    id = "m_clear",
+                    photoPath = trackedPhoto.absolutePath,
+                    note = "",
+                    location = "",
+                    timestampMillis = 1_798_444_800_000L,
+                    badgeId = "scene_flight_window",
+                )
+            )
+            val cleared = repo.clearAllRecords()
+            assertTrue(cleared.memories.isEmpty())
+            assertTrue(cleared.unlockedBadges.isEmpty())
+            assertFalse("已入馆记录照片应被删除", trackedPhoto.exists())
+            assertFalse("photosDir 中孤儿照片应被同步清理", orphanPhoto.exists())
+        } finally {
+            tempDir.deleteRecursively()
         }
     }
 }
