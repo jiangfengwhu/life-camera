@@ -139,6 +139,32 @@ object CameraMotionTokens {
     /** 瞬态 HUD 退隐缓动 */
     val HudFadeOutEasing: CubicBezierEasing = CubicBezierEasing(0.4f, 0.0f, 1.0f, 1.0f)
 
+    // ================= 3B. 第 8 轮：机械镜间光圈与三态光学转场物理弹簧 =================
+
+    /** 8 叶片机械光圈闭合弹簧（近似临界高刚度阻尼，闭合凌厉迅捷如镜间机械快门） */
+    val IrisShutterCloseSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.92f,
+        stiffness = 1950f,
+    )
+
+    /** 8 叶片机械光圈张开弹簧（轻微欠阻尼物理回弹缓冲，张开细腻无顿挫） */
+    val IrisShutterOpenSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.76f,
+        stiffness = 620f,
+    )
+
+    /** 三态光学转场与取景比例连贯弹簧（临界略欠阻尼，画廊 ↔ Pico 1:1 ↔ Pro 3:4 严丝合缝） */
+    val OpticalTransitionSpring: SpringSpec<Float> = spring(
+        dampingRatio = 0.84f,
+        stiffness = 420f,
+    )
+
+    /** 光学镜头转场静止态跳过阈值（<= 0.001f 零 GPU 合成开销） */
+    const val OPTICAL_TRANSITION_IDLE_EPSILON: Float = 0.001f
+
+    /** 三态变形期间光学镀膜转场峰值强度上限（克制显现 Zeiss T* 边缘微晕，绝不遮挡实时取景中心） */
+    const val TRI_STATE_OPTICAL_PEAK_PROGRESS: Float = 0.16f
+
     // ================= 4. 关键实测时序与机械阈值常量 =================
 
     const val PICO_CONTROLS_BASE_DELAY_MS = 220L
@@ -308,5 +334,64 @@ object CameraMotionTokens {
      */
     fun polaroidFeedRotationX(feedProgress: Float): Float {
         return lerp(16f, 6f, feedProgress.coerceIn(0f, 1f))
+    }
+
+    /**
+     * 计算「星空画廊 ↔ 半屏 Pico 1:1 ↔ 全屏 Pro 3:4」三态变形期间的光学镜头镀膜转场进度：
+     * - 画廊静止（`picoOpenProgress <= 0.002f` 且 `proExpandProgress <= 0.002f`）、
+     *   Pico 静止（`picoOpenProgress >= 0.998f` 且 `proExpandProgress <= 0.002f`）、
+     *   Pro 静止（`proExpandProgress >= 0.998f`）均严格返回 `0f`，确保静止态零像素残留、零 GPU 离屏合成开销；
+     * - 在画廊下拉进入 Pico 或 Pico↔Pro 形态过渡中段平滑升起至克制峰值（`<= TRI_STATE_OPTICAL_PEAK_PROGRESS`），
+     *   呈现 Zeiss T* 边缘冷青/暗紫菲涅尔镀膜微晕与微景深曲率，不遮挡活体取景中心。
+     */
+    fun computeTriStateOpticalTransitionProgress(
+        picoOpenProgress: Float,
+        proExpandProgress: Float,
+    ): Float {
+        val openP = picoOpenProgress.coerceIn(0f, 1f)
+        val morphP = proExpandProgress.coerceIn(0f, 1f)
+
+        // 第一段过渡（画廊 ↔ Pico）：两端（<= 0.002 或 >= 0.998）归零，中段呈正弦拱形
+        val entryEnvelope = if (openP <= 0.002f || openP >= 0.998f || morphP > 0.02f) {
+            0f
+        } else {
+            kotlin.math.sin(openP * PI).toFloat().coerceIn(0f, 1f)
+        }
+
+        // 第二段过渡（Pico 1:1 ↔ Pro 3:4）：两端（<= 0.002 或 >= 0.998）归零，中段呈正弦拱形
+        val morphEnvelope = if (morphP <= 0.002f || morphP >= 0.998f) {
+            0f
+        } else {
+            kotlin.math.sin(morphP * PI).toFloat().coerceIn(0f, 1f)
+        }
+
+        val combined = maxOf(entryEnvelope * 0.85f, morphEnvelope) * TRI_STATE_OPTICAL_PEAK_PROGRESS
+        return if (combined <= OPTICAL_TRANSITION_IDLE_EPSILON) 0f else combined.coerceIn(0f, TRI_STATE_OPTICAL_PEAK_PROGRESS)
+    }
+
+    /**
+     * 计算双形态取景框实时比例插值（`1:1 (1.0f) ↔ 3:4 (0.75f)`）：
+     * - 与 `DualFormMorphChoreography` 的 `[0.15f, 0.85f]` 窗口严格同拍，使用 smoothstep 平滑过渡，无突兀跳变。
+     */
+    fun computeInterpolatedViewfinderAspectRatio(morphP: Float): Float {
+        val t = segmentProgress(morphP.coerceIn(0f, 1f), 0.15f, 0.85f)
+        val smooth = t * t * (3f - 2f * t)
+        return lerp(1.0f, 0.75f, smooth)
+    }
+
+    /**
+     * 计算 8 叶片机械光圈隔膜的实时闭合度：
+     * - 静止态（`picoOpenProgress >= 0.995f` 且 `shutterCurtainAlpha <= 0.005f`）严格返回 `0f`，零像素残留；
+     * - 拍照快门按压时以机械快门脉冲为主导；画廊下拉入场前半程由 8 叶片从暗房微合平滑张开。
+     */
+    fun computeMechanicalIrisClosure(
+        picoOpenProgress: Float,
+        shutterCurtainAlpha: Float,
+    ): Float {
+        val openP = picoOpenProgress.coerceIn(0f, 1f)
+        val shutterC = shutterCurtainAlpha.coerceIn(0f, 1f)
+        val entryClosure = if (openP >= 0.995f) 0f else ((1f - openP) * 0.88f).coerceIn(0f, 0.88f)
+        val combined = maxOf(shutterC, entryClosure)
+        return if (combined <= 0.005f) 0f else combined.coerceIn(0f, 1f)
     }
 }

@@ -2962,6 +2962,91 @@ class LifeCameraUnitTest {
         assertTrue("StarlightHeadlinerShader 必须通过 remember 缓存 RuntimeShader 与 ShaderBrush", starlightFileSrc.contains("val shader = remember") && starlightFileSrc.contains("val brush = remember(shader)"))
         assertTrue("PhotoAmbientAuraShader 必须通过 remember 缓存 RuntimeShader 与 ShaderBrush", auraFileSrc.contains("val shader = remember") && auraFileSrc.contains("val brush = remember(shader)"))
     }
+
+    @Test
+    fun round8OpticalLensIrisShutterAndTriStateMotionContractsPass() {
+        // 1. 光学镀膜镜头转场 PBR v2（OpticalLensTransitionShader）AGSL 红线与 Zeiss T* 镀膜契约
+        val lens = OpticalLensTransitionShader
+        val lensSrc = lens.SOURCE
+        assertEquals(0.018f, lens.OLED_TPDF_DITHER_AMPLITUDE, 0.0001f)
+        assertEquals(0.001f, lens.IDLE_SKIP_THRESHOLD, 0.0001f)
+        assertTrue("光学镀膜微光峰值透明度必须克制 <= 0.18f", lens.COATING_PEAK_OPACITY_MAX <= 0.18f)
+        assertFalse("API 32 应安全回退", lens.isAgslSupported(32))
+        assertTrue("API 33+ 应启用 AGSL", lens.isAgslSupported(33))
+        assertTrue("静止态 progress=0 应跳过 GPU 合成", lens.shouldSkipEffect(0f))
+        assertTrue("静止态 progress=0.001 应跳过 GPU 合成", lens.shouldSkipEffect(0.001f))
+        assertTrue("静止态 progress=1.0 应跳过 GPU 合成", lens.shouldSkipEffect(1f))
+        assertFalse("过渡态 progress=0.12 不应跳过", lens.shouldSkipEffect(0.12f))
+
+        // Android 13+ AGSL 生产红线：零 dFdx/dFdy、Premultiplied Alpha、0.018 TPDF 抖动、Zeiss T* 镀膜、消光螺纹与球面曲率柔光晕
+        assertFalse("OpticalLensTransitionShader 严禁 dFdx", lensSrc.contains("dFdx"))
+        assertFalse("OpticalLensTransitionShader 严禁 dFdy", lensSrc.contains("dFdy"))
+        assertTrue("OpticalLensTransitionShader 必须严格输出 Premultiplied Alpha", lensSrc.contains("bladePremul") && lensSrc.contains("min(clamp(finalPremul"))
+        assertTrue("OpticalLensTransitionShader 必须包含 0.018 TPDF OLED 暗部防色带抖动", lensSrc.contains("0.018") && lensSrc.contains("tpdfA - tpdfB"))
+        assertTrue("OpticalLensTransitionShader 必须包含 Zeiss T* 冷青/暗紫菲涅尔镀膜色散", lensSrc.contains("zeissCyan") && lensSrc.contains("zeissViolet") && lensSrc.contains("coatingFresnel") && lensSrc.contains("coatingGlint"))
+        assertTrue("OpticalLensTransitionShader 必须包含镜头桶内壁消光螺纹微质感 baffleGrooves", lensSrc.contains("baffleGrooves"))
+        assertTrue("OpticalLensTransitionShader 必须包含球面镜片曲率柔光晕 sphericalCurvatureHalo", lensSrc.contains("sphericalCurvatureHalo"))
+        assertTrue("OpticalLensTransitionShader 必须包含相邻叶片重叠接触 AO bladeOverlapAO", lensSrc.contains("bladeOverlapAO"))
+
+        // 2. 8 叶片枪灰阳极氧化机械光圈隔膜（IrisShutterContract & IrisShutterOverlay）契约
+        val iris = com.lifecamera.app.ui.components.IrisShutterContract
+        assertEquals(8, iris.BLADE_COUNT)
+        assertEquals(0.005f, iris.IDLE_ZERO_RESIDUE_THRESHOLD, 0.0001f)
+        assertEquals(0.5f, iris.INNER_BEVEL_STROKE_DP, 0.0001f)
+        assertEquals(0xFF17191EL, iris.BLADE_GUNMETAL_DARK_HEX)
+        assertEquals(0xFF242830L, iris.BLADE_GUNMETAL_LIGHT_HEX)
+        assertFalse("完全张开态（0f）必须零残留跳过绘制", iris.shouldRender(0f))
+        assertFalse("阈值内（0.005f）必须零残留跳过绘制", iris.shouldRender(0.005f))
+        assertFalse("NaN 必须安全跳过绘制", iris.shouldRender(Float.NaN))
+        assertTrue("闭合途中（0.5f）应正常渲染 8 叶片光圈", iris.shouldRender(0.5f))
+
+        // 非对称机械节拍校验：闭合阶段凌厉迅捷（中段闭合度高于张开缓冲阶段），首尾边界严格归 0 / 1
+        assertEquals(0f, iris.mapMechanicalClosure(0f, isOpening = false), 0.0001f)
+        assertEquals(1f, iris.mapMechanicalClosure(1f, isOpening = false), 0.0001f)
+        assertEquals(0f, iris.mapMechanicalClosure(0f, isOpening = true), 0.0001f)
+        assertEquals(1f, iris.mapMechanicalClosure(1f, isOpening = true), 0.0001f)
+        val closeMid = iris.mapMechanicalClosure(0.45f, isOpening = false)
+        val openMid = iris.mapMechanicalClosure(0.45f, isOpening = true)
+        assertTrue("闭合节拍应比张开缓冲更凌厉迅捷 (close=$closeMid, open=$openMid)", closeMid > openMid)
+        assertTrue("机械光圈闭合旋转角应随闭合度单调增加", iris.computeBladeRotationRad(0.8f) > iris.computeBladeRotationRad(0.2f))
+
+        val irisFileSrc = File("src/main/java/com/lifecamera/app/ui/components/IrisShutterOverlay.kt").readText()
+        assertTrue("IrisShutterOverlay 必须复用 Path 避免每帧分配", irisFileSrc.contains("remember { Array(IrisShutterContract.BLADE_COUNT) { Path() } }"))
+        assertTrue("IrisShutterOverlay 必须包含枪灰阳极氧化钢片、重叠 AO 与 0.5dp 内缘冷银倒角", irisFileSrc.contains("BLADE_GUNMETAL_DARK_HEX") && irisFileSrc.contains("OVERLAP_CONTACT_AO_HEX") && irisFileSrc.contains("INNER_BEVEL_STROKE_DP"))
+        assertFalse("IrisShutterOverlay 不得拦截触摸事件", irisFileSrc.contains("pointerInput") || irisFileSrc.contains(".clickable"))
+
+        // 3. CameraMotionTokens 第 8 轮物理弹簧参数边界与三态变形光学编排校验
+        assertTrue("光圈闭合弹簧应为高刚度近临界阻尼", CameraMotionTokens.IrisShutterCloseSpring.dampingRatio in 0.85f..1.0f && CameraMotionTokens.IrisShutterCloseSpring.stiffness >= 1500f)
+        assertTrue("光圈张开弹簧应为轻微欠阻尼物理缓冲", CameraMotionTokens.IrisShutterOpenSpring.dampingRatio in 0.65f..0.85f && CameraMotionTokens.IrisShutterOpenSpring.stiffness in 400f..900f)
+        assertTrue("三态光学转场弹簧应在临界略欠阻尼安全区间", CameraMotionTokens.OpticalTransitionSpring.dampingRatio in 0.75f..0.95f && CameraMotionTokens.OpticalTransitionSpring.stiffness in 300f..600f)
+
+        // 三处静止态（画廊 0/0、Pico 1/0、Pro 1/1）光学转场必须严格归零，过渡态克制升起
+        assertEquals(0f, CameraMotionTokens.computeTriStateOpticalTransitionProgress(0f, 0f), 0.0001f)
+        assertEquals(0f, CameraMotionTokens.computeTriStateOpticalTransitionProgress(1f, 0f), 0.0001f)
+        assertEquals(0f, CameraMotionTokens.computeTriStateOpticalTransitionProgress(1f, 1f), 0.0001f)
+        val entryMidOpt = CameraMotionTokens.computeTriStateOpticalTransitionProgress(0.5f, 0f)
+        val morphMidOpt = CameraMotionTokens.computeTriStateOpticalTransitionProgress(1f, 0.5f)
+        assertTrue("画廊下拉进入 Pico 过渡中段应浮现克制光学镀膜转场: $entryMidOpt", entryMidOpt in 0.05f..CameraMotionTokens.TRI_STATE_OPTICAL_PEAK_PROGRESS)
+        assertTrue("Pico ↔ Pro 变形中段应浮现克制光学镀膜转场: $morphMidOpt", morphMidOpt in 0.08f..CameraMotionTokens.TRI_STATE_OPTICAL_PEAK_PROGRESS)
+
+        // 1:1 ↔ 3:4 取景框比例插值单调连续且边界精准
+        assertEquals(1.0f, CameraMotionTokens.computeInterpolatedViewfinderAspectRatio(0f), 0.0001f)
+        assertEquals(1.0f, CameraMotionTokens.computeInterpolatedViewfinderAspectRatio(0.15f), 0.0001f)
+        assertEquals(0.875f, CameraMotionTokens.computeInterpolatedViewfinderAspectRatio(0.50f), 0.005f)
+        assertEquals(0.75f, CameraMotionTokens.computeInterpolatedViewfinderAspectRatio(0.85f), 0.0001f)
+        assertEquals(0.75f, CameraMotionTokens.computeInterpolatedViewfinderAspectRatio(1.0f), 0.0001f)
+
+        // 机械光圈静止态严格归零
+        assertEquals(0f, CameraMotionTokens.computeMechanicalIrisClosure(1f, 0f), 0.0001f)
+        assertTrue("拍照快门触发时应驱动机械光圈闭合", CameraMotionTokens.computeMechanicalIrisClosure(1f, 0.95f) >= 0.95f)
+
+        // 4. DualFormCameraHost 集成、零分配 remember 缓存、静止态跳过与既有红线守护
+        val hostSrc = File("src/main/java/com/lifecamera/app/ui/camera/DualFormCameraHost.kt").readText()
+        assertTrue("DualFormCameraHost 必须 remember 缓存 OpticalLensTransitionShader", hostSrc.contains("val opticalLensShader = remember { OpticalLensTransitionShader.createRuntimeShaderOrNull() }"))
+        assertTrue("DualFormCameraHost 必须在静止态跳过 OpticalLensTransitionShader GPU 合成", hostSrc.contains("OpticalLensTransitionShader.IDLE_SKIP_THRESHOLD"))
+        assertTrue("DualFormCameraHost 必须集成 8 叶片机械光圈 IrisShutterOverlay", hostSrc.contains("IrisShutterOverlay("))
+        assertFalse("DualFormCameraHost 严禁使用 fadeIn/fadeOut/Crossfade", hostSrc.contains("fadeIn(") || hostSrc.contains("fadeOut(") || hostSrc.contains("Crossfade("))
+    }
 }
 
 /**
