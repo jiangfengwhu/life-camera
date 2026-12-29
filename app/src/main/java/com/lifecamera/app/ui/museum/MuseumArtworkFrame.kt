@@ -57,7 +57,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 博物馆画框材质变体（胡桃木 / 哑光黑胡桃 / 拉丝古铜）。
+ * 现代画廊画框材质变体（原木浅橡木 / 哑光炭黑 / 浅香槟雾银）。
  */
 enum class MuseumFrameStyle(
     val litFace: Color,
@@ -67,25 +67,25 @@ enum class MuseumFrameStyle(
     val miterSeam: Color,
 ) {
     WALNUT(
-        litFace = Color(0xFF7D5638),
-        midFace = Color(0xFF5D3C24),
-        shadeFace = Color(0xFF392314),
-        grainTint = Color(0xFF28160B),
-        miterSeam = Color(0xFF23130A),
+        litFace = Color(0xFFD6B995),
+        midFace = Color(0xFFC2A07A),
+        shadeFace = Color(0xFF9F7E59),
+        grainTint = Color(0xFF7D6040),
+        miterSeam = Color(0xFF8A6B49),
     ),
     MATTE_EBONY(
-        litFace = Color(0xFF3C3834),
-        midFace = Color(0xFF272421),
-        shadeFace = Color(0xFF171513),
-        grainTint = Color(0xFF0E0D0C),
-        miterSeam = Color(0xFF0A0908),
+        litFace = Color(0xFF3A3B3E),
+        midFace = Color(0xFF252629),
+        shadeFace = Color(0xFF18191B),
+        grainTint = Color(0xFF101113),
+        miterSeam = Color(0xFF0E0F11),
     ),
     BRUSHED_BRONZE(
-        litFace = Color(0xFFB8965A),
-        midFace = Color(0xFF8B6C3A),
-        shadeFace = Color(0xFF59421F),
-        grainTint = Color(0xFF3C2B12),
-        miterSeam = Color(0xFF33230E),
+        litFace = Color(0xFFE5DFD5),
+        midFace = Color(0xFFD1C9BC),
+        shadeFace = Color(0xFFB3AA9C),
+        grainTint = Color(0xFF8E8577),
+        miterSeam = Color(0xFF988F82),
     ),
 }
 
@@ -163,10 +163,10 @@ fun MuseumArtworkFrame(
                     drawOval(
                         brush = Brush.radialGradient(
                             colorStops = arrayOf(
-                                0.0f to Color(0xFF1F1B16).copy(alpha = 0.22f),
-                                0.48f to Color(0xFF1F1B16).copy(alpha = 0.14f),
-                                0.76f to Color(0xFF1F1B16).copy(alpha = 0.05f),
-                                0.92f to Color(0xFF1F1B16).copy(alpha = 0.012f),
+                                0.0f to Color(0xFF222428).copy(alpha = 0.16f),
+                                0.48f to Color(0xFF222428).copy(alpha = 0.10f),
+                                0.76f to Color(0xFF222428).copy(alpha = 0.036f),
+                                0.92f to Color(0xFF222428).copy(alpha = 0.009f),
                                 1.0f to Color.Transparent,
                             ),
                             center = Offset(ambientRx, ambientRy),
@@ -183,10 +183,10 @@ fun MuseumArtworkFrame(
                     val spreadX = t * 18.dp.toPx()
                     val spreadY = t * 20.dp.toPx()
                     val falloff = (1f - t) * (1f - t)
-                    val alpha = (0.008f + falloff * 0.068f).coerceIn(0f, 0.08f)
+                    val alpha = (0.006f + falloff * 0.052f).coerceIn(0f, 0.064f)
                     val corner = (6f + t * 16f).dp.toPx()
                     drawRoundRect(
-                        color = Color(0xFF1F1B16).copy(alpha = alpha),
+                        color = Color(0xFF222428).copy(alpha = alpha),
                         topLeft = Offset(
                             x = shadowShiftX * t - spreadX * 0.42f,
                             y = shadowShiftY * t - spreadY * 0.18f,
@@ -198,7 +198,7 @@ fun MuseumArtworkFrame(
 
                 // 1C. 贴墙近距接触影（AO 紧贴画框四周背缘）
                 drawRoundRect(
-                    color = Color(0xFF1B1713).copy(alpha = 0.22f),
+                    color = Color(0xFF1E2024).copy(alpha = 0.16f),
                     topLeft = Offset(-1.2.dp.toPx(), 2.5.dp.toPx()),
                     size = Size(w + 2.4.dp.toPx(), h + 3.dp.toPx()),
                     cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
@@ -325,7 +325,7 @@ fun MuseumArtworkFrame(
             drawLine(frameStyle.miterSeam.copy(alpha = 0.72f), Offset(0f, h), Offset(framePx, h - framePx), seamStroke)
             drawLine(frameStyle.miterSeam.copy(alpha = 0.72f), Offset(w, h), Offset(w - framePx, h - framePx), seamStroke)
 
-            // === 层 3：极细拉丝黄铜内衬线（Brass Inner Fillet） ===
+            // === 层 3：极细浅香槟银内衬线（Gallery Inner Fillet） ===
             val filletLeft = framePx
             val filletTop = framePx
             val filletW = w - framePx * 2f
@@ -333,10 +333,10 @@ fun MuseumArtworkFrame(
             drawRect(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color(0xFFE0C68B),
-                        Color(0xFFB59352),
-                        Color(0xFF836734),
-                        Color(0xFFD5B675),
+                        Color(0xFFF2ECE0),
+                        Color(0xFFE0D7C8),
+                        Color(0xFFCFC6B8),
+                        Color(0xFFECE6DA),
                     ),
                     start = Offset(filletLeft, filletTop),
                     end = Offset(filletLeft + filletW, filletTop + filletH),
@@ -345,14 +345,14 @@ fun MuseumArtworkFrame(
                 size = Size(filletW, filletH),
             )
 
-            // === 层 4：博物馆级无酸棉纸卡纸（AGSL PaperFiberShader 无酸棉纸纤维肌理） ===
+            // === 层 4：清爽奶白艺术画册卡纸（AGSL PaperFiberShader 现代棉纸肌理） ===
             val matLeft = filletLeft + filletPx
             val matTop = filletTop + filletPx
             val matW = (filletW - filletPx * 2f).coerceAtLeast(1f)
             val matH = (filletH - filletPx * 2f).coerceAtLeast(1f)
             matPaperShader.setFloatUniform("uResolution", matW, matH)
             matPaperShader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
-            matPaperShader.setFloatUniform("uWarmth", 0.22f)
+            matPaperShader.setFloatUniform("uWarmth", 0.06f)
             matPaperShader.setFloatUniform("uDeboss", 0.0f)
             translate(left = matLeft, top = matTop) {
                 drawRect(
@@ -363,24 +363,24 @@ fun MuseumArtworkFrame(
             // 外框投射到卡纸顶缘与左缘的极柔和内槽影
             drawRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFF2B241C).copy(alpha = 0.16f), Color.Transparent),
+                    colors = listOf(Color(0xFF26282C).copy(alpha = 0.10f), Color.Transparent),
                     startY = matTop,
-                    endY = matTop + 6.dp.toPx(),
+                    endY = matTop + 5.dp.toPx(),
                 ),
                 topLeft = Offset(matLeft, matTop),
-                size = Size(matW, 6.dp.toPx()),
+                size = Size(matW, 5.dp.toPx()),
             )
             drawRect(
                 brush = Brush.horizontalGradient(
-                    colors = listOf(Color(0xFF2B241C).copy(alpha = 0.08f), Color.Transparent),
+                    colors = listOf(Color(0xFF26282C).copy(alpha = 0.05f), Color.Transparent),
                     startX = matLeft,
-                    endX = matLeft + 4.dp.toPx(),
+                    endX = matLeft + 3.5.dp.toPx(),
                 ),
                 topLeft = Offset(matLeft, matTop),
-                size = Size(4.dp.toPx(), matH),
+                size = Size(3.5.dp.toPx(), matH),
             )
 
-            // === 层 5：45° 斜切卡纸内窗倒角（上/左微暗、下/右微亮，营造深陷景深） ===
+            // === 层 5：45° 斜切卡纸内窗倒角（清透奶白微立体景深） ===
             val winOutL = matLeft + matLeftPx
             val winOutT = matTop + matTopPx
             val winOutR = matLeft + matW - matLeftPx
@@ -391,7 +391,7 @@ fun MuseumArtworkFrame(
             val winInR = winOutR - bevelPx
             val winInB = winOutB - bevelPx
 
-            // 上斜切面（背光微暗）
+            // 上斜切面（轻柔微暗）
             drawPath(
                 path = Path().apply {
                     moveTo(winOutL, winOutT)
@@ -400,9 +400,9 @@ fun MuseumArtworkFrame(
                     lineTo(winInL, winInT)
                     close()
                 },
-                color = Color(0xFFCDC5B6),
+                color = Color(0xFFE6E3DC),
             )
-            // 左斜切面（偏暗）
+            // 左斜切面（轻柔微暗）
             drawPath(
                 path = Path().apply {
                     moveTo(winOutL, winOutT)
@@ -411,9 +411,9 @@ fun MuseumArtworkFrame(
                     lineTo(winOutL, winOutB)
                     close()
                 },
-                color = Color(0xFFDAD3C5),
+                color = Color(0xFFEEECE6),
             )
-            // 下斜切面（受顶置射灯照亮，最亮）
+            // 下斜切面（受日光柔和照亮）
             drawPath(
                 path = Path().apply {
                     moveTo(winOutL, winOutB)
@@ -422,7 +422,7 @@ fun MuseumArtworkFrame(
                     lineTo(winOutR, winOutB)
                     close()
                 },
-                color = Color(0xFFFFFDF8),
+                color = Color(0xFFFFFFFF),
             )
             // 右斜切面（微亮）
             drawPath(
@@ -433,7 +433,7 @@ fun MuseumArtworkFrame(
                     lineTo(winInR, winInT)
                     close()
                 },
-                color = Color(0xFFF6F2E8),
+                color = Color(0xFFFAF9F6),
             )
         }
 
@@ -452,7 +452,7 @@ fun MuseumArtworkFrame(
             if (record != null) {
                 AsyncImage(
                     model = File(record.photoPath),
-                    contentDescription = "博物馆装裱展品",
+                    contentDescription = "相框照片",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -503,37 +503,36 @@ fun MuseumArtworkFrame(
 }
 
 /**
- * 空展厅态亚麻画布肌理与策展引导（严格零内置样片）。
+ * 空展厅态清透奶白画布与极简取景引导（严格零内置样片）。
  */
 @Composable
 private fun EmptyLinenCanvas(modifier: Modifier = Modifier) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.background(Color(0xFFEAE3D5)),
+        modifier = modifier.background(Color(0xFFF6F5F1)),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val step = 5.5.dp.toPx()
-            val warpColor = Color(0xFFCBBFA9).copy(alpha = 0.32f)
-            val weftColor = Color(0xFFF8F4EB).copy(alpha = 0.45f)
-            var x = 0f
-            while (x < size.width) {
-                drawLine(warpColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 0.7.dp.toPx())
-                x += step
-            }
-            var y = 0f
+            val step = 14.dp.toPx()
+            val dotColor = Color(0xFFD2D0C8).copy(alpha = 0.42f)
+            var y = step
             while (y < size.height) {
-                drawLine(weftColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 0.7.dp.toPx())
+                var x = step
+                while (x < size.width) {
+                    drawCircle(dotColor, radius = 0.75.dp.toPx(), center = Offset(x, y))
+                    x += step
+                }
                 y += step
             }
-            // 中央极简哑金挂画十字准星
+            // 中央极简现代取景准星 + 日光橘小圆点
             val cx = size.width * 0.5f
             val cy = size.height * 0.36f
-            val arm = 12.dp.toPx()
-            val stroke = 1.1.dp.toPx()
-            val accent = Color(0xFF8C7346).copy(alpha = 0.52f)
-            drawCircle(accent, radius = 18.dp.toPx(), center = Offset(cx, cy), style = Stroke(width = stroke))
+            val arm = 10.dp.toPx()
+            val stroke = 1.2.dp.toPx()
+            val accent = Color(0xFF9A9892).copy(alpha = 0.55f)
+            drawCircle(accent, radius = 19.dp.toPx(), center = Offset(cx, cy), style = Stroke(width = stroke))
             drawLine(accent, Offset(cx - arm * 0.5f, cy), Offset(cx + arm * 0.5f, cy), stroke, cap = StrokeCap.Round)
             drawLine(accent, Offset(cx, cy - arm * 0.5f), Offset(cx, cy + arm * 0.5f), stroke, cap = StrokeCap.Round)
+            drawCircle(Color(0xFFFF6B3D), radius = 2.6.dp.toPx(), center = Offset(cx + 13.5.dp.toPx(), cy - 13.5.dp.toPx()))
         }
 
         Column(
@@ -543,21 +542,19 @@ private fun EmptyLinenCanvas(modifier: Modifier = Modifier) {
         ) {
             Spacer(modifier = Modifier.height(54.dp))
             Text(
-                text = "展墙虚位以待",
-                color = Color(0xFF4A4033),
-                fontFamily = LifeFonts.DisplaySerif,
+                text = "照片墙还空着呢",
+                color = Color(0xFF2C2C2E),
                 fontWeight = FontWeight.Medium,
                 fontSize = 15.sp,
-                letterSpacing = 2.0.sp,
+                letterSpacing = 0.6.sp,
                 textAlign = TextAlign.Center,
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "轻触顶部下拉，定格今日展品",
-                color = Color(0xFF7B6F5F),
-                fontFamily = LifeFonts.DisplaySerif,
+                text = "下拉屏幕，马上拍一张吧 ✨",
+                color = Color(0xFF8A8884),
                 fontSize = 12.sp,
-                letterSpacing = 0.8.sp,
+                letterSpacing = 0.3.sp,
                 textAlign = TextAlign.Center,
             )
         }
@@ -565,9 +562,9 @@ private fun EmptyLinenCanvas(modifier: Modifier = Modifier) {
 }
 
 /**
- * 黄铜展品铭牌（MuseumBrassPlaque）：
- * - 位于画框正下方居中，拉丝黄铜底板 + 四角微铆钉 + 等宽展品信息（如 `2026.12.29 · 35MM · FUJI`）
- * - 右侧嵌一枚 1:1 正圆 3D PBR `MedallionCoin`（仅在存在关联徽章时展示，严禁出现 `/100`）
+ * 现代画廊奶白亚克力照片铭牌（MuseumBrassPlaque）：
+ * - 位于画框正下方居中，清爽奶白亚克力/浅香槟细边质感 + 极简多巴胺微色点 + 等宽胶片信息（如 `2026.12.29 · 35MM`）
+ * - 右侧嵌一枚 1:1 正圆 3D PBR `MedallionCoin`（仅在存在关联徽章时展示）
  */
 @Composable
 fun MuseumBrassPlaque(
@@ -579,7 +576,7 @@ fun MuseumBrassPlaque(
 ) {
     val plaqueText = remember(record?.id, record?.stampText, record?.timestampMillis) {
         if (record == null) {
-            "GALLERY · 静候首幅典藏"
+            "PHOTO WALL · 等你来挂满"
         } else if (record.stampText.isNotBlank()) {
             record.stampText
         } else {
@@ -588,7 +585,7 @@ fun MuseumBrassPlaque(
         }
     }
 
-    val plaqueShape = RoundedCornerShape(4.dp)
+    val plaqueShape = RoundedCornerShape(12.dp)
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -596,93 +593,63 @@ fun MuseumBrassPlaque(
         modifier = modifier
             .clip(plaqueShape)
             .drawBehind {
-                // 墙面微弱压影
+                // 清爽柔光悬浮底影
                 drawRoundRect(
-                    color = Color(0xFF201A12).copy(alpha = 0.24f),
+                    color = Color(0xFF202226).copy(alpha = 0.08f),
                     topLeft = Offset(0f, 2.dp.toPx()),
                     size = size,
-                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                    cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
                 )
-                // 拉丝黄铜渐变底板
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFFDEC183),
-                            Color(0xFFC5A25E),
-                            Color(0xFFD4B574),
-                            Color(0xFF9F7E41),
-                        ),
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width, size.height),
-                    ),
-                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                )
-                // 横向极细拉丝金属纹
-                val lineStep = 2.4.dp.toPx()
-                var ly = lineStep
-                while (ly < size.height) {
-                    drawLine(
-                        color = Color(0xFF5D461E).copy(alpha = 0.08f),
-                        start = Offset(2.dp.toPx(), ly),
-                        end = Offset(size.width - 2.dp.toPx(), ly),
-                        strokeWidth = 0.6.dp.toPx(),
-                    )
-                    ly += lineStep
-                }
-                // 顶缘受光高光与外缘细腻暗金边
+                // 轻透奶白亚克力渐变底板
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFFFFF2CF).copy(alpha = 0.72f),
-                            Color(0xFF7B5E2A).copy(alpha = 0.65f),
+                            Color(0xFFFFFFFF).copy(alpha = 0.96f),
+                            Color(0xFFFAF8F4).copy(alpha = 0.94f),
+                        ),
+                        startY = 0f,
+                        endY = size.height,
+                    ),
+                    cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
+                )
+                // 精致浅香槟银描边
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.95f),
+                            Color(0xFFE3DDD2),
                         ),
                     ),
-                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                    cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx()),
                     style = Stroke(width = 1.dp.toPx()),
                 )
-                // 四角微铆钉
-                val rivetInset = 5.5.dp.toPx()
-                val rivetR = 1.55.dp.toPx()
-                val corners = listOf(
-                    Offset(rivetInset, rivetInset),
-                    Offset(size.width - rivetInset, rivetInset),
-                    Offset(rivetInset, size.height - rivetInset),
-                    Offset(size.width - rivetInset, size.height - rivetInset),
-                )
-                corners.forEach { c ->
-                    drawCircle(
-                        color = Color(0xFF59421B).copy(alpha = 0.72f),
-                        radius = rivetR + 0.5.dp.toPx(),
-                        center = Offset(c.x, c.y + 0.4.dp.toPx()),
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color(0xFFFFF4D6), Color(0xFF9B7A3E)),
-                            center = Offset(c.x - rivetR * 0.35f, c.y - rivetR * 0.35f),
-                            radius = rivetR * 1.3f,
-                        ),
-                        radius = rivetR,
-                        center = c,
-                    )
-                }
             }
             .padding(
-                start = 15.dp,
-                end = if (moment != null) 11.dp else 15.dp,
-                top = 7.dp,
-                bottom = 7.dp,
+                start = 14.dp,
+                end = if (moment != null) 10.dp else 14.dp,
+                top = 8.dp,
+                bottom = 8.dp,
             ),
     ) {
+        // 极简多巴胺胶片微色点（日光橘 / 淡薄荷）
+        Canvas(modifier = Modifier.size(6.dp)) {
+            drawCircle(
+                color = if (moment != null) Color(0xFFFF6B3D) else Color(0xFF6BCBB8),
+                radius = size.minDimension * 0.5f,
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+
         Column(
-            horizontalAlignment = if (moment != null) Alignment.Start else Alignment.CenterHorizontally,
+            horizontalAlignment = Alignment.Start,
         ) {
             Text(
                 text = plaqueText,
-                color = Color(0xFF2B2010),
+                color = Color(0xFF222224),
                 fontFamily = LifeFonts.TechMono,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 11.sp,
-                letterSpacing = 0.8.sp,
+                letterSpacing = 0.7.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -698,11 +665,10 @@ fun MuseumBrassPlaque(
                 Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = subtitle,
-                    color = Color(0xFF4B391C),
-                    fontFamily = LifeFonts.DisplaySerif,
+                    color = Color(0xFF72706B),
                     fontWeight = FontWeight.Medium,
                     fontSize = 11.sp,
-                    letterSpacing = 0.6.sp,
+                    letterSpacing = 0.3.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -716,7 +682,7 @@ fun MuseumBrassPlaque(
                 tiltX = tiltX,
                 tiltY = tiltY,
                 elevationDp = 4f,
-                modifier = Modifier.size(34.dp),
+                modifier = Modifier.size(32.dp),
             )
         }
     }

@@ -192,7 +192,7 @@ fun SceneBadgeCeremonyOverlay(
 
         delay(680L)
 
-        // Phase 3（920ms+）：稀有度胶囊、场景铭文与底部「收入徽章匣」按钮错峰弹簧落位，开放 3D 把玩
+        // Phase 3（920ms+）：稀有度胶囊、场景文案与底部「收下这枚！」按钮错峰弹簧落位，开放 3D 把玩
         launch {
             plaqueAnim.animateTo(
                 targetValue = 1f,
@@ -326,12 +326,11 @@ fun SceneBadgeCeremonyOverlay(
                 },
         ) {
             Text(
-                text = "场景印记入馆",
-                color = rarity.sparkleColor.copy(alpha = 0.86f),
-                fontFamily = LifeFonts.DisplaySerif,
-                fontWeight = FontWeight.Medium,
-                fontSize = 12.sp,
-                letterSpacing = 3.2.sp,
+                text = "解锁新徽章啦 ✨",
+                color = rarity.sparkleColor.copy(alpha = 0.94f),
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                letterSpacing = 1.2.sp,
             )
         }
 
@@ -514,21 +513,20 @@ fun SceneBadgeCeremonyOverlay(
             Text(
                 text = scene.title,
                 color = Color(0xFFFAF6EE),
-                fontFamily = LifeFonts.DisplaySerif,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 fontSize = 28.sp,
-                letterSpacing = 3.0.sp,
+                letterSpacing = 1.2.sp,
                 textAlign = TextAlign.Center,
             )
             if (scene.subtitle.isNotBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = scene.subtitle,
-                    color = rarity.highlightRim.copy(alpha = 0.78f),
+                    color = rarity.highlightRim.copy(alpha = 0.82f),
                     fontFamily = LifeFonts.TechMono,
                     fontWeight = FontWeight.Medium,
                     fontSize = 11.sp,
-                    letterSpacing = 2.0.sp,
+                    letterSpacing = 1.6.sp,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -537,12 +535,11 @@ fun SceneBadgeCeremonyOverlay(
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = scene.poeticInscription,
-                    color = Color(0xFFDCD5C9),
-                    fontFamily = LifeFonts.DisplaySerif,
+                    color = Color(0xFFEBE5DA),
                     fontWeight = FontWeight.Normal,
                     fontSize = 14.sp,
                     lineHeight = 23.sp,
-                    letterSpacing = 0.8.sp,
+                    letterSpacing = 0.4.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
@@ -550,15 +547,14 @@ fun SceneBadgeCeremonyOverlay(
 
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "轻划徽章可 360° 正反面把玩",
-                color = Color(0xFF9E968A),
-                fontFamily = LifeFonts.DisplaySerif,
+                text = "划一划可以 360° 转着看哦",
+                color = Color(0xFFB7B0A4),
                 fontSize = 11.sp,
-                letterSpacing = 1.0.sp,
+                letterSpacing = 0.6.sp,
             )
         }
 
-        // 5. 底部「收入徽章匣」稀有度镶边立体按钮（始终常驻布局，自适应深浅文字高对比度）
+        // 5. 底部「收下这枚！」稀有度镶边立体按钮（始终常驻布局，自适应深浅文字高对比度）
         val pBtn = buttonAnim.value.coerceIn(0f, 1.15f)
         val buttonTextColor = when (rarity) {
             BadgeRarity.UNCOMMON, BadgeRarity.RARE, BadgeRarity.ARTIFACT -> rarity.sparkleColor
@@ -610,12 +606,11 @@ fun SceneBadgeCeremonyOverlay(
                     .padding(horizontal = 36.dp, vertical = 14.dp),
             ) {
                 Text(
-                    text = "收入徽章匣",
+                    text = "收下这枚！",
                     color = buttonTextColor,
-                    fontFamily = LifeFonts.DisplaySerif,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
-                    letterSpacing = 2.4.sp,
+                    letterSpacing = 1.0.sp,
                 )
             }
         }
