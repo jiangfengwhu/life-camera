@@ -14,6 +14,8 @@ import com.lifecamera.app.shaders.FocusGearRingShader
 import com.lifecamera.app.shaders.KnurledCylinderWheelShader
 import com.lifecamera.app.shaders.MedallionShader
 import com.lifecamera.app.shaders.MetalFinish
+import com.lifecamera.app.shaders.MuseumSpotlightShader
+import com.lifecamera.app.shaders.OpticalLensTransitionShader
 import com.lifecamera.app.shaders.PageCurlShader
 import com.lifecamera.app.shaders.PaperFiberShader
 import com.lifecamera.app.shaders.WalnutDeskShader
@@ -568,20 +570,26 @@ class LifeCameraUnitTest {
                 navBarBottomDp = navBarBottom,
             )
 
-            // 1. Pico 三联按钮中心 Y 严格同轴共线（0dp 偏差）
+            // 1. 半屏朱红 Pico 机身高度严格位于 50%–54% H 区间（默认 52% H）
+            val picoHeightRatio = m.picoBodyHeightDp.value / screenH.value
+            assertTrue("半屏 Pico 机身高度占比应在 0.50..0.54，实际=$picoHeightRatio", picoHeightRatio in 0.50f..0.54f)
+
+            // 2. Pico 三联按钮中心 Y 严格同轴共线（0dp 偏差）
             val sideButtonRowCenterY = m.picoControlRowTopYDp + m.picoShutterDiameterDp * 0.5f
             assertEquals(m.picoShutterCenterYDp.value, sideButtonRowCenterY.value, 0.001f)
 
-            // 2. Pico 顶部光学黑框紧贴状态栏下方 ~10dp，宽 68-70% W，内玻璃 50% W
-            assertEquals((statusBarTop + 10.dp).value, m.picoTopPaddingDp.value, 0.001f)
-            assertEquals(screenW.value * 0.69f, m.picoOuterBezelDp.value, 0.01f)
-            assertEquals(screenW.value * 0.50f, m.picoInnerGlassDp.value, 0.01f)
+            // 3. Pico 顶部光学黑框紧贴状态栏下方 ~6dp，外框 48–52% W，内活体玻璃 38–42% W
+            assertEquals((statusBarTop + 6.dp).value, m.picoTopPaddingDp.value, 0.001f)
+            val outerWidthRatio = m.picoOuterBezelDp.value / screenW.value
+            val innerWidthRatio = m.picoInnerGlassDp.value / screenW.value
+            assertTrue("半屏 Pico 外框占比应在 0.48..0.52 W，实际=$outerWidthRatio", outerWidthRatio in 0.48f..0.52f)
+            assertTrue("半屏 Pico 内玻璃占比应在 0.38..0.42 W，实际=$innerWidthRatio", innerWidthRatio in 0.38f..0.42f)
 
-            // 3. Pro 顶部操控甲板底沿与 3:4 取景框顶沿恒定保留 12-16dp 黑曜石呼吸缝隙
+            // 4. Pro 顶部操控甲板底沿与 3:4 取景框顶沿恒定保留 12-16dp 黑曜石呼吸缝隙
             val topGap = (m.proViewfinderTopDp - m.proTopDeckBottomYDp).value
             assertTrue("顶部控件与取景框缝隙应在 12..16dp 内，实际=$topGap", topGap in 12f..16f)
 
-            // 4. Pro 紫色 3D 滚轮饱满高度（82-92dp）与陶瓷白快门直径（39-41% W，上限 164dp）
+            // 5. Pro 紫色 3D 滚轮饱满高度（82-92dp）与陶瓷白快门直径（39-41% W，上限 164dp）
             assertTrue(m.proPurpleWheelHeightDp.value in 82f..92f)
             assertTrue(m.proShutterDiameterDp.value <= 164f)
             assertEquals(
@@ -590,5 +598,29 @@ class LifeCameraUnitTest {
                 0.01f,
             )
         }
+    }
+
+    @Test
+    fun museumSpotlightAndOpticalLensAgslShadersFollowContracts() {
+        val spotlightSrc = MuseumSpotlightShader.SOURCE
+        assertTrue(spotlightSrc.contains("uniform float2 uResolution;"))
+        assertTrue(spotlightSrc.contains("uniform float uTime;"))
+        assertTrue(spotlightSrc.contains("uniform float2 uTilt;"))
+        assertTrue(spotlightSrc.contains("uniform float uDimAmount;"))
+        assertTrue(spotlightSrc.contains("half4 main(float2"))
+        // 石灰泥基底、挂画轨、护墙板与浮尘逻辑均应存在
+        assertTrue(spotlightSrc.contains("dustLayer"))
+        assertTrue(spotlightSrc.contains("conicalBeam"))
+
+        val lensSrc = OpticalLensTransitionShader.SOURCE
+        assertTrue(lensSrc.contains("uniform shader uContent;"))
+        assertTrue(lensSrc.contains("uniform float2 uResolution;"))
+        assertTrue(lensSrc.contains("uniform float uProgress;"))
+        assertTrue(lensSrc.contains("uniform float uDirection;"))
+        assertTrue(lensSrc.contains("half4 main(float2"))
+        // 桶形畸变、横向色散、八角光圈叶片契约
+        assertTrue(lensSrc.contains("octagonalIrisRadius"))
+        assertTrue(lensSrc.contains("barrelK"))
+        assertTrue(lensSrc.contains("caOffset"))
     }
 }

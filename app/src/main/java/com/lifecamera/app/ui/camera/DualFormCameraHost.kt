@@ -438,10 +438,6 @@ fun DualFormCameraHost(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
-                // 严格消费全屏触摸事件，防止穿透至桌面工作台
-                detectTapGestures { }
-            }
             .pointerInput(cameraMode) {
                 // 双指捏合/外扩连续驱动 proExpandAnim（仅在 2 指以上按下时消费，不干扰单指交互）
                 awaitEachGesture {
@@ -474,14 +470,6 @@ fun DualFormCameraHost(
                         }
                     }
                 }
-            }
-            .graphicsLayer {
-                cameraDistance = 16f * density
-                val openP = picoOpenAnim.value.coerceIn(0f, 1.05f)
-                val s = 0.90f + 0.10f * openP
-                scaleX = s
-                scaleY = s
-                translationY = (1f - openP) * size.height * 0.92f
             },
     ) {
         val screenW = maxWidth
@@ -490,19 +478,25 @@ fun DualFormCameraHost(
         val statusBarTopDp = with(localDensity) { WindowInsets.statusBars.getTop(this).toDp() }
         val navBarBottomDp = with(localDensity) { WindowInsets.navigationBars.getBottom(this).toDp() }
 
-        // ================= 精确几何坐标计算（Pico 1:1 与 Pro 3:4 连续插值基准） =================
+        // ================= 精确几何坐标计算（半屏朱红 Pico 52% H 与全屏 Pro 3:4 连续插值基准） =================
         val layoutMetrics = computeDualFormLayoutMetrics(
             screenW = screenW,
             screenH = screenH,
             statusBarTopDp = statusBarTopDp,
             navBarBottomDp = navBarBottomDp,
         )
+        val picoBodyHeightDp = layoutMetrics.picoBodyHeightDp
         val picoOuterBezelDp = layoutMetrics.picoOuterBezelDp
         val picoInnerGlassDp = layoutMetrics.picoInnerGlassDp
         val picoShutterDiameterDp = layoutMetrics.picoShutterDiameterDp
         val picoTopPaddingDp = layoutMetrics.picoTopPaddingDp
         val picoShutterCenterYDp = layoutMetrics.picoShutterCenterYDp
         val picoControlRowTopYDp = layoutMetrics.picoControlRowTopYDp
+        val picoBottomHandleHeightDp = layoutMetrics.picoBottomHandleHeightDp
+
+        val picoBodyHeightPx = with(localDensity) { picoBodyHeightDp.toPx() }
+        val screenHPx = with(localDensity) { screenH.toPx() }
+        val picoControlRowTopYPx = with(localDensity) { picoControlRowTopYDp.toPx() }
 
         val proViewfinderWidthDp = layoutMetrics.proViewfinderWidthDp
         val proShutterDiameterDp = layoutMetrics.proShutterDiameterDp
@@ -513,9 +507,107 @@ fun DualFormCameraHost(
         val proViewfinderTopDp = layoutMetrics.proViewfinderTopDp
         val proShutterCenterYDp = layoutMetrics.proShutterCenterYDp
 
+        // 下半屏透明博物馆展厅交互层（仅在半屏 Pico 态激活：点击下半屏或向上滑动流畅收起 Pico Cam）
+        if (isPicoInteractive && proExpandAnim.value < 0.08f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height((screenH - picoBodyHeightDp).coerceAtLeast(1.dp))
+                    .align(Alignment.BottomCenter)
+                    .pointerInput(onClose) {
+                        detectTapGestures {
+                            if (!session.isCapturing) {
+                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                onClose()
+                            }
+                        }
+                    }
+                    .pointerInput(onClose) {
+                        var upDragY = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { upDragY = 0f },
+                            onVerticalDrag = { _, dragAmount ->
+                                if (dragAmount < 0f) upDragY += dragAmount
+                            },
+                            onDragEnd = {
+                                if (upDragY < -75f && !session.isCapturing) {
+                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                    onClose()
+                                }
+                                upDragY = 0f
+                            },
+                            onDragCancel = { upDragY = 0f },
+                        )
+                    },
+            )
+        }
+
+        // 顶部下拉整体相机滑出容器（openP = 0f 时收于顶部屏外，openP = 1f 时停靠上半屏 52% H）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    cameraDistance = 16f * density
+                    val openP = picoOpenAnim.value.coerceIn(0f, 1.04f)
+                    val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+                    // 仅在 Pico 半屏阶段随顶部下拉位移动画；进入 Pro 全屏后锚定 0
+                    translationY = -(1f - openP) * picoBodyHeightPx * (1f - morphP)
+                },
+        ) {
+        // 半屏朱红机身底部厚重立体落影（停靠于上半屏底沿下方，展开全屏 Pro 时平滑退去）
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height((picoBodyHeightDp + 38.dp).coerceAtMost(screenH))
+                .align(Alignment.TopCenter),
+        ) {
+            val shadowVis = (1f - CameraMotionTokens.clamshellSplitProgress(proExpandAnim.value)).coerceIn(0f, 1f)
+            if (shadowVis > 0.01f) {
+                val cornerPx = 28.dp.toPx()
+                val bodyH = picoBodyHeightPx
+                for (layer in 3 downTo 1) {
+                    val dy = layer * 6.5.dp.toPx()
+                    val alpha = (0.12f * (4 - layer) * shadowVis).coerceIn(0f, 0.36f)
+                    drawRoundRect(
+                        color = Color(0xFF1E0B09).copy(alpha = alpha),
+                        topLeft = Offset(4.dp.toPx(), dy),
+                        size = Size(size.width - 8.dp.toPx(), bodyH),
+                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                    )
+                }
+            }
+        }
+
         // =========================================================================
-        // 层 1（底层）：(Not Boring) Camera CNC 黑曜石甲板（#1F1C20，scale 0.96 → 1.0 抬升）
+        // 层 1（底层）：(Not Boring) Camera CNC 黑曜石甲板（#1F1C20）
+        // 仅在向全屏专业机身形变展开（proExpandAnim > 0.005f）时呈现，确保半屏 Pico 态下半屏完全透出博物馆展厅
         // =========================================================================
+        val proDeckClipShape = remember(picoBodyHeightPx) {
+            object : Shape {
+                override fun createOutline(
+                    size: Size,
+                    layoutDirection: LayoutDirection,
+                    density: Density,
+                ): Outline {
+                    val p = proExpandAnim.value.coerceIn(0f, 1f)
+                    val curH = CameraMotionTokens.lerp(picoBodyHeightPx, size.height, p)
+                    val cornerPx = with(density) { CameraMotionTokens.lerp(28f, 0f, p).dp.toPx() }
+                    return Outline.Rounded(
+                        RoundRect(
+                            left = 0f,
+                            top = 0f,
+                            right = size.width,
+                            bottom = curH,
+                            topLeftCornerRadius = CornerRadius.Zero,
+                            topRightCornerRadius = CornerRadius.Zero,
+                            bottomLeftCornerRadius = CornerRadius(cornerPx, cornerPx),
+                            bottomRightCornerRadius = CornerRadius(cornerPx, cornerPx),
+                        ),
+                    )
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -524,6 +616,9 @@ fun DualFormCameraHost(
                     val s = 0.96f + 0.04f * p
                     scaleX = s
                     scaleY = s
+                    clip = true
+                    shape = proDeckClipShape
+                    alpha = if (p > 0.005f) 1f else 0f
                 }
                 .background(ProPalette.ObsidianBody)
                 .drawBehind {
@@ -756,25 +851,48 @@ fun DualFormCameraHost(
                     )
                 }
                 .statusBarsPadding()
-                .pointerInput(isPicoInteractive, onClose) {
+                .pointerInput(isPicoInteractive, onClose, onExpandToPro) {
                     if (!isPicoInteractive) return@pointerInput
                     detectVerticalDragGestures(
                         onDragStart = { swipeDragY = 0f },
                         onVerticalDrag = { _, dragAmount ->
-                            if (dragAmount > 0f) swipeDragY += dragAmount
+                            swipeDragY += dragAmount
+                            if (swipeDragY > 0f && !session.isCapturing) {
+                                // 继续向下拖拽实时联动全屏专业机身形变
+                                val expandP = (swipeDragY / (screenHPx * 0.40f)).coerceIn(0f, 1f)
+                                scope.launch { proExpandAnim.snapTo(expandP) }
+                            }
                         },
                         onDragEnd = {
-                            if (swipeDragY > 140f && !session.isCapturing) {
-                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                onClose()
+                            if (!session.isCapturing) {
+                                when {
+                                    swipeDragY < -90f -> {
+                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                        onClose()
+                                    }
+                                    proExpandAnim.value >= 0.24f || swipeDragY > 140f -> {
+                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                        onExpandToPro()
+                                    }
+                                    else -> {
+                                        scope.launch {
+                                            proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
+                                        }
+                                    }
+                                }
                             }
                             swipeDragY = 0f
                         },
-                        onDragCancel = { swipeDragY = 0f },
+                        onDragCancel = {
+                            swipeDragY = 0f
+                            scope.launch {
+                                proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
+                            }
+                        },
                     )
                 },
         ) {
-            // 左上角深栗红凹印返回微标
+            // 左上角深栗红凹印向上收起微标
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -795,9 +913,9 @@ fun DualFormCameraHost(
                 Canvas(modifier = Modifier.size(16.dp)) {
                     val sw = 1.8.dp.toPx()
                     val path = Path().apply {
-                        moveTo(size.width * 0.2f, size.height * 0.35f)
-                        lineTo(size.width * 0.5f, size.height * 0.68f)
-                        lineTo(size.width * 0.8f, size.height * 0.35f)
+                        moveTo(size.width * 0.2f, size.height * 0.65f)
+                        lineTo(size.width * 0.5f, size.height * 0.32f)
+                        lineTo(size.width * 0.8f, size.height * 0.65f)
                     }
                     drawPath(
                         path = path,
@@ -808,26 +926,82 @@ fun DualFormCameraHost(
             }
         }
 
-        // 2B. 下片朱红外壳（顶沿严格锚定至 picoControlRowTopYDp，携暗梅托盘 #2D1C27 与左右键向下翻折滑出 rotationX = -12°）
+        // 2B. 下片半屏朱红外壳（顶沿严格锚定至 picoControlRowTopYDp，底沿带 28.dp 实体大圆角，无暗梅托盘）
+        val picoBottomShellHeightDp = (picoBodyHeightDp - picoControlRowTopYDp).coerceAtLeast(1.dp)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height((screenH - picoControlRowTopYDp).coerceAtLeast(1.dp))
-                .align(Alignment.BottomCenter)
+                .height(picoBottomShellHeightDp)
+                .align(Alignment.TopCenter)
                 .graphicsLayer {
                     cameraDistance = 14f * density
                     transformOrigin = TransformOrigin(0.5f, 0f)
                     val splitP = CameraMotionTokens.clamshellSplitProgress(proExpandAnim.value)
-                    translationY = splitP * size.height * 1.18f
+                    translationY = picoControlRowTopYPx + splitP * (screenHPx - picoControlRowTopYPx) * 1.15f
                     rotationX = -12f * splitP
                 }
-                .background(PicoPalette.BodyVermilion),
+                .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+                .background(PicoPalette.BodyVermilion)
+                .drawBehind {
+                    // 机身底沿细微受光/暗红倒角边缘，增强实体外壳厚度感
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                PicoPalette.DeepShadowRed.copy(alpha = 0.26f),
+                            ),
+                            startY = size.height - 14.dp.toPx(),
+                            endY = size.height,
+                        ),
+                        topLeft = Offset(0f, size.height - 14.dp.toPx()),
+                        size = Size(size.width, 14.dp.toPx()),
+                    )
+                }
+                .pointerInput(isPicoInteractive, onClose, onExpandToPro) {
+                    if (!isPicoInteractive) return@pointerInput
+                    detectVerticalDragGestures(
+                        onDragStart = { swipeDragY = 0f },
+                        onVerticalDrag = { _, dragAmount ->
+                            swipeDragY += dragAmount
+                            if (swipeDragY > 0f && !session.isCapturing) {
+                                val expandP = (swipeDragY / (screenHPx * 0.40f)).coerceIn(0f, 1f)
+                                scope.launch { proExpandAnim.snapTo(expandP) }
+                            }
+                        },
+                        onDragEnd = {
+                            if (!session.isCapturing) {
+                                when {
+                                    swipeDragY < -85f -> {
+                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                        onClose()
+                                    }
+                                    proExpandAnim.value >= 0.24f || swipeDragY > 130f -> {
+                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                        onExpandToPro()
+                                    }
+                                    else -> {
+                                        scope.launch {
+                                            proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
+                                        }
+                                    }
+                                }
+                            }
+                            swipeDragY = 0f
+                        },
+                        onDragCancel = {
+                            swipeDragY = 0f
+                            scope.launch {
+                                proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
+                            }
+                        },
+                    )
+                },
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxSize(),
             ) {
-                // R08.5–R09.5 三联控制排左右键（中心 Y = picoControlRowTopYDp + 45dp == picoShutterCenterYDp，严格 0dp 偏差）
+                // 三联控制排左右键（中心 Y = picoControlRowTopYDp + picoShutterDiameterDp/2 == picoShutterCenterYDp，严格 0dp 偏差）
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -849,7 +1023,7 @@ fun DualFormCameraHost(
                             val s = 0.72f + 0.28f * pop
                             scaleX = s
                             scaleY = s
-                            translationY = (1f - pop) * 18.dp.toPx()
+                            translationY = (1f - pop) * 14.dp.toPx()
                         },
                     )
 
@@ -866,18 +1040,18 @@ fun DualFormCameraHost(
                             val s = 0.72f + 0.28f * pop
                             scaleX = s
                             scaleY = s
-                            translationY = (1f - pop) * 18.dp.toPx()
+                            translationY = (1f - pop) * 14.dp.toPx()
                         },
                     )
                 }
 
                 Spacer(modifier = Modifier.height(layoutMetrics.picoShutterToLabelGapDp))
 
-                // R11–R12 中央纯白衬线微标 + 右侧凹印机械展开拨片「专业机身 ⤢」
+                // 机身底沿：居中极简白色衬线微标「人生相机」+ 右侧凹印机械触发拨片「专业机身 ⤢」
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 15.dp)
+                        .padding(horizontal = 18.dp)
                         .height(layoutMetrics.picoLabelRowHeightDp),
                 ) {
                     Text(
@@ -885,7 +1059,7 @@ fun DualFormCameraHost(
                         color = Color.White.copy(alpha = 0.94f),
                         fontFamily = LifeFonts.DisplaySerif,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
                         letterSpacing = 1.6.sp,
                         modifier = Modifier.align(Alignment.Center),
                     )
@@ -905,25 +1079,20 @@ fun DualFormCameraHost(
                                 val s = 0.72f + 0.28f * pop
                                 scaleX = s
                                 scaleY = s
-                                translationY = (1f - pop) * 18.dp.toPx()
+                                translationY = (1f - pop) * 14.dp.toPx()
                             },
                     )
                 }
 
-                Spacer(modifier = Modifier.height(layoutMetrics.picoLabelToTrayGapDp))
-
-                // 底部暗梅黑即影托盘（#2D1C27，加高并贴近屏幕底边，内部适配 navigationBarsPadding）
-                PicoPolaroidTrayPanel(
-                    memories = memories,
+                // 底沿正中微小拉手横条（提示可继续向下大幅拖拽无缝形变展开为全屏专业机身）
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
-                        .padding(horizontal = 15.dp)
-                        .graphicsLayer {
-                            val seat = picoTraySeatAnim.value.coerceIn(0f, 1.1f)
-                            translationY = (1f - seat) * 28.dp.toPx()
-                        },
-                )
+                        .height(picoBottomHandleHeightDp),
+                ) {
+                    PicoBottomPullBar()
+                }
             }
         }
 
@@ -1329,6 +1498,7 @@ fun DualFormCameraHost(
                     },
             )
         }
+        }
     }
 }
 
@@ -1376,9 +1546,13 @@ private fun SharedViewfinderFallback(
 }
 
 /**
- * 双形态相机 9×16 像素级几何对齐度量（纯计算结构，支持不同屏幕尺寸与系统栏高度下的零偏差单测校验）。
+ * 双形态相机几何对齐度量（纯计算结构，支持不同屏幕尺寸与系统栏高度下的零偏差单测校验）：
+ * - 半屏朱红 Pico Cam 机身高度占屏高 50%–54% H（默认 52% H）
+ * - 顶部居中紧凑 1:1 光学黑取景框（外框 48%–52% W，内玻璃 38%–42% W）
+ * - 三联控制排中心 Y 严格同轴共线（偏差 0dp）
  */
 internal data class DualFormLayoutMetrics(
+    val picoBodyHeightDp: Dp,
     val picoTopPaddingDp: Dp,
     val picoOuterBezelDp: Dp,
     val picoInnerGlassDp: Dp,
@@ -1387,8 +1561,7 @@ internal data class DualFormLayoutMetrics(
     val picoControlRowTopYDp: Dp,
     val picoShutterToLabelGapDp: Dp,
     val picoLabelRowHeightDp: Dp,
-    val picoLabelToTrayGapDp: Dp,
-    val picoTrayHeightDp: Dp,
+    val picoBottomHandleHeightDp: Dp,
     val proViewfinderWidthDp: Dp,
     val proViewfinderActualWidthDp: Dp,
     val proViewfinderHeightDp: Dp,
@@ -1405,7 +1578,9 @@ internal data class DualFormLayoutMetrics(
 )
 
 /**
- * 基于真实屏幕尺寸与系统状态栏 / 导航栏高度计算 Pico Cam 与 (Not Boring) Camera 精确几何坐标：
+ * 基于真实屏幕尺寸与系统状态栏 / 导航栏高度计算半屏 Pico Cam（~52% H）与全屏 (Not Boring) Camera 精确几何坐标：
+ * - Pico 半屏机身高度严格位于 50%–54% H 区间（默认 52% H），无暗梅托盘，下半屏直接露出博物馆展厅
+ * - Pico 顶部居中 1:1 光学黑外框约 48%–52% W，内活体取景玻璃约 38%–42% W
  * - Pico 三联按钮中心 Y 恒定与 `picoShutterCenterYDp` 共线（偏差 0dp）
  * - Pro 顶部操控甲板底沿与 3:4 取景框顶沿恒定保留 14dp 黑曜石呼吸缝隙（绝不裁切遮挡）
  */
@@ -1415,26 +1590,26 @@ internal fun computeDualFormLayoutMetrics(
     statusBarTopDp: Dp,
     navBarBottomDp: Dp,
 ): DualFormLayoutMetrics {
-    // ================= 1. Pico Cam 便携入口 9×16 精准坐标 =================
-    val picoTopPaddingDp = statusBarTopDp + 10.dp
-    val picoOuterBezelDp = screenW * 0.69f
-    val picoInnerGlassDp = screenW * 0.50f
-    val picoShutterDiameterDp = 90.dp
-    val picoLabelRowHeightDp = 34.dp
-    val picoLabelToTrayGapDp = 10.dp
+    // ================= 1. 顶部下拉半屏朱红 Pico Cam（~52% H）精准紧凑坐标 =================
+    val picoBodyHeightDp = (screenH * 0.52f).coerceIn(screenH * 0.50f, screenH * 0.54f)
+    val picoTopPaddingDp = statusBarTopDp + 6.dp
+    val picoShutterDiameterDp = (screenH * 0.088f).coerceIn(72.dp, 82.dp)
+    val picoLabelRowHeightDp = 28.dp
+    val picoBottomHandleHeightDp = 16.dp
+
+    val maxBezelForHeight = picoBodyHeightDp - picoTopPaddingDp - picoShutterDiameterDp -
+        picoLabelRowHeightDp - picoBottomHandleHeightDp - 14.dp
+    val picoOuterBezelDp = (screenW * 0.50f)
+        .coerceAtMost(maxBezelForHeight)
+        .coerceIn(screenW * 0.48f, screenW * 0.52f)
+    val picoInnerGlassDp = (picoOuterBezelDp * 0.80f).coerceIn(screenW * 0.38f, screenW * 0.42f)
 
     val picoViewfinderBottomDp = picoTopPaddingDp + picoOuterBezelDp
-    val desiredTrayHeightDp = (screenH * 0.295f).coerceIn(140.dp, 300.dp)
-    val minControlBandDp = picoShutterDiameterDp + 24.dp
-    val maxTrayHeightDp = (screenH - picoViewfinderBottomDp - minControlBandDp - picoLabelRowHeightDp - picoLabelToTrayGapDp)
-        .coerceAtLeast(110.dp)
-    val picoTrayHeightDp = desiredTrayHeightDp.coerceAtMost(maxTrayHeightDp)
-
-    val picoLabelTopYDp = screenH - picoTrayHeightDp - picoLabelToTrayGapDp - picoLabelRowHeightDp
+    val picoLabelTopYDp = picoBodyHeightDp - picoBottomHandleHeightDp - picoLabelRowHeightDp
     val picoShutterCenterYDp = (picoViewfinderBottomDp + picoLabelTopYDp) * 0.5f
     val picoControlRowTopYDp = picoShutterCenterYDp - picoShutterDiameterDp * 0.5f
     val picoShutterToLabelGapDp = (picoLabelTopYDp - (picoShutterCenterYDp + picoShutterDiameterDp * 0.5f))
-        .coerceAtLeast(10.dp)
+        .coerceAtLeast(4.dp)
 
     // ================= 2. (Not Boring) Camera 专业机身 9×16 精准坐标 =================
     val proViewfinderWidthDp = screenW * 0.863f
@@ -1461,6 +1636,7 @@ internal fun computeDualFormLayoutMetrics(
     val proViewfinderActualWidthDp = (proViewfinderHeightDp * 0.75f).coerceAtMost(proViewfinderWidthDp)
 
     return DualFormLayoutMetrics(
+        picoBodyHeightDp = picoBodyHeightDp,
         picoTopPaddingDp = picoTopPaddingDp,
         picoOuterBezelDp = picoOuterBezelDp,
         picoInnerGlassDp = picoInnerGlassDp,
@@ -1469,8 +1645,7 @@ internal fun computeDualFormLayoutMetrics(
         picoControlRowTopYDp = picoControlRowTopYDp,
         picoShutterToLabelGapDp = picoShutterToLabelGapDp,
         picoLabelRowHeightDp = picoLabelRowHeightDp,
-        picoLabelToTrayGapDp = picoLabelToTrayGapDp,
-        picoTrayHeightDp = picoTrayHeightDp,
+        picoBottomHandleHeightDp = picoBottomHandleHeightDp,
         proViewfinderWidthDp = proViewfinderWidthDp,
         proViewfinderActualWidthDp = proViewfinderActualWidthDp,
         proViewfinderHeightDp = proViewfinderHeightDp,

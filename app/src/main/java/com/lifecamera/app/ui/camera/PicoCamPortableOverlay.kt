@@ -8,19 +8,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -40,11 +31,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.ui.motion.LifeCameraMotion
@@ -53,11 +42,11 @@ import kotlinx.coroutines.delay
 import java.io.File
 
 /**
- * 形态 A：Pico Cam 便携入口精细动效组件库（纯摄影无文字输入）：
- * - 左键：透光橄榄亚克力闪光灯（Ø 48dp），支持快门联动 #FFE082 放电闪亮 → #9E3121 暗红冷却 → #54461D
- * - 中键：3D 橘橙球冠快门（红底座 Ø 90dp + 装配缝 + 橘橙球顶 Ø 77dp），支持 33–50ms 下沉 0.935×/+2.5dp 与 #FFCE6B 径向暖白频闪
- * - 右键：翻转镜头扁平丝印环（Ø 51dp）
- * - 凹印机械展开拨片「专业机身 ⤢」（89×27dp）与底部暗梅黑即影托盘（#2D1C27）
+ * 形态 A：顶部下拉半屏（~52% H）Pico Cam 朱红便携机身精细动效组件库（纯摄影无文字输入）：
+ * - 左键：透光橄榄亚克力闪光灯（Ø 46dp），支持快门联动 #FFE082 放电闪亮 → #9E3121 暗红冷却 → #54461D
+ * - 中键：3D 橘橙球冠快门，支持 33–50ms 下沉 0.935×/+2.5dp 与 #FFCE6B 径向暖白频闪
+ * - 右键：翻转镜头扁平丝印环（Ø 48dp）
+ * - 底沿：极简白色衬线微标「人生相机」、右侧凹印机械展开拨片「专业机身 ⤢」与底沿正中微小拉手横条
  *
  * 注：主容器已统一收拢至 `DualFormCameraHost.kt`，保留此入口用于向后兼容。
  */
@@ -481,118 +470,23 @@ internal fun PicoProExpandPill(
 }
 
 /**
- * 底部暗梅黑即影托盘（#2D1C27，顶双圆角 9dp，3dp 内阴影，3 列纯拍立得相纸网格）。
+ * 半屏朱红机身底沿正中微小拉手横条（支持继续向下拖拽无缝展开为全屏专业机身）。
  */
 @Composable
-internal fun PicoPolaroidTrayPanel(
-    memories: List<MemoryRecord>,
+internal fun PicoBottomPullBar(
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(topStart = 9.dp, topEnd = 9.dp))
-            .background(PicoPalette.PlumTrayDark)
-            .drawBehind {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            PicoPalette.PlumTrayInnerShadow,
-                            Color.Transparent,
-                        ),
-                        startY = 0f,
-                        endY = 6.dp.toPx(),
-                    ),
-                    size = Size(size.width, 6.dp.toPx()),
-                )
-            }
-            .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-    ) {
-        if (memories.isEmpty()) {
-            PicoEmptyTrayHint(modifier = Modifier.align(Alignment.Center))
-        } else {
-            PicoPolaroidTrayGrid(
-                memories = memories.take(6),
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    }
-}
-
-@Composable
-private fun PicoPolaroidTrayGrid(
-    memories: List<MemoryRecord>,
-    modifier: Modifier = Modifier,
-) {
-    val rows = memories.chunked(3)
-    Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = modifier,
-    ) {
-        rows.forEach { rowItems ->
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                for (col in 0 until 3) {
-                    val record = rowItems.getOrNull(col)
-                    if (record != null) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .aspectRatio(0.80f)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(PicoPalette.PolaroidPaper)
-                                .padding(start = 5.dp, end = 5.dp, top = 5.dp, bottom = 14.dp),
-                        ) {
-                            AsyncImage(
-                                model = File(record.photoPath),
-                                contentDescription = "拍立得缩略图",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(Color(0xFF1F161D)),
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PicoEmptyTrayHint(modifier: Modifier = Modifier) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = modifier,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(width = 36.dp, height = 44.dp)
-                .border(
-                    width = 1.dp,
-                    color = Color.White.copy(alpha = 0.24f),
-                    shape = RoundedCornerShape(4.dp),
-                )
-                .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 11.dp)
-                .border(
-                    width = 0.8.dp,
-                    color = Color.White.copy(alpha = 0.18f),
-                    shape = RoundedCornerShape(2.dp),
-                ),
+    Canvas(modifier = modifier.size(width = 40.dp, height = 4.dp)) {
+        val r = size.height * 0.5f
+        drawRoundRect(
+            color = PicoPalette.DebossMaroon.copy(alpha = 0.45f),
+            cornerRadius = CornerRadius(r, r),
         )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "轻按快门，即刻显影",
-            color = Color.White.copy(alpha = 0.56f),
-            fontFamily = LifeFonts.DisplaySerif,
-            fontSize = 12.sp,
-            letterSpacing = 0.8.sp,
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.24f),
+            topLeft = Offset(0f, size.height * 0.55f),
+            size = Size(size.width, size.height * 0.45f),
+            cornerRadius = CornerRadius(r, r),
         )
     }
 }

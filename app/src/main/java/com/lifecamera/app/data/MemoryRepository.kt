@@ -14,6 +14,7 @@ data class MemoryRecord(
     val location: String,
     val timestampMillis: Long,
     val badgeId: String,
+    val stampText: String = "",
 )
 
 @Serializable
