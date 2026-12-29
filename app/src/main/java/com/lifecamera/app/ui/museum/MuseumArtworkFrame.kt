@@ -55,6 +55,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -226,6 +227,7 @@ fun MuseumArtworkFrame(
     onEmptyFrameClick: () -> Unit,
     modifier: Modifier = Modifier,
     widthFraction: Float = 0.84f,
+    explicitWidthDp: Dp? = null,
     matTintColor: Color? = null,
     matWarmth: Float = 0.06f,
     developProgress: Float = 1f,
@@ -332,10 +334,16 @@ fun MuseumArtworkFrame(
         resolveArtworkFrameAspectRatio(record?.photoPath)
     }
 
+    val widthModifier = if (explicitWidthDp != null) {
+        Modifier.width(explicitWidthDp)
+    } else {
+        Modifier.fillMaxWidth(widthFraction)
+    }
+
     Box(
         modifier = modifier
             .then(frameSharedModifier)
-            .fillMaxWidth(widthFraction)
+            .then(widthModifier)
             .aspectRatio(frameAspectRatio)
             // 层 1 & 层 2A：置于外层无裁切画布的暗墙定向投射软影 + 实体 3D 外框厚度立面
             .drawBehind {

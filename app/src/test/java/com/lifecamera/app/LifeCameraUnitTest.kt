@@ -3853,6 +3853,131 @@ class LifeCameraUnitTest {
         assertTrue("LocalAlbumRepository 必须在 Dispatchers.IO 中执行查询并严格 use {} 释放 Cursor", repoSrc.contains("withContext(Dispatchers.IO)") && repoSrc.contains(")?.use { cursor ->"))
         assertTrue("MainActivity 本地导入链路必须衔接方向/EXIF 规范化与 2200ms 入框显影", mainSrc.contains("normalizeImportedPhotoOrientationAndExif(") && mainSrc.contains("triggerInFrameDevelop(recordId)"))
     }
+
+    @Test
+    fun round15GestureArbitrationDeckPhysicsAndResponsiveLayoutContractsPass() {
+        // 1. 三向手势物理方向仲裁：死区保持 UNDECIDED、滞回灰区不误锁、三向精确判定、锁轴后斜滑绝不串台
+        val arb = com.lifecamera.app.ui.museum.GalleryGestureArbitrationContract
+        val lockUndecided = com.lifecamera.app.ui.museum.GalleryGestureLock.UNDECIDED
+        val lockHorizontal = com.lifecamera.app.ui.museum.GalleryGestureLock.HORIZONTAL_DECK
+        val lockPullDown = com.lifecamera.app.ui.museum.GalleryGestureLock.PULL_DOWN_CAMERA
+        val lockPullUp = com.lifecamera.app.ui.museum.GalleryGestureLock.PULL_UP_DARKROOM
+        val slop = 24f
+
+        assertEquals(1.18f, arb.HORIZONTAL_DOMINANCE_RATIO, 0.0001f)
+        assertEquals(1.25f, arb.VERTICAL_DOMINANCE_RATIO, 0.0001f)
+
+        // 1A. 死区内微抖保持 UNDECIDED 且允许短按穿透
+        assertTrue(arb.shouldPassThroughTap(0f, 0f, slop))
+        assertTrue(arb.shouldPassThroughTap(16f, -14f, slop))
+        assertEquals(lockUndecided, arb.resolveLockedAxis(24f, 18f, slop, lockUndecided))
+        assertEquals(lockUndecided, arb.resolveLockedAxis(Float.NaN, 40f, slop, lockUndecided))
+
+        // 1B. 45° 斜角滞回灰区（不满足 1.18x 横向或 1.25x 纵向主导）保持 UNDECIDED 不草率误锁
+        assertEquals(lockUndecided, arb.resolveLockedAxis(32f, 30f, slop, lockUndecided))
+        assertEquals(lockUndecided, arb.resolveLockedAxis(-32f, -30f, slop, lockUndecided))
+
+        // 1C. 三向主导夹角精确锁定
+        assertEquals(lockHorizontal, arb.resolveLockedAxis(40f, 20f, slop, lockUndecided, allowHorizontal = true))
+        assertEquals(lockHorizontal, arb.resolveLockedAxis(-40f, -20f, slop, lockUndecided, allowHorizontal = true))
+        // 非卡组舞台区（allowHorizontal = false）横向滑动不误锁
+        assertEquals(lockUndecided, arb.resolveLockedAxis(48f, 10f, slop, lockUndecided, allowHorizontal = false))
+        assertEquals(lockPullDown, arb.resolveLockedAxis(16f, 40f, slop, lockUndecided))
+        assertEquals(lockPullUp, arb.resolveLockedAxis(-16f, -40f, slop, lockUndecided))
+
+        // 1D. 锁轴后同周期内大幅斜滑或反向移动绝不串台
+        assertEquals(lockHorizontal, arb.resolveLockedAxis(5f, 180f, slop, currentLock = lockHorizontal))
+        assertEquals(lockHorizontal, arb.resolveLockedAxis(5f, -180f, slop, currentLock = lockHorizontal))
+        assertEquals(lockPullDown, arb.resolveLockedAxis(220f, -90f, slop, currentLock = lockPullDown))
+        assertEquals(lockPullUp, arb.resolveLockedAxis(-220f, 90f, slop, currentLock = lockPullUp))
+
+        // 2. 3D 卡组双曲正切（tanh）首尾边界橡皮筋阻尼单调平滑性与速度感知投影校验
+        val deck = com.lifecamera.app.ui.museum.PhotoDeckPhysics
+        assertEquals(0f, deck.applyBoundaryRubberBand(0f), 0.0001f)
+        assertEquals(0f, deck.applyBoundaryRubberBand(Float.NaN), 0.0001f)
+
+        val sampleOvershoots = listOf(0.02f, 0.08f, 0.16f, 0.35f, 0.80f, 2.50f, 10.0f)
+        var prevBand = 0f
+        for (raw in sampleOvershoots) {
+            val dampedPos = deck.applyBoundaryRubberBand(raw)
+            val dampedNeg = deck.applyBoundaryRubberBand(-raw)
+            assertEquals("橡皮筋曲线必须严格奇对称", -dampedPos, dampedNeg, 0.0001f)
+            assertTrue("橡皮筋曲线必须严格单调递增: prev=$prevBand, curr=$dampedPos", dampedPos > prevBand)
+            assertTrue("橡皮筋曲线必须严格收敛在 MAX_OVERSCROLL_SLOTS 内: $dampedPos", dampedPos <= deck.MAX_OVERSCROLL_SLOTS)
+            prevBand = dampedPos
+        }
+
+        // 高速果断快甩平滑投影（最多跨 2 格并安全钳位），常规快甩仍保持 1 格精准落位
+        assertEquals(
+            2,
+            deck.resolveTargetIndex(currentPos = 0.25f, velocityPxPerSec = -2200f, itemCount = 6, dragStartIndex = 0),
+        )
+        assertEquals(
+            3,
+            deck.resolveTargetIndex(currentPos = 4.75f, velocityPxPerSec = 2200f, itemCount = 6, dragStartIndex = 5),
+        )
+        // 最后与倒数第二张在高速甩动下依然严守零越界、零回弹
+        assertEquals(
+            1,
+            deck.resolveTargetIndex(currentPos = 0.12f, velocityPxPerSec = -2100f, itemCount = 2, dragStartIndex = 0),
+        )
+        assertEquals(
+            0,
+            deck.resolveTargetIndex(currentPos = 0.88f, velocityPxPerSec = 2100f, itemCount = 2, dragStartIndex = 1),
+        )
+
+        // 3. 多屏幕比例（紧凑 360×680dp / 标准 412×915dp / 超长 412×980dp）× 方图/竖图/横图安全几何校验
+        val layout = com.lifecamera.app.ui.museum.MuseumResponsiveLayoutContract
+        assertEquals(com.lifecamera.app.ui.museum.ViewportSizeTier.COMPACT, layout.classifyViewport(360f, 680f))
+        assertEquals(com.lifecamera.app.ui.museum.ViewportSizeTier.STANDARD, layout.classifyViewport(412f, 915f))
+        assertEquals(com.lifecamera.app.ui.museum.ViewportSizeTier.TALL, layout.classifyViewport(412f, 980f))
+
+        val viewports = listOf(
+            Triple(360f to 680f, 28f, 16f),
+            Triple(412f to 915f, 48f, 24f),
+            Triple(412f to 980f, 52f, 24f),
+        )
+        val photoAspects = listOf(
+            1.0f,       // Pico 1:1 方图
+            0.75f,      // Pro 3:4 竖图
+            4f / 3f,    // 4:3 横图
+        )
+        for ((sizePair, topInset, bottomInset) in viewports) {
+            val (vw, vh) = sizePair
+            for (aspect in photoAspects) {
+                val m = layout.computeLayoutMetrics(
+                    viewportWidthDp = vw,
+                    viewportHeightDp = vh,
+                    topSafeInsetDp = topInset,
+                    bottomSafeInsetDp = bottomInset,
+                    photoAspectRatio = aspect,
+                )
+                assertTrue("画框宽度必须为正且不超过屏宽 86%: $m", m.frameWidthDp > 0f && m.frameWidthDp <= vw * 0.86f + 0.01f)
+                assertTrue("画框高度必须为正且不超过舞台可用高度: $m", m.frameHeightDp > 0f && m.frameHeightDp < m.availableStageHeightDp)
+                assertEquals("画框必须严格保持照片纵横比零畸变", aspect, m.frameWidthDp / m.frameHeightDp, 0.01f)
+                assertTrue("画框下方必须保留足够稀有度微点与铜牌空间防重叠: $m", m.availableStageHeightDp - m.frameHeightDp >= 70f)
+                assertTrue("各项留白与间距严禁出现负值: $m", m.topStarlightBreathDp >= 0f && m.stageBottomLiftDp >= 0f && m.plaqueGapDp >= 0f && m.paginationToRailGapDp >= 0f)
+                assertTrue("邻卡错位露边比例应在 0.18..0.28: ${m.sidePeekOffsetRatio}", m.sidePeekOffsetRatio in 0.18f..0.28f)
+                assertTrue("Pico 机身高度占比应严格落于 0.39..0.42: ${m.picoHeightRatio}", m.picoHeightRatio in 0.39f..0.42f)
+            }
+        }
+
+        // 紧凑屏顶部星空留白应小于超长屏，确保紧凑屏不挤压、超长屏不空洞
+        val compactPortrait = layout.computeLayoutMetrics(360f, 680f, 28f, 16f, 0.75f)
+        val tallPortrait = layout.computeLayoutMetrics(412f, 980f, 52f, 24f, 0.75f)
+        assertTrue(compactPortrait.topStarlightBreathDp < tallPortrait.topStarlightBreathDp)
+        assertTrue(compactPortrait.paginationToRailGapDp < tallPortrait.paginationToRailGapDp)
+        // 异常非有限输入安全兜底
+        val fallbackMetrics = layout.computeLayoutMetrics(Float.NaN, -100f, Float.POSITIVE_INFINITY, -20f, 0f)
+        assertTrue(fallbackMetrics.frameWidthDp > 0f && fallbackMetrics.frameHeightDp > 0f)
+
+        // 4. 源码接入与红线校验
+        val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+        assertTrue("MuseumGalleryScreen 必须接入 GalleryGestureArbitrationContract", gallerySrc.contains("GalleryGestureArbitrationContract.resolveLockedAxis("))
+        assertTrue("MuseumGalleryScreen 必须接入 MuseumResponsiveLayoutContract", gallerySrc.contains("MuseumResponsiveLayoutContract.computeLayoutMetrics("))
+        assertTrue("MuseumGalleryScreen 必须保留 key(record.id) 防跳帧锚定", gallerySrc.contains("key(record.id)"))
+        assertTrue("MuseumGalleryScreen 必须保留 (centerSlot - 2)..(centerSlot + 2)", gallerySrc.contains("(centerSlot - 2)..(centerSlot + 2)"))
+    }
 }
 
 /**
