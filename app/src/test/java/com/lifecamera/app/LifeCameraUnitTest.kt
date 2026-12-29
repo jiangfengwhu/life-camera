@@ -536,20 +536,21 @@ class LifeCameraUnitTest {
                 navBarBottomDp = navBarBottom,
             )
 
-            // 1. 半屏朱红 Pico 机身高度严格位于 50%–54% H 区间（默认 52% H）
+            // 1. 半屏朱红 Pico 机身高度严格位于 52%–56% H 区间（默认 54% H）
             val picoHeightRatio = m.picoBodyHeightDp.value / screenH.value
-            assertTrue("半屏 Pico 机身高度占比应在 0.50..0.54，实际=$picoHeightRatio", picoHeightRatio in 0.50f..0.54f)
+            assertTrue("半屏 Pico 机身高度占比应在 0.52..0.56，实际=$picoHeightRatio", picoHeightRatio in 0.52f..0.56f)
 
             // 2. Pico 三联按钮中心 Y 严格同轴共线（0dp 偏差）
             val sideButtonRowCenterY = m.picoControlRowTopYDp + m.picoShutterDiameterDp * 0.5f
             assertEquals(m.picoShutterCenterYDp.value, sideButtonRowCenterY.value, 0.001f)
 
-            // 3. Pico 顶部光学黑框紧贴状态栏下方 ~6dp，外框 48–52% W，内活体玻璃 38–42% W
-            assertEquals((statusBarTop + 6.dp).value, m.picoTopPaddingDp.value, 0.001f)
-            val outerWidthRatio = m.picoOuterBezelDp.value / screenW.value
-            val innerWidthRatio = m.picoInnerGlassDp.value / screenW.value
-            assertTrue("半屏 Pico 外框占比应在 0.48..0.52 W，实际=$outerWidthRatio", outerWidthRatio in 0.48f..0.52f)
-            assertTrue("半屏 Pico 内玻璃占比应在 0.38..0.42 W，实际=$innerWidthRatio", innerWidthRatio in 0.38f..0.42f)
+            // 3. Pico 顶部紧贴紧凑微标栏（statusBar + 34dp），外框显著放大至 84–88% W，内活体玻璃 >= 78% W
+            assertEquals((statusBarTop + 34.dp).value, m.picoTopPaddingDp.value, 0.001f)
+            val outerWidthRatio = m.picoOuterBezelWidthDp.value / screenW.value
+            val innerWidthRatio = m.picoInnerGlassWidthDp.value / screenW.value
+            assertTrue("半屏 Pico 外框宽度占比应在 0.84..0.88 W，实际=$outerWidthRatio", outerWidthRatio in 0.84f..0.88f)
+            assertTrue("半屏 Pico 内玻璃宽度占比应 >= 0.78 W，实际=$innerWidthRatio", innerWidthRatio >= 0.78f)
+            assertTrue("半屏 Pico 内玻璃高度应 >= 150dp，实际=${m.picoInnerGlassHeightDp}", m.picoInnerGlassHeightDp >= 150.dp)
 
             // 4. Pro 顶部操控甲板底沿与 3:4 取景框顶沿恒定保留 12-16dp 黑曜石呼吸缝隙
             val topGap = (m.proViewfinderTopDp - m.proTopDeckBottomYDp).value
@@ -1641,6 +1642,101 @@ class LifeCameraUnitTest {
         val lagAt06 = com.lifecamera.app.ui.camera.DualFormMorphChoreography.proControlStaggeredProgress(0.60f, 0.10f)
         assertTrue("错峰偏移控件应晚于首发控件 ($lagAt06 < $leadAt06)", lagAt06 < leadAt06)
         assertEquals(1f, com.lifecamera.app.ui.camera.DualFormMorphChoreography.proControlStaggeredProgress(1.00f, 0.10f), 0.0001f)
+    }
+
+    @Test
+    fun twoStagePullDownContractEnforcesThresholdHapticCrossingAndMicroCopy() {
+        val contract = com.lifecamera.app.ui.camera.TwoStagePullDownContract
+        // 1. 第二段切换专业模式阈值严格位于 110dp..130dp 区间（默认 120dp）
+        assertTrue(
+            "第二段切换阈值应在 110..130dp，实际=${contract.STAGE2_PRO_THRESHOLD_DP}",
+            contract.STAGE2_PRO_THRESHOLD_DP in 110f..130f,
+        )
+
+        // 2. 低于阈值提示「继续下拉切专业相机」，达到/超过阈值切换为「松手进入专业相机 ✨」
+        assertFalse(contract.hasReachedProThreshold(0f))
+        assertFalse(contract.hasReachedProThreshold(119.5f))
+        assertEquals("继续下拉切专业相机", contract.computeHintText(60f))
+
+        assertTrue(contract.hasReachedProThreshold(120f))
+        assertTrue(contract.hasReachedProThreshold(165f))
+        assertEquals("松手进入专业相机 ✨", contract.computeHintText(120f))
+
+        // 3. 跨阈值触觉阻尼咔哒仅在穿越 120dp 时双向触发
+        assertFalse(contract.didCrossProThreshold(40f, 90f))
+        assertTrue(contract.didCrossProThreshold(110f, 122f))
+        assertTrue(contract.didCrossProThreshold(125f, 115f))
+        assertFalse(contract.didCrossProThreshold(130f, 160f))
+
+        // 4. 下拉距离到 proExpandAnim 进度严格单调递增且处于 [0f, 1f]
+        var prev = -1f
+        for (dp in listOf(0f, 40f, 80f, 120f, 200f, 360f, 480f)) {
+            val p = contract.computeProProgressFromPullDp(dp)
+            assertTrue("进度应单调不减 (dp=$dp)", p >= prev)
+            assertTrue("进度应在 [0,1] (dp=$dp)", p in 0f..1f)
+            prev = p
+        }
+        assertEquals(0f, contract.computeProProgressFromPullDp(0f), 0.0001f)
+        assertEquals(1f, contract.computeProProgressFromPullDp(360f), 0.0001f)
+
+        // 5. 松手决策：未达阈值且速度平缓不切 Pro，达阈值或快速下拉切 Pro
+        assertFalse(contract.shouldExpandToPro(extraPullDp = 60f, currentProProgress = 0.16f, velocityY = 120f))
+        assertTrue(contract.shouldExpandToPro(extraPullDp = 120f, currentProProgress = 0.33f, velocityY = 0f))
+        assertTrue(contract.shouldExpandToPro(extraPullDp = 40f, currentProProgress = 0.11f, velocityY = 600f))
+    }
+
+    @Test
+    fun darkroomAutoMountContractAndRepositoryDeleteFollowZeroClickSpec() {
+        val contract = com.lifecamera.app.ui.darkroom.DarkroomAutoMountContract
+        // 1. 拍完 950ms 显影波 + 550ms 成品展示后自动挂墙，彻底无手动确认与重拍按钮
+        assertEquals(950, contract.DEVELOP_WAVE_DURATION_MS)
+        assertEquals(550L, contract.POST_DEVELOP_SHOWCASE_DELAY_MS)
+        assertTrue(contract.AUTO_MOUNT_ENABLED)
+        assertFalse(contract.SHOW_MANUAL_CONFIRM_BUTTON)
+        assertFalse(contract.SHOW_RETAKE_BUTTON)
+        assertEquals("正在显影…", contract.headerTitle(isReadyToMount = false))
+        assertEquals("冲印好啦 ✨", contract.headerTitle(isReadyToMount = true))
+
+        assertFalse(contract.shouldTriggerAutoMount(developProgress = 0.85f, elapsedAfterDevelopMs = 600L))
+        assertFalse(contract.shouldTriggerAutoMount(developProgress = 1.0f, elapsedAfterDevelopMs = 300L))
+        assertTrue(contract.shouldTriggerAutoMount(developProgress = 1.0f, elapsedAfterDevelopMs = 550L))
+
+        // 2. 详情页单张移除照片能力：删除记录与磁盘文件，同时保留已收集徽章
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "life_camera_delete_test_${System.nanoTime()}")
+        tempDir.mkdirs()
+        try {
+            val photoA = File(tempDir, "a.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val photoB = File(tempDir, "b.jpg").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+            val repo = MemoryRepository(InMemorySharedPreferences(), photosDir = tempDir)
+            repo.addMemory(
+                MemoryRecord(
+                    id = "mem_a",
+                    photoPath = photoA.absolutePath,
+                    note = "",
+                    location = "",
+                    timestampMillis = 1000L,
+                    badgeId = "scene_coffee_cup",
+                ),
+            )
+            repo.addMemory(
+                MemoryRecord(
+                    id = "mem_b",
+                    photoPath = photoB.absolutePath,
+                    note = "",
+                    location = "",
+                    timestampMillis = 2000L,
+                    badgeId = null,
+                ),
+            )
+            val afterDelete = repo.deleteMemory("mem_a")
+            assertEquals(1, afterDelete.memories.size)
+            assertEquals("mem_b", afterDelete.memories.first().id)
+            assertFalse("被移除照片文件应同步删除", photoA.exists())
+            assertTrue("未移除照片文件应完好保留", photoB.exists())
+            assertEquals("移除照片后已解锁徽章应保留", 1, afterDelete.unlockedBadges.size)
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }
 

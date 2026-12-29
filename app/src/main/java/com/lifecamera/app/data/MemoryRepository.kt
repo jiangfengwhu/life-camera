@@ -115,6 +115,21 @@ class MemoryRepository(
         return next
     }
 
+    /**
+     * 移除单张照片记录并清理其私有图片文件（保留已收集的场景徽章）。
+     */
+    fun deleteMemory(memoryId: String): PersistedStore {
+        val current = load()
+        val target = current.memories.firstOrNull { it.id == memoryId } ?: return current
+        if (target.photoPath.isNotBlank()) {
+            runCatching { File(target.photoPath).takeIf { it.isFile }?.delete() }
+        }
+        val updatedMemories = current.memories.filterNot { it.id == memoryId }
+        val next = current.copy(memories = updatedMemories)
+        save(next)
+        return next
+    }
+
     fun updateSettings(settings: AppSettings): PersistedStore {
         val next = load().copy(settings = settings)
         save(next)

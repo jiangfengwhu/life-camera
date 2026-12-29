@@ -86,7 +86,7 @@ import kotlin.math.sin
  * - 顶部栏区：
  *   - 顶部居中：极简「下拉拍一张～」拉手，支持点击或向下拖拽唤起上半屏朱红 Pico Cam
  *   - 左上：「人生相机」标识与清爽状态副标
- *   - 右上：1 枚奶白亚克力徽章胶囊（仅显示已收集数）进入我的徽章 + 1 枚极简设置图标进入设置
+ *   - 右上：1 枚奶白亚克力徽章胶囊（仅显示已收集数）进入我的徽章
  * - 中央展品区：6 层 3D 实体装裱画框 + 黄铜展品铭牌
  * - 光学切展转场：左右滑动或边缘轻触通过 AGSL `OpticalLensTransitionShader`（径向桶形畸变 + RGB 色散 + 浅景深虚化 + 8 叶片八角光圈收拢/展开）切换展品
  */
@@ -103,7 +103,6 @@ fun MuseumGalleryScreen(
     tiltX: Float,
     tiltY: Float,
     onOpenRelicBox: () -> Unit,
-    onOpenWatch: () -> Unit,
     onSelectExhibit: (MemoryRecord) -> Unit,
     onTriggerPullDownCamera: () -> Unit,
     onPullDownDragDelta: (deltaPx: Float) -> Unit,
@@ -334,7 +333,7 @@ fun MuseumGalleryScreen(
                 modifier = Modifier.padding(top = 6.dp),
             )
 
-            // 2. 博物馆展墙策展铭牌顶栏（左上馆藏标识 + 右上拉丝黄铜徽章铭牌 & 极简策展印章设置）
+            // 2. 博物馆展墙策展铭牌顶栏（左上标识 + 右上奶白亚克力徽章胶囊）
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -371,25 +370,15 @@ fun MuseumGalleryScreen(
                     )
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    // 右上角：现代画廊奶白亚克力徽章胶囊（仅显示已收集数，并回传真实根坐标供仪式飞入）
-                    MuseumHeaderBrassBadgePill(
-                        unlockedCount = unlockedBadgeCount,
-                        pulseNonce = brassBadgePulseNonce,
-                        onClick = onOpenRelicBox,
-                        modifier = Modifier.onGloballyPositioned { coords ->
-                            onBrassBadgeAnchorChanged(coords.boundsInRoot().center)
-                        },
-                    )
-
-                    // 右上角：极简现代画廊设置按钮
-                    MuseumCuratorSealButton(
-                        onClick = onOpenWatch,
-                    )
-                }
+                // 右上角：现代画廊奶白亚克力徽章胶囊（仅显示已收集数，并回传真实根坐标供仪式飞入）
+                MuseumHeaderBrassBadgePill(
+                    unlockedCount = unlockedBadgeCount,
+                    pulseNonce = brassBadgePulseNonce,
+                    onClick = onOpenRelicBox,
+                    modifier = Modifier.onGloballyPositioned { coords ->
+                        onBrassBadgeAnchorChanged(coords.boundsInRoot().center)
+                    },
+                )
             }
 
             // 3. 展厅中央主角区（6 层 3D 立体画框 + 黄铜铭牌 + 光学镜头切展转场）
@@ -805,125 +794,5 @@ private fun MuseumHeaderBrassBadgePill(
             fontSize = 11.sp,
             letterSpacing = 0.4.sp,
         )
-    }
-}
-
-/**
- * 顶部展墙右上角：极简现代奶白亚克力设置按钮（双滑块极简图标 + 电光橘点缀圆点 + 轻快弹簧按压反馈）。
- */
-@Composable
-private fun MuseumCuratorSealButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val shape = RoundedCornerShape(10.dp)
-    val scope = rememberCoroutineScope()
-    val pressScale = remember { Animatable(1f) }
-    val knobNudge = remember { Animatable(0f) }
-
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .size(30.dp)
-            .graphicsLayer {
-                val s = pressScale.value
-                scaleX = s
-                scaleY = s
-            }
-            .clip(shape)
-            .drawBehind {
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFFFFFFFF).copy(alpha = 0.96f),
-                            Color(0xFFF6F4EE).copy(alpha = 0.94f),
-                        ),
-                    ),
-                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
-                )
-                drawRoundRect(
-                    color = Color(0xFFE3DDD2),
-                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
-                    style = Stroke(width = 1.dp.toPx()),
-                )
-            }
-            .pointerInput(onClick) {
-                detectTapGestures(
-                    onPress = {
-                        scope.launch {
-                            pressScale.animateTo(0.89f, spring(dampingRatio = 0.72f, stiffness = 1200f))
-                        }
-                        scope.launch {
-                            knobNudge.animateTo(1f, spring(dampingRatio = 0.65f, stiffness = 860f))
-                        }
-                        val released = tryAwaitRelease()
-                        scope.launch {
-                            pressScale.animateTo(1f, spring(dampingRatio = 0.50f, stiffness = 460f))
-                        }
-                        scope.launch {
-                            knobNudge.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 480f))
-                        }
-                        if (released) onClick()
-                    },
-                )
-            },
-    ) {
-        // 现代极简双滑块设置图标：2 条圆头清爽横线 + 错落小圆点 + 电光橘点缀圆点（呼应小设置多巴胺开关）
-        Canvas(
-            modifier = Modifier.size(15.dp),
-        ) {
-            val ink = Color(0xFF2C2C2E)
-            val coralOrange = Color(0xFFFF6B3D)
-            val surfaceCream = Color(0xFFFAF8F4)
-            val sw = 1.45.dp.toPx()
-            val insetX = 1.2.dp.toPx()
-            val trackStart = insetX
-            val trackEnd = size.width - insetX
-            val trackSpan = (trackEnd - trackStart).coerceAtLeast(1f)
-            val yTop = size.height * 0.30f
-            val yBottom = size.height * 0.70f
-            val knobR = 2.15.dp.toPx()
-            val nudge = knobNudge.value
-
-            // 上横线 + 偏左电光橘滑块圆点
-            drawLine(
-                color = ink.copy(alpha = 0.85f),
-                start = Offset(trackStart, yTop),
-                end = Offset(trackEnd, yTop),
-                strokeWidth = sw,
-                cap = StrokeCap.Round,
-            )
-            val topKnobX = trackStart + trackSpan * (0.32f + 0.14f * nudge)
-            drawCircle(
-                color = surfaceCream,
-                radius = knobR + 0.7.dp.toPx(),
-                center = Offset(topKnobX, yTop),
-            )
-            drawCircle(
-                color = coralOrange,
-                radius = knobR,
-                center = Offset(topKnobX, yTop),
-            )
-
-            // 下横线 + 偏右深炭黑滑块圆点
-            drawLine(
-                color = ink.copy(alpha = 0.85f),
-                start = Offset(trackStart, yBottom),
-                end = Offset(trackEnd, yBottom),
-                strokeWidth = sw,
-                cap = StrokeCap.Round,
-            )
-            val bottomKnobX = trackStart + trackSpan * (0.68f - 0.14f * nudge)
-            drawCircle(
-                color = surfaceCream,
-                radius = knobR + 0.7.dp.toPx(),
-                center = Offset(bottomKnobX, yBottom),
-            )
-            drawCircle(
-                color = ink,
-                radius = knobR,
-                center = Offset(bottomKnobX, yBottom),
-            )
-        }
     }
 }
