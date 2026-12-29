@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +51,7 @@ import com.lifecamera.app.data.SceneDecisionResult
 import com.lifecamera.app.ui.camera.CameraFormMode
 import com.lifecamera.app.ui.camera.CameraSurfaceOwner
 import com.lifecamera.app.ui.camera.DualFormCameraHost
+import com.lifecamera.app.ui.camera.TwoStagePullDownContract
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.camera.rememberCameraHardwareSession
 import com.lifecamera.app.ui.ceremony.SceneBadgeCeremonyOverlay
@@ -59,7 +61,6 @@ import com.lifecamera.app.ui.museum.MuseumFrameStyle
 import com.lifecamera.app.ui.museum.MuseumGalleryScreen
 import com.lifecamera.app.ui.relicbox.RelicBoxOverlay
 import com.lifecamera.app.ui.theme.LifeCameraTheme
-import com.lifecamera.app.ui.watch.AstrolabeWatchOverlay
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -122,28 +123,29 @@ fun LifeCameraRoot() {
         }
     }
 
-    LaunchedEffect(store.settings) {
-        tactile.soundEnabled = store.settings.soundEnabled
-        tactile.hapticsEnabled = store.settings.hapticsEnabled
+    // 音效、触觉反馈与陀螺仪默认全开（已移除设置页）
+    LaunchedEffect(tactile) {
+        tactile.soundEnabled = true
+        tactile.hapticsEnabled = true
     }
 
-    val gyroTilt by rememberGyroTilt(enabled = store.settings.gyroEnabled)
+    val gyroTilt by rememberGyroTilt(enabled = true)
 
     // 三段连续物理弹簧状态机：CLOSED ↔ PICO_PORTABLE ↔ PRO_FULLSCREEN
     val picoOpenAnim = remember { Animatable(0f) }
     val proExpandAnim = remember { Animatable(0f) }
     val relicBoxAnim = remember { Animatable(0f) }
-    val watchAnim = remember { Animatable(0f) }
 
     var cameraMode by remember { mutableStateOf(CameraFormMode.CLOSED) }
     var relicBoxOpen by remember { mutableStateOf(false) }
-    var watchOpen by remember { mutableStateOf(false) }
     var pendingDevelop by remember { mutableStateOf<PendingDevelopSession?>(null) }
     var activeCeremony by remember { mutableStateOf<ActiveCeremonyState?>(null) }
     var selectedExhibitId by remember { mutableStateOf<String?>(null) }
     var galleryIndex by remember { mutableIntStateOf(0) }
     var brassBadgeAnchorInRoot by remember { mutableStateOf<Offset?>(null) }
     var brassBadgePulseNonce by remember { mutableIntStateOf(0) }
+    // 从主照片墙一口气两段式深拉时的第二段溢出距离（dp）
+    var galleryStage2PullDp by remember { mutableFloatStateOf(0f) }
 
     val isPullingDown = picoOpenAnim.value > 0.02f
     val museumDimAmount = (picoOpenAnim.value.coerceIn(0f, 1f) * 0.22f)
@@ -257,14 +259,9 @@ fun LifeCameraRoot() {
     // 系统返回键逐级回退：浮层 → PRO_FULLSCREEN → PICO_PORTABLE → 展品详情页飞回展墙
     BackHandler(
         enabled = activeCeremony == null &&
-            (cameraMode != CameraFormMode.CLOSED || relicBoxOpen || watchOpen || selectedExhibitId != null)
+            (cameraMode != CameraFormMode.CLOSED || relicBoxOpen || selectedExhibitId != null)
     ) {
         when {
-            watchOpen -> {
-                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                watchOpen = false
-                animateOverlay(watchAnim, 0f)
-            }
             relicBoxOpen -> {
                 tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
                 relicBoxOpen = false
@@ -287,6 +284,9 @@ fun LifeCameraRoot() {
 
     val pullRangePx = remember(context) {
         (context.resources.displayMetrics.heightPixels * 0.42f).coerceAtLeast(320f)
+    }
+    val screenDensity = remember(context) {
+        context.resources.displayMetrics.density.coerceAtLeast(1f)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -316,35 +316,80 @@ fun LifeCameraRoot() {
                             relicBoxOpen = true
                             animateOverlay(relicBoxAnim, 1f)
                         },
-                        onOpenWatch = {
-                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
-                            watchOpen = true
-                            animateOverlay(watchAnim, 1f)
-                        },
                         onSelectExhibit = { record ->
-                            if (cameraMode == CameraFormMode.CLOSED && !relicBoxOpen && !watchOpen && activeCeremony == null) {
+                            if (cameraMode == CameraFormMode.CLOSED && !relicBoxOpen && activeCeremony == null) {
                                 tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.72f)
                                 selectedExhibitId = record.id
                             }
                         },
                         onTriggerPullDownCamera = { openPicoCamera() },
                         onPullDownDragDelta = { deltaPx ->
-                            if (cameraMode == CameraFormMode.CLOSED && !relicBoxOpen && !watchOpen && activeCeremony == null) {
-                                val current = picoOpenAnim.value
-                                if (current > 0f || deltaPx > 0f) {
-                                    val next = (current + deltaPx / pullRangePx).coerceIn(0f, 1f)
-                                    scope.launch { picoOpenAnim.snapTo(next) }
+                            if (cameraMode == CameraFormMode.CLOSED && !relicBoxOpen && activeCeremony == null) {
+                                val currentPico = picoOpenAnim.value
+                                val prevStage2Dp = galleryStage2PullDp
+                                if (currentPico >= 0.999f && (prevStage2Dp > 0f || deltaPx > 0f)) {
+                                    // 第二段连续下拉：已拉满半屏 Pico Cam 后继续向下拖拽，弹性延展进入专业相机
+                                    val nextStage2Dp = (prevStage2Dp + deltaPx / screenDensity).coerceAtLeast(0f)
+                                    if (TwoStagePullDownContract.didCrossProThreshold(prevStage2Dp, nextStage2Dp)) {
+                                        tactile.haptic(HapticCue.TICK)
+                                    }
+                                    galleryStage2PullDp = nextStage2Dp
+                                    val nextPro = TwoStagePullDownContract.computeProProgressFromPullDp(nextStage2Dp)
+                                    scope.launch {
+                                        proExpandAnim.snapTo(nextPro)
+                                        if (nextStage2Dp <= 0f && deltaPx < 0f) {
+                                            val backPico = (currentPico + deltaPx / pullRangePx).coerceIn(0f, 1f)
+                                            picoOpenAnim.snapTo(backPico)
+                                        }
+                                    }
+                                } else if (currentPico > 0f || deltaPx > 0f) {
+                                    // 第一段下拉：从主照片墙展开半屏朱红 Pico Cam
+                                    val rawNext = currentPico + deltaPx / pullRangePx
+                                    if (rawNext > 1f) {
+                                        val overflowPx = (rawNext - 1f) * pullRangePx
+                                        val nextStage2Dp = (overflowPx / screenDensity).coerceAtLeast(0f)
+                                        if (TwoStagePullDownContract.didCrossProThreshold(prevStage2Dp, nextStage2Dp)) {
+                                            tactile.haptic(HapticCue.TICK)
+                                        }
+                                        galleryStage2PullDp = nextStage2Dp
+                                        val nextPro = TwoStagePullDownContract.computeProProgressFromPullDp(nextStage2Dp)
+                                        scope.launch {
+                                            picoOpenAnim.snapTo(1f)
+                                            proExpandAnim.snapTo(nextPro)
+                                        }
+                                    } else {
+                                        galleryStage2PullDp = 0f
+                                        scope.launch {
+                                            if (proExpandAnim.value > 0f) proExpandAnim.snapTo(0f)
+                                            picoOpenAnim.snapTo(rawNext.coerceIn(0f, 1f))
+                                        }
+                                    }
                                 }
                             }
                         },
                         onPullDownDragEnd = { velocityY ->
                             if (cameraMode == CameraFormMode.CLOSED) {
-                                val shouldOpen = velocityY > 520f || (velocityY > -360f && picoOpenAnim.value >= 0.22f)
-                                if (shouldOpen) {
-                                    openPicoCamera()
-                                } else if (picoOpenAnim.value > 0f) {
-                                    scope.launch {
-                                        picoOpenAnim.animateTo(0f, CameraMotionTokens.PicoRetractSpring)
+                                val finalStage2Dp = galleryStage2PullDp
+                                galleryStage2PullDp = 0f
+                                val shouldExpandPro = TwoStagePullDownContract.hasReachedProThreshold(finalStage2Dp) ||
+                                    proExpandAnim.value >= 0.33f
+                                val shouldOpenPico = velocityY > 520f || (velocityY > -360f && picoOpenAnim.value >= 0.22f)
+                                when {
+                                    shouldExpandPro -> {
+                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                        expandToProCamera()
+                                    }
+                                    shouldOpenPico -> {
+                                        scope.launch {
+                                            proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
+                                        }
+                                        openPicoCamera()
+                                    }
+                                    picoOpenAnim.value > 0f || proExpandAnim.value > 0f -> {
+                                        scope.launch {
+                                            launch { proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring) }
+                                            launch { picoOpenAnim.animateTo(0f, CameraMotionTokens.PicoRetractSpring) }
+                                        }
                                     }
                                 }
                             }
@@ -371,6 +416,11 @@ fun LifeCameraRoot() {
                         onSaveRecord = { updated ->
                             store = repository.updateMemory(updated)
                         },
+                        onDeleteRecord = { target ->
+                            store = repository.deleteMemory(target.id)
+                            galleryIndex = galleryIndex.coerceAtMost((store.memories.size - 1).coerceAtLeast(0))
+                            selectedExhibitId = null
+                        },
                         onBack = {
                             tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
                             selectedExhibitId = null
@@ -395,10 +445,11 @@ fun LifeCameraRoot() {
                 onExpandToPro = { expandToProCamera() },
                 onCollapseToPico = { collapseToPicoCamera() },
                 onPhotoCaptured = { photoFile -> handlePhotoCaptured(photoFile) },
+                externalStage2PullDp = galleryStage2PullDp,
             )
         }
 
-        // 3. 纯摄影阳光显影与拍立得吐片浮层（挂上墙后由端侧场景决策决定是否触发获取仪式）
+        // 3. 纯摄影阳光显影与拍立得吐片浮层（显影完成后自动顺滑挂上主照片墙，零多余点击）
         val session = pendingDevelop
         if (session != null) {
             DarkroomDevelopOverlay(
@@ -407,12 +458,7 @@ fun LifeCameraRoot() {
                 tactile = tactile,
                 tiltX = gyroTilt.x,
                 tiltY = gyroTilt.y,
-                onDiscard = {
-                    session.decisionDeferred.cancel()
-                    runCatching { session.photoFile.delete() }
-                    pendingDevelop = null
-                },
-                onCollectToAlbum = {
+                onAutoMountToWall = {
                     scope.launch {
                         val decision = runCatching { session.decisionDeferred.await() }
                             .getOrDefault(SceneDecisionResult.NoMatch)
@@ -474,29 +520,6 @@ fun LifeCameraRoot() {
                 onClose = {
                     relicBoxOpen = false
                     animateOverlay(relicBoxAnim, 0f)
-                },
-            )
-        }
-
-        // 6. 设置浮层
-        if (watchOpen || watchAnim.value > 0.01f) {
-            AstrolabeWatchOverlay(
-                openProgress = watchAnim.value,
-                settings = store.settings,
-                tactile = tactile,
-                tiltX = gyroTilt.x,
-                tiltY = gyroTilt.y,
-                onUpdateSettings = { updated ->
-                    store = repository.updateSettings(updated)
-                },
-                onClearRecords = {
-                    store = repository.clearAllRecords()
-                    galleryIndex = 0
-                    selectedExhibitId = null
-                },
-                onClose = {
-                    watchOpen = false
-                    animateOverlay(watchAnim, 0f)
                 },
             )
         }
