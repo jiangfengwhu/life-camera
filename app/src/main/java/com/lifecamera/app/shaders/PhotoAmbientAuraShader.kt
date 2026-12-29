@@ -91,8 +91,10 @@ object PhotoAmbientAuraShader {
             float dim = clamp(uDimAmount, 0.0, 0.65);
             float alpha = rawEnergy * (1.0 - dim);
 
-            // 8-bit 有序微抖动消除暗场柔雾色带
-            float dither = (hash21(floor(fragCoord) + float2(13.0, 41.0)) - 0.5) * (1.0 / 255.0);
+            // 高频蓝/白三角分布微抖动（0.018 暗部消色带系数），彻底消除 OLED 暗部 8-bit 灰阶色带
+            float ditherA = hash21(floor(fragCoord) + float2(13.0, 41.0));
+            float ditherB = hash21(floor(fragCoord) + float2(71.0, 29.0));
+            float dither = (ditherA - ditherB) * (0.018 * 0.25);
             float3 finalRgb = clamp(auraRgb * (1.0 - dim) + float3(dither), 0.0, 1.0);
 
             // 严格 Premultiplied Alpha 输出

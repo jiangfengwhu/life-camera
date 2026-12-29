@@ -638,7 +638,12 @@ fun MuseumArtworkFrame(
                     val dx = (cos(angle) * r).toFloat()
                     val dy = (sin(angle) * r).toFloat()
                     val shimmerColors = if (resolvedRarity == PhotoRarity.MYTHIC) {
-                        resolvedRarity.prismColors.map { it.copy(alpha = animatedRarityLinerAlpha) }
+                        // 380nm–520nm 薄膜干涉珍珠母贝虹彩：结合时间相位与陀螺仪倾角微移
+                        val basePhase = ((developTimeSeconds % cycleSec) / cycleSec) + tiltX * 0.14f
+                        listOf(0.0f, 0.25f, 0.50f, 0.75f, 1.0f).map { step ->
+                            PhotoRarity.sampleThinFilmIridescence(basePhase + step * 0.65f)
+                                .copy(alpha = animatedRarityLinerAlpha)
+                        }
                     } else {
                         listOf(
                             animatedRarityPrimary.copy(alpha = animatedRarityLinerAlpha * 0.55f),
@@ -917,6 +922,27 @@ fun MuseumArtworkFrame(
                         start = Offset(size.width * 0.48f, 0f),
                         end = Offset(size.width * 0.12f, size.height * 0.60f),
                     ),
+                )
+
+                // 博物馆低眩光学玻璃 Schlick Fresnel 边缘掠射微反光（F0 = 0.04 光学玻璃，随陀螺仪倾角轻微响应）
+                val viewCos = (1.0f - (kotlin.math.abs(tiltX) * 0.32f + kotlin.math.abs(tiltY) * 0.24f))
+                    .coerceIn(0.35f, 1.0f)
+                val oneMinusCos = 1.0f - viewCos
+                val fresnelF0 = 0.04f
+                val schlickFresnel = fresnelF0 + (1.0f - fresnelF0) *
+                    (oneMinusCos * oneMinusCos * oneMinusCos * oneMinusCos * oneMinusCos)
+                val edgeSheenAlpha = (0.042f + schlickFresnel * 0.32f).coerceIn(0.04f, 0.13f)
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFFF2F6FF).copy(alpha = edgeSheenAlpha),
+                            Color.Transparent,
+                            Color(0xFFE6EEF8).copy(alpha = edgeSheenAlpha * 0.55f),
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(size.width, size.height),
+                    ),
+                    style = Stroke(width = 1.0.dp.toPx()),
                 )
 
                 // 第二幕暖金重建期间玻璃微弱琥珀高光呼应，progress >= 0.999 时严格归零

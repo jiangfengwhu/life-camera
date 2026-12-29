@@ -56,13 +56,35 @@ object PhotoDissolveRebuildShader {
             return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
         }
 
-        // 柔和圆形散景光斑（带微弱光学亮环）
+        // Inigo Quilez 2D 正六边形有向距离场（用于模拟大光圈 6 叶片光学散景光斑）
+        float sdHexagon(float2 p, float r) {
+            const float3 k = float3(-0.866025404, 0.5, 0.577350269);
+            p = abs(p);
+            p -= 2.0 * min(dot(k.xy, p), 0.0) * k.xy;
+            p -= float2(clamp(p.x, -k.z * r, k.z * r), r);
+            return length(p) * sign(p.y);
+        }
+
+        // 物理大光圈六边形球差散景光斑（带边缘 Spherical Aberration Ring 亮环）
+        float bokehHexOrb(float2 uv, float2 center, float radius, float aspect, float rot) {
+            float2 d = (uv - center) * float2(aspect, 1.0);
+            float c = cos(rot);
+            float s = sin(rot);
+            float2 rp = float2(d.x * c - d.y * s, d.x * s + d.y * c);
+            float sd = sdHexagon(rp, radius * 0.86);
+            float softEdge = max(radius * 0.14, 0.004);
+            float fill = 1.0 - smoothstep(-softEdge, softEdge * 0.65, sd);
+            float sphericalRing = exp(-pow((sd + radius * 0.10) / max(radius * 0.15, 0.0035), 2.0)) * 0.52;
+            return clamp(fill * 0.60 + sphericalRing, 0.0, 1.0);
+        }
+
+        // 柔和圆形散景光斑（带微弱球差光学亮环）
         float bokehDisc(float2 uv, float2 center, float radius, float aspect) {
             float2 d = (uv - center) * float2(aspect, 1.0);
             float dist = length(d);
             float fill = 1.0 - smoothstep(radius * 0.52, radius, dist);
-            float rim = exp(-pow((dist - radius * 0.78) / max(radius * 0.18, 0.004), 2.0)) * 0.42;
-            return clamp(fill * 0.68 + rim, 0.0, 1.0);
+            float rim = exp(-pow((dist - radius * 0.80) / max(radius * 0.16, 0.004), 2.0)) * 0.48;
+            return clamp(fill * 0.64 + rim, 0.0, 1.0);
         }
 
         half4 main(float2 fragCoord) {
@@ -188,14 +210,14 @@ object PhotoDissolveRebuildShader {
                 float beamStrength = (sweepCore * 0.92 + sweepVolumetric * 0.52) * shafts * act2Env;
                 accumRgb += mix(warmAmberBeam, goldenCream, clamp(sweepCore * 0.85, 0.0, 1.0)) * beamStrength;
 
-                // 漂浮柔光散景光斑（Bokeh Orbs：6 枚错落大小与暖金/香槟/珠白光斑随重建漂浮散开）
+                // 漂浮物理大光圈散景光斑（六边形球差亮环 sdHexagon Bokeh + 圆形柔和散景混合漂浮）
                 float bokehDrift = act2 * 0.14;
-                float b1 = bokehDisc(uv, float2(0.24, 0.74 - bokehDrift * 1.2), 0.085, aspect);
-                float b2 = bokehDisc(uv, float2(0.76, 0.62 - bokehDrift * 0.9), 0.110, aspect);
+                float b1 = bokehHexOrb(uv, float2(0.24, 0.74 - bokehDrift * 1.2), 0.085, aspect, 0.22);
+                float b2 = bokehHexOrb(uv, float2(0.76, 0.62 - bokehDrift * 0.9), 0.108, aspect, -0.35);
                 float b3 = bokehDisc(uv, float2(0.42, 0.36 - bokehDrift * 0.8), 0.068, aspect);
-                float b4 = bokehDisc(uv, float2(0.68, 0.26 - bokehDrift * 1.1), 0.092, aspect);
+                float b4 = bokehHexOrb(uv, float2(0.68, 0.26 - bokehDrift * 1.1), 0.090, aspect, 0.48);
                 float b5 = bokehDisc(uv, float2(0.28, 0.24 - bokehDrift * 0.6), 0.056, aspect);
-                float b6 = bokehDisc(uv, float2(0.56, 0.78 - bokehDrift * 1.3), 0.072, aspect);
+                float b6 = bokehHexOrb(uv, float2(0.56, 0.78 - bokehDrift * 1.3), 0.072, aspect, -0.18);
 
                 float bokehFade = smoothstep(0.42, 0.54, p) * (1.0 - smoothstep(0.84, 0.999, p));
                 float3 bokehWarm = float3(1.00, 0.78, 0.42);
@@ -212,8 +234,10 @@ object PhotoDissolveRebuildShader {
 
             // 合并颜色：暗影区与发光层自然混合
             float3 mixedRgb = mix(darkBase, clamp(accumRgb, 0.0, 1.0), clamp(glowLum / max(finalAlpha, 0.001), 0.0, 1.0));
-            // 叠加 8-bit 抖动防暗部色带
-            float dither = (hash21(floor(fragCoord) + float2(7.0, 23.0)) - 0.5) * (1.0 / 255.0);
+            // 叠加高频三角分布蓝/白噪声抖动（0.018 暗部消色带系数）彻底消除 OLED 8-bit 灰阶色带
+            float n1 = hash21(floor(fragCoord) + float2(7.0, 23.0));
+            float n2 = hash21(floor(fragCoord) + float2(59.0, 17.0));
+            float dither = (n1 - n2) * (0.018 * 0.25);
             mixedRgb = clamp(mixedRgb + float3(dither), 0.0, 1.0);
 
             // 严格 Premultiplied Alpha 输出

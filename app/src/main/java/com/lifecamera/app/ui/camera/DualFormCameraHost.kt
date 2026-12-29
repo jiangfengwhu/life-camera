@@ -147,6 +147,9 @@ fun DualFormCameraHost(
     val density = LocalDensity.current.density
 
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
+    var secondaryPreviewViewRef by remember { mutableStateOf<PreviewView?>(null) }
+    var liveMirrorRefBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var pipBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var manualFocusRingVisible by remember { mutableStateOf(false) }
 
@@ -324,12 +327,15 @@ fun DualFormCameraHost(
         }
     }
 
-    // 单一共享活 Surface 绑定：在 PICO 与 PRO 形态之间全程保持 SHARED 零解绑、零黑帧
+    // 单一共享活 Surface 绑定：在 PICO 与 PRO 形态之间全程保持 SHARED 零解绑、零黑帧；
+    // 开启前后置同框时自动尝试 CameraX ConcurrentCamera 真并发，不支持时无缝降级分时双拍。
     DisposableEffect(
         session.activeSurfaceOwner,
         session.hasCameraPermission,
         session.useFrontCamera,
+        session.dualCameraEnabled,
         previewViewRef,
+        secondaryPreviewViewRef,
     ) {
         val pv = previewViewRef
         if (session.activeSurfaceOwner == CameraSurfaceOwner.SHARED &&
@@ -341,12 +347,49 @@ fun DualFormCameraHost(
                 context = context,
                 lifecycleOwner = lifecycleOwner,
                 previewView = pv,
+                secondaryPreviewView = if (session.dualCameraEnabled) secondaryPreviewViewRef else null,
             )
         } else if (session.activeSurfaceOwner == CameraSurfaceOwner.NONE) {
             session.unbindSurface(CameraSurfaceOwner.SHARED)
         }
         onDispose {
             session.unbindSurface(CameraSurfaceOwner.SHARED)
+        }
+    }
+
+    // 分时双摄降级模式下的实时镜像参考预演帧采样（无上次另一侧抓拍帧时保持副窗实时鲜活，零黑屏）
+    LaunchedEffect(
+        session.dualCameraEnabled,
+        session.dualCaptureMode,
+        session.hasCameraPermission,
+        session.cameraAvailable,
+        session.lastSecondaryPreviewBitmap,
+        previewViewRef,
+    ) {
+        if (!session.dualCameraEnabled ||
+            session.dualCaptureMode == DualCaptureMode.HARDWARE_CONCURRENT ||
+            !session.hasCameraPermission ||
+            !session.cameraAvailable
+        ) {
+            liveMirrorRefBitmap = null
+            return@LaunchedEffect
+        }
+        if (session.lastSecondaryPreviewBitmap != null) {
+            liveMirrorRefBitmap = null
+            return@LaunchedEffect
+        }
+        while (session.dualCameraEnabled &&
+            session.dualCaptureMode == DualCaptureMode.DUAL_STAGE_SMART_CAPTURE &&
+            session.lastSecondaryPreviewBitmap == null
+        ) {
+            val pv = previewViewRef
+            if (pv != null && pv.width > 0 && pv.height > 0 && !session.isCapturing) {
+                val snap = runCatching { pv.bitmap }.getOrNull()
+                if (snap != null) {
+                    liveMirrorRefBitmap = snap
+                }
+            }
+            delay(280L)
         }
     }
 
@@ -488,26 +531,53 @@ fun DualFormCameraHost(
                     playPicoShutterPulse(shutterCurtainAlpha, viewfinderPulseAlpha)
                 }
             }
-            session.takePicture(
-                context = context,
-                onSaved = { outFile ->
-                    scope.launch {
-                        pulseJob.join()
-                        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.85f)
-                        onPhotoCaptured(outFile)
-                        delay(120L)
+            if (session.dualCameraEnabled) {
+                session.takeDualPicture(
+                    context = context,
+                    lifecycleOwner = lifecycleOwner,
+                    primaryPreviewView = previewViewRef,
+                    secondaryPreviewView = secondaryPreviewViewRef,
+                    scope = scope,
+                    onSaved = { outFile ->
+                        scope.launch {
+                            pulseJob.join()
+                            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.85f)
+                            onPhotoCaptured(outFile)
+                            delay(120L)
+                            session.finishCapture()
+                        }
+                    },
+                    onError = {
                         session.finishCapture()
-                    }
-                },
-                onError = {
-                    session.finishCapture()
-                    scope.launch {
-                        pulseJob.cancel()
-                        shutterCurtainAlpha.snapTo(0f)
-                        viewfinderPulseAlpha.snapTo(0f)
-                    }
-                },
-            )
+                        scope.launch {
+                            pulseJob.cancel()
+                            shutterCurtainAlpha.snapTo(0f)
+                            viewfinderPulseAlpha.snapTo(0f)
+                        }
+                    },
+                )
+            } else {
+                session.takePicture(
+                    context = context,
+                    onSaved = { outFile ->
+                        scope.launch {
+                            pulseJob.join()
+                            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.85f)
+                            onPhotoCaptured(outFile)
+                            delay(120L)
+                            session.finishCapture()
+                        }
+                    },
+                    onError = {
+                        session.finishCapture()
+                        scope.launch {
+                            pulseJob.cancel()
+                            shutterCurtainAlpha.snapTo(0f)
+                            viewfinderPulseAlpha.snapTo(0f)
+                        }
+                    },
+                )
+            }
         } else {
             session.finishCapture()
             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
@@ -621,6 +691,13 @@ fun DualFormCameraHost(
                             requireUnconsumed = false,
                             pass = PointerEventPass.Initial,
                         )
+                        // 同框 PiP 拖拽期间让位于副窗自由拖拽手势，避免误触发 Pico 上滑收起
+                        if (session.dualCameraEnabled &&
+                            !session.dualLayoutShape.isSplit &&
+                            pipBoundsInRoot.contains(down.position)
+                        ) {
+                            return@awaitEachGesture
+                        }
                         val curChassisBottomPx = DualFormMorphChoreography.chassisHeightPx(
                             picoBodyHeightPx = picoBodyHeightPx,
                             screenHeightPx = size.height.toFloat(),
@@ -1106,7 +1183,11 @@ fun DualFormCameraHost(
                         buttonSize = layoutMetrics.picoSideButtonDiameterDp,
                         onClick = {
                             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK)
-                            session.toggleLens()
+                            if (session.dualCameraEnabled) {
+                                session.swapDualPrimarySecondary()
+                            } else {
+                                session.toggleLens()
+                            }
                         },
                         modifier = Modifier.graphicsLayer {
                             val morphP = proExpandAnim.value.coerceIn(0f, 1f)
@@ -1719,7 +1800,7 @@ fun DualFormCameraHost(
                     }
                 }
             }
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -1739,41 +1820,108 @@ fun DualFormCameraHost(
                     }
                     .background(Color(0xFF0A0A0B)),
             ) {
+                val vfContainerWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                val vfContainerHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                val isDualActive = session.dualCameraEnabled
+                val dualShape = session.dualLayoutShape
+                val isSplitVertical = isDualActive && dualShape == DualLayoutShape.SPLIT_VERTICAL
+                val isSplitHorizontal = isDualActive && dualShape == DualLayoutShape.SPLIT_HORIZONTAL
+
                 if (session.hasCameraPermission && session.cameraAvailable) {
-                    AndroidView(
-                        factory = { ctx ->
-                            PreviewView(ctx).apply {
-                                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                                scaleType = PreviewView.ScaleType.FILL_CENTER
-                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                isClickable = false
-                                isFocusable = false
-                                setOnTouchListener { _, _ -> false }
-                                previewViewRef = this
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    // PreviewView 上方透明 Compose 触摸拦截层：短按响应对焦/M 环，纵向拖拽 100% 透传给外层全机身二段下拉检测器
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(session, isProInteractive) {
-                                detectTapGestures { offset ->
-                                    if (isProInteractive && session.isManualMode) {
-                                        // M 模式下点击取景器对焦区呼出/收起 3D 珊瑚红手动对焦环
-                                        manualFocusRingVisible = !manualFocusRingVisible
-                                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.55f)
-                                    } else {
-                                        focusPoint = offset
-                                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.45f)
-                                        previewViewRef?.let { pv ->
-                                            session.focusAt(pv, offset.x, offset.y)
-                                        }
-                                    }
+                    val primaryModifier = when {
+                        isSplitVertical -> Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.5f)
+                        isSplitHorizontal -> Modifier
+                            .align(Alignment.CenterStart)
+                            .fillMaxWidth(0.5f)
+                            .fillMaxHeight()
+                        else -> Modifier.fillMaxSize()
+                    }
+                    Box(modifier = primaryModifier) {
+                        AndroidView(
+                            factory = { ctx ->
+                                PreviewView(ctx).apply {
+                                    implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                    isClickable = false
+                                    isFocusable = false
+                                    setOnTouchListener { _, _ -> false }
+                                    previewViewRef = this
                                 }
                             },
-                    )
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        // PreviewView 上方透明 Compose 触摸拦截层：短按响应对焦/M 环，纵向拖拽 100% 透传给外层全机身二段下拉检测器
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(session, isProInteractive) {
+                                    detectTapGestures { offset ->
+                                        if (isProInteractive && session.isManualMode) {
+                                            // M 模式下点击取景器对焦区呼出/收起 3D 珊瑚红手动对焦环
+                                            manualFocusRingVisible = !manualFocusRingVisible
+                                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.55f)
+                                        } else {
+                                            focusPoint = offset
+                                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.45f)
+                                            previewViewRef?.let { pv ->
+                                                session.focusAt(pv, offset.x, offset.y)
+                                            }
+                                        }
+                                    }
+                                },
+                        )
+                    }
+
+                    // 分屏模式下的副镜头半幅窗口 + 2dp 深黑精密分隔线 + 中缝机械互换钮（⇅ / ⇄）
+                    if (isSplitVertical || isSplitHorizontal) {
+                        val secondarySplitModifier = if (isSplitVertical) {
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .fillMaxHeight(0.5f)
+                        } else {
+                            Modifier
+                                .align(Alignment.CenterEnd)
+                                .fillMaxWidth(0.5f)
+                                .fillMaxHeight()
+                        }
+                        Box(modifier = secondarySplitModifier) {
+                            DualSecondaryPreviewContent(
+                                captureMode = session.dualCaptureMode,
+                                fallbackBitmap = session.lastSecondaryPreviewBitmap ?: liveMirrorRefBitmap,
+                                isCapturingStageTwo = session.isCapturingDualStageTwo,
+                                showSyncLabel = isProInteractive,
+                                onSecondaryPreviewReady = { secondaryPreviewViewRef = it },
+                            )
+                        }
+                        // 2dp 深黑精密分隔线
+                        Box(
+                            modifier = if (isSplitVertical) {
+                                Modifier
+                                    .align(Alignment.Center)
+                                    .fillMaxWidth()
+                                    .height(DualCameraContract.SPLIT_DIVIDER_DP.dp)
+                                    .background(Color(0xFF08080A))
+                            } else {
+                                Modifier
+                                    .align(Alignment.Center)
+                                    .width(DualCameraContract.SPLIT_DIVIDER_DP.dp)
+                                    .fillMaxHeight()
+                                    .background(Color(0xFF08080A))
+                            },
+                        )
+                        // 中缝居中微型机械互换钮（⇅ / ⇄）
+                        DualSplitDividerSwapButton(
+                            isHorizontalSplit = isSplitHorizontal,
+                            tactile = tactile,
+                            onSwap = { session.swapDualPrimarySecondary() },
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    }
                 } else {
                     SharedViewfinderFallback(
                         hasPermission = session.hasCameraPermission,
@@ -1891,6 +2039,65 @@ fun DualFormCameraHost(
                         zoomRatio = session.zoomRatio,
                         zoomLabel = session.currentZoomLabel(),
                         progressProvider = { zoomCapsuleAnim.value },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = if (isProInteractive && session.dualCameraEnabled) 86.dp else 44.dp),
+                    )
+                }
+
+                // 前后置同框 PiP 可拖拽副取景窗（避让顶部开关、底部形态条与 R12 HUD 安全区，支持轻点互换与双击切形）
+                if (isDualActive && !dualShape.isSplit && session.hasCameraPermission && session.cameraAvailable) {
+                    val safeTopPx = with(localDensity) { (if (isProInteractive) 52.dp else 38.dp).toPx() }
+                    val safeBottomPx = with(localDensity) { (if (isProInteractive) 86.dp else 12.dp).toPx() }
+                    val safeSidePx = with(localDensity) { (if (isProInteractive) 12.dp else 10.dp).toPx() }
+                    DualSecondaryPipWindow(
+                        shape = dualShape,
+                        anchor = session.dualPipAnchor,
+                        captureMode = session.dualCaptureMode,
+                        fallbackBitmap = session.lastSecondaryPreviewBitmap ?: liveMirrorRefBitmap,
+                        isCapturingStageTwo = session.isCapturingDualStageTwo,
+                        swapGeneration = session.dualSwapGeneration,
+                        showSyncLabel = isProInteractive,
+                        containerWidthPx = vfContainerWidthPx,
+                        containerHeightPx = vfContainerHeightPx,
+                        safeTopPx = safeTopPx,
+                        safeBottomPx = safeBottomPx,
+                        safeSidePx = safeSidePx,
+                        tactile = tactile,
+                        onSecondaryPreviewReady = { secondaryPreviewViewRef = it },
+                        onSwapPrimarySecondary = { session.swapDualPrimarySecondary() },
+                        onCycleLayoutShape = { session.cycleDualLayoutShape() },
+                        onAnchorCommitted = { session.updateDualPipAnchor(it) },
+                        onPipBoundsInRootChanged = { pipBoundsInRoot = it },
+                    )
+                } else if (pipBoundsInRoot != Rect.Zero) {
+                    pipBoundsInRoot = Rect.Zero
+                }
+
+                // 取景器右上角机械双矩形叠窗开关按键（Pro 全屏机身与迷你 Pico Cam 均一键直达，Pico 零提示文字）
+                if (session.hasCameraPermission && session.cameraAvailable && (isProInteractive || isPicoInteractive)) {
+                    DualViewfinderToggleButton(
+                        enabled = session.dualCameraEnabled,
+                        compact = !isProInteractive,
+                        interactive = isProInteractive || isPicoInteractive,
+                        tactile = tactile,
+                        onToggle = { session.toggleDualCamera() },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(
+                                top = if (isProInteractive) 10.dp else 7.dp,
+                                end = if (isProInteractive) 10.dp else 7.dp,
+                            ),
+                    )
+                }
+
+                // 双摄激活时在 Pro 取景器底部安全区滑出 5 形态暗黑磨砂黑曜石胶囊条（零设置页、零 fadeIn/fadeOut）
+                if (isProInteractive) {
+                    DualLayoutShapeCapsuleBar(
+                        visible = session.dualCameraEnabled,
+                        selectedShape = session.dualLayoutShape,
+                        tactile = tactile,
+                        onSelectShape = { session.updateDualLayoutShape(it) },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 44.dp),

@@ -3,13 +3,21 @@ package com.lifecamera.app.ui.camera
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.util.Range
+import android.util.Size
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ConcurrentCamera
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.runtime.Composable
@@ -22,12 +30,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.lifecamera.app.data.DualPhotoCompositor
 import com.lifecamera.app.data.PhotoStorage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 import kotlin.math.abs
 
 /**
@@ -145,12 +162,85 @@ class CameraHardwareSession(
     var boundOwner by mutableStateOf(CameraSurfaceOwner.NONE)
         private set
 
+    // ================= 前后置同框（Dual-Camera）跨形态持久化状态 =================
+    var dualCameraEnabled by mutableStateOf(false)
+        private set
+
+    var dualCaptureMode by mutableStateOf(DualCaptureMode.DUAL_STAGE_SMART_CAPTURE)
+        private set
+
+    var dualLayoutShape by mutableStateOf(DualLayoutShape.SQUIRCLE)
+        private set
+
+    var dualPipAnchor by mutableStateOf(PipAnchor.TOP_END)
+        private set
+
+    var isCapturingDualStageTwo by mutableStateOf(false)
+        private set
+
+    var dualSwapGeneration by mutableIntStateOf(0)
+        private set
+
+    /** 分时双摄降级模式下用于副取景框展示的最近一次另一侧镜头预览帧。 */
+    var lastSecondaryPreviewBitmap by mutableStateOf<Bitmap?>(null)
+        private set
+
     private var boundCamera: Camera? = null
+    private var boundSecondaryCamera: Camera? = null
     private var imageCapture: ImageCapture? = null
+    private var secondaryImageCapture: ImageCapture? = null
     private var boundProvider: ProcessCameraProvider? = null
     private var bindGeneration: Long = 0L
     private var lastDispatchedHwZoom: Float = Float.NaN
     private var lastZoomDispatchAtMs: Long = 0L
+
+    fun dualUiState(): DualCameraUiState = DualCameraUiState(
+        enabled = dualCameraEnabled,
+        captureMode = dualCaptureMode,
+        layoutShape = dualLayoutShape,
+        pipAnchor = dualPipAnchor,
+        primaryIsFront = useFrontCamera,
+        isCapturingStageTwo = isCapturingDualStageTwo,
+        swapGeneration = dualSwapGeneration,
+    )
+
+    fun toggleDualCamera() {
+        dualCameraEnabled = !dualCameraEnabled
+        if (!dualCameraEnabled) {
+            isCapturingDualStageTwo = false
+            boundSecondaryCamera = null
+            secondaryImageCapture = null
+        }
+    }
+
+    fun updateDualCameraEnabled(enabled: Boolean) {
+        if (dualCameraEnabled == enabled) return
+        dualCameraEnabled = enabled
+        if (!enabled) {
+            isCapturingDualStageTwo = false
+            boundSecondaryCamera = null
+            secondaryImageCapture = null
+        }
+    }
+
+    fun updateDualLayoutShape(shape: DualLayoutShape) {
+        dualLayoutShape = shape
+    }
+
+    fun cycleDualLayoutShape(): DualLayoutShape {
+        dualLayoutShape = dualLayoutShape.next()
+        return dualLayoutShape
+    }
+
+    fun updateDualPipAnchor(anchor: PipAnchor) {
+        dualPipAnchor = anchor
+    }
+
+    /** 同框模式下主副画面一键互换（驱动物理弹簧动画并同步翻转主镜头朝向）。 */
+    fun swapDualPrimarySecondary() {
+        useFrontCamera = !useFrontCamera
+        dualSwapGeneration++
+    }
 
     val currentStyle: FilmStyle
         get() = FilmStyle.entries[styleIndex.coerceIn(0, FilmStyle.entries.lastIndex)]
@@ -391,12 +481,17 @@ class CameraHardwareSession(
     /**
      * 单活 Surface 绑定：仅当 owner 与 activeSurfaceOwner 一致时才绑定 CameraX，
      * 通过递增令牌拦截陈旧异步回调，保证双形态切换零抢占、零黑屏。
+     * - 当 [dualCameraEnabled] 为 true 且 [secondaryPreviewView] 就绪时：
+     *   自动执行两步硬件并发检测（`FEATURE_CAMERA_CONCURRENT` + `availableConcurrentCameraInfos`），
+     *   支持则进入 `HARDWARE_CONCURRENT` 真并发双摄（每路仅 Preview + ImageCapture，上限 1280x960 防 ISP 超限），
+     *   不支持或绑定异常时无缝降级至 `DUAL_STAGE_SMART_CAPTURE` 智能分时双拍，绝不禁用开关、绝不崩溃。
      */
     fun bindSurface(
         owner: CameraSurfaceOwner,
         context: Context,
         lifecycleOwner: LifecycleOwner,
         previewView: PreviewView,
+        secondaryPreviewView: PreviewView? = null,
     ) {
         if (!hasCameraPermission || activeSurfaceOwner != owner) return
 
@@ -410,12 +505,109 @@ class CameraHardwareSession(
             }
             try {
                 val provider = providerFuture.get()
-                val selector = if (useFrontCamera) {
+                val primarySelector = if (useFrontCamera) {
                     CameraSelector.DEFAULT_FRONT_CAMERA
                 } else {
                     CameraSelector.DEFAULT_BACK_CAMERA
                 }
 
+                // 尝试模式 A：HARDWARE_CONCURRENT 真并发双摄
+                if (dualCameraEnabled && secondaryPreviewView != null) {
+                    val concurrentPair = findFrontBackConcurrentSelectors(context, provider)
+                    if (concurrentPair != null) {
+                        val (backSelector, frontSelector) = concurrentPair
+                        val concPrimarySel = if (useFrontCamera) frontSelector else backSelector
+                        val concSecondarySel = if (useFrontCamera) backSelector else frontSelector
+                        val boundConcurrent = runCatching {
+                            val resSelector = ResolutionSelector.Builder()
+                                .setResolutionStrategy(
+                                    ResolutionStrategy(
+                                        Size(
+                                            DualCameraContract.CONCURRENT_MAX_WIDTH,
+                                            DualCameraContract.CONCURRENT_MAX_HEIGHT,
+                                        ),
+                                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                                    ),
+                                )
+                                .build()
+
+                            val primaryPreview = Preview.Builder()
+                                .setResolutionSelector(resSelector)
+                                .build()
+                                .also { it.surfaceProvider = previewView.surfaceProvider }
+                            val primaryCap = ImageCapture.Builder()
+                                .setResolutionSelector(resSelector)
+                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                                .setFlashMode(
+                                    if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF,
+                                )
+                                .build()
+
+                            val secondaryPreview = Preview.Builder()
+                                .setResolutionSelector(resSelector)
+                                .build()
+                                .also { it.surfaceProvider = secondaryPreviewView.surfaceProvider }
+                            val secondaryCap = ImageCapture.Builder()
+                                .setResolutionSelector(resSelector)
+                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                                .setFlashMode(ImageCapture.FLASH_MODE_OFF)
+                                .build()
+
+                            val primaryGroup = UseCaseGroup.Builder()
+                                .addUseCase(primaryPreview)
+                                .addUseCase(primaryCap)
+                                .build()
+                            val secondaryGroup = UseCaseGroup.Builder()
+                                .addUseCase(secondaryPreview)
+                                .addUseCase(secondaryCap)
+                                .build()
+
+                            val primaryConfig = ConcurrentCamera.SingleCameraConfig(
+                                concPrimarySel,
+                                primaryGroup,
+                                lifecycleOwner,
+                            )
+                            val secondaryConfig = ConcurrentCamera.SingleCameraConfig(
+                                concSecondarySel,
+                                secondaryGroup,
+                                lifecycleOwner,
+                            )
+
+                            provider.unbindAll()
+                            val concurrentCamera = provider.bindToLifecycle(listOf(primaryConfig, secondaryConfig))
+                            val cams = concurrentCamera.cameras
+                            val pCam = cams.getOrNull(0)
+                            val sCam = cams.getOrNull(1)
+                            if (pCam != null && sCam != null) {
+                                boundProvider = provider
+                                boundCamera = pCam
+                                boundSecondaryCamera = sCam
+                                imageCapture = primaryCap
+                                secondaryImageCapture = secondaryCap
+                                boundOwner = owner
+                                cameraAvailable = true
+                                dualCaptureMode = DualCaptureMode.HARDWARE_CONCURRENT
+                                applyBoundCameraCapabilities(pCam)
+                                true
+                            } else {
+                                false
+                            }
+                        }.getOrDefault(false)
+
+                        if (boundConcurrent) {
+                            return@addListener
+                        }
+                    }
+                    // 硬件不支持并发或并发绑定异常：无缝优雅降级为模式 B 智能分时双拍
+                    dualCaptureMode = DualCaptureMode.DUAL_STAGE_SMART_CAPTURE
+                    boundSecondaryCamera = null
+                    secondaryImageCapture = null
+                } else {
+                    boundSecondaryCamera = null
+                    secondaryImageCapture = null
+                }
+
+                // 单路主摄绑定（普通模式 & DUAL_STAGE_SMART_CAPTURE 降级取景期）
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
@@ -427,36 +619,72 @@ class CameraHardwareSession(
                     .build()
 
                 provider.unbindAll()
-                val cam = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
+                val cam = provider.bindToLifecycle(lifecycleOwner, primarySelector, preview, capture)
                 boundProvider = provider
                 boundCamera = cam
                 imageCapture = capture
                 boundOwner = owner
                 cameraAvailable = true
-
-                val zState = cam.cameraInfo.zoomState.value
-                val minZ = (zState?.minZoomRatio ?: 1f).coerceAtLeast(0.5f)
-                val maxZ = (zState?.maxZoomRatio ?: 5f).coerceAtLeast(minZ)
-                configureHardwareZoomRange(minZ, maxZ)
-
-                val expState = cam.cameraInfo.exposureState
-                val range: Range<Int> = expState.exposureCompensationRange
-                exposureRange = range.lower..range.upper
-                val rawStep = expState.exposureCompensationStep.toFloat()
-                if (rawStep > 0f) exposureStep = rawStep
-                exposureIndex = exposureIndex.coerceIn(exposureRange.first, exposureRange.last)
-                if (expState.isExposureCompensationSupported) {
-                    runCatching { cam.cameraControl.setExposureCompensationIndex(exposureIndex) }
-                }
+                applyBoundCameraCapabilities(cam)
             } catch (_: Throwable) {
                 cameraAvailable = false
                 boundCamera = null
+                boundSecondaryCamera = null
                 imageCapture = null
+                secondaryImageCapture = null
                 if (boundOwner == owner) {
                     boundOwner = CameraSurfaceOwner.NONE
                 }
             }
         }, executor)
+    }
+
+    /**
+     * 两步检测硬件并发双摄能力：
+     * 1. `packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_CONCURRENT)`
+     * 2. `provider.availableConcurrentCameraInfos` 查找包含前置 + 后置的有效并发组合。
+     */
+    private fun findFrontBackConcurrentSelectors(
+        context: Context,
+        provider: ProcessCameraProvider,
+    ): Pair<CameraSelector, CameraSelector>? {
+        return runCatching {
+            if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_CONCURRENT)) {
+                return null
+            }
+            val groups: List<List<CameraInfo>> = provider.availableConcurrentCameraInfos
+            for (group in groups) {
+                var backInfo: CameraInfo? = null
+                var frontInfo: CameraInfo? = null
+                for (info in group) {
+                    when (info.lensFacing) {
+                        CameraSelector.LENS_FACING_BACK -> if (backInfo == null) backInfo = info
+                        CameraSelector.LENS_FACING_FRONT -> if (frontInfo == null) frontInfo = info
+                    }
+                }
+                if (backInfo != null && frontInfo != null) {
+                    return backInfo.cameraSelector to frontInfo.cameraSelector
+                }
+            }
+            null
+        }.getOrNull()
+    }
+
+    private fun applyBoundCameraCapabilities(cam: Camera) {
+        val zState = cam.cameraInfo.zoomState.value
+        val minZ = (zState?.minZoomRatio ?: 1f).coerceAtLeast(0.5f)
+        val maxZ = (zState?.maxZoomRatio ?: 5f).coerceAtLeast(minZ)
+        configureHardwareZoomRange(minZ, maxZ)
+
+        val expState = cam.cameraInfo.exposureState
+        val range: Range<Int> = expState.exposureCompensationRange
+        exposureRange = range.lower..range.upper
+        val rawStep = expState.exposureCompensationStep.toFloat()
+        if (rawStep > 0f) exposureStep = rawStep
+        exposureIndex = exposureIndex.coerceIn(exposureRange.first, exposureRange.last)
+        if (expState.isExposureCompensationSupported) {
+            runCatching { cam.cameraControl.setExposureCompensationIndex(exposureIndex) }
+        }
     }
 
     /**
@@ -471,8 +699,11 @@ class CameraHardwareSession(
         bindGeneration++
         runCatching { boundProvider?.unbindAll() }
         boundCamera = null
+        boundSecondaryCamera = null
         imageCapture = null
+        secondaryImageCapture = null
         boundOwner = CameraSurfaceOwner.NONE
+        isCapturingDualStageTwo = false
         lastDispatchedHwZoom = Float.NaN
         lastZoomDispatchAtMs = 0L
     }
@@ -500,6 +731,175 @@ class CameraHardwareSession(
 
                 override fun onError(exception: ImageCaptureException) {
                     onError()
+                }
+            },
+        )
+    }
+
+    /**
+     * 前后置同框高清合拍：
+     * - 模式 A（`HARDWARE_CONCURRENT`）：主副两路同时抓拍并由 `DualPhotoCompositor` 合成；
+     * - 模式 B（`DUAL_STAGE_SMART_CAPTURE`）：先抓主镜头 → 亮起琥珀呼吸微光极速切至另一侧镜头等待曝光稳定抓副图（异常/超时则主图镜像兜底）→ 恢复原主镜头并合成高清单张成片。
+     */
+    fun takeDualPicture(
+        context: Context,
+        lifecycleOwner: LifecycleOwner,
+        primaryPreviewView: PreviewView?,
+        secondaryPreviewView: PreviewView?,
+        scope: CoroutineScope,
+        onSaved: (File) -> Unit,
+        onError: () -> Unit,
+    ) {
+        val primaryCap = imageCapture
+        if (primaryCap == null || !hasCameraPermission || !cameraAvailable) {
+            onError()
+            return
+        }
+
+        val capturedShape = dualLayoutShape
+        val capturedAnchor = dualPipAnchor
+        val capturedPrimaryIsFront = useFrontCamera
+        val capturedSecondaryIsFront = !capturedPrimaryIsFront
+        val capturedFocalMm = equivalentFocalLengthMm()
+
+        scope.launch {
+            val tempDir = context.cacheDir
+            val primaryTemp = File(tempDir, "dual_primary_${System.nanoTime()}.jpg")
+            val secondaryTemp = File(tempDir, "dual_secondary_${System.nanoTime()}.jpg")
+
+            try {
+                if (dualCaptureMode == DualCaptureMode.HARDWARE_CONCURRENT && secondaryImageCapture != null) {
+                    applyFlashModeToCapture()
+                    val secCap = secondaryImageCapture!!
+                    val pOk = captureToFileSuspend(context, primaryCap, primaryTemp)
+                    val sOk = captureToFileSuspend(context, secCap, secondaryTemp)
+                    if (!pOk) {
+                        onError()
+                        return@launch
+                    }
+                    val composed = withContext(Dispatchers.Default) {
+                        DualPhotoCompositor.composeAndSave(
+                            context = context,
+                            primaryFile = primaryTemp,
+                            secondaryFile = if (sOk) secondaryTemp else null,
+                            shape = capturedShape,
+                            anchor = capturedAnchor,
+                            primaryIsFront = capturedPrimaryIsFront,
+                            secondaryIsFront = capturedSecondaryIsFront,
+                            focalLengthMm = capturedFocalMm,
+                        )
+                    }
+                    if (composed != null) {
+                        onSaved(composed)
+                    } else {
+                        onError()
+                    }
+                } else {
+                    // 模式 B：DUAL_STAGE_SMART_CAPTURE 两段式极速合拍
+                    applyFlashModeToCapture()
+                    val pOk = captureToFileSuspend(context, primaryCap, primaryTemp)
+                    if (!pOk) {
+                        onError()
+                        return@launch
+                    }
+
+                    isCapturingDualStageTwo = true
+                    var sOk = false
+                    val provider = boundProvider
+                    if (provider != null && primaryPreviewView != null) {
+                        sOk = withTimeoutOrNull(1400L) {
+                            runCatching {
+                                val oppositeSelector = if (capturedPrimaryIsFront) {
+                                    CameraSelector.DEFAULT_BACK_CAMERA
+                                } else {
+                                    CameraSelector.DEFAULT_FRONT_CAMERA
+                                }
+                                val stage2Preview = Preview.Builder().build().also {
+                                    it.surfaceProvider = primaryPreviewView.surfaceProvider
+                                }
+                                val stage2Cap = ImageCapture.Builder()
+                                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                                    .setFlashMode(ImageCapture.FLASH_MODE_OFF)
+                                    .build()
+                                provider.unbindAll()
+                                provider.bindToLifecycle(lifecycleOwner, oppositeSelector, stage2Preview, stage2Cap)
+                                // 等待另一侧镜头 AE/AWB 曝光稳定
+                                delay(280L)
+                                captureToFileSuspend(context, stage2Cap, secondaryTemp)
+                            }.getOrDefault(false)
+                        } ?: false
+                    }
+
+                    // 缓存另一侧抓拍缩略图供下次降级副窗实时预演
+                    if (sOk && secondaryTemp.exists() && secondaryTemp.length() > 0L) {
+                        val thumb = withContext(Dispatchers.IO) {
+                            runCatching {
+                                BitmapFactory.decodeFile(
+                                    secondaryTemp.absolutePath,
+                                    BitmapFactory.Options().apply { inSampleSize = 4 },
+                                )
+                            }.getOrNull()
+                        }
+                        if (thumb != null) {
+                            lastSecondaryPreviewBitmap = thumb
+                        }
+                    }
+
+                    isCapturingDualStageTwo = false
+
+                    // 恢复原主镜头取景
+                    if (primaryPreviewView != null && activeSurfaceOwner != CameraSurfaceOwner.NONE) {
+                        bindSurface(
+                            owner = activeSurfaceOwner,
+                            context = context,
+                            lifecycleOwner = lifecycleOwner,
+                            previewView = primaryPreviewView,
+                            secondaryPreviewView = secondaryPreviewView,
+                        )
+                    }
+
+                    val composed = withContext(Dispatchers.Default) {
+                        DualPhotoCompositor.composeAndSave(
+                            context = context,
+                            primaryFile = primaryTemp,
+                            secondaryFile = if (sOk) secondaryTemp else null,
+                            shape = capturedShape,
+                            anchor = capturedAnchor,
+                            primaryIsFront = capturedPrimaryIsFront,
+                            secondaryIsFront = capturedSecondaryIsFront,
+                            focalLengthMm = capturedFocalMm,
+                        )
+                    }
+                    if (composed != null) {
+                        onSaved(composed)
+                    } else {
+                        onError()
+                    }
+                }
+            } finally {
+                isCapturingDualStageTwo = false
+                runCatching { primaryTemp.delete() }
+                runCatching { secondaryTemp.delete() }
+            }
+        }
+    }
+
+    private suspend fun captureToFileSuspend(
+        context: Context,
+        capture: ImageCapture,
+        outFile: File,
+    ): Boolean = suspendCancellableCoroutine { cont ->
+        val outputOptions = ImageCapture.OutputFileOptions.Builder(outFile).build()
+        capture.takePicture(
+            outputOptions,
+            ContextCompat.getMainExecutor(context),
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                    if (cont.isActive) cont.resume(outFile.exists() && outFile.length() > 0L)
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    if (cont.isActive) cont.resume(false)
                 }
             },
         )

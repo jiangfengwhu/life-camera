@@ -2,6 +2,7 @@ package com.lifecamera.app.ui.album
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.RuntimeShader
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -57,6 +58,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -147,6 +149,40 @@ private val SheetTitleInk = Color(0xFFF3F5FA)
 private val SheetMutedInk = Color(0xFF8C92A3)
 private val SheetChipBg = Color(0xFF15161D)
 private val SheetChipActiveBg = Color(0xFF232632)
+
+/**
+ * 暗房接触印相抽屉 OLED 暗部 8-bit 消色带微抖动 AGSL 着色器（高频噪声系数 `0.018`、零 dFdx/dFdy、Premultiplied Alpha）。
+ */
+internal object DarkroomSurfaceDitherShader {
+    const val DITHER_AMPLITUDE: Float = 0.018f
+
+    const val SOURCE: String = """
+        uniform float2 uResolution;
+
+        float hash21(float2 p) {
+            p = fract(p * float2(127.1, 311.7));
+            p += dot(p, p + 34.53);
+            return fract(p.x * p.y);
+        }
+
+        half4 main(float2 fragCoord) {
+            float2 res = max(uResolution, float2(1.0, 1.0));
+            float2 uv = fragCoord / res;
+            float3 baseTop = float3(0.055, 0.057, 0.072);
+            float3 baseBot = float3(0.036, 0.037, 0.049);
+            float3 col = mix(baseTop, baseBot, clamp(uv.y, 0.0, 1.0));
+            float n1 = hash21(floor(fragCoord) + float2(19.0, 37.0));
+            float n2 = hash21(floor(fragCoord) + float2(83.0, 11.0));
+            float dither = (n1 - n2) * (0.018 * 0.25);
+            float3 finalRgb = clamp(col + float3(dither), 0.0, 1.0);
+            float alpha = 1.0;
+            float3 premulRgb = finalRgb * alpha;
+            return half4(half3(premulRgb), half(alpha));
+        }
+    """
+
+    fun createRuntimeShader(): RuntimeShader = RuntimeShader(SOURCE)
+}
 
 /**
  * 暗房接触印相抽屉（Darkroom Contact Sheet Drawer）：
@@ -271,8 +307,10 @@ fun DarkroomContactSheetDrawer(
                 },
         )
 
-        // 暗房接触印相抽屉主体
+        // 暗房接触印相抽屉主体（AGSL 0.018 高频噪声微抖动底板消除 OLED 暗灰 8-bit 色带）
         val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        val ditherShader = remember { DarkroomSurfaceDitherShader.createRuntimeShader() }
+        val ditherBrush = remember(ditherShader) { ShaderBrush(ditherShader) }
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -284,6 +322,8 @@ fun DarkroomContactSheetDrawer(
                 .clip(sheetShape)
                 .background(SheetSurfaceBg)
                 .drawBehind {
+                    ditherShader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
+                    drawRect(brush = ditherBrush)
                     val r = 28.dp.toPx()
                     drawRoundRect(
                         color = SheetTopRimColor,

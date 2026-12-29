@@ -2065,6 +2065,200 @@ class LifeCameraUnitTest {
     }
 
     @Test
+    fun dualCameraContractFiveShapesGeometryAndMagneticInertiaSnapPass() {
+        val shapes = com.lifecamera.app.ui.camera.DualLayoutShape.entries
+        assertEquals(5, shapes.size)
+        assertEquals(
+            listOf(
+                com.lifecamera.app.ui.camera.DualLayoutShape.CIRCLE,
+                com.lifecamera.app.ui.camera.DualLayoutShape.SQUIRCLE,
+                com.lifecamera.app.ui.camera.DualLayoutShape.CAPSULE,
+                com.lifecamera.app.ui.camera.DualLayoutShape.SPLIT_VERTICAL,
+                com.lifecamera.app.ui.camera.DualLayoutShape.SPLIT_HORIZONTAL,
+            ),
+            shapes,
+        )
+        // 双击循环切换覆盖全部 5 种形态并闭环
+        var cur = com.lifecamera.app.ui.camera.DualLayoutShape.SQUIRCLE
+        val visited = mutableListOf(cur)
+        repeat(4) {
+            cur = cur.next()
+            visited += cur
+        }
+        assertEquals(5, visited.toSet().size)
+        assertEquals(com.lifecamera.app.ui.camera.DualLayoutShape.SQUIRCLE, cur.next())
+
+        // 弹簧与视觉规格常量契约
+        val contract = com.lifecamera.app.ui.camera.DualCameraContract
+        assertEquals(0.78f, contract.SWAP_SPRING_DAMPING, 0.0001f)
+        assertEquals(420f, contract.SWAP_SPRING_STIFFNESS, 0.0001f)
+        assertEquals(0.72f, contract.PIP_SNAP_SPRING_DAMPING, 0.0001f)
+        assertEquals(380f, contract.PIP_SNAP_SPRING_STIFFNESS, 0.0001f)
+        assertEquals(1.04f, contract.PIP_DRAG_SCALE, 0.0001f)
+        assertEquals(1280, contract.CONCURRENT_MAX_WIDTH)
+        assertEquals(960, contract.CONCURRENT_MAX_HEIGHT)
+
+        // PiP 几何安全区校验（3:4 取景器 900x1200）
+        val w = 900f
+        val h = 1200f
+        val safeTop = 120f
+        val safeBottom = 210f
+        val safeSide = 32f
+        for (shape in listOf(
+            com.lifecamera.app.ui.camera.DualLayoutShape.CIRCLE,
+            com.lifecamera.app.ui.camera.DualLayoutShape.SQUIRCLE,
+            com.lifecamera.app.ui.camera.DualLayoutShape.CAPSULE,
+        )) {
+            for (anchor in com.lifecamera.app.ui.camera.PipAnchor.entries) {
+                val rect = contract.computePipRect(shape, anchor, w, h, safeTop, safeBottom, safeSide)
+                assertTrue("PiP 左边应遵守安全距: $rect", rect.left >= safeSide - 0.5f)
+                assertTrue("PiP 右边应遵守安全距: $rect", rect.right <= w - safeSide + 0.5f)
+                assertTrue("PiP 顶边应遵守安全距: $rect", rect.top >= safeTop - 0.5f)
+                assertTrue("PiP 底边应遵守安全距: $rect", rect.bottom <= h - safeBottom + 0.5f)
+                assertEquals(
+                    "PiP 纵横比应匹配 ${shape.code}",
+                    shape.pipAspectRatio,
+                    rect.width / rect.height,
+                    0.02f,
+                )
+            }
+        }
+
+        // 50/50 分屏几何与 2dp 分隔线校验
+        val (topHalf, botHalf) = contract.computeSplitRects(
+            com.lifecamera.app.ui.camera.DualLayoutShape.SPLIT_VERTICAL,
+            containerWidth = 900f,
+            containerHeight = 1200f,
+            dividerPx = 6f,
+        )
+        assertEquals(597f, topHalf.height, 0.01f)
+        assertEquals(597f, botHalf.height, 0.01f)
+        assertEquals(6f, botHalf.top - topHalf.bottom, 0.01f)
+
+        val (leftHalf, rightHalf) = contract.computeSplitRects(
+            com.lifecamera.app.ui.camera.DualLayoutShape.SPLIT_HORIZONTAL,
+            containerWidth = 900f,
+            containerHeight = 1200f,
+            dividerPx = 6f,
+        )
+        assertEquals(447f, leftHalf.width, 0.01f)
+        assertEquals(447f, rightHalf.width, 0.01f)
+        assertEquals(6f, rightHalf.left - leftHalf.right, 0.01f)
+
+        // 四角惯性磁吸落点预测
+        val snapTopStart = contract.resolveNearestAnchorWithInertia(
+            currentCenterX = 200f,
+            currentCenterY = 250f,
+            velocityXPxPerSec = 0f,
+            velocityYPxPerSec = 0f,
+            shape = com.lifecamera.app.ui.camera.DualLayoutShape.SQUIRCLE,
+            containerWidth = w,
+            containerHeight = h,
+            safeTop = safeTop,
+            safeBottom = safeBottom,
+            safeSide = safeSide,
+        )
+        assertEquals(com.lifecamera.app.ui.camera.PipAnchor.TOP_START, snapTopStart)
+
+        // 从左上角向右下方快速甩手 → 惯性预测磁吸至 BOTTOM_END
+        val snapFlingBottomEnd = contract.resolveNearestAnchorWithInertia(
+            currentCenterX = 360f,
+            currentCenterY = 500f,
+            velocityXPxPerSec = 2600f,
+            velocityYPxPerSec = 3200f,
+            shape = com.lifecamera.app.ui.camera.DualLayoutShape.SQUIRCLE,
+            containerWidth = w,
+            containerHeight = h,
+            safeTop = safeTop,
+            safeBottom = safeBottom,
+            safeSide = safeSide,
+        )
+        assertEquals(com.lifecamera.app.ui.camera.PipAnchor.BOTTOM_END, snapFlingBottomEnd)
+    }
+
+    @Test
+    fun dualCameraSessionAndCompositorContractsPass() {
+        val session = com.lifecamera.app.ui.camera.CameraHardwareSession(initialHasPermission = true)
+        assertFalse(session.dualCameraEnabled)
+        assertEquals(com.lifecamera.app.ui.camera.DualLayoutShape.SQUIRCLE, session.dualLayoutShape)
+        assertEquals(com.lifecamera.app.ui.camera.PipAnchor.TOP_END, session.dualPipAnchor)
+
+        session.toggleDualCamera()
+        assertTrue(session.dualCameraEnabled)
+        session.updateDualLayoutShape(com.lifecamera.app.ui.camera.DualLayoutShape.CIRCLE)
+        assertEquals(com.lifecamera.app.ui.camera.DualLayoutShape.CIRCLE, session.dualLayoutShape)
+        session.updateDualPipAnchor(com.lifecamera.app.ui.camera.PipAnchor.BOTTOM_START)
+        assertEquals(com.lifecamera.app.ui.camera.PipAnchor.BOTTOM_START, session.dualPipAnchor)
+
+        // 主副互换同步翻转 useFrontCamera 并递增 swapGeneration
+        val prevFront = session.useFrontCamera
+        val prevGen = session.dualSwapGeneration
+        session.swapDualPrimarySecondary()
+        assertEquals(!prevFront, session.useFrontCamera)
+        assertEquals(prevGen + 1, session.dualSwapGeneration)
+        val uiState = session.dualUiState()
+        assertTrue(uiState.enabled)
+        assertEquals(!prevFront, uiState.primaryIsFront)
+
+        // DualPhotoCompositorContract 输出分辨率、无拉伸 CenterCrop、前置水平镜像与等比描边校验
+        val comp = com.lifecamera.app.data.DualPhotoCompositorContract
+        val (outW, outH) = comp.computeOutputDimensions(3000, 4000, maxLongEdge = 2048)
+        assertEquals(1536, outW)
+        assertEquals(2048, outH)
+        assertEquals(1200 to 1600, comp.computeOutputDimensions(1200, 1600, maxLongEdge = 2048))
+
+        val crop = comp.computeCenterCropSourceRect(srcWidth = 1600, srcHeight = 1200, dstWidth = 300f, dstHeight = 400f)
+        assertEquals(900, crop.width)
+        assertEquals(1200, crop.height)
+        assertEquals(350, crop.left)
+
+        assertTrue(comp.shouldMirrorHorizontally(isFrontCamera = true))
+        assertFalse(comp.shouldMirrorHorizontally(isFrontCamera = false))
+        assertTrue(comp.computeProportionalStrokePx(1536, baseDp = 1.5f) > 5f)
+    }
+
+    @Test
+    fun thinFilmIridescenceHexBokehAndOledDitheringContractsPass() {
+        // 1. Lv.7 神话级薄膜干涉珍珠母贝虹彩（380nm–520nm 极低饱和度不刺眼）
+        assertEquals(380f, PhotoRarity.THIN_FILM_MIN_NM, 0.001f)
+        assertEquals(520f, PhotoRarity.THIN_FILM_MAX_NM, 0.001f)
+        for (i in 0..16) {
+            val phase = i / 16f
+            val c = PhotoRarity.sampleThinFilmIridescence(phase)
+            val maxCh = maxOf(c.red, c.green, c.blue)
+            val minCh = minOf(c.red, c.green, c.blue)
+            val chroma = maxCh - minCh
+            assertTrue("珍珠母贝虹彩必须保持高亮度冷月白基调: $c", minCh >= 0.72f)
+            assertTrue(
+                "珍珠母贝饱和度必须极克制 <= ${PhotoRarity.THIN_FILM_MAX_SATURATION}，实际=$chroma",
+                chroma <= PhotoRarity.THIN_FILM_MAX_SATURATION,
+            )
+        }
+
+        // 2. PhotoDissolveRebuildShader 升级六边形球差散景（sdHexagon）与 0.018 暗部抖动
+        val dissolveSrc = com.lifecamera.app.shaders.PhotoDissolveRebuildShader.SOURCE
+        assertTrue("应包含 IQ 2D 正六边形 SDF sdHexagon", dissolveSrc.contains("sdHexagon"))
+        assertTrue("应包含物理大光圈六边形球差散景光斑", dissolveSrc.contains("bokehHexOrb") && dissolveSrc.contains("sphericalRing"))
+        assertTrue("应包含 0.018 OLED 暗部抖动系数", dissolveSrc.contains("0.018"))
+        assertFalse(dissolveSrc.contains("dFdx"))
+        assertFalse(dissolveSrc.contains("dFdy"))
+
+        // 3. PhotoAmbientAuraShader 与 DarkroomContactSheetDrawer 均含 0.018 高频消色带抖动与 Premultiplied Alpha
+        val auraSrc = com.lifecamera.app.shaders.PhotoAmbientAuraShader.SOURCE
+        assertTrue(auraSrc.contains("0.018"))
+        assertTrue(auraSrc.contains("premulRgb"))
+        assertFalse(auraSrc.contains("dFdx"))
+        assertFalse(auraSrc.contains("dFdy"))
+
+        val drawerDitherSrc = com.lifecamera.app.ui.album.DarkroomSurfaceDitherShader.SOURCE
+        assertEquals(0.018f, com.lifecamera.app.ui.album.DarkroomSurfaceDitherShader.DITHER_AMPLITUDE, 0.0001f)
+        assertTrue(drawerDitherSrc.contains("0.018"))
+        assertTrue(drawerDitherSrc.contains("premulRgb"))
+        assertFalse(drawerDitherSrc.contains("dFdx"))
+        assertFalse(drawerDitherSrc.contains("dFdy"))
+    }
+
+    @Test
     fun productionCodebaseRedlinesHaveZeroViolations() {
         val mainJavaDir = File("src/main/java")
         assertTrue("src/main/java 应存在", mainJavaDir.exists())
