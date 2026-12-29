@@ -78,7 +78,7 @@ import java.io.File
  * - 背景：清爽现代日光奶油白棉纸底纹（cottonPaperBackground）+ 柔和日光柔晕
  * - 显影仪式：相片吐片后在 950ms 内执行 AGSL 日光胶片显影波（从清爽奶白/淡青暖潜影柔和显影出鲜活照片）
  * - 把玩手感：显影完成后的拍立得相纸支持手指轻拖 3D 倾角把玩，松手物理弹簧归位
- * - 按钮体系：顶栏清爽白瓷描边「重拍」胶囊 + 底部利落炭黑多巴胺点缀「装裱入馆」主钮
+ * - 按钮体系：顶栏清爽白瓷描边「重拍」胶囊 + 底部利落炭黑多巴胺点缀「挂上墙～」主钮
  */
 @Composable
 fun DarkroomDevelopOverlay(
@@ -114,7 +114,7 @@ fun DarkroomDevelopOverlay(
     var isCollecting by remember(photoFile.absolutePath) { mutableStateOf(false) }
 
     fun dismissWithAnimation() {
-        // 防重入锁：正在装裱入馆或正在退出时禁止重拍与重复删除文件
+        // 防重入锁：正在挂墙或正在退出时禁止重拍与重复删除文件
         if (isDismissing || isCollecting) return
         isDismissing = true
         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
@@ -214,7 +214,7 @@ fun DarkroomDevelopOverlay(
         detachProgress.animateTo(1f, CameraMotionTokens.PolaroidReleaseSnapSpring)
         devJob.join()
 
-        // 显影完成：弹出利落现代「装裱入馆」主钮
+        // 显影完成：弹出利落现代「挂上墙～」主钮
         isReadyToMount = true
         actionPresence.animateTo(1f, LifeCameraMotion.BadgeHeroScaleSpring)
     }
@@ -284,14 +284,14 @@ fun DarkroomDevelopOverlay(
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = if (isReadyToMount) "显影完成" else "胶片显影中",
+                        text = if (isReadyToMount) "冲印好啦 ✨" else "正在显影…",
                         color = Color(0xFF1D1D1F),
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 17.sp,
-                        letterSpacing = 0.8.sp,
+                        letterSpacing = 0.6.sp,
                     )
                     Text(
-                        text = if (isReadyToMount) "INSTANT FILM · READY" else "INSTANT FILM · 35MM",
+                        text = if (isReadyToMount) "INSTANT FILM · DONE" else "INSTANT FILM · 35MM",
                         color = Color(0xFF8C8A84),
                         fontFamily = LifeFonts.TechMono,
                         fontWeight = FontWeight.Medium,
@@ -509,7 +509,7 @@ fun DarkroomDevelopOverlay(
                 }
             }
 
-            // 底部年轻利落的现代炭黑多巴胺胶囊主钮「装裱入馆」
+            // 底部年轻利落的现代炭黑多巴胺胶囊主钮「挂上墙～」
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -518,7 +518,7 @@ fun DarkroomDevelopOverlay(
             ) {
                 if (isReadyToMount && actionPresence.value > 0.02f) {
                     BrassIngotButton(
-                        label = if (isCollecting) "装裱中…" else "装裱入馆",
+                        label = if (isCollecting) "挂墙中…" else "挂上墙～",
                         tiltX = tiltX,
                         tiltY = tiltY,
                         onClick = {

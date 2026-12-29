@@ -534,7 +534,7 @@ fun RecessedCircularWell(
  * 3D 亮面钴蓝珐琅计枚胶囊（GlossyEnamelPill）：
  * - 高饱和钴蓝 #2563EB -> #1D4ED8，顶部 1dp 亮白玻璃高光边 + 底部蓝色弥散投影
  * - 当 isSubtle = true（例如 0 枚状态）时切换为极克制的浅瓷状态胶囊
- * - 严禁出现 `/100`
+ * - 绝不暴露总数分母
  */
 @Composable
 fun GlossyEnamelPill(
@@ -569,7 +569,7 @@ fun GlossyEnamelPill(
                             endY = size.height,
                         )
                     )
-                    // 顶部细腻瓷釉高光条，与已藏态同样精致
+                    // 顶部细腻瓷釉高光条，与已收集态同样精致
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
@@ -640,7 +640,7 @@ fun GlossyEnamelPill(
 }
 
 /**
- * 3D 立体哑光炭黑实体胶囊按钮（用于「合匣」「收起」等操作，带顶部微高光与实体厚度影）。
+ * 3D 立体哑光炭黑实体胶囊按钮（用于「收起」「返回」等操作，带顶部微高光与实体厚度影）。
  */
 @Composable
 fun TactileDarkPillButton(

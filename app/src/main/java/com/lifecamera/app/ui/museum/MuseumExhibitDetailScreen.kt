@@ -85,7 +85,7 @@ private val AccentMistBlue = Color(0xFF7FB2E5)
 private val AccentSakuraPink = Color(0xFFF2A2B4)
 
 /**
- * 日韩画册横排/竖排杂志版式与胶片展签排版纯函数工具集（便于单元测试覆盖）。
+ * 日韩画册横版/竖版杂志版式与胶片信息排版纯函数工具集（便于单元测试覆盖）。
  */
 object VerticalCuratorialLayout {
 
@@ -172,7 +172,7 @@ object VerticalCuratorialLayout {
         glyph.length == 1 && glyph[0] in TOP_RIGHT_OPTICAL_PUNCTUATION
 
     /**
-     * 生成现代胶片画册展签编号行（如 `FILM 01 · 2026.12.29 · 35MM`）。
+     * 生成现代胶片画册编号行（如 `NO.01 · 2026.12.29 · 35MM`）。
      */
     fun formatPlateHeader(exhibitNumber: Int, stampText: String, timestampMillis: Long): String {
         val plateNo = exhibitNumber.coerceAtLeast(1).toString().padStart(2, '0')
@@ -180,7 +180,7 @@ object VerticalCuratorialLayout {
             val dateStr = SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(timestampMillis))
             "$dateStr · 35MM"
         }
-        return "FILM $plateNo · $meta"
+        return "NO.$plateNo · $meta"
     }
 
     /**
@@ -482,7 +482,7 @@ private fun MuseumExhibitTopBar(
                 }
             }
             Text(
-                text = if (isEditing) "取消" else "展厅",
+                text = if (isEditing) "取消" else "返回",
                 color = if (isEditing) InkMuted else InkTitle,
                 fontWeight = FontWeight.Medium,
                 fontSize = 14.sp,
@@ -548,13 +548,13 @@ private fun EditorialLayoutSegmentedToggle(
             .padding(3.dp),
     ) {
         SegmentedOptionChip(
-            label = "横排",
+            label = "横版",
             selected = isHorizontal,
             onClick = { onSelectLayout(MemoryRecord.EDITORIAL_LAYOUT_HORIZONTAL) },
         )
         Spacer(modifier = Modifier.width(2.dp))
         SegmentedOptionChip(
-            label = "竖排",
+            label = "竖版",
             selected = !isHorizontal,
             onClick = { onSelectLayout(MemoryRecord.EDITORIAL_LAYOUT_VERTICAL) },
         )
@@ -671,7 +671,7 @@ private fun HorizontalExhibitEditorialSection(
             // 清爽现代画册标题
             val hasTitle = title.isNotBlank()
             Text(
-                text = if (hasTitle) title else "未命名瞬间",
+                text = if (hasTitle) title else "给照片起个名字",
                 color = if (hasTitle) InkTitle else InkPlaceholder,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 22.sp,
@@ -684,7 +684,7 @@ private fun HorizontalExhibitEditorialSection(
             // 呼吸感宽行距画册手记正文
             val hasNote = note.isNotBlank()
             Text(
-                text = if (hasNote) note else "轻触这里，记下此刻的光线、心情与小故事。",
+                text = if (hasNote) note else "写点今天的小心情吧…",
                 color = if (hasNote) InkBody else InkPlaceholder,
                 fontWeight = FontWeight.Normal,
                 fontSize = 15.sp,
@@ -858,14 +858,14 @@ fun VerticalCuratorialText(
     colophon: String,
     modifier: Modifier = Modifier,
 ) {
-    val displayTitle = title.trim().ifEmpty { "未命名瞬间" }
+    val displayTitle = title.trim().ifEmpty { "给照片起个名字" }
     val titleChars = remember(displayTitle) {
         displayTitle.map { VerticalCuratorialLayout.mapVerticalPunctuation(it).toString() }
     }
     val bodyColumns = remember(note) {
         val raw = VerticalCuratorialLayout.splitColumns(note, maxCharsPerColumn = 11)
         if (raw.isEmpty()) {
-            VerticalCuratorialLayout.splitColumns("轻触写下此刻手记", maxCharsPerColumn = 11)
+            VerticalCuratorialLayout.splitColumns("写点今天的小心情吧…", maxCharsPerColumn = 11)
         } else {
             raw
         }
@@ -1068,9 +1068,9 @@ private fun MuseumExhibitEditorCard(
 ) {
     val cardShape = RoundedCornerShape(16.dp)
     val layoutLabel = if (currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL) {
-        "杂志竖排"
+        "竖版手账"
     } else {
-        "画册横排"
+        "横版画册"
     }
 
     Column(
@@ -1092,7 +1092,7 @@ private fun MuseumExhibitEditorCard(
             ) {
                 Canvas(modifier = Modifier.size(6.dp)) { drawCircle(AccentSunOrange) }
                 Text(
-                    text = "EDITORIAL NOTES · 编辑手记",
+                    text = "PHOTO NOTE · 写点什么",
                     color = InkMuted,
                     fontFamily = LifeFonts.TechMono,
                     fontSize = 10.sp,
@@ -1110,9 +1110,9 @@ private fun MuseumExhibitEditorCard(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // 1. 标题
+        // 1. 照片名字
         Text(
-            text = "标题",
+            text = "照片名字",
             color = InkMuted,
             fontSize = 11.sp,
             letterSpacing = 0.5.sp,
@@ -1121,7 +1121,7 @@ private fun MuseumExhibitEditorCard(
         CuratorialInlineField(
             value = title,
             onValueChange = onTitleChange,
-            placeholder = "未命名瞬间",
+            placeholder = "给照片起个名字",
             textStyle = TextStyle(
                 color = InkTitle,
                 fontWeight = FontWeight.SemiBold,
@@ -1133,9 +1133,9 @@ private fun MuseumExhibitEditorCard(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        // 2. 此刻手记
+        // 2. 今日小心情
         Text(
-            text = "此刻手记",
+            text = "今日小心情",
             color = InkMuted,
             fontSize = 11.sp,
             letterSpacing = 0.5.sp,
@@ -1144,7 +1144,7 @@ private fun MuseumExhibitEditorCard(
         CuratorialInlineField(
             value = note,
             onValueChange = onNoteChange,
-            placeholder = "写下此刻的光线、心情与小故事，支持自由换行…",
+            placeholder = "写点今天的小心情吧…",
             textStyle = TextStyle(
                 color = InkBody,
                 fontWeight = FontWeight.Normal,
@@ -1158,9 +1158,9 @@ private fun MuseumExhibitEditorCard(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        // 3. 胶片印记
+        // 3. 胶片日期
         Text(
-            text = "胶片印记",
+            text = "胶片日期",
             color = InkMuted,
             fontSize = 11.sp,
             letterSpacing = 0.5.sp,
@@ -1195,11 +1195,11 @@ private fun MuseumExhibitEditorCard(
                 .padding(vertical = 12.dp),
         ) {
             Text(
-                text = "保存更改",
+                text = "保存好啦",
                 color = Color.White,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp,
-                letterSpacing = 0.8.sp,
+                letterSpacing = 0.6.sp,
             )
         }
     }

@@ -93,7 +93,7 @@ private fun formatUnlockYear(timestampMillis: Long): String {
  * 日韩潮玩收藏盒 / 轻透亚克力奶油陈列盘：
  * - 置于清爽日光奶油工作台上的轻透奶白亚克力收藏盒（#FFFFFF → #FAF9F6，30dp 圆角，细腻柔光外影）
  * - 展开动效与展墙右上角徽章胶囊空间同源
- * - 顶栏：左上微标「LIFE CAMERA」+ 主标题「徽章匣」+ 清爽现代胶囊「已藏 N 枚」（绝无 /100）+ 右侧利落「合匣」
+ * - 顶栏：左上微标「LIFE CAMERA」+ 主标题「我的徽章」+ 清爽现代胶囊「已收集 N 枚」+ 右侧利落「收起」
  * - 内部雾面奶白亚克力下沉展盘：始终渲染完整 3×3（至少 9 个展位）RecessedCircularWell 柔和凹槽矩阵
  */
 @Composable
@@ -154,7 +154,7 @@ fun RelicBoxOverlay(
         }
     }
 
-    // 优先处理赏析浮层返回，再处理徽章匣合匣返回
+    // 优先处理赏析浮层返回，再处理收藏盒收起返回
     BackHandler(enabled = clamped > 0.05f) {
         if (inspectingEntry != null) {
             dismissInspector()
@@ -229,12 +229,12 @@ fun RelicBoxOverlay(
                     shape = caseShape,
                 )
                 .pointerInput(Unit) {
-                    // 严格消费匣体内部空白点击，防止误触发合匣或穿透底层工作台
+                    // 严格消费盒体内部空白点击，防止误触发收起或穿透底层工作台
                     detectTapGestures { }
                 }
                 .padding(horizontal = 18.dp, vertical = 18.dp),
         ) {
-            // 顶栏：左上微标「LIFE CAMERA」+ 主标题「徽章匣」+ 清爽现代胶囊「已藏 N 枚」+ 右侧利落「合匣」
+            // 顶栏：左上微标「LIFE CAMERA」+ 主标题「我的徽章」+ 清爽现代胶囊「已收集 N 枚」+ 右侧利落「收起」
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -254,7 +254,7 @@ fun RelicBoxOverlay(
                     Spacer(modifier = Modifier.height(2.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "徽章匣",
+                            text = "我的徽章",
                             color = Color(0xFF1C1C1E),
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 24.sp,
@@ -268,7 +268,7 @@ fun RelicBoxOverlay(
                 }
 
                 TactileDarkPillButton(
-                    label = "合匣",
+                    label = "收起",
                     onClick = {
                         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
                         onClose()
@@ -383,7 +383,6 @@ fun RelicBoxOverlay(
                                 Text(
                                     text = moment.title,
                                     color = LifeColors.InkCharcoal,
-                                    fontFamily = LifeFonts.DisplaySerif,
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 12.sp,
                                     maxLines = 1,
@@ -400,16 +399,15 @@ fun RelicBoxOverlay(
                                     Text(
                                         text = rarity.displayName,
                                         color = rarity.shadowEdge,
-                                        fontFamily = LifeFonts.DisplaySerif,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 9.sp,
-                                        letterSpacing = 0.8.sp,
+                                        letterSpacing = 0.5.sp,
                                         maxLines = 1,
                                     )
                                 }
                             }
                         } else {
-                            // 未解锁空槽：暖米白绒面下沉空槽 + 中心极细微凹定位圆点 + 「待发掘」
+                            // 未解锁空槽：雾面奶白下沉空槽 + 极简定位圆标 + 「等你发现」
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.fillMaxWidth(),
@@ -462,7 +460,7 @@ fun RelicBoxOverlay(
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "待发掘",
+                                    text = "等你发现",
                                     color = Color(0xFF9A9CA2),
                                     fontWeight = FontWeight.Normal,
                                     fontSize = 11.sp,
@@ -537,7 +535,7 @@ fun RelicBoxOverlay(
 }
 
 /**
- * 清爽现代 `已藏 N 枚` 收藏计数胶囊：
+ * 清爽现代 `已收集 N 枚` 收藏计数胶囊：
  * - 0 枚时呈雾面浅白胶囊态，干净不抢戏
  * - ≥1 枚时呈利落炭黑胶囊 + 日光橘多巴胺圆点 + 清爽白字
  */
@@ -568,7 +566,7 @@ private fun MuseumBrassCountPlaque(
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
-            text = "已藏 $count 枚",
+            text = "已收集 $count 枚",
             color = textColor,
             fontWeight = FontWeight.Medium,
             fontSize = 11.sp,
@@ -754,17 +752,15 @@ private fun MedallionInspectorOverlay(
                 Text(
                     text = moment.title,
                     color = LifeColors.InkCharcoal,
-                    fontFamily = LifeFonts.DisplaySerif,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 24.sp,
-                    letterSpacing = 2.sp,
+                    letterSpacing = 0.8.sp,
                 )
                 if (moment.poeticInscription.isNotBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = moment.poeticInscription,
                         color = LifeColors.InkMuted,
-                        fontFamily = LifeFonts.DisplaySerif,
                         fontSize = 13.sp,
                         lineHeight = 21.sp,
                         textAlign = TextAlign.Center,
@@ -773,11 +769,10 @@ private fun MedallionInspectorOverlay(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "横向拨动或双击可翻转查看背面铭文",
+                    text = "划一划或双击翻面看看哦 ✨",
                     color = LifeColors.InkMuted.copy(alpha = 0.78f),
-                    fontFamily = LifeFonts.DisplaySerif,
                     fontSize = 11.sp,
-                    letterSpacing = 0.8.sp,
+                    letterSpacing = 0.5.sp,
                 )
             }
 

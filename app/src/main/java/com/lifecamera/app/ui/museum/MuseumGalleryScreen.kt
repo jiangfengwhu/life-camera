@@ -81,10 +81,10 @@ import kotlin.math.sin
 /**
  * 沉浸式艺术博物馆展厅主空间（全 App 零底部导航栏）：
  * - 背景：AGSL `MuseumSpotlightShader` 手工石灰泥展墙 + 挂画轨 + 护墙板 + 顶置体积锥形射灯 + 漂浮微尘 + 陀螺仪微视差
- * - 顶部策展铭牌区：
- *   - 顶部居中：拉丝黄铜/哑光黑「下拉拉手（Pull Handle）」与轻柔提示，支持点击或向下拖拽唤起上半屏朱红 Pico Cam
- *   - 左上：极简「人生相机」馆藏标识与展品序号
- *   - 右上：1 枚拉丝黄铜徽章铭牌（仅显示已收集数，绝无 `/100`）进入徽章匣 + 1 枚极简策展印章图标进入设置
+ * - 顶部栏区：
+ *   - 顶部居中：极简「下拉拍一张～」拉手，支持点击或向下拖拽唤起上半屏朱红 Pico Cam
+ *   - 左上：「人生相机」标识与清爽状态副标
+ *   - 右上：1 枚奶白亚克力徽章胶囊（仅显示已收集数）进入我的徽章 + 1 枚极简设置图标进入设置
  * - 中央展品区：6 层 3D 实体装裱画框 + 黄铜展品铭牌
  * - 光学切展转场：左右滑动或边缘轻触通过 AGSL `OpticalLensTransitionShader`（径向桶形畸变 + RGB 色散 + 浅景深虚化 + 8 叶片八角光圈收拢/展开）切换展品
  */
@@ -345,18 +345,18 @@ fun MuseumGalleryScreen(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     val gallerySubLabel = if (memories.isEmpty()) {
-                        "GALLERY · 35MM FILM"
+                        "今天还没拍照哦 ✨"
                     } else {
                         val idxStr = (safeIndex + 1).toString().padStart(2, '0')
-                        "GALLERY · NO.$idxStr / ${memories.size}"
+                        "NO.$idxStr · 35MM"
                     }
                     Text(
                         text = gallerySubLabel,
                         color = Color(0xFF84827C),
-                        fontFamily = LifeFonts.TechMono,
+                        fontFamily = if (memories.isEmpty()) null else LifeFonts.TechMono,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 10.sp,
-                        letterSpacing = 0.9.sp,
+                        fontSize = if (memories.isEmpty()) 11.sp else 10.sp,
+                        letterSpacing = if (memories.isEmpty()) 0.4.sp else 0.9.sp,
                     )
                 }
 
@@ -364,7 +364,7 @@ fun MuseumGalleryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    // 右上角：现代画廊奶白亚克力徽章胶囊（仅显示已收集数，绝不出现 /100，并回传真实根坐标供仪式飞入）
+                    // 右上角：现代画廊奶白亚克力徽章胶囊（仅显示已收集数，并回传真实根坐标供仪式飞入）
                     MuseumHeaderBrassBadgePill(
                         unlockedCount = unlockedBadgeCount,
                         pulseNonce = brassBadgePulseNonce,
@@ -606,10 +606,10 @@ private fun MuseumTopPullHandle(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "下拉取景",
+                text = "下拉拍一张～",
                 color = Color(0xFF8C8A84),
                 fontSize = 10.sp,
-                letterSpacing = 1.0.sp,
+                letterSpacing = 0.6.sp,
             )
             Canvas(modifier = Modifier.size(width = 7.dp, height = 4.5.dp)) {
                 val p = Path().apply {
@@ -628,7 +628,7 @@ private fun MuseumTopPullHandle(
 }
 
 /**
- * 顶部展墙右上角：清爽奶白亚克力徽章胶囊（仅显示已收集数，严禁出现 `/100`）。
+ * 顶部展墙右上角：清爽奶白亚克力徽章胶囊（仅显示已收集数）。
  */
 @Composable
 private fun MuseumHeaderBrassBadgePill(

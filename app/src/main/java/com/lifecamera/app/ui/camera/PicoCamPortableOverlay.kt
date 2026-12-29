@@ -616,12 +616,11 @@ internal fun PicoProExpandPill(
             },
     ) {
         Text(
-            text = "专业机身 ⤢",
+            text = "专业模式 ⤢",
             color = Color(0xFFFFF4E6),
-            fontFamily = LifeFonts.DisplaySerif,
             fontWeight = FontWeight.SemiBold,
             fontSize = 11.sp,
-            letterSpacing = 0.5.sp,
+            letterSpacing = 0.4.sp,
         )
     }
 }

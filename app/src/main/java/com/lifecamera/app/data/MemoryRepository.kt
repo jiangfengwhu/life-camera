@@ -93,7 +93,7 @@ class MemoryRepository(
     }
 
     /**
-     * 更新已有展品的题名、手记、落款或横/竖排版偏好，并即时持久化到磁盘。
+     * 更新已有照片的名字、小心情、胶片日期或横/竖排版偏好，并即时持久化到磁盘。
      */
     fun updateMemory(updated: MemoryRecord): PersistedStore {
         val current = load()
@@ -118,7 +118,7 @@ class MemoryRepository(
 
     fun clearAllRecords(): PersistedStore {
         val current = load()
-        // 清理已入馆记录关联的照片文件
+        // 清理已保存记录关联的照片文件
         current.memories.forEach { record ->
             val path = record.photoPath
             if (path.isNotBlank()) {

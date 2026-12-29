@@ -452,7 +452,7 @@ fun MuseumArtworkFrame(
             if (record != null) {
                 AsyncImage(
                     model = File(record.photoPath),
-                    contentDescription = "博物馆装裱展品",
+                    contentDescription = "相框照片",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -542,19 +542,19 @@ private fun EmptyLinenCanvas(modifier: Modifier = Modifier) {
         ) {
             Spacer(modifier = Modifier.height(54.dp))
             Text(
-                text = "待定格今日胶片",
+                text = "照片墙还空着呢",
                 color = Color(0xFF2C2C2E),
                 fontWeight = FontWeight.Medium,
                 fontSize = 15.sp,
-                letterSpacing = 1.0.sp,
+                letterSpacing = 0.6.sp,
                 textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "轻触或下拉顶部，开启 Pico Cam",
+                text = "下拉屏幕，马上拍一张吧 ✨",
                 color = Color(0xFF8A8884),
                 fontSize = 12.sp,
-                letterSpacing = 0.4.sp,
+                letterSpacing = 0.3.sp,
                 textAlign = TextAlign.Center,
             )
         }
@@ -562,9 +562,9 @@ private fun EmptyLinenCanvas(modifier: Modifier = Modifier) {
 }
 
 /**
- * 现代画廊奶白亚克力展签（MuseumBrassPlaque）：
+ * 现代画廊奶白亚克力照片铭牌（MuseumBrassPlaque）：
  * - 位于画框正下方居中，清爽奶白亚克力/浅香槟细边质感 + 极简多巴胺微色点 + 等宽胶片信息（如 `2026.12.29 · 35MM`）
- * - 右侧嵌一枚 1:1 正圆 3D PBR `MedallionCoin`（仅在存在关联徽章时展示，严禁出现 `/100`）
+ * - 右侧嵌一枚 1:1 正圆 3D PBR `MedallionCoin`（仅在存在关联徽章时展示）
  */
 @Composable
 fun MuseumBrassPlaque(
@@ -576,7 +576,7 @@ fun MuseumBrassPlaque(
 ) {
     val plaqueText = remember(record?.id, record?.stampText, record?.timestampMillis) {
         if (record == null) {
-            "GALLERY · 35MM FILM"
+            "PHOTO WALL · 等你来挂满"
         } else if (record.stampText.isNotBlank()) {
             record.stampText
         } else {
