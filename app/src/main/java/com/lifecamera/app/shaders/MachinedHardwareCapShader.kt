@@ -57,8 +57,8 @@ object MachinedGraphiteCapShader {
             float3 graphiteDark = float3(0.220, 0.208, 0.227);  // #38353A
             float3 capCol = mix(graphiteDark, graphiteLit, clamp(0.28 + ndotl * 0.72, 0.0, 1.0));
 
-            // 极克制同心精密车削微纹（Lathe Micro-Rings）
-            float latheRings = sin(normR * 78.0) * 0.5 + 0.5;
+            // 极克制同心精密车削微纹（改用物理像素频率消除低密度屏摩尔纹）
+            float latheRings = sin(r * 1.45) * 0.5 + 0.5;
             float ringMask = smoothstep(0.14, 0.88, normR) * (1.0 - smoothstep(0.90, 0.99, normR));
             capCol += float3((latheRings - 0.5) * 0.018 * ringMask);
 
@@ -187,7 +187,8 @@ object CeramicShutterDomeShader {
     @Language("AGSL")
     const val SOURCE: String = """
         uniform float2 uResolution;
-        uniform float uPressed; // 0.0..1.0 按压键程
+        uniform float uPressed;   // 0.0..1.0 按压键程
+        uniform float uAmberGlow; // 0.0..1.35 右侧琥珀滚轮实时 GI 反光强度
 
         half4 main(float2 fragCoord) {
             float2 res = max(uResolution, float2(1.0, 1.0));
@@ -241,10 +242,11 @@ object CeramicShutterDomeShader {
             float topRimWeight = clamp(dot(rimDir, normalize(float2(-0.25, -0.97))) * 0.5 + 0.5, 0.0, 1.0);
             col += float3(1.0, 0.992, 1.0) * (rimBand * (0.20 + 0.46 * topRimWeight) * (1.0 - 0.30 * press));
 
-            // 右下微暖瓷器次表面反光（隐约呼应右侧琥珀滚轮）
+            // 右下微暖瓷器次表面反光（实时联动右侧琥珀滚轮 GI 呼吸）
             float amberBounceFacing = pow(clamp(dot(rimDir, normalize(float2(0.86, 0.48))), 0.0, 1.0), 1.8);
             float edgeFalloff = smoothstep(0.45, 0.98, normR);
-            col += float3(1.000, 0.620, 0.220) * (amberBounceFacing * edgeFalloff * 0.095);
+            float liveAmberGlow = clamp(uAmberGlow, 0.0, 1.35);
+            col += float3(1.000, 0.600, 0.180) * (amberBounceFacing * edgeFalloff * (0.040 + 0.095 * liveAmberGlow));
 
             // 按压时轻微沉暗增加立体键程感
             col *= (1.0 - 0.055 * press);
@@ -299,12 +301,14 @@ fun Modifier.flameAcrylicFlashCavity(
  */
 fun Modifier.ceramicShutterDome(
     pressedProvider: () -> Float = { 0f },
+    amberGlowProvider: () -> Float = { 0.68f },
 ): Modifier = composed {
     val shader = remember { CeramicShutterDomeShader.createRuntimeShader() }
     val brush = remember(shader) { ShaderBrush(shader) }
     drawBehind {
         shader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
         shader.setFloatUniform("uPressed", pressedProvider().coerceIn(0f, 1f))
+        shader.setFloatUniform("uAmberGlow", amberGlowProvider().coerceIn(0f, 1.35f))
         drawRect(brush = brush)
     }
 }

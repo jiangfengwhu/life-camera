@@ -217,8 +217,10 @@ internal fun ProElectricPurpleLutWheel(
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 val velocityTracker = VelocityTracker()
+                var dragAngle = 0f
                 detectHorizontalDragGestures(
                     onDragStart = {
+                        dragAngle = wheelAngleAnim.value
                         velocityTracker.resetTracking()
                         onScrollActiveChanged(true)
                         scope.launch { activeGlowAnim.animateTo(0.46f, tween(80)) }
@@ -227,10 +229,12 @@ internal fun ProElectricPurpleLutWheel(
                         change.consume()
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
                         val deltaRad = dragAmount * 0.018f
+                        // 维护本地累计角度避免高刷下并发 snapTo 读取旧值导致竞态发涩
+                        dragAngle += deltaRad
+                        val targetAngle = dragAngle
+                        checkDetentCrossing(targetAngle)
                         scope.launch {
-                            val next = wheelAngleAnim.value + deltaRad
-                            wheelAngleAnim.snapTo(next)
-                            checkDetentCrossing(next)
+                            wheelAngleAnim.snapTo(targetAngle)
                         }
                     },
                     onDragEnd = {
@@ -387,8 +391,10 @@ internal fun ProAmberVerticalExposureWheel(
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 val velocityTracker = VelocityTracker()
+                var dragAngle = 0f
                 detectVerticalDragGestures(
                     onDragStart = {
+                        dragAngle = wheelAngleAnim.value
                         velocityTracker.resetTracking()
                         onScrollActiveChanged(true)
                         scope.launch { activeGlowAnim.animateTo(0.58f, tween(50)) }
@@ -397,10 +403,12 @@ internal fun ProAmberVerticalExposureWheel(
                         change.consume()
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
                         val deltaRad = dy * 0.022f
+                        // 维护本地累计角度避免高刷下并发 snapTo 读取旧值导致竞态发涩
+                        dragAngle += deltaRad
+                        val targetAngle = dragAngle
+                        checkDetentCrossing(targetAngle)
                         scope.launch {
-                            val next = wheelAngleAnim.value + deltaRad
-                            wheelAngleAnim.snapTo(next)
-                            checkDetentCrossing(next)
+                            wheelAngleAnim.snapTo(targetAngle)
                         }
                     },
                     onDragEnd = {
@@ -729,13 +737,14 @@ internal fun ProVerticalZoomSlider(
 internal fun ProCeramicWhiteShutterCap(
     pressProgressProvider: () -> Float,
     modifier: Modifier = Modifier,
+    amberGlowProvider: () -> Float = { 0.68f },
 ) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .cncRecessedWell(isCircle = true, depth = 1.15f),
     ) {
-        // 陶瓷白微拱瓷釉穹顶（渲染期读取 pressProgress，0–50ms 下沉 0.92× + +3dp）
+        // 陶瓷白微拱瓷釉穹顶（渲染期读取 pressProgress 与 amberGlow，0–50ms 下沉 0.92× + +3dp）
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -747,7 +756,10 @@ internal fun ProCeramicWhiteShutterCap(
                     scaleY = s
                     translationY = p * 3.dp.toPx()
                 }
-                .ceramicShutterDome(pressedProvider = pressProgressProvider),
+                .ceramicShutterDome(
+                    pressedProvider = pressProgressProvider,
+                    amberGlowProvider = amberGlowProvider,
+                ),
         ) {
             // 居中蚀刻深石墨极简十字准星 `+`（总臂长占键帽直径 28%，线宽 2.6dp，StrokeCap.Round）
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -954,9 +966,12 @@ internal fun ProStyleRulerHud(
         )
         Spacer(modifier = Modifier.height(4.dp))
         Canvas(modifier = Modifier.size(width = 124.dp, height = 8.dp)) {
-            val count = 13
+            val totalStyles = FilmStyle.entries.size.coerceAtLeast(1)
+            val subSteps = 3
+            val count = (totalStyles * subSteps + 1).coerceAtLeast(2)
             val gap = size.width / (count - 1)
-            val activeIndex = styleIndex * 3 + 2
+            val clampedStyleIdx = styleIndex.coerceIn(0, totalStyles - 1)
+            val activeIndex = (clampedStyleIdx * subSteps + subSteps / 2).coerceIn(0, count - 1)
             for (i in 0 until count) {
                 val x = i * gap
                 val isMajor = i == activeIndex

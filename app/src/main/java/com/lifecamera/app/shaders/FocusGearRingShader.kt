@@ -76,7 +76,8 @@ object FocusGearRingShader {
             float topMark = smoothstep(0.035, 0.008, abs(p.x)) * step(0.0, -p.y) * smoothstep(0.66, 0.72, r) * (1.0 - smoothstep(0.79, 0.82, r));
             col = mix(col, float3(1.0, 1.0, 1.0), topMark * 0.85);
 
-            return half4(half3(clamp(col, 0.0, 1.0)), half(ringAlpha));
+            // 严格执行 Premultiplied Alpha 输出，消除 24 齿抗锯齿边缘珊瑚红发光毛边
+            return half4(half3(clamp(col, 0.0, 1.0) * ringAlpha), half(ringAlpha));
         }
     """
 

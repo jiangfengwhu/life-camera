@@ -25,6 +25,7 @@ object MuseumSpotlightShader {
         uniform float uTime;
         uniform float2 uTilt;
         uniform float uDimAmount;
+        uniform float uStatusBarFraction;
 
         float hash21(float2 p) {
             p = fract(p * float2(127.1, 311.7));
@@ -78,11 +79,12 @@ object MuseumSpotlightShader {
             float3 plasterEdge   = float3(0.675, 0.655, 0.620); // #ACA79E
             float3 warmSpotLight = float3(1.000, 0.976, 0.922);
 
-            // 双频石膏微颗粒：低频抹灰云纹 + 高频细腻微砂
+            // 双频石膏微颗粒：低频抹灰云纹 + 与陀螺仪连续偏移解耦的高频细腻微砂（消除雪花闪烁）
             float lowPlaster = valueNoise(wallUv * float2(6.5, 11.0)) * 0.65
                 + valueNoise(wallUv * float2(15.0, 24.0)) * 0.35;
-            float fineSand = hash21(fragCoord * 0.85 + wallParallax * 90.0) - 0.5;
-            float plasterTex = (lowPlaster - 0.5) * 0.032 + fineSand * 0.018;
+            float fineSand = (valueNoise(wallUv * 110.0) - 0.5) * 0.72
+                + (hash21(floor(fragCoord)) - 0.5) * 0.28;
+            float plasterTex = (lowPlaster - 0.5) * 0.032 + fineSand * 0.016;
 
             // 2. 顶置轨道射灯体积锥形光束（Conical Spotlight Beam）
             float2 lampPos = float2(0.50 + uTilt.x * 0.065, -0.05 + uTilt.y * 0.02);
@@ -110,8 +112,8 @@ object MuseumSpotlightShader {
             lit += warmSpotLight * (conicalBeam * 0.085);
             lit += float3(plasterTex, plasterTex * 0.97, plasterTex * 0.92);
 
-            // 3. 顶部画廊挂画轨（Picture Rail）
-            float railY = 0.058 + uTilt.y * 0.004;
+            // 3. 顶部画廊挂画轨（Picture Rail，动态锚定于状态栏与下拉拉手正下方，杜绝穿透状态栏）
+            float railY = clamp(uStatusBarFraction + 0.048, 0.058, 0.18) + uTilt.y * 0.004;
             float railDist = uv.y - railY;
             float railHighlight = exp(-pow((railDist + 0.0025) / 0.0018, 2.0)) * 0.085;
             float railBar = smoothstep(0.0048, 0.0012, abs(railDist));
@@ -141,9 +143,11 @@ object MuseumSpotlightShader {
             float dustGlow = (dust1 * 0.65 + dust2 * 0.45) * dustVisibility * 0.24;
             lit += float3(1.00, 0.97, 0.89) * dustGlow;
 
-            // 6. 顶部下拉半屏 Pico Cam 时的展厅自然压暗（~22%）
+            // 6. 顶部下拉半屏 Pico Cam 时的展厅自然压暗（~22%）与 ±0.5/255 细微抖动（消除暗角 8-bit 色带）
             float dim = clamp(uDimAmount, 0.0, 0.65);
             lit *= (1.0 - dim);
+            float dither = (hash21(floor(fragCoord) + float2(17.0, 31.0)) - 0.5) * (1.0 / 255.0);
+            lit += float3(dither);
 
             return half4(half3(clamp(lit, 0.0, 1.0)), half(1.0));
         }
@@ -160,6 +164,7 @@ fun Modifier.museumSpotlightBackground(
     tiltX: Float = 0f,
     tiltY: Float = 0f,
     dimAmount: Float = 0f,
+    statusBarFraction: Float = 0.04f,
 ): Modifier = composed {
     val shader = remember { MuseumSpotlightShader.createRuntimeShader() }
     val brush = remember(shader) { ShaderBrush(shader) }
@@ -168,6 +173,7 @@ fun Modifier.museumSpotlightBackground(
         shader.setFloatUniform("uTime", timeSeconds)
         shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
         shader.setFloatUniform("uDimAmount", dimAmount.coerceIn(0f, 0.65f))
+        shader.setFloatUniform("uStatusBarFraction", statusBarFraction.coerceIn(0f, 0.25f))
         drawRect(brush = brush)
     }
 }

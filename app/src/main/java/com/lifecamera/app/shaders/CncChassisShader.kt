@@ -27,6 +27,7 @@ object CncChassisShader {
         uniform float2 uResolution;
         uniform float4 uAmberWellRect;      // (x, y, w, h) 相对根机身像素矩形
         uniform float uAmberGlowIntensity;  // 0.0..1.2 琥珀滚轮全局漫反射光晕强度
+        uniform float2 uTilt;               // 陀螺仪微倾（驱动棚拍主光微移与 ±2% 漫反射呼吸）
 
         float hash21(float2 p) {
             p = fract(p * float2(127.1, 311.7));
@@ -62,11 +63,15 @@ object CncChassisShader {
             float3 baseCol = mix(topLit, midBody, smoothstep(0.0, 0.52, uv.y));
             baseCol = mix(baseCol, lowBody, smoothstep(0.45, 1.0, uv.y));
 
-            // 顶部偏左柔和棚拍主光斑
-            float2 studioCenter = float2(0.42, 0.06);
+            // 顶部偏左柔和棚拍主光斑（随陀螺仪克制微移，增强阳极氧化铝实体存在感）
+            float2 studioCenter = float2(0.42 + uTilt.x * 0.09, 0.06 + uTilt.y * 0.05);
             float2 studioDelta = (uv - studioCenter) * float2(1.15, 0.72);
             float studioFalloff = exp(-dot(studioDelta, studioDelta) * 2.2);
             baseCol += float3(0.024, 0.022, 0.027) * studioFalloff;
+
+            // 陀螺仪极克制 ±2% 漫反射扫光呼吸
+            float tiltBreath = clamp(dot(uv - float2(0.5, 0.5), uTilt) * 0.04, -0.02, 0.02);
+            baseCol *= (1.0 + tiltBreath);
 
             // 边缘微暗角（模拟阳极氧化铝倒角弧面自然收光）
             float2 vigDelta = (uv - float2(0.50, 0.48)) * float2(1.25, 1.08);
@@ -155,13 +160,19 @@ object CncWellChamferShader {
 
             float d = sdRoundBox(p, boxHalf, radius);
 
-            // 纯几何解析法向近似（无屏幕空间偏导）
-            float2 clampedP = clamp(p, -boxHalf + float2(radius), boxHalf - float2(radius));
-            float2 radial = p - clampedP;
+            // 精确圆角矩形解析 SDF 梯度（杜绝直边退化畸变，无屏幕空间偏导）
+            float2 q = abs(p) - boxHalf + float2(radius);
+            float2 radial = max(q, float2(0.0));
             float rLen = length(radial);
-            float2 edgeNormal = (rLen > 0.001)
-                ? (radial / rLen)
-                : normalize(p + float2(0.0001, 0.0001));
+            float2 signP = float2(p.x >= 0.0 ? 1.0 : -1.0, p.y >= 0.0 ? 1.0 : -1.0);
+            float2 edgeNormal;
+            if (rLen > 0.001) {
+                edgeNormal = (radial / rLen) * signP;
+            } else if (q.x > q.y) {
+                edgeNormal = float2(signP.x, 0.0);
+            } else {
+                edgeNormal = float2(0.0, signP.y);
+            }
 
             // 顶部偏左主光方向：下/右下外沿受光形成 Catch-Light Lip，上/左上内壁形成重阴影 AO
             float2 bottomRightDir = normalize(float2(0.42, 0.91));
@@ -224,6 +235,8 @@ object CncWellChamferShader {
 fun Modifier.cncObsidianChassis(
     amberWellRectProvider: () -> Rect = { Rect.Zero },
     amberGlowIntensityProvider: () -> Float = { 0f },
+    tiltX: Float = 0f,
+    tiltY: Float = 0f,
 ): Modifier = composed {
     val shader = remember { CncChassisShader.createRuntimeShader() }
     val brush = remember(shader) { ShaderBrush(shader) }
@@ -240,6 +253,7 @@ fun Modifier.cncObsidianChassis(
             rect.height.coerceAtLeast(0f),
         )
         shader.setFloatUniform("uAmberGlowIntensity", amberGlowIntensityProvider().coerceIn(0f, 1.35f))
+        shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
         drawRect(brush = brush)
     }
 }

@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -102,6 +103,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.PI
+import kotlin.math.roundToInt
 
 /**
  * 双形态纯摄影相机单一共享取景器与连续实体形变容器：
@@ -126,6 +128,8 @@ fun DualFormCameraHost(
     onCollapseToPico: () -> Unit,
     onPhotoCaptured: (photoFile: File) -> Unit,
     modifier: Modifier = Modifier,
+    tiltX: Float = 0f,
+    tiltY: Float = 0f,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -135,7 +139,6 @@ fun DualFormCameraHost(
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var manualFocusRingVisible by remember { mutableStateOf(false) }
-    var swipeDragY by remember { mutableFloatStateOf(0f) }
 
     // 瞬态 HUD 活跃状态（紫色风格滚轮 / 琥珀曝光滚轮）
     var styleScrollActive by remember { mutableStateOf(false) }
@@ -453,6 +456,8 @@ fun DualFormCameraHost(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(cameraMode) {
+                // 收起/关闭态拦截双指捏合手势，杜绝收起途中误触拉入 Pro 形态
+                if (cameraMode == CameraFormMode.CLOSED) return@pointerInput
                 // 双指捏合/外扩连续驱动 proExpandAnim（仅在 2 指以上按下时消费，不干扰单指交互）
                 awaitEachGesture {
                     var pinching = false
@@ -536,21 +541,46 @@ fun DualFormCameraHost(
                             }
                         }
                     }
-                    .pointerInput(onClose) {
-                        var upDragY = 0f
+                    .pointerInput(onClose, picoBodyHeightPx) {
+                        var localUpDragY = 0f
+                        var startPicoOpen = 1f
+                        val velocityTracker = VelocityTracker()
                         detectVerticalDragGestures(
-                            onDragStart = { upDragY = 0f },
-                            onVerticalDrag = { _, dragAmount ->
-                                if (dragAmount < 0f) upDragY += dragAmount
+                            onDragStart = {
+                                localUpDragY = 0f
+                                startPicoOpen = picoOpenAnim.value
+                                velocityTracker.resetTracking()
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                localUpDragY += dragAmount
+                                if (!session.isCapturing) {
+                                    val next = (startPicoOpen + localUpDragY / picoBodyHeightPx.coerceAtLeast(1f))
+                                        .coerceIn(0f, 1f)
+                                    scope.launch { picoOpenAnim.snapTo(next) }
+                                }
                             },
                             onDragEnd = {
-                                if (upDragY < -75f && !session.isCapturing) {
-                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                    onClose()
+                                if (!session.isCapturing) {
+                                    val vy = velocityTracker.calculateVelocity().y
+                                    val shouldClose = vy < -480f || (vy < 320f && picoOpenAnim.value <= 0.76f)
+                                    if (shouldClose) {
+                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                        onClose()
+                                    } else {
+                                        scope.launch {
+                                            picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
+                                        }
+                                    }
                                 }
-                                upDragY = 0f
+                                localUpDragY = 0f
                             },
-                            onDragCancel = { upDragY = 0f },
+                            onDragCancel = {
+                                localUpDragY = 0f
+                                scope.launch {
+                                    picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
+                                }
+                            },
                         )
                     },
             )
@@ -642,6 +672,8 @@ fun DualFormCameraHost(
                     amberGlowIntensityProvider = {
                         seatAmberGlowAnim.value * amberChassisGlowAnim.value * proExpandAnim.value.coerceIn(0f, 1f)
                     },
+                    tiltX = tiltX,
+                    tiltY = tiltY,
                 )
                 .statusBarsPadding()
                 .navigationBarsPadding(),
@@ -864,42 +896,72 @@ fun DualFormCameraHost(
                     )
                 }
                 .statusBarsPadding()
-                .pointerInput(isPicoInteractive, onClose, onExpandToPro) {
+                .pointerInput(isPicoInteractive, onClose, onExpandToPro, screenHPx, picoBodyHeightPx) {
                     if (!isPicoInteractive) return@pointerInput
+                    var localDragY = 0f
+                    var startProExpand = 0f
+                    var startPicoOpen = 1f
+                    val velocityTracker = VelocityTracker()
                     detectVerticalDragGestures(
-                        onDragStart = { swipeDragY = 0f },
-                        onVerticalDrag = { _, dragAmount ->
-                            swipeDragY += dragAmount
-                            if (swipeDragY > 0f && !session.isCapturing) {
-                                // 继续向下拖拽实时联动全屏专业机身形变
-                                val expandP = (swipeDragY / (screenHPx * 0.40f)).coerceIn(0f, 1f)
-                                scope.launch { proExpandAnim.snapTo(expandP) }
+                        onDragStart = {
+                            localDragY = 0f
+                            startProExpand = proExpandAnim.value
+                            startPicoOpen = picoOpenAnim.value
+                            velocityTracker.resetTracking()
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            localDragY += dragAmount
+                            if (!session.isCapturing) {
+                                val desiredPro = startProExpand + localDragY / (screenHPx * 0.40f).coerceAtLeast(1f)
+                                if (desiredPro > 0f) {
+                                    scope.launch {
+                                        proExpandAnim.snapTo(desiredPro.coerceIn(0f, 1f))
+                                        if (picoOpenAnim.value < 1f) picoOpenAnim.snapTo(1f)
+                                    }
+                                } else {
+                                    val desiredPico = (startPicoOpen + localDragY / picoBodyHeightPx.coerceAtLeast(1f))
+                                        .coerceIn(0f, 1f)
+                                    scope.launch {
+                                        if (proExpandAnim.value > 0f) proExpandAnim.snapTo(0f)
+                                        picoOpenAnim.snapTo(desiredPico)
+                                    }
+                                }
                             }
                         },
                         onDragEnd = {
                             if (!session.isCapturing) {
+                                val vy = velocityTracker.calculateVelocity().y
                                 when {
-                                    swipeDragY < -90f -> {
-                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                        onClose()
+                                    proExpandAnim.value > 0.01f -> {
+                                        if (vy > 480f || (vy > -320f && proExpandAnim.value >= 0.24f)) {
+                                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                            onExpandToPro()
+                                        } else {
+                                            scope.launch {
+                                                proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
+                                            }
+                                        }
                                     }
-                                    proExpandAnim.value >= 0.24f || swipeDragY > 140f -> {
-                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                        onExpandToPro()
-                                    }
-                                    else -> {
-                                        scope.launch {
-                                            proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
+                                    picoOpenAnim.value < 0.99f -> {
+                                        if (vy < -480f || (vy < 320f && picoOpenAnim.value <= 0.76f)) {
+                                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                            onClose()
+                                        } else {
+                                            scope.launch {
+                                                picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
+                                            }
                                         }
                                     }
                                 }
                             }
-                            swipeDragY = 0f
+                            localDragY = 0f
                         },
                         onDragCancel = {
-                            swipeDragY = 0f
+                            localDragY = 0f
                             scope.launch {
                                 proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
+                                picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
                             }
                         },
                     )
@@ -970,41 +1032,72 @@ fun DualFormCameraHost(
                         size = Size(size.width, 14.dp.toPx()),
                     )
                 }
-                .pointerInput(isPicoInteractive, onClose, onExpandToPro) {
+                .pointerInput(isPicoInteractive, onClose, onExpandToPro, screenHPx, picoBodyHeightPx) {
                     if (!isPicoInteractive) return@pointerInput
+                    var localDragY = 0f
+                    var startProExpand = 0f
+                    var startPicoOpen = 1f
+                    val velocityTracker = VelocityTracker()
                     detectVerticalDragGestures(
-                        onDragStart = { swipeDragY = 0f },
-                        onVerticalDrag = { _, dragAmount ->
-                            swipeDragY += dragAmount
-                            if (swipeDragY > 0f && !session.isCapturing) {
-                                val expandP = (swipeDragY / (screenHPx * 0.40f)).coerceIn(0f, 1f)
-                                scope.launch { proExpandAnim.snapTo(expandP) }
+                        onDragStart = {
+                            localDragY = 0f
+                            startProExpand = proExpandAnim.value
+                            startPicoOpen = picoOpenAnim.value
+                            velocityTracker.resetTracking()
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            localDragY += dragAmount
+                            if (!session.isCapturing) {
+                                val desiredPro = startProExpand + localDragY / (screenHPx * 0.40f).coerceAtLeast(1f)
+                                if (desiredPro > 0f) {
+                                    scope.launch {
+                                        proExpandAnim.snapTo(desiredPro.coerceIn(0f, 1f))
+                                        if (picoOpenAnim.value < 1f) picoOpenAnim.snapTo(1f)
+                                    }
+                                } else {
+                                    val desiredPico = (startPicoOpen + localDragY / picoBodyHeightPx.coerceAtLeast(1f))
+                                        .coerceIn(0f, 1f)
+                                    scope.launch {
+                                        if (proExpandAnim.value > 0f) proExpandAnim.snapTo(0f)
+                                        picoOpenAnim.snapTo(desiredPico)
+                                    }
+                                }
                             }
                         },
                         onDragEnd = {
                             if (!session.isCapturing) {
+                                val vy = velocityTracker.calculateVelocity().y
                                 when {
-                                    swipeDragY < -85f -> {
-                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                        onClose()
+                                    proExpandAnim.value > 0.01f -> {
+                                        if (vy > 480f || (vy > -320f && proExpandAnim.value >= 0.24f)) {
+                                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                            onExpandToPro()
+                                        } else {
+                                            scope.launch {
+                                                proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
+                                            }
+                                        }
                                     }
-                                    proExpandAnim.value >= 0.24f || swipeDragY > 130f -> {
-                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                        onExpandToPro()
-                                    }
-                                    else -> {
-                                        scope.launch {
-                                            proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
+                                    picoOpenAnim.value < 0.99f -> {
+                                        if (vy < -480f || (vy < 320f && picoOpenAnim.value <= 0.76f)) {
+                                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                            onClose()
+                                        } else {
+                                            scope.launch {
+                                                picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
+                                            }
                                         }
                                     }
                                 }
                             }
-                            swipeDragY = 0f
+                            localDragY = 0f
                         },
                         onDragCancel = {
-                            swipeDragY = 0f
+                            localDragY = 0f
                             scope.launch {
                                 proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
+                                picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
                             }
                         },
                     )
@@ -1251,7 +1344,21 @@ fun DualFormCameraHost(
                 }
             }
 
-            // 3B. 单一活的 CameraLiveViewfinder 玻璃腔体（零重绑、支持焦段光学微弹与 Pico 弹出 18dp→0dp 去模糊）
+            // 3B. 单一活的 CameraLiveViewfinder 玻璃腔体（零重绑、支持焦段光学微弹与分档量化去模糊）
+            val quantizedBlurEffects = remember(density) {
+                Array<androidx.compose.ui.graphics.RenderEffect?>(9) { step ->
+                    if (step <= 0) {
+                        null
+                    } else {
+                        val blurPx = (step * 2.25f * density).coerceAtLeast(1f)
+                        AndroidRenderEffect.createBlurEffect(
+                            blurPx,
+                            blurPx,
+                            AndroidShader.TileMode.CLAMP,
+                        ).asComposeRenderEffect()
+                    }
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1261,15 +1368,11 @@ fun DualFormCameraHost(
                         val bounce = lensBounceScale.value
                         scaleX = bounce
                         scaleY = bounce
-                        // Pico 弹出期内玻璃 18dp → 0dp 光学去模糊（minSdk = 33 原生 RenderEffect）
-                        val blurDp = ((1f - picoOpenAnim.value.coerceIn(0f, 1f)) * 18f)
-                        renderEffect = if (blurDp > 0.5f) {
-                            val blurPx = blurDp.dp.toPx()
-                            AndroidRenderEffect.createBlurEffect(
-                                blurPx,
-                                blurPx,
-                                AndroidShader.TileMode.CLAMP,
-                            ).asComposeRenderEffect()
+                        // 仅在弹出前半程（openP < 0.65f）按 8 档步进量化复用 RenderEffect，零每帧分配
+                        val openP = picoOpenAnim.value.coerceIn(0f, 1f)
+                        renderEffect = if (openP < 0.65f) {
+                            val step = (((0.65f - openP) / 0.65f) * 8f).roundToInt().coerceIn(0, 8)
+                            quantizedBlurEffects[step]
                         } else {
                             null
                         }
@@ -1520,9 +1623,12 @@ fun DualFormCameraHost(
                     },
             )
 
-            // 背面：陶瓷白 `+` 实体快门（rotationX >= 90° 瞬间无缝翻出，内部反旋 180° 保证正向落入基坑）
+            // 背面：陶瓷白 `+` 实体快门（rotationX >= 90° 瞬间无缝翻出，实时联动右下琥珀滚轮暖橙 GI 反光）
             ProCeramicWhiteShutterCap(
                 pressProgressProvider = { shutterPressAnim.value },
+                amberGlowProvider = {
+                    seatAmberGlowAnim.value * amberChassisGlowAnim.value * proExpandAnim.value.coerceIn(0f, 1f)
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -1632,11 +1738,14 @@ internal fun computeDualFormLayoutMetrics(
     val picoBottomHandleHeightDp = 16.dp
 
     val maxBezelForHeight = picoBodyHeightDp - picoTopPaddingDp - picoShutterDiameterDp -
-        picoLabelRowHeightDp - picoBottomHandleHeightDp - 14.dp
+        picoLabelRowHeightDp - picoBottomHandleHeightDp - 10.dp
+    // 先做宽比例限制，最后再按可用高度上限钳位，保证短屏/宽屏/折叠屏三联按钮永不溢出朱红下沿
     val picoOuterBezelDp = (screenW * 0.50f)
-        .coerceAtMost(maxBezelForHeight)
         .coerceIn(screenW * 0.48f, screenW * 0.52f)
-    val picoInnerGlassDp = (picoOuterBezelDp * 0.80f).coerceIn(screenW * 0.38f, screenW * 0.42f)
+        .coerceAtMost(maxBezelForHeight.coerceAtLeast(120.dp))
+    val picoInnerGlassDp = (picoOuterBezelDp * 0.80f)
+        .coerceAtMost(picoOuterBezelDp - 16.dp)
+        .coerceAtLeast(96.dp)
 
     val picoViewfinderBottomDp = picoTopPaddingDp + picoOuterBezelDp
     val picoLabelTopYDp = picoBodyHeightDp - picoBottomHandleHeightDp - picoLabelRowHeightDp

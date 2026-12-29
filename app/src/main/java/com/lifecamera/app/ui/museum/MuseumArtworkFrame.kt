@@ -33,8 +33,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MomentDefinition
+import com.lifecamera.app.shaders.PaperFiberShader
 import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.theme.LifeFonts
 import java.io.File
@@ -121,7 +125,7 @@ fun MuseumArtworkFrame(
     val innerInsetTop = outerFrameDp + brassFilletDp + matTopDp + bevelDp
     val innerInsetBottom = outerFrameDp + brassFilletDp + matBottomDp + bevelDp
 
-    // 画框外缘与照片本体的共享元素物理弹簧修饰符（展墙 ↔ 展品详情页无缝飞跃）
+    // 单一外层画框容器共享元素物理弹簧修饰符（消除嵌套双 sharedElement 抖动，展墙 ↔ 展品详情页无缝飞跃）
     val frameSharedModifier = if (record != null && sharedTransitionScope != null && animatedVisibilityScope != null) {
         with(sharedTransitionScope) {
             Modifier.sharedElement(
@@ -134,23 +138,21 @@ fun MuseumArtworkFrame(
         Modifier
     }
 
-    val photoSharedModifier = if (record != null && sharedTransitionScope != null && animatedVisibilityScope != null) {
-        with(sharedTransitionScope) {
-            Modifier.sharedElement(
-                state = rememberSharedContentState(key = "exhibit-photo-${record.id}"),
-                animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> spring(dampingRatio = 0.84f, stiffness = 320f) },
-            )
-        }
-    } else {
-        Modifier
-    }
+    // 轻量 AGSL 无酸棉纸纤维着色器（替代每帧 CPU 数百次点阵循环）
+    val matPaperShader = remember { PaperFiberShader.createRuntimeShader() }
+    val matPaperBrush = remember(matPaperShader) { ShaderBrush(matPaperShader) }
 
     Box(
         modifier = modifier
             .then(frameSharedModifier)
             .fillMaxWidth(widthFraction)
             .aspectRatio(0.79f)
+            .graphicsLayer {
+                // 极克制的陀螺仪 3D 微倾，与墙面定向投影和玻璃斜光反光形成物理闭环
+                cameraDistance = 16f * density
+                rotationX = (-tiltY * 1.8f).coerceIn(-2.5f, 2.5f)
+                rotationY = (tiltX * 2.2f).coerceIn(-3.0f, 3.0f)
+            }
             .pointerInput(record?.id, onArtworkClick != null) {
                 if (record == null) {
                     detectTapGestures { onEmptyFrameClick() }
@@ -313,24 +315,21 @@ fun MuseumArtworkFrame(
                 size = Size(filletW, filletH),
             )
 
-            // === 层 4：博物馆级无酸棉纸卡纸（Passe-Partout Mat Board） ===
+            // === 层 4：博物馆级无酸棉纸卡纸（AGSL PaperFiberShader 无酸棉纸纤维肌理） ===
             val matLeft = filletLeft + filletPx
             val matTop = filletTop + filletPx
-            val matW = filletW - filletPx * 2f
-            val matH = filletH - filletPx * 2f
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFFFAF8F2),
-                        Color(0xFFF4F0E6),
-                        Color(0xFFECE6D9),
-                    ),
-                    startY = matTop,
-                    endY = matTop + matH,
-                ),
-                topLeft = Offset(matLeft, matTop),
-                size = Size(matW, matH),
-            )
+            val matW = (filletW - filletPx * 2f).coerceAtLeast(1f)
+            val matH = (filletH - filletPx * 2f).coerceAtLeast(1f)
+            matPaperShader.setFloatUniform("uResolution", matW, matH)
+            matPaperShader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
+            matPaperShader.setFloatUniform("uWarmth", 0.22f)
+            matPaperShader.setFloatUniform("uDeboss", 0.0f)
+            translate(left = matLeft, top = matTop) {
+                drawRect(
+                    brush = matPaperBrush,
+                    size = Size(matW, matH),
+                )
+            }
             // 外框投射到卡纸顶缘与左缘的极柔和内槽影
             drawRect(
                 brush = Brush.verticalGradient(
@@ -350,25 +349,6 @@ fun MuseumArtworkFrame(
                 topLeft = Offset(matLeft, matTop),
                 size = Size(4.dp.toPx(), matH),
             )
-
-            // 细腻棉纸纤维微斑点
-            val dotStep = 11.dp.toPx()
-            val dotR = 0.55.dp.toPx()
-            var py = matTop + dotStep * 0.5f
-            var row = 0
-            while (py < matTop + matH) {
-                var px = matLeft + if (row % 2 == 0) dotStep * 0.4f else dotStep * 0.9f
-                while (px < matLeft + matW) {
-                    drawCircle(
-                        color = Color(0xFF8C8272).copy(alpha = 0.055f),
-                        radius = dotR,
-                        center = Offset(px, py),
-                    )
-                    px += dotStep
-                }
-                py += dotStep
-                row++
-            }
 
             // === 层 5：45° 斜切卡纸内窗倒角（上/左微暗、下/右微亮，营造深陷景深） ===
             val winOutL = matLeft + matLeftPx
@@ -444,9 +424,7 @@ fun MuseumArtworkFrame(
                     model = File(record.photoPath),
                     contentDescription = "博物馆装裱展品",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(photoSharedModifier),
+                    modifier = Modifier.fillMaxSize(),
                 )
             } else {
                 // 空展厅态（严格零内置样片）：精致亚麻画布肌理与策展引导

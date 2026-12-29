@@ -42,10 +42,13 @@ object OpticalLensTransitionShader {
                 half4 sr = uContent.eval(coordR);
                 half4 sg = uContent.eval(coordG);
                 half4 sb = uContent.eval(coordB);
-                return half4(sr.r, sg.g, sb.b, sg.a);
+                float outA = clamp(float(sg.a), 0.0, 1.0);
+                // 严格将色散采样通道钳位至输出 alpha，遵守 Premultiplied Alpha 契约
+                float3 premulRgb = min(float3(sr.r, sg.g, sb.b), float3(outA));
+                return half4(half3(premulRgb), half(outA));
             }
 
-            // 8 方向环形浅景深拉焦散景采样（Shallow-DOF Blur Pull）
+            // 双环交错 12 采样浅景深拉焦散景（内圈 4 点 @ 0.45r + 外圈 8 点 @ 1.0r 交错 22.5°）
             float3 accum = float3(0.0);
             float alphaAcc = 0.0;
             float weightSum = 0.0;
@@ -53,22 +56,40 @@ object OpticalLensTransitionShader {
             half4 centerR = uContent.eval(coordR);
             half4 centerG = uContent.eval(coordG);
             half4 centerB = uContent.eval(coordB);
-            accum += float3(centerR.r, centerG.g, centerB.b) * 1.4;
-            alphaAcc += float(centerG.a) * 1.4;
-            weightSum += 1.4;
+            float centerA = float(centerG.a);
+            accum += min(float3(centerR.r, centerG.g, centerB.b), float3(centerA)) * 1.6;
+            alphaAcc += centerA * 1.6;
+            weightSum += 1.6;
 
-            for (int i = 0; i < 8; i++) {
-                float a = float(i) * 0.78539816; // PI / 4
+            // 内圈 4 点 @ 0.45r（0°, 90°, 180°, 270°）
+            float innerR = blurPx * 0.45;
+            for (int i = 0; i < 4; i++) {
+                float a = float(i) * 1.57079633; // PI / 2
+                float2 off = float2(cos(a), sin(a)) * innerR;
+                half4 rr = uContent.eval(clamp(coordR + off, float2(0.0), res - float2(1.0)));
+                half4 gg = uContent.eval(clamp(coordG + off, float2(0.0), res - float2(1.0)));
+                half4 bb = uContent.eval(clamp(coordB + off, float2(0.0), res - float2(1.0)));
+                float sampleA = float(gg.a);
+                accum += min(float3(rr.r, gg.g, bb.b), float3(sampleA)) * 1.1;
+                alphaAcc += sampleA * 1.1;
+                weightSum += 1.1;
+            }
+
+            // 外圈 8 点 @ 1.0r（交错偏移 22.5° = PI / 8，消除高反差边缘 8 重鬼影振铃）
+            for (int j = 0; j < 8; j++) {
+                float a = float(j) * 0.78539816 + 0.39269908; // j * PI/4 + PI/8
                 float2 off = float2(cos(a), sin(a)) * blurPx;
                 half4 rr = uContent.eval(clamp(coordR + off, float2(0.0), res - float2(1.0)));
                 half4 gg = uContent.eval(clamp(coordG + off, float2(0.0), res - float2(1.0)));
                 half4 bb = uContent.eval(clamp(coordB + off, float2(0.0), res - float2(1.0)));
-                accum += float3(rr.r, gg.g, bb.b);
-                alphaAcc += float(gg.a);
-                weightSum += 1.0;
+                float sampleA = float(gg.a);
+                accum += min(float3(rr.r, gg.g, bb.b), float3(sampleA)) * 0.85;
+                alphaAcc += sampleA * 0.85;
+                weightSum += 0.85;
             }
-            float3 avgRgb = accum / weightSum;
-            float avgA = alphaAcc / weightSum;
+
+            float avgA = clamp(alphaAcc / weightSum, 0.0, 1.0);
+            float3 avgRgb = min(accum / weightSum, float3(avgA));
             return half4(half3(avgRgb), half(avgA));
         }
 
@@ -96,7 +117,7 @@ object OpticalLensTransitionShader {
             float2 distorted = centered * (1.0 + barrelK * r2) + dirShift;
             float2 sampleUv = float2(distorted.x / aspect, distorted.y) + float2(0.5, 0.5);
 
-            // 2. 边缘横向色散 + 3. 浅景深拉焦虚化
+            // 2. 边缘横向色散 + 3. 双环 12 采样浅景深拉焦虚化
             float caStrength = 0.026 * phaseSmooth;
             float blurPx = (14.0 * phaseSmooth) * (0.45 + 0.55 * clamp(r * 1.4, 0.0, 1.0));
             half4 opticalColor = sampleOpticalColor(sampleUv, res, radialDir, r2, caStrength, blurPx);
@@ -109,7 +130,7 @@ object OpticalLensTransitionShader {
 
             // 4. 8 叶片八角光圈叶片（Octagonal Iris Diaphragm）
             float maxAperture = length(float2(aspect * 0.56, 0.56));
-            // 随 phase 从全开收拢至针孔（0.02）
+            // 随 phase 从全开收拢至针孔（0.015）
             float apertureRadius = mix(maxAperture, 0.015, pow(phase, 1.35));
             float irisRot = phase * 0.42 * (uDirection >= 0.0 ? 1.0 : -1.0);
             float octDist = octagonalIrisRadius(centered, irisRot);
@@ -120,18 +141,26 @@ object OpticalLensTransitionShader {
             float lensVignette = 1.0 - smoothstep(apertureRadius * 0.55, apertureRadius * 1.05, octDist) * 0.38 * phase;
             sceneRgb *= lensVignette;
 
-            // 八角光圈金属叶片材质（深哑光枪灰 + 8 叶片径向叠缝微高光）
+            // 八角光圈金属叶片材质（深哑光枪灰 + 8 叶片径向叠缝微高光 + 1.5px 刃口金属切边高光）
             float bladeAngle = atan(centered.y, centered.x) + irisRot;
             float bladeSeam = abs(fract((bladeAngle / 6.2831853) * 8.0) - 0.5);
             float seamHighlight = smoothstep(0.04, 0.0, bladeSeam) * 0.08;
             float bladeSheen = 0.085 + 0.035 * sin(bladeAngle * 2.0 + 0.7) + seamHighlight;
             float3 bladeColor = float3(bladeSheen * 0.96, bladeSheen * 0.97, bladeSheen * 1.03);
 
-            // 仅在图层原有 alpha 区域内显示光圈叶片，确保画框外轮廓清爽不溢黑
-            float3 finalRgb = mix(bladeColor, sceneRgb, irisOpenMask);
-            float maskBase = float(uContent.eval(fragCoord).a);
-            float outAlpha = max(sceneAlpha, maskBase * (1.0 - irisOpenMask));
-            return half4(half3(clamp(finalRgb, 0.0, 1.0)), half(clamp(outAlpha, 0.0, 1.0)));
+            // 光圈叶片刃口 1.5px 极细金属切边高光（仅在叶片收拢期间沿刃口浮现）
+            float edgeWidthNorm = 1.5 / max(min(res.x, res.y), 1.0);
+            float bladeEdgeRim = exp(-pow((octDist - apertureRadius) / max(edgeWidthNorm, 0.0012), 2.0))
+                * smoothstep(0.03, 0.14, phase);
+            bladeColor += float3(0.36, 0.38, 0.42) * bladeEdgeRim;
+
+            // 仅在图层原有 alpha 区域内显示光圈叶片，先预乘 maskBase 并严格钳位至 outAlpha，彻底消除透明边鬼影灰框
+            float maskBase = clamp(float(uContent.eval(fragCoord).a), 0.0, 1.0);
+            float3 bladePremul = clamp(bladeColor, 0.0, 1.0) * maskBase;
+            float3 finalPremul = mix(bladePremul, sceneRgb, irisOpenMask);
+            float outAlpha = clamp(mix(maskBase, sceneAlpha, irisOpenMask), 0.0, 1.0);
+            finalPremul = min(clamp(finalPremul, 0.0, 1.0), float3(outAlpha));
+            return half4(half3(finalPremul), half(outAlpha));
         }
     """
 
