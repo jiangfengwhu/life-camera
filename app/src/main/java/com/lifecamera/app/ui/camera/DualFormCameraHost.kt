@@ -97,9 +97,11 @@ import com.lifecamera.app.camera.ViewfinderAspectContract
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.CncWellChamferShader
+import com.lifecamera.app.shaders.OpticalLensTransitionShader
 import com.lifecamera.app.shaders.PicoAnodizedChassisShader
 import com.lifecamera.app.shaders.cncObsidianChassis
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
+import com.lifecamera.app.ui.components.IrisShutterOverlay
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1883,7 +1885,9 @@ fun DualFormCameraHost(
                 }
             }
 
-            // 3B. 单一活的 CameraLiveViewfinder 玻璃腔体（零重绑、支持焦段光学微弹与分档量化去模糊）
+            // 3B. 单一活的 CameraLiveViewfinder 玻璃腔体（零重绑、支持焦段光学微弹、Zeiss T* 光学镀膜镜头转场与分档量化去模糊）
+            // 通过 remember 复用 RuntimeShader 实例（API 33+ 安全回退），静止态（progress <= 0.001f）完全跳过 RenderEffect 合成
+            val opticalLensShader = remember { OpticalLensTransitionShader.createRuntimeShaderOrNull() }
             val quantizedBlurEffects = remember(density) {
                 Array<androidx.compose.ui.graphics.RenderEffect?>(9) { step ->
                     if (step <= 0) {
@@ -1907,13 +1911,30 @@ fun DualFormCameraHost(
                         val bounce = lensBounceScale.value
                         scaleX = bounce
                         scaleY = bounce
-                        // 仅在弹出前半程（openP < 0.65f）按 8 档步进量化复用 RenderEffect，零每帧分配
                         val openP = picoOpenAnim.value.coerceIn(0f, 1f)
-                        renderEffect = if (openP < 0.65f) {
-                            val step = (((0.65f - openP) / 0.65f) * 8f).roundToInt().coerceIn(0, 8)
-                            quantizedBlurEffects[step]
-                        } else {
-                            null
+                        val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+                        val opticalProgress = CameraMotionTokens.computeTriStateOpticalTransitionProgress(
+                            picoOpenProgress = openP,
+                            proExpandProgress = morphP,
+                        )
+                        // 静止态（opticalProgress <= 0.001f 且已展开）完全跳过 GPU 离屏 RenderEffect 合成
+                        renderEffect = when {
+                            opticalProgress > OpticalLensTransitionShader.IDLE_SKIP_THRESHOLD && opticalLensShader != null -> {
+                                val direction = if (morphP >= 0.5f || openP >= 0.5f) 1f else -1f
+                                OpticalLensTransitionShader.createRenderEffectOrNull(
+                                    shader = opticalLensShader,
+                                    width = size.width,
+                                    height = size.height,
+                                    progress = opticalProgress,
+                                    direction = direction,
+                                )?.asComposeRenderEffect()
+                            }
+                            openP < 0.65f -> {
+                                // API 33 回退或入场前半程：按 8 档步进量化复用 Blur RenderEffect，零每帧分配
+                                val step = (((0.65f - openP) / 0.65f) * 8f).roundToInt().coerceIn(0, 8)
+                                quantizedBlurEffects[step]
+                            }
+                            else -> null
                         }
                     }
                     .background(Color(0xFF0A0A0B)),
@@ -2196,16 +2217,24 @@ fun DualFormCameraHost(
                         }
                     }
 
-                    // 机械黑幕快门脉冲（含 Pico 弹出期黑幕光圈开启）
-                    val entryCurtain = (1f - picoOpenAnim.value.coerceIn(0f, 1f)) * 0.85f
-                    val totalBlack = maxOf(curtainAlpha, entryCurtain).coerceIn(0f, 1f)
-                    if (totalBlack > 0.005f) {
-                        drawRect(color = Color.Black.copy(alpha = totalBlack))
-                    }
+                    // 轻微曝光脉冲微光（快门闭合瞬间的银盐快门反光，静止态完全跳过）
                     val pulse = viewfinderPulseAlpha.value.coerceIn(0f, 0.25f)
                     if (pulse > 0.005f) {
                         drawRect(color = Color(0xFFFFF6E8).copy(alpha = pulse))
                     }
+                }
+
+                // 8 叶片枪灰金属机械光圈隔膜（Leica M11 / Hasselblad X2D 质感；完全张开后 <= 0.005f 零像素残留、零触摸事件拦截）
+                val irisClosure = CameraMotionTokens.computeMechanicalIrisClosure(
+                    picoOpenProgress = picoOpenAnim.value,
+                    shutterCurtainAlpha = shutterCurtainAlpha.value,
+                )
+                if (irisClosure > 0.005f) {
+                    IrisShutterOverlay(
+                        closure = irisClosure,
+                        isOpening = shutterCurtainAlpha.value <= 0.005f || !session.isCapturing,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
 
                 // 顶部 R05 瞬态 STYLE 刻度尺（紫色滚轮滚动时 0–67ms 弹显）
