@@ -53,8 +53,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MomentDefinition
-import com.lifecamera.app.shaders.DarkroomDevelopShader
 import com.lifecamera.app.shaders.PaperFiberShader
+import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.theme.LifeFonts
 import java.io.File
@@ -63,6 +63,33 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.sin
+
+/**
+ * 3D 实体装裱画框紧凑比例契约（大幅收窄卡纸留白，让照片饱满撑满画框内部，同时完整保留 7 层 3D 雕刻框体与低眩玻璃）：
+ * - 外框实体雕刻木框/金属框：15.0.dp
+ * - 香槟金属极细内衬线：1.4.dp
+ * - 极窄精致斜切卡纸边：左右/上 5.0.dp，下 6.0.dp（严格收窄于 4.dp–7.dp 紧凑区间）
+ * - 45° 斜切卡纸内窗倒角：2.0.dp
+ */
+object ArtworkFrameProportions {
+    const val OUTER_FRAME_DP: Float = 15.0f
+    const val BRASS_FILLET_DP: Float = 1.4f
+    const val MAT_SIDE_DP: Float = 5.0f
+    const val MAT_TOP_DP: Float = 5.0f
+    const val MAT_BOTTOM_DP: Float = 6.0f
+    const val BEVEL_DP: Float = 2.0f
+
+    /** 计算给定画框尺寸下照片实际可视面积占画框总面积的比例，确保画面饱满具视觉冲击力。 */
+    fun computePhotoAreaRatio(frameWidthDp: Float = 320f, frameAspectRatio: Float = 0.79f): Float {
+        val frameHeightDp = frameWidthDp / frameAspectRatio
+        val insetSide = OUTER_FRAME_DP + BRASS_FILLET_DP + MAT_SIDE_DP + BEVEL_DP
+        val insetTop = OUTER_FRAME_DP + BRASS_FILLET_DP + MAT_TOP_DP + BEVEL_DP
+        val insetBottom = OUTER_FRAME_DP + BRASS_FILLET_DP + MAT_BOTTOM_DP + BEVEL_DP
+        val photoW = (frameWidthDp - insetSide * 2f).coerceAtLeast(0f)
+        val photoH = (frameHeightDp - insetTop - insetBottom).coerceAtLeast(0f)
+        return (photoW * photoH) / (frameWidthDp * frameHeightDp).coerceAtLeast(1f)
+    }
+}
 
 /**
  * 画框外围柔和环境投射阴影的多段平滑高斯/二次衰减参数：
@@ -158,18 +185,18 @@ fun MuseumArtworkFrame(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
-    val outerFrameDp = 16.5.dp
-    val brassFilletDp = 1.8.dp
-    val matSideDp = 21.dp
-    val matTopDp = 21.dp
-    val matBottomDp = 25.dp
-    val bevelDp = 3.2.dp
+    val outerFrameDp = ArtworkFrameProportions.OUTER_FRAME_DP.dp
+    val brassFilletDp = ArtworkFrameProportions.BRASS_FILLET_DP.dp
+    val matSideDp = ArtworkFrameProportions.MAT_SIDE_DP.dp
+    val matTopDp = ArtworkFrameProportions.MAT_TOP_DP.dp
+    val matBottomDp = ArtworkFrameProportions.MAT_BOTTOM_DP.dp
+    val bevelDp = ArtworkFrameProportions.BEVEL_DP.dp
 
     val innerInsetSide = outerFrameDp + brassFilletDp + matSideDp + bevelDp
     val innerInsetTop = outerFrameDp + brassFilletDp + matTopDp + bevelDp
     val innerInsetBottom = outerFrameDp + brassFilletDp + matBottomDp + bevelDp
 
-    // 单一外层画框容器共享元素物理弹簧修饰符（消除嵌套双 sharedElement 抖动，展墙 ↔ 展品详情页无缝飞跃）
+    // 单一外层画框容器共享元素物理弹簧修饰符（消除嵌套双 sharedElement 抖动，画廊 ↔ 展品详情页无缝飞跃）
     val frameSharedModifier = if (record != null && sharedTransitionScope != null && animatedVisibilityScope != null) {
         with(sharedTransitionScope) {
             Modifier.sharedElement(
@@ -182,18 +209,14 @@ fun MuseumArtworkFrame(
         Modifier
     }
 
-    // 轻量 AGSL 无酸棉纸纤维着色器 + 画框内显影波着色器
+    // 轻量 AGSL 无酸棉纸纤维着色器 + 两幕式消融再重建着色器
     val matPaperShader = remember { PaperFiberShader.createRuntimeShader() }
     val matPaperBrush = remember(matPaperShader) { ShaderBrush(matPaperShader) }
-    val developShader = remember { DarkroomDevelopShader.createRuntimeShader() }
-    val developBrush = remember(developShader) { ShaderBrush(developShader) }
-    val clampedDevelop = developProgress.coerceIn(0f, 1f)
-    val developHaloStrength = if (clampedDevelop < 0.999f) {
-        sin(clampedDevelop * PI).toFloat().coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-    val fixationSheenStrength = DarkroomDevelopShader.computeFixationSheenIntensity(clampedDevelop)
+    val dissolveRebuildShader = remember { PhotoDissolveRebuildShader.createRuntimeShader() }
+    val dissolveRebuildBrush = remember(dissolveRebuildShader) { ShaderBrush(dissolveRebuildShader) }
+    val clampedDevelop = PhotoDissolveRebuildShader.clampProgress(developProgress)
+    val developHaloStrength = PhotoDissolveRebuildShader.computeOuterAuraHaloIntensity(clampedDevelop)
+    val rebuildSheenStrength = PhotoDissolveRebuildShader.computeAct2RebuildIntensity(clampedDevelop)
 
     // 柔和光色插值：切换相框材质/氛围色时 3D 框线各立面温润过渡
     val frameColorSpec = remember { tween<Color>(durationMillis = 420, easing = FastOutSlowInEasing) }
@@ -330,19 +353,18 @@ fun MuseumArtworkFrame(
                     strokeWidth = 0.9.dp.toPx(),
                 )
 
-                // 显影波星空外缘柔光呼应
-                val combinedHaloStrength = (developHaloStrength + fixationSheenStrength * 0.52f).coerceIn(0f, 1f)
-                if (combinedHaloStrength > 0.01f) {
-                    val glowPad = 14.dp.toPx()
+                // 两幕式消融再重建画框外缘暖金能量柔光呼应（progress >= 0.999 时严格归零）
+                if (developHaloStrength > 0.01f) {
+                    val glowPad = 16.dp.toPx()
                     drawRoundRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color(0xFFEEF4FF).copy(alpha = 0.28f * combinedHaloStrength),
-                                Color(0xFFF6DFB0).copy(alpha = (0.14f + 0.12f * fixationSheenStrength) * combinedHaloStrength),
+                                Color(0xFFFFD898).copy(alpha = 0.30f * developHaloStrength),
+                                Color(0xFFFFA84C).copy(alpha = (0.14f + 0.10f * rebuildSheenStrength) * developHaloStrength),
                                 Color.Transparent,
                             ),
-                            center = Offset(w * 0.5f, h * 0.5f),
-                            radius = maxOf(w, h) * 0.72f,
+                            center = Offset(w * 0.5f, h * 0.56f),
+                            radius = maxOf(w, h) * 0.74f,
                         ),
                         topLeft = Offset(-glowPad, -glowPad),
                         size = Size(w + glowPad * 2f, h + glowPad * 2f),
@@ -574,13 +596,13 @@ fun MuseumArtworkFrame(
                     size = Size(matW, matH),
                 )
             }
-            // 深陷卡槽投射至卡纸四周的内凹立体阴影（顶缘最深、左缘次之、右底极微弱收边）
-            val topRabbetShadowPx = 9.5.dp.toPx()
+            // 深陷卡槽投射至紧凑窄卡纸四周的内凹立体阴影（随 5dp 窄卡纸等比微调，清晰锐利且不发脏）
+            val topRabbetShadowPx = 4.5.dp.toPx()
             drawRect(
                 brush = Brush.verticalGradient(
                     colorStops = arrayOf(
                         0.00f to Color(0xFF0A0A0D).copy(alpha = 0.28f),
-                        0.32f to Color(0xFF141418).copy(alpha = 0.13f),
+                        0.38f to Color(0xFF141418).copy(alpha = 0.12f),
                         1.00f to Color.Transparent,
                     ),
                     startY = matTop,
@@ -589,12 +611,12 @@ fun MuseumArtworkFrame(
                 topLeft = Offset(matLeft, matTop),
                 size = Size(matW, topRabbetShadowPx),
             )
-            val leftRabbetShadowPx = 6.5.dp.toPx()
+            val leftRabbetShadowPx = 3.2.dp.toPx()
             drawRect(
                 brush = Brush.horizontalGradient(
                     colorStops = arrayOf(
                         0.00f to Color(0xFF0A0A0D).copy(alpha = 0.18f),
-                        0.40f to Color(0xFF141418).copy(alpha = 0.07f),
+                        0.42f to Color(0xFF141418).copy(alpha = 0.07f),
                         1.00f to Color.Transparent,
                     ),
                     startX = matLeft,
@@ -603,7 +625,7 @@ fun MuseumArtworkFrame(
                 topLeft = Offset(matLeft, matTop),
                 size = Size(leftRabbetShadowPx, matH),
             )
-            val rightRabbetShadowPx = 3.5.dp.toPx()
+            val rightRabbetShadowPx = 2.0.dp.toPx()
             drawRect(
                 brush = Brush.horizontalGradient(
                     colors = listOf(Color.Transparent, Color(0xFF0A0A0D).copy(alpha = 0.07f)),
@@ -613,7 +635,7 @@ fun MuseumArtworkFrame(
                 topLeft = Offset(matLeft + matW - rightRabbetShadowPx, matTop),
                 size = Size(rightRabbetShadowPx, matH),
             )
-            val bottomRabbetShadowPx = 3.5.dp.toPx()
+            val bottomRabbetShadowPx = 2.0.dp.toPx()
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(Color.Transparent, Color(0xFF0A0A0D).copy(alpha = 0.06f)),
@@ -711,19 +733,17 @@ fun MuseumArtworkFrame(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
-                // 首页 3D 画框内直接播放 AGSL 星光月光显影波（Mode 2：自底向上推进 + 前沿星光柔辉扫光线）
-                if (clampedDevelop < 0.999f) {
+                // 首页 3D 画框内直接播放 AGSL 两幕式「消融粒子流 → 光束散景再重建」动效（progress >= 0.999 严格归零无残留）
+                if (!PhotoDissolveRebuildShader.isCompleteAndZeroed(clampedDevelop)) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        developShader.setFloatUniform(
+                        dissolveRebuildShader.setFloatUniform(
                             "uResolution",
                             size.width.coerceAtLeast(1f),
                             size.height.coerceAtLeast(1f),
                         )
-                        developShader.setFloatUniform("uTime", developTimeSeconds)
-                        developShader.setFloatUniform("uProgress", clampedDevelop)
-                        developShader.setFloatUniform("uExposure", 0f)
-                        developShader.setFloatUniform("uMode", 2f)
-                        drawRect(brush = developBrush)
+                        dissolveRebuildShader.setFloatUniform("uTime", developTimeSeconds)
+                        dissolveRebuildShader.setFloatUniform("uProgress", clampedDevelop)
+                        drawRect(brush = dissolveRebuildBrush)
                     }
                 }
             } else {
@@ -734,12 +754,12 @@ fun MuseumArtworkFrame(
             // 卡纸投射至照片的内嵌景深微影 + 防眩光博物馆光学玻璃覆膜
             Canvas(modifier = Modifier.fillMaxSize()) {
                 // 内窗顶部与左侧深陷投影（卡纸厚度真实压在照片之上）
-                val topPhotoShadowPx = 8.5.dp.toPx()
+                val topPhotoShadowPx = 6.0.dp.toPx()
                 drawRect(
                     brush = Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.00f to Color.Black.copy(alpha = 0.34f),
-                            0.35f to Color.Black.copy(alpha = 0.14f),
+                            0.00f to Color.Black.copy(alpha = 0.32f),
+                            0.38f to Color.Black.copy(alpha = 0.12f),
                             1.00f to Color.Transparent,
                         ),
                         startY = 0f,
@@ -747,7 +767,7 @@ fun MuseumArtworkFrame(
                     ),
                     size = Size(size.width, topPhotoShadowPx),
                 )
-                val leftPhotoShadowPx = 5.5.dp.toPx()
+                val leftPhotoShadowPx = 4.0.dp.toPx()
                 drawRect(
                     brush = Brush.horizontalGradient(
                         colorStops = arrayOf(
@@ -801,16 +821,16 @@ fun MuseumArtworkFrame(
                     ),
                 )
 
-                // 星尘定影收尾瞬间（progress ∈ [0.92f, 1.0f)）：光学玻璃柔和星银高光漫反射，定影后严格归零
-                if (fixationSheenStrength > 0.005f) {
+                // 第二幕暖金重建期间玻璃微弱琥珀高光呼应，progress >= 0.999 时严格归零
+                if (rebuildSheenStrength > 0.005f) {
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color(0xFFEEF4FF).copy(alpha = 0.13f * fixationSheenStrength),
-                                Color(0xFFF6DFB0).copy(alpha = 0.06f * fixationSheenStrength),
+                                Color(0xFFFFF0D0).copy(alpha = 0.11f * rebuildSheenStrength),
+                                Color(0xFFFFB860).copy(alpha = 0.05f * rebuildSheenStrength),
                                 Color.Transparent,
                             ),
-                            center = Offset(size.width * 0.50f, size.height * 0.38f),
+                            center = Offset(size.width * 0.52f, size.height * 0.42f),
                             radius = maxOf(size.width, size.height) * 0.68f,
                         ),
                     )

@@ -23,7 +23,8 @@
 
 | 应用 | 核心参考点 | 60fps.design 页面 | 视频直链（MP4） |
 | --- | --- | --- | --- |
-| **Retro** | 真实 3D 纸张卷边翻页、极净暖白排版、柱面折痕高光与圆形徽章物理弹出 | https://60fps.design/apps/retro | 纸张翻页：https://video.gumlet.io/66b49d08225b7b88f78b7b44/66b5f9f7225b7b88f794e061/main.mp4<br>圆形物件弹出：https://video.gumlet.io/66b49d08225b7b88f78b7b44/696c8ceb05ff587e8d288e4d/main.mp4 |
+| **Retro** | 照片主色环境光晕背景 + 3D 扇形叠放照片卡组、真实 3D 纸张卷边翻页、极净暖白排版与圆形徽章物理弹出 | 官网收录：https://60fps.design/apps/retro<br>3D 照片卡组滑切：https://60fps.design/shots/retro-premium-value-prop-carousel-swipe-interaction | 纸张翻页：https://video.gumlet.io/66b49d08225b7b88f78b7b44/66b5f9f7225b7b88f794e061/main.mp4<br>圆形物件弹出：https://video.gumlet.io/66b49d08225b7b88f78b7b44/696c8ceb05ff587e8d288e4d/main.mp4 |
+| **Cosmos** | 空间视差卡组滑动、暗色背景下的照片视觉焦点隔离与精致露边叠放层次 | 官网收录：https://60fps.design/apps/cosmos<br>空间视差卡组滑切：https://60fps.design/shots/cosmos-share-shots-carousel-swipe-interaction | 参见 60fps.design 交互页面 |
 | **Unfold** | 画册拼贴排版、相纸边框与视觉层次 | https://60fps.design/apps/unfold | https://video.gumlet.io/66b49d08225b7b88f78b7b44/67bdf4784d0a34254a956402/main.mp4 |
 | **Apple Photos** | 原生相册手势与画幅焦点交互 | https://60fps.design/apps/photos | https://video.gumlet.io/66b49d08225b7b88f78b7b44/67601ea84d77f4a9e921b093/main.mp4 |
 
@@ -50,7 +51,8 @@
 | **Any Distance** | 3D 金属徽章高光翻转、极克制纸屑微光与极简信息层次 | https://60fps.design/apps/any-distance | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66b4d20e61d73e2622b3e554/main.mp4 |
 | **District** | 机械光圈快门帘幕与 3D 空间推入转场 | https://60fps.design/apps/district | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6b2a803d0775a9b97bbef0ed/main.mp4 |
 | **Baristro** | 3D 金属旋钮物理弹簧阻尼与刻度吸附 | https://60fps.design/apps/baristro | https://video.gumlet.io/66b49d08225b7b88f78b7b44/6b005eb6c442db95b94578c4/main.mp4 |
-| **(Not Boring) Vibes** | 连续 3D 景深推进沉浸转场 | https://60fps.design/apps/not-boring-vibes | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66b8e62f9672bd0f1452bd5d/main.mp4 |
+| **(Not Boring) Vibes** | 深邃暗空方向光影、连续 3D 景深推进沉浸转场与物理弹簧景深切换 | 应用主页：https://60fps.design/apps/not-boring-vibes<br>物理弹簧能量滑切：https://60fps.design/shots/not-boring-vibes-energy-swipe | https://video.gumlet.io/66b49d08225b7b88f78b7b44/66b8e62f9672bd0f1452bd5d/main.mp4 |
+| **相机到相框入框动效（仓库参考视频）** | 两幕式「自底向上 RGB 色散粒子流汇聚暖白/琥珀金能量光核 → 暖金斜向体积光束扫光与漂浮散景光斑再重建」相机到相框电影级入框动效 | 仓库内置视觉参考：`docs/照片动画.mp4` | 本地参考文件：`docs/照片动画.mp4` |
 | **MD Vinyl** | 拉丝金属唱臂摆动与唱片径向各向异性反光 | https://60fps.design/apps/md-vinyl | https://video.gumlet.io/66b49d08225b7b88f78b7b44/675678ae5222d1a7afd8c4d0/main.mp4 |
 | **Cassette** | 实体磁带盒滑入机械卡槽的连续动效 | https://60fps.design/apps/cassette | https://video.gumlet.io/66b49d08225b7b88f78b7b44/68b82a35b93575e68ecb2562/main.mp4 |
 
