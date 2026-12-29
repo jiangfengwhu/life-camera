@@ -3159,6 +3159,189 @@ class LifeCameraUnitTest {
         val mainActivitySrc = File("src/main/java/com/lifecamera/app/MainActivity.kt").readText()
         assertTrue("MainActivity 必须为显影入框落定接入 playDevelopCompleteChime()", mainActivitySrc.contains("tactile.playDevelopCompleteChime()"))
     }
+
+    @Test
+    fun round10DualPhotoOpticalFrameGeometryExifAndOomContractsPass() {
+        val geom = com.lifecamera.app.data.DualCompositeGeometryContract
+        val aspect = com.lifecamera.app.camera.ViewfinderAspectContract
+
+        // 1. 主图按 1:1（Pico）与 3:4（Pro）居中无畸变裁剪几何精度校验
+        val sensorDimensions = listOf(4000 to 3000, 3000 to 4000, 1920 to 1080, 1080 to 1920)
+        for ((w, h) in sensorDimensions) {
+            val picoCrop = geom.computePrimaryCropRect(w, h, aspect.PICO_ASPECT_RATIO)
+            assertEquals("1:1 主图裁剪宽高比应精确为 1.0", 1.0f, picoCrop.aspectRatio, 0.005f)
+            assertTrue("1:1 裁剪必须水平居中", kotlin.math.abs((w - picoCrop.right) - picoCrop.left) <= 1)
+            assertTrue("1:1 裁剪必须垂直居中", kotlin.math.abs((h - picoCrop.bottom) - picoCrop.top) <= 1)
+
+            val proCrop = geom.computePrimaryCropRect(w, h, aspect.PRO_ASPECT_RATIO)
+            assertEquals("3:4 主图裁剪宽高比应精确为 0.75", 0.75f, proCrop.aspectRatio, 0.005f)
+            assertTrue("3:4 裁剪必须水平居中", kotlin.math.abs((w - proCrop.right) - proCrop.left) <= 1)
+            assertTrue("3:4 裁剪必须垂直居中", kotlin.math.abs((h - proCrop.bottom) - proCrop.top) <= 1)
+        }
+
+        // 2. 5 种双摄形态 × 四角锚点在不同分辨率（1080x1080 / 1536x2048 / 3000x4000）下的无越界、零拉伸与等比光学边框校验
+        val outputResolutions = listOf(
+            1080 to 1080,
+            1536 to 2048,
+            3000 to 4000,
+        )
+        for ((outW, outH) in outputResolutions) {
+            val shortEdge = minOf(outW, outH).toFloat()
+            val expectedOuterRatio = com.lifecamera.app.ui.camera.DualCameraContract.PIP_OUTER_RIM_DP / geom.REFERENCE_SHORT_EDGE_DP
+            val expectedInnerRatio = com.lifecamera.app.ui.camera.DualCameraContract.PIP_INNER_SEAM_DP / geom.REFERENCE_SHORT_EDGE_DP
+            val expectedSplitBarRatio = com.lifecamera.app.ui.camera.DualCameraContract.SPLIT_OPTICAL_BAR_DP / geom.REFERENCE_SHORT_EDGE_DP
+
+            for (shape in com.lifecamera.app.ui.camera.DualLayoutShape.entries) {
+                for (anchor in com.lifecamera.app.ui.camera.PipAnchor.entries) {
+                    val layout = geom.computeLayoutForOutputSize(outW, outH, shape, anchor)
+                    val opt = layout.opticalMetrics
+
+                    // 光学边框线宽与输出短边保持恒定精致比例，绝不糊成粗黑边
+                    assertEquals(
+                        "外层冷银光学描边应与短边严格等比 (${outW}x${outH})",
+                        expectedOuterRatio,
+                        opt.outerRimPx / shortEdge,
+                        0.0005f,
+                    )
+                    assertEquals(
+                        "内层深暗装配缝应与短边严格等比 (${outW}x${outH})",
+                        expectedInnerRatio,
+                        opt.innerSeamPx / shortEdge,
+                        0.0005f,
+                    )
+                    assertEquals(
+                        "50/50 阳极氧化隔断条应与短边严格等比 (${outW}x${outH})",
+                        expectedSplitBarRatio,
+                        opt.splitOpticalBarPx / shortEdge,
+                        0.0005f,
+                    )
+                    assertTrue(
+                        "双层投影环境影扩散应严格大于近场接触影",
+                        opt.ambientShadowExpandPx > opt.contactShadowExpandPx && opt.contactShadowExpandPx > 0f,
+                    )
+                    assertTrue("环境影分层应至少 4 阶以保证柔和扩散", opt.ambientShadowLayers >= 4)
+
+                    if (shape.isSplit) {
+                        val r1 = requireNotNull(layout.splitPrimaryRect)
+                        val r2 = requireNotNull(layout.splitSecondaryRect)
+                        val div = requireNotNull(layout.splitDividerRect)
+                        assertTrue("分屏主半幅不越界", r1.left >= 0f && r1.top >= 0f && r1.right <= outW + 0.5f && r1.bottom <= outH + 0.5f)
+                        assertTrue("分屏副半幅不越界", r2.left >= 0f && r2.top >= 0f && r2.right <= outW + 0.5f && r2.bottom <= outH + 0.5f)
+                        assertTrue("分屏隔断条宽/高应为正值", div.width > 0f && div.height > 0f)
+                        // 副图无畸变居中裁切纵横比与分屏副半幅严格一致
+                        val secCrop = geom.computeSecondaryCropRect(secondaryWidth = 3000, secondaryHeight = 4000, layout = layout)
+                        assertEquals(
+                            "分屏副图裁切应与副半幅零拉伸一致",
+                            r2.width / r2.height,
+                            secCrop.width.toFloat() / secCrop.height.toFloat(),
+                            0.01f,
+                        )
+                    } else {
+                        val pip = requireNotNull(layout.pipRect)
+                        assertTrue("PiP 左上不越界", pip.left >= 0f && pip.top >= 0f)
+                        assertTrue("PiP 右下不越界", pip.right <= outW + 0.5f && pip.bottom <= outH + 0.5f)
+                        assertEquals(
+                            "PiP 形状比例应匹配 ${shape.code}",
+                            shape.pipAspectRatio,
+                            pip.width / pip.height,
+                            0.02f,
+                        )
+                        // 副图无畸变居中裁切纵横比与 PiP 窗严格一致
+                        val secCrop = geom.computeSecondaryCropRect(secondaryWidth = 4000, secondaryHeight = 3000, layout = layout)
+                        assertEquals(
+                            "PiP 副图裁切应与悬浮窗零拉伸一致",
+                            pip.width / pip.height,
+                            secCrop.width.toFloat() / secCrop.height.toFloat(),
+                            0.01f,
+                        )
+                    }
+                }
+            }
+        }
+
+        // 高分辨率（3000px）边框像素线宽应严格大于低分辨率（1080px），保持跨分辨率视觉等比
+        val opt1080 = geom.computeOpticalFrameMetrics(1080, 1080)
+        val opt3000 = geom.computeOpticalFrameMetrics(3000, 4000)
+        assertTrue("3000x4000 外层冷银描边像素应大于 1080x1080", opt3000.outerRimPx > opt1080.outerRimPx)
+        assertTrue("3000x4000 内层装配缝像素应大于 1080x1080", opt3000.innerSeamPx > opt1080.innerSeamPx)
+        assertTrue("3000x4000 分屏隔断条像素应大于 1080x1080", opt3000.splitOpticalBarPx > opt1080.splitOpticalBarPx)
+
+        // 3. 双摄合成 EXIF 完整保真标签白名单与 ORIENTATION_NORMAL 规范化契约校验
+        val preservedList = com.lifecamera.app.data.PhotoStorage.PRESERVED_EXIF_TAGS
+        val requiredTags = listOf(
+            androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL,
+            androidx.exifinterface.media.ExifInterface.TAG_FOCAL_LENGTH,
+            androidx.exifinterface.media.ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM,
+            androidx.exifinterface.media.ExifInterface.TAG_F_NUMBER,
+            androidx.exifinterface.media.ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+            androidx.exifinterface.media.ExifInterface.TAG_EXPOSURE_TIME,
+            androidx.exifinterface.media.ExifInterface.TAG_MAKE,
+            androidx.exifinterface.media.ExifInterface.TAG_MODEL,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_LATITUDE,
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_LONGITUDE,
+        )
+        for (tag in requiredTags) {
+            assertTrue("EXIF 保真白名单必须包含 $tag", preservedList.contains(tag))
+        }
+
+        val sampleSourceExif = mapOf(
+            androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL to "2026:12:29 10:30:00",
+            androidx.exifinterface.media.ExifInterface.TAG_FOCAL_LENGTH to "6800/1000",
+            androidx.exifinterface.media.ExifInterface.TAG_F_NUMBER to "1.78",
+            androidx.exifinterface.media.ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY to "200",
+            androidx.exifinterface.media.ExifInterface.TAG_EXPOSURE_TIME to "0.008",
+            androidx.exifinterface.media.ExifInterface.TAG_MAKE to "Google",
+            androidx.exifinterface.media.ExifInterface.TAG_MODEL to "Pixel 9 Pro",
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_LATITUDE to "31/1,14/1,2400/100",
+            androidx.exifinterface.media.ExifInterface.TAG_GPS_LONGITUDE to "121/1,28/1,1200/100",
+            androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION to androidx.exifinterface.media.ExifInterface.ORIENTATION_ROTATE_90.toString(),
+        )
+        val normalizedExif = com.lifecamera.app.data.PhotoStorage.normalizePreservedExifAttributes(
+            sourceAttributes = sampleSourceExif,
+            fallbackFocalLengthMm = 35,
+            fallbackTimestampMillis = 1_798_540_200_000L,
+        )
+        assertEquals("2026:12:29 10:30:00", normalizedExif[androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL])
+        assertEquals("6800/1000", normalizedExif[androidx.exifinterface.media.ExifInterface.TAG_FOCAL_LENGTH])
+        assertEquals("35", normalizedExif[androidx.exifinterface.media.ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM])
+        assertEquals("1.78", normalizedExif[androidx.exifinterface.media.ExifInterface.TAG_F_NUMBER])
+        assertEquals("200", normalizedExif[androidx.exifinterface.media.ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY])
+        assertEquals("0.008", normalizedExif[androidx.exifinterface.media.ExifInterface.TAG_EXPOSURE_TIME])
+        assertEquals("Google", normalizedExif[androidx.exifinterface.media.ExifInterface.TAG_MAKE])
+        assertEquals("Pixel 9 Pro", normalizedExif[androidx.exifinterface.media.ExifInterface.TAG_MODEL])
+        assertEquals("31/1,14/1,2400/100", normalizedExif[androidx.exifinterface.media.ExifInterface.TAG_GPS_LATITUDE])
+        assertEquals(
+            "成片已正向烘焙像素，EXIF Orientation 必须严格规范化为 ORIENTATION_NORMAL",
+            androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL.toString(),
+            normalizedExif[androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION],
+        )
+
+        // 4. DualPhotoCompositor 源码级防 OOM 资源回收、抗锯齿渲染、光学双层镜框与完整 EXIF 复制契约校验
+        val compositorSrc = File("src/main/java/com/lifecamera/app/data/DualPhotoCompositor.kt").readText()
+        assertTrue(
+            "DualPhotoCompositor 必须启用高精度抗锯齿与位图滤波 Paint",
+            compositorSrc.contains("Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG"),
+        )
+        assertTrue(
+            "DualPhotoCompositor 必须实现双层投影、双层光学镜框与阳极氧化分屏隔断条",
+            compositorSrc.contains("drawDualLayerOpticalShadow(") &&
+                compositorSrc.contains("drawDualLayerOpticalFrame(") &&
+                compositorSrc.contains("drawAnodizedSplitDivider("),
+        )
+        assertTrue(
+            "DualPhotoCompositor 必须通过 PhotoStorage 完整读取并回写主摄 EXIF",
+            compositorSrc.contains("PhotoStorage.readPreservedExifAttributes(") &&
+                compositorSrc.contains("PhotoStorage.normalizePreservedExifAttributes(") &&
+                compositorSrc.contains("PhotoStorage.writeExifAttributes("),
+        )
+        assertTrue(
+            "DualPhotoCompositor 必须在 finally 块中检查 !isRecycled 并严格回收中间 Bitmap 防 OOM",
+            compositorSrc.contains("finally {") &&
+                compositorSrc.contains("!primaryBitmap.isRecycled") &&
+                compositorSrc.contains("!composed.isRecycled") &&
+                compositorSrc.contains(".recycle()"),
+        )
+    }
 }
 
 /**

@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.util.Range
 import android.util.Size
 import androidx.camera.core.Camera
@@ -837,15 +836,10 @@ class CameraHardwareSession(
                         } ?: false
                     }
 
-                    // 缓存另一侧抓拍缩略图供下次降级副窗实时预演
+                    // 缓存另一侧抓拍缩略图供下次降级副窗实时预演（按 EXIF 自动旋正并安全回收中间位图）
                     if (sOk && secondaryTemp.exists() && secondaryTemp.length() > 0L) {
                         val thumb = withContext(Dispatchers.IO) {
-                            runCatching {
-                                BitmapFactory.decodeFile(
-                                    secondaryTemp.absolutePath,
-                                    BitmapFactory.Options().apply { inSampleSize = 4 },
-                                )
-                            }.getOrNull()
+                            PhotoStorage.decodeUprightThumbnail(secondaryTemp, sampleSize = 4)
                         }
                         if (thumb != null) {
                             lastSecondaryPreviewBitmap = thumb

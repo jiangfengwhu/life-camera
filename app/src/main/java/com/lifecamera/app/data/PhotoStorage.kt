@@ -83,17 +83,20 @@ object PhotoStorage {
                 ExifInterface.TAG_ORIENTATION,
                 ExifInterface.ORIENTATION_NORMAL,
             ) ?: ExifInterface.ORIENTATION_NORMAL
-            val preservedTags = PRESERVED_EXIF_TAGS.mapNotNull { tag ->
-                originalExif?.getAttribute(tag)?.let { value -> tag to value }
-            }
+            val preservedAttributes = readPreservedExifAttributes(file)
 
             val decoded = BitmapFactory.decodeFile(
                 file.absolutePath,
                 BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 },
             ) ?: return false
 
-            val upright = applyExifOrientation(decoded, orientation)
-            if (upright !== decoded) {
+            val upright = try {
+                applyExifOrientation(decoded, orientation)
+            } catch (t: Throwable) {
+                if (!decoded.isRecycled) decoded.recycle()
+                throw t
+            }
+            if (upright !== decoded && !decoded.isRecycled) {
                 decoded.recycle()
             }
 
@@ -103,7 +106,7 @@ object PhotoStorage {
                 orientation != ExifInterface.ORIENTATION_UNDEFINED
 
             if (!needsCrop && !needsRotationFix) {
-                upright.recycle()
+                if (!upright.isRecycled) upright.recycle()
                 return true
             }
 
@@ -112,21 +115,25 @@ object PhotoStorage {
                 srcHeight = upright.height,
                 targetAspectRatio = safeRatio,
             )
-            val cropped = if (cropRect.left == 0 &&
+            val needsActualCrop = !(cropRect.left == 0 &&
                 cropRect.top == 0 &&
                 cropRect.width == upright.width &&
-                cropRect.height == upright.height
-            ) {
-                upright
-            } else {
-                Bitmap.createBitmap(
-                    upright,
-                    cropRect.left,
-                    cropRect.top,
-                    cropRect.width,
-                    cropRect.height,
-                ).also {
-                    if (it !== upright) upright.recycle()
+                cropRect.height == upright.height)
+            val cropped = try {
+                if (!needsActualCrop) {
+                    upright
+                } else {
+                    Bitmap.createBitmap(
+                        upright,
+                        cropRect.left,
+                        cropRect.top,
+                        cropRect.width,
+                        cropRect.height,
+                    )
+                }
+            } finally {
+                if (needsActualCrop && !upright.isRecycled) {
+                    upright.recycle()
                 }
             }
 
@@ -136,7 +143,7 @@ object PhotoStorage {
                     cropped.compress(Bitmap.CompressFormat.JPEG, 95, out)
                 }
             } finally {
-                cropped.recycle()
+                if (!cropped.isRecycled) cropped.recycle()
             }
 
             if (!compressed || !tempFile.exists() || tempFile.length() <= 0L) {
@@ -144,14 +151,10 @@ object PhotoStorage {
                 return false
             }
 
-            runCatching {
-                val outExif = ExifInterface(tempFile.absolutePath)
-                for ((tag, value) in preservedTags) {
-                    outExif.setAttribute(tag, value)
-                }
-                outExif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
-                outExif.saveAttributes()
-            }
+            writeExifAttributes(
+                targetFile = tempFile,
+                attributes = normalizePreservedExifAttributes(preservedAttributes),
+            )
 
             if (!tempFile.renameTo(file)) {
                 tempFile.copyTo(file, overwrite = true)
@@ -159,6 +162,125 @@ object PhotoStorage {
             }
             file.exists() && file.length() > 0L
         }.getOrDefault(false)
+    }
+
+    /**
+     * 解码并按 EXIF 方向旋正降采样缩略图（供分时双摄降级副窗预演复用，确保不旋转错位且释放中间 Bitmap）。
+     */
+    fun decodeUprightThumbnail(file: File, sampleSize: Int = 4): Bitmap? {
+        if (!file.exists() || file.length() <= 0L) return null
+        return runCatching {
+            val decoded = BitmapFactory.decodeFile(
+                file.absolutePath,
+                BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize.coerceAtLeast(1)
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                },
+            ) ?: return null
+            val orientation = runCatching {
+                ExifInterface(file.absolutePath).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL,
+                )
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+            val upright = try {
+                applyExifOrientation(decoded, orientation)
+            } catch (t: Throwable) {
+                if (!decoded.isRecycled) decoded.recycle()
+                throw t
+            }
+            if (upright !== decoded && !decoded.isRecycled) {
+                decoded.recycle()
+            }
+            upright
+        }.getOrNull()
+    }
+
+    /**
+     * 读取源 JPEG 中所有需无损保留的关键摄影与地理 EXIF 标签（不含已过期的旋转方向标签）。
+     */
+    fun readPreservedExifAttributes(sourceFile: File): Map<String, String> {
+        if (!sourceFile.exists() || sourceFile.length() <= 0L) return emptyMap()
+        val exif = runCatching { ExifInterface(sourceFile.absolutePath) }.getOrNull() ?: return emptyMap()
+        val result = LinkedHashMap<String, String>()
+        for (tag in PRESERVED_EXIF_TAGS) {
+            val value = exif.getAttribute(tag)?.takeIf { it.isNotBlank() }
+            if (value != null) {
+                result[tag] = value
+            }
+        }
+        return result
+    }
+
+    /**
+     * 纯 Kotlin EXIF 规范化与兜底契约（支持 JVM 单元测试）：
+     * - 仅保留 [PRESERVED_EXIF_TAGS] 白名单内非空摄影、机身与 GPS 元数据；
+     * - 若源图缺失拍摄时间或 35mm 等效焦段，则使用 fallback 值优雅补齐；
+     * - 强制将 `TAG_ORIENTATION` 规范化为 `ORIENTATION_NORMAL`（因成片已正向烘焙像素，彻底避免第三方相册旋转错位）。
+     */
+    fun normalizePreservedExifAttributes(
+        sourceAttributes: Map<String, String>,
+        fallbackFocalLengthMm: Int? = null,
+        fallbackTimestampMillis: Long? = null,
+    ): Map<String, String> {
+        val result = LinkedHashMap<String, String>()
+        for (tag in PRESERVED_EXIF_TAGS) {
+            val value = sourceAttributes[tag]?.trim()
+            if (!value.isNullOrEmpty()) {
+                result[tag] = value
+            }
+        }
+        if (fallbackTimestampMillis != null && fallbackTimestampMillis > 0L) {
+            val dateStr = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(fallbackTimestampMillis))
+            if (!result.containsKey(ExifInterface.TAG_DATETIME)) {
+                result[ExifInterface.TAG_DATETIME] = dateStr
+            }
+            if (!result.containsKey(ExifInterface.TAG_DATETIME_ORIGINAL)) {
+                result[ExifInterface.TAG_DATETIME_ORIGINAL] = dateStr
+            }
+            if (!result.containsKey(ExifInterface.TAG_DATETIME_DIGITIZED)) {
+                result[ExifInterface.TAG_DATETIME_DIGITIZED] = dateStr
+            }
+        }
+        if (fallbackFocalLengthMm != null && !result.containsKey(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM)) {
+            result[ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM] = fallbackFocalLengthMm.coerceIn(12, 600).toString()
+        }
+        result[ExifInterface.TAG_ORIENTATION] = ExifInterface.ORIENTATION_NORMAL.toString()
+        return result
+    }
+
+    /**
+     * 将规范化后的 EXIF 属性集安全写入目标 JPEG。
+     */
+    fun writeExifAttributes(targetFile: File, attributes: Map<String, String>): Boolean {
+        if (!targetFile.exists() || targetFile.length() <= 0L) return false
+        return runCatching {
+            val outExif = ExifInterface(targetFile.absolutePath)
+            for ((tag, value) in attributes) {
+                outExif.setAttribute(tag, value)
+            }
+            outExif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+            outExif.saveAttributes()
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 从主摄原图无损复制完整摄影/机身/GPS EXIF 至目标合成 JPEG，并将 `TAG_ORIENTATION` 规范化为 `ORIENTATION_NORMAL`。
+     */
+    fun copyExifMetadata(
+        sourceFile: File,
+        targetFile: File,
+        fallbackFocalLengthMm: Int? = null,
+        fallbackTimestampMillis: Long? = null,
+    ): Boolean {
+        val preserved = readPreservedExifAttributes(sourceFile)
+        val normalized = normalizePreservedExifAttributes(
+            sourceAttributes = preserved,
+            fallbackFocalLengthMm = fallbackFocalLengthMm,
+            fallbackTimestampMillis = fallbackTimestampMillis,
+        )
+        return writeExifAttributes(targetFile, normalized)
     }
 
     private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
@@ -182,18 +304,46 @@ object PhotoStorage {
         return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
     }
 
-    private val PRESERVED_EXIF_TAGS: List<String> = listOf(
+    /**
+     * 单摄裁剪与双摄合成共享的完整 EXIF 保真标签白名单：
+     * 覆盖拍摄时间、光学焦段/光圈/快门/ISO/白平衡、机身镜头型号及 GPS 坐标（若有）。
+     */
+    val PRESERVED_EXIF_TAGS: List<String> = listOf(
         ExifInterface.TAG_DATETIME,
         ExifInterface.TAG_DATETIME_ORIGINAL,
         ExifInterface.TAG_DATETIME_DIGITIZED,
+        ExifInterface.TAG_SUBSEC_TIME,
+        ExifInterface.TAG_SUBSEC_TIME_ORIGINAL,
+        ExifInterface.TAG_SUBSEC_TIME_DIGITIZED,
+        ExifInterface.TAG_OFFSET_TIME,
+        ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
+        ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
         ExifInterface.TAG_FOCAL_LENGTH,
         ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM,
+        ExifInterface.TAG_F_NUMBER,
+        ExifInterface.TAG_APERTURE_VALUE,
+        ExifInterface.TAG_EXPOSURE_TIME,
+        ExifInterface.TAG_SHUTTER_SPEED_VALUE,
+        ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+        ExifInterface.TAG_EXPOSURE_BIAS_VALUE,
+        ExifInterface.TAG_WHITE_BALANCE,
+        ExifInterface.TAG_FLASH,
+        ExifInterface.TAG_METERING_MODE,
+        ExifInterface.TAG_EXPOSURE_PROGRAM,
         ExifInterface.TAG_MAKE,
         ExifInterface.TAG_MODEL,
-        ExifInterface.TAG_EXPOSURE_TIME,
-        ExifInterface.TAG_F_NUMBER,
-        ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
-        ExifInterface.TAG_WHITE_BALANCE,
+        ExifInterface.TAG_SOFTWARE,
+        ExifInterface.TAG_LENS_MAKE,
+        ExifInterface.TAG_LENS_MODEL,
+        ExifInterface.TAG_GPS_LATITUDE,
+        ExifInterface.TAG_GPS_LATITUDE_REF,
+        ExifInterface.TAG_GPS_LONGITUDE,
+        ExifInterface.TAG_GPS_LONGITUDE_REF,
+        ExifInterface.TAG_GPS_ALTITUDE,
+        ExifInterface.TAG_GPS_ALTITUDE_REF,
+        ExifInterface.TAG_GPS_TIMESTAMP,
+        ExifInterface.TAG_GPS_DATESTAMP,
+        ExifInterface.TAG_GPS_PROCESSING_METHOD,
     )
 
     private fun parseExifDateMillis(exif: ExifInterface): Long? {
