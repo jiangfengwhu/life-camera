@@ -87,13 +87,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val GalleryPaperBg = Color(0xFF070910)
-private val GalleryCardSurface = Color(0xFF131929)
-private val GalleryHairline = Color(0xFF2E3954)
-private val InkTitle = Color(0xFFF7F9FD)
-private val InkBody = Color(0xFFDEE5F2)
-private val InkMuted = Color(0xFFB4BED0)
-private val InkPlaceholder = Color(0xFF8C97AE)
+private val GalleryPaperBg = Color(0xFF010103)
+private val GalleryCardSurface = Color(0xFF08090C)
+private val GalleryHairline = Color(0xFF1F2128)
+private val InkTitle = Color(0xFFF6F6F9)
+private val InkBody = Color(0xFFDADCE4)
+private val InkMuted = Color(0xFFA2A5B0)
+private val InkPlaceholder = Color(0xFF747782)
 private val AccentSunOrange = Color(0xFFFF6B3D)
 private val AccentSoftMint = Color(0xFF4BE3C1)
 private val AccentMistBlue = Color(0xFF7FB2E5)
@@ -119,9 +119,9 @@ enum class ExhibitMatTheme(
         displayLabel = "星夜胡桃木",
         frameStyle = MuseumFrameStyle.WALNUT,
         swatchColor = Color(0xFF8C6440),
-        matTint = Color(0xFF1A171C),
+        matTint = Color(0xFF161417),
         matWarmth = 0.08f,
-        pageTint = Color(0xFF12101A),
+        pageTint = Color(0xFF080709),
         ribbonColors = listOf(Color(0xFFFF6B3D), Color(0xFFFFE4A8), Color(0xFFF2A2B4)),
     ),
     PURE_MINIMAL(
@@ -131,7 +131,7 @@ enum class ExhibitMatTheme(
         swatchColor = Color(0xFFE6ECF5),
         matTint = Color(0xFFF2F5FA),
         matWarmth = 0.0f,
-        pageTint = Color(0xFF0A0F1C),
+        pageTint = Color(0xFF050507),
         ribbonColors = listOf(Color(0xFFCFE4FF), Color(0xFF7FB2E5), Color(0xFF4BE3C1)),
     ),
     MINT_SALT(
@@ -139,9 +139,9 @@ enum class ExhibitMatTheme(
         displayLabel = "月光薄荷",
         frameStyle = MuseumFrameStyle.BRUSHED_BRONZE,
         swatchColor = Color(0xFF4BE3C1),
-        matTint = Color(0xFF122126),
+        matTint = Color(0xFF10191B),
         matWarmth = -0.02f,
-        pageTint = Color(0xFF09151B),
+        pageTint = Color(0xFF040809),
         ribbonColors = listOf(Color(0xFF4BE3C1), Color(0xFFCFE4FF), Color(0xFFFFE4A8)),
     );
 
@@ -484,7 +484,7 @@ fun MuseumExhibitDetailScreen(
                 dimAmount = 0.06f,
             )
             .drawBehind {
-                drawRect(color = animatedPageTint.copy(alpha = 0.28f))
+                drawRect(color = animatedPageTint.copy(alpha = 0.16f))
             },
     ) {
         Column(
@@ -694,8 +694,8 @@ private fun MuseumExhibitTopBar(
                         Modifier.background(AccentSunOrange)
                     } else {
                         Modifier
-                            .background(Color(0xFF1A2338))
-                            .border(1.dp, Color(0xFF3B4A6B), actionShape)
+                            .background(Color(0xFF0F1015))
+                            .border(1.dp, Color(0xFF2B2D36), actionShape)
                     }
                 )
                 .pointerInput(isEditing) {
@@ -730,7 +730,7 @@ private fun EditorialLayoutSegmentedToggle(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .clip(containerShape)
-            .background(Color(0xFF0E1320))
+            .background(Color(0xFF07080B))
             .border(0.8.dp, GalleryHairline, containerShape)
             .padding(3.dp),
     ) {
@@ -756,12 +756,12 @@ private fun SegmentedOptionChip(
 ) {
     val chipShape = RoundedCornerShape(999.dp)
     val bgColor by animateColorAsState(
-        targetValue = if (selected) Color(0xFF25314C) else Color.Transparent,
+        targetValue = if (selected) Color(0xFF1A1C23) else Color.Transparent,
         animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "segment_bg_$label",
     )
     val borderColor by animateColorAsState(
-        targetValue = if (selected) Color(0xFF44567E) else Color.Transparent,
+        targetValue = if (selected) Color(0xFF343742) else Color.Transparent,
         animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "segment_border_$label",
     )
@@ -824,7 +824,7 @@ private fun ExhibitMatThemeSelectorRow(
             val pressScale = remember(theme.key) { Animatable(1f) }
             val chipShape = RoundedCornerShape(999.dp)
             val chipBg by animateColorAsState(
-                targetValue = if (selected) Color(0xFF212C45) else Color(0xFF121828).copy(alpha = 0.92f),
+                targetValue = if (selected) Color(0xFF16171D) else Color(0xFF090A0D).copy(alpha = 0.94f),
                 animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
                 label = "theme_chip_bg_${theme.key}",
             )
@@ -1290,8 +1290,8 @@ fun VerticalCuratorialText(
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color(0xFF182032),
-                                        Color(0xFF111624),
+                                        Color(0xFF0F1014),
+                                        Color(0xFF08090C),
                                     )
                                 )
                             )
@@ -1657,11 +1657,11 @@ private fun MuseumExhibitEditorCard(
                     .fillMaxWidth()
                     .clip(deleteShape)
                     .background(
-                        if (confirmDeleteArmed) Color(0xFF3E1820) else Color(0xFF191D2D),
+                        if (confirmDeleteArmed) Color(0xFF3A151B) else Color(0xFF0F1014),
                     )
                     .border(
                         width = 1.dp,
-                        color = if (confirmDeleteArmed) Color(0xFFFF6B5B) else Color(0xFF3B3040),
+                        color = if (confirmDeleteArmed) Color(0xFFFF6B5B) else Color(0xFF2B242A),
                         shape = deleteShape,
                     )
                     .pointerInput(confirmDeleteArmed, onDelete) {

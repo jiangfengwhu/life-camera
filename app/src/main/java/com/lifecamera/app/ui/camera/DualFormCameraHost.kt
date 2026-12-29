@@ -851,13 +851,14 @@ fun DualFormCameraHost(
                     .height(picoBodyHeightDp)
                     .align(Alignment.TopCenter),
             ) {
-                // 极简紧凑顶部栏（24dp）：左侧微立体凹槽收起箭头 + 居中白色无衬线微标「人生相机」
+                // 极简顶部工业微雕铭牌栏（24dp）：去除冗余收起按钮与大字标题，保留与状态栏的充裕呼吸留白
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 1.dp)
+                        .padding(horizontal = 20.dp, vertical = 1.dp)
                         .height(24.dp)
                         .graphicsLayer {
                             val morphP = proExpandAnim.value.coerceIn(0f, 1f)
@@ -869,78 +870,43 @@ fun DualFormCameraHost(
                             alpha = DualFormMorphChoreography.picoControlsAlpha(morphP)
                         },
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .drawBehind {
-                                drawCircle(
-                                    brush = Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color(0xFF53120B).copy(alpha = 0.72f),
-                                            Color(0xFF7B1B13).copy(alpha = 0.62f),
-                                        ),
-                                    ),
-                                )
-                                drawCircle(
-                                    brush = Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color(0xFF2B0603).copy(alpha = 0.65f),
-                                            Color(0xFFFFCBB8).copy(alpha = 0.52f),
-                                        ),
-                                    ),
-                                    radius = size.minDimension * 0.5f - 0.7.dp.toPx(),
-                                    style = Stroke(width = 1.1.dp.toPx()),
-                                )
-                            }
-                            .pointerInput(isPicoInteractive) {
-                                if (!isPicoInteractive) return@pointerInput
-                                detectTapGestures {
-                                    if (!session.isCapturing) {
-                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                        onClose()
-                                    }
-                                }
-                            },
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(top = 2.dp),
                     ) {
-                        Canvas(modifier = Modifier.size(12.dp)) {
-                            val sw = 1.8.dp.toPx()
-                            val path = Path().apply {
-                                moveTo(size.width * 0.20f, size.height * 0.64f)
-                                lineTo(size.width * 0.50f, size.height * 0.30f)
-                                lineTo(size.width * 0.80f, size.height * 0.64f)
-                            }
-                            translate(top = 0.7.dp.toPx()) {
-                                drawPath(
-                                    path = path,
-                                    color = Color(0xFF2B0603).copy(alpha = 0.55f),
-                                    style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                                )
-                            }
-                            drawPath(
-                                path = path,
-                                color = Color(0xFFFFF4E8),
-                                style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                        Box(
+                            modifier = Modifier
+                                .size(3.dp)
+                                .clip(CircleShape)
+                                .background(PicoPalette.DebossMaroon.copy(alpha = 0.72f)),
+                        )
+                        Box {
+                            Text(
+                                text = "PICO · 35MM",
+                                color = Color(0xFFFFD8C8).copy(alpha = 0.24f),
+                                fontFamily = LifeFonts.TechMono,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 8.5.sp,
+                                letterSpacing = 2.2.sp,
+                                modifier = Modifier.graphicsLayer { translationY = 0.6.dp.toPx() },
+                            )
+                            Text(
+                                text = "PICO · 35MM",
+                                color = PicoPalette.DebossMaroon.copy(alpha = 0.74f),
+                                fontFamily = LifeFonts.TechMono,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 8.5.sp,
+                                letterSpacing = 2.2.sp,
                             )
                         }
                     }
-
-                    Text(
-                        text = "人生相机",
-                        color = Color.White.copy(alpha = 0.94f),
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                        letterSpacing = 1.1.sp,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
                 }
 
-                // 下半区独立操控按钮甲板（与上方预览窗清晰视觉分离，全程随机身与手势 1:1 同步移动）
+                // 下半区精密机械铣削凹槽甲板（外层长条凹槽 + 三个独立同轴圆形下沉按键基坑，强内阴影 AO 与细锐边缘反光）
                 val deckTopDp = (picoControlRowTopYDp - 7.dp).coerceAtLeast(picoTopPaddingDp + picoOuterBezelHeightDp + 3.dp)
                 val deckHeightDp = (picoShutterDiameterDp + 14.dp).coerceAtMost((picoBodyHeightDp - deckTopDp - picoBottomHandleHeightDp).coerceAtLeast(picoShutterDiameterDp))
+                val picoSideBtnDp = layoutMetrics.picoSideButtonDiameterDp
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -956,27 +922,89 @@ fun DualFormCameraHost(
                             alpha = DualFormMorphChoreography.picoControlsAlpha(morphP)
                         }
                         .drawBehind {
-                            val corner = 18.dp.toPx()
-                            // 独立操控按钮微凹托盘，将下方按钮操作区与上方取景预览区清晰物理分离
+                            val corner = (size.height * 0.48f).coerceAtMost(28.dp.toPx())
+                            // 1. 外层 CNC 铣削长条凹槽底腔（上暗下亮形成真实物理下陷感）
                             drawRoundRect(
                                 brush = Brush.verticalGradient(
                                     colors = listOf(
-                                        PicoPalette.SoftShadowRed.copy(alpha = 0.36f),
-                                        PicoPalette.DeepShadowRed.copy(alpha = 0.24f),
+                                        Color(0xFF6B1008).copy(alpha = 0.76f),
+                                        Color(0xFF9E1F13).copy(alpha = 0.62f),
+                                        Color(0xFFC52C1C).copy(alpha = 0.46f),
                                     ),
                                 ),
                                 cornerRadius = CornerRadius(corner, corner),
                             )
+                            // 2. 槽顶深内阴影 AO 过渡带
                             drawRoundRect(
                                 brush = Brush.verticalGradient(
                                     colors = listOf(
-                                        PicoPalette.DebossMaroon.copy(alpha = 0.28f),
-                                        Color.White.copy(alpha = 0.16f),
+                                        Color(0xFF3E0703).copy(alpha = 0.56f),
+                                        Color.Transparent,
+                                    ),
+                                    startY = 0f,
+                                    endY = size.height * 0.34f,
+                                ),
+                                cornerRadius = CornerRadius(corner, corner),
+                            )
+                            // 3. 凹槽外缘倒角：上沿深阴影 + 下沿细锐漆面反光
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFF420804).copy(alpha = 0.68f),
+                                        PicoPalette.DebossMaroon.copy(alpha = 0.24f),
+                                        Color(0xFFFFD8C6).copy(alpha = 0.38f),
                                     ),
                                 ),
                                 cornerRadius = CornerRadius(corner, corner),
-                                style = Stroke(width = 1.dp.toPx()),
+                                style = Stroke(width = 1.2.dp.toPx()),
                             )
+
+                            // 4. 三个独立同轴圆形 CNC 下沉基坑（精准对齐左侧闪光、居中快门、右侧翻转键）
+                            val rowCenterY = (picoControlRowTopYDp - deckTopDp + picoShutterDiameterDp * 0.5f)
+                                .toPx()
+                                .coerceIn(size.height * 0.25f, size.height * 0.75f)
+                            val cx = size.width * 0.5f
+                            val shutterPx = picoShutterDiameterDp.toPx()
+                            val sidePx = picoSideBtnDp.toPx()
+                            val spacingPx = 28.dp.toPx()
+                            val sideOffsetX = shutterPx * 0.5f + spacingPx + sidePx * 0.5f
+
+                            val pockets = listOf(
+                                Offset(cx - sideOffsetX, rowCenterY) to (sidePx * 0.5f + 3.6.dp.toPx()),
+                                Offset(cx, rowCenterY) to (shutterPx * 0.5f + 4.4.dp.toPx()),
+                                Offset(cx + sideOffsetX, rowCenterY) to (sidePx * 0.5f + 3.6.dp.toPx()),
+                            )
+                            for ((center, radius) in pockets) {
+                                // 圆形基坑内凹基底
+                                drawCircle(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color(0xFF4D0A05).copy(alpha = 0.84f),
+                                            Color(0xFF8C190F).copy(alpha = 0.68f),
+                                            Color(0xFFB52617).copy(alpha = 0.52f),
+                                        ),
+                                        startY = center.y - radius,
+                                        endY = center.y + radius,
+                                    ),
+                                    radius = radius,
+                                    center = center,
+                                )
+                                // 基坑内圈强 AO 阴影与底部高光唇边
+                                drawCircle(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color(0xFF2E0402).copy(alpha = 0.78f),
+                                            Color(0xFF6B1008).copy(alpha = 0.26f),
+                                            Color(0xFFFFD6C2).copy(alpha = 0.44f),
+                                        ),
+                                        startY = center.y - radius,
+                                        endY = center.y + radius,
+                                    ),
+                                    radius = radius - 0.6.dp.toPx(),
+                                    center = center,
+                                    style = Stroke(width = 1.25.dp.toPx()),
+                                )
+                            }
                         },
                 )
 
@@ -1219,12 +1247,13 @@ fun DualFormCameraHost(
                 // 中央占位（真实取景器由层 2 单一活 `CameraLiveViewfinder` 承载）
                 Spacer(modifier = Modifier.weight(1f))
 
-                // 底部触感甲板（左焦段滑槽 & 右琥珀滚轮 0.49f -> 1.00f 浮现入槽，居中快门由层 3 共享 180° 翻转快门承载）
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                // 底部触感甲板（左焦段滑槽自带外扩触摸热区 & 右琥珀滚轮 0.49f -> 1.00f 浮现入槽，居中快门由层 4 共享 180° 翻转快门承载）
+                val deckSideInsetDp = ((screenW - proViewfinderWidthDp) * 0.5f).coerceAtLeast(0.dp)
+                val zoomExtraStartDp = minOf(ProZoomSliderContract.TOUCH_HOTZONE_EXTRA_START_DP.dp, deckSideInsetDp)
+                val zoomExtraEndDp = ProZoomSliderContract.TOUCH_HOTZONE_EXTRA_END_DP.dp
+                Box(
                     modifier = Modifier
-                        .width(proViewfinderWidthDp)
+                        .fillMaxWidth()
                         .height(layoutMetrics.proBottomDeckHeightDp),
                 ) {
                     ProVerticalZoomSlider(
@@ -1235,6 +1264,8 @@ fun DualFormCameraHost(
                         zoomLabel = session.currentZoomLabel(),
                         interactive = isProInteractive,
                         tactile = tactile,
+                        extraTouchStart = zoomExtraStartDp,
+                        extraTouchEnd = zoomExtraEndDp,
                         onZoomChange = { ratio ->
                             session.updateZoom(ratio)
                         },
@@ -1246,20 +1277,21 @@ fun DualFormCameraHost(
                             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
                         },
                         onDragActiveChanged = { active -> handleZoomScrollActive(active) },
-                        modifier = Modifier.graphicsLayer {
-                            val morphP = proExpandAnim.value.coerceIn(0f, 1f)
-                            val enterP = DualFormMorphChoreography.proControlStaggeredProgress(morphP, 0.09f)
-                            val p = if (isProInteractive) enterP * seatBottomSideAnim.value.coerceIn(0f, 1.15f) else enterP
-                            val s = 0.78f + 0.22f * p
-                            scaleX = s
-                            scaleY = s
-                            translationX = (1f - p) * -20.dp.toPx()
-                            translationY = (1f - p) * 16.dp.toPx()
-                            alpha = p.coerceIn(0f, 1f)
-                        },
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = (deckSideInsetDp - zoomExtraStartDp).coerceAtLeast(0.dp))
+                            .graphicsLayer {
+                                val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+                                val enterP = DualFormMorphChoreography.proControlStaggeredProgress(morphP, 0.09f)
+                                val p = if (isProInteractive) enterP * seatBottomSideAnim.value.coerceIn(0f, 1.15f) else enterP
+                                val s = 0.78f + 0.22f * p
+                                scaleX = s
+                                scaleY = s
+                                translationX = (1f - p) * -20.dp.toPx()
+                                translationY = (1f - p) * 16.dp.toPx()
+                                alpha = p.coerceIn(0f, 1f)
+                            },
                     )
-
-                    Spacer(modifier = Modifier.size(proShutterDiameterDp))
 
                     ProAmberVerticalExposureWheel(
                         width = proSideColWidthDp,
@@ -1274,6 +1306,8 @@ fun DualFormCameraHost(
                         onStepExposure = { step -> session.stepExposure(step) },
                         onScrollActiveChanged = { active -> handleExposureScrollActive(active) },
                         modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = deckSideInsetDp)
                             .onGloballyPositioned { coords ->
                                 val b = coords.boundsInRoot()
                                 amberWellRect = Rect(
@@ -1775,7 +1809,7 @@ fun DualFormCameraHost(
                     )
                 }
 
-                // 左侧竖向瞬态变焦刻度尺（焦段滑槽滑动时弹显）
+                // 左侧竖向瞬态变焦刻度尺 + 底部居中实时变焦倍率与等效焦距胶囊（焦段滑槽拖拽时平滑浮现，松手自然隐藏）
                 if (zoomScrollActive || zoomHudAnim.value > 0.01f) {
                     ProVerticalZoomRulerHud(
                         zoomRatio = session.zoomRatio,
@@ -1785,6 +1819,14 @@ fun DualFormCameraHost(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
                             .padding(start = 10.dp),
+                    )
+                    ProFloatingZoomCapsuleHud(
+                        zoomRatio = session.zoomRatio,
+                        zoomLabel = session.currentZoomLabel(),
+                        progressProvider = { zoomHudAnim.value },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 44.dp),
                     )
                 }
 

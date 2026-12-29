@@ -562,6 +562,23 @@ fun MuseumGalleryScreen(
                                         }
                                         drawRect(brush = rimBrush)
                                     }
+                                    // 居中 3D 画框承接穹顶射灯锥形聚光：顶部边框倒角极细腻暖白受光微辉
+                                    val centerSpotlightWeight = (1f - absDelta * 2.2f).coerceIn(0f, 1f)
+                                    if (centerSpotlightWeight > 0.01f) {
+                                        val topGlintH = (size.height * 0.14f).coerceAtLeast(12.dp.toPx())
+                                        drawRect(
+                                            brush = Brush.verticalGradient(
+                                                colors = listOf(
+                                                    Color(0xFFFFF6E8).copy(alpha = 0.095f * centerSpotlightWeight),
+                                                    Color(0xFFFFF6E8).copy(alpha = 0.024f * centerSpotlightWeight),
+                                                    Color.Transparent,
+                                                ),
+                                                startY = 0f,
+                                                endY = topGlintH,
+                                            ),
+                                            size = androidx.compose.ui.geometry.Size(size.width, topGlintH),
+                                        )
+                                    }
                                 },
                             ) {
                                 MuseumArtworkFrame(

@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -49,6 +50,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -201,7 +203,7 @@ fun RelicBoxOverlay(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // 深邃丝绒星空高定徽章陈列盒（#111726 → #0A0E18 深色丝绒壳体 + 极细银灰星光边）
+        // 纯黑黑曜石丝绒高定徽章陈列盒（#0A0B0E → #020204，零蓝灰断层 + 极细黑曜石银边）
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -212,17 +214,17 @@ fun RelicBoxOverlay(
                 .shadow(
                     elevation = 24.dp,
                     shape = caseShape,
-                    ambientColor = Color.Black.copy(alpha = 0.56f),
-                    spotColor = Color.Black.copy(alpha = 0.48f),
+                    ambientColor = Color.Black.copy(alpha = 0.68f),
+                    spotColor = Color.Black.copy(alpha = 0.58f),
                 )
                 .clip(caseShape)
                 .drawBehind {
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFF121828),
-                                Color(0xFF0C101B),
-                                Color(0xFF080B14),
+                                Color(0xFF0A0B0E),
+                                Color(0xFF050608),
+                                Color(0xFF020204),
                             ),
                             startY = 0f,
                             endY = size.height,
@@ -230,12 +232,12 @@ fun RelicBoxOverlay(
                     )
                 }
                 .border(
-                    width = 1.2.dp,
+                    width = 1.15.dp,
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF313C58).copy(alpha = 0.85f),
-                            Color(0xFF1E263A).copy(alpha = 0.72f),
-                            Color(0xFF131826).copy(alpha = 0.85f),
+                            Color(0xFF282A32).copy(alpha = 0.86f),
+                            Color(0xFF191A20).copy(alpha = 0.72f),
+                            Color(0xFF111216).copy(alpha = 0.88f),
                         )
                     ),
                     shape = caseShape,
@@ -257,7 +259,7 @@ fun RelicBoxOverlay(
                 Column {
                     Text(
                         text = "LIFE CAMERA",
-                        color = Color(0xFF8A95AC),
+                        color = Color(0xFF848690),
                         fontFamily = LifeFonts.TechMono,
                         fontWeight = FontWeight.Medium,
                         fontSize = 10.sp,
@@ -267,7 +269,7 @@ fun RelicBoxOverlay(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "我的徽章",
-                            color = Color(0xFFF6F7FB),
+                            color = Color(0xFFF6F6F9),
                             fontFamily = FontFamily.SansSerif,
                             fontWeight = FontWeight.Bold,
                             fontSize = 24.sp,
@@ -291,7 +293,7 @@ fun RelicBoxOverlay(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 暗调深邃丝绒下沉展盘（衬托 3D 金属与宝石徽章的高光立体感）
+            // 纯黑黑曜石天鹅绒下沉展盘（#060609 → #010103，衬托 3D 金属与宝石徽章的高光立体感）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -301,33 +303,33 @@ fun RelicBoxOverlay(
                         drawRect(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xFF0B0F1A),
-                                    Color(0xFF080B14),
-                                    Color(0xFF060810),
+                                    Color(0xFF060609),
+                                    Color(0xFF030305),
+                                    Color(0xFF010103),
                                 ),
                                 startY = 0f,
                                 endY = size.height,
                             )
                         )
-                        // 顶部细腻深空内凹阴影
+                        // 顶部深邃黑曜石内凹阴影
                         drawRect(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.Black.copy(alpha = 0.32f),
+                                    Color.Black.copy(alpha = 0.48f),
                                     Color.Transparent,
                                 ),
                                 startY = 0f,
-                                endY = 16.dp.toPx(),
+                                endY = 18.dp.toPx(),
                             ),
-                            size = Size(size.width, 16.dp.toPx()),
+                            size = Size(size.width, 18.dp.toPx()),
                         )
                     }
                     .border(
                         width = 1.dp,
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFF1F273B).copy(alpha = 0.90f),
-                                Color(0xFF2B354E).copy(alpha = 0.55f),
+                                Color(0xFF1A1B21).copy(alpha = 0.92f),
+                                Color(0xFF24262E).copy(alpha = 0.56f),
                             )
                         ),
                         shape = trayShape,
@@ -363,13 +365,13 @@ fun RelicBoxOverlay(
                                 },
                             )
                         } else {
-                            // 未解锁空槽：深邃丝绒下沉空槽 + 极简星光定位圆标 + 「等你发现」
+                            // 未解锁空槽：纯黑天鹅绒内凹硬币展示坑（深邃内阴影 AO + 极细暗香槟金属内圈 + 克制微弱 `+` 压印刻痕）
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 RecessedCircularWell(
-                                    wellPadding = 10.dp,
+                                    wellPadding = 9.dp,
                                     darkVelvet = true,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
@@ -378,47 +380,80 @@ fun RelicBoxOverlay(
                                             .fillMaxSize()
                                             .clip(CircleShape)
                                             .drawBehind {
-                                                // 深邃丝绒午夜凹底
+                                                val r = size.minDimension * 0.5f
+                                                // 1. 纯黑天鹅绒坑底（中心极微柔绒面漫反射 → 边缘沉入纯黑 #010102）
                                                 drawCircle(
                                                     brush = Brush.radialGradient(
                                                         colors = listOf(
-                                                            Color(0xFF172034),
-                                                            Color(0xFF0D1220),
-                                                            Color(0xFF070A12),
+                                                            Color(0xFF0A0A0D),
+                                                            Color(0xFF040406),
+                                                            Color(0xFF010102),
                                                         ),
-                                                        center = Offset(size.width * 0.56f, size.height * 0.56f),
-                                                        radius = size.minDimension * 0.66f,
-                                                    )
+                                                        center = Offset(size.width * 0.54f, size.height * 0.56f),
+                                                        radius = size.minDimension * 0.62f,
+                                                    ),
                                                 )
-                                                // 极简星银空位微光描边圆环 + 居中极简十字微标
+                                                // 2. 深邃内壁方向性 AO 阴影（左上压深，强化硬币坑立体下陷感）
+                                                drawCircle(
+                                                    brush = Brush.radialGradient(
+                                                        colorStops = arrayOf(
+                                                            0.00f to Color.Transparent,
+                                                            0.58f to Color.Transparent,
+                                                            0.84f to Color.Black.copy(alpha = 0.58f),
+                                                            1.00f to Color.Black.copy(alpha = 0.88f),
+                                                        ),
+                                                        center = Offset(size.width * 0.60f, size.height * 0.60f),
+                                                        radius = r * 1.15f,
+                                                    ),
+                                                )
+                                                // 3. 极细暗香槟金属内圈（精准勾勒硬币展示槽内沿）
+                                                val ringStroke = 0.95.dp.toPx()
                                                 drawCircle(
                                                     brush = Brush.linearGradient(
                                                         colors = listOf(
-                                                            Color(0xFFCFE4FF).copy(alpha = 0.42f),
-                                                            Color(0xFF6B7FA6).copy(alpha = 0.24f),
-                                                            Color(0xFFFFE4A8).copy(alpha = 0.34f),
+                                                            Color(0xFF5A4C36).copy(alpha = 0.42f),
+                                                            Color(0xFF8C7755).copy(alpha = 0.30f),
+                                                            Color(0xFFCBB68E).copy(alpha = 0.48f),
                                                         ),
-                                                        start = Offset(0f, 0f),
-                                                        end = Offset(size.width, size.height),
+                                                        start = Offset(size.width * 0.14f, size.height * 0.14f),
+                                                        end = Offset(size.width * 0.86f, size.height * 0.86f),
                                                     ),
-                                                    radius = size.minDimension * 0.32f,
+                                                    radius = r * 0.78f,
                                                     center = center,
-                                                    style = Stroke(width = 1.05.dp.toPx()),
+                                                    style = Stroke(width = ringStroke),
                                                 )
-                                                val markColor = Color(0xFFA2B5D9)
-                                                val arm = 5.5.dp.toPx()
-                                                val sw = 1.35.dp.toPx()
+                                                // 4. 克制微弱 `+` 压印刻痕（带 0.6dp 暗影营造细微蚀刻深度）
+                                                val arm = 4.8.dp.toPx()
+                                                val sw = 1.15.dp.toPx()
+                                                val shadowOffset = 0.6.dp.toPx()
                                                 drawLine(
-                                                    color = markColor.copy(alpha = 0.78f),
+                                                    color = Color.Black.copy(alpha = 0.75f),
+                                                    start = Offset(center.x - arm, center.y + shadowOffset),
+                                                    end = Offset(center.x + arm, center.y + shadowOffset),
+                                                    strokeWidth = sw,
+                                                    cap = StrokeCap.Round,
+                                                )
+                                                drawLine(
+                                                    color = Color.Black.copy(alpha = 0.75f),
+                                                    start = Offset(center.x, center.y - arm + shadowOffset),
+                                                    end = Offset(center.x, center.y + arm + shadowOffset),
+                                                    strokeWidth = sw,
+                                                    cap = StrokeCap.Round,
+                                                )
+                                                val markColor = Color(0xFF9C8969).copy(alpha = 0.46f)
+                                                drawLine(
+                                                    color = markColor,
                                                     start = Offset(center.x - arm, center.y),
                                                     end = Offset(center.x + arm, center.y),
                                                     strokeWidth = sw,
+                                                    cap = StrokeCap.Round,
                                                 )
                                                 drawLine(
-                                                    color = markColor.copy(alpha = 0.78f),
+                                                    color = markColor,
                                                     start = Offset(center.x, center.y - arm),
                                                     end = Offset(center.x, center.y + arm),
                                                     strokeWidth = sw,
+                                                    cap = StrokeCap.Round,
                                                 )
                                             },
                                     )
@@ -426,7 +461,7 @@ fun RelicBoxOverlay(
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
                                     text = "等你发现",
-                                    color = Color(0xFF96A3BD),
+                                    color = Color(0xFF7B7D86),
                                     fontWeight = FontWeight.Normal,
                                     fontSize = 11.sp,
                                     maxLines = 1,
@@ -463,7 +498,7 @@ fun RelicBoxOverlay(
                         tiltX = tiltX,
                         tiltY = tiltY,
                     )
-                    .border(1.2.dp, Color(0xFF2B354D), caseShape),
+                    .border(1.2.dp, Color(0xFF24262E), caseShape),
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val claspW = 56.dp.toPx()
@@ -513,6 +548,7 @@ private fun UnlockedBadgeSlotCard(
     val rarity = moment.resolvedRarity()
     val pressScale = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
+    val latestOnClick by rememberUpdatedState(onClick)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -533,15 +569,15 @@ private fun UnlockedBadgeSlotCard(
                                 animationSpec = spring(dampingRatio = 0.72f, stiffness = 1200f),
                             )
                         }
-                        val released = tryAwaitRelease()
+                        tryAwaitRelease()
                         scope.launch {
                             pressScale.animateTo(
                                 targetValue = 1.0f,
                                 animationSpec = spring(dampingRatio = 0.55f, stiffness = 480f),
                             )
                         }
-                        if (released) onClick()
                     },
+                    onTap = { latestOnClick() },
                 )
             }
             .padding(horizontal = 4.dp, vertical = 4.dp),
@@ -640,10 +676,10 @@ private fun MuseumBrassCountPlaque(
 ) {
     val isSubtle = count == 0
     val shape = RoundedCornerShape(999.dp)
-    val bgColor = if (isSubtle) Color(0xFF141A29) else Color(0xFF1D263B)
-    val borderColor = if (isSubtle) Color(0xFF283249) else Color(0xFF394869)
-    val dotColor = if (isSubtle) Color(0xFF7B869E) else Color(0xFFFF6B3D)
-    val textColor = if (isSubtle) Color(0xFFA5AEBE) else Color(0xFFF6F7FB)
+    val bgColor = if (isSubtle) Color(0xFF0C0D11) else Color(0xFF14151B)
+    val borderColor = if (isSubtle) Color(0xFF21222A) else Color(0xFF32343F)
+    val dotColor = if (isSubtle) Color(0xFF6E707A) else Color(0xFFFF6B3D)
+    val textColor = if (isSubtle) Color(0xFF9C9EA8) else Color(0xFFF6F6F9)
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -866,7 +902,7 @@ private fun MedallionInspectorOverlay(
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = "划一划或双击翻面看看哦 ✨",
-                    color = Color(0xFF8A95AC),
+                    color = Color(0xFF848690),
                     fontSize = 11.sp,
                     letterSpacing = 0.5.sp,
                 )

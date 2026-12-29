@@ -625,6 +625,11 @@ internal fun ProMechanicalFlashSwitch(
 internal object ProZoomSliderContract {
     val KEY_DETENT_RATIOS: List<Float> = listOf(0.5f, 1.0f, 2.0f, 3.0f, 5.0f)
 
+    /** 左侧变焦滑块向外扩宽的水平/垂直触摸热区（不改变 60dp 视觉滑槽宽度，也不侵入居中 `+` 快门区） */
+    const val TOUCH_HOTZONE_EXTRA_START_DP: Float = 16f
+    const val TOUCH_HOTZONE_EXTRA_END_DP: Float = 14f
+    const val TOUCH_HOTZONE_EXTRA_VERTICAL_DP: Float = 8f
+
     fun progressFromRatio(
         ratio: Float,
         minZoom: Float,
@@ -665,22 +670,37 @@ internal object ProZoomSliderContract {
         return ratioFromProgress(nextProgress, minZoom, maxZoom)
     }
 
-    fun didCrossTactileTick(prevRatio: Float, currentRatio: Float): Boolean {
-        val prevBucket = (prevRatio * 10f).roundToInt()
-        val curBucket = (currentRatio * 10f).roundToInt()
-        if (prevBucket != curBucket) return true
+    fun didCrossKeyDetent(prevRatio: Float, currentRatio: Float): Boolean {
         return KEY_DETENT_RATIOS.any { detent ->
             (prevRatio < detent && currentRatio >= detent) ||
                 (prevRatio > detent && currentRatio <= detent)
         }
     }
+
+    fun didCrossTactileTick(prevRatio: Float, currentRatio: Float): Boolean {
+        val prevBucket = (prevRatio * 10f).roundToInt()
+        val curBucket = (currentRatio * 10f).roundToInt()
+        if (prevBucket != curBucket) return true
+        return didCrossKeyDetent(prevRatio, currentRatio)
+    }
+
+    /** 连续光学变焦倍率映射至 35mm 等效焦距（以主摄 1.0× = 24mm 为基准，范围 12mm..240mm） */
+    fun continuousFocalLengthMm(zoomRatio: Float): Int {
+        return (zoomRatio.coerceAtLeast(0.5f) * 24f).roundToInt().coerceIn(12, 240)
+    }
+
+    /** 实时悬浮变焦胶囊展示文案（例如 `2.4× · 58mm`） */
+    fun formatFloatingZoomCapsule(zoomRatio: Float, zoomLabel: String): String {
+        return "$zoomLabel · ${continuousFocalLengthMm(zoomRatio)}mm"
+    }
 }
 
 /**
- * 底部左侧竖向焦段滑槽（连续跟手变焦 + 短按切档）：
+ * 底部左侧竖向焦段滑槽（连续跟手变焦 + 扩宽触摸热区 + 短按切档）：
+ * - 外层透明热区容器在左右与上下额外拓宽触控容差，同时保持内层 60dp CNC 视觉滑槽与居中 `+` 快门安全隔离；
  * - 单一 `awaitEachGesture` 手势通道：超过微阈值的纵向拖拽立即 `change.consume()`，防止被外层容器吞噬；
  * - 实时按对数曲线连续映射变焦倍数（0.5× ~ 5.0× 或设备真实 `zoomRange`），1:1 驱动滑帽与 CameraX `setZoomRatio`；
- * - 拖拽时联动左侧瞬态变焦刻度 HUD 与 0.1× 细腻触觉咔哒；短按滑槽仍支持快捷档位循环并触发取景玻璃微弹。
+ * - 拖拽时联动左侧瞬态变焦刻度尺、中央实时焦距胶囊与 0.1× 细腻触觉咔哒（关键档位触发清脆机械点击）。
  */
 @Composable
 internal fun ProVerticalZoomSlider(
@@ -694,6 +714,9 @@ internal fun ProVerticalZoomSlider(
     onZoomChange: (Float) -> Unit,
     onStep: (Int) -> Unit,
     onDragActiveChanged: (Boolean) -> Unit = {},
+    extraTouchStart: Dp = ProZoomSliderContract.TOUCH_HOTZONE_EXTRA_START_DP.dp,
+    extraTouchEnd: Dp = ProZoomSliderContract.TOUCH_HOTZONE_EXTRA_END_DP.dp,
+    extraTouchVertical: Dp = ProZoomSliderContract.TOUCH_HOTZONE_EXTRA_VERTICAL_DP.dp,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -729,10 +752,13 @@ internal fun ProVerticalZoomSlider(
         (innerH - knobPx - 4.dp.toPx()).coerceAtLeast(36.dp.toPx())
     }
 
+    // 外层扩大触摸热区容器（吸收拇指边缘落点，完全不改变内部 CNC 物理槽体视觉宽度）
     Box(
         modifier = modifier
-            .size(width = width, height = height)
-            .cncRecessedWell(cornerRadius = width * 0.5f, depth = 1.0f)
+            .size(
+                width = width + extraTouchStart + extraTouchEnd,
+                height = height + extraTouchVertical * 2,
+            )
             .pointerInput(interactive, travelPx) {
                 if (!interactive) return@pointerInput
                 val dragThresholdPx = (viewConfiguration.touchSlop * 0.42f).coerceAtLeast(6f)
@@ -795,7 +821,9 @@ internal fun ProVerticalZoomSlider(
                                 maxZoom = activeRange.endInclusive,
                             )
                             scope.launch { slideAnim.snapTo(nextProgress) }
-                            if (ProZoomSliderContract.didCrossTactileTick(lastAppliedRatio, nextRatio)) {
+                            if (ProZoomSliderContract.didCrossKeyDetent(lastAppliedRatio, nextRatio)) {
+                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.62f)
+                            } else if (ProZoomSliderContract.didCrossTactileTick(lastAppliedRatio, nextRatio)) {
                                 tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.45f)
                             }
                             lastAppliedRatio = nextRatio
@@ -803,55 +831,68 @@ internal fun ProVerticalZoomSlider(
                         }
                     }
                 }
-            },
+            }
+            .padding(
+                start = extraTouchStart,
+                end = extraTouchEnd,
+                top = extraTouchVertical,
+                bottom = extraTouchVertical,
+            ),
     ) {
-        // 跑道槽内腔精细刻度点（底部/中部/顶部清晰视觉导轨，提示可上下连续滑动）
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val dotX = size.width * 0.5f
-            val fractions = floatArrayOf(0.20f, 0.38f, 0.56f, 0.74f)
-            for (f in fractions) {
-                drawCircle(
-                    color = ProPalette.ZoomDotLight.copy(alpha = if (isDragging) 0.86f else 0.55f),
-                    radius = if (f == 0.20f) 2.0.dp.toPx() else 1.25.dp.toPx(),
-                    center = Offset(dotX, size.height * f),
+        // 内层 60dp 视觉 CNC 铣削跑道槽
+        Box(
+            modifier = Modifier
+                .size(width = width, height = height)
+                .cncRecessedWell(cornerRadius = width * 0.5f, depth = 1.0f),
+        ) {
+            // 跑道槽内腔精细刻度点（底部/中部/顶部清晰视觉导轨，提示可上下连续滑动）
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val dotX = size.width * 0.5f
+                val fractions = floatArrayOf(0.20f, 0.38f, 0.56f, 0.74f)
+                for (f in fractions) {
+                    drawCircle(
+                        color = ProPalette.ZoomDotLight.copy(alpha = if (isDragging) 0.86f else 0.55f),
+                        radius = if (f == 0.20f) 2.0.dp.toPx() else 1.25.dp.toPx(),
+                        center = Offset(dotX, size.height * f),
+                    )
+                }
+            }
+
+            // 精密车削石墨滑帽（独立 graphicsLayer 渲染期读取 slideAnim.value & slideAnim.velocity 叠加挤压形变）
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .size(knobDiameter)
+                    .graphicsLayer {
+                        val padPx = 4.dp.toPx()
+                        val innerH = height.toPx() - padPx * 2f
+                        val knobPx = knobDiameter.toPx()
+                        val topY = padPx + 2.dp.toPx()
+                        val bottomY = padPx + innerH - knobPx - 2.dp.toPx()
+                        val slot = slideAnim.value.coerceIn(-0.04f, 1.04f)
+                        translationY = bottomY - (bottomY - topY) * slot
+
+                        // 速度驱动的轻微挤压形变（scaleX = 1 - 0.04*v, scaleY = 1 + 0.04*v）
+                        val normVel = (slideAnim.velocity / 5.5f).coerceIn(-1.5f, 1.5f)
+                        val (sx, sy) = CameraMotionTokens.computeZoomSquashScale(normVel)
+                        scaleX = sx
+                        scaleY = sy
+                    }
+                    .machinedGraphiteCap(highlighted = isDragging),
+            ) {
+                Text(
+                    text = zoomLabel,
+                    color = if (isDragging) ProPalette.AmberGoldHud else Color.White,
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = if (zoomLabel.length >= 4) 15.sp else 17.sp,
+                    letterSpacing = if (zoomLabel.length >= 4) (-0.3).sp else 0.4.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
-        }
-
-        // 精密车削石墨滑帽（独立 graphicsLayer 渲染期读取 slideAnim.value & slideAnim.velocity 叠加挤压形变）
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .size(knobDiameter)
-                .graphicsLayer {
-                    val padPx = 4.dp.toPx()
-                    val innerH = height.toPx() - padPx * 2f
-                    val knobPx = knobDiameter.toPx()
-                    val topY = padPx + 2.dp.toPx()
-                    val bottomY = padPx + innerH - knobPx - 2.dp.toPx()
-                    val slot = slideAnim.value.coerceIn(-0.04f, 1.04f)
-                    translationY = bottomY - (bottomY - topY) * slot
-
-                    // 速度驱动的轻微挤压形变（scaleX = 1 - 0.04*v, scaleY = 1 + 0.04*v）
-                    val normVel = (slideAnim.velocity / 5.5f).coerceIn(-1.5f, 1.5f)
-                    val (sx, sy) = CameraMotionTokens.computeZoomSquashScale(normVel)
-                    scaleX = sx
-                    scaleY = sy
-                }
-                .machinedGraphiteCap(highlighted = isDragging),
-        ) {
-            Text(
-                text = zoomLabel,
-                color = if (isDragging) ProPalette.AmberGoldHud else Color.White,
-                fontFamily = LifeFonts.TechMono,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = if (zoomLabel.length >= 4) 15.sp else 17.sp,
-                letterSpacing = if (zoomLabel.length >= 4) (-0.3).sp else 0.4.sp,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                softWrap = false,
-            )
         }
     }
 }
@@ -1254,6 +1295,56 @@ internal fun ProVerticalZoomRulerHud(
             fontWeight = FontWeight.SemiBold,
             fontSize = 9.5.sp,
             style = TextStyle(fontFeatureSettings = "tnum"),
+        )
+    }
+}
+
+/**
+ * 拖拽变焦时浮现的高对比度实时变焦倍率与等效焦距胶囊（例如 `2.4× · 58mm`）：
+ * - 纯黑曜石磨砂底色 + 暖琥珀金属微描边，确保在任意明暗取景画面下 100% 清晰可读；
+ * - 由 `zoomHudAnim` 物理弹簧/曲线直驱 `graphicsLayer` 缩放与位移浮现，松手后自然收隐（零 fadeIn/fadeOut）。
+ */
+@Composable
+internal fun ProFloatingZoomCapsuleHud(
+    zoomRatio: Float,
+    zoomLabel: String,
+    progressProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val capsuleText = ProZoomSliderContract.formatFloatingZoomCapsule(zoomRatio, zoomLabel)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = modifier
+            .graphicsLayer {
+                val p = progressProvider().coerceIn(0f, 1f)
+                val s = 0.88f + 0.12f * p
+                scaleX = s
+                scaleY = s
+                translationY = (1f - p) * 14f
+                alpha = p
+            }
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color(0xFF06070A).copy(alpha = 0.92f))
+            .border(0.9.dp, ProPalette.AmberGoldHud.copy(alpha = 0.80f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 13.dp, vertical = 6.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(ProPalette.AmberGoldHud),
+        )
+        Text(
+            text = capsuleText,
+            color = Color.White,
+            fontFamily = LifeFonts.TechMono,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+            letterSpacing = 0.6.sp,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }

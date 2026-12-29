@@ -464,13 +464,13 @@ fun RecessedCircularWell(
                 val r = size.minDimension * 0.5f
                 val center = Offset(size.width * 0.5f, size.height * 0.5f)
                 if (darkVelvet) {
-                    // 暗色天鹅绒星空下沉圆槽（衬托 3D 金属与宝石徽章璀璨光泽）
+                    // 纯黑黑曜石天鹅绒内凹展示坑（零偏蓝灰，强化 3D 硬币陈列景深与金属反差）
                     drawCircle(
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                Color(0xFF070A12),
-                                Color(0xFF0E1422),
-                                Color(0xFF151D30),
+                                Color(0xFF010102),
+                                Color(0xFF050508),
+                                Color(0xFF0A0B0E),
                             ),
                             start = Offset(size.width * 0.10f, size.height * 0.10f),
                             end = Offset(size.width * 0.90f, size.height * 0.90f),
@@ -478,43 +478,43 @@ fun RecessedCircularWell(
                         radius = r,
                         center = center,
                     )
-                    // 左上深邃内凹暗影
+                    // 左上深邃内凹环境光遮蔽（AO）
                     drawCircle(
                         brush = Brush.radialGradient(
                             colorStops = arrayOf(
                                 0.0f to Color.Transparent,
-                                0.62f to Color.Transparent,
-                                0.85f to Color(0xFF020409).copy(alpha = 0.65f),
-                                1.0f to Color(0xFF000000).copy(alpha = 0.78f),
+                                0.54f to Color.Transparent,
+                                0.80f to Color(0xFF000000).copy(alpha = 0.72f),
+                                1.0f to Color(0xFF000000).copy(alpha = 0.92f),
                             ),
-                            center = Offset(size.width * 0.58f, size.height * 0.58f),
-                            radius = r * 1.12f,
+                            center = Offset(size.width * 0.60f, size.height * 0.60f),
+                            radius = r * 1.14f,
                         ),
                         radius = r,
                         center = center,
                     )
-                    // 右下星光银蓝微弱承光内缘
+                    // 右下极克制暗香槟金属微弱承光内缘
                     drawCircle(
                         brush = Brush.radialGradient(
                             colorStops = arrayOf(
                                 0.0f to Color.Transparent,
-                                0.68f to Color.Transparent,
-                                0.89f to Color(0xFFCFE4FF).copy(alpha = 0.12f),
-                                1.0f to Color(0xFFFFF8EB).copy(alpha = 0.24f),
+                                0.72f to Color.Transparent,
+                                0.90f to Color(0xFFB8A27A).copy(alpha = 0.10f),
+                                1.0f to Color(0xFFE6D5B5).copy(alpha = 0.20f),
                             ),
-                            center = Offset(size.width * 0.42f, size.height * 0.42f),
-                            radius = r * 1.10f,
+                            center = Offset(size.width * 0.40f, size.height * 0.40f),
+                            radius = r * 1.08f,
                         ),
                         radius = r,
                         center = center,
                     )
-                    val rimStroke = 1.25.dp.toPx()
+                    val rimStroke = 1.15.dp.toPx()
                     drawCircle(
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                Color(0xFF151C2D).copy(alpha = 0.90f),
-                                Color(0xFF344366).copy(alpha = 0.68f),
-                                Color(0xFFCFE4FF).copy(alpha = 0.34f),
+                                Color(0xFF060608).copy(alpha = 0.96f),
+                                Color(0xFF1F1D1B).copy(alpha = 0.78f),
+                                Color(0xFFCBB68E).copy(alpha = 0.30f),
                             ),
                             start = Offset(size.width * 0.12f, size.height * 0.12f),
                             end = Offset(size.width * 0.88f, size.height * 0.88f),
