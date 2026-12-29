@@ -624,7 +624,7 @@ fun MuseumGalleryScreen(
 
                             val styles = MuseumFrameStyle.entries
                             val defaultStyle = styles[slotIndex % styles.size]
-                            val matTheme = ExhibitMatTheme.resolve(record.matTheme, defaultStyle)
+                            val matTheme = ExhibitMatTheme.resolveForRecord(record, defaultStyle)
                             val slotPhotoAspect = remember(record.photoPath) {
                                 resolveArtworkFrameAspectRatio(record.photoPath)
                             }
