@@ -519,11 +519,11 @@ internal fun DualSecondaryPipWindow(
             .pointerInput(shape, containerWidthPx, containerHeightPx, safeTopPx, safeBottomPx, safeSidePx) {
                 detectTapGestures(
                     onTap = {
-                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.7f)
+                        tactile.playKnurledWheelTick(0.52f)
                         onSwapPrimarySecondary()
                     },
                     onDoubleTap = {
-                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.75f)
+                        tactile.playKnurledWheelTick(0.68f)
                         onCycleLayoutShape()
                     },
                 )
@@ -573,7 +573,7 @@ internal fun DualSecondaryPipWindow(
                             safeSide = safeSidePx,
                         )
                         onAnchorCommitted(nextAnchor)
-                        tactile.haptic(HapticCue.TICK)
+                        tactile.playMagneticCornerSnap()
                         scope.launch {
                             launch {
                                 offsetX.animateTo(
@@ -739,7 +739,7 @@ internal fun DualSplitDividerSwapButton(
                         val released = tryAwaitRelease()
                         scope.launch { pressAnim.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 620f)) }
                         if (released) {
-                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.75f)
+                            tactile.playKnurledWheelTick(0.56f)
                             onSwap()
                         }
                     },
@@ -936,7 +936,7 @@ internal fun DualLayoutShapeCapsuleBar(
                         .clip(CircleShape)
                         .pointerInput(shape) {
                             detectTapGestures {
-                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.7f)
+                                tactile.playKnurledWheelTick(0.58f)
                                 onSelectShape(shape)
                             }
                         },

@@ -10,6 +10,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.SoundPool
 import android.os.VibrationEffect
+import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -21,11 +22,16 @@ import androidx.compose.ui.platform.LocalContext
 import com.lifecamera.app.R
 import com.lifecamera.app.data.PhotoRarity
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.tanh
 
 enum class MechanicalSound {
     SHUTTER_CLACK,
@@ -42,34 +48,533 @@ enum class HapticCue {
 }
 
 /**
- * 低延迟机械微音效引擎（SoundPool + 程序化 AudioTrack 7 级金属泛音和弦）与原生 Android 13+ 复合触觉引擎。
+ * 第 9 轮物理机械声景与多段触觉语义词汇表。
+ */
+enum class TactileCueKind {
+    PICO_SHUTTER,
+    PRO_LEAF_SHUTTER,
+    KNURLED_WHEEL_TICK,
+    MAGNETIC_CORNER_SNAP,
+    DECK_CARD_DETENT,
+    DARKROOM_DRAWER_LATCH_EXPAND,
+    DARKROOM_DRAWER_LATCH_COLLAPSE,
+    DEVELOP_COMPLETE_CHIME,
+}
+
+/**
+ * CNC 金属滚花滚轮速度映射后的声学与触觉参数快照。
+ */
+data class WheelTickAcousticParams(
+    val velocityNormalized: Float,
+    val pitchHz: Float,
+    val gain: Float,
+    val bucketIndex: Int,
+    val useCrispTick: Boolean,
+)
+
+/**
+ * 纯 Kotlin 机械声景合成、速度映射与节流防爆音契约（零 Android 硬件依赖，支持 JVM 独立单元测试）。
+ *
+ * 声学对标基准：
+ * - Pico Cam 轻脆弹簧撞针快门（18ms 高音瞬态 + 极短腔体共鸣）
+ * - (Not Boring) Camera / Leica M11 专业两段式镜间叶片快门（14ms 低频金属撞击 + 28ms 延迟叶片回弹轻响）
+ * - Teenage Engineering TP-7 / CNC 滚花滚轮速度映射棘轮刻槽音（低速沉稳精密，高速细腻连贯 + 节流防爆音）
+ * - 双摄 PiP 四角磁吸低频软阻尼落位、3D 卡组纸卡微阻尼、暗房滑轨 58%↔92% 锁扣与显影落定温润轻响
+ */
+object TactileAcousticContract {
+    const val SAMPLE_RATE = 44100
+
+    /** CNC 滚轮/变焦棘轮最小触发间隔（ms），防止高速连续拨动时叠音爆音。 */
+    const val WHEEL_TICK_MIN_INTERVAL_MS = 22L
+
+    /** 预合成速度分桶数量，运行时直接按桶复用 PCM 缓冲，零 GC 抖动。 */
+    const val WHEEL_VELOCITY_BUCKET_COUNT = 8
+
+    const val WHEEL_PITCH_MIN_HZ = 1480f
+    const val WHEEL_PITCH_MAX_HZ = 3120f
+    const val WHEEL_GAIN_MIN = 0.24f
+    const val WHEEL_GAIN_MAX = 0.72f
+
+    /** Pro 镜间叶片快门第二段回弹延迟（ms），音频包络与 Android 13+ 组合触觉严格对齐。 */
+    const val PRO_SHUTTER_REBOUND_DELAY_MS = 28
+
+    /** Pico 弹簧撞针快门前段瞬态时长（ms）。 */
+    const val PICO_SHUTTER_TRANSIENT_MS = 18
+
+    /**
+     * 将任意拖拽速度（px/s 或 rad/s）安全归一化至 [0f, 1f]，过滤 NaN / Infinity。
+     */
+    fun normalizeDragVelocity(velocityMagnitude: Float, referenceMax: Float = 2400f): Float {
+        if (!velocityMagnitude.isFinite() || !referenceMax.isFinite() || referenceMax <= 0f) {
+            return 0f
+        }
+        return (abs(velocityMagnitude) / referenceMax).coerceIn(0f, 1f)
+    }
+
+    /**
+     * 将归一化滑动角速度 [0f, 1f] 单调映射为 CNC 金属滚轮的音高、增益、缓存分桶与触觉原语档位。
+     * - 音高严格单调递增于 [WHEEL_PITCH_MIN_HZ, WHEEL_PITCH_MAX_HZ]
+     * - 增益严格单调递增于 [WHEEL_GAIN_MIN, WHEEL_GAIN_MAX]
+     */
+    fun mapWheelVelocity(velocityNormalized: Float): WheelTickAcousticParams {
+        val v = if (velocityNormalized.isFinite()) velocityNormalized.coerceIn(0f, 1f) else 0f
+        val pitchCurve = v.toDouble().pow(0.88).toFloat()
+        val gainCurve = v.toDouble().pow(0.75).toFloat()
+        val pitchHz = (WHEEL_PITCH_MIN_HZ + (WHEEL_PITCH_MAX_HZ - WHEEL_PITCH_MIN_HZ) * pitchCurve)
+            .coerceIn(WHEEL_PITCH_MIN_HZ, WHEEL_PITCH_MAX_HZ)
+        val gain = (WHEEL_GAIN_MIN + (WHEEL_GAIN_MAX - WHEEL_GAIN_MIN) * gainCurve)
+            .coerceIn(WHEEL_GAIN_MIN, WHEEL_GAIN_MAX)
+        val bucketIndex = (v * (WHEEL_VELOCITY_BUCKET_COUNT - 1))
+            .roundToInt()
+            .coerceIn(0, WHEEL_VELOCITY_BUCKET_COUNT - 1)
+        return WheelTickAcousticParams(
+            velocityNormalized = v,
+            pitchHz = pitchHz,
+            gain = gain,
+            bucketIndex = bucketIndex,
+            useCrispTick = v >= 0.42f,
+        )
+    }
+
+    /**
+     * 节流窗口校验：防止滚轮高速惯性滑行时在极短时间内连续重触发造成音频截断爆音。
+     */
+    fun shouldEmitThrottledTick(
+        nowMs: Long,
+        lastEmitMs: Long,
+        minIntervalMs: Long = WHEEL_TICK_MIN_INTERVAL_MS,
+    ): Boolean {
+        if (lastEmitMs <= 0L) return true
+        if (nowMs < lastEmitMs) return true
+        return (nowMs - lastEmitMs) >= minIntervalMs.coerceAtLeast(0L)
+    }
+
+    /**
+     * 1. Pico Cam 轻脆机械快门（总长 56ms）：
+     *    - 0..18ms：清脆弹簧撞针高音瞬态（2680Hz + 4920Hz + 柔和带通机械冲击噪声）
+     *    - 4..44ms：极短注塑/阳极铝腔体共鸣（540Hz 快速阻尼衰减）
+     */
+    fun synthesizePicoShutterFloatPcm(): FloatArray {
+        val totalSamples = (SAMPLE_RATE * 0.056).roundToInt()
+        val raw = FloatArray(totalSamples)
+        val twoPi = 2.0 * PI
+        val noiseBand = BiquadBandpass(centerHz = 3400.0, q = 2.2)
+        val rng = DeterministicNoise(seed = 0x5049434F)
+
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val strikerEnv = exp(-t / 0.0052) * if (t <= 0.022) 1.0 else exp(-(t - 0.022) / 0.004)
+            val strikerTone = (
+                sin(twoPi * 2680.0 * t) * 0.52 +
+                    sin(twoPi * 4920.0 * t) * 0.28 +
+                    noiseBand.process(rng.nextFloat().toDouble()) * 0.55
+                ) * strikerEnv
+
+            val cavityT = (t - 0.0025).coerceAtLeast(0.0)
+            val cavityEnv = if (t >= 0.0025) exp(-cavityT / 0.0115) else 0.0
+            val cavityTone = (
+                sin(twoPi * 540.0 * cavityT) * 0.44 +
+                    sin(twoPi * 1180.0 * cavityT) * 0.18
+                ) * cavityEnv
+
+            raw[i] = ((strikerTone + cavityTone) * 0.82).toFloat()
+        }
+        return finalizeClickFreePcm(
+            raw = raw,
+            fadeInSamples = (SAMPLE_RATE * 0.0012).roundToInt(),
+            fadeOutSamples = (SAMPLE_RATE * 0.008).roundToInt(),
+            softClipDrive = 1.25,
+        )
+    }
+
+    /**
+     * 2. (Not Boring) Camera 专业镜间叶片快门（两段式物理节拍，总长 92ms）：
+     *    - 第一段（0ms 起 14ms 主冲击）：低频沉稳金属撞击（285Hz + 760Hz + 带通机械阻尼）
+     *    - 第二段（+28ms 延迟）：镜间叶片回弹轻响（1920Hz + 3380Hz + 440Hz 黄铜机身微共鸣）
+     */
+    fun synthesizeProLeafShutterFloatPcm(): FloatArray {
+        val totalSamples = (SAMPLE_RATE * 0.092).roundToInt()
+        val raw = FloatArray(totalSamples)
+        val twoPi = 2.0 * PI
+        val stage1Band = BiquadBandpass(centerHz = 1150.0, q = 1.6)
+        val stage2Band = BiquadBandpass(centerHz = 2750.0, q = 2.4)
+        val rng = DeterministicNoise(seed = 0x50524F32)
+        val reboundStartSec = PRO_SHUTTER_REBOUND_DELAY_MS / 1000.0
+
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val n = rng.nextFloat().toDouble()
+
+            // 第一段：14ms 沉稳低频金属镜间撞击
+            val impactEnv = exp(-t / 0.0072)
+            val pitchDrop = 285.0 * exp(-t * 18.0) + 155.0
+            val stage1 = (
+                sin(twoPi * pitchDrop * t) * 0.62 +
+                    sin(twoPi * 760.0 * t) * 0.30 * exp(-t / 0.0055) +
+                    stage1Band.process(n) * 0.48 * exp(-t / 0.0042)
+                ) * impactEnv
+
+            // 第二段：28ms 后叶片回弹清脆轻响
+            var stage2 = 0.0
+            if (t >= reboundStartSec) {
+                val rt = t - reboundStartSec
+                val reboundEnv = exp(-rt / 0.0095)
+                val reboundAttack = (rt / 0.0014).coerceIn(0.0, 1.0)
+                stage2 = (
+                    sin(twoPi * 1920.0 * rt) * 0.36 * exp(-rt / 0.0062) +
+                        sin(twoPi * 3380.0 * rt) * 0.18 * exp(-rt / 0.0040) +
+                        sin(twoPi * 440.0 * rt) * 0.28 * reboundEnv +
+                        stage2Band.process(n) * 0.34 * exp(-rt / 0.0038)
+                    ) * reboundAttack
+            }
+
+            raw[i] = ((stage1 * 0.88 + stage2 * 0.72)).toFloat()
+        }
+        return finalizeClickFreePcm(
+            raw = raw,
+            fadeInSamples = (SAMPLE_RATE * 0.0015).roundToInt(),
+            fadeOutSamples = (SAMPLE_RATE * 0.012).roundToInt(),
+            softClipDrive = 1.30,
+        )
+    }
+
+    /**
+     * 3. CNC 金属滚花滚轮棘轮刻槽音（速度映射音高与增益，总长 18ms）：
+     *    - 低速：沉稳精密金属咔嗒
+     *    - 高速：细腻连贯棘轮微鸣
+     */
+    fun synthesizeKnurledWheelTickFloatPcm(velocityNormalized: Float): FloatArray {
+        val params = mapWheelVelocity(velocityNormalized)
+        val totalSamples = (SAMPLE_RATE * 0.018).roundToInt()
+        val raw = FloatArray(totalSamples)
+        val twoPi = 2.0 * PI
+        val band = BiquadBandpass(centerHz = params.pitchHz.toDouble().coerceIn(900.0, 5200.0), q = 3.1)
+        val rng = DeterministicNoise(seed = 0x5748454C xor (params.bucketIndex * 7919))
+
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val decaySec = 0.0034 - params.velocityNormalized * 0.0009
+            val env = exp(-t / decaySec.coerceAtLeast(0.0020))
+            val fund = sin(twoPi * params.pitchHz * t) * 0.56
+            // 2.38x 非整数倍精密铝镁合金泛音
+            val overtone = sin(twoPi * params.pitchHz * 2.38 * t) * 0.24 * exp(-t / 0.0018)
+            val ratchetNoise = band.process(rng.nextFloat().toDouble()) * 0.42 * exp(-t / 0.0016)
+            raw[i] = ((fund + overtone + ratchetNoise) * env * params.gain).toFloat()
+        }
+        return finalizeClickFreePcm(
+            raw = raw,
+            fadeInSamples = (SAMPLE_RATE * 0.0008).roundToInt(),
+            fadeOutSamples = (SAMPLE_RATE * 0.0042).roundToInt(),
+            softClipDrive = 1.15,
+        )
+    }
+
+    /**
+     * 4. 双摄 PiP 四角磁吸落位声（总长 40ms）：
+     *    - 低频软阻尼磁吸「嗒」声，155Hz → 88Hz 柔和下潜 + 340Hz 磁芯落座微响
+     */
+    fun synthesizeMagneticCornerSnapFloatPcm(): FloatArray {
+        val totalSamples = (SAMPLE_RATE * 0.040).roundToInt()
+        val raw = FloatArray(totalSamples)
+        val twoPi = 2.0 * PI
+        val band = BiquadBandpass(centerHz = 420.0, q = 1.8)
+        val rng = DeterministicNoise(seed = 0x4D41474E)
+
+        var phase = 0.0
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val freq = 88.0 + 67.0 * exp(-t / 0.009)
+            phase += twoPi * freq / SAMPLE_RATE
+            val env = exp(-t / 0.0105)
+            val thud = sin(phase) * 0.72 * env
+            val seatClick = sin(twoPi * 340.0 * t) * 0.22 * exp(-t / 0.0045)
+            val dampedAir = band.process(rng.nextFloat().toDouble()) * 0.16 * exp(-t / 0.0040)
+            raw[i] = ((thud + seatClick + dampedAir) * 0.68).toFloat()
+        }
+        return finalizeClickFreePcm(
+            raw = raw,
+            fadeInSamples = (SAMPLE_RATE * 0.0016).roundToInt(),
+            fadeOutSamples = (SAMPLE_RATE * 0.0085).roundToInt(),
+            softClipDrive = 1.15,
+        )
+    }
+
+    /**
+     * 5. 首页 3D 照片卡组切卡落位声（总长 28ms）：
+     *    - 极克制厚相纸翻页微阻尼与轻柔落槽感
+     */
+    fun synthesizeDeckCardDetentFloatPcm(): FloatArray {
+        val totalSamples = (SAMPLE_RATE * 0.028).roundToInt()
+        val raw = FloatArray(totalSamples)
+        val twoPi = 2.0 * PI
+        val paperBand = BiquadBandpass(centerHz = 1280.0, q = 1.4)
+        val rng = DeterministicNoise(seed = 0x4445434B)
+
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val paperEnv = exp(-t / 0.0075)
+            val paperBrush = paperBand.process(rng.nextFloat().toDouble()) * 0.45 * paperEnv
+            val cardSettle = sin(twoPi * 390.0 * t) * 0.34 * exp(-t / 0.0052)
+            raw[i] = ((paperBrush + cardSettle) * 0.36).toFloat()
+        }
+        return finalizeClickFreePcm(
+            raw = raw,
+            fadeInSamples = (SAMPLE_RATE * 0.0020).roundToInt(),
+            fadeOutSamples = (SAMPLE_RATE * 0.0075).roundToInt(),
+            softClipDrive = 1.10,
+        )
+    }
+
+    /**
+     * 6. 暗房抽屉 58%↔92% 金属滑轨锁扣轻响（总长 34ms）：
+     *    - expanded = true（92% 全屏灯箱）：清亮上行滑轨入锁
+     *    - expanded = false（58% 半屏快选）：沉稳下行阻尼回槽
+     */
+    fun synthesizeDarkroomDrawerLatchFloatPcm(expanded: Boolean): FloatArray {
+        val totalSamples = (SAMPLE_RATE * 0.034).roundToInt()
+        val raw = FloatArray(totalSamples)
+        val twoPi = 2.0 * PI
+        val baseHz = if (expanded) 1280.0 else 920.0
+        val overtoneHz = if (expanded) 2440.0 else 1760.0
+        val bodyHz = if (expanded) 275.0 else 210.0
+        val band = BiquadBandpass(centerHz = baseHz, q = 2.6)
+        val rng = DeterministicNoise(seed = if (expanded) 0x4C415431 else 0x4C415430)
+
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val click = (
+                sin(twoPi * baseHz * t) * 0.42 * exp(-t / 0.0055) +
+                    sin(twoPi * overtoneHz * t) * 0.20 * exp(-t / 0.0032) +
+                    band.process(rng.nextFloat().toDouble()) * 0.28 * exp(-t / 0.0035)
+                )
+            val railBody = sin(twoPi * bodyHz * t) * 0.36 * exp(-t / 0.0095)
+            raw[i] = ((click + railBody) * 0.48).toFloat()
+        }
+        return finalizeClickFreePcm(
+            raw = raw,
+            fadeInSamples = (SAMPLE_RATE * 0.0014).roundToInt(),
+            fadeOutSamples = (SAMPLE_RATE * 0.0080).roundToInt(),
+            softClipDrive = 1.12,
+        )
+    }
+
+    /**
+     * 7. 显影入框落定温润提示（总长 260ms）：
+     *    - 极克制纯五度双音（C5 523.25Hz + G5 783.99Hz，错峰 24ms），温暖无打扰
+     */
+    fun synthesizeDevelopCompleteChimeFloatPcm(): FloatArray {
+        val totalSamples = (SAMPLE_RATE * 0.260).roundToInt()
+        val raw = FloatArray(totalSamples)
+        val twoPi = 2.0 * PI
+        val notes = doubleArrayOf(523.25, 783.99)
+        val staggerSec = 0.024
+
+        for (i in 0 until totalSamples) {
+            val t = i.toDouble() / SAMPLE_RATE
+            var sum = 0.0
+            for (n in notes.indices) {
+                val lt = t - n * staggerSec
+                if (lt < 0.0) continue
+                val attack = (lt / 0.008).coerceIn(0.0, 1.0)
+                val fund = sin(twoPi * notes[n] * lt) * exp(-lt * 11.5)
+                val warmHarmonic = sin(twoPi * notes[n] * 2.0 * lt) * 0.18 * exp(-lt * 20.0)
+                sum += attack * (fund + warmHarmonic)
+            }
+            raw[i] = (sum * 0.30).toFloat()
+        }
+        return finalizeClickFreePcm(
+            raw = raw,
+            fadeInSamples = (SAMPLE_RATE * 0.0040).roundToInt(),
+            fadeOutSamples = (SAMPLE_RATE * 0.036).roundToInt(),
+            softClipDrive = 1.08,
+        )
+    }
+
+    /**
+     * 去直流偏移 + `tanh` 软削波 + Raised-Cosine（Hann）无爆音淡入淡出 + 首尾强制零交叉。
+     */
+    internal fun finalizeClickFreePcm(
+        raw: FloatArray,
+        fadeInSamples: Int,
+        fadeOutSamples: Int,
+        softClipDrive: Double = 1.15,
+    ): FloatArray {
+        if (raw.isEmpty()) return raw
+        val n = raw.size
+        var sum = 0.0
+        for (i in 0 until n) {
+            val s = raw[i]
+            if (s.isFinite()) sum += s.toDouble()
+        }
+        val dcOffset = sum / n.toDouble()
+        val normDenom = tanh(softClipDrive).coerceAtLeast(0.001)
+        val safeFadeIn = fadeInSamples.coerceIn(1, n / 2)
+        val safeFadeOut = fadeOutSamples.coerceIn(1, n / 2)
+
+        val out = FloatArray(n)
+        for (i in 0 until n) {
+            val rawVal = if (raw[i].isFinite()) raw[i].toDouble() - dcOffset else 0.0
+            var shaped = tanh(rawVal * softClipDrive) / normDenom
+            if (i < safeFadeIn) {
+                val u = i.toDouble() / safeFadeIn.toDouble()
+                shaped *= 0.5 * (1.0 - cos(PI * u))
+            }
+            val distFromEnd = n - 1 - i
+            if (distFromEnd < safeFadeOut) {
+                val u = distFromEnd.toDouble() / safeFadeOut.toDouble()
+                shaped *= 0.5 * (1.0 - cos(PI * u))
+            }
+            out[i] = if (shaped.isFinite()) shaped.toFloat().coerceIn(-1f, 1f) else 0f
+        }
+        // 严格保证首尾零交叉，彻底消除硬件缓冲起止点击爆音
+        out[0] = 0f
+        out[n - 1] = 0f
+        return out
+    }
+
+    /**
+     * 将归一化 [-1f, 1f] 浮点 PCM 转换为 16-bit Signed ShortArray。
+     */
+    fun floatPcmToShortArray(samples: FloatArray): ShortArray {
+        val out = ShortArray(samples.size)
+        for (i in samples.indices) {
+            val clamped = if (samples[i].isFinite()) samples[i].coerceIn(-1f, 1f) else 0f
+            out[i] = (clamped * Short.MAX_VALUE).roundToInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+        return out
+    }
+
+    /**
+     * 轻量恒定峰值增益二阶带通滤波器（Audio EQ Cookbook，纯 Kotlin 零分配）。
+     */
+    private class BiquadBandpass(centerHz: Double, q: Double) {
+        private val b0: Double
+        private val b1: Double = 0.0
+        private val b2: Double
+        private val a1: Double
+        private val a2: Double
+        private var x1 = 0.0
+        private var x2 = 0.0
+        private var y1 = 0.0
+        private var y2 = 0.0
+
+        init {
+            val safeFreq = centerHz.coerceIn(60.0, SAMPLE_RATE * 0.45)
+            val safeQ = q.coerceIn(0.4, 12.0)
+            val w0 = 2.0 * PI * safeFreq / SAMPLE_RATE
+            val alpha = sin(w0) / (2.0 * safeQ)
+            val a0 = 1.0 + alpha
+            b0 = alpha / a0
+            b2 = -alpha / a0
+            a1 = (-2.0 * cos(w0)) / a0
+            a2 = (1.0 - alpha) / a0
+        }
+
+        fun process(input: Double): Double {
+            val y0 = b0 * input + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+            x2 = x1
+            x1 = input
+            y2 = y1
+            y1 = if (y0.isFinite()) y0 else 0.0
+            return y1
+        }
+    }
+
+    /**
+     * 确定性 Xorshift32 白噪声发生器，保证每次预合成声学包络与单元测试完全可复现。
+     */
+    private class DeterministicNoise(seed: Int) {
+        private var state = if (seed == 0) 0x13579BDF else seed
+
+        fun nextFloat(): Float {
+            var x = state
+            x = x xor (x shl 13)
+            x = x xor (x ushr 17)
+            x = x xor (x shl 5)
+            state = x
+            return (x.toDouble() / Int.MAX_VALUE.toDouble()).toFloat().coerceIn(-1f, 1f)
+        }
+    }
+}
+
+/**
+ * 预合成 PCM 缓冲区缓存库（一次性生成，高频交互零分配复用）。
+ */
+private class TactilePcmBank {
+    val picoShutter: ShortArray = TactileAcousticContract.floatPcmToShortArray(
+        TactileAcousticContract.synthesizePicoShutterFloatPcm(),
+    )
+    val proLeafShutter: ShortArray = TactileAcousticContract.floatPcmToShortArray(
+        TactileAcousticContract.synthesizeProLeafShutterFloatPcm(),
+    )
+    val wheelTickBuckets: Array<ShortArray> = Array(TactileAcousticContract.WHEEL_VELOCITY_BUCKET_COUNT) { idx ->
+        val normV = idx.toFloat() / (TactileAcousticContract.WHEEL_VELOCITY_BUCKET_COUNT - 1).coerceAtLeast(1)
+        TactileAcousticContract.floatPcmToShortArray(
+            TactileAcousticContract.synthesizeKnurledWheelTickFloatPcm(normV),
+        )
+    }
+    val magneticCornerSnap: ShortArray = TactileAcousticContract.floatPcmToShortArray(
+        TactileAcousticContract.synthesizeMagneticCornerSnapFloatPcm(),
+    )
+    val deckCardDetent: ShortArray = TactileAcousticContract.floatPcmToShortArray(
+        TactileAcousticContract.synthesizeDeckCardDetentFloatPcm(),
+    )
+    val darkroomLatchExpand: ShortArray = TactileAcousticContract.floatPcmToShortArray(
+        TactileAcousticContract.synthesizeDarkroomDrawerLatchFloatPcm(expanded = true),
+    )
+    val darkroomLatchCollapse: ShortArray = TactileAcousticContract.floatPcmToShortArray(
+        TactileAcousticContract.synthesizeDarkroomDrawerLatchFloatPcm(expanded = false),
+    )
+    val developCompleteChime: ShortArray = TactileAcousticContract.floatPcmToShortArray(
+        TactileAcousticContract.synthesizeDevelopCompleteChimeFloatPcm(),
+    )
+}
+
+/**
+ * 机械声景合成与原生 Android 13+ 多段组合触觉引擎 v2：
+ * - 完整保留 SoundPool + 7 级稀有度金属泛音和弦兼容接口；
+ * - 新增物理声景预合成缓冲复用（零高频 GC 抖动）与 `VibrationEffect.Composition` 多段原语组合，
+ *   并在不支持指定原语的设备上通过 `vibrator.areAllPrimitivesSupported(...)` 自动优雅降级至精细波形/单脉冲。
  */
 class TactileEngine(context: Context) {
 
     private val appContext = context.applicationContext
-    private val vibrator = (appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+    private val vibrator: Vibrator? = runCatching {
+        (appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+    }.getOrNull()
+
     private val audioSynthExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "life-camera-chime-synth").apply { isDaemon = true }
+        Thread(runnable, "life-camera-tactile-synth").apply { isDaemon = true }
     }
+    private val activeMechanicalTrack = AtomicReference<AudioTrack?>(null)
     private val activeChimeTrack = AtomicReference<AudioTrack?>(null)
+    private val lastWheelTickMs = AtomicLong(0L)
 
-    private val soundPool: SoundPool = SoundPool.Builder()
-        .setMaxStreams(6)
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-        )
-        .build()
+    private val pcmBank: TactilePcmBank by lazy { TactilePcmBank() }
 
-    private val soundIds: Map<MechanicalSound, Int> = mapOf(
-        MechanicalSound.SHUTTER_CLACK to soundPool.load(appContext, R.raw.shutter_clack, 1),
-        MechanicalSound.DIAL_TICK to soundPool.load(appContext, R.raw.dial_tick, 1),
-        MechanicalSound.PAPER_FLIP to soundPool.load(appContext, R.raw.paper_flip, 1),
-        MechanicalSound.VELVET_LATCH to soundPool.load(appContext, R.raw.velvet_latch, 1),
-        MechanicalSound.BRASS_STAMP_THUD to soundPool.load(appContext, R.raw.brass_stamp_thud, 1),
-    )
+    private val soundPool: SoundPool? = runCatching {
+        SoundPool.Builder()
+            .setMaxStreams(6)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            .build()
+    }.getOrNull()
+
+    private val soundIds: Map<MechanicalSound, Int> = soundPool?.let { pool ->
+        runCatching {
+            mapOf(
+                MechanicalSound.SHUTTER_CLACK to pool.load(appContext, R.raw.shutter_clack, 1),
+                MechanicalSound.DIAL_TICK to pool.load(appContext, R.raw.dial_tick, 1),
+                MechanicalSound.PAPER_FLIP to pool.load(appContext, R.raw.paper_flip, 1),
+                MechanicalSound.VELVET_LATCH to pool.load(appContext, R.raw.velvet_latch, 1),
+                MechanicalSound.BRASS_STAMP_THUD to pool.load(appContext, R.raw.brass_stamp_thud, 1),
+            )
+        }.getOrDefault(emptyMap())
+    } ?: emptyMap()
 
     @Volatile
     var soundEnabled: Boolean = true
@@ -77,11 +582,23 @@ class TactileEngine(context: Context) {
     @Volatile
     var hapticsEnabled: Boolean = true
 
+    init {
+        // 后台预热预合成 PCM 缓冲池，确保主线程零卡顿与首次交互低延迟
+        runCatching {
+            audioSynthExecutor.execute {
+                runCatching { pcmBank }
+            }
+        }
+    }
+
     fun play(sound: MechanicalSound, volume: Float = 0.85f, rate: Float = 1.0f) {
         if (!soundEnabled) return
+        val pool = soundPool ?: return
         val id = soundIds[sound] ?: return
         if (id != 0) {
-            soundPool.play(id, volume, volume, 1, 0, rate.coerceIn(0.7f, 1.4f))
+            runCatching {
+                pool.play(id, volume, volume, 1, 0, rate.coerceIn(0.7f, 1.4f))
+            }
         }
     }
 
@@ -89,17 +606,188 @@ class TactileEngine(context: Context) {
         if (!hapticsEnabled) return
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
-        val effect = when (cue) {
-            HapticCue.TICK -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
-            HapticCue.CLICK -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
-            HapticCue.HEAVY_THUD -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+        runCatching {
+            val effect = when (cue) {
+                HapticCue.TICK -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+                HapticCue.CLICK -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+                HapticCue.HEAVY_THUD -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+            }
+            v.vibrate(effect)
         }
-        v.vibrate(effect)
     }
 
     fun feedback(sound: MechanicalSound, cue: HapticCue, volume: Float = 0.85f, rate: Float = 1.0f) {
         play(sound, volume, rate)
         haptic(cue)
+    }
+
+    /**
+     * 1. Pico Cam 轻脆机械快门：18ms 弹簧撞针高音瞬态 + 清脆 PRIMITIVE_CLICK + 18ms 微延迟 PRIMITIVE_TICK。
+     */
+    fun playPicoShutter() {
+        if (hapticsEnabled) {
+            vibrateCompositionWithFallback(
+                primitives = listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.78f, 0),
+                    HapticPrimitiveStep(
+                        VibrationEffect.Composition.PRIMITIVE_TICK,
+                        0.42f,
+                        TactileAcousticContract.PICO_SHUTTER_TRANSIENT_MS,
+                    ),
+                ),
+                fallbackTimings = longArrayOf(0L, 14L, 14L, 8L),
+                fallbackAmplitudes = intArrayOf(0, 196, 0, 108),
+                fallbackCue = HapticCue.CLICK,
+            )
+        }
+        if (soundEnabled) {
+            playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = 0.84f) { pcmBank.picoShutter }
+        }
+    }
+
+    /**
+     * 2. (Not Boring) Camera 专业镜间叶片快门：两段式金属撞击与回弹 + PRIMITIVE_THUD + 28ms 延迟 PRIMITIVE_CLICK。
+     */
+    fun playProLeafShutter() {
+        if (hapticsEnabled) {
+            vibrateCompositionWithFallback(
+                primitives = listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, 0.86f, 0),
+                    HapticPrimitiveStep(
+                        VibrationEffect.Composition.PRIMITIVE_CLICK,
+                        0.74f,
+                        TactileAcousticContract.PRO_SHUTTER_REBOUND_DELAY_MS,
+                    ),
+                ),
+                fallbackTimings = longArrayOf(0L, 18L, 26L, 12L),
+                fallbackAmplitudes = intArrayOf(0, 224, 0, 178),
+                fallbackCue = HapticCue.HEAVY_THUD,
+            )
+        }
+        if (soundEnabled) {
+            playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = 0.88f) { pcmBank.proLeafShutter }
+        }
+    }
+
+    /**
+     * 3. CNC 金属滚花滚轮 / 变焦 / 对焦环速度映射棘轮刻槽音（内置 22ms 防连发节流与零 GC 缓冲复用）。
+     */
+    fun playKnurledWheelTick(velocityNormalized: Float) {
+        if (!soundEnabled && !hapticsEnabled) return
+        val nowMs = System.nanoTime() / 1_000_000L
+        if (!tryAcquireWheelTickSlot(nowMs)) return
+
+        val params = TactileAcousticContract.mapWheelVelocity(velocityNormalized)
+        if (hapticsEnabled) {
+            val primitive = if (params.useCrispTick) {
+                VibrationEffect.Composition.PRIMITIVE_TICK
+            } else {
+                VibrationEffect.Composition.PRIMITIVE_LOW_TICK
+            }
+            val scale = (0.26f + 0.44f * params.velocityNormalized).coerceIn(0.24f, 0.74f)
+            val amp = (scale * 220f).roundToInt().coerceIn(48, 220)
+            vibrateCompositionWithFallback(
+                primitives = listOf(HapticPrimitiveStep(primitive, scale, 0)),
+                fallbackTimings = longArrayOf(0L, 8L),
+                fallbackAmplitudes = intArrayOf(0, amp),
+                fallbackCue = HapticCue.TICK,
+            )
+        }
+        if (soundEnabled) {
+            val bucket = params.bucketIndex
+            playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = 0.74f) {
+                pcmBank.wheelTickBuckets[bucket]
+            }
+        }
+    }
+
+    /**
+     * 4. 双摄 PiP 四角磁吸落位：低频软阻尼磁吸「嗒」声 + PRIMITIVE_THUD 组合触觉。
+     */
+    fun playMagneticCornerSnap() {
+        if (hapticsEnabled) {
+            vibrateCompositionWithFallback(
+                primitives = listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, 0.64f, 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.30f, 16),
+                ),
+                fallbackTimings = longArrayOf(0L, 16L, 12L, 8L),
+                fallbackAmplitudes = intArrayOf(0, 168, 0, 82),
+                fallbackCue = HapticCue.CLICK,
+            )
+        }
+        if (soundEnabled) {
+            playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = 0.76f) { pcmBank.magneticCornerSnap }
+        }
+    }
+
+    /**
+     * 5. 首页 3D 照片卡组切卡落位：极轻柔纸卡微阻尼与克制触觉。
+     */
+    fun playDeckCardDetent() {
+        if (hapticsEnabled) {
+            vibrateCompositionWithFallback(
+                primitives = listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.38f, 0),
+                ),
+                fallbackTimings = longArrayOf(0L, 9L),
+                fallbackAmplitudes = intArrayOf(0, 96),
+                fallbackCue = HapticCue.TICK,
+            )
+        }
+        if (soundEnabled) {
+            playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = 0.62f) { pcmBank.deckCardDetent }
+        }
+    }
+
+    /**
+     * 6. 暗房底片库抽屉 58%↔92% 档位金属滑轨锁扣微触觉与轻响。
+     */
+    fun playDarkroomDrawerLatch(expanded: Boolean) {
+        if (hapticsEnabled) {
+            val primitives = if (expanded) {
+                listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.36f, 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_TICK, 0.48f, 22),
+                )
+            } else {
+                listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.42f, 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, 0.32f, 18),
+                )
+            }
+            vibrateCompositionWithFallback(
+                primitives = primitives,
+                fallbackTimings = longArrayOf(0L, 10L, 16L, 10L),
+                fallbackAmplitudes = if (expanded) intArrayOf(0, 110, 0, 148) else intArrayOf(0, 128, 0, 96),
+                fallbackCue = HapticCue.TICK,
+            )
+        }
+        if (soundEnabled) {
+            playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = 0.66f) {
+                if (expanded) pcmBank.darkroomLatchExpand else pcmBank.darkroomLatchCollapse
+            }
+        }
+    }
+
+    /**
+     * 7. 显影入框落定温润克制提示音与微触觉。
+     */
+    fun playDevelopCompleteChime() {
+        if (hapticsEnabled) {
+            vibrateCompositionWithFallback(
+                primitives = listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_TICK, 0.34f, 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.28f, 24),
+                ),
+                fallbackTimings = longArrayOf(0L, 10L, 20L, 12L),
+                fallbackAmplitudes = intArrayOf(0, 92, 0, 76),
+                fallbackCue = HapticCue.TICK,
+            )
+        }
+        if (soundEnabled) {
+            playCachedPcmAsync(trackSlot = activeChimeTrack, volume = 0.64f) { pcmBank.developCompleteChime }
+        }
     }
 
     /**
@@ -112,40 +800,116 @@ class TactileEngine(context: Context) {
         }
         if (soundEnabled) {
             play(MechanicalSound.BRASS_STAMP_THUD, volume = 0.62f, rate = 0.96f + rarity.ordinal * 0.03f)
-            audioSynthExecutor.execute {
-                runCatching {
-                    val pcm = synthesizeMetallicChordPcm(rarity)
-                    playStaticPcm(pcm)
+            runCatching {
+                audioSynthExecutor.execute {
+                    runCatching {
+                        val pcm = synthesizeMetallicChordPcm(rarity)
+                        playStaticPcm(pcm, activeChimeTrack, volume = 0.76f)
+                    }
                 }
             }
         }
     }
 
-    private fun playRarityHapticComposition(rarity: PhotoRarity) {
-        val v = vibrator ?: return
-        if (!v.hasVibrator()) return
-        runCatching {
-            val comp = VibrationEffect.startComposition()
-            comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.42f, 0)
-            val impactScale = (0.68f + rarity.ordinal * 0.05f).coerceIn(0.68f, 1.0f)
-            comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, impactScale, 42)
-            if (rarity.ordinal >= PhotoRarity.RARE.ordinal) {
-                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.52f, 95)
+    private fun tryAcquireWheelTickSlot(nowMs: Long): Boolean {
+        while (true) {
+            val last = lastWheelTickMs.get()
+            if (!TactileAcousticContract.shouldEmitThrottledTick(nowMs, last)) {
+                return false
             }
-            if (rarity.ordinal >= PhotoRarity.EPIC.ordinal) {
-                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.58f, 80)
+            if (lastWheelTickMs.compareAndSet(last, nowMs)) {
+                return true
             }
-            if (rarity.ordinal >= PhotoRarity.LEGENDARY.ordinal) {
-                comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.44f, 110)
-            }
-            v.vibrate(comp.compose())
-        }.onFailure {
-            haptic(HapticCue.HEAVY_THUD)
         }
     }
 
-    private fun playStaticPcm(samples: ShortArray) {
+    private fun playRarityHapticComposition(rarity: PhotoRarity) {
+        val steps = mutableListOf(
+            HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.42f, 0),
+            HapticPrimitiveStep(
+                VibrationEffect.Composition.PRIMITIVE_THUD,
+                (0.68f + rarity.ordinal * 0.05f).coerceIn(0.68f, 1.0f),
+                42,
+            ),
+        )
+        if (rarity.ordinal >= PhotoRarity.RARE.ordinal) {
+            steps.add(HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_TICK, 0.52f, 95))
+        }
+        if (rarity.ordinal >= PhotoRarity.EPIC.ordinal) {
+            steps.add(HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.58f, 80))
+        }
+        if (rarity.ordinal >= PhotoRarity.LEGENDARY.ordinal) {
+            steps.add(HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_TICK, 0.44f, 110))
+        }
+        vibrateCompositionWithFallback(
+            primitives = steps,
+            fallbackTimings = longArrayOf(0L, 12L, 38L, 22L),
+            fallbackAmplitudes = intArrayOf(0, 110, 0, 200),
+            fallbackCue = HapticCue.HEAVY_THUD,
+        )
+    }
+
+    private data class HapticPrimitiveStep(
+        val primitiveId: Int,
+        val scale: Float,
+        val delayMs: Int,
+    )
+
+    private fun vibrateCompositionWithFallback(
+        primitives: List<HapticPrimitiveStep>,
+        fallbackTimings: LongArray,
+        fallbackAmplitudes: IntArray,
+        fallbackCue: HapticCue,
+    ) {
+        val v = vibrator ?: return
+        if (!v.hasVibrator()) return
+        runCatching {
+            val primitiveIds = IntArray(primitives.size) { primitives[it].primitiveId }
+            if (v.areAllPrimitivesSupported(*primitiveIds)) {
+                val comp = VibrationEffect.startComposition()
+                for (step in primitives) {
+                    comp.addPrimitive(
+                        step.primitiveId,
+                        step.scale.coerceIn(0.05f, 1.0f),
+                        step.delayMs.coerceAtLeast(0),
+                    )
+                }
+                v.vibrate(comp.compose())
+            } else if (v.hasAmplitudeControl() && fallbackTimings.size == fallbackAmplitudes.size && fallbackTimings.isNotEmpty()) {
+                v.vibrate(VibrationEffect.createWaveform(fallbackTimings, fallbackAmplitudes, -1))
+            } else {
+                val totalMs = fallbackTimings.sum().coerceIn(10L, 45L)
+                v.vibrate(VibrationEffect.createOneShot(totalMs, VibrationEffect.DEFAULT_AMPLITUDE))
+            }
+        }.onFailure {
+            haptic(fallbackCue)
+        }
+    }
+
+    private inline fun playCachedPcmAsync(
+        trackSlot: AtomicReference<AudioTrack?>,
+        volume: Float,
+        crossinline provider: () -> ShortArray,
+    ) {
+        runCatching {
+            audioSynthExecutor.execute {
+                runCatching {
+                    val samples = provider()
+                    if (samples.isNotEmpty()) {
+                        playStaticPcm(samples, trackSlot, volume)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun playStaticPcm(
+        samples: ShortArray,
+        trackSlot: AtomicReference<AudioTrack?>,
+        volume: Float,
+    ) {
         val bufferBytes = samples.size * 2
+        if (bufferBytes <= 0) return
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -164,30 +928,36 @@ class TactileEngine(context: Context) {
             .setBufferSizeInBytes(bufferBytes)
             .build()
 
-        val prev = activeChimeTrack.getAndSet(track)
+        val prev = trackSlot.getAndSet(track)
         runCatching {
             prev?.stop()
             prev?.release()
         }
 
         track.write(samples, 0, samples.size)
-        track.setVolume(0.76f)
+        track.setVolume(volume.coerceIn(0f, 1f))
         track.play()
     }
 
     fun release() {
-        soundPool.release()
+        runCatching { soundPool?.release() }
+        activeMechanicalTrack.getAndSet(null)?.let { track ->
+            runCatching {
+                track.stop()
+                track.release()
+            }
+        }
         activeChimeTrack.getAndSet(null)?.let { track ->
             runCatching {
                 track.stop()
                 track.release()
             }
         }
-        audioSynthExecutor.shutdownNow()
+        runCatching { audioSynthExecutor.shutdownNow() }
     }
 
     companion object {
-        private const val SYNTH_SAMPLE_RATE = 44100
+        private const val SYNTH_SAMPLE_RATE = TactileAcousticContract.SAMPLE_RATE
 
         /**
          * 程序化合成 7 级稀有度金属钟磐泛音和弦 PCM（纯数学合成，支持 JVM 单元测试验证）。

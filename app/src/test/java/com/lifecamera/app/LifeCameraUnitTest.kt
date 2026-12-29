@@ -3047,6 +3047,118 @@ class LifeCameraUnitTest {
         assertTrue("DualFormCameraHost 必须集成 8 叶片机械光圈 IrisShutterOverlay", hostSrc.contains("IrisShutterOverlay("))
         assertFalse("DualFormCameraHost 严禁使用 fadeIn/fadeOut/Crossfade", hostSrc.contains("fadeIn(") || hostSrc.contains("fadeOut(") || hostSrc.contains("Crossfade("))
     }
+
+    @Test
+    fun round9TactileSoundscapeSynthesisVelocityMappingThrottleAndUiWiringContractsPass() {
+        val contract = com.lifecamera.app.audio.TactileAcousticContract
+
+        // 1. 速度归一化与映射音高/振幅单调性及安全上下界
+        assertEquals(0f, contract.normalizeDragVelocity(Float.NaN), 0.0001f)
+        assertEquals(0f, contract.normalizeDragVelocity(Float.POSITIVE_INFINITY), 0.0001f)
+        assertEquals(0f, contract.normalizeDragVelocity(0f), 0.0001f)
+        assertEquals(1f, contract.normalizeDragVelocity(99999f, referenceMax = 2000f), 0.0001f)
+        assertEquals(0.5f, contract.normalizeDragVelocity(-1000f, referenceMax = 2000f), 0.0001f)
+
+        val nanParams = contract.mapWheelVelocity(Float.NaN)
+        assertEquals(contract.WHEEL_PITCH_MIN_HZ, nanParams.pitchHz, 0.01f)
+        assertEquals(contract.WHEEL_GAIN_MIN, nanParams.gain, 0.001f)
+        assertEquals(0, nanParams.bucketIndex)
+        assertFalse(nanParams.useCrispTick)
+
+        val velocities = floatArrayOf(0f, 0.15f, 0.35f, 0.55f, 0.78f, 1.0f)
+        var prevPitch = -1f
+        var prevGain = -1f
+        var prevBucket = -1
+        for (v in velocities) {
+            val p = contract.mapWheelVelocity(v)
+            assertTrue("音高应位于安全上下界内: ${p.pitchHz}", p.pitchHz in contract.WHEEL_PITCH_MIN_HZ..contract.WHEEL_PITCH_MAX_HZ)
+            assertTrue("增益应位于安全上下界内: ${p.gain}", p.gain in contract.WHEEL_GAIN_MIN..contract.WHEEL_GAIN_MAX)
+            assertTrue("分桶索引应合法: ${p.bucketIndex}", p.bucketIndex in 0 until contract.WHEEL_VELOCITY_BUCKET_COUNT)
+            if (prevPitch >= 0f) {
+                assertTrue("音高应随速度严格单调递增: $prevPitch -> ${p.pitchHz}", p.pitchHz > prevPitch)
+                assertTrue("振幅增益应随速度严格单调递增: $prevGain -> ${p.gain}", p.gain > prevGain)
+                assertTrue("分桶索引应随速度单调不减: $prevBucket -> ${p.bucketIndex}", p.bucketIndex >= prevBucket)
+            }
+            prevPitch = p.pitchHz
+            prevGain = p.gain
+            prevBucket = p.bucketIndex
+        }
+        val maxParams = contract.mapWheelVelocity(2.5f)
+        assertEquals(contract.WHEEL_PITCH_MAX_HZ, maxParams.pitchHz, 0.01f)
+        assertEquals(contract.WHEEL_GAIN_MAX, maxParams.gain, 0.001f)
+        assertEquals(contract.WHEEL_VELOCITY_BUCKET_COUNT - 1, maxParams.bucketIndex)
+        assertTrue(maxParams.useCrispTick)
+
+        // 2. 节流窗口防爆音逻辑校验
+        assertTrue("首次触发必须放行", contract.shouldEmitThrottledTick(nowMs = 100L, lastEmitMs = 0L))
+        assertFalse("节流窗口内连续触发应被抑制防爆音", contract.shouldEmitThrottledTick(nowMs = 115L, lastEmitMs = 100L, minIntervalMs = 22L))
+        assertFalse("临界前 1ms 仍应抑制", contract.shouldEmitThrottledTick(nowMs = 121L, lastEmitMs = 100L, minIntervalMs = 22L))
+        assertTrue("到达最小间隔边界应放行", contract.shouldEmitThrottledTick(nowMs = 122L, lastEmitMs = 100L, minIntervalMs = 22L))
+        assertTrue("时钟回拨安全放行避免永久锁死", contract.shouldEmitThrottledTick(nowMs = 80L, lastEmitMs = 100L, minIntervalMs = 22L))
+
+        // 3. 全部物理声景 PCM 波形质量校验：无 NaN/Infinity、严格 [-1f, 1f]、非静音、首尾零交叉防爆音
+        val waveforms = linkedMapOf(
+            "picoShutter" to contract.synthesizePicoShutterFloatPcm(),
+            "proLeafShutter" to contract.synthesizeProLeafShutterFloatPcm(),
+            "wheelSlow" to contract.synthesizeKnurledWheelTickFloatPcm(0.1f),
+            "wheelFast" to contract.synthesizeKnurledWheelTickFloatPcm(0.95f),
+            "magneticCornerSnap" to contract.synthesizeMagneticCornerSnapFloatPcm(),
+            "deckCardDetent" to contract.synthesizeDeckCardDetentFloatPcm(),
+            "drawerLatchExpand" to contract.synthesizeDarkroomDrawerLatchFloatPcm(expanded = true),
+            "drawerLatchCollapse" to contract.synthesizeDarkroomDrawerLatchFloatPcm(expanded = false),
+            "developCompleteChime" to contract.synthesizeDevelopCompleteChimeFloatPcm(),
+        )
+
+        for ((name, samples) in waveforms) {
+            assertTrue("$name 波形长度应有效 (> 400 samples)", samples.size > 400)
+            assertEquals("$name 首采样必须零交叉防爆音", 0f, samples.first(), 0.00001f)
+            assertEquals("$name 尾采样必须零交叉防爆音", 0f, samples.last(), 0.00001f)
+            var peak = 0f
+            for (s in samples) {
+                assertTrue("$name 不得包含 NaN 或 Infinity", s.isFinite())
+                assertTrue("$name 采样幅值必须严格在 [-1f, 1f] 内: $s", s in -1f..1f)
+                val a = kotlin.math.abs(s)
+                if (a > peak) peak = a
+            }
+            assertTrue("$name 不应为静音波形: peak=$peak", peak > 0.02f)
+
+            val pcm16 = contract.floatPcmToShortArray(samples)
+            assertEquals("$name 16-bit PCM 长度应与浮点一致", samples.size, pcm16.size)
+            assertEquals("$name 16-bit PCM 首采样应归零", 0.toShort(), pcm16.first())
+            assertEquals("$name 16-bit PCM 尾采样应归零", 0.toShort(), pcm16.last())
+        }
+
+        // Pro 镜间叶片两段式快门应比 Pico 轻脆单段快门更长且更具物理余韵
+        assertTrue(
+            "Pro 两段式镜间叶片快门时长应大于 Pico 轻脆弹簧快门",
+            waveforms.getValue("proLeafShutter").size > waveforms.getValue("picoShutter").size,
+        )
+
+        // 4. TactileEngine 多段触觉原语支持度检查与全链路 UI 接入验证
+        val engineSrc = File("src/main/java/com/lifecamera/app/audio/TactileEngine.kt").readText()
+        assertTrue("TactileEngine 必须校验 vibrator.areAllPrimitivesSupported 自动降级", engineSrc.contains("areAllPrimitivesSupported"))
+        assertTrue("TactileEngine 必须使用 VibrationEffect.startComposition()", engineSrc.contains("VibrationEffect.startComposition()"))
+        assertTrue("TactileEngine 必须预合成缓存复用 PCM 缓冲", engineSrc.contains("TactilePcmBank") && engineSrc.contains("wheelTickBuckets"))
+
+        val hostSrc = File("src/main/java/com/lifecamera/app/ui/camera/DualFormCameraHost.kt").readText()
+        assertTrue("DualFormCameraHost 必须为 Pico 快门接入 playPicoShutter()", hostSrc.contains("tactile.playPicoShutter()"))
+        assertTrue("DualFormCameraHost 必须为 Pro 快门接入 playProLeafShutter()", hostSrc.contains("tactile.playProLeafShutter()"))
+
+        val proScreenSrc = File("src/main/java/com/lifecamera/app/ui/camera/NotBoringCameraScreen.kt").readText()
+        assertTrue("NotBoringCameraScreen 必须为滚轮/变焦接入 playKnurledWheelTick", proScreenSrc.contains("tactile.playKnurledWheelTick("))
+
+        val dualOverlaySrc = File("src/main/java/com/lifecamera/app/ui/camera/DualCameraViewfinderOverlay.kt").readText()
+        assertTrue("DualCameraViewfinderOverlay 必须为 PiP 四角磁吸落位接入 playMagneticCornerSnap()", dualOverlaySrc.contains("tactile.playMagneticCornerSnap()"))
+
+        val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+        assertTrue("MuseumGalleryScreen 必须为 3D 照片卡组切卡接入 playDeckCardDetent()", gallerySrc.contains("tactile.playDeckCardDetent()"))
+
+        val drawerSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
+        assertTrue("DarkroomContactSheetDrawer 必须为 58%↔92% 档位锁扣接入 playDarkroomDrawerLatch", drawerSrc.contains("tactile.playDarkroomDrawerLatch("))
+
+        val mainActivitySrc = File("src/main/java/com/lifecamera/app/MainActivity.kt").readText()
+        assertTrue("MainActivity 必须为显影入框落定接入 playDevelopCompleteChime()", mainActivitySrc.contains("tactile.playDevelopCompleteChime()"))
+    }
 }
 
 /**

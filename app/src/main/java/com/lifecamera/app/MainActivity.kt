@@ -274,7 +274,7 @@ fun LifeCameraRoot() {
                     easing = LinearEasing,
                 ),
             )
-            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
+            tactile.playDevelopCompleteChime()
             if (developingRecordId == recordId) {
                 developingRecordId = null
             }
@@ -505,7 +505,8 @@ fun LifeCameraRoot() {
                                     velocityYPxPerSec = velocityY,
                                 )
                                 if (target > 0f) {
-                                    tactile.haptic(HapticCue.TICK)
+                                    val isExpandedLatch = target >= ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - 0.05f
+                                    tactile.playDarkroomDrawerLatch(expanded = isExpandedLatch)
                                 }
                                 scope.launch {
                                     albumDrawerAnim.animateTo(
