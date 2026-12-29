@@ -345,6 +345,15 @@ class CameraHardwareSession(
     var dualCaptureMode by mutableStateOf(DualCaptureMode.DUAL_STAGE_SMART_CAPTURE)
         private set
 
+    var dualCaptureCapability by mutableStateOf(DualCaptureCapability.DUAL_STAGE_SMART_CAPTURE)
+        private set
+
+    var targetRotationDegrees by mutableIntStateOf(0)
+        private set
+
+    val targetSurfaceRotation: Int
+        get() = CaptureOrientationContract.degreesToSurfaceRotation(targetRotationDegrees)
+
     var dualLayoutShape by mutableStateOf(DualLayoutShape.SQUIRCLE)
         private set
 
@@ -370,6 +379,32 @@ class CameraHardwareSession(
     private var captureStartedAtMs: Long = 0L
     private var lastDispatchedHwZoom: Float = Float.NaN
     private var lastZoomDispatchAtMs: Long = 0L
+    private var lastConcurrentBindFailed: Boolean = false
+    private var lastKnownCacheDir: File? = null
+
+    /**
+     * 接入物理重力传感器角度，经 ±15° 滞回量化为 0°/90°/180°/270° 并同步至主/副 `ImageCapture.targetRotation`。
+     */
+    fun updateDeviceOrientationDegrees(rawDegrees: Int): Int {
+        val nextDegrees = CaptureOrientationContract.quantizeOrientationWithHysteresis(
+            rawDegrees = rawDegrees,
+            currentRotationDegrees = targetRotationDegrees,
+        )
+        if (nextDegrees != targetRotationDegrees) {
+            targetRotationDegrees = nextDegrees
+            val rot = CaptureOrientationContract.degreesToSurfaceRotation(nextDegrees)
+            runCatching { imageCapture?.targetRotation = rot }
+            runCatching { secondaryImageCapture?.targetRotation = rot }
+        }
+        return targetRotationDegrees
+    }
+
+    /**
+     * 中途退出或释放会话时清理缓存目录中残留的双摄前/后摄临时缓冲文件。
+     */
+    fun cleanupDualTempBuffers(cacheDir: File? = lastKnownCacheDir): Int {
+        return DualCameraResilienceContract.cleanupOrphanDualTempBuffers(cacheDir)
+    }
 
     fun dualUiState(): DualCameraUiState = DualCameraUiState(
         enabled = dualCameraEnabled,
@@ -852,6 +887,7 @@ class CameraHardwareSession(
     ) {
         if (!hasCameraPermission || activeSurfaceOwner != owner) return
 
+        lastKnownCacheDir = context.cacheDir
         val token = bindingGuard.nextGeneration()
         val providerFuture = ProcessCameraProvider.getInstance(context)
         val executor = ContextCompat.getMainExecutor(context)
@@ -862,16 +898,34 @@ class CameraHardwareSession(
             }
             try {
                 val provider = providerFuture.get()
-                val primarySelector = if (useFrontCamera) {
-                    CameraSelector.DEFAULT_FRONT_CAMERA
-                } else {
-                    CameraSelector.DEFAULT_BACK_CAMERA
+                val hasBackCamera = runCatching {
+                    provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
+                }.getOrDefault(false)
+                val hasFrontCamera = runCatching {
+                    provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
+                }.getOrDefault(false)
+                val primarySelector = when {
+                    useFrontCamera && hasFrontCamera -> CameraSelector.DEFAULT_FRONT_CAMERA
+                    !useFrontCamera && hasBackCamera -> CameraSelector.DEFAULT_BACK_CAMERA
+                    hasBackCamera -> CameraSelector.DEFAULT_BACK_CAMERA
+                    hasFrontCamera -> CameraSelector.DEFAULT_FRONT_CAMERA
+                    useFrontCamera -> CameraSelector.DEFAULT_FRONT_CAMERA
+                    else -> CameraSelector.DEFAULT_BACK_CAMERA
                 }
+                val captureRotation = targetSurfaceRotation
 
-                // 尝试模式 A：HARDWARE_CONCURRENT 真并发双摄
+                // 尝试模式 A：CONCURRENT_LIVE 真并发双摄（经 DualCameraResilienceContract 仲裁三态策略）
                 if (dualCameraEnabled && secondaryPreviewView != null) {
                     val concurrentPair = findFrontBackConcurrentSelectors(context, provider)
-                    if (concurrentPair != null) {
+                    val initialStrategy = DualCameraResilienceContract.resolveDualCaptureStrategy(
+                        hasFrontCamera = hasFrontCamera,
+                        hasBackCamera = hasBackCamera,
+                        supportsConcurrent = concurrentPair != null,
+                        lastBindFailed = lastConcurrentBindFailed,
+                    )
+                    dualCaptureCapability = initialStrategy
+
+                    if (initialStrategy == DualCaptureCapability.CONCURRENT_LIVE && concurrentPair != null) {
                         val (backSelector, frontSelector) = concurrentPair
                         val concPrimarySel = if (useFrontCamera) frontSelector else backSelector
                         val concSecondarySel = if (useFrontCamera) backSelector else frontSelector
@@ -894,6 +948,7 @@ class CameraHardwareSession(
                                 .also { it.surfaceProvider = previewView.surfaceProvider }
                             val primaryCap = ImageCapture.Builder()
                                 .setResolutionSelector(resSelector)
+                                .setTargetRotation(captureRotation)
                                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                                 .setFlashMode(
                                     if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF,
@@ -906,6 +961,7 @@ class CameraHardwareSession(
                                 .also { it.surfaceProvider = secondaryPreviewView.surfaceProvider }
                             val secondaryCap = ImageCapture.Builder()
                                 .setResolutionSelector(resSelector)
+                                .setTargetRotation(captureRotation)
                                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                                 .setFlashMode(ImageCapture.FLASH_MODE_OFF)
                                 .build()
@@ -943,6 +999,8 @@ class CameraHardwareSession(
                                 secondaryImageCapture = secondaryCap
                                 boundOwner = owner
                                 cameraAvailable = true
+                                lastConcurrentBindFailed = false
+                                dualCaptureCapability = DualCaptureCapability.CONCURRENT_LIVE
                                 dualCaptureMode = DualCaptureMode.HARDWARE_CONCURRENT
                                 applyBoundCameraCapabilities(pCam)
                                 true
@@ -954,8 +1012,16 @@ class CameraHardwareSession(
                         if (boundConcurrent) {
                             return@addListener
                         }
+                        // 并发绑定抛出异常：记录异常标记并无缝自愈回退两段式智能捕捉
+                        lastConcurrentBindFailed = true
+                        dualCaptureCapability = DualCameraResilienceContract.resolveDualCaptureStrategy(
+                            hasFrontCamera = hasFrontCamera,
+                            hasBackCamera = hasBackCamera,
+                            supportsConcurrent = true,
+                            lastBindFailed = true,
+                        )
                     }
-                    // 硬件不支持并发或并发绑定异常：无缝优雅降级为模式 B 智能分时双拍
+                    // 硬件不支持并发、绑定异常或仅单摄可用：无缝优雅降级
                     dualCaptureMode = DualCaptureMode.DUAL_STAGE_SMART_CAPTURE
                     boundSecondaryCamera = null
                     secondaryImageCapture = null
@@ -964,11 +1030,12 @@ class CameraHardwareSession(
                     secondaryImageCapture = null
                 }
 
-                // 单路主摄绑定（普通模式 & DUAL_STAGE_SMART_CAPTURE 降级取景期）
+                // 单路主摄绑定（普通模式、DUAL_STAGE_SMART_CAPTURE 降级取景期与 SINGLE_FALLBACK 单摄兜底）
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
                 val capture = ImageCapture.Builder()
+                    .setTargetRotation(captureRotation)
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                     .setFlashMode(
                         if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
@@ -1066,6 +1133,7 @@ class CameraHardwareSession(
         if (captureState != CameraCaptureState.IDLE) {
             resetCaptureOnError()
         }
+        cleanupDualTempBuffers(lastKnownCacheDir)
         lastDispatchedHwZoom = Float.NaN
         lastZoomDispatchAtMs = 0L
     }
@@ -1151,6 +1219,23 @@ class CameraHardwareSession(
             return
         }
 
+        lastKnownCacheDir = context.cacheDir
+        // 单摄兜底策略：直接走安全单摄直出，杜绝双摄切换异常卡死快门状态机
+        if (dualCaptureCapability == DualCaptureCapability.SINGLE_FALLBACK) {
+            takePicture(
+                context = context,
+                onSaved = onSaved,
+                onError = onError,
+                targetAspectRatio = targetAspectRatio,
+                filmStyle = filmStyle,
+            )
+            return
+        }
+
+        val captureRotation = targetSurfaceRotation
+        runCatching { primaryCap.targetRotation = captureRotation }
+        runCatching { secondaryImageCapture?.targetRotation = captureRotation }
+
         val captureGeneration = bindingGuard.currentGeneration
         val capturedShape = dualLayoutShape
         val capturedAnchor = dualPipAnchor
@@ -1220,6 +1305,7 @@ class CameraHardwareSession(
                                     it.surfaceProvider = primaryPreviewView.surfaceProvider
                                 }
                                 val stage2Cap = ImageCapture.Builder()
+                                    .setTargetRotation(captureRotation)
                                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                                     .setFlashMode(ImageCapture.FLASH_MODE_OFF)
                                     .build()
