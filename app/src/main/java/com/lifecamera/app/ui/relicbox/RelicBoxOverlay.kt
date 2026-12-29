@@ -322,16 +322,12 @@ fun RelicBoxOverlay(
                         shape = trayShape,
                     ),
             ) {
-                // 始终渲染完整 3×3 下沉圆形展槽矩阵，9 槽位时垂直居中均衡留白（避免第 3 排下方留出过大空白）
+                // 始终渲染完整 3×3 下沉圆形展槽矩阵，顶部收敛至均衡舒朗的 22.dp 留白，让第一排 3D 徽章紧致呈现于首屏黄金视觉区
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 18.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 22.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = if (displaySlots.size <= 9) {
-                        Arrangement.spacedBy(26.dp, Alignment.CenterVertically)
-                    } else {
-                        Arrangement.spacedBy(22.dp)
-                    },
+                    verticalArrangement = Arrangement.spacedBy(22.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     itemsIndexed(

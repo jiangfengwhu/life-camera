@@ -1570,6 +1570,78 @@ class LifeCameraUnitTest {
             }
         }
     }
+
+    @Test
+    fun dualFormMorphChoreographyMaintainsMonotonicityAndStaggeredPhaseContracts() {
+        val samples = listOf(0.0f, 0.2f, 0.4f, 0.6f, 0.8f, 1.0f)
+        val picoHeightPx = 1248f
+        val screenHeightPx = 2400f
+
+        // 1. 整体统一机身扩张、圆角收敛与底色融合严格单调，无中段撕裂或回跳
+        var prevExpand = -1f
+        var prevColorBlend = -1f
+        var prevHeight = 0f
+        var prevCorner = Float.MAX_VALUE
+        for (p in samples) {
+            val expand = com.lifecamera.app.ui.camera.DualFormMorphChoreography.chassisExpandProgress(p)
+            val colorBlend = com.lifecamera.app.ui.camera.DualFormMorphChoreography.chassisColorBlendProgress(p)
+            val height = com.lifecamera.app.ui.camera.DualFormMorphChoreography.chassisHeightPx(
+                picoBodyHeightPx = picoHeightPx,
+                screenHeightPx = screenHeightPx,
+                morphP = p,
+            )
+            val corner = com.lifecamera.app.ui.camera.DualFormMorphChoreography.chassisBottomCornerDp(p)
+
+            assertTrue("expand 应单调不减 (p=$p)", expand >= prevExpand)
+            assertTrue("colorBlend 应单调不减 (p=$p)", colorBlend >= prevColorBlend)
+            assertTrue("chassisHeightPx 应单调不减 (p=$p)", height >= prevHeight)
+            assertTrue("chassisBottomCornerDp 应单调不增 (p=$p)", corner <= prevCorner)
+            assertTrue("机身高度应严格处于 [pico, screen] 闭区间 (p=$p)", height in picoHeightPx..screenHeightPx)
+            assertTrue("底角圆角应严格处于 [0dp, 28dp] 闭区间 (p=$p)", corner in 0f..28f)
+
+            prevExpand = expand
+            prevColorBlend = colorBlend
+            prevHeight = height
+            prevCorner = corner
+        }
+        assertEquals(picoHeightPx, com.lifecamera.app.ui.camera.DualFormMorphChoreography.chassisHeightPx(picoHeightPx, screenHeightPx, 0f), 0.01f)
+        assertEquals(screenHeightPx, com.lifecamera.app.ui.camera.DualFormMorphChoreography.chassisHeightPx(picoHeightPx, screenHeightPx, 1f), 0.01f)
+        assertEquals(28f, com.lifecamera.app.ui.camera.DualFormMorphChoreography.chassisBottomCornerDp(0f), 0.01f)
+        assertEquals(0f, com.lifecamera.app.ui.camera.DualFormMorphChoreography.chassisBottomCornerDp(1f), 0.01f)
+
+        // 2. 第一阶段 0.00 -> 0.35：Pico 专属控件平滑微缩退场，0.35 起完全隐身
+        assertEquals(1f, com.lifecamera.app.ui.camera.DualFormMorphChoreography.picoControlsAlpha(0f), 0.0001f)
+        assertEquals(1f, com.lifecamera.app.ui.camera.DualFormMorphChoreography.picoControlsScale(0f), 0.0001f)
+        val picoAlpha02 = com.lifecamera.app.ui.camera.DualFormMorphChoreography.picoControlsAlpha(0.20f)
+        assertTrue("0.20 时 Pico 控件应处于退场中段: $picoAlpha02", picoAlpha02 in 0.10f..0.90f)
+        assertEquals(0f, com.lifecamera.app.ui.camera.DualFormMorphChoreography.picoControlsAlpha(0.35f), 0.0001f)
+        assertEquals(0f, com.lifecamera.app.ui.camera.DualFormMorphChoreography.picoControlsAlpha(0.40f), 0.0001f)
+        assertEquals(0.82f, com.lifecamera.app.ui.camera.DualFormMorphChoreography.picoControlsScale(0.35f), 0.0001f)
+
+        // 3. 第二阶段 0.15 -> 0.85：单一活体取景器平滑扩展并落位
+        assertEquals(0f, com.lifecamera.app.ui.camera.DualFormMorphChoreography.viewfinderMorphProgress(0.15f), 0.0001f)
+        var prevVf = -1f
+        for (p in listOf(0.15f, 0.20f, 0.40f, 0.60f, 0.80f, 0.85f)) {
+            val vf = com.lifecamera.app.ui.camera.DualFormMorphChoreography.viewfinderMorphProgress(p)
+            assertTrue("viewfinderMorphProgress 应单调递增 (p=$p)", vf >= prevVf)
+            prevVf = vf
+        }
+        assertEquals(1f, com.lifecamera.app.ui.camera.DualFormMorphChoreography.viewfinderMorphProgress(0.85f), 0.0001f)
+        assertEquals(1f, com.lifecamera.app.ui.camera.DualFormMorphChoreography.viewfinderMorphProgress(1.00f), 0.0001f)
+
+        // 4. 第三阶段 0.40 -> 1.00：专业机身 CNC 控件错峰浮现，与 Pico 控件在 [0.35, 0.40] 零重叠
+        assertEquals(0f, com.lifecamera.app.ui.camera.DualFormMorphChoreography.proControlsEnterProgress(0.35f), 0.0001f)
+        assertEquals(0f, com.lifecamera.app.ui.camera.DualFormMorphChoreography.proControlsEnterProgress(0.40f), 0.0001f)
+        val proMid = com.lifecamera.app.ui.camera.DualFormMorphChoreography.proControlsEnterProgress(0.70f)
+        assertTrue("0.70 时专业控件应平稳入场: $proMid", proMid in 0.40f..0.60f)
+        assertEquals(1f, com.lifecamera.app.ui.camera.DualFormMorphChoreography.proControlsEnterProgress(1.00f), 0.0001f)
+
+        // 错峰延迟控件（staggerOffset > 0）在同一进度点应晚于主控件浮现，且在 1.00 同步完全就位
+        val leadAt06 = com.lifecamera.app.ui.camera.DualFormMorphChoreography.proControlStaggeredProgress(0.60f, 0.00f)
+        val lagAt06 = com.lifecamera.app.ui.camera.DualFormMorphChoreography.proControlStaggeredProgress(0.60f, 0.10f)
+        assertTrue("错峰偏移控件应晚于首发控件 ($lagAt06 < $leadAt06)", lagAt06 < leadAt06)
+        assertEquals(1f, com.lifecamera.app.ui.camera.DualFormMorphChoreography.proControlStaggeredProgress(1.00f, 0.10f), 0.0001f)
+    }
 }
 
 /**
