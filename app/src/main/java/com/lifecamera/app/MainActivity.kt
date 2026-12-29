@@ -42,7 +42,7 @@ import com.lifecamera.app.ui.camera.DualFormCameraHost
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.camera.rememberCameraHardwareSession
 import com.lifecamera.app.ui.darkroom.DarkroomDevelopOverlay
-import com.lifecamera.app.ui.desk.WalnutDeskScreen
+import com.lifecamera.app.ui.museum.MuseumGalleryScreen
 import com.lifecamera.app.ui.relicbox.RelicBoxOverlay
 import com.lifecamera.app.ui.theme.LifeCameraTheme
 import com.lifecamera.app.ui.watch.AstrolabeWatchOverlay
@@ -104,7 +104,7 @@ fun LifeCameraRoot() {
 
     val gyroTilt by rememberGyroTilt(enabled = store.settings.gyroEnabled)
 
-    // 单一可逆物理弹簧转场状态（零 fadeIn / fadeOut / Crossfade）
+    // 三段连续物理弹簧状态机：CLOSED (stage = 0f) ↔ PICO_PORTABLE (stage = 0.52f) ↔ PRO_FULLSCREEN (stage = 1.0f)
     val picoOpenAnim = remember { Animatable(0f) }
     val proExpandAnim = remember { Animatable(0f) }
     val relicBoxAnim = remember { Animatable(0f) }
@@ -115,7 +115,11 @@ fun LifeCameraRoot() {
     var watchOpen by remember { mutableStateOf(false) }
     var pendingDevelop by remember { mutableStateOf<PendingDevelopSession?>(null) }
 
-    // 深色专业机身（#1F1C20）下状态栏图标自动切白，切回便携形态或桌面时恢复浅色背景对应的深色图标
+    // 连续三段形态进度（0f = 展厅闭态，0.52f = 半屏朱红便携机身，1.0f = 全屏专业机身）
+    val isPullingDown = picoOpenAnim.value > 0.02f
+    val museumDimAmount = (picoOpenAnim.value.coerceIn(0f, 1f) * 0.22f)
+
+    // 深色专业机身（#1F1C20）下状态栏图标自动切白，切回便携形态或博物馆展厅时恢复浅色背景对应的深色图标
     val hostView = LocalView.current
     val isProFullscreen = cameraMode == CameraFormMode.PRO_FULLSCREEN
     DisposableEffect(hostView, isProFullscreen) {
@@ -126,11 +130,11 @@ fun LifeCameraRoot() {
         onDispose { }
     }
 
-    // 单一共享活 Surface 绑定门控：PICO 与 PRO 形态切换全程维持 SHARED 令牌，零解绑零黑帧
-    LaunchedEffect(cameraMode, pendingDevelop != null) {
+    // 单一共享活 Surface 绑定门控：下拉跟手、PICO 与 PRO 形态切换全程维持 SHARED 令牌，零解绑零黑帧
+    LaunchedEffect(cameraMode, isPullingDown, pendingDevelop != null) {
         val nextOwner = when {
             pendingDevelop != null -> CameraSurfaceOwner.NONE
-            cameraMode != CameraFormMode.CLOSED -> CameraSurfaceOwner.SHARED
+            cameraMode != CameraFormMode.CLOSED || isPullingDown -> CameraSurfaceOwner.SHARED
             else -> CameraSurfaceOwner.NONE
         }
         cameraSession.updateActiveOwner(nextOwner)
@@ -159,7 +163,8 @@ fun LifeCameraRoot() {
     fun expandToProCamera() {
         cameraMode = CameraFormMode.PRO_FULLSCREEN
         scope.launch {
-            proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring)
+            launch { picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
+            launch { proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring) }
         }
     }
 
@@ -221,12 +226,17 @@ fun LifeCameraRoot() {
         }
     }
 
+    val pullRangePx = remember(context) {
+        (context.resources.displayMetrics.heightPixels * 0.42f).coerceAtLeast(320f)
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. 极净暖瓷画廊工作台主屏
-        WalnutDeskScreen(
+        // 1. 沉浸式艺术博物馆展厅主空间（全 App 零底部导航栏，支持顶部下拉唤起半屏 Pico Cam）
+        MuseumGalleryScreen(
             memories = store.memories,
             catalogById = catalogById,
             unlockedBadgeCount = store.unlockedBadges.size,
+            dimAmount = museumDimAmount,
             tactile = tactile,
             tiltX = gyroTilt.x,
             tiltY = gyroTilt.y,
@@ -235,15 +245,32 @@ fun LifeCameraRoot() {
                 relicBoxOpen = true
                 animateOverlay(relicBoxAnim, 1f)
             },
-            onOpenCamera = { openPicoCamera() },
             onOpenWatch = {
                 tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
                 watchOpen = true
                 animateOverlay(watchAnim, 1f)
             },
+            onTriggerPullDownCamera = { openPicoCamera() },
+            onPullDownDragDelta = { deltaPx ->
+                if (cameraMode == CameraFormMode.CLOSED && !relicBoxOpen && !watchOpen) {
+                    val next = (picoOpenAnim.value + deltaPx / pullRangePx).coerceIn(0f, 1f)
+                    scope.launch { picoOpenAnim.snapTo(next) }
+                }
+            },
+            onPullDownDragEnd = {
+                if (cameraMode == CameraFormMode.CLOSED) {
+                    if (picoOpenAnim.value >= 0.22f) {
+                        openPicoCamera()
+                    } else if (picoOpenAnim.value > 0f) {
+                        scope.launch {
+                            picoOpenAnim.animateTo(0f, CameraMotionTokens.PicoRetractSpring)
+                        }
+                    }
+                }
+            },
         )
 
-        // 2. 双形态纯摄影相机统一宿主（单一活 CameraLiveViewfinder + 可逆物理弹簧连续形变，零黑帧、零渐隐）
+        // 2. 顶部下拉半屏朱红 Pico Cam ↔ 全屏专业机身统一宿主（单一活取景器，零黑帧、零淡入淡出）
         if (cameraMode != CameraFormMode.CLOSED || picoOpenAnim.value > 0.01f || proExpandAnim.value > 0.01f) {
             DualFormCameraHost(
                 cameraMode = cameraMode,
@@ -259,7 +286,7 @@ fun LifeCameraRoot() {
             )
         }
 
-        // 3. 阳光显影与拍立得吐片落印浮层（纯摄影钢印，零文字输入）
+        // 3. 阳光显影与拍立得吐片落印浮层（纯摄影钢印，零文字输入，收藏后直接装裱上墙）
         val session = pendingDevelop
         if (session != null) {
             DarkroomDevelopOverlay(
@@ -281,6 +308,7 @@ fun LifeCameraRoot() {
                         location = "",
                         timestampMillis = System.currentTimeMillis(),
                         badgeId = session.matchedMoment.id,
+                        stampText = session.stampText,
                     )
                     store = repository.addMemory(record)
                     pendingDevelop = null
@@ -289,7 +317,7 @@ fun LifeCameraRoot() {
             )
         }
 
-        // 4. Walnut Relic Box & 3D Medallion Inspector
+        // 4. 胡桃木徽章匣与 3D 金属浮雕徽章鉴赏浮层
         if (relicBoxOpen || relicBoxAnim.value > 0.01f) {
             RelicBoxOverlay(
                 openProgress = relicBoxAnim.value,
@@ -305,7 +333,7 @@ fun LifeCameraRoot() {
             )
         }
 
-        // 5. Astrolabe Pocket Watch (Settings)
+        // 5. 星盘怀表设置浮层
         if (watchOpen || watchAnim.value > 0.01f) {
             AstrolabeWatchOverlay(
                 openProgress = watchAnim.value,
