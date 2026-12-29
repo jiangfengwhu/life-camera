@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,12 +42,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -60,39 +57,29 @@ import coil.compose.AsyncImage
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
-import com.lifecamera.app.data.MomentDefinition
 import com.lifecamera.app.shaders.DarkroomDevelopShader
-import com.lifecamera.app.shaders.MetalFinish
-import com.lifecamera.app.shaders.brushedMetalBackground
 import com.lifecamera.app.shaders.cottonPaperBackground
 import com.lifecamera.app.shaders.walnutDeskBackground
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.components.BrassIngotButton
-import com.lifecamera.app.ui.components.MedallionCoin
 import com.lifecamera.app.ui.motion.LifeCameraMotion
 import com.lifecamera.app.ui.theme.LifeColors
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 /**
- * 阳光显影与拍立得吐片落印浮层（对标 Pico Cam + Apple Fitness + Any Distance）：
+ * 纯摄影阳光显影与拍立得吐片浮层：
+ * - 专注干脆的纯摄影出片反馈，绝不硬编码绑定或伪造场景徽章，零文本输入框
  * - 0–200ms：顶部出片口黑槽高度 0dp → 10dp + 内阴影展开（SlotOpenSpring）
- * - 200–1950ms（PrintFeedMs = 1750ms）：白边相纸以 TransformOrigin(0.5f, 0f) + cameraDistance = 14f*density
- *   保持 rotationX -22f → -16f 3D 梯形透视，沿 PrintFeedEasing 匀速吐出（translationY -100% → -8%），同步退去过曝乳白显影
- * - 1950–2350ms：脱离黑槽切至 TransformOrigin.Center，PrintDetachSpring 驱动 rotationX -16f → 0f、
- *   +6dp 物理下沉过冲回弹、scale 0.96f → 1.0f、底影 4dp → 14dp 加深，同时顶部黑槽弹性闭合
- * - 落印瞬间新解锁 3D 金属徽章执行 0° → 360° 翻转（BadgeRevealSpinSpring）+ 过冲扫光 + 英雄缩放（BadgeHeroScaleSpring）
+ * - 200–1950ms：白边相纸 3D 梯形透视匀速吐出，同步 AGSL 阳光乳剂显影
+ * - 脱槽拍平回弹后弹出「装裱入馆」主钮，交由宿主完成端侧场景决策与博物馆装裱
  */
 @Composable
 fun DarkroomDevelopOverlay(
     photoFile: File,
     stampText: String,
-    matchedMoment: MomentDefinition,
     tactile: TactileEngine,
     tiltX: Float,
     tiltY: Float,
@@ -109,13 +96,10 @@ fun DarkroomDevelopOverlay(
     val detachProgress = remember { Animatable(0f) }
     val detachDropDp = remember { Animatable(0f) }
     val developProgress = remember { Animatable(0f) }
-    val stampPresence = remember { Animatable(0f) }
-    val stampPress = remember { Animatable(0f) }
-    val medallionScale = remember { Animatable(0f) }
-    val medallionSpinY = remember { Animatable(0f) }
+    val actionPresence = remember { Animatable(0f) }
 
     var isDetached by remember(photoFile.absolutePath) { mutableStateOf(false) }
-    var stamped by remember(photoFile.absolutePath) { mutableStateOf(false) }
+    var isReadyToMount by remember(photoFile.absolutePath) { mutableStateOf(false) }
     var isDismissing by remember(photoFile.absolutePath) { mutableStateOf(false) }
 
     fun dismissWithAnimation() {
@@ -147,26 +131,25 @@ fun DarkroomDevelopOverlay(
 
     LaunchedEffect(photoFile.absolutePath) {
         isDetached = false
+        isReadyToMount = false
         slotOpen.snapTo(0f)
         feedProgress.snapTo(0f)
         detachProgress.snapTo(0f)
         detachDropDp.snapTo(0f)
         developProgress.snapTo(0f)
-        stampPresence.snapTo(0f)
+        actionPresence.snapTo(0f)
 
-        // 快速承接进入显影工作台
         launch {
             entryAnim.animateTo(1f, LifeCameraMotion.SlotOpenSpring)
         }
 
-        // 阶段 1（0–200ms）：顶部出片口黑槽 0dp → 10dp 弹性展开
+        // 阶段 1（0–200ms）：顶部出片口黑槽弹性展开
         launch {
             slotOpen.animateTo(1f, LifeCameraMotion.SlotOpenSpring)
         }
         delay(LifeCameraMotion.SlotOpenDurationMs)
 
-        // 阶段 2（0–1750ms）：马达按 PolaroidMotorFeedEasing 匀速带阻尼出纸 + 3D 梯形透视卷曲（16° → 6°）
-        // 每 140ms 触发一次轻触微震，同期 AGSL 乳剂显影 2200ms 完成显影
+        // 阶段 2：马达匀速出纸 + 3D 梯形透视卷曲 + AGSL 乳剂显影
         val devJob = launch {
             developProgress.animateTo(
                 targetValue = 1f,
@@ -193,8 +176,7 @@ fun DarkroomDevelopOverlay(
         )
         motorHapticJob.cancel()
 
-        // 阶段 3（末 50ms 脱槽拍平回弹）：脱离黑槽瞬间切至 TransformOrigin.Center，
-        // 按 PolaroidReleaseSnapSpring 拍平（rotationX → 0°）并 +6dp 重力回弹落位，黑槽同步闭合
+        // 阶段 3：脱槽拍平回弹，黑槽同步闭合
         isDetached = true
         tactile.haptic(HapticCue.CLICK)
         launch {
@@ -213,8 +195,9 @@ fun DarkroomDevelopOverlay(
         detachProgress.animateTo(1f, CameraMotionTokens.PolaroidReleaseSnapSpring)
         devJob.join()
 
-        // 显影与定格完成后弹出立体落印章
-        stampPresence.animateTo(1f, LifeCameraMotion.BadgeHeroScaleSpring)
+        // 显影定格完成：弹出「装裱入馆」主按钮
+        isReadyToMount = true
+        actionPresence.animateTo(1f, LifeCameraMotion.BadgeHeroScaleSpring)
     }
 
     val slotFraction = slotOpen.value.coerceIn(0f, 1.15f)
@@ -225,7 +208,7 @@ fun DarkroomDevelopOverlay(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(Unit) {
-                // 严格消费全屏触摸事件，防止穿透到底层相机与工作台
+                // 严格消费全屏触摸事件，防止穿透到底层相机与展厅
                 detectTapGestures { }
             }
             .graphicsLayer {
@@ -244,7 +227,7 @@ fun DarkroomDevelopOverlay(
             verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxSize(),
         ) {
-            // 顶栏：清爽白瓷胶囊「重拍」+ 居中状态标题
+            // 顶栏：白瓷胶囊「重拍」+ 居中状态标题
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -269,11 +252,7 @@ fun DarkroomDevelopOverlay(
                 )
 
                 Text(
-                    text = when {
-                        !isDetached -> "出片显影"
-                        !stamped -> "轻触落印"
-                        else -> matchedMoment.title
-                    },
+                    text = if (isReadyToMount) "显影完成" else "出片显影",
                     color = LifeColors.InkCharcoal,
                     fontFamily = LifeFonts.DisplaySerif,
                     fontWeight = FontWeight.Normal,
@@ -284,14 +263,13 @@ fun DarkroomDevelopOverlay(
                 Spacer(modifier = Modifier.size(62.dp, 1.dp))
             }
 
-            // 中央顶部出片口黑槽 + 拍立得 3D 吐片区 + 立体印章 / 360° 翻转 3D PBR 金属徽章
+            // 中央顶部出片口黑槽 + 纯摄影棉纸拍立得吐片区
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
-                // 顶部出片口黑槽（0–200ms 高度 0dp → 10dp + 内阴影展开，脱离后弹性闭合）
                 if (slotFraction > 0.01f) {
                     val slotHeightDp = (10f * slotFraction).coerceAtLeast(0f).dp
                     Column(
@@ -317,7 +295,6 @@ fun DarkroomDevelopOverlay(
                                 )
                                 .border(0.8.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(5.dp)),
                         )
-                        // 出片口下方柔和内阴影带
                         Box(
                             modifier = Modifier
                                 .widthIn(max = 304.dp)
@@ -335,7 +312,6 @@ fun DarkroomDevelopOverlay(
                     }
                 }
 
-                // 棉纸实体拍立得相纸（吐片期裁切于槽口下方，脱离后完整释放阴影与 3D 弹性定格）
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -349,23 +325,20 @@ fun DarkroomDevelopOverlay(
                             .aspectRatio(0.79f)
                             .graphicsLayer {
                                 cameraDistance = 12f * density
-                                val impact = stampPress.value
                                 val feed = feedProgress.value.coerceIn(0f, 1f)
                                 val detach = detachProgress.value.coerceIn(0f, 1.2f)
                                 if (!isDetached) {
-                                    // 阶段 2（0–1750ms）：顶部锚点 3D 梯形透视卷曲吐出（rotationX 16° → 6°，translationY -100% → -8%）
                                     transformOrigin = TransformOrigin(0.5f, 0f)
                                     rotationX = CameraMotionTokens.polaroidFeedRotationX(feed)
                                     translationY = (-1.0f + 0.92f * feed) * size.height
                                     scaleX = 0.96f
                                     scaleY = 0.96f
                                 } else {
-                                    // 阶段 3（末 50ms 脱槽拍平）：切至 TransformOrigin.Center，rotationX 6° → 0°，+6dp 重力回弹落位
                                     transformOrigin = TransformOrigin.Center
                                     rotationX = 6f * (1f - detach)
                                     val baseY = -0.08f * size.height * (1f - detach)
                                     translationY = baseY + detachDropDp.value.dp.toPx()
-                                    val s = (0.96f + 0.04f * detach) - impact * 0.035f
+                                    val s = 0.96f + 0.04f * detach
                                     scaleX = s
                                     scaleY = s
                                 }
@@ -395,7 +368,6 @@ fun DarkroomDevelopOverlay(
                                 modifier = Modifier.fillMaxSize(),
                             )
 
-                            // AGSL 阳光显影乳剂波纹
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 darkroomShader.setFloatUniform(
                                     "uResolution",
@@ -409,7 +381,6 @@ fun DarkroomDevelopOverlay(
                                 drawRect(brush = darkroomBrush)
                             }
 
-                            // 过曝乳白显影层随吐片进程自然退去
                             if (milkyOverexposeAlpha > 0.005f) {
                                 Box(
                                     modifier = Modifier
@@ -433,166 +404,18 @@ fun DarkroomDevelopOverlay(
                         )
                     }
                 }
-
-                // 哑光银铝 + 电光橙圆环立体印章
-                if (!stamped && stampPresence.value > 0.02f) {
-                    val presence = stampPresence.value
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(112.dp)
-                            .graphicsLayer {
-                                cameraDistance = 12f * density
-                                val s = 0.25f + 0.75f * presence - stampPress.value * 0.14f
-                                scaleX = s
-                                scaleY = s
-                                translationY = (1f - presence) * -130f + stampPress.value * 16f
-                                rotationX = (1f - presence) * 30f
-                            }
-                            .shadow(
-                                elevation = 16.dp,
-                                shape = CircleShape,
-                                ambientColor = LifeColors.WarmShadow.copy(alpha = 0.45f),
-                                spotColor = LifeColors.WarmShadow.copy(alpha = 0.45f),
-                            )
-                            .clip(CircleShape)
-                            .brushedMetalBackground(
-                                finish = MetalFinish.CREAM_ANODIZED,
-                                lightOffset = 0.16f,
-                                tiltX = tiltX,
-                                tiltY = tiltY,
-                            )
-                            .border(3.dp, LifeColors.ElectricOrange, CircleShape)
-                            .padding(8.dp)
-                            .clip(CircleShape)
-                            .background(LifeColors.PureGalleryWhite.copy(alpha = 0.92f))
-                            .border(1.dp, LifeColors.StoneHairline, CircleShape)
-                            .pointerInput(Unit) {
-                                detectTapGestures {
-                                    if (!stamped) {
-                                        scope.launch {
-                                            stampPress.animateTo(1f, spring(stiffness = Spring.StiffnessHigh))
-                                            tactile.feedback(
-                                                MechanicalSound.BRASS_STAMP_THUD,
-                                                HapticCue.HEAVY_THUD,
-                                                volume = 1f,
-                                            )
-                                            stampPress.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
-                                            stamped = true
-                                            medallionScale.snapTo(0.2f)
-                                            medallionSpinY.snapTo(0f)
-                                            // 同步执行 0° → 360° Y 轴翻转 + 英雄缩放（交互 C 曲线）
-                                            launch {
-                                                medallionScale.animateTo(1f, LifeCameraMotion.BadgeHeroScaleSpring)
-                                            }
-                                            launch {
-                                                medallionSpinY.animateTo(360f, LifeCameraMotion.BadgeRevealSpinSpring)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            drawCircle(
-                                color = LifeColors.ElectricOrange.copy(alpha = 0.26f),
-                                radius = size.minDimension * 0.42f,
-                                style = Stroke(width = 1.dp.toPx()),
-                            )
-                        }
-                        Text(
-                            text = "落印",
-                            color = LifeColors.InkCharcoal,
-                            fontFamily = LifeFonts.DisplaySerif,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 18.sp,
-                            letterSpacing = 2.5.sp,
-                        )
-                    }
-                }
-
-                // 真实 1:1 3D PBR 金属徽章 360° 翻转弹出 + 过冲扫光 + 极克制纸屑微光（对标 Apple Fitness + Any Distance）
-                if (stamped && medallionScale.value > 0.01f) {
-                    val pop = medallionScale.value
-                    val spinY = medallionSpinY.value
-                    val sweepBoost = LifeCameraMotion.computeBadgeSweepBoost(spinY)
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(272.dp),
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val cx = size.width * 0.5f
-                            val cy = size.height * 0.5f
-                            val confettiColors = listOf(
-                                LifeColors.ElectricOrange,
-                                LifeColors.SunflowerYellow,
-                                Color(0xFFD6C3A5),
-                                LifeColors.KleinBlue,
-                            )
-                            val clampedPop = pop.coerceIn(0f, 1.15f)
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        Color(0xFFFFE4C4).copy(alpha = (0.26f * clampedPop).coerceIn(0f, 1f)),
-                                        Color.Transparent,
-                                    ),
-                                    center = Offset(cx, cy),
-                                    radius = size.minDimension * 0.48f * clampedPop.coerceAtLeast(0.1f),
-                                ),
-                                radius = size.minDimension * 0.48f * clampedPop.coerceAtLeast(0.1f),
-                                center = Offset(cx, cy),
-                            )
-                            val particleCount = 14
-                            for (i in 0 until particleCount) {
-                                val angle = i * (2.0 * PI / particleCount) + waveTime * 0.03
-                                val distFactor = if (i % 2 == 0) 0.44f else 0.37f
-                                val r = size.minDimension * distFactor * clampedPop
-                                val px = cx + (cos(angle) * r).toFloat()
-                                val py = cy + (sin(angle) * r).toFloat()
-                                val dotRadius = (if (i % 3 == 0) 3.0.dp else 1.8.dp).toPx() * clampedPop
-                                drawCircle(
-                                    color = confettiColors[i % confettiColors.size].copy(
-                                        alpha = (0.72f * clampedPop).coerceIn(0f, 1f)
-                                    ),
-                                    radius = dotRadius,
-                                    center = Offset(px, py),
-                                )
-                            }
-                        }
-
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.graphicsLayer {
-                                cameraDistance = 12f * density
-                                scaleX = pop
-                                scaleY = pop
-                                translationY = (1f - pop) * 72f
-                            },
-                        ) {
-                            MedallionCoin(
-                                moment = matchedMoment,
-                                tiltX = tiltX,
-                                tiltY = tiltY,
-                                elevationDp = 18f,
-                                rotationYDeg = spinY,
-                                sweepBoost = sweepBoost,
-                                modifier = Modifier.size(168.dp),
-                            )
-                        }
-                    }
-                }
             }
 
-            // 底部极净深炭墨立体胶囊主钮「收入画册」
+            // 底部极净深炭墨立体胶囊主钮「装裱入馆」
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(68.dp),
             ) {
-                if (stamped) {
+                if (isReadyToMount && actionPresence.value > 0.02f) {
                     BrassIngotButton(
-                        label = "收入画册",
+                        label = "装裱入馆",
                         tiltX = tiltX,
                         tiltY = tiltY,
                         onClick = {
@@ -600,7 +423,7 @@ fun DarkroomDevelopOverlay(
                             onCollectToAlbum()
                         },
                         modifier = Modifier.graphicsLayer {
-                            val pop = medallionScale.value.coerceIn(0f, 1.15f)
+                            val pop = actionPresence.value.coerceIn(0f, 1.15f)
                             scaleX = 0.82f + 0.18f * pop
                             scaleY = 0.82f + 0.18f * pop
                             translationY = (1f - pop) * 76f

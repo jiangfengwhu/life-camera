@@ -46,10 +46,16 @@ data class MomentDefinition(
 
     fun coilAssetUri(): String = "file:///android_asset/${normalizedAlbedoAsset()}"
 
-    fun rarityLevel(): Float = when (rarity.lowercase()) {
-        "prismatic", "celestial" -> 2f
-        "gilded" -> 1f
-        else -> 0f
+    fun resolvedRarity(): BadgeRarity = BadgeRarity.fromKey(rarity)
+
+    fun rarityLevel(): Float = when (resolvedRarity()) {
+        BadgeRarity.COMMON -> 0f
+        BadgeRarity.UNCOMMON -> 0.35f
+        BadgeRarity.RARE -> 0.75f
+        BadgeRarity.ARTIFACT -> 1.1f
+        BadgeRarity.EPIC -> 1.45f
+        BadgeRarity.LEGENDARY -> 1.8f
+        BadgeRarity.MYTHIC -> 2.0f
     }
 }
 
@@ -64,10 +70,15 @@ object MomentManifestLoader {
     }
 
     fun loadFromAssets(context: Context): List<MomentDefinition> {
-        return runCatching {
-            context.assets.open("config/moments_manifest.json").bufferedReader().use { reader ->
-                parse(reader.readText())
-            }
-        }.getOrDefault(emptyList())
+        val paths = listOf("badges/manifest.json", "config/moments_manifest.json")
+        for (assetPath in paths) {
+            val loaded = runCatching {
+                context.assets.open(assetPath).bufferedReader().use { reader ->
+                    parse(reader.readText())
+                }
+            }.getOrNull()
+            if (!loaded.isNullOrEmpty()) return loaded
+        }
+        return emptyList()
     }
 }

@@ -116,7 +116,7 @@ fun MuseumGalleryScreen(
 
     val safeIndex = if (memories.isEmpty()) 0 else currentIndex.coerceIn(0, memories.lastIndex)
     val currentRecord = memories.getOrNull(safeIndex)
-    val currentMoment = currentRecord?.let { catalogById[it.badgeId] }
+    val currentMoment = currentRecord?.badgeId?.let { catalogById[it] }
 
     // 依据展品序号优雅轮换 3 种典藏画框材质（胡桃木 / 哑光黑胡桃 / 拉丝古铜）
     val frameStyle = remember(currentRecord?.id, safeIndex) {
