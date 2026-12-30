@@ -1029,11 +1029,43 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
-    val detailWallBounceTint = remember(editorialAccentHarmony.ambientGlowArgb, curatorialRetreat) {
+    val detailPhotoDimensions = rememberPhotoNaturalDimensions(record.photoPath)
+    val detailFallbackAspect = remember(record.stampText, record.sourceMediaUri) {
+        MuseumFrameAspectContract.inferDefaultAspectRatio(
+            stampText = record.stampText,
+            sourceMediaUri = record.sourceMediaUri,
+        )
+    }
+    val detailSafeAspectRatio = remember(detailPhotoDimensions, detailFallbackAspect) {
+        MuseumFrameAspectContract.resolveSafeAspectRatio(
+            widthPx = detailPhotoDimensions?.widthPx ?: 0,
+            heightPx = detailPhotoDimensions?.heightPx ?: 0,
+            fallbackAspect = detailFallbackAspect,
+        )
+    }
+    val detailSpotlightFocus = remember(detailSafeAspectRatio) {
+        MuseumArchitectureCraftContract.computeGalleryWallSpotlightFocus(
+            photoAspectRatio = detailSafeAspectRatio,
+            slotOffset = 0f,
+        )
+    }
+    val detailWallContinuityAlpha = MuseumArchitectureCraftContract.computeDetailWallContinuityAlpha(
+        curatorialRetreat = curatorialRetreat,
+        pullDismissProgress = pullDismissFeedback.progress,
+        isEditing = isEditing,
+    )
+    val detailWallDimAmount = MuseumArchitectureCraftContract.computeDetailWallDimAmount(
+        continuityAlpha = detailWallContinuityAlpha,
+    )
+    val detailSpotlightIntensity = MuseumArchitectureCraftContract.computeDetailSpotlightIntensity(
+        continuityAlpha = detailWallContinuityAlpha,
+    )
+
+    val detailWallBounceTint = remember(editorialAccentHarmony.ambientGlowArgb, detailWallContinuityAlpha) {
         MuseumWallLightingContract.computeWallPhotoBounceTint(
             photoDominantArgb = editorialAccentHarmony.ambientGlowArgb,
             hasPhoto = curatorialRetreat < 0.88f,
-            maxBounceRatio = (0.085f * (1f - curatorialRetreat).coerceIn(0f, 1f))
+            maxBounceRatio = (0.092f * detailWallContinuityAlpha)
                 .coerceIn(0f, MuseumWallLightingContract.MAX_WALL_BOUNCE_RATIO),
         )
     }
@@ -1047,10 +1079,11 @@ fun MuseumExhibitDetailScreen(
                 gyroTiltY = tiltY,
                 swipeOffset = spreadParallax.artworkTranslationFraction.coerceIn(-1f, 1f),
                 photoBounceTint = detailWallBounceTint,
-                dimAmount = (0.28f + curatorialRetreat * 0.32f + pullDismissFeedback.progress * 0.12f)
-                    .coerceIn(0f, 0.65f),
-                spotlightIntensity = (0.92f - curatorialRetreat * 0.35f).coerceIn(0.45f, 1.0f),
+                dimAmount = detailWallDimAmount,
+                spotlightIntensity = detailSpotlightIntensity,
                 isThermalGuard = !craftRenderBudget.enableGyroParallax,
+                focusCenterY = detailSpotlightFocus.focusCenterYNormalized,
+                focusSpreadScale = detailSpotlightFocus.focusConeSpreadScale,
             )
             .drawBehind {
                 if (curatorialRetreat < 0.88f) {
@@ -1074,13 +1107,6 @@ fun MuseumExhibitDetailScreen(
         val detailViewportHeightDp = maxHeight.value
         val spreadGrid = remember(detailViewportWidthDp) {
             EditorialMagazineLayoutContract.computeSpreadGridMetrics(detailViewportWidthDp)
-        }
-        val detailPhotoDimensions = rememberPhotoNaturalDimensions(record.photoPath)
-        val detailFallbackAspect = remember(record.stampText, record.sourceMediaUri) {
-            MuseumFrameAspectContract.inferDefaultAspectRatio(
-                stampText = record.stampText,
-                sourceMediaUri = record.sourceMediaUri,
-            )
         }
         val detailFittedGeometry = remember(
             detailViewportWidthDp,

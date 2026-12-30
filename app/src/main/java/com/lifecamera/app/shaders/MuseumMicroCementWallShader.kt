@@ -62,6 +62,8 @@ object MuseumMicroCementWallShader {
         uniform float uPhotoBounceStrength;
         uniform float uDimAmount;
         uniform float uSpotlightIntensity;
+        uniform float uFocusCenterY;
+        uniform float uFocusSpreadScale;
 
         // 无周期二维哈希（零网格周期伪影）
         float hash21(float2 p) {
@@ -189,16 +191,18 @@ object MuseumMicroCementWallShader {
             float dx = abs(uv.x - beamAxisX);
 
             // 椭圆洗墙光锥：中心聚焦中央 3D 画框区域，边缘自然平滑渐隐至深炭灰墙角
-            float coneHalfWidth = 0.20 + dy * 0.44;
-            float widePenumbraWidth = 0.34 + dy * 0.68;
+            float focusSpread = clamp(uFocusSpreadScale, 0.88, 1.22);
+            float focusY = clamp(uFocusCenterY, 0.40, 0.54);
+            float coneHalfWidth = (0.20 + dy * 0.44) * focusSpread;
+            float widePenumbraWidth = (0.34 + dy * 0.68) * focusSpread;
             float innerWash = exp(-pow(dx / max(coneHalfWidth, 0.05), 2.05));
             float outerWash = exp(-pow(dx / max(widePenumbraWidth, 0.08), 1.75)) * 0.48;
             float verticalFalloff = smoothstep(-0.04, 0.16, uv.y) * (1.0 - smoothstep(0.56, 1.04, uv.y) * 0.78);
             float trackCone = clamp((innerWash * 0.74 + outerWash * 0.44) * verticalFalloff, 0.0, 1.0);
 
-            // 画框正后方椭圆聚焦洗墙光池（凸显 3D 装裱画框与贴墙投影层次）
-            float2 focusCenter = float2(0.50 + tilt.x * 0.024 - swipe * 0.028, 0.46 + tilt.y * 0.016);
-            float2 focusVec = (uv - focusCenter) * float2(1.0 / 0.42, 1.0 / 0.36);
+            // 画框正后方椭圆聚焦洗墙光池（随焦点照片画幅自动对准黄金照度焦心，凸显 3D 装裱画框与贴墙投影层次）
+            float2 focusCenter = float2(0.50 + tilt.x * 0.024 - swipe * 0.028, focusY + tilt.y * 0.016);
+            float2 focusVec = (uv - focusCenter) * float2(1.0 / (0.42 * focusSpread), 1.0 / 0.36);
             float focusPool = exp(-dot(focusVec, focusVec) * 1.48);
 
             // 极轻微的顶部空气柔和漫射（避免顶部天花交界生硬截断）
@@ -234,8 +238,8 @@ object MuseumMicroCementWallShader {
             // 4. 照片主色墙面自然漫反射（严格 <= 12%，仅柔和浸润画框四周受光微水泥区域）
             float bounceStrength = clamp(uPhotoBounceStrength, 0.0, 0.12);
             if (bounceStrength > 0.0005) {
-                float2 bounceCenter = float2(0.50 - swipe * 0.036 + tilt.x * 0.018, 0.49 + tilt.y * 0.014);
-                float2 bounceVec = (uv - bounceCenter) * float2(1.0 / 0.44, 1.0 / 0.34);
+                float2 bounceCenter = float2(0.50 - swipe * 0.036 + tilt.x * 0.018, focusY + 0.03 + tilt.y * 0.014);
+                float2 bounceVec = (uv - bounceCenter) * float2(1.0 / (0.44 * focusSpread), 1.0 / 0.34);
                 float bounceEnvelope = exp(-dot(bounceVec, bounceVec) * 1.55);
                 // 与轨道射灯受光区域耦合，像真实画作反光浸润哑光墙面
                 float wallBounceMask = bounceEnvelope * (0.45 + 0.55 * clamp(focusPool + trackCone * 0.5, 0.0, 1.0));
@@ -285,6 +289,8 @@ fun Modifier.museumMicroCementWallBackground(
     dimAmount: Float = 0f,
     spotlightIntensity: Float = 1.0f,
     isThermalGuard: Boolean = false,
+    focusCenterY: Float = 0.46f,
+    focusSpreadScale: Float = 1.0f,
 ): Modifier = composed {
     val shader = remember { MuseumMicroCementWallShader.createRuntimeShaderOrNull() }
     val brush = remember(shader) { shader?.let { ShaderBrush(it) } }
@@ -301,6 +307,8 @@ fun Modifier.museumMicroCementWallBackground(
     }
     val safeDim = if (dimAmount.isFinite()) dimAmount.coerceIn(0f, 0.65f) else 0f
     val safeSpotlight = if (spotlightIntensity.isFinite()) spotlightIntensity.coerceIn(0f, 1.35f) else 1.0f
+    val safeFocusCenterY = if (focusCenterY.isFinite()) focusCenterY.coerceIn(0.40f, 0.54f) else 0.46f
+    val safeFocusSpreadScale = if (focusSpreadScale.isFinite()) focusSpreadScale.coerceIn(0.88f, 1.22f) else 1.0f
     val safeBounceStrength = if (photoBounceTint.bounceRatio.isFinite()) {
         photoBounceTint.bounceRatio.coerceIn(0f, MuseumMicroCementWallShader.MAX_PHOTO_BOUNCE_RATIO)
     } else {
@@ -315,8 +323,8 @@ fun Modifier.museumMicroCementWallBackground(
                     MuseumMicroCementWallShader.FALLBACK_WALL_MID_COLOR,
                     MuseumMicroCementWallShader.FALLBACK_WALL_CORNER_COLOR,
                 ),
-                center = Offset(size.width * 0.50f, size.height * 0.44f),
-                radius = (size.maxDimension * 0.72f).coerceAtLeast(1f),
+                center = Offset(size.width * 0.50f, size.height * safeFocusCenterY),
+                radius = (size.maxDimension * 0.72f * safeFocusSpreadScale).coerceAtLeast(1f),
             )
         } else {
             null
@@ -339,6 +347,8 @@ fun Modifier.museumMicroCementWallBackground(
                 shader.setFloatUniform("uPhotoBounceStrength", safeBounceStrength)
                 shader.setFloatUniform("uDimAmount", safeDim)
                 shader.setFloatUniform("uSpotlightIntensity", safeSpotlight)
+                shader.setFloatUniform("uFocusCenterY", safeFocusCenterY)
+                shader.setFloatUniform("uFocusSpreadScale", safeFocusSpreadScale)
                 drawRect(brush = brush)
             } else if (fallbackBrush != null) {
                 drawRect(brush = fallbackBrush)

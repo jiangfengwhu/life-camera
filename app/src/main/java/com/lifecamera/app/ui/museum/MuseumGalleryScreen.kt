@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -457,13 +459,50 @@ fun MuseumGalleryScreen(
     }
     val isWallThermalGuard = !craftRenderBudget.enableGyroParallax
 
+    // 多画幅挂画光学焦心自适应：依据当前焦点照片自然画幅比例平滑对准 3600K 轨道射灯黄金照度焦心
+    val focusedPhotoDimensions = rememberPhotoNaturalDimensions(focusedRecord?.photoPath)
+    val focusedPhotoAspect = remember(focusedRecord?.id, focusedRecord?.stampText, focusedRecord?.sourceMediaUri, focusedPhotoDimensions) {
+        if (focusedRecord == null) {
+            GalleryEmptyStateContract.FRAME_ASPECT_RATIO
+        } else {
+            val fallback = MuseumFrameAspectContract.inferDefaultAspectRatio(
+                stampText = focusedRecord.stampText,
+                sourceMediaUri = focusedRecord.sourceMediaUri,
+            )
+            MuseumFrameAspectContract.resolveSafeAspectRatio(
+                widthPx = focusedPhotoDimensions?.widthPx ?: 0,
+                heightPx = focusedPhotoDimensions?.heightPx ?: 0,
+                fallbackAspect = fallback,
+            )
+        }
+    }
+    val focusedSpotlightSpec = remember(focusedPhotoAspect) {
+        MuseumArchitectureCraftContract.computeGalleryWallSpotlightFocus(
+            photoAspectRatio = focusedPhotoAspect,
+            slotOffset = 0f,
+        )
+    }
+    val spotlightFocusSpring = remember {
+        spring<Float>(dampingRatio = 0.88f, stiffness = 240f)
+    }
+    val animatedFocusCenterY by animateFloatAsState(
+        targetValue = focusedSpotlightSpec.focusCenterYNormalized,
+        animationSpec = spotlightFocusSpring,
+        label = "micro_cement_focus_center_y",
+    )
+    val animatedFocusSpreadScale by animateFloatAsState(
+        targetValue = focusedSpotlightSpec.focusConeSpreadScale,
+        animationSpec = spotlightFocusSpring,
+        label = "micro_cement_focus_spread_scale",
+    )
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
                 rootTopYInRoot = coords.positionInRoot().y
             }
-            // 当代摄影美术馆深炭灰微水泥展墙 + 顶部 3600K 轨道射灯 + 照片主色 <= 12% 自然漫反射（已彻底移除星空顶）
+            // 当代摄影美术馆深炭灰微水泥展墙 + 顶部 3600K 轨道射灯 + 多画幅黄金照度焦心 + 照片主色 <= 12% 自然漫反射（已彻底移除星空顶）
             .museumMicroCementWallBackground(
                 gyroTiltX = tiltX,
                 gyroTiltY = tiltY,
@@ -472,6 +511,8 @@ fun MuseumGalleryScreen(
                 dimAmount = dimAmount,
                 spotlightIntensity = if (memories.isEmpty()) 1.06f else 1.0f,
                 isThermalGuard = isWallThermalGuard,
+                focusCenterY = animatedFocusCenterY,
+                focusSpreadScale = animatedFocusSpreadScale,
             )
             // 三向手势物理方向仲裁（Initial 通道，带死区与夹角滞回，锁轴后同周期绝不串台）：
             // - 位移未超过 touchSlop 或尚处滞回灰区绝不消费事件，确保中央画框/铭牌/拉手 100% 灵敏点击；
@@ -673,6 +714,22 @@ fun MuseumGalleryScreen(
             darkroomProgress = albumDrawerFraction,
             cameraRevealProgress = cameraRevealProgress,
             maxRetreatShiftPx = with(density) { 12.dp.toPx() },
+        )
+
+        // 顶部极边缘极简建筑射灯轨道与 3600K 出光口微光斑（drawWithCache 零每帧分配，严守不遮挡状态栏时钟与眉标红线）
+        val trackLampApertureSpec = MuseumArchitectureCraftContract.computeTrackLampApertureSpec(
+            topSafeInsetDp = topSafeInsetDp,
+            canvasWidthDp = viewportWidthDp,
+            swipeOffset = smoothWallSwipeOffset,
+            gyroTiltX = tiltX,
+            enableDynamicLight = !isWallThermalGuard,
+        )
+        MuseumTopTrackLampApertureOverlay(
+            spec = trackLampApertureSpec,
+            visibilityAlpha = (topChromeAvoidance.alpha * (1f - dimAmount * 0.65f)).coerceIn(0f, 1f),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth(),
         )
 
         Column(
@@ -1075,6 +1132,7 @@ fun MuseumGalleryScreen(
                                         cardRotationYDeg = rotY,
                                         enableDynamicLight = craftRenderBudget.enableGyroParallax,
                                         photoAmbientArgb = slotAmbientArgb,
+                                        deckSlotOffset = delta,
                                     )
                                 }
 
@@ -1216,6 +1274,109 @@ fun MuseumGalleryScreen(
                 ),
         )
     }
+}
+
+/**
+ * 美术馆顶部极边缘极简建筑射灯轨道与 3600K 出光口微光斑层（`drawWithCache` 零每帧分配）：
+ * - 哑光阳极黑铝轨道细线居中收束于屏幕最顶边缘，避让系统状态栏时钟与左右眉标；
+ * - 极克制 3600K 暖白出光口微芒与灯杯高光微核，在 `THERMAL_GUARD` 下自动静态化零动态偏移；
+ * - 全程仅缓存不变画刷并在 `onDrawBehind` 内读取最新规格参数，零每帧对象分配、严格零文字。
+ */
+@Composable
+private fun MuseumTopTrackLampApertureOverlay(
+    spec: TrackLampApertureSpec,
+    visibilityAlpha: Float,
+    modifier: Modifier = Modifier,
+) {
+    val latestSpec by rememberUpdatedState(spec)
+    val latestVisibilityAlpha by rememberUpdatedState(visibilityAlpha.coerceIn(0f, 1f))
+    val railColor = remember { Color(MuseumArchitectureCraftContract.TRACK_RAIL_ANODIZED_ARGB) }
+    val railSheenColor = remember { Color(MuseumArchitectureCraftContract.TRACK_RAIL_EDGE_SHEEN_ARGB) }
+    val lampCoreColor = remember { Color(MuseumArchitectureCraftContract.TRACK_LAMP_3600K_CORE_ARGB) }
+    val lampHaloColor = remember { Color(MuseumArchitectureCraftContract.TRACK_LAMP_3600K_HALO_ARGB) }
+
+    Spacer(
+        modifier = modifier
+            .height(spec.overlayHeightDp.dp)
+            .drawWithCache {
+                val apertureRadiusPx = latestSpec.apertureRadiusDp.dp.toPx().coerceAtLeast(1f)
+                val coreRadiusPx = latestSpec.coreRadiusDp.dp.toPx().coerceAtLeast(1f)
+                val cachedHaloBrush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to lampCoreColor,
+                        0.28f to lampHaloColor.copy(alpha = 0.62f),
+                        0.68f to lampHaloColor.copy(alpha = 0.14f),
+                        1.00f to Color.Transparent,
+                    ),
+                    center = Offset.Zero,
+                    radius = apertureRadiusPx,
+                )
+                val cachedCoreBrush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to lampCoreColor,
+                        0.55f to lampCoreColor.copy(alpha = 0.35f),
+                        1.00f to Color.Transparent,
+                    ),
+                    center = Offset.Zero,
+                    radius = coreRadiusPx,
+                )
+                val railStrokePx = latestSpec.railThicknessDp.dp.toPx()
+                val sheenStrokePx = 0.55.dp.toPx()
+
+                onDrawBehind {
+                    val vis = latestVisibilityAlpha
+                    if (vis <= 0.01f) return@onDrawBehind
+
+                    val active = latestSpec
+                    val railY = active.railTopYDp.dp.toPx()
+                    val railStartX = active.railStartXDp.dp.toPx()
+                    val railEndX = active.railEndXDp.dp.toPx()
+                    val apertureCx = active.apertureCenterXDp.dp.toPx()
+                    val apertureCy = active.apertureCenterYDp.dp.toPx()
+
+                    // 1. 极克制哑光阳极黑铝轨道细线与下方极微金属折边微光
+                    drawLine(
+                        color = railColor.copy(alpha = active.railAlpha * vis),
+                        start = Offset(railStartX, railY),
+                        end = Offset(railEndX, railY),
+                        strokeWidth = railStrokePx,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = railSheenColor.copy(alpha = active.railAlpha * 0.45f * vis),
+                        start = Offset(railStartX + 10.dp.toPx(), railY + railStrokePx * 0.7f),
+                        end = Offset(railEndX - 10.dp.toPx(), railY + railStrokePx * 0.7f),
+                        strokeWidth = sheenStrokePx,
+                        cap = StrokeCap.Round,
+                    )
+
+                    // 2. 3600K 射灯出光口微光斑（复用缓存 RadialGradient + 平移变换，零每帧分配）
+                    val haloAlpha = (active.apertureAlpha * vis).coerceIn(0f, 0.20f)
+                    withTransform({
+                        translate(left = apertureCx, top = apertureCy)
+                        scale(scaleX = 1.38f, scaleY = 0.72f, pivot = Offset.Zero)
+                    }) {
+                        drawCircle(
+                            brush = cachedHaloBrush,
+                            radius = apertureRadiusPx,
+                            center = Offset.Zero,
+                            alpha = haloAlpha,
+                        )
+                    }
+                    withTransform({
+                        translate(left = apertureCx, top = apertureCy)
+                        scale(scaleX = 1.20f, scaleY = 0.56f, pivot = Offset.Zero)
+                    }) {
+                        drawCircle(
+                            brush = cachedCoreBrush,
+                            radius = coreRadiusPx,
+                            center = Offset.Zero,
+                            alpha = (haloAlpha * 1.45f).coerceIn(0f, 0.26f),
+                        )
+                    }
+                }
+            },
+    )
 }
 
 /**

@@ -311,6 +311,7 @@ fun MuseumArtworkFrame(
     cardRotationYDeg: Float = 0f,
     enableDynamicLight: Boolean = true,
     photoAmbientArgb: Int? = null,
+    deckSlotOffset: Float = 0f,
 ) {
     val outerFrameDp = ArtworkFrameProportions.OUTER_FRAME_DP.dp
     val brassFilletDp = ArtworkFrameProportions.BRASS_FILLET_DP.dp
@@ -462,8 +463,13 @@ fun MuseumArtworkFrame(
         cardRotationYDeg = cardRotationYDeg,
         enableDynamicLight = enableDynamicLight,
     )
+    val spotlightFocusSpec = MuseumArchitectureCraftContract.computeGalleryWallSpotlightFocus(
+        photoAspectRatio = frameAspectRatio,
+        slotOffset = deckSlotOffset,
+    )
     val latestMatBevelLighting by rememberUpdatedState(matBevelLighting)
     val latestWallShadowSpec by rememberUpdatedState(wallShadowSpec)
+    val latestSpotlightFocusSpec by rememberUpdatedState(spotlightFocusSpec)
     val effectiveLightX = coupledLight.lightX
     val effectiveLightY = coupledLight.lightY
 
@@ -529,33 +535,41 @@ fun MuseumArtworkFrame(
 
                 onDrawBehind {
                     val shadowSpec = latestWallShadowSpec
+                    val focusDepthSpec = latestSpotlightFocusSpec
                     val castShiftX = shadowSpec.castOffsetXDp.dp.toPx()
                     val castShiftY = shadowSpec.castOffsetYDp.dp.toPx()
-                    val castSpreadX = shadowSpec.castSpreadXDp.dp.toPx()
-                    val castSpreadY = shadowSpec.castSpreadYDp.dp.toPx()
+                    val castSpreadX = (shadowSpec.castSpreadXDp * focusDepthSpec.sideCardCastSpreadMultiplier).dp.toPx()
+                    val castSpreadY = (shadowSpec.castSpreadYDp * focusDepthSpec.sideCardCastSpreadMultiplier).dp.toPx()
                     val aoShiftX = shadowSpec.aoOffsetXDp.dp.toPx()
                     val aoShiftY = shadowSpec.aoOffsetYDp.dp.toPx()
-                    val aoSpread = shadowSpec.aoSpreadDp.dp.toPx()
+                    val aoSpread = (shadowSpec.aoSpreadDp * (1f + (focusDepthSpec.sideCardCastSpreadMultiplier - 1f) * 0.45f)).dp.toPx()
                     val aoCornerPx = shadowSpec.aoCornerRadiusDp.dp.toPx()
                     val castCornerBasePx = shadowSpec.castCornerRadiusDp.dp.toPx()
+                    val effectiveAoAlpha = (shadowSpec.aoAlpha * focusDepthSpec.sideCardAoAttenuation).coerceIn(0f, 1f)
+                    val effectiveCastAlpha = (shadowSpec.castAlpha * focusDepthSpec.sideCardCastAlphaAttenuation).coerceIn(0f, 1f)
 
-                    // 1A. 随顶部轨道射灯与陀螺仪倾角偏移的大范围椭圆柔焦投射影（0.94f 处完全透明）
+                    // 1A. 随顶部轨道射灯与陀螺仪倾角偏移的大范围椭圆柔焦投射影（0.94f 处完全透明，退远侧卡自然柔化衰减）
                     val ambientCx = w * 0.5f + castShiftX * 0.78f
                     val ambientCy = h * 0.55f + castShiftY * 0.92f
                     withTransform({
                         translate(left = ambientCx, top = ambientCy)
-                        scale(scaleX = 1f, scaleY = ambientScaleY, pivot = Offset.Zero)
+                        scale(
+                            scaleX = focusDepthSpec.sideCardCastSpreadMultiplier,
+                            scaleY = ambientScaleY * focusDepthSpec.sideCardCastSpreadMultiplier,
+                            pivot = Offset.Zero,
+                        )
                     }) {
                         drawCircle(
                             brush = cachedAmbientBrush,
                             radius = ambientRx,
                             center = Offset.Zero,
+                            alpha = focusDepthSpec.sideCardCastAlphaAttenuation,
                         )
                     }
 
                     // 1B. 多层次二次平滑衰减的顶部射灯向下柔焦投射影（呈现真实美术馆挂画墙面投影）
                     val softLayers = shadowSpec.castSoftLayers.coerceAtLeast(1)
-                    val layerAlphaScale = (shadowSpec.castAlpha / 0.34f).coerceIn(0.65f, 1.35f)
+                    val layerAlphaScale = (effectiveCastAlpha / 0.34f).coerceIn(0.35f, 1.35f)
                     for (layer in softLayers downTo 1) {
                         val t = layer / softLayers.toFloat()
                         val spreadX = t * castSpreadX
@@ -574,9 +588,9 @@ fun MuseumArtworkFrame(
                         )
                     }
 
-                    // 1C. 紧贴画框四边与底缘的深邃短距贴墙 AO 接触影（消除任何“悬空感”）
+                    // 1C. 紧贴画框四边与底缘的深邃短距贴墙 AO 接触影（消除任何“悬空感”，退远侧卡平滑柔和衰减）
                     drawRoundRect(
-                        color = cachedAoColor.copy(alpha = shadowSpec.aoAlpha),
+                        color = cachedAoColor.copy(alpha = effectiveAoAlpha),
                         topLeft = Offset(
                             x = aoShiftX - aoSpread * 0.46f,
                             y = aoShiftY - aoSpread * 0.22f,
