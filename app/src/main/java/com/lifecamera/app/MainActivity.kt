@@ -1,11 +1,14 @@
 package com.lifecamera.app
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -39,10 +42,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -68,6 +73,7 @@ import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.album.DarkroomContactSheetDrawer
 import com.lifecamera.app.ui.camera.CameraFormMode
 import com.lifecamera.app.ui.camera.CameraSurfaceOwner
+import com.lifecamera.app.ui.camera.CameraWarmupAndHandoffContract
 import com.lifecamera.app.ui.camera.DualFormCameraHost
 import com.lifecamera.app.ui.camera.DualFormCollapsedContract
 import com.lifecamera.app.ui.camera.TwoStagePullDownContract
@@ -156,6 +162,9 @@ fun LifeCameraRoot() {
     var store by remember { mutableStateOf(PersistedStore()) }
     val tactile = remember { TactileEngine(context) }
     val cameraSession = rememberCameraHardwareSession(context)
+    var isAppForeground by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
 
     // 两阶段可撤销删除状态与取消安全的 IO 提交作用域（退后台/销毁时仍确保落盘零悬空）
     var pendingDeletion by remember { mutableStateOf<PendingExhibitDeletion?>(null) }
@@ -235,11 +244,23 @@ fun LifeCameraRoot() {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
+                    isAppForeground = true
+                    val grantedNow = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.CAMERA,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (cameraSession.hasCameraPermission != grantedNow) {
+                        cameraSession.hasCameraPermission = grantedNow
+                    }
                     tactile.onResume()
                     tactile.refreshAudioEnvironment()
                 }
-                Lifecycle.Event.ON_PAUSE -> tactile.onPause()
+                Lifecycle.Event.ON_PAUSE -> {
+                    isAppForeground = false
+                    tactile.onPause()
+                }
                 Lifecycle.Event.ON_STOP -> {
+                    isAppForeground = false
                     tactile.onPause()
                     commitPendingDeletionNow()
                 }
@@ -322,6 +343,19 @@ fun LifeCameraRoot() {
             controller.isAppearanceLightNavigationBars = !appearance.useLightNavigationBarIcons
         }
         onDispose { }
+    }
+
+    // 首页首帧绘制完成后的空闲静默预热：仅在已获相机权限且前台活跃时静默唤醒 ProcessCameraProvider，绝不阻塞首帧、绝不弹窗
+    LaunchedEffect(cameraSession, isAppForeground, cameraSession.hasCameraPermission) {
+        if (!isAppForeground || !cameraSession.hasCameraPermission) return@LaunchedEffect
+        withFrameNanos { }
+        delay(180L)
+        if (isAppForeground && cameraSession.hasCameraPermission) {
+            cameraSession.prewarmProviderAsync(
+                context = context,
+                isAppForeground = true,
+            )
+        }
     }
 
     // 单一共享活 Surface 绑定门控：下拉跟手、PICO 与 PRO 形态切换全程维持 SHARED 令牌
@@ -956,6 +990,25 @@ fun LifeCameraRoot() {
                                 } else if (currentPico > 0f || deltaPx > 0f) {
                                     // 第一段下拉：从主照片墙展开半屏朱红 Pico Cam
                                     val rawNext = currentPico + deltaPx / pullRangePx
+                                    val clampedPullProgress = rawNext.coerceIn(0f, 1f)
+                                    // 顶部下拉手势达 8% 意图阈值时即刻静默预热相机 Provider（已就绪时为零成本幂等空操作）
+                                    if (CameraWarmupAndHandoffContract.shouldTriggerGestureIntentPrewarm(clampedPullProgress) &&
+                                        cameraSession.hasCameraPermission &&
+                                        isAppForeground &&
+                                        CameraWarmupAndHandoffContract.shouldTriggerPrewarm(
+                                            state = cameraSession.warmupState,
+                                            hasCameraPermission = cameraSession.hasCameraPermission,
+                                            isAppForeground = isAppForeground,
+                                            nowMs = SystemClock.elapsedRealtime(),
+                                        )
+                                    ) {
+                                        scope.launch {
+                                            cameraSession.prewarmProviderAsync(
+                                                context = context,
+                                                isAppForeground = isAppForeground,
+                                            )
+                                        }
+                                    }
                                     if (rawNext > 1f) {
                                         val overflowPx = (rawNext - 1f) * pullRangePx
                                         val nextStage2Dp = (overflowPx / screenDensity).coerceAtLeast(0f)

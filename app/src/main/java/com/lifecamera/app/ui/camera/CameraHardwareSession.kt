@@ -54,7 +54,9 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -388,6 +390,23 @@ class CameraHardwareSession(
     var lastSecondaryPreviewBitmap by mutableStateOf<Bitmap?>(null)
         private set
 
+    /** 相机 `ProcessCameraProvider` 冷启动静默预热状态机（由 [CameraWarmupAndHandoffContract] 驱动）。 */
+    var warmupState by mutableStateOf(
+        CameraWarmupState(
+            phase = if (prewarmedProviderRef.get() != null) CameraWarmupPhase.READY else CameraWarmupPhase.COLD,
+            hasCameraPermission = initialHasPermission,
+        ),
+    )
+        private set
+
+    /** 切镜与重建视觉交接状态机（由 [CameraWarmupAndHandoffContract] 驱动）。 */
+    var handoffState by mutableStateOf(LensSwitchHandoffState())
+        private set
+
+    /** 当前主取景器 `PreviewView.previewStreamState` 是否已进入 `STREAMING` 实时帧流。 */
+    var isPreviewStreaming by mutableStateOf(false)
+        private set
+
     private var boundCamera: Camera? = null
     private var boundSecondaryCamera: Camera? = null
     private var imageCapture: ImageCapture? = null
@@ -441,6 +460,9 @@ class CameraHardwareSession(
             boundSecondaryCamera = null
             secondaryImageCapture = null
         }
+        if (boundOwner != CameraSurfaceOwner.NONE && hasCameraPermission) {
+            beginLensSwitchHandoff(currentLensId())
+        }
     }
 
     fun updateDualCameraEnabled(enabled: Boolean) {
@@ -450,6 +472,9 @@ class CameraHardwareSession(
             isCapturingDualStageTwo = false
             boundSecondaryCamera = null
             secondaryImageCapture = null
+        }
+        if (boundOwner != CameraSurfaceOwner.NONE && hasCameraPermission) {
+            beginLensSwitchHandoff(currentLensId())
         }
     }
 
@@ -476,6 +501,9 @@ class CameraHardwareSession(
     fun swapDualPrimarySecondary() {
         useFrontCamera = !useFrontCamera
         dualSwapGeneration++
+        if (boundOwner != CameraSurfaceOwner.NONE && hasCameraPermission) {
+            beginLensSwitchHandoff(currentLensId())
+        }
     }
 
     val currentStyle: FilmStyle
@@ -581,6 +609,167 @@ class CameraHardwareSession(
 
     fun toggleLens() {
         useFrontCamera = !useFrontCamera
+        if (boundOwner != CameraSurfaceOwner.NONE && hasCameraPermission) {
+            beginLensSwitchHandoff(currentLensId())
+        }
+    }
+
+    /** 生成当前镜头与双摄组合标识，供切镜光学帘交接状态机追踪。 */
+    fun currentLensId(): String {
+        val modePart = if (dualCameraEnabled) "dual" else "single"
+        val facingPart = if (useFrontCamera) "front" else "back"
+        return "${modePart}_${facingPart}"
+    }
+
+    /**
+     * 静默异步预热进程级 `ProcessCameraProvider`：
+     * - 严格经 [CameraWarmupAndHandoffContract.shouldTriggerPrewarm] 门控（无权限或退后台零弹窗、零异常）；
+     * - 通过 [runSuspendCatching] 严格放行 `CancellationException`，被取消时安全回退避免状态卡死在 `WARMING`；
+     * - 预热完成后缓存实例供 [bindSurface] 零等待直接复用。
+     */
+    suspend fun prewarmProviderAsync(
+        context: Context,
+        isAppForeground: Boolean,
+        nowMs: Long = monotonicNowMs(),
+    ): Boolean {
+        if (!hasCameraPermission || !isAppForeground) {
+            if (!hasCameraPermission && warmupState.hasCameraPermission) {
+                warmupState = warmupState.copy(hasCameraPermission = false)
+            }
+            return false
+        }
+        val cached = prewarmedProviderRef.get()
+        if (cached != null) {
+            if (warmupState.phase != CameraWarmupPhase.READY || !warmupState.hasCameraPermission) {
+                warmupState = CameraWarmupAndHandoffContract.markReady(
+                    state = warmupState,
+                    hasCameraPermission = true,
+                    nowMs = nowMs,
+                )
+            }
+            return true
+        }
+        if (!CameraWarmupAndHandoffContract.shouldTriggerPrewarm(
+                state = warmupState,
+                hasCameraPermission = hasCameraPermission,
+                isAppForeground = isAppForeground,
+                nowMs = nowMs,
+            )
+        ) {
+            return false
+        }
+
+        warmupState = CameraWarmupAndHandoffContract.markWarming(
+            state = warmupState,
+            hasCameraPermission = true,
+            nowMs = nowMs,
+        )
+        val appContext = context.applicationContext ?: context
+        return try {
+            val result = runSuspendCatching {
+                awaitCameraProvider(appContext)
+            }
+            val provider = result.getOrNull()
+            val doneMs = monotonicNowMs()
+            if (provider != null) {
+                prewarmedProviderRef.set(provider)
+                warmupState = CameraWarmupAndHandoffContract.markReady(
+                    state = warmupState,
+                    hasCameraPermission = hasCameraPermission,
+                    nowMs = doneMs,
+                )
+                true
+            } else {
+                warmupState = CameraWarmupAndHandoffContract.markFailed(
+                    state = warmupState,
+                    hasCameraPermission = hasCameraPermission,
+                    nowMs = doneMs,
+                )
+                false
+            }
+        } finally {
+            if (warmupState.phase == CameraWarmupPhase.WARMING) {
+                warmupState = CameraWarmupAndHandoffContract.recoverFromCancellation(
+                    state = warmupState,
+                    hasCameraPermission = hasCameraPermission,
+                )
+            }
+        }
+    }
+
+    private suspend fun awaitCameraProvider(appContext: Context): ProcessCameraProvider =
+        suspendCancellableCoroutine { cont ->
+            val future = ProcessCameraProvider.getInstance(appContext)
+            val executor = ContextCompat.getMainExecutor(appContext)
+            future.addListener(
+                {
+                    if (!cont.isActive) return@addListener
+                    try {
+                        cont.resume(future.get())
+                    } catch (t: Throwable) {
+                        cont.resumeWithException(t)
+                    }
+                },
+                executor,
+            )
+        }
+
+    /**
+     * 拉起切镜/重建 `#010102` 纯黑光学快门帘，遮蔽 Surface 重建瞬间的绿帧与半帧拉伸伪影。
+     */
+    fun beginLensSwitchHandoff(
+        targetLensId: String = currentLensId(),
+        nowMs: Long = monotonicNowMs(),
+    ) {
+        if (!hasCameraPermission) return
+        isPreviewStreaming = false
+        handoffState = CameraWarmupAndHandoffContract.beginHandoff(
+            targetLensId = targetLensId,
+            nowMs = nowMs,
+        )
+    }
+
+    /**
+     * 响应主取景器 `PreviewView.previewStreamState` 实时变化并在满足最小稳定窗时锁定首帧。
+     */
+    fun onPreviewStreamStateChanged(
+        streamState: PreviewView.StreamState,
+        nowMs: Long = monotonicNowMs(),
+    ) {
+        val streaming = streamState == PreviewView.StreamState.STREAMING
+        isPreviewStreaming = streaming
+        if (handoffState.phase == LensSwitchHandoffPhase.SWITCHING_CURTAIN &&
+            CameraWarmupAndHandoffContract.shouldReleaseHandoffCurtain(
+                state = handoffState,
+                isStreamStreaming = streaming,
+                nowMs = nowMs,
+            )
+        ) {
+            handoffState = CameraWarmupAndHandoffContract.markFirstFrameLocked(handoffState)
+        }
+    }
+
+    /**
+     * 评估当前光学快门帘是否已满足释放条件（首帧 `STREAMING` + 110ms 最小稳定窗，或 1.4s 兜底超时）。
+     */
+    fun evaluateHandoffCurtainRelease(nowMs: Long = monotonicNowMs()): Boolean {
+        if (handoffState.phase != LensSwitchHandoffPhase.SWITCHING_CURTAIN) return true
+        val shouldRelease = CameraWarmupAndHandoffContract.shouldReleaseHandoffCurtain(
+            state = handoffState,
+            isStreamStreaming = isPreviewStreaming,
+            nowMs = nowMs,
+        )
+        if (shouldRelease) {
+            handoffState = CameraWarmupAndHandoffContract.markFirstFrameLocked(handoffState)
+        }
+        return shouldRelease
+    }
+
+    /**
+     * 光学快门帘物理弹簧完全收起后复位至正常实时取景态。
+     */
+    fun settleHandoffToLive() {
+        handoffState = CameraWarmupAndHandoffContract.settleToLive(handoffState)
     }
 
     fun toggleManualMode() {
@@ -993,6 +1182,22 @@ class CameraHardwareSession(
 
         lastKnownCacheDir = context.cacheDir
         val token = bindingGuard.nextGeneration()
+
+        // 优先零等待复用已预热就绪的 ProcessCameraProvider，同时完整保留世代护盾与双摄降级契约
+        val prewarmedProvider = prewarmedProviderRef.get()
+        if (prewarmedProvider != null) {
+            bindWithProvider(
+                provider = prewarmedProvider,
+                token = token,
+                owner = owner,
+                context = context,
+                lifecycleOwner = lifecycleOwner,
+                previewView = previewView,
+                secondaryPreviewView = secondaryPreviewView,
+            )
+            return
+        }
+
         val providerFuture = ProcessCameraProvider.getInstance(context)
         val executor = ContextCompat.getMainExecutor(context)
 
@@ -1002,158 +1207,21 @@ class CameraHardwareSession(
             }
             try {
                 val provider = providerFuture.get()
-                val hasBackCamera = runCatching {
-                    provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
-                }.getOrDefault(false)
-                val hasFrontCamera = runCatching {
-                    provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
-                }.getOrDefault(false)
-                val primarySelector = when {
-                    useFrontCamera && hasFrontCamera -> CameraSelector.DEFAULT_FRONT_CAMERA
-                    !useFrontCamera && hasBackCamera -> CameraSelector.DEFAULT_BACK_CAMERA
-                    hasBackCamera -> CameraSelector.DEFAULT_BACK_CAMERA
-                    hasFrontCamera -> CameraSelector.DEFAULT_FRONT_CAMERA
-                    useFrontCamera -> CameraSelector.DEFAULT_FRONT_CAMERA
-                    else -> CameraSelector.DEFAULT_BACK_CAMERA
-                }
-                val captureRotation = targetSurfaceRotation
-
-                // 尝试模式 A：CONCURRENT_LIVE 真并发双摄（经 DualCameraResilienceContract 仲裁三态策略）
-                if (dualCameraEnabled && secondaryPreviewView != null) {
-                    val concurrentPair = findFrontBackConcurrentSelectors(context, provider)
-                    val initialStrategy = DualCameraResilienceContract.resolveDualCaptureStrategy(
-                        hasFrontCamera = hasFrontCamera,
-                        hasBackCamera = hasBackCamera,
-                        supportsConcurrent = concurrentPair != null,
-                        lastBindFailed = lastConcurrentBindFailed,
-                    )
-                    dualCaptureCapability = initialStrategy
-
-                    if (initialStrategy == DualCaptureCapability.CONCURRENT_LIVE && concurrentPair != null) {
-                        val (backSelector, frontSelector) = concurrentPair
-                        val concPrimarySel = if (useFrontCamera) frontSelector else backSelector
-                        val concSecondarySel = if (useFrontCamera) backSelector else frontSelector
-                        val boundConcurrent = runCatching {
-                            val resSelector = ResolutionSelector.Builder()
-                                .setResolutionStrategy(
-                                    ResolutionStrategy(
-                                        Size(
-                                            DualCameraContract.CONCURRENT_MAX_WIDTH,
-                                            DualCameraContract.CONCURRENT_MAX_HEIGHT,
-                                        ),
-                                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
-                                    ),
-                                )
-                                .build()
-
-                            val primaryPreview = Preview.Builder()
-                                .setResolutionSelector(resSelector)
-                                .build()
-                                .also { it.surfaceProvider = previewView.surfaceProvider }
-                            val primaryCap = ImageCapture.Builder()
-                                .setResolutionSelector(resSelector)
-                                .setTargetRotation(captureRotation)
-                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                                .setFlashMode(
-                                    if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF,
-                                )
-                                .build()
-
-                            val secondaryPreview = Preview.Builder()
-                                .setResolutionSelector(resSelector)
-                                .build()
-                                .also { it.surfaceProvider = secondaryPreviewView.surfaceProvider }
-                            val secondaryCap = ImageCapture.Builder()
-                                .setResolutionSelector(resSelector)
-                                .setTargetRotation(captureRotation)
-                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                                .setFlashMode(ImageCapture.FLASH_MODE_OFF)
-                                .build()
-
-                            val primaryGroup = UseCaseGroup.Builder()
-                                .addUseCase(primaryPreview)
-                                .addUseCase(primaryCap)
-                                .build()
-                            val secondaryGroup = UseCaseGroup.Builder()
-                                .addUseCase(secondaryPreview)
-                                .addUseCase(secondaryCap)
-                                .build()
-
-                            val primaryConfig = ConcurrentCamera.SingleCameraConfig(
-                                concPrimarySel,
-                                primaryGroup,
-                                lifecycleOwner,
-                            )
-                            val secondaryConfig = ConcurrentCamera.SingleCameraConfig(
-                                concSecondarySel,
-                                secondaryGroup,
-                                lifecycleOwner,
-                            )
-
-                            provider.unbindAll()
-                            val concurrentCamera = provider.bindToLifecycle(listOf(primaryConfig, secondaryConfig))
-                            val cams = concurrentCamera.cameras
-                            val pCam = cams.getOrNull(0)
-                            val sCam = cams.getOrNull(1)
-                            if (pCam != null && sCam != null) {
-                                boundProvider = provider
-                                boundCamera = pCam
-                                boundSecondaryCamera = sCam
-                                imageCapture = primaryCap
-                                secondaryImageCapture = secondaryCap
-                                boundOwner = owner
-                                cameraAvailable = true
-                                lastConcurrentBindFailed = false
-                                dualCaptureCapability = DualCaptureCapability.CONCURRENT_LIVE
-                                dualCaptureMode = DualCaptureMode.HARDWARE_CONCURRENT
-                                applyBoundCameraCapabilities(pCam)
-                                true
-                            } else {
-                                false
-                            }
-                        }.getOrDefault(false)
-
-                        if (boundConcurrent) {
-                            return@addListener
-                        }
-                        // 并发绑定抛出异常：记录异常标记并无缝自愈回退两段式智能捕捉
-                        lastConcurrentBindFailed = true
-                        dualCaptureCapability = DualCameraResilienceContract.resolveDualCaptureStrategy(
-                            hasFrontCamera = hasFrontCamera,
-                            hasBackCamera = hasBackCamera,
-                            supportsConcurrent = true,
-                            lastBindFailed = true,
-                        )
-                    }
-                    // 硬件不支持并发、绑定异常或仅单摄可用：无缝优雅降级
-                    dualCaptureMode = DualCaptureMode.DUAL_STAGE_SMART_CAPTURE
-                    boundSecondaryCamera = null
-                    secondaryImageCapture = null
-                } else {
-                    boundSecondaryCamera = null
-                    secondaryImageCapture = null
-                }
-
-                // 单路主摄绑定（普通模式、DUAL_STAGE_SMART_CAPTURE 降级取景期与 SINGLE_FALLBACK 单摄兜底）
-                val preview = Preview.Builder().build().also {
-                    it.surfaceProvider = previewView.surfaceProvider
-                }
-                val capture = ImageCapture.Builder()
-                    .setTargetRotation(captureRotation)
-                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                    .setFlashMode(
-                        if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
-                    )
-                    .build()
-
-                provider.unbindAll()
-                val cam = provider.bindToLifecycle(lifecycleOwner, primarySelector, preview, capture)
-                boundProvider = provider
-                boundCamera = cam
-                imageCapture = capture
-                boundOwner = owner
-                cameraAvailable = true
-                applyBoundCameraCapabilities(cam)
+                prewarmedProviderRef.set(provider)
+                warmupState = CameraWarmupAndHandoffContract.markReady(
+                    state = warmupState,
+                    hasCameraPermission = hasCameraPermission,
+                    nowMs = monotonicNowMs(),
+                )
+                bindWithProvider(
+                    provider = provider,
+                    token = token,
+                    owner = owner,
+                    context = context,
+                    lifecycleOwner = lifecycleOwner,
+                    previewView = previewView,
+                    secondaryPreviewView = secondaryPreviewView,
+                )
             } catch (_: Throwable) {
                 cameraAvailable = false
                 boundCamera = null
@@ -1165,6 +1233,183 @@ class CameraHardwareSession(
                 }
             }
         }, executor)
+    }
+
+    private fun bindWithProvider(
+        provider: ProcessCameraProvider,
+        token: Long,
+        owner: CameraSurfaceOwner,
+        context: Context,
+        lifecycleOwner: LifecycleOwner,
+        previewView: PreviewView,
+        secondaryPreviewView: PreviewView?,
+    ) {
+        if (!bindingGuard.shouldAcceptCallback(token, owner, activeSurfaceOwner)) {
+            return
+        }
+        try {
+            val hasBackCamera = runCatching {
+                provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)
+            }.getOrDefault(false)
+            val hasFrontCamera = runCatching {
+                provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
+            }.getOrDefault(false)
+            val primarySelector = when {
+                useFrontCamera && hasFrontCamera -> CameraSelector.DEFAULT_FRONT_CAMERA
+                !useFrontCamera && hasBackCamera -> CameraSelector.DEFAULT_BACK_CAMERA
+                hasBackCamera -> CameraSelector.DEFAULT_BACK_CAMERA
+                hasFrontCamera -> CameraSelector.DEFAULT_FRONT_CAMERA
+                useFrontCamera -> CameraSelector.DEFAULT_FRONT_CAMERA
+                else -> CameraSelector.DEFAULT_BACK_CAMERA
+            }
+            val captureRotation = targetSurfaceRotation
+
+            // 尝试模式 A：CONCURRENT_LIVE 真并发双摄（经 DualCameraResilienceContract 仲裁三态策略）
+            if (dualCameraEnabled && secondaryPreviewView != null) {
+                val concurrentPair = findFrontBackConcurrentSelectors(context, provider)
+                val initialStrategy = DualCameraResilienceContract.resolveDualCaptureStrategy(
+                    hasFrontCamera = hasFrontCamera,
+                    hasBackCamera = hasBackCamera,
+                    supportsConcurrent = concurrentPair != null,
+                    lastBindFailed = lastConcurrentBindFailed,
+                )
+                dualCaptureCapability = initialStrategy
+
+                if (initialStrategy == DualCaptureCapability.CONCURRENT_LIVE && concurrentPair != null) {
+                    val (backSelector, frontSelector) = concurrentPair
+                    val concPrimarySel = if (useFrontCamera) frontSelector else backSelector
+                    val concSecondarySel = if (useFrontCamera) backSelector else frontSelector
+                    val boundConcurrent = runCatching {
+                        val resSelector = ResolutionSelector.Builder()
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    Size(
+                                        DualCameraContract.CONCURRENT_MAX_WIDTH,
+                                        DualCameraContract.CONCURRENT_MAX_HEIGHT,
+                                    ),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                                ),
+                            )
+                            .build()
+
+                        val primaryPreview = Preview.Builder()
+                            .setResolutionSelector(resSelector)
+                            .build()
+                            .also { it.surfaceProvider = previewView.surfaceProvider }
+                        val primaryCap = ImageCapture.Builder()
+                            .setResolutionSelector(resSelector)
+                            .setTargetRotation(captureRotation)
+                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                            .setFlashMode(
+                                if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF,
+                            )
+                            .build()
+
+                        val secondaryPreview = Preview.Builder()
+                            .setResolutionSelector(resSelector)
+                            .build()
+                            .also { it.surfaceProvider = secondaryPreviewView.surfaceProvider }
+                        val secondaryCap = ImageCapture.Builder()
+                            .setResolutionSelector(resSelector)
+                            .setTargetRotation(captureRotation)
+                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                            .setFlashMode(ImageCapture.FLASH_MODE_OFF)
+                            .build()
+
+                        val primaryGroup = UseCaseGroup.Builder()
+                            .addUseCase(primaryPreview)
+                            .addUseCase(primaryCap)
+                            .build()
+                        val secondaryGroup = UseCaseGroup.Builder()
+                            .addUseCase(secondaryPreview)
+                            .addUseCase(secondaryCap)
+                            .build()
+
+                        val primaryConfig = ConcurrentCamera.SingleCameraConfig(
+                            concPrimarySel,
+                            primaryGroup,
+                            lifecycleOwner,
+                        )
+                        val secondaryConfig = ConcurrentCamera.SingleCameraConfig(
+                            concSecondarySel,
+                            secondaryGroup,
+                            lifecycleOwner,
+                        )
+
+                        provider.unbindAll()
+                        val concurrentCamera = provider.bindToLifecycle(listOf(primaryConfig, secondaryConfig))
+                        val cams = concurrentCamera.cameras
+                        val pCam = cams.getOrNull(0)
+                        val sCam = cams.getOrNull(1)
+                        if (pCam != null && sCam != null) {
+                            boundProvider = provider
+                            boundCamera = pCam
+                            boundSecondaryCamera = sCam
+                            imageCapture = primaryCap
+                            secondaryImageCapture = secondaryCap
+                            boundOwner = owner
+                            cameraAvailable = true
+                            lastConcurrentBindFailed = false
+                            dualCaptureCapability = DualCaptureCapability.CONCURRENT_LIVE
+                            dualCaptureMode = DualCaptureMode.HARDWARE_CONCURRENT
+                            applyBoundCameraCapabilities(pCam)
+                            true
+                        } else {
+                            false
+                        }
+                    }.getOrDefault(false)
+
+                    if (boundConcurrent) {
+                        return
+                    }
+                    // 并发绑定抛出异常：记录异常标记并无缝自愈回退两段式智能捕捉
+                    lastConcurrentBindFailed = true
+                    dualCaptureCapability = DualCameraResilienceContract.resolveDualCaptureStrategy(
+                        hasFrontCamera = hasFrontCamera,
+                        hasBackCamera = hasBackCamera,
+                        supportsConcurrent = true,
+                        lastBindFailed = true,
+                    )
+                }
+                // 硬件不支持并发、绑定异常或仅单摄可用：无缝优雅降级
+                dualCaptureMode = DualCaptureMode.DUAL_STAGE_SMART_CAPTURE
+                boundSecondaryCamera = null
+                secondaryImageCapture = null
+            } else {
+                boundSecondaryCamera = null
+                secondaryImageCapture = null
+            }
+
+            // 单路主摄绑定（普通模式、DUAL_STAGE_SMART_CAPTURE 降级取景期与 SINGLE_FALLBACK 单摄兜底）
+            val preview = Preview.Builder().build().also {
+                it.surfaceProvider = previewView.surfaceProvider
+            }
+            val capture = ImageCapture.Builder()
+                .setTargetRotation(captureRotation)
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                .setFlashMode(
+                    if (flashEnabled) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+                )
+                .build()
+
+            provider.unbindAll()
+            val cam = provider.bindToLifecycle(lifecycleOwner, primarySelector, preview, capture)
+            boundProvider = provider
+            boundCamera = cam
+            imageCapture = capture
+            boundOwner = owner
+            cameraAvailable = true
+            applyBoundCameraCapabilities(cam)
+        } catch (_: Throwable) {
+            cameraAvailable = false
+            boundCamera = null
+            boundSecondaryCamera = null
+            imageCapture = null
+            secondaryImageCapture = null
+            if (boundOwner == owner) {
+                boundOwner = CameraSurfaceOwner.NONE
+            }
+        }
     }
 
     /**
@@ -1263,6 +1508,8 @@ class CameraHardwareSession(
         secondaryImageCapture = null
         boundOwner = CameraSurfaceOwner.NONE
         isCapturingDualStageTwo = false
+        isPreviewStreaming = false
+        handoffState = CameraWarmupAndHandoffContract.settleToLive()
         runCatching { providerToUnbind?.unbindAll() }
         if (captureState != CameraCaptureState.IDLE) {
             resetCaptureOnError()
@@ -1571,6 +1818,9 @@ class CameraHardwareSession(
     companion object {
         val ZOOM_PRESETS = listOf(0.5f, 1f, 2f, 5f)
         private val SHUTTER_SPEEDS = listOf("1/500", "1/250", "1/125", "1/60", "1/30", "1/15", "1/8")
+
+        /** 进程级已预热 `ProcessCameraProvider` 缓存桥，供 `bindSurface` 零等待直接复用。 */
+        private val prewarmedProviderRef = AtomicReference<ProcessCameraProvider?>(null)
 
         /**
          * 状态机回退规则：PRO_FULLSCREEN → PICO_PORTABLE → CLOSED。

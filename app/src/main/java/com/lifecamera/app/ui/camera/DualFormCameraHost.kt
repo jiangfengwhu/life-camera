@@ -115,6 +115,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
@@ -215,8 +216,9 @@ fun DualFormCameraHost(
     var manualFocusCapsuleHideJob by remember { mutableStateOf<Job?>(null) }
     var focusBreathingResetJob by remember { mutableStateOf<Job?>(null) }
 
-    // 取景器机械黑幕、频闪、镜头光学微弹与橄榄闪光灯充能/放电状态
+    // 取景器机械黑幕、切镜光学快门帘、频闪、镜头光学微弹与橄榄闪光灯充能/放电状态
     val shutterCurtainAlpha = remember { Animatable(0f) }
+    val handoffCurtainAlpha = remember { Animatable(0f) }
     val viewfinderPulseAlpha = remember { Animatable(0f) }
     val lensBounceScale = remember { Animatable(1f) }
     val shutterPressAnim = remember { Animatable(0f) }
@@ -534,6 +536,70 @@ fun DualFormCameraHost(
                 session.unbindSurface(CameraSurfaceOwner.SHARED)
                 session.cleanupDualTempBuffers(context.cacheDir)
             }
+        }
+    }
+
+    // 监听主取景器 PreviewView.previewStreamState，实时同步 STREAMING 首帧信号至交接状态机
+    DisposableEffect(previewViewRef, lifecycleOwner) {
+        val pv = previewViewRef
+        val streamObserver = Observer<PreviewView.StreamState> { streamState ->
+            session.onPreviewStreamStateChanged(streamState)
+        }
+        if (pv != null) {
+            runCatching {
+                pv.previewStreamState.observe(lifecycleOwner, streamObserver)
+            }
+        }
+        val streamDisposeGuard = IdempotentResourceGuard()
+        onDispose {
+            streamDisposeGuard.releaseOnce {
+                if (pv != null) {
+                    runCatching {
+                        pv.previewStreamState.removeObserver(streamObserver)
+                    }
+                }
+            }
+        }
+    }
+
+    // 驱动切镜/重建 `#010102` 纯黑光学快门帘：满足 110ms 最小稳定窗 + 首帧 STREAMING 或 1.4s 兜底超时后物理阻尼平滑揭幕
+    LaunchedEffect(session.handoffState) {
+        val state = session.handoffState
+        if (state.phase == LensSwitchHandoffPhase.SWITCHING_CURTAIN) {
+            val targetAlpha = CameraWarmupAndHandoffContract.computeHandoffCurtainAlpha(
+                state = state,
+                nowMs = android.os.SystemClock.elapsedRealtime(),
+            )
+            if (targetAlpha > handoffCurtainAlpha.value) {
+                handoffCurtainAlpha.snapTo(targetAlpha)
+            }
+            while (!session.evaluateHandoffCurtainRelease()) {
+                delay(16L)
+            }
+            handoffCurtainAlpha.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+            )
+            session.settleHandoffToLive()
+        } else if (handoffCurtainAlpha.value > 0.002f) {
+            handoffCurtainAlpha.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+            )
+            if (state.phase == LensSwitchHandoffPhase.FIRST_FRAME_LOCKED) {
+                session.settleHandoffToLive()
+            }
+        }
+    }
+
+    // 形态切换或冷启动进镜时若底层尚未进入 STREAMING，拉起光学快门帘消除半帧拉伸与绿色缓冲闪烁
+    LaunchedEffect(cameraMode) {
+        if (cameraMode != CameraFormMode.CLOSED &&
+            session.hasCameraPermission &&
+            !session.isPreviewStreaming &&
+            session.handoffState.phase == LensSwitchHandoffPhase.LIVE
+        ) {
+            session.beginLensSwitchHandoff("${cameraMode.name}_${session.currentLensId()}")
         }
     }
 
@@ -2523,6 +2589,21 @@ fun DualFormCameraHost(
                         },
                     )
                 }
+
+                // 切镜/Surface 重建 `#010102` 纯黑光学快门帘（Animatable 物理阻尼驱动，零触摸拦截、零绿帧闪烁、1.4s 兜底防永久黑屏）
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            val curtainAlpha = handoffCurtainAlpha.value.coerceIn(0f, 1f)
+                            if (curtainAlpha > 0.005f) {
+                                drawRect(
+                                    color = Color(CameraWarmupAndHandoffContract.CURTAIN_COLOR_HEX)
+                                        .copy(alpha = curtainAlpha),
+                                )
+                            }
+                        },
+                )
 
                 // Pico 1:1 蓝宝石光学取景窗微工艺层（drawWithCache 零每帧分配 + 陀螺仪 0.75dp 镀膜扫光 + 2dp 内槽接触压影 + 极克制四角暗角，零文字红线）
                 PicoSapphireViewfinderOverlay(
