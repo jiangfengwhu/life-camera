@@ -146,7 +146,10 @@ fun LifeCameraRoot() {
     DisposableEffect(tactile, lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> tactile.onResume()
+                Lifecycle.Event.ON_RESUME -> {
+                    tactile.onResume()
+                    tactile.refreshAudioEnvironment()
+                }
                 Lifecycle.Event.ON_PAUSE,
                 Lifecycle.Event.ON_STOP,
                 -> tactile.onPause()

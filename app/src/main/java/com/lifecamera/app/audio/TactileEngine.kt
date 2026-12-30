@@ -1,5 +1,6 @@
 package com.lifecamera.app.audio
 
+import android.app.NotificationManager
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -7,11 +8,13 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.SoundPool
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
@@ -28,6 +31,10 @@ import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.ResourceLifecycleController
 import com.lifecamera.app.data.ResourceLifecyclePhase
 import com.lifecamera.app.ui.motion.GyroTiltFilterContract
+import com.lifecamera.app.ui.tactile.AudioEnvironmentSnapshot
+import com.lifecamera.app.ui.tactile.AudioModeRespectContract
+import com.lifecamera.app.ui.tactile.SystemRingerMode
+import com.lifecamera.app.ui.tactile.TactileDispatchPolicy
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -549,6 +556,12 @@ class TactileEngine(context: Context) {
     private val vibrator: Vibrator? = runCatching {
         (appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
     }.getOrNull()
+    private val audioManager: AudioManager? = runCatching {
+        appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }.getOrNull()
+    private val notificationManager: NotificationManager? = runCatching {
+        appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    }.getOrNull()
 
     private val audioSynthExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "life-camera-tactile-synth").apply { isDaemon = true }
@@ -556,6 +569,8 @@ class TactileEngine(context: Context) {
     private val activeMechanicalTrack = AtomicReference<AudioTrack?>(null)
     private val activeChimeTrack = AtomicReference<AudioTrack?>(null)
     private val lastWheelTickMs = AtomicLong(0L)
+    private val cachedAudioEnvironment = AtomicReference(AudioEnvironmentSnapshot())
+    private val lastEnvRefreshMs = AtomicLong(0L)
     private val releaseGuard = IdempotentResourceGuard()
     private val lifecycleController = ResourceLifecycleController(ResourceLifecyclePhase.ACTIVE)
 
@@ -598,7 +613,8 @@ class TactileEngine(context: Context) {
     var hapticsEnabled: Boolean = true
 
     init {
-        // 后台预热预合成 PCM 缓冲池，确保主线程零卡顿与首次交互低延迟
+        runCatching { refreshAudioEnvironment() }
+        // 后台预热预合成 PCM 缓冲池，确保主线程零卡顿与低延迟响应
         runCatching {
             if (!audioSynthExecutor.isShutdown) {
                 audioSynthExecutor.execute {
@@ -607,6 +623,87 @@ class TactileEngine(context: Context) {
                 }
             }
         }
+    }
+
+    /**
+     * 立即刷新系统音频与触觉环境快照（响铃/静音/震动、免打扰、背景音乐、通话态、媒体音量与系统触觉开关）。
+     * 全部跨进程系统服务查询均做了异常与权限降级防护，绝不崩溃。
+     */
+    fun refreshAudioEnvironment(): AudioEnvironmentSnapshot {
+        val ringerMode = runCatching {
+            when (audioManager?.ringerMode) {
+                AudioManager.RINGER_MODE_SILENT -> SystemRingerMode.SILENT
+                AudioManager.RINGER_MODE_VIBRATE -> SystemRingerMode.VIBRATE
+                else -> SystemRingerMode.NORMAL
+            }
+        }.getOrDefault(SystemRingerMode.NORMAL)
+
+        val isDndBlockingSounds = runCatching {
+            when (notificationManager?.currentInterruptionFilter) {
+                NotificationManager.INTERRUPTION_FILTER_NONE,
+                NotificationManager.INTERRUPTION_FILTER_ALARMS,
+                NotificationManager.INTERRUPTION_FILTER_PRIORITY,
+                -> true
+                else -> false
+            }
+        }.getOrDefault(false)
+
+        val isMusicActive = runCatching {
+            audioManager?.isMusicActive == true
+        }.getOrDefault(false)
+
+        val isInCommunicationCall = runCatching {
+            when (audioManager?.mode) {
+                AudioManager.MODE_IN_CALL,
+                AudioManager.MODE_IN_COMMUNICATION,
+                AudioManager.MODE_RINGTONE,
+                AudioManager.MODE_CALL_SCREENING,
+                -> true
+                else -> false
+            }
+        }.getOrDefault(false)
+
+        val mediaVolumeFraction = runCatching {
+            val am = audioManager ?: return@runCatching 1f
+            val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            if (maxVol <= 0) {
+                1f
+            } else {
+                val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
+            }
+        }.getOrDefault(1f)
+
+        val hapticsEnabledBySystem = runCatching {
+            Settings.System.getInt(
+                appContext.contentResolver,
+                Settings.System.HAPTIC_FEEDBACK_ENABLED,
+                1,
+            ) != 0
+        }.getOrDefault(true)
+
+        val snapshot = AudioEnvironmentSnapshot(
+            ringerMode = ringerMode,
+            isDndBlockingSounds = isDndBlockingSounds,
+            isMusicActive = isMusicActive,
+            isInCommunicationCall = isInCommunicationCall,
+            mediaVolumeFraction = mediaVolumeFraction,
+            hapticsEnabledBySystem = hapticsEnabledBySystem,
+        )
+        cachedAudioEnvironment.set(snapshot)
+        lastEnvRefreshMs.set(System.nanoTime() / 1_000_000L)
+        return snapshot
+    }
+
+    private fun currentTactilePolicy(): TactileDispatchPolicy {
+        val nowMs = System.nanoTime() / 1_000_000L
+        val lastMs = lastEnvRefreshMs.get()
+        if (AudioModeRespectContract.shouldRefreshSnapshot(nowMs, lastMs)) {
+            if (lastEnvRefreshMs.compareAndSet(lastMs, nowMs)) {
+                refreshAudioEnvironment()
+            }
+        }
+        return AudioModeRespectContract.resolveTactilePolicy(cachedAudioEnvironment.get())
     }
 
     /**
@@ -619,25 +716,34 @@ class TactileEngine(context: Context) {
     }
 
     /**
-     * 回到前台恢复音频与触觉活跃态（若已 [release] 销毁则严格拒绝恢复）。
+     * 回到前台恢复音频与触觉活跃态并刷新环境快照（若已 [release] 销毁则严格拒绝恢复）。
      */
     fun onResume() {
         lifecycleController.onResume()
+        if (!isReleased) {
+            refreshAudioEnvironment()
+        }
     }
 
     fun play(sound: MechanicalSound, volume: Float = 0.85f, rate: Float = 1.0f) {
         if (!soundEnabled || !lifecycleController.isActive || isReleased) return
+        val policy = currentTactilePolicy()
+        if (!policy.playMechanicalSound) return
+        val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(volume, policy.soundGainMultiplier)
+        if (effectiveVolume <= 0f) return
         val pool = soundPool ?: return
         val id = soundIds[sound] ?: return
         if (id != 0) {
             runCatching {
-                pool.play(id, volume, volume, 1, 0, rate.coerceIn(0.7f, 1.4f))
+                pool.play(id, effectiveVolume, effectiveVolume, 1, 0, rate.coerceIn(0.7f, 1.4f))
             }
         }
     }
 
     fun haptic(cue: HapticCue) {
         if (!hapticsEnabled || !lifecycleController.isActive || isReleased) return
+        val policy = currentTactilePolicy()
+        if (!policy.playHaptics) return
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
         runCatching {
@@ -659,7 +765,9 @@ class TactileEngine(context: Context) {
      * 1. Pico Cam 轻脆机械快门：18ms 弹簧撞针高音瞬态 + 清脆 PRIMITIVE_CLICK + 18ms 微延迟 PRIMITIVE_TICK。
      */
     fun playPicoShutter() {
-        if (hapticsEnabled) {
+        if (!lifecycleController.isActive || isReleased) return
+        val policy = currentTactilePolicy()
+        if (hapticsEnabled && policy.playHaptics) {
             vibrateCompositionWithFallback(
                 primitives = listOf(
                     HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.78f, 0),
@@ -674,8 +782,11 @@ class TactileEngine(context: Context) {
                 fallbackCue = HapticCue.CLICK,
             )
         }
-        if (soundEnabled) {
-            playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = 0.84f) { pcmBank.picoShutter }
+        if (soundEnabled && policy.playMechanicalSound) {
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.84f, policy.soundGainMultiplier)
+            if (effectiveVolume > 0f) {
+                playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) { pcmBank.picoShutter }
+            }
         }
     }
 
@@ -683,7 +794,9 @@ class TactileEngine(context: Context) {
      * 2. (Not Boring) Camera 专业镜间叶片快门：两段式金属撞击与回弹 + PRIMITIVE_THUD + 28ms 延迟 PRIMITIVE_CLICK。
      */
     fun playProLeafShutter() {
-        if (hapticsEnabled) {
+        if (!lifecycleController.isActive || isReleased) return
+        val policy = currentTactilePolicy()
+        if (hapticsEnabled && policy.playHaptics) {
             vibrateCompositionWithFallback(
                 primitives = listOf(
                     HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, 0.86f, 0),
@@ -698,8 +811,11 @@ class TactileEngine(context: Context) {
                 fallbackCue = HapticCue.HEAVY_THUD,
             )
         }
-        if (soundEnabled) {
-            playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = 0.88f) { pcmBank.proLeafShutter }
+        if (soundEnabled && policy.playMechanicalSound) {
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.88f, policy.soundGainMultiplier)
+            if (effectiveVolume > 0f) {
+                playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) { pcmBank.proLeafShutter }
+            }
         }
     }
 
@@ -707,12 +823,13 @@ class TactileEngine(context: Context) {
      * 3. CNC 金属滚花滚轮 / 变焦 / 对焦环速度映射棘轮刻槽音（内置 22ms 防连发节流与零 GC 缓冲复用）。
      */
     fun playKnurledWheelTick(velocityNormalized: Float) {
-        if (!soundEnabled && !hapticsEnabled) return
+        if ((!soundEnabled && !hapticsEnabled) || !lifecycleController.isActive || isReleased) return
         val nowMs = System.nanoTime() / 1_000_000L
         if (!tryAcquireWheelTickSlot(nowMs)) return
 
+        val policy = currentTactilePolicy()
         val params = TactileAcousticContract.mapWheelVelocity(velocityNormalized)
-        if (hapticsEnabled) {
+        if (hapticsEnabled && policy.playHaptics) {
             val primitive = if (params.useCrispTick) {
                 VibrationEffect.Composition.PRIMITIVE_TICK
             } else {
@@ -727,10 +844,13 @@ class TactileEngine(context: Context) {
                 fallbackCue = HapticCue.TICK,
             )
         }
-        if (soundEnabled) {
-            val bucket = params.bucketIndex
-            playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = 0.74f) {
-                pcmBank.wheelTickBuckets[bucket]
+        if (soundEnabled && policy.playMechanicalSound) {
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.74f, policy.soundGainMultiplier)
+            if (effectiveVolume > 0f) {
+                val bucket = params.bucketIndex
+                playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) {
+                    pcmBank.wheelTickBuckets[bucket]
+                }
             }
         }
     }
@@ -739,7 +859,9 @@ class TactileEngine(context: Context) {
      * 4. 双摄 PiP 四角磁吸落位：低频软阻尼磁吸「嗒」声 + PRIMITIVE_THUD 组合触觉。
      */
     fun playMagneticCornerSnap() {
-        if (hapticsEnabled) {
+        if (!lifecycleController.isActive || isReleased) return
+        val policy = currentTactilePolicy()
+        if (hapticsEnabled && policy.playHaptics) {
             vibrateCompositionWithFallback(
                 primitives = listOf(
                     HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, 0.64f, 0),
@@ -750,8 +872,11 @@ class TactileEngine(context: Context) {
                 fallbackCue = HapticCue.CLICK,
             )
         }
-        if (soundEnabled) {
-            playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = 0.76f) { pcmBank.magneticCornerSnap }
+        if (soundEnabled && policy.playMechanicalSound) {
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.76f, policy.soundGainMultiplier)
+            if (effectiveVolume > 0f) {
+                playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) { pcmBank.magneticCornerSnap }
+            }
         }
     }
 
@@ -759,7 +884,9 @@ class TactileEngine(context: Context) {
      * 5. 首页 3D 照片卡组切卡落位：极轻柔纸卡微阻尼与克制触觉。
      */
     fun playDeckCardDetent() {
-        if (hapticsEnabled) {
+        if (!lifecycleController.isActive || isReleased) return
+        val policy = currentTactilePolicy()
+        if (hapticsEnabled && policy.playHaptics) {
             vibrateCompositionWithFallback(
                 primitives = listOf(
                     HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.38f, 0),
@@ -769,8 +896,11 @@ class TactileEngine(context: Context) {
                 fallbackCue = HapticCue.TICK,
             )
         }
-        if (soundEnabled) {
-            playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = 0.62f) { pcmBank.deckCardDetent }
+        if (soundEnabled && policy.playMechanicalSound) {
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.62f, policy.soundGainMultiplier)
+            if (effectiveVolume > 0f) {
+                playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) { pcmBank.deckCardDetent }
+            }
         }
     }
 
@@ -778,7 +908,9 @@ class TactileEngine(context: Context) {
      * 6. 暗房底片库抽屉 58%↔92% 档位金属滑轨锁扣微触觉与轻响。
      */
     fun playDarkroomDrawerLatch(expanded: Boolean) {
-        if (hapticsEnabled) {
+        if (!lifecycleController.isActive || isReleased) return
+        val policy = currentTactilePolicy()
+        if (hapticsEnabled && policy.playHaptics) {
             val primitives = if (expanded) {
                 listOf(
                     HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.36f, 0),
@@ -797,9 +929,12 @@ class TactileEngine(context: Context) {
                 fallbackCue = HapticCue.TICK,
             )
         }
-        if (soundEnabled) {
-            playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = 0.66f) {
-                if (expanded) pcmBank.darkroomLatchExpand else pcmBank.darkroomLatchCollapse
+        if (soundEnabled && policy.playMechanicalSound) {
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.66f, policy.soundGainMultiplier)
+            if (effectiveVolume > 0f) {
+                playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) {
+                    if (expanded) pcmBank.darkroomLatchExpand else pcmBank.darkroomLatchCollapse
+                }
             }
         }
     }
@@ -808,7 +943,9 @@ class TactileEngine(context: Context) {
      * 7. 显影入框落定温润克制提示音与微触觉。
      */
     fun playDevelopCompleteChime() {
-        if (hapticsEnabled) {
+        if (!lifecycleController.isActive || isReleased) return
+        val policy = currentTactilePolicy()
+        if (hapticsEnabled && policy.playHaptics) {
             vibrateCompositionWithFallback(
                 primitives = listOf(
                     HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_TICK, 0.34f, 0),
@@ -819,8 +956,11 @@ class TactileEngine(context: Context) {
                 fallbackCue = HapticCue.TICK,
             )
         }
-        if (soundEnabled) {
-            playCachedPcmAsync(trackSlot = activeChimeTrack, volume = 0.64f) { pcmBank.developCompleteChime }
+        if (soundEnabled && policy.playMechanicalSound) {
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.64f, policy.soundGainMultiplier)
+            if (effectiveVolume > 0f) {
+                playCachedPcmAsync(trackSlot = activeChimeTrack, volume = effectiveVolume) { pcmBank.developCompleteChime }
+            }
         }
     }
 
@@ -830,17 +970,21 @@ class TactileEngine(context: Context) {
      */
     fun playRatingChimeCue(rarity: PhotoRarity) {
         if (!lifecycleController.isActive || isReleased) return
-        if (hapticsEnabled) {
+        val policy = currentTactilePolicy()
+        if (hapticsEnabled && policy.playHaptics) {
             playRarityHapticComposition(rarity)
         }
-        if (soundEnabled && !audioSynthExecutor.isShutdown) {
+        if (soundEnabled && policy.playMechanicalSound && !audioSynthExecutor.isShutdown) {
             play(MechanicalSound.BRASS_STAMP_THUD, volume = 0.62f, rate = 0.96f + rarity.ordinal * 0.03f)
-            runCatching {
-                audioSynthExecutor.execute {
-                    if (!lifecycleController.isActive || isReleased) return@execute
-                    runCatching {
-                        val pcm = synthesizeMetallicChordPcm(rarity)
-                        playStaticPcm(pcm, activeChimeTrack, volume = 0.76f)
+            val effectiveChimeVolume = AudioModeRespectContract.computeVelocityGainScale(0.76f, policy.soundGainMultiplier)
+            if (effectiveChimeVolume > 0f) {
+                runCatching {
+                    audioSynthExecutor.execute {
+                        if (!lifecycleController.isActive || isReleased) return@execute
+                        runCatching {
+                            val pcm = synthesizeMetallicChordPcm(rarity)
+                            playStaticPcm(pcm, activeChimeTrack, volume = effectiveChimeVolume)
+                        }
                     }
                 }
             }
@@ -947,6 +1091,7 @@ class TactileEngine(context: Context) {
         volume: Float,
     ) {
         if (!lifecycleController.isActive || isReleased) return
+        if (!volume.isFinite() || volume <= 0f) return
         val bufferBytes = samples.size * 2
         if (bufferBytes <= 0) return
         val track = AudioTrack.Builder()
