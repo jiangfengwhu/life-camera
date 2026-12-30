@@ -294,8 +294,8 @@ enum class MuseumFrameStyle(
 fun MuseumArtworkFrame(
     record: MemoryRecord?,
     frameStyle: MuseumFrameStyle,
-    tiltX: Float,
-    tiltY: Float,
+    tiltX: Float = 0f,
+    tiltY: Float = 0f,
     onEmptyFrameClick: () -> Unit,
     modifier: Modifier = Modifier,
     widthFraction: Float = 0.84f,
@@ -313,6 +313,10 @@ fun MuseumArtworkFrame(
     enableDynamicLight: Boolean = true,
     photoAmbientArgb: Int? = null,
     deckSlotOffset: Float = 0f,
+    tiltXProvider: () -> Float = { tiltX },
+    tiltYProvider: () -> Float = { tiltY },
+    developTimeSecondsProvider: () -> Float = { developTimeSeconds },
+    isCenterSlot: Boolean = true,
 ) {
     val outerFrameDp = ArtworkFrameProportions.OUTER_FRAME_DP.dp
     val brassFilletDp = ArtworkFrameProportions.BRASS_FILLET_DP.dp
@@ -448,50 +452,16 @@ fun MuseumArtworkFrame(
         label = "museum_artwork_frame_aspect",
     )
 
-    // 陀螺仪 × 3D 卡片倾角物理反射光耦合（THERMAL_GUARD 下零多余计算平滑回退至 35° 静谧展厅主光）
-    val coupledLight = MuseumLightingPhysicsContract.computeCoupledLightVector(
-        gyroTiltX = tiltX,
-        gyroTiltY = tiltY,
-        cardRotationYDeg = cardRotationYDeg,
-        enableDynamicLight = enableDynamicLight,
-    )
-    val glassGlintSpec = MuseumLightingPhysicsContract.computeGlassGlintSpec(
-        lightVector = coupledLight,
-        aspectRatio = frameAspectRatio,
-    )
-    val matBevelLighting = MuseumLightingPhysicsContract.computeMatBevelLighting(
-        lightVector = coupledLight,
-    )
-    val wallShadowSpec = MuseumWallLightingContract.computeFrameWallShadowSpec(
-        gyroTiltX = tiltX,
-        gyroTiltY = tiltY,
-        cardRotationYDeg = cardRotationYDeg,
-        enableDynamicLight = enableDynamicLight,
-    )
-    val physicalShadowSpec = MuseumFramePhysicalShadowContract.computePhysicalWallShadowSpec(
-        gyroTiltX = tiltX,
-        gyroTiltY = tiltY,
-        deckTiltDegrees = cardRotationYDeg,
-        deckSlotOffset = deckSlotOffset,
-        enableDynamicLight = enableDynamicLight,
-    )
-    val matRabbetShadowSpec = MuseumFramePhysicalShadowContract.computeMatRabbetShadowSpec(
-        lightX = coupledLight.lightX,
-        lightY = coupledLight.lightY,
-        enableDynamicLight = enableDynamicLight,
-    )
-    val spotlightFocusSpec = MuseumArchitectureCraftContract.computeGalleryWallSpotlightFocus(
-        photoAspectRatio = frameAspectRatio,
-        slotOffset = deckSlotOffset,
-    )
-    val latestMatBevelLighting by rememberUpdatedState(matBevelLighting)
-    val latestWallShadowSpec by rememberUpdatedState(wallShadowSpec)
-    val latestPhysicalShadowSpec by rememberUpdatedState(physicalShadowSpec)
-    val latestMatRabbetShadowSpec by rememberUpdatedState(matRabbetShadowSpec)
-    val latestGlassGlintSpec by rememberUpdatedState(glassGlintSpec)
+    // 陀螺仪与高频时间状态严格延迟至绘制阶段（drawWithCache / Canvas / graphicsLayer）读取，
+    // 严禁在 Composable 顶层读取高频状态导致整棵画框子树每帧重组；非中心侧卡自动锁定静态光影并跳过重型阴影 Shader。
+    val spotlightFocusSpec = remember(frameAspectRatio, deckSlotOffset) {
+        MuseumArchitectureCraftContract.computeGalleryWallSpotlightFocus(
+            photoAspectRatio = frameAspectRatio,
+            slotOffset = deckSlotOffset,
+        )
+    }
     val latestSpotlightFocusSpec by rememberUpdatedState(spotlightFocusSpec)
-    val effectiveLightX = coupledLight.lightX
-    val effectiveLightY = coupledLight.lightY
+    val lastShadowUniformKey = remember { FloatArray(6) { Float.NaN } }
 
     // 无酸卡纸微色温自适应（OKLab 色度衰减 < 4%，保留典藏暖象牙通透底色与 45° 斜切纸芯微光呼吸感）
     val resolvedAmbientArgb = photoAmbientArgb
@@ -554,52 +524,86 @@ fun MuseumArtworkFrame(
                 val cachedRarityGlowCorner = CornerRadius(24.dp.toPx(), 24.dp.toPx())
 
                 onDrawBehind {
-                    val physShadow = latestPhysicalShadowSpec
-                    if (wallShadowShader != null && wallShadowBrush != null) {
-                        // 第 76 轮三级真实物理墙面投影 AGSL 路径（接触 AO + 顶光梯形定向本影 + 微水泥粗糙度调制冷炭半影）
+                    val activeDynamicLight = enableDynamicLight && isCenterSlot
+                    val currentTiltX = if (activeDynamicLight) tiltXProvider() else 0f
+                    val currentTiltY = if (activeDynamicLight) tiltYProvider() else 0f
+                    val coupledLight = MuseumLightingPhysicsContract.computeCoupledLightVector(
+                        gyroTiltX = currentTiltX,
+                        gyroTiltY = currentTiltY,
+                        cardRotationYDeg = cardRotationYDeg,
+                        enableDynamicLight = activeDynamicLight,
+                    )
+                    val effectiveLightX = coupledLight.lightX
+                    val effectiveLightY = coupledLight.lightY
+
+                    if (isCenterSlot && wallShadowShader != null && wallShadowBrush != null) {
+                        // 第 76 轮三级真实物理墙面投影 AGSL 路径（仅中心焦点卡执行；非中心侧卡走轻量静态回退）
+                        val physShadow = MuseumFramePhysicalShadowContract.computePhysicalWallShadowSpec(
+                            gyroTiltX = currentTiltX,
+                            gyroTiltY = currentTiltY,
+                            deckTiltDegrees = cardRotationYDeg,
+                            deckSlotOffset = deckSlotOffset,
+                            enableDynamicLight = activeDynamicLight,
+                        )
                         val padH = physShadow.canvasPadHorizontalDp.dp.toPx()
                         val padTop = physShadow.canvasPadTopDp.dp.toPx()
                         val padBottom = physShadow.canvasPadBottomDp.dp.toPx()
                         val shadowCanvasW = (w + padH * 2f).coerceAtLeast(1f)
                         val shadowCanvasH = (h + padTop + padBottom).coerceAtLeast(1f)
 
-                        wallShadowShader.setFloatUniform("uCanvasSize", shadowCanvasW, shadowCanvasH)
-                        wallShadowShader.setFloatUniform("uFrameOrigin", padH, padTop)
-                        wallShadowShader.setFloatUniform("uFrameSize", w.coerceAtLeast(2f), h.coerceAtLeast(2f))
-                        wallShadowShader.setFloatUniform(
-                            "uContactAoParams",
-                            physShadow.contactAoOffsetXDp.dp.toPx(),
-                            physShadow.contactAoOffsetYDp.dp.toPx(),
-                            physShadow.contactAoSpreadDp.dp.toPx(),
-                            physShadow.contactAoAlpha,
-                        )
-                        wallShadowShader.setFloatUniform(
-                            "uUmbraParams",
-                            physShadow.umbraOffsetXDp.dp.toPx(),
-                            physShadow.umbraOffsetYDp.dp.toPx(),
-                            physShadow.umbraBlurDp.dp.toPx(),
-                            physShadow.umbraAlpha,
-                        )
-                        wallShadowShader.setFloatUniform(
-                            "uPenumbraParams",
-                            physShadow.penumbraOffsetXDp.dp.toPx(),
-                            physShadow.penumbraOffsetYDp.dp.toPx(),
-                            physShadow.penumbraBlurDp.dp.toPx(),
-                            physShadow.penumbraAlpha,
-                        )
-                        wallShadowShader.setFloatUniform(
-                            "uShadowMeta",
-                            physShadow.contactTopEdgeRatio,
-                            physShadow.trapezoidPerspectiveSpread,
-                            physShadow.wallRoughnessModulation,
-                            if (physShadow.isThermalGuard) 1f else 0f,
-                        )
-                        wallShadowShader.setFloatUniform(
-                            "uCoolShadowColor",
-                            physShadow.coolShadowRed,
-                            physShadow.coolShadowGreen,
-                            physShadow.coolShadowBlue,
-                        )
+                        val thermalFlag = if (physShadow.isThermalGuard) 1f else 0f
+                        val uniformsChanged =
+                            lastShadowUniformKey[0] != shadowCanvasW ||
+                                lastShadowUniformKey[1] != shadowCanvasH ||
+                                lastShadowUniformKey[2] != currentTiltX ||
+                                lastShadowUniformKey[3] != currentTiltY ||
+                                lastShadowUniformKey[4] != cardRotationYDeg ||
+                                lastShadowUniformKey[5] != thermalFlag
+                        if (uniformsChanged) {
+                            lastShadowUniformKey[0] = shadowCanvasW
+                            lastShadowUniformKey[1] = shadowCanvasH
+                            lastShadowUniformKey[2] = currentTiltX
+                            lastShadowUniformKey[3] = currentTiltY
+                            lastShadowUniformKey[4] = cardRotationYDeg
+                            lastShadowUniformKey[5] = thermalFlag
+                            wallShadowShader.setFloatUniform("uCanvasSize", shadowCanvasW, shadowCanvasH)
+                            wallShadowShader.setFloatUniform("uFrameOrigin", padH, padTop)
+                            wallShadowShader.setFloatUniform("uFrameSize", w.coerceAtLeast(2f), h.coerceAtLeast(2f))
+                            wallShadowShader.setFloatUniform(
+                                "uContactAoParams",
+                                physShadow.contactAoOffsetXDp.dp.toPx(),
+                                physShadow.contactAoOffsetYDp.dp.toPx(),
+                                physShadow.contactAoSpreadDp.dp.toPx(),
+                                physShadow.contactAoAlpha,
+                            )
+                            wallShadowShader.setFloatUniform(
+                                "uUmbraParams",
+                                physShadow.umbraOffsetXDp.dp.toPx(),
+                                physShadow.umbraOffsetYDp.dp.toPx(),
+                                physShadow.umbraBlurDp.dp.toPx(),
+                                physShadow.umbraAlpha,
+                            )
+                            wallShadowShader.setFloatUniform(
+                                "uPenumbraParams",
+                                physShadow.penumbraOffsetXDp.dp.toPx(),
+                                physShadow.penumbraOffsetYDp.dp.toPx(),
+                                physShadow.penumbraBlurDp.dp.toPx(),
+                                physShadow.penumbraAlpha,
+                            )
+                            wallShadowShader.setFloatUniform(
+                                "uShadowMeta",
+                                physShadow.contactTopEdgeRatio,
+                                physShadow.trapezoidPerspectiveSpread,
+                                physShadow.wallRoughnessModulation,
+                                thermalFlag,
+                            )
+                            wallShadowShader.setFloatUniform(
+                                "uCoolShadowColor",
+                                physShadow.coolShadowRed,
+                                physShadow.coolShadowGreen,
+                                physShadow.coolShadowBlue,
+                            )
+                        }
                         translate(left = -padH, top = -padTop) {
                             drawRect(
                                 brush = wallShadowBrush,
@@ -607,8 +611,13 @@ fun MuseumArtworkFrame(
                             )
                         }
                     } else {
-                        // API 33 以下安全回退：多层偏冷深炭物理投影
-                        val shadowSpec = latestWallShadowSpec
+                        // 非中心侧卡或 API 33 以下安全回退：轻量多层偏冷深炭物理投影
+                        val shadowSpec = MuseumWallLightingContract.computeFrameWallShadowSpec(
+                            gyroTiltX = currentTiltX,
+                            gyroTiltY = currentTiltY,
+                            cardRotationYDeg = cardRotationYDeg,
+                            enableDynamicLight = activeDynamicLight,
+                        )
                         val focusDepthSpec = latestSpotlightFocusSpec
                         val castShiftX = shadowSpec.castOffsetXDp.dp.toPx()
                         val castShiftY = shadowSpec.castOffsetYDp.dp.toPx()
@@ -724,8 +733,8 @@ fun MuseumArtworkFrame(
                     // 7 级稀有度画框背后极弱环境漫反射（神器 <= 0.12 / 史诗 <= 0.15 / 传说与神话 <= 0.17，零喧宾夺主）
                     if (animatedRarityGlowAlpha > 0.005f) {
                         val cycleSec = resolvedRarity?.sweepCycleSeconds ?: 0f
-                        val breath = if (cycleSec > 0f) {
-                            0.84f + 0.16f * sin((developTimeSeconds / cycleSec) * (2.0 * PI)).toFloat()
+                        val breath = if (cycleSec > 0f && isCenterSlot) {
+                            0.84f + 0.16f * sin((developTimeSecondsProvider() / cycleSec) * (2.0 * PI)).toFloat()
                         } else {
                             1f
                         }
@@ -748,11 +757,12 @@ fun MuseumArtworkFrame(
                 }
             }
             .graphicsLayer {
-                // 克制的陀螺仪 3D 微倾，与墙面投影和玻璃斜光形成物理闭环（THERMAL_GUARD 静态光下保持画框稳重零形变）
+                // 克制的陀螺仪 3D 微倾，仅中心焦点卡在绘制阶段读取 provider，与墙面投影和玻璃斜光形成物理闭环
                 clip = false
                 cameraDistance = 16f * density
-                rotationX = if (enableDynamicLight) (-tiltY * 1.8f).coerceIn(-3.5f, 3.5f) else 0f
-                rotationY = if (enableDynamicLight) (tiltX * 2.2f).coerceIn(-3.0f, 3.0f) else 0f
+                val activeDynamicLight = enableDynamicLight && isCenterSlot
+                rotationX = if (activeDynamicLight) (-tiltYProvider() * 1.8f).coerceIn(-3.5f, 3.5f) else 0f
+                rotationY = if (activeDynamicLight) (tiltXProvider() * 2.2f).coerceIn(-3.0f, 3.0f) else 0f
             }
             .then(frameClickModifier),
     ) {
@@ -760,6 +770,15 @@ fun MuseumArtworkFrame(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
+            val activeDynamicLight = enableDynamicLight && isCenterSlot
+            val coupledLight = MuseumLightingPhysicsContract.computeCoupledLightVector(
+                gyroTiltX = if (activeDynamicLight) tiltXProvider() else 0f,
+                gyroTiltY = if (activeDynamicLight) tiltYProvider() else 0f,
+                cardRotationYDeg = cardRotationYDeg,
+                enableDynamicLight = activeDynamicLight,
+            )
+            val effectiveLightX = coupledLight.lightX
+            val effectiveLightY = coupledLight.lightY
             val framePx = outerFrameDp.toPx()
             val filletPx = brassFilletDp.toPx()
             val matLeftPx = matSideDp.toPx()
@@ -983,9 +1002,10 @@ fun MuseumArtworkFrame(
             if (linerWidthDp > 0.05f && animatedRarityLinerAlpha > 0.01f) {
                 val strokePx = linerWidthDp.dp.toPx()
                 val cycleSec = resolvedRarity?.sweepCycleSeconds ?: 0f
-                val linerBrush = if (cycleSec > 0f && resolvedRarity != null) {
+                val linerBrush = if (cycleSec > 0f && resolvedRarity != null && isCenterSlot) {
                     // 传说（6s/周绯红漆金）与神话（8s/周淡虹彩珍珠母贝）极慢速流光扫边
-                    val angle = ((developTimeSeconds % cycleSec) / cycleSec) * (2.0 * PI)
+                    val tSec = developTimeSecondsProvider()
+                    val angle = ((tSec % cycleSec) / cycleSec) * (2.0 * PI)
                     val cx = filletLeft + filletW * 0.5f
                     val cy = filletTop + filletH * 0.5f
                     val r = maxOf(filletW, filletH) * 0.65f
@@ -993,7 +1013,7 @@ fun MuseumArtworkFrame(
                     val dy = (sin(angle) * r).toFloat()
                     val shimmerColors = if (resolvedRarity == PhotoRarity.MYTHIC) {
                         // 380nm–520nm 薄膜干涉珍珠母贝虹彩：结合时间相位与耦合主光水平偏移微移
-                        val basePhase = ((developTimeSeconds % cycleSec) / cycleSec) + effectiveLightX * 0.14f
+                        val basePhase = ((tSec % cycleSec) / cycleSec) + effectiveLightX * 0.14f
                         listOf(0.0f, 0.25f, 0.50f, 0.75f, 1.0f).map { step ->
                             PhotoRarity.sampleThinFilmIridescence(basePhase + step * 0.65f)
                                 .copy(alpha = animatedRarityLinerAlpha)
@@ -1149,8 +1169,21 @@ fun MuseumArtworkFrame(
                     val bevelWarmHighlight = Color(0xFFFFF8EC) // 3600K 暖白掠射光映照无酸棉纸切芯
                     val bevelBacklitShade = Color(0xFF282522)  // 顶部朝下背光斜切面微暗影
                     onDrawBehind {
-                        val bevelLight = latestMatBevelLighting
-                        val rabbetSpec = latestMatRabbetShadowSpec
+                        val activeDynamicLight = enableDynamicLight && isCenterSlot
+                        val coupledLight = MuseumLightingPhysicsContract.computeCoupledLightVector(
+                            gyroTiltX = if (activeDynamicLight) tiltXProvider() else 0f,
+                            gyroTiltY = if (activeDynamicLight) tiltYProvider() else 0f,
+                            cardRotationYDeg = cardRotationYDeg,
+                            enableDynamicLight = activeDynamicLight,
+                        )
+                        val bevelLight = MuseumLightingPhysicsContract.computeMatBevelLighting(
+                            lightVector = coupledLight,
+                        )
+                        val rabbetSpec = MuseumFramePhysicalShadowContract.computeMatRabbetShadowSpec(
+                            lightX = coupledLight.lightX,
+                            lightY = coupledLight.lightY,
+                            enableDynamicLight = activeDynamicLight,
+                        )
                         val adaptiveCoreHighlight = latestBevelCoreHighlight
                         val adaptiveCoreShadow = latestBevelCoreShadow
 
@@ -1241,7 +1274,7 @@ fun MuseumArtworkFrame(
                                     shader = dissolveRebuildShader,
                                     width = size.width,
                                     height = size.height,
-                                    timeSeconds = developTimeSeconds,
+                                    timeSeconds = developTimeSecondsProvider(),
                                     progress = clampedDevelop,
                                 )?.asComposeRenderEffect()
                             } else {
@@ -1300,8 +1333,22 @@ fun MuseumArtworkFrame(
                         )
 
                         onDrawBehind {
-                            val rabbetSpec = latestMatRabbetShadowSpec
-                            val glintSpec = latestGlassGlintSpec
+                            val activeDynamicLight = enableDynamicLight && isCenterSlot
+                            val coupledLight = MuseumLightingPhysicsContract.computeCoupledLightVector(
+                                gyroTiltX = if (activeDynamicLight) tiltXProvider() else 0f,
+                                gyroTiltY = if (activeDynamicLight) tiltYProvider() else 0f,
+                                cardRotationYDeg = cardRotationYDeg,
+                                enableDynamicLight = activeDynamicLight,
+                            )
+                            val rabbetSpec = MuseumFramePhysicalShadowContract.computeMatRabbetShadowSpec(
+                                lightX = coupledLight.lightX,
+                                lightY = coupledLight.lightY,
+                                enableDynamicLight = activeDynamicLight,
+                            )
+                            val glintSpec = MuseumLightingPhysicsContract.computeGlassGlintSpec(
+                                lightVector = coupledLight,
+                                aspectRatio = frameAspectRatio,
+                            )
                             val w = size.width
                             val h = size.height
 
@@ -1519,12 +1566,13 @@ private fun EmptyLinenCanvas(modifier: Modifier = Modifier) {
 @Composable
 fun PhotoRarityMicroDot(
     rating: PhotoRating?,
-    timeSeconds: Float,
+    timeSeconds: Float = 0f,
     modifier: Modifier = Modifier,
+    timeSecondsProvider: () -> Float = { timeSeconds },
 ) {
     val rarity = rating?.resolvedRarity()
     val targetColor = rarity?.primaryColor ?: PhotoRarity.PENDING_DOT_COLOR
-    val targetAlpha = rarity?.dotAlpha ?: (0.30f + 0.24f * (0.5f + 0.5f * sin(timeSeconds * 2.4f)))
+    val settledAlpha = rarity?.dotAlpha ?: 0.42f
     val dotSizeDp = rarity?.dotDiameterDp ?: 3.0f
 
     val animatedColor by animateColorAsState(
@@ -1532,8 +1580,8 @@ fun PhotoRarityMicroDot(
         animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing),
         label = "rarity_micro_dot_color",
     )
-    val animatedAlpha by animateFloatAsState(
-        targetValue = targetAlpha,
+    val animatedSettledAlpha by animateFloatAsState(
+        targetValue = settledAlpha,
         animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
         label = "rarity_micro_dot_alpha",
     )
@@ -1547,6 +1595,11 @@ fun PhotoRarityMicroDot(
         modifier = modifier.size(12.dp),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val animatedAlpha = if (rarity != null) {
+                animatedSettledAlpha
+            } else {
+                0.30f + 0.24f * (0.5f + 0.5f * sin(timeSecondsProvider() * 2.4f))
+            }
             val c = Offset(size.width * 0.5f, size.height * 0.5f)
             val radius = (dotSizeDp * 0.5f).dp.toPx()
 

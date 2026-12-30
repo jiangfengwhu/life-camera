@@ -55,12 +55,12 @@ class MuseumWallLightingContractTest {
         assertTrue("必须包含 0.018 TPDF 防色带抖动", src.contains("0.018") && src.contains("tpdfA - tpdfB"))
         assertTrue("必须严格 Premultiplied Alpha 输出", src.contains("premulRgb"))
 
-        // 6. 零每帧分配缓存与热降级冻结源码守卫
+        // 6. 零每帧分配预烘焙纹理缓存与热降级冻结源码守卫
         val shaderFileSrc = File("src/main/java/com/lifecamera/app/shaders/MuseumMicroCementWallShader.kt").readText()
         assertTrue(
-            "MuseumMicroCementWallShader 必须通过 remember 缓存 RuntimeShader 与 ShaderBrush",
-            shaderFileSrc.contains("val shader = remember") &&
-                shaderFileSrc.contains("val brush = remember(shader)"),
+            "MuseumMicroCementWallShader 必须通过 MicroCementWallTextureCache 与 drawImage 缓存复用预烘焙微水泥纹理",
+            shaderFileSrc.contains("MicroCementWallTextureCache") &&
+                shaderFileSrc.contains("drawImage("),
         )
         assertTrue("必须使用 drawWithCache 避免每帧重复构造画刷", shaderFileSrc.contains("drawWithCache"))
         assertTrue("必须支持 isThermalGuard 热降级冻结陀螺仪刷新", shaderFileSrc.contains("isThermalGuard"))
@@ -281,8 +281,8 @@ class MuseumWallLightingContractTest {
             frameSrc.contains("MuseumWallLightingContract.computeFrameWallShadowSpec("),
         )
         assertTrue(
-            "MuseumArtworkFrame 墙面双层物理投影必须使用 drawWithCache 零每帧分配",
-            frameSrc.contains(".drawWithCache {") && frameSrc.contains("latestWallShadowSpec"),
+            "MuseumArtworkFrame 墙面双层物理投影必须使用 drawWithCache 并在绘制阶段计算 wallShadowSpec",
+            frameSrc.contains(".drawWithCache {") && frameSrc.contains("computeFrameWallShadowSpec("),
         )
 
         assertTrue(

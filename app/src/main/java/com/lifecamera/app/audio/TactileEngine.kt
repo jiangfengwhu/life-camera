@@ -625,12 +625,12 @@ class TactileEngine(context: Context) {
     var activeRenderTier: CraftRenderTier = CraftRenderTier.ULTRA
 
     init {
-        runCatching { refreshAudioEnvironment() }
-        // 后台预热预合成 PCM 缓冲池，确保主线程零卡顿与低延迟响应
+        // 后台预热系统音频环境快照与预合成 PCM 缓冲池，确保冷启动首帧零主线程 Binder IPC 与卡顿
         runCatching {
             if (!audioSynthExecutor.isShutdown) {
                 audioSynthExecutor.execute {
                     if (isReleased) return@execute
+                    runCatching { refreshAudioEnvironment() }
                     runCatching { pcmBank }
                 }
             }

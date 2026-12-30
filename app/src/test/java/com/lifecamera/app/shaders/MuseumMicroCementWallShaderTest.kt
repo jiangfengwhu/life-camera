@@ -70,15 +70,13 @@ class MuseumMicroCementWallShaderTest {
     }
 
     @Test
-    fun modifierWiresAllMaterialUniformsWithZeroPerFrameAllocation() {
+    fun modifierWiresPreBakedTextureCacheWithZeroPerFrameAgslRecomputation() {
         val ktSrc = File("src/main/java/com/lifecamera/app/shaders/MuseumMicroCementWallShader.kt").readText()
 
-        assertTrue("必须通过 remember 缓存 RuntimeShader", ktSrc.contains("val shader = remember"))
-        assertTrue("必须通过 remember(shader) 缓存 ShaderBrush", ktSrc.contains("val brush = remember(shader)"))
-        assertTrue("必须使用 drawWithCache", ktSrc.contains("drawWithCache"))
-        assertTrue("必须透传 uSurfaceRoughnessGain", ktSrc.contains("\"uSurfaceRoughnessGain\""))
-        assertTrue("必须透传 uTrowelScale", ktSrc.contains("\"uTrowelScale\""))
-        assertTrue("必须透传 uSpotlightZOffset", ktSrc.contains("\"uSpotlightZOffset\""))
-        assertTrue("必须透传 uThermalGuard", ktSrc.contains("\"uThermalGuard\""))
+        assertTrue("必须接入 MicroCementWallTextureCache 后台预烘焙纹理缓存", ktSrc.contains("MicroCementWallTextureCache"))
+        assertTrue("必须使用 drawWithCache 零每帧画刷分配", ktSrc.contains("drawWithCache"))
+        assertTrue("必须通过单次 drawImage 绘制缓存微水泥纹理", ktSrc.contains("drawImage("))
+        assertTrue("必须支持 isThermalGuard 热降级档位", ktSrc.contains("isThermalGuard"))
+        assertTrue("必须支持 gyroTiltXProvider 绘制阶段延迟读取", ktSrc.contains("gyroTiltXProvider"))
     }
 }

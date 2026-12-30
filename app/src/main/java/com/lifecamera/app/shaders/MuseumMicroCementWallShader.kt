@@ -2,18 +2,29 @@ package com.lifecamera.app.shaders
 
 import android.graphics.RuntimeShader
 import android.os.Build
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import com.lifecamera.app.ui.museum.MicroCementWallMaterialSpec
+import com.lifecamera.app.ui.museum.MicroCementWallTextureCache
+import com.lifecamera.app.ui.museum.MicroCementWallTextureCacheContract
 import com.lifecamera.app.ui.museum.MuseumWallLightingContract
 import com.lifecamera.app.ui.museum.WallPhotoBounceTint
 import org.intellij.lang.annotations.Language
+import kotlin.math.roundToInt
 
 /**
  * 当代摄影美术馆深炭灰微水泥展墙 + 3600K 轨道射灯大角度掠射光 AGSL PBR 着色器（Android 13+，`minSdk = 33`）：
@@ -466,12 +477,15 @@ object MuseumMicroCementWallShader {
 }
 
 /**
- * 美术馆深炭灰微水泥展墙 + 3600K 轨道射灯掠射光背景修饰符：
- * - 使用 `remember` 缓存 `RuntimeShader` 与 `ShaderBrush`，配合 `drawWithCache` 零每帧分配；
- * - [materialSpec] 由 [MuseumWallLightingContract.computeMicroCementWallMaterialSpec] 驱动，透传表面粗糙度增益、
- *   批刀起伏尺度与 3D 掠射光离墙高度 `zLight`；
- * - [isThermalGuard] 为 `true`（热降级档位）时冻结陀螺仪与滑动动态刷新并切入简化差分路径，保持可见粗粝砂感且零额外动态功耗；
- * - API 33 以下安全回退至深炭灰 `#222428 -> #141517` 椭圆轨道射灯渐变。
+ * 美术馆深炭灰微水泥展墙 + 3600K 轨道射灯掠射光背景修饰符（第 82 轮静态预烘焙高性能架构）：
+ * - 通过 [MicroCementWallTextureCache] 在 `Dispatchers.Default` 后台线程按 `0.65×–0.75×`（硬上限 `720×1600` 防 OOM）
+ *   一次性离线预烘焙三频物理微水泥底纹（宏观批刀起伏 + 中频骨料气孔 + 高频矿砂颗粒 + 4-tap 有限差分法线 +
+ *   3600K 顶光掠射与 Oren-Nayar 粗糙质感），并按宽高分桶 LRU 缓存最多 2 张；
+ * - 未烘焙完成前立即绘制极轻量深炭灰 `#141517` + 3600K 顶部径向微光渐变，零首帧阻塞、零闪烁；
+ * - 烘焙就绪后每帧仅执行单次廉价 `drawImage` 绘制缓存微水泥纹理 + 极轻量照片主色 OKLab 漫反射
+ *   `Brush.radialGradient`（严格 `<= 12%` 叠光），**每帧零全屏 AGSL 5-tap fBM 重算**；
+ * - 支持 [gyroTiltXProvider] / [gyroTiltYProvider] / [swipeOffsetProvider] / [dimAmountProvider] 仅在绘制阶段读取，
+ *   彻底消除高频状态变化引发的 Composable 重组。
  */
 fun Modifier.museumMicroCementWallBackground(
     gyroTiltX: Float = 0f,
@@ -486,22 +500,12 @@ fun Modifier.museumMicroCementWallBackground(
     materialSpec: MicroCementWallMaterialSpec = MuseumWallLightingContract.computeMicroCementWallMaterialSpec(
         isThermalGuard = isThermalGuard,
     ),
+    gyroTiltXProvider: (() -> Float)? = null,
+    gyroTiltYProvider: (() -> Float)? = null,
+    swipeOffsetProvider: (() -> Float)? = null,
+    dimAmountProvider: (() -> Float)? = null,
 ): Modifier = composed {
-    val shader = remember { MuseumMicroCementWallShader.createRuntimeShaderOrNull() }
-    val brush = remember(shader) { shader?.let { ShaderBrush(it) } }
-
     val effectiveThermalGuard = isThermalGuard || materialSpec.isThermalGuard
-    val safeTiltX = if (effectiveThermalGuard || !gyroTiltX.isFinite()) 0f else gyroTiltX.coerceIn(-1f, 1f)
-    val safeTiltY = if (effectiveThermalGuard || !gyroTiltY.isFinite()) 0f else gyroTiltY.coerceIn(-1f, 1f)
-    val safeSwipe = if (effectiveThermalGuard || !swipeOffset.isFinite()) {
-        0f
-    } else {
-        swipeOffset.coerceIn(
-            -MuseumMicroCementWallShader.MAX_SWIPE_OFFSET,
-            MuseumMicroCementWallShader.MAX_SWIPE_OFFSET,
-        )
-    }
-    val safeDim = if (dimAmount.isFinite()) dimAmount.coerceIn(0f, 0.65f) else 0f
     val safeSpotlight = if (spotlightIntensity.isFinite()) spotlightIntensity.coerceIn(0f, 1.35f) else 1.0f
     val safeFocusCenterY = if (focusCenterY.isFinite()) focusCenterY.coerceIn(0.40f, 0.54f) else 0.46f
     val safeFocusSpreadScale = if (focusSpreadScale.isFinite()) focusSpreadScale.coerceIn(0.88f, 1.22f) else 1.0f
@@ -510,76 +514,154 @@ fun Modifier.museumMicroCementWallBackground(
     } else {
         0f
     }
-    val safeRoughnessGain = if (materialSpec.surfaceRoughnessGain.isFinite()) {
-        materialSpec.surfaceRoughnessGain.coerceIn(
-            MuseumWallLightingContract.MIN_SURFACE_ROUGHNESS_GAIN,
-            MuseumWallLightingContract.MAX_SURFACE_ROUGHNESS_GAIN,
-        )
-    } else {
-        MuseumWallLightingContract.DEFAULT_SURFACE_ROUGHNESS_GAIN
-    }
-    val safeTrowelScale = if (materialSpec.trowelScale.isFinite()) {
-        materialSpec.trowelScale.coerceIn(
-            MuseumWallLightingContract.MIN_TROWEL_SCALE,
-            MuseumWallLightingContract.MAX_TROWEL_SCALE,
-        )
-    } else {
-        MuseumWallLightingContract.DEFAULT_TROWEL_SCALE
-    }
-    val safeSpotlightZ = if (materialSpec.spotlightZOffset.isFinite()) {
-        materialSpec.spotlightZOffset.coerceIn(
-            MuseumWallLightingContract.MIN_SPOTLIGHT_Z_OFFSET,
-            MuseumWallLightingContract.MAX_SPOTLIGHT_Z_OFFSET,
-        )
-    } else {
-        MuseumWallLightingContract.DEFAULT_SPOTLIGHT_Z_OFFSET
+
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    val bakeTarget = remember(
+        viewportSize.width,
+        viewportSize.height,
+        effectiveThermalGuard,
+        materialSpec.surfaceRoughnessGain,
+        materialSpec.trowelScale,
+        materialSpec.spotlightZOffset,
+    ) {
+        if (viewportSize.width <= 0 || viewportSize.height <= 0) {
+            null
+        } else {
+            MicroCementWallTextureCacheContract.computeBakeTarget(
+                viewportWidthPx = viewportSize.width,
+                viewportHeightPx = viewportSize.height,
+                isThermalGuard = effectiveThermalGuard,
+                materialSpec = materialSpec,
+            )
+        }
     }
 
-    drawWithCache {
-        val fallbackBrush = if (brush == null) {
-            Brush.radialGradient(
-                colors = listOf(
-                    MuseumMicroCementWallShader.FALLBACK_WALL_LIT_COLOR,
-                    MuseumMicroCementWallShader.FALLBACK_WALL_MID_COLOR,
-                    MuseumMicroCementWallShader.FALLBACK_WALL_CORNER_COLOR,
-                ),
-                center = Offset(size.width * 0.50f, size.height * safeFocusCenterY),
-                radius = (size.maxDimension * 0.72f * safeFocusSpreadScale).coerceAtLeast(1f),
-            )
-        } else {
-            null
+    var bakedWallBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    // 命中 LRU 缓存时直接复用，零闪烁；未命中时在 Dispatchers.Default 后台异步预烘焙，绝不阻塞主线程
+    val cachedNow = bakeTarget?.let { MicroCementWallTextureCache.getCached(it) }
+    val activeWallBitmap = cachedNow ?: bakedWallBitmap
+
+    LaunchedEffect(bakeTarget?.bucketKey) {
+        val target = bakeTarget ?: return@LaunchedEffect
+        val existing = MicroCementWallTextureCache.getCached(target)
+        if (existing != null) {
+            bakedWallBitmap = existing
+            return@LaunchedEffect
         }
-        onDrawBehind {
-            if (shader != null && brush != null) {
-                shader.setFloatUniform(
-                    "uResolution",
-                    size.width.coerceAtLeast(1f),
-                    size.height.coerceAtLeast(1f),
+        val baked = MicroCementWallTextureCache.getOrBakeAsync(
+            target = target,
+            materialSpec = materialSpec,
+            spotlightIntensity = 1.0f,
+            focusCenterY = 0.46f,
+            focusSpreadScale = 1.0f,
+        )
+        bakedWallBitmap = baked
+    }
+
+    val bounceColor = remember(
+        photoBounceTint.red,
+        photoBounceTint.green,
+        photoBounceTint.blue,
+    ) {
+        Color(
+            red = photoBounceTint.red.coerceIn(0f, 1f),
+            green = photoBounceTint.green.coerceIn(0f, 1f),
+            blue = photoBounceTint.blue.coerceIn(0f, 1f),
+            alpha = 1f,
+        )
+    }
+
+    this
+        .onSizeChanged { newSize ->
+            if (newSize.width > 0 && newSize.height > 0 && newSize != viewportSize) {
+                viewportSize = newSize
+            }
+        }
+        .drawWithCache {
+            val instantTopGlowBrush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.00f to Color(0xFF282521).copy(alpha = (0.58f * safeSpotlight).coerceIn(0f, 0.72f)),
+                    0.42f to MuseumMicroCementWallShader.FALLBACK_WALL_MID_COLOR.copy(alpha = 0.85f),
+                    1.00f to MuseumMicroCementWallShader.FALLBACK_WALL_CORNER_COLOR,
+                ),
+                center = Offset(size.width * 0.50f, size.height * (safeFocusCenterY * 0.72f)),
+                radius = (size.maxDimension * 0.74f * safeFocusSpreadScale).coerceAtLeast(1f),
+            )
+            val bounceOverlayBrush = if (safeBounceStrength > 0.0005f) {
+                Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to bounceColor.copy(alpha = safeBounceStrength),
+                        0.55f to bounceColor.copy(alpha = safeBounceStrength * 0.45f),
+                        1.00f to Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.50f, size.height * (safeFocusCenterY + 0.03f)),
+                    radius = (size.maxDimension * 0.56f * safeFocusSpreadScale).coerceAtLeast(1f),
                 )
-                shader.setFloatUniform("uGyroTilt", safeTiltX, safeTiltY)
-                shader.setFloatUniform("uSwipeOffset", safeSwipe)
-                shader.setFloatUniform(
-                    "uPhotoTintColor",
-                    photoBounceTint.red.coerceIn(0f, 1f),
-                    photoBounceTint.green.coerceIn(0f, 1f),
-                    photoBounceTint.blue.coerceIn(0f, 1f),
-                )
-                shader.setFloatUniform("uPhotoBounceStrength", safeBounceStrength)
-                shader.setFloatUniform("uDimAmount", safeDim)
-                shader.setFloatUniform("uSpotlightIntensity", safeSpotlight)
-                shader.setFloatUniform("uFocusCenterY", safeFocusCenterY)
-                shader.setFloatUniform("uFocusSpreadScale", safeFocusSpreadScale)
-                shader.setFloatUniform("uSurfaceRoughnessGain", safeRoughnessGain)
-                shader.setFloatUniform("uTrowelScale", safeTrowelScale)
-                shader.setFloatUniform("uSpotlightZOffset", safeSpotlightZ)
-                shader.setFloatUniform("uThermalGuard", if (effectiveThermalGuard) 1f else 0f)
-                drawRect(brush = brush)
-            } else if (fallbackBrush != null) {
-                drawRect(brush = fallbackBrush)
+            } else {
+                null
+            }
+
+            onDrawBehind {
+                val rawTiltX = gyroTiltXProvider?.invoke() ?: gyroTiltX
+                val rawTiltY = gyroTiltYProvider?.invoke() ?: gyroTiltY
+                val rawSwipe = swipeOffsetProvider?.invoke() ?: swipeOffset
+                val rawDim = dimAmountProvider?.invoke() ?: dimAmount
+
+                val safeTiltX = if (effectiveThermalGuard || !rawTiltX.isFinite()) 0f else rawTiltX.coerceIn(-1f, 1f)
+                val safeTiltY = if (effectiveThermalGuard || !rawTiltY.isFinite()) 0f else rawTiltY.coerceIn(-1f, 1f)
+                val safeSwipe = if (effectiveThermalGuard || !rawSwipe.isFinite()) {
+                    0f
+                } else {
+                    rawSwipe.coerceIn(
+                        -MuseumMicroCementWallShader.MAX_SWIPE_OFFSET,
+                        MuseumMicroCementWallShader.MAX_SWIPE_OFFSET,
+                    )
+                }
+                val safeDim = if (rawDim.isFinite()) rawDim.coerceIn(0f, 0.65f) else 0f
+
+                val wallImage = activeWallBitmap
+                if (wallImage != null) {
+                    // 单次廉价 drawImage 绘制预烘焙静态微水泥纹理（微幅过扫以承载克制视差偏移，零黑边）
+                    val overscanX = if (effectiveThermalGuard) 0 else (size.width * 0.016f).roundToInt()
+                    val overscanY = if (effectiveThermalGuard) 0 else (size.height * 0.010f).roundToInt()
+                    val shiftX = if (effectiveThermalGuard) {
+                        0
+                    } else {
+                        ((safeSwipe * 0.012f + safeTiltX * 0.004f) * size.width)
+                            .roundToInt()
+                            .coerceIn(-overscanX, overscanX)
+                    }
+                    val shiftY = if (effectiveThermalGuard) {
+                        0
+                    } else {
+                        (safeTiltY * 0.004f * size.height)
+                            .roundToInt()
+                            .coerceIn(-overscanY, overscanY)
+                    }
+                    drawImage(
+                        image = wallImage,
+                        dstOffset = IntOffset(-overscanX - shiftX, -overscanY - shiftY),
+                        dstSize = IntSize(
+                            width = (size.width.roundToInt() + overscanX * 2).coerceAtLeast(1),
+                            height = (size.height.roundToInt() + overscanY * 2).coerceAtLeast(1),
+                        ),
+                        filterQuality = FilterQuality.Low,
+                    )
+                } else {
+                    // 后台预烘焙尚未完成前：瞬时绘制深炭灰 #141517 + 3600K 顶部径向微光渐变，零首帧阻塞与闪烁
+                    drawRect(color = MuseumMicroCementWallShader.FALLBACK_WALL_CORNER_COLOR)
+                    drawRect(brush = instantTopGlowBrush)
+                }
+
+                // 极轻量照片主色 OKLab 漫反射叠光（严格 <= 12%）
+                if (bounceOverlayBrush != null) {
+                    drawRect(brush = bounceOverlayBrush)
+                }
+
+                // 暗房/相机展开压暗
                 if (safeDim > 0.001f) {
                     drawRect(color = Color.Black.copy(alpha = safeDim))
                 }
             }
         }
-    }
 }

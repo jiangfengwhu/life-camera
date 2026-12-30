@@ -315,8 +315,8 @@ fun MuseumExhibitDetailScreen(
     exhibitNumber: Int,
     frameStyle: MuseumFrameStyle,
     tactile: TactileEngine,
-    tiltX: Float,
-    tiltY: Float,
+    tiltX: Float = 0f,
+    tiltY: Float = 0f,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onSaveRecord: (MemoryRecord) -> Unit,
@@ -327,6 +327,8 @@ fun MuseumExhibitDetailScreen(
     totalExhibitCount: Int = 1,
     onNavigateExhibit: ((Int) -> Unit)? = null,
     craftRenderBudget: CraftRenderBudget = ThermalAndBatteryCraftContract.budgetFor(CraftRenderTier.ULTRA),
+    tiltXProvider: () -> Float = { tiltX },
+    tiltYProvider: () -> Float = { tiltY },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -624,13 +626,13 @@ fun MuseumExhibitDetailScreen(
             .fillMaxSize()
             .background(PaperCanvasBackdrop)
             .museumMicroCementWallBackground(
-                gyroTiltX = tiltX,
-                gyroTiltY = tiltY,
                 swipeOffset = (pagerMotion.dampedOffsetPx / pagerViewportWidthPx.coerceAtLeast(1f)).coerceIn(-1f, 1f),
                 dimAmount = 0.45f,
                 spotlightIntensity = 0.25f,
                 isThermalGuard = isThermalGuard,
                 materialSpec = detailWallMaterialSpec,
+                gyroTiltXProvider = tiltXProvider,
+                gyroTiltYProvider = tiltYProvider,
             )
             .onSizeChanged { size ->
                 stageSizePx = size
