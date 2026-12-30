@@ -81,6 +81,7 @@ import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import com.lifecamera.app.ui.journal.PaperJournalDocument
 import com.lifecamera.app.ui.journal.PaperJournalReadOnlyOverlay
 import com.lifecamera.app.ui.motion.SharedElementTransitionContract
+import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.ui.theme.MuseumTypographyTokens
@@ -321,6 +322,8 @@ fun MuseumArtworkFrame(
     isCenterSlot: Boolean = true,
     journalDocument: PaperJournalDocument? = null,
     showJournalOverlay: Boolean = false,
+    renderTier: CraftRenderTier = if (enableDynamicLight) CraftRenderTier.ULTRA else CraftRenderTier.THERMAL_GUARD,
+    deckSlotOffsetProvider: () -> Float = { deckSlotOffset },
 ) {
     val outerFrameDp = ArtworkFrameProportions.OUTER_FRAME_DP.dp
     val brassFilletDp = ArtworkFrameProportions.BRASS_FILLET_DP.dp
@@ -1262,48 +1265,70 @@ fun MuseumArtworkFrame(
                         .crossfade(false)
                         .build()
                 }
-                // 首页 3D 画框内直接对真实照片挂接 AGSL 纯净像素针瀑布 RenderEffect（100% 原图像素采样，clipToBounds + clip = true + RectangleShape 硬件锁死内窗矩形，首尾静止态 renderEffect = null 零开销直出）
-                AsyncImage(
-                    model = artworkRequest,
-                    contentDescription = "相框照片",
-                    contentScale = ContentScale.Crop,
+                // 照片原图与 iOS Paper 手账叠层共享单一绘制期 graphicsLayer 微景深视差（最大 ±3.5dp + 1.035× 防露黑预放大），
+                // 确保照片与手账笔迹/贴纸/便签 100% 像素级锁死同步、零相对漂移、零组合期重组；
+                // 精准落于 45° 无酸卡纸内槽阴影与防眩光光学玻璃掠射反光之下，像素针显影中与 THERMAL_GUARD 自动静默归零。
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clipToBounds()
                         .graphicsLayer {
-                            clip = true
-                            shape = RectangleShape
-                            renderEffect = if (isDevelopActive) {
-                                PhotoDissolveRebuildShader.createRenderEffectOrNull(
-                                    shader = dissolveRebuildShader,
-                                    width = size.width,
-                                    height = size.height,
-                                    timeSeconds = developTimeSecondsProvider(),
-                                    progress = clampedDevelop,
-                                )?.asComposeRenderEffect()
-                            } else {
-                                null
-                            }
+                            val parallaxSpec = GalleryAndDarkroomFlowCohesionContract.computeFrameInnerDepthParallax(
+                                deckSlotOffset = deckSlotOffsetProvider(),
+                                gyroTiltX = tiltXProvider(),
+                                gyroTiltY = tiltYProvider(),
+                                isCenterSlot = isCenterSlot,
+                                isDeveloping = isDevelopActive,
+                                renderTier = renderTier,
+                            )
+                            scaleX = parallaxSpec.overscanScale
+                            scaleY = parallaxSpec.overscanScale
+                            translationX = parallaxSpec.offsetXDp.dp.toPx()
+                            translationY = parallaxSpec.offsetYDp.dp.toPx()
                         },
-                )
-
-                // iOS Paper 手账物理装裱叠层：精准落于照片原图之上、45° 无酸卡纸内槽阴影与防眩光光学玻璃掠射反光之下；
-                // 像素针瀑布显影进行中自动隐藏，避免干扰显影动画。
-                if (showJournalOverlay &&
-                    !isDevelopActive &&
-                    journalDocument != null &&
-                    journalDocument.hasJournalContent
                 ) {
-                    val defaultJournalDateLabel = remember(record.id, record.stampText, record.timestampMillis) {
-                        record.stampText.ifBlank {
-                            SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(record.timestampMillis))
-                        }
-                    }
-                    PaperJournalReadOnlyOverlay(
-                        document = journalDocument,
-                        defaultDateLabel = defaultJournalDateLabel,
-                        modifier = Modifier.fillMaxSize(),
+                    // 首页 3D 画框内直接对真实照片挂接 AGSL 纯净像素针瀑布 RenderEffect（100% 原图像素采样，clipToBounds + clip = true + RectangleShape 硬件锁死内窗矩形，首尾静止态 renderEffect = null 零开销直出）
+                    AsyncImage(
+                        model = artworkRequest,
+                        contentDescription = "相框照片",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clipToBounds()
+                            .graphicsLayer {
+                                clip = true
+                                shape = RectangleShape
+                                renderEffect = if (isDevelopActive) {
+                                    PhotoDissolveRebuildShader.createRenderEffectOrNull(
+                                        shader = dissolveRebuildShader,
+                                        width = size.width,
+                                        height = size.height,
+                                        timeSeconds = developTimeSecondsProvider(),
+                                        progress = clampedDevelop,
+                                    )?.asComposeRenderEffect()
+                                } else {
+                                    null
+                                }
+                            },
                     )
+
+                    // iOS Paper 手账物理装裱叠层：精准落于照片原图之上、45° 无酸卡纸内槽阴影与防眩光光学玻璃掠射反光之下；
+                    // 像素针瀑布显影进行中自动隐藏，避免干扰显影动画。
+                    if (showJournalOverlay &&
+                        !isDevelopActive &&
+                        journalDocument != null &&
+                        journalDocument.hasJournalContent
+                    ) {
+                        val defaultJournalDateLabel = remember(record.id, record.stampText, record.timestampMillis) {
+                            record.stampText.ifBlank {
+                                SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(record.timestampMillis))
+                            }
+                        }
+                        PaperJournalReadOnlyOverlay(
+                            document = journalDocument,
+                            defaultDateLabel = defaultJournalDateLabel,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             } else {
                 // 空展厅态（严格零内置样片）：深邃黑曜绒画布肌理与引导
