@@ -270,10 +270,10 @@ class GalleryDeckMomentumContractTest {
             museumSrc.contains("PhotoDeckPhysics.applyDragDelta("),
         )
 
-        // 2. Pico 双摄按钮位于顶部状态栏安全区，与 PICO · 35MM 铭牌同处安全区且具备 >= 48.dp 触控热区
+        // 2. Pico 底部锚定机身接入 PicoChassisLayoutContract，双摄按钮与 PICO · 35MM 铭牌同处顶部拉手安全区且具备 >= 48.dp 触控热区
         assertTrue(
-            "DualFormCameraHost.kt 必须为 Pico 双摄按钮应用 statusBarsPadding()",
-            hostSrc.contains(".statusBarsPadding()"),
+            "DualFormCameraHost.kt 必须接入 PicoChassisLayoutContract.computePicoChassisGeometry",
+            hostSrc.contains("PicoChassisLayoutContract.computePicoChassisGeometry("),
         )
         val picoNameplateIdx = hostSrc.indexOf("PICO · 35MM")
         val picoDualBtnIdx = hostSrc.indexOf("if (session.hasCameraPermission && session.cameraAvailable && isPicoInteractive)")

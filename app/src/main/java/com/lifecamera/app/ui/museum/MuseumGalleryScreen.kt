@@ -525,11 +525,11 @@ fun MuseumGalleryScreen(
                                         latestAnimateToDeckDecision(decision)
                                     }
                                 }
-                                GalleryGestureLock.PULL_DOWN_CAMERA -> {
+                                GalleryGestureLock.PULL_DOWN_DARKROOM -> {
                                     val vy = if (pressedCount >= 2) 0f else velocityTracker.calculateVelocity().y
                                     latestOnPullDownDragEnd(vy)
                                 }
-                                GalleryGestureLock.PULL_UP_DARKROOM -> {
+                                GalleryGestureLock.PULL_UP_CAMERA -> {
                                     val vy = if (pressedCount >= 2) 0f else velocityTracker.calculateVelocity().y
                                     latestOnPullUpDragEnd(vy)
                                 }
@@ -585,9 +585,9 @@ fun MuseumGalleryScreen(
                                         val targetPos = dragPos
                                         scope.launch { scrollPosition.snapTo(targetPos) }
                                     }
-                                } else if (lockedAxis == GalleryGestureLock.PULL_DOWN_CAMERA) {
+                                } else if (lockedAxis == GalleryGestureLock.PULL_DOWN_DARKROOM) {
                                     latestOnPullDownDragDelta(delta.y)
-                                } else if (lockedAxis == GalleryGestureLock.PULL_UP_DARKROOM) {
+                                } else if (lockedAxis == GalleryGestureLock.PULL_UP_CAMERA) {
                                     latestOnPullUpDragDelta(delta.y)
                                 }
                             }
@@ -617,9 +617,9 @@ fun MuseumGalleryScreen(
                                     val targetPos = dragPos
                                     scope.launch { scrollPosition.snapTo(targetPos) }
                                 }
-                            } else if (lockedAxis == GalleryGestureLock.PULL_DOWN_CAMERA) {
+                            } else if (lockedAxis == GalleryGestureLock.PULL_DOWN_DARKROOM) {
                                 latestOnPullDownDragDelta(delta.y)
-                            } else if (lockedAxis == GalleryGestureLock.PULL_UP_DARKROOM) {
+                            } else if (lockedAxis == GalleryGestureLock.PULL_UP_CAMERA) {
                                 latestOnPullUpDragDelta(delta.y)
                             }
                         }
@@ -682,9 +682,9 @@ fun MuseumGalleryScreen(
                     end = safeArea.endDp.dp,
                 ),
         ) {
-            // 1. 顶部居中星银「下拉拉手（Pull Handle）」与克制轻柔呼吸引导（充裕垂直留白，绝不拥挤）
+            // 1. 顶部居中暗房底片库「下拉拉手（Pull Handle）」与克制轻柔呼吸引导
             MuseumTopPullHandle(
-                onClick = onTriggerPullDownCamera,
+                onClick = onTriggerPullUpAlbum,
                 isEmptyGallery = memories.isEmpty(),
                 timeSeconds = timeSeconds,
                 modifier = Modifier.padding(top = 4.dp),
@@ -756,7 +756,7 @@ fun MuseumGalleryScreen(
                     .graphicsLayer {
                         scaleX = stageYieldScale
                         scaleY = stageYieldScale
-                        translationY = -stageYieldShiftUpDp.dp.toPx()
+                        translationY = stageYieldShiftUpDp.dp.toPx()
                     }
                     .onGloballyPositioned { coords ->
                         stageWidthPx = coords.size.width.toFloat().coerceAtLeast(1f)
@@ -1091,7 +1091,7 @@ fun MuseumGalleryScreen(
                 }
             }
 
-            // 4. 底部星空玻璃胶片序号胶囊（仅多张照片时显现）+ 暗房胶片光轨把手（上滑或点击呼出本地相册底片库）
+            // 4. 底部星空玻璃胶片序号胶囊（仅多张照片时显现）+ 相机上滑引导把手（上滑或点击呼出底部锚定 Pico Cam）
             if (memories.size > 1) {
                 val activeDotIndex = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
                 MuseumBrassDotPagination(
@@ -1108,52 +1108,58 @@ fun MuseumGalleryScreen(
                     .clip(RoundedCornerShape(16.dp))
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
-                        contentDescription = "打开暗房底片库，上滑或点击查看本地相册"
-                        onClick(label = "打开暗房底片库") {
-                            onTriggerPullUpAlbum()
+                        contentDescription = "开启相机，上滑或点击拍照"
+                        onClick(label = "开启相机") {
+                            onTriggerPullDownCamera()
                             true
                         }
                     }
                     .pointerInput(Unit) {
-                        detectTapGestures { onTriggerPullUpAlbum() }
+                        detectTapGestures { onTriggerPullDownCamera() }
                     }
                     .padding(horizontal = 28.dp, vertical = 10.dp),
             ) {
-                if (memories.isEmpty()) {
-                    val bottomBreathOffsetDp = GalleryEmptyStateContract.computeBottomGuideOffsetDp(timeSeconds)
-                    val breathPulse = GalleryEmptyStateContract.computeBreathingPulse(timeSeconds)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .graphicsLayer {
-                                translationY = bottomBreathOffsetDp.dp.toPx()
-                            }
-                            .padding(bottom = 7.dp),
-                    ) {
-                        Canvas(modifier = Modifier.size(width = 6.5.dp, height = 4.dp)) {
-                            val p = Path().apply {
-                                moveTo(0.8.dp.toPx(), size.height - 0.8.dp.toPx())
-                                lineTo(size.width * 0.5f, 0.8.dp.toPx())
-                                lineTo(size.width - 0.8.dp.toPx(), size.height - 0.8.dp.toPx())
-                            }
-                            drawPath(
-                                path = p,
-                                color = Color(0xFFE6CFA8).copy(alpha = 0.48f + 0.34f * breathPulse),
-                                style = Stroke(width = 1.05.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                            )
+                val bottomBreathOffsetDp = if (memories.isEmpty()) {
+                    GalleryEmptyStateContract.computeBottomGuideOffsetDp(timeSeconds)
+                } else {
+                    0f
+                }
+                val breathPulse = if (memories.isEmpty()) {
+                    GalleryEmptyStateContract.computeBreathingPulse(timeSeconds)
+                } else {
+                    0.5f
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .graphicsLayer {
+                            translationY = bottomBreathOffsetDp.dp.toPx()
                         }
-                        Text(
-                            text = GalleryEmptyStateContract.BOTTOM_GUIDE_TEXT,
-                            color = ContrastTypographyContract.GalleryTextSecondary.copy(
-                                alpha = ContrastTypographyContract.computeOledBreathAlpha(breathPulse),
-                            ),
-                            fontFamily = FontFamily.SansSerif,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 10.sp,
-                            letterSpacing = 0.65.sp,
+                        .padding(bottom = 7.dp),
+                ) {
+                    Canvas(modifier = Modifier.size(width = 6.5.dp, height = 4.dp)) {
+                        val p = Path().apply {
+                            moveTo(0.8.dp.toPx(), size.height - 0.8.dp.toPx())
+                            lineTo(size.width * 0.5f, 0.8.dp.toPx())
+                            lineTo(size.width - 0.8.dp.toPx(), size.height - 0.8.dp.toPx())
+                        }
+                        drawPath(
+                            path = p,
+                            color = Color(0xFFFF6B3D).copy(alpha = if (memories.isEmpty()) 0.62f + 0.30f * breathPulse else 0.82f),
+                            style = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                         )
                     }
+                    Text(
+                        text = if (memories.isEmpty()) GalleryEmptyStateContract.BOTTOM_GUIDE_TEXT else "上滑拍一张～",
+                        color = ContrastTypographyContract.GalleryTextSecondary.copy(
+                            alpha = if (memories.isEmpty()) ContrastTypographyContract.computeOledBreathAlpha(breathPulse) else 0.90f,
+                        ),
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.65.sp,
+                    )
                 }
                 DarkroomFilmRailHandleVisual()
             }
@@ -1857,8 +1863,8 @@ private fun MuseumTopPullHandle(
             .clip(RoundedCornerShape(16.dp))
             .semantics(mergeDescendants = true) {
                 role = Role.Button
-                contentDescription = "开启相机，下拉或点击拍照"
-                onClick(label = "开启相机") {
+                contentDescription = "打开暗房底片库，下拉或点击查看本地相册"
+                onClick(label = "打开暗房底片库") {
                     onClick()
                     true
                 }
@@ -1885,7 +1891,7 @@ private fun MuseumTopPullHandle(
             },
         ) {
             Text(
-                text = if (isEmptyGallery) GalleryEmptyStateContract.TOP_GUIDE_TEXT else "下拉拍一张～",
+                text = GalleryEmptyStateContract.TOP_GUIDE_TEXT,
                 color = ContrastTypographyContract.GalleryTextSecondary.copy(
                     alpha = if (isEmptyGallery) ContrastTypographyContract.computeOledBreathAlpha(breathPulse) else 0.90f,
                 ),
@@ -1900,7 +1906,7 @@ private fun MuseumTopPullHandle(
                 }
                 drawPath(
                     path = p,
-                    color = Color(0xFFFF6B3D).copy(alpha = if (isEmptyGallery) 0.62f + 0.30f * breathPulse else 0.82f),
+                    color = Color(0xFFE6CFA8).copy(alpha = if (isEmptyGallery) 0.48f + 0.34f * breathPulse else 0.80f),
                     style = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             }
@@ -2009,9 +2015,9 @@ internal object GalleryEmptyStateContract {
     const val FRAME_ASPECT_RATIO: Float = 0.78f
     const val MAX_BREATH_OFFSET_DP: Float = 2.4f
     const val HEADLINE_TEXT: String = "这一帧，留给此刻"
-    const val SUBTITLE_TEXT: String = "轻点展框或下拉开启相机"
-    const val TOP_GUIDE_TEXT: String = "下拉开启相机"
-    const val BOTTOM_GUIDE_TEXT: String = "上滑打开暗房底片库"
+    const val SUBTITLE_TEXT: String = "轻点展框或上滑开启相机"
+    const val TOP_GUIDE_TEXT: String = "下拉打开暗房底片库"
+    const val BOTTOM_GUIDE_TEXT: String = "上滑开启相机"
     const val STAGE_CODE_LABEL: String = "STARLIGHT GALLERY · 00"
 
     /** 返回画廊空态全部展示文案列表，用于自动化红线扫描。 */

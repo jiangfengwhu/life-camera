@@ -195,13 +195,13 @@ object ContactSheetDrawerPhysics {
         return (sheetFraction / FULL_SHEET_FRACTION).coerceIn(0f, 1f) * 0.52f
     }
 
-    /** 根据松手时的展开高度占比与纵向速度解析目标停靠档位（关闭 / 半屏 0.58 / 全屏 0.92）。 */
+    /** 根据松手时的展开高度占比与纵向速度解析顶部下拉抽屉目标停靠档位（关闭 / 半屏 0.58 / 全屏 0.92）。 */
     fun resolveSnapFraction(currentFraction: Float, velocityYPxPerSec: Float): Float {
         return when {
-            velocityYPxPerSec < -FLING_VELOCITY_THRESHOLD_PX -> {
+            velocityYPxPerSec > FLING_VELOCITY_THRESHOLD_PX -> {
                 if (currentFraction < HALF_SHEET_FRACTION * 0.72f) HALF_SHEET_FRACTION else FULL_SHEET_FRACTION
             }
-            velocityYPxPerSec > FLING_VELOCITY_THRESHOLD_PX -> {
+            velocityYPxPerSec < -FLING_VELOCITY_THRESHOLD_PX -> {
                 if (currentFraction > (HALF_SHEET_FRACTION + FULL_SHEET_FRACTION) * 0.52f) {
                     HALF_SHEET_FRACTION
                 } else {
@@ -266,8 +266,8 @@ object DarkroomNestedScrollContract {
     ): Boolean {
         if (!deltaY.isFinite() || deltaY == 0f) return false
         return when {
-            deltaY < 0f -> currentFraction < ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - EXPANDED_EPSILON
-            deltaY > 0f -> isGridAtTop
+            deltaY > 0f -> currentFraction < ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - EXPANDED_EPSILON
+            deltaY < 0f -> isGridAtTop
             else -> false
         }
     }
@@ -279,7 +279,7 @@ object DarkroomNestedScrollContract {
     ): Float {
         val safeHeight = if (screenHeightPx.isFinite() && screenHeightPx > 1f) screenHeightPx else 1f
         val safeDelta = if (deltaY.isFinite()) deltaY else 0f
-        return (currentFraction - safeDelta / safeHeight)
+        return (currentFraction + safeDelta / safeHeight)
             .coerceIn(ContactSheetDrawerPhysics.CLOSED_FRACTION, ContactSheetDrawerPhysics.FULL_SHEET_FRACTION)
     }
 
@@ -292,8 +292,8 @@ object DarkroomNestedScrollContract {
         if (wasDraggingDrawer) return true
         if (!velocityY.isFinite()) return false
         val notFull = currentFraction < ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - 0.01f
-        if (notFull && velocityY < 0f) return true
-        if (isGridAtTop && velocityY > 0f) return true
+        if (notFull && velocityY > 0f) return true
+        if (isGridAtTop && velocityY < 0f) return true
         return false
     }
 }
@@ -348,7 +348,7 @@ private val SheetGlassCardRim = Color(0xFFE6EAF5).copy(alpha = 0.14f)
 private val ContactSheetFilmFrameBorder = Color.White.copy(alpha = 0.08f)
 private val ContactSheetTileSlotBg = Color(0xFF14151B)
 private val ContactSheetTileShape = RoundedCornerShape(4.dp)
-private val SheetTopRoundedShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+private val SheetBottomRoundedShape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
 private val PillShape = RoundedCornerShape(999.dp)
 private val GlassCardShape = RoundedCornerShape(20.dp)
 private val BucketChipSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 460f)
@@ -663,12 +663,12 @@ fun DarkroomContactSheetDrawer(
         }
     }
 
-    // 抽屉 58% ↔ 92% 拖动手势与内部 LazyVerticalGrid 滚动的嵌套滑动仲裁连接器
+    // 顶部下拉抽屉 58% ↔ 92% 拖动手势与内部 LazyVerticalGrid 滚动的嵌套滑动仲裁连接器
     val nestedScrollConnection = remember(screenHeightPx, gridState, scope) {
         var isDraggingDrawer = false
         object : NestedScrollConnection {
-            private fun isGridAtTop(): Boolean {
-                return gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
+            private fun isGridAtDismissEdge(): Boolean {
+                return !gridState.canScrollForward
             }
 
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -678,7 +678,7 @@ fun DarkroomContactSheetDrawer(
                 val shouldConsume = DarkroomNestedScrollContract.shouldDrawerConsumePreScroll(
                     deltaY = deltaY,
                     currentFraction = current,
-                    isGridAtTop = isGridAtTop(),
+                    isGridAtTop = isGridAtDismissEdge(),
                 )
                 if (!shouldConsume) return Offset.Zero
 
@@ -698,7 +698,7 @@ fun DarkroomContactSheetDrawer(
                 source: NestedScrollSource,
             ): Offset {
                 val deltaY = available.y
-                if (source != NestedScrollSource.UserInput || deltaY <= 0f) return Offset.Zero
+                if (source != NestedScrollSource.UserInput || deltaY >= 0f) return Offset.Zero
                 isDraggingDrawer = true
                 val next = DarkroomNestedScrollContract.computeNextFractionFromDrag(
                     currentFraction = sheetFractionAnim.value,
@@ -713,7 +713,7 @@ fun DarkroomContactSheetDrawer(
                 val intercept = DarkroomNestedScrollContract.shouldDrawerInterceptFling(
                     currentFraction = sheetFractionAnim.value,
                     velocityY = available.y,
-                    isGridAtTop = isGridAtTop(),
+                    isGridAtTop = isGridAtDismissEdge(),
                     wasDraggingDrawer = isDraggingDrawer,
                 )
                 isDraggingDrawer = false
@@ -765,34 +765,34 @@ fun DarkroomContactSheetDrawer(
                 },
         )
 
-        // 暗房接触印相抽屉主体（AGSL 0.018 高频噪声微抖动底板 + drawWithCache 零每帧对象分配）
+        // 顶部下拉暗房接触印相抽屉主体（底部 28dp 圆角 + 顶部状态栏安全区 + 底部金属拖拽把手 + AGSL 0.018 消色带）
         Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .height(sheetHeightDp)
                 .graphicsLayer {
                     val currentFraction = sheetFractionAnim.value.coerceIn(0f, 1f)
-                    translationY = ((ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - currentFraction) * screenHeightPx)
+                    translationY = -((ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - currentFraction) * screenHeightPx)
                         .coerceAtLeast(0f)
                 }
-                .clip(SheetTopRoundedShape)
+                .clip(SheetBottomRoundedShape)
                 .background(SheetSurfaceBg)
                 .drawWithCache {
                     val w = size.width.coerceAtLeast(1f)
                     val h = size.height.coerceAtLeast(1f)
                     ditherShader?.setFloatUniform("uResolution", w, h)
                     val r = 28.dp.toPx()
-                    val rimTopLeft = Offset(0.5.dp.toPx(), 0.25.dp.toPx())
-                    val rimSize = Size(w - 1.dp.toPx(), h)
+                    val rimTopLeft = Offset(0.5.dp.toPx(), -r)
+                    val rimSize = Size(w - 1.dp.toPx(), h + r - 0.5.dp.toPx())
                     val rimCorner = CornerRadius(r, r)
                     val rimStroke = Stroke(width = DarkroomSurfaceDitherShader.TOP_RIM_HIGHLIGHT_DP.dp.toPx())
                     val rimBrush = Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.00f to SheetTopRimHighlight.copy(alpha = 0.42f),
-                            0.035f to SheetTopRimColor,
-                            0.14f to SheetTopRimHighlight.copy(alpha = 0.05f),
-                            1.00f to Color.Transparent,
+                            0.00f to Color.Transparent,
+                            0.84f to SheetTopRimHighlight.copy(alpha = 0.06f),
+                            0.965f to SheetTopRimColor,
+                            1.00f to SheetTopRimHighlight.copy(alpha = 0.42f),
                         ),
                         startY = 0f,
                         endY = h,
@@ -803,7 +803,7 @@ fun DarkroomContactSheetDrawer(
                         } else {
                             drawRect(color = SheetSurfaceBg)
                         }
-                        // 0.5.dp 冷白高光顶沿（顶部冷白掠射高光沿圆角柔和衰减至深暗）
+                        // 0.5.dp 冷白高光底沿（顶部下拉抽屉底部圆角掠射高光）
                         drawRoundRect(
                             brush = rimBrush,
                             topLeft = rimTopLeft,
@@ -1053,6 +1053,40 @@ fun DarkroomContactSheetDrawer(
                     }
                 }
             }
+
+            // 顶部下拉暗房抽屉底沿金属拖拽把手（向下拉展开至 92%，向上推流畅收回）
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(screenHeightPx) {
+                        var velocityY = 0f
+                        detectVerticalDragGestures(
+                            onDragEnd = {
+                                val finalVelocity = velocityY
+                                velocityY = 0f
+                                settleDrawer(finalVelocity)
+                            },
+                            onDragCancel = {
+                                velocityY = 0f
+                                settleDrawer(0f)
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                velocityY = dragAmount * 60f
+                                val next = DarkroomNestedScrollContract.computeNextFractionFromDrag(
+                                    currentFraction = sheetFractionAnim.value,
+                                    deltaY = dragAmount,
+                                    screenHeightPx = screenHeightPx,
+                                )
+                                scope.launch { sheetFractionAnim.snapTo(next) }
+                            },
+                        )
+                    }
+                    .padding(top = 8.dp, bottom = 12.dp),
+            ) {
+                DarkroomFilmRailHandleVisual()
+            }
         }
     }
 }
@@ -1075,12 +1109,7 @@ private fun DarkroomDrawerHeader(
     onDragDelta: (Float) -> Unit,
     onDragSettle: (Float) -> Unit,
 ) {
-    val currentFraction = sheetFractionProvider()
-    val dynamicHeaderTopPaddingDp = ContactSheetDrawerPhysics.computeHeaderTopPaddingDp(
-        sheetFraction = currentFraction,
-        statusBarTopDp = statusBarTopDp,
-    )
-    val dynamicHandleToTitleGapDp = ContactSheetDrawerPhysics.computeHandleToTitleGapDp(currentFraction)
+    val safeTopInsetDp = statusBarTopDp.coerceAtLeast(0f) + 10f
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1105,12 +1134,8 @@ private fun DarkroomDrawerHeader(
                     },
                 )
             }
-            .padding(top = dynamicHeaderTopPaddingDp.dp, bottom = 10.dp),
+            .padding(top = safeTopInsetDp.dp, bottom = 10.dp),
     ) {
-        // 极简暗房胶片光轨把手
-        DarkroomFilmRailHandleVisual()
-
-        Spacer(modifier = Modifier.height(dynamicHandleToTitleGapDp.dp))
 
         Row(
             verticalAlignment = Alignment.CenterVertically,

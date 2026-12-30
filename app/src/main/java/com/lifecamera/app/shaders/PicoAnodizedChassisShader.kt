@@ -48,9 +48,9 @@ object PicoAnodizedChassisShader {
             return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
         }
 
-        // 解析底部圆角机身距离场（顶边直切，底边双圆角）
-        float sdBottomRoundedChassis(float2 p, float2 b, float r) {
-            float useR = (p.y > 0.0) ? r : 0.0;
+        // 解析顶部圆角机身距离场（顶边双圆角，底边直切贴合导航栏安全区）
+        float sdTopRoundedChassis(float2 p, float2 b, float r) {
+            float useR = (p.y < 0.0) ? r : 0.0;
             float2 q = abs(p) - b + float2(useR);
             return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - useR;
         }
@@ -63,11 +63,13 @@ object PicoAnodizedChassisShader {
 
             float2 res = max(uResolution, float2(1.0, 1.0));
             float bodyH = clamp(uBodyHeight > 1.0 ? uBodyHeight : res.y, 1.0, res.y);
-            if (fragCoord.y > bodyH + 2.0) {
+            float bodyTop = res.y - bodyH;
+            if (fragCoord.y < bodyTop - 2.0) {
                 return half4(0.0, 0.0, 0.0, 0.0);
             }
 
-            float2 uv = float2(fragCoord.x / res.x, fragCoord.y / bodyH);
+            float localY = fragCoord.y - bodyTop;
+            float2 uv = float2(fragCoord.x / res.x, clamp(localY / bodyH, 0.0, 1.0));
             float2 tilt = clamp(float2(uTiltX, uTiltY), float2(-1.0, -1.0), float2(1.0, 1.0));
 
             // 1. 纯正朱红基底（#EA2823）与缎面弧面光影衰减
@@ -76,11 +78,11 @@ object PicoAnodizedChassisShader {
             float3 vermilionDeep   = float3(0.718, 0.114, 0.102); // #B71D1A
 
             // 左上柔光主灯 + 陀螺仪微倾角驱动的弧面漫反射衰减
-            float2 keyCenter = float2(0.32 + tilt.x * 0.16, 0.14 + tilt.y * 0.10);
+            float2 keyCenter = float2(0.32 + tilt.x * 0.16, 0.16 + tilt.y * 0.10);
             float2 keyDelta = (uv - keyCenter) * float2(1.08, 0.88);
             float keyFalloff = exp(-dot(keyDelta, keyDelta) * 1.95);
 
-            // 顶部微弧受光过渡至底部自然曲率收暗
+            // 顶部弧肩受光过渡至底部自然曲率收暗
             float3 baseCol = mix(vermilionTopLit, vermilionCore, smoothstep(0.0, 0.42, uv.y));
             baseCol = mix(baseCol, vermilionDeep, smoothstep(0.68, 1.0, uv.y) * 0.42);
             baseCol += float3(0.068, 0.036, 0.026) * keyFalloff;
@@ -98,28 +100,28 @@ object PicoAnodizedChassisShader {
 
             // 3. 四周外壳微倒角捕光（bevelRimLight）
             float2 boxHalf = float2(res.x * 0.5, bodyH * 0.5);
-            float2 p = fragCoord - boxHalf;
+            float2 p = float2(fragCoord.x - boxHalf.x, localY - boxHalf.y);
             float cornerR = clamp(uCornerRadius, 0.0, min(boxHalf.x, boxHalf.y));
-            float distEdge = -sdBottomRoundedChassis(p, boxHalf, cornerR);
+            float distEdge = -sdTopRoundedChassis(p, boxHalf, cornerR);
 
             // 解析外缘微倒角窄带（0..6px 宽）
             float outerBevelBand = exp(-max(distEdge - 1.2, 0.0) / 3.2) * smoothstep(-0.5, 1.0, distEdge);
-            float topEdgeWeight = smoothstep(0.18, 0.0, uv.y);
+            float topEdgeWeight = smoothstep(0.22, 0.0, uv.y);
             float leftEdgeWeight = smoothstep(0.12, 0.0, uv.x);
-            float bottomRimCurve = smoothstep(0.74, 0.98, uv.y) * smoothstep(0.0, 4.5, distEdge) * (1.0 - smoothstep(1.5, 6.5, distEdge));
+            float topRimCurve = smoothstep(0.26, 0.02, uv.y) * smoothstep(0.0, 4.5, distEdge) * (1.0 - smoothstep(1.5, 6.5, distEdge));
 
             float tiltRimBoost = clamp(1.0 - tilt.x * 0.18 - tilt.y * 0.14, 0.72, 1.28);
-            float bevelRimLight = (outerBevelBand * (0.28 + 0.55 * topEdgeWeight + 0.35 * leftEdgeWeight) + bottomRimCurve * 0.42) * tiltRimBoost;
+            float bevelRimLight = (outerBevelBand * (0.28 + 0.58 * topEdgeWeight + 0.35 * leftEdgeWeight) + topRimCurve * 0.45) * tiltRimBoost;
             baseCol += float3(1.000, 0.855, 0.790) * (bevelRimLight * 0.24);
 
-            // 4. 底部暗梅黑即影托盘衔接槽物理接触暗影（seamAO）
-            float bottomDist = max(bodyH - fragCoord.y, 0.0);
-            float trayLipGrad = exp(-bottomDist / 16.0);
-            float traySlotBand = exp(-max(bottomDist - 2.0, 0.0) / 4.2);
+            // 4. 顶部边缘暗梅黑衔接微接触暗影（seamAO）
+            float topDist = max(localY, 0.0);
+            float trayLipGrad = exp(-topDist / 16.0);
+            float traySlotBand = exp(-max(topDist - 2.0, 0.0) / 4.2);
             float horizontalTrayMask = smoothstep(0.04, 0.18, uv.x) * smoothstep(0.96, 0.82, uv.x);
-            float seamAO = clamp(trayLipGrad * 0.24 + traySlotBand * 0.34 * (0.55 + 0.45 * horizontalTrayMask), 0.0, 0.54);
+            float seamAO = clamp(trayLipGrad * 0.16 + traySlotBand * 0.22 * (0.55 + 0.45 * horizontalTrayMask), 0.0, 0.38);
             float3 plumDarkShadow = float3(0.176, 0.110, 0.153); // #2D1C27 暗梅黑接触影色相
-            baseCol = mix(baseCol, plumDarkShadow, seamAO * 0.78);
+            baseCol = mix(baseCol, plumDarkShadow, seamAO * 0.52);
 
             // 左右外缘柔和曲率收光（避免边缘平直发硬）
             float sideCurvature = smoothstep(0.38, 0.50, abs(uv.x - 0.5));

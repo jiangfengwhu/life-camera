@@ -88,10 +88,40 @@ object PicoCameraPhysicsContract {
     const val FLASH_CHARGE_PEAK_FRACTION: Float = 0.22f
 
     /**
-     * 仲裁 Pico Cam 全区域上滑收起手势：
+     * 仲裁底部锚定 Pico Cam 全区域下滑收起手势：
      * - 未超过 `touchSlopPx` 死区严格返回 [PicoDismissGestureDecision.TAP_PASSTHROUGH]，绝不吞掉点击对焦或快门/功能键；
-     * - 超过死区且向上甩速达标返回 [PicoDismissGestureDecision.DISMISS_FLICK]；
-     * - 超过死区且未反向下滑、上拖行程达到机身高度 `18%` 返回 [PicoDismissGestureDecision.DISMISS_DRAG]；
+     * - 超过死区且向下甩速达标返回 [PicoDismissGestureDecision.DISMISS_FLICK]；
+     * - 超过死区且未反向上滑、下拖行程达到机身高度 `18%` 返回 [PicoDismissGestureDecision.DISMISS_DRAG]；
+     * - 其余情形返回 [PicoDismissGestureDecision.SNAP_BACK] 弹性归位。
+     */
+    fun evaluateFullAreaSwipeDownDismiss(
+        dragDownPx: Float,
+        velocityDownPxPerSec: Float,
+        containerHeightPx: Float,
+        touchSlopPx: Float,
+    ): PicoDismissGestureDecision = evaluateFullAreaSwipeUpDismiss(
+        dragUpPx = dragDownPx,
+        velocityUpPxPerSec = velocityDownPxPerSec,
+        containerHeightPx = containerHeightPx,
+        touchSlopPx = touchSlopPx,
+    )
+
+    /**
+     * 使用双曲正切（`tanh`）将下滑位移平滑映射至跟手阻尼进度 `0f..1f`。
+     */
+    fun computeSwipeDownRubberBandProgress(
+        dragDownPx: Float,
+        containerHeightPx: Float,
+    ): Float = computeSwipeUpRubberBandProgress(
+        dragUpPx = dragDownPx,
+        containerHeightPx = containerHeightPx,
+    )
+
+    /**
+     * 仲裁 Pico Cam 全区域单向收起手势（通用内核，供向下收起及历史单测复用）：
+     * - 未超过 `touchSlopPx` 死区严格返回 [PicoDismissGestureDecision.TAP_PASSTHROUGH]，绝不吞掉点击对焦或快门/功能键；
+     * - 超过死区且同向甩速达标返回 [PicoDismissGestureDecision.DISMISS_FLICK]；
+     * - 超过死区且未反向折返、拖拽行程达到机身高度 `18%` 返回 [PicoDismissGestureDecision.DISMISS_DRAG]；
      * - 其余情形返回 [PicoDismissGestureDecision.SNAP_BACK] 弹性归位。
      */
     fun evaluateFullAreaSwipeUpDismiss(

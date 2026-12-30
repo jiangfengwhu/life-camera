@@ -1057,12 +1057,42 @@ fun LifeCameraRoot() {
                         },
                         onTriggerPullDownCamera = { openPicoCamera() },
                         onPullDownDragDelta = { deltaPx ->
+                            if (cameraMode == CameraFormMode.CLOSED && !isPullingDown && !rootUiState.isDeveloping) {
+                                val next = (albumDrawerAnim.value + deltaPx / screenHeightPx)
+                                    .coerceIn(0f, ContactSheetDrawerPhysics.FULL_SHEET_FRACTION)
+                                scope.launch { albumDrawerAnim.snapTo(next) }
+                            }
+                        },
+                        onPullDownDragEnd = { velocityY ->
+                            if (cameraMode == CameraFormMode.CLOSED && !isPullingDown && !rootUiState.isDeveloping) {
+                                val target = ContactSheetDrawerPhysics.resolveSnapFraction(
+                                    currentFraction = albumDrawerAnim.value,
+                                    velocityYPxPerSec = velocityY,
+                                )
+                                if (target > 0f) {
+                                    dispatchUiEvent(RootUiEvent.OpenDarkroom)
+                                    val isExpandedLatch = target >= ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - 0.05f
+                                    tactile.playDarkroomDrawerLatch(expanded = isExpandedLatch)
+                                } else {
+                                    dispatchUiEvent(RootUiEvent.CloseDarkroom)
+                                }
+                                scope.launch {
+                                    albumDrawerAnim.animateTo(
+                                        targetValue = target,
+                                        animationSpec = ContactSheetDrawerPhysics.DrawerSpring,
+                                    )
+                                }
+                            }
+                        },
+                        onTriggerPullUpAlbum = { openAlbumDrawer() },
+                        onPullUpDragDelta = { deltaPx ->
                             if (cameraMode == CameraFormMode.CLOSED && !isAlbumDrawerOpen) {
+                                val upwardDeltaPx = -deltaPx
                                 val currentPico = picoOpenAnim.value
                                 val prevStage2Dp = galleryStage2PullDp
-                                if (currentPico >= 0.999f && (prevStage2Dp > 0f || deltaPx > 0f)) {
-                                    // 第二段连续下拉：已拉满半屏 Pico Cam 后继续向下拖拽，弹性延展进入专业相机
-                                    val nextStage2Dp = (prevStage2Dp + deltaPx / screenDensity).coerceAtLeast(0f)
+                                if (currentPico >= 0.999f && (prevStage2Dp > 0f || upwardDeltaPx > 0f)) {
+                                    // 第二段连续上拉：已拉满底部半屏 Pico Cam 后继续向上拖拽，弹性延展进入全屏专业相机
+                                    val nextStage2Dp = (prevStage2Dp + upwardDeltaPx / screenDensity).coerceAtLeast(0f)
                                     if (TwoStagePullDownContract.didCrossProThreshold(prevStage2Dp, nextStage2Dp)) {
                                         tactile.haptic(HapticCue.TICK)
                                     }
@@ -1070,16 +1100,16 @@ fun LifeCameraRoot() {
                                     val nextPro = TwoStagePullDownContract.computeProProgressFromPullDp(nextStage2Dp)
                                     scope.launch {
                                         proExpandAnim.snapTo(nextPro)
-                                        if (nextStage2Dp <= 0f && deltaPx < 0f) {
-                                            val backPico = (currentPico + deltaPx / pullRangePx).coerceIn(0f, 1f)
+                                        if (nextStage2Dp <= 0f && upwardDeltaPx < 0f) {
+                                            val backPico = (currentPico + upwardDeltaPx / pullRangePx).coerceIn(0f, 1f)
                                             picoOpenAnim.snapTo(backPico)
                                         }
                                     }
-                                } else if (currentPico > 0f || deltaPx > 0f) {
-                                    // 第一段下拉：从主照片墙展开半屏朱红 Pico Cam
-                                    val rawNext = currentPico + deltaPx / pullRangePx
+                                } else if (currentPico > 0f || upwardDeltaPx > 0f) {
+                                    // 第一段上滑：从主照片墙底部展开半屏朱红 Pico Cam
+                                    val rawNext = currentPico + upwardDeltaPx / pullRangePx
                                     val clampedPullProgress = rawNext.coerceIn(0f, 1f)
-                                    // 顶部下拉手势达 8% 意图阈值时即刻静默预热相机 Provider（已就绪时为零成本幂等空操作）
+                                    // 底部上滑手势达 8% 意图阈值时即刻静默预热相机 Provider（已就绪时为零成本幂等空操作）
                                     if (CameraWarmupAndHandoffContract.shouldTriggerGestureIntentPrewarm(clampedPullProgress) &&
                                         cameraSession.hasCameraPermission &&
                                         isAppForeground &&
@@ -1119,14 +1149,14 @@ fun LifeCameraRoot() {
                                 }
                             }
                         },
-                        onPullDownDragEnd = { velocityY ->
+                        onPullUpDragEnd = { velocityY ->
                             if (cameraMode == CameraFormMode.CLOSED) {
                                 val finalStage2Dp = galleryStage2PullDp
                                 galleryStage2PullDp = 0f
                                 val shouldExpandPro = TwoStagePullDownContract.hasReachedProThreshold(finalStage2Dp) ||
                                     proExpandAnim.value >= 0.33f ||
-                                    (finalStage2Dp > 12f && velocityY > TwoStagePullDownContract.STAGE2_FLICK_VELOCITY_THRESHOLD_PX)
-                                val shouldOpenPico = velocityY > 520f || (velocityY > -360f && picoOpenAnim.value >= 0.22f)
+                                    (finalStage2Dp > 12f && velocityY < -TwoStagePullDownContract.STAGE2_FLICK_VELOCITY_THRESHOLD_PX)
+                                val shouldOpenPico = velocityY < -520f || (velocityY < 360f && picoOpenAnim.value >= 0.22f)
                                 when {
                                     shouldExpandPro -> {
                                         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
@@ -1141,35 +1171,6 @@ fun LifeCameraRoot() {
                                     picoOpenAnim.value > 0f || proExpandAnim.value > 0f -> {
                                         closeAllCameraForms()
                                     }
-                                }
-                            }
-                        },
-                        onTriggerPullUpAlbum = { openAlbumDrawer() },
-                        onPullUpDragDelta = { deltaPx ->
-                            if (cameraMode == CameraFormMode.CLOSED && !isPullingDown && !rootUiState.isDeveloping) {
-                                val next = (albumDrawerAnim.value - deltaPx / screenHeightPx)
-                                    .coerceIn(0f, ContactSheetDrawerPhysics.FULL_SHEET_FRACTION)
-                                scope.launch { albumDrawerAnim.snapTo(next) }
-                            }
-                        },
-                        onPullUpDragEnd = { velocityY ->
-                            if (cameraMode == CameraFormMode.CLOSED && !isPullingDown && !rootUiState.isDeveloping) {
-                                val target = ContactSheetDrawerPhysics.resolveSnapFraction(
-                                    currentFraction = albumDrawerAnim.value,
-                                    velocityYPxPerSec = velocityY,
-                                )
-                                if (target > 0f) {
-                                    dispatchUiEvent(RootUiEvent.OpenDarkroom)
-                                    val isExpandedLatch = target >= ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - 0.05f
-                                    tactile.playDarkroomDrawerLatch(expanded = isExpandedLatch)
-                                } else {
-                                    dispatchUiEvent(RootUiEvent.CloseDarkroom)
-                                }
-                                scope.launch {
-                                    albumDrawerAnim.animateTo(
-                                        targetValue = target,
-                                        animationSpec = ContactSheetDrawerPhysics.DrawerSpring,
-                                    )
                                 }
                             }
                         },

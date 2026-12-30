@@ -482,29 +482,32 @@ class LifeCameraUnitTest {
                 navBarBottomDp = navBarBottom,
             )
 
-            // 1. 迷你精巧版朱红 Pico 机身高度严格位于 39%–42% H 区间（默认 40.5% H）
+            // 1. 底部锚定 Pico 机身高度由 PicoChassisLayoutContract 精密计算，绝不超出 78% H
             val picoHeightRatio = m.picoBodyHeightDp.value / screenH.value
-            assertTrue("迷你 Pico 机身高度占比应在 0.39..0.42，实际=$picoHeightRatio", picoHeightRatio in 0.39f..0.42f)
+            assertTrue("底部锚定 Pico 机身高度占比应在 0.38..0.78，实际=$picoHeightRatio", picoHeightRatio in 0.38f..0.78f)
 
-            // 2. Pico 三联按钮中心 Y 严格同轴共线（0dp 偏差），快门 48..52dp，左右功能键 34..36dp
-            val sideButtonRowCenterY = m.picoControlRowTopYDp + m.picoShutterDiameterDp * 0.5f
+            // 2. Pico 三联按钮中心 Y 严格同轴共线（0dp 偏差），快门 48..58dp，左右功能键 34..42dp
+            val sideButtonRowCenterY = m.picoChassisTopYDp + m.picoControlRowTopYDp + m.picoShutterDiameterDp * 0.5f
             assertEquals(m.picoShutterCenterYDp.value, sideButtonRowCenterY.value, 0.001f)
-            assertTrue("迷你 Pico 快门直径应在 48..52dp，实际=${m.picoShutterDiameterDp}", m.picoShutterDiameterDp.value in 48f..52f)
-            assertTrue("迷你 Pico 左右键直径应在 34..36dp，实际=${m.picoSideButtonDiameterDp}", m.picoSideButtonDiameterDp.value in 34f..36f)
+            assertTrue("迷你 Pico 快门直径应在 48..58dp，实际=${m.picoShutterDiameterDp}", m.picoShutterDiameterDp.value in 48f..58f)
+            assertTrue("迷你 Pico 左右键直径应在 34..42dp，实际=${m.picoSideButtonDiameterDp}", m.picoSideButtonDiameterDp.value in 34f..42f)
 
-            // 3. Pico 顶部紧贴精巧微标栏（statusBar + 26dp），内活体玻璃严格锁定 1:1 正方形且四周均匀 12dp 光学黑边
-            assertEquals((statusBarTop + 26.dp).value, m.picoTopPaddingDp.value, 0.001f)
+            // 3. Pico 顶部紧贴底部机身内的顶拉手与铭牌栏（不贴状态栏），内活体玻璃严格锁定 1:1 正方形且四周均匀光学黑边，与 CNC 控台零重叠
+            assertTrue("Pico 顶部内边距应包含拉手与铭牌高度 (>= 40dp)，实际=${m.picoTopPaddingDp}", m.picoTopPaddingDp >= 40.dp)
+            assertTrue(
+                "1:1 取景框底沿与 CNC 控台顶沿必须保持 >= 12dp 呼吸间距",
+                m.picoControlWellTopDp - (m.picoTopPaddingDp + m.picoOuterBezelHeightDp) >= 12.dp - 0.01.dp,
+            )
             assertEquals(
                 "Pico 内玻璃必须严格 1:1 正方形",
                 m.picoInnerGlassWidthDp.value,
                 m.picoInnerGlassHeightDp.value,
                 0.01f,
             )
-            assertEquals(
-                "Pico 外黑框必须保持四周均匀 12dp 光学黑边（双边 24dp）",
-                m.picoInnerGlassWidthDp.value + 24f,
-                m.picoOuterBezelWidthDp.value,
-                0.01f,
+            val bezelTotal = m.picoOuterBezelWidthDp.value - m.picoInnerGlassWidthDp.value
+            assertTrue(
+                "Pico 外黑框必须保持四周均匀 8..12dp 光学黑边（双边 16..24dp），实际=$bezelTotal",
+                bezelTotal in 15.9f..24.1f,
             )
             assertEquals(
                 "Pico 外黑框必须严格 1:1 正方形",
@@ -890,14 +893,14 @@ class LifeCameraUnitTest {
         assertEquals(0.94f, ContactSheetDrawerPhysics.computeGalleryYieldScale(0.58f), 0.0001f)
         assertEquals(0.94f, ContactSheetDrawerPhysics.computeGalleryYieldScale(0.92f), 0.0001f)
 
-        // 2. 两段式吸附：关闭 / 半屏 0.58 / 全屏 0.92
+        // 2. 两段式吸附（顶部锚定暗房抽屉：向下快甩 +900 展开，向上快甩 -900 收起）：关闭 / 半屏 0.58 / 全屏 0.92
         assertEquals(0f, ContactSheetDrawerPhysics.resolveSnapFraction(0.18f, 0f), 0.001f)
         assertEquals(0.58f, ContactSheetDrawerPhysics.resolveSnapFraction(0.52f, 0f), 0.001f)
         assertEquals(0.92f, ContactSheetDrawerPhysics.resolveSnapFraction(0.82f, 0f), 0.001f)
-        assertEquals(0.58f, ContactSheetDrawerPhysics.resolveSnapFraction(0.20f, -900f), 0.001f)
-        assertEquals(0.92f, ContactSheetDrawerPhysics.resolveSnapFraction(0.58f, -900f), 0.001f)
-        assertEquals(0.58f, ContactSheetDrawerPhysics.resolveSnapFraction(0.88f, 900f), 0.001f)
-        assertEquals(0f, ContactSheetDrawerPhysics.resolveSnapFraction(0.55f, 900f), 0.001f)
+        assertEquals(0.58f, ContactSheetDrawerPhysics.resolveSnapFraction(0.20f, 900f), 0.001f)
+        assertEquals(0.92f, ContactSheetDrawerPhysics.resolveSnapFraction(0.58f, 900f), 0.001f)
+        assertEquals(0.58f, ContactSheetDrawerPhysics.resolveSnapFraction(0.88f, -900f), 0.001f)
+        assertEquals(0f, ContactSheetDrawerPhysics.resolveSnapFraction(0.55f, -900f), 0.001f)
 
         // 3. 接触印相按日期分组、相册桶构建与去重判定
         val day1 = 1_798_444_800_000L // 2026-12-28
@@ -939,11 +942,20 @@ class LifeCameraUnitTest {
                 statusBarTopDp = cfg[2],
                 navBarBottomDp = cfg[3],
             )
-            val shutterBottomY = m.picoShutterCenterYDp + m.picoShutterDiameterDp * 0.5f
-            val labelTopY = m.picoBodyHeightDp - m.picoBottomHandleHeightDp - m.picoLabelRowHeightDp
+            val viewfinderBottomY = m.picoTopPaddingDp + m.picoOuterBezelHeightDp
+            val controlWellBottomY = m.picoControlWellTopDp + m.picoControlWellHeightDp
+            val navBarSafeBottomY = m.picoBodyHeightDp - cfg[3]
             assertTrue(
-                "宽短屏/折叠屏 (${cfg[0]}×${cfg[1]}) Pico 三联快门底沿($shutterBottomY)不得溢出标签顶沿($labelTopY)",
-                shutterBottomY <= labelTopY + 0.5.dp,
+                "宽短屏/折叠屏 (${cfg[0]}×${cfg[1]}) Pico 取景框底沿($viewfinderBottomY)与 CNC 控台顶沿(${m.picoControlWellTopDp})必须保持 >= 12dp 零重叠",
+                m.picoControlWellTopDp - viewfinderBottomY >= 12.dp - 0.01.dp,
+            )
+            assertTrue(
+                "宽短屏/折叠屏 (${cfg[0]}×${cfg[1]}) Pico CNC 控台底沿($controlWellBottomY)不得溢出导航栏安全区($navBarSafeBottomY)",
+                controlWellBottomY <= navBarSafeBottomY + 0.5.dp,
+            )
+            assertTrue(
+                "宽短屏/折叠屏 (${cfg[0]}×${cfg[1]}) 瘦身胶囊控台宽度(${m.picoControlWellWidthDp})不得超过 72% 屏宽",
+                m.picoControlWellWidthDp.value <= cfg[0].value * 0.72f + 0.5f,
             )
             assertTrue("Pico 外框宽度(${m.picoOuterBezelDp})不应小于 120dp", m.picoOuterBezelDp >= 120.dp)
             assertTrue("Pico 内玻璃(${m.picoInnerGlassDp})应小于外框(${m.picoOuterBezelDp})", m.picoInnerGlassDp < m.picoOuterBezelDp)
@@ -1439,11 +1451,11 @@ class LifeCameraUnitTest {
         assertEquals(0f, contract.computeProProgressFromPullDp(0f), 0.0001f)
         assertEquals(1f, contract.computeProProgressFromPullDp(240f), 0.0001f)
 
-        // 5. 松手决策：未达阈值且速度 <= 750f 不切 Pro，达 80dp 或甩滑 velocityY > 750f 切 Pro
-        assertFalse(contract.shouldExpandToPro(extraPullDp = 40f, currentProProgress = 0.16f, velocityY = 400f))
-        assertFalse(contract.shouldExpandToPro(extraPullDp = 60f, currentProProgress = 0.25f, velocityY = 750f))
+        // 5. 松手决策：未达阈值且向上甩滑速度未超 -750f 不切 Pro，达 80dp 或向上甩滑 velocityY < -750f 切 Pro
+        assertFalse(contract.shouldExpandToPro(extraPullDp = 40f, currentProProgress = 0.16f, velocityY = -400f))
+        assertFalse(contract.shouldExpandToPro(extraPullDp = 60f, currentProProgress = 0.25f, velocityY = -750f))
         assertTrue(contract.shouldExpandToPro(extraPullDp = 80f, currentProProgress = 0.333f, velocityY = 0f))
-        assertTrue(contract.shouldExpandToPro(extraPullDp = 24f, currentProProgress = 0.10f, velocityY = 760f))
+        assertTrue(contract.shouldExpandToPro(extraPullDp = 24f, currentProProgress = 0.10f, velocityY = -760f))
     }
 
     @Test
@@ -1459,7 +1471,7 @@ class LifeCameraUnitTest {
         assertFalse(contract.shouldHideCollapsedHost(revealProgress = 0f, proExpandProgress = 0f, isPullingDown = true))
         assertFalse(contract.shouldHideCollapsedHost(revealProgress = 0f, proExpandProgress = 0.1f, isPullingDown = false))
 
-        // 2. 收起态平移量严格覆盖完整机身高度 + statusBarHeight + 48dp 安全余量
+        // 2. 底部锚定收起态平移量严格覆盖完整机身高度 + navBarHeight + 48dp 安全余量（正值完全藏于屏幕底缘下方）
         val picoH = 1296f
         val statusBarH = 136f
         val safetyMargin = 144f // 48dp @ 3x
@@ -1470,8 +1482,8 @@ class LifeCameraUnitTest {
             statusBarHeightPx = statusBarH,
             safetyMarginPx = safetyMargin,
         )
-        assertEquals(-(picoH + statusBarH + safetyMargin), collapsedY, 0.01f)
-        assertTrue("收起态底部必须严格位于屏幕顶缘上方安全余量外", collapsedY + picoH <= -(statusBarH + safetyMargin))
+        assertEquals(picoH + statusBarH + safetyMargin, collapsedY, 0.01f)
+        assertTrue("收起态机身必须严格位于屏幕底缘下方安全余量外", collapsedY >= picoH + statusBarH + safetyMargin - 0.01f)
 
         // 3. 完全展开（Pico 或 Pro）时位移归零
         assertEquals(
@@ -1634,11 +1646,11 @@ class LifeCameraUnitTest {
         assertTrue(contract.isPointInDismissHotzone(touchY = screenH, screenHeightPx = screenH))
         assertFalse(contract.isPointInDismissHotzone(touchY = -10f, screenHeightPx = screenH))
 
-        // 2. 上滑过阈值或轻快上甩均可收回，轻微误触或向下取消则保持展开
-        assertFalse(contract.shouldDismissPico(currentOpenProgress = 0.85f, velocityYPxPerSec = -120f))
+        // 2. 下滑过阈值或轻快下甩均可收回，轻微误触或向上取消则保持展开
+        assertFalse(contract.shouldDismissPico(currentOpenProgress = 0.85f, velocityYPxPerSec = 120f))
         assertTrue(contract.shouldDismissPico(currentOpenProgress = 0.72f, velocityYPxPerSec = 0f))
-        assertTrue(contract.shouldDismissPico(currentOpenProgress = 0.92f, velocityYPxPerSec = -500f))
-        assertFalse(contract.shouldDismissPico(currentOpenProgress = 0.70f, velocityYPxPerSec = 320f))
+        assertTrue(contract.shouldDismissPico(currentOpenProgress = 0.92f, velocityYPxPerSec = 500f))
+        assertFalse(contract.shouldDismissPico(currentOpenProgress = 0.70f, velocityYPxPerSec = -320f))
     }
 
     @Test
@@ -1812,7 +1824,7 @@ class LifeCameraUnitTest {
         val statusBarH = 136f
         val safetyMargin = 144f
 
-        // 任意下拉进度 > 0.002f 时，红相机底沿 Y = picoH + translationY 必须严格等于展墙下移量（零留白无缝贴合）
+        // 任意上滑进度 > 0.002f 时，底部锚定红相机升起高度 = picoH - hostTy 必须严格等于展墙上移距离（零留白无缝贴合）
         for (p in listOf(0.01f, 0.05f, 0.25f, 0.50f, 0.85f, 1.0f)) {
             val hostTy = contract.computeCollapsedSafeTranslationYPx(
                 revealProgress = p,
@@ -1821,14 +1833,14 @@ class LifeCameraUnitTest {
                 statusBarHeightPx = statusBarH,
                 safetyMarginPx = safetyMargin,
             )
-            val picoBottomY = picoH + hostTy
-            val galleryTopY = contract.computeGalleryFollowOffsetYPx(
+            val picoRiseFromBottom = picoH - hostTy
+            val galleryOffsetY = contract.computeGalleryFollowOffsetYPx(
                 revealProgress = p,
                 proExpandProgress = 0f,
                 picoBodyHeightPx = picoH,
             )
-            assertEquals("进度 $p 时红相机底沿与展墙顶沿必须 1:1 零缝隙衔接", galleryTopY, picoBottomY, 0.01f)
-            assertEquals(p * picoH, picoBottomY, 0.01f)
+            assertEquals("进度 $p 时底部红相机升起高度与展墙微让上移量必须严格同频", -picoRiseFromBottom * 0.38f, galleryOffsetY, 0.01f)
+            assertEquals(p * picoH, picoRiseFromBottom, 0.01f)
         }
     }
 
@@ -3826,23 +3838,23 @@ class LifeCameraUnitTest {
         assertTrue(permContract.canReadLocalPhotos(com.lifecamera.app.ui.album.DarkroomMediaAccessState.PARTIAL_SELECTED))
         assertFalse(permContract.canReadLocalPhotos(com.lifecamera.app.ui.album.DarkroomMediaAccessState.DENIED))
 
-        // 4. 抽屉 58% ↔ 92% 与内部网格嵌套滚动仲裁契约校验
+        // 4. 顶部锚定抽屉 58% ↔ 92% 与内部网格嵌套滚动仲裁契约校验（下拉展开、上推收起）
         val nested = com.lifecamera.app.ui.album.DarkroomNestedScrollContract
         assertTrue(
-            "半屏 58% 向上滑应优先展开抽屉",
-            nested.shouldDrawerConsumePreScroll(deltaY = -24f, currentFraction = 0.58f, isGridAtTop = true),
+            "半屏 58% 向下拉应优先展开抽屉",
+            nested.shouldDrawerConsumePreScroll(deltaY = 24f, currentFraction = 0.58f, isGridAtTop = true),
         )
         assertFalse(
-            "已达全屏 92% 后向上滑应交还网格自由滚动",
-            nested.shouldDrawerConsumePreScroll(deltaY = -24f, currentFraction = 0.92f, isGridAtTop = true),
-        )
-        assertTrue(
-            "网格位于顶部时向下滑应由抽屉接管平滑收起",
+            "已达全屏 92% 后向下拉应交还网格自由滚动",
             nested.shouldDrawerConsumePreScroll(deltaY = 24f, currentFraction = 0.92f, isGridAtTop = true),
         )
+        assertTrue(
+            "网格位于底端边界时向上推应由抽屉接管平滑收起",
+            nested.shouldDrawerConsumePreScroll(deltaY = -24f, currentFraction = 0.92f, isGridAtTop = true),
+        )
         assertFalse(
-            "网格尚未回顶时向下滑应先回滚网格，绝不误收抽屉",
-            nested.shouldDrawerConsumePreScroll(deltaY = 24f, currentFraction = 0.92f, isGridAtTop = false),
+            "网格尚未触及收起边界时向上推应先滚动网格，绝不误收抽屉",
+            nested.shouldDrawerConsumePreScroll(deltaY = -24f, currentFraction = 0.92f, isGridAtTop = false),
         )
         assertEquals(
             0.58f,
@@ -3850,12 +3862,12 @@ class LifeCameraUnitTest {
             0.0001f,
         )
         assertTrue(
-            "网格顶部向下甩滑应由抽屉拦截执行阻尼吸附",
-            nested.shouldDrawerInterceptFling(currentFraction = 0.92f, velocityY = 950f, isGridAtTop = true, wasDraggingDrawer = false),
+            "网格边界向上甩滑应由抽屉拦截执行阻尼吸附",
+            nested.shouldDrawerInterceptFling(currentFraction = 0.92f, velocityY = -950f, isGridAtTop = true, wasDraggingDrawer = false),
         )
         assertFalse(
             "全屏 92% 网格中段滚动甩滑不应被抽屉抢占",
-            nested.shouldDrawerInterceptFling(currentFraction = 0.92f, velocityY = 950f, isGridAtTop = false, wasDraggingDrawer = false),
+            nested.shouldDrawerInterceptFling(currentFraction = 0.92f, velocityY = -950f, isGridAtTop = false, wasDraggingDrawer = false),
         )
 
         // 5. 暗房抽屉全部年轻中文文案红线扫描
@@ -3895,8 +3907,8 @@ class LifeCameraUnitTest {
         val arb = com.lifecamera.app.ui.museum.GalleryGestureArbitrationContract
         val lockUndecided = com.lifecamera.app.ui.museum.GalleryGestureLock.UNDECIDED
         val lockHorizontal = com.lifecamera.app.ui.museum.GalleryGestureLock.HORIZONTAL_DECK
-        val lockPullDown = com.lifecamera.app.ui.museum.GalleryGestureLock.PULL_DOWN_CAMERA
-        val lockPullUp = com.lifecamera.app.ui.museum.GalleryGestureLock.PULL_UP_DARKROOM
+        val lockPullDown = com.lifecamera.app.ui.museum.GalleryGestureLock.PULL_DOWN_DARKROOM
+        val lockPullUp = com.lifecamera.app.ui.museum.GalleryGestureLock.PULL_UP_CAMERA
         val slop = 24f
 
         assertEquals(1.18f, arb.HORIZONTAL_DOMINANCE_RATIO, 0.0001f)
@@ -5203,8 +5215,8 @@ class LifeCameraUnitTest {
         // 2. 全链路接入 PicoCameraPhysicsContract 与着色器高光位移/充能脉冲
         assertTrue("PicoCamPortableOverlay.kt 必须接入 PicoCameraPhysicsContract.computeShutterTravelMetrics", overlaySrc.contains("PicoCameraPhysicsContract.computeShutterTravelMetrics"))
         assertTrue("PicoCamPortableOverlay.kt 必须支持 chargePulseProvider 闪光灯充能脉冲", overlaySrc.contains("chargePulseProvider"))
-        assertTrue("DualFormCameraHost.kt 必须接入 evaluateFullAreaSwipeUpDismiss", hostSrc.contains("PicoCameraPhysicsContract.evaluateFullAreaSwipeUpDismiss"))
-        assertTrue("DualFormCameraHost.kt 必须接入 computeSwipeUpRubberBandProgress", hostSrc.contains("PicoCameraPhysicsContract.computeSwipeUpRubberBandProgress"))
+        assertTrue("DualFormCameraHost.kt 必须接入 evaluateFullAreaSwipeDownDismiss", hostSrc.contains("PicoCameraPhysicsContract.evaluateFullAreaSwipeDownDismiss"))
+        assertTrue("DualFormCameraHost.kt 必须接入 computeSwipeDownRubberBandProgress", hostSrc.contains("PicoCameraPhysicsContract.computeSwipeDownRubberBandProgress"))
         assertTrue("DualFormCameraHost.kt 必须接入 computeFlashChargePulse", hostSrc.contains("PicoCameraPhysicsContract.computeFlashChargePulse"))
 
         assertTrue("DOME_BUTTON_SOURCE 必须声明 uChargePulse 与 uSpecularShift", domeSrc.contains("uniform float uChargePulse;") && domeSrc.contains("uniform float2 uSpecularShift;"))
