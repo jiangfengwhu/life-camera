@@ -2958,39 +2958,35 @@ fun DualFormCameraHost(
                                 },
                             )
                         }
-                        // 1.dp 精密中缝金属倒角隔断条（drawWithCache 零每帧分配：#08080A 深黑底槽 + 0.5.dp 高光倒角线 + 互换微光脉冲）
-                        val seamTotalThicknessDp = (
-                            splitDividerSpec.dividerThicknessDp +
-                                splitDividerSpec.highlightLineDp +
-                                splitDividerSpec.shadowEdgeDp
-                            ).dp
+                        // 1.5.dp 哑光枪灰 CNC 光学隔断条（drawWithCache 零每帧分配：#08080A 深黑装配底槽 + 哑光枪灰 CNC 实体条 + 上/下微倒角捕光 + 互换旋转耦合微高光）
+                        val isThermalGuard = renderTier == CraftRenderTier.THERMAL_GUARD
+                        val septumThicknessDp = DualCameraOpticalBezelContract.SEPTUM_THICKNESS_DP.dp
                         Box(
                             modifier = (
                                 if (isSplitVertical) {
                                     Modifier
                                         .align(Alignment.Center)
                                         .fillMaxWidth()
-                                        .height(seamTotalThicknessDp)
+                                        .height(septumThicknessDp)
                                 } else {
                                     Modifier
                                         .align(Alignment.Center)
-                                        .width(seamTotalThicknessDp)
+                                        .width(septumThicknessDp)
                                         .fillMaxHeight()
                                 }
                                 ).drawWithCache {
                                 val baseColor = Color(DualSplitScreenCraftContract.SEAM_BASE_COLOR_HEX)
-                                val highlightColor = Color.White.copy(
-                                    alpha = DualSplitScreenCraftContract.SEAM_HIGHLIGHT_ALPHA,
-                                )
-                                val shadowEdgeColor = Color.Black.copy(alpha = 0.38f)
+                                val gunmetalColor = Color(DualCameraOpticalBezelContract.SEPTUM_MATTE_GUNMETAL_HEX)
+                                val titaniumHighlightColor = Color(DualCameraOpticalBezelContract.TITANIUM_BEZEL_HIGHLIGHT_HEX)
+                                val shadowEdgeColor = Color.Black
                                 val highlightPx = splitDividerSpec.highlightLineDp.dp.toPx().coerceAtLeast(1f)
                                 val shadowPx = splitDividerSpec.shadowEdgeDp.dp.toPx().coerceAtLeast(1f)
                                 val anodizedColors = listOf(
-                                    Color(0xFF141316).copy(alpha = 0.20f),
-                                    Color(0xFF6B5A3E).copy(alpha = 0.62f),
-                                    Color(0xFFC2A675).copy(alpha = 0.72f),
-                                    Color(0xFF6B5A3E).copy(alpha = 0.62f),
-                                    Color(0xFF141316).copy(alpha = 0.20f),
+                                    Color(0xFF141316).copy(alpha = 0.25f),
+                                    Color(0xFF444854).copy(alpha = 0.68f),
+                                    Color(0xFF8B93A1).copy(alpha = 0.56f),
+                                    Color(0xFF444854).copy(alpha = 0.68f),
+                                    Color(0xFF141316).copy(alpha = 0.25f),
                                 )
                                 val anodizedBrush = if (isSplitVertical) {
                                     Brush.horizontalGradient(colors = anodizedColors)
@@ -3010,38 +3006,70 @@ fun DualFormCameraHost(
                                     Brush.verticalGradient(colors = pulseColors)
                                 }
                                 onDrawBehind {
-                                    // 1. 深黑 #08080A 精密底槽
+                                    val septumSpec = DualCameraOpticalBezelContract.computeSplitSeptumCraftSpec(
+                                        isPressed = false,
+                                        pressProgress = 0f,
+                                        swapRotationProgress = dualSwapAnim.value,
+                                        gyroTiltX = tiltX,
+                                        gyroTiltY = tiltY,
+                                        isThermalGuard = isThermalGuard,
+                                    )
+                                    val upperChamferAlpha = maxOf(
+                                        DualSplitScreenCraftContract.SEAM_HIGHLIGHT_ALPHA,
+                                        septumSpec.upperChamferHighlightAlpha,
+                                    )
+                                    // 1. 深黑 #08080A 精密装配底槽 + 1.5dp 哑光枪灰 CNC 隔断条主体
                                     drawRect(color = baseColor)
-                                    // 2. 中轴克制阳极氧化金属芯
-                                    drawRect(brush = anodizedBrush, alpha = 0.55f)
-                                    // 3. 0.5.dp 顶部（上下分屏）/ 左侧（左右分屏）金属高光倒角线 + 对侧微暗装配边
+                                    drawRect(color = gunmetalColor, alpha = 0.86f)
+                                    // 2. 中轴克制哑光枪灰/钛灰阳极微光芯
+                                    drawRect(brush = anodizedBrush, alpha = 0.52f)
+                                    // 3. 上/下（或左/右）CNC 微倒角捕光高光与装配阴线
                                     if (isSplitVertical) {
                                         drawRect(
-                                            color = highlightColor,
+                                            color = titaniumHighlightColor,
                                             topLeft = Offset.Zero,
                                             size = Size(size.width, highlightPx),
+                                            alpha = upperChamferAlpha,
                                         )
                                         drawRect(
                                             color = shadowEdgeColor,
                                             topLeft = Offset(0f, (size.height - shadowPx).coerceAtLeast(0f)),
                                             size = Size(size.width, shadowPx),
+                                            alpha = septumSpec.lowerChamferShadowAlpha,
+                                        )
+                                        drawRect(
+                                            color = titaniumHighlightColor,
+                                            topLeft = Offset(0f, (size.height - shadowPx - highlightPx * 0.5f).coerceAtLeast(0f)),
+                                            size = Size(size.width, (highlightPx * 0.5f).coerceAtLeast(0.5f)),
+                                            alpha = septumSpec.lowerChamferMicroCatchAlpha,
                                         )
                                     } else {
                                         drawRect(
-                                            color = highlightColor,
+                                            color = titaniumHighlightColor,
                                             topLeft = Offset.Zero,
                                             size = Size(highlightPx, size.height),
+                                            alpha = upperChamferAlpha,
                                         )
                                         drawRect(
                                             color = shadowEdgeColor,
                                             topLeft = Offset((size.width - shadowPx).coerceAtLeast(0f), 0f),
                                             size = Size(shadowPx, size.height),
+                                            alpha = septumSpec.lowerChamferShadowAlpha,
+                                        )
+                                        drawRect(
+                                            color = titaniumHighlightColor,
+                                            topLeft = Offset((size.width - shadowPx - highlightPx * 0.5f).coerceAtLeast(0f), 0f),
+                                            size = Size((highlightPx * 0.5f).coerceAtLeast(0.5f), size.height),
+                                            alpha = septumSpec.lowerChamferMicroCatchAlpha,
                                         )
                                     }
-                                    // 4. 互换瞬间克制 0.28f 琥珀/银灰微光脉冲（首尾严格归 0f）
-                                    val pulseAlpha = DualSplitScreenCraftContract.evaluateSwapAnimation(dualSwapAnim.value).seamPulseAlpha
-                                    if (pulseAlpha > 0.001f) {
-                                        drawRect(brush = pulseBrush, alpha = pulseAlpha)
+                                    // 4. 互换旋转进度耦合微高光（首尾严格归 0f）
+                                    val swapPulseAlpha = maxOf(
+                                        DualSplitScreenCraftContract.evaluateSwapAnimation(dualSwapAnim.value).seamPulseAlpha,
+                                        septumSpec.swapCoupledHighlightAlpha,
+                                    )
+                                    if (swapPulseAlpha > 0.001f) {
+                                        drawRect(brush = pulseBrush, alpha = swapPulseAlpha)
                                     }
                                 }
                             },
@@ -3052,6 +3080,9 @@ fun DualFormCameraHost(
                             primaryIsBack = primaryIsBack,
                             swapProgressProvider = { dualSwapAnim.value },
                             dividerSpec = splitDividerSpec,
+                            gyroTiltXProvider = { tiltX },
+                            gyroTiltYProvider = { tiltY },
+                            renderTier = renderTier,
                             tactile = tactile,
                             onSwap = { session.swapDualPrimarySecondary() },
                             modifier = Modifier.align(Alignment.Center),
@@ -3319,11 +3350,15 @@ fun DualFormCameraHost(
                     )
                 }
 
-                // 前后置同框 PiP 可拖拽副取景窗（避让顶部开关、底部形态条与 R12 HUD 安全区，支持轻点互换与双击切形）
+                // 前后置同框 PiP 可拖拽副取景窗（避让顶部画幅栏、长按 AE/AF 锁定标、底部快门/形态条与 R12 HUD 安全区，支持轻点互换与双击切形）
                 if (isDualActive && !dualShape.isSplit && session.hasCameraPermission && session.cameraAvailable) {
-                    val safeTopPx = with(localDensity) { (if (isProInteractive) 52.dp else 38.dp).toPx() }
-                    val safeBottomPx = with(localDensity) { (if (isProInteractive) 86.dp else 12.dp).toPx() }
-                    val safeSidePx = with(localDensity) { (if (isProInteractive) 12.dp else 10.dp).toPx() }
+                    val pipSafeMarginsDp = DualCameraOpticalBezelContract.resolvePipSafeMarginsDp(
+                        isProMode = isProInteractive,
+                        isAeAfLocked = isProInteractive && session.opticalAeAfLockState.isLocked,
+                    )
+                    val safeTopPx = with(localDensity) { pipSafeMarginsDp.topDp.dp.toPx() }
+                    val safeBottomPx = with(localDensity) { pipSafeMarginsDp.bottomDp.dp.toPx() }
+                    val safeSidePx = with(localDensity) { pipSafeMarginsDp.sideDp.dp.toPx() }
                     DualSecondaryPipWindow(
                         shape = dualShape,
                         anchor = session.dualPipAnchor,
@@ -3338,6 +3373,9 @@ fun DualFormCameraHost(
                                 null
                             }
                         },
+                        gyroTiltXProvider = { tiltX },
+                        gyroTiltYProvider = { tiltY },
+                        renderTier = renderTier,
                         showSyncLabel = isProInteractive,
                         containerWidthPx = vfContainerWidthPx,
                         containerHeightPx = vfContainerHeightPx,
