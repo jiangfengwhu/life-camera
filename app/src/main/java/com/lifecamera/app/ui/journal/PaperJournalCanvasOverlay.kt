@@ -1,11 +1,14 @@
 package com.lifecamera.app.ui.journal
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
@@ -32,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -57,6 +61,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -73,6 +78,9 @@ import kotlin.math.sin
 
 private val SelectionWarmIvoryBorder = Color(0xFFF5EFE4)
 private val DeleteMicroBadgeBg = Color(0xE6181A22)
+private val RewindArcIvoryColor = Color(0xFFF5EFE4)
+private val RewindArcBoundaryColor = Color(0xFFE7C582)
+private val RewindBadgeSurface = Color(0xD814151B)
 
 /**
  * 叠加在全屏整张照片之上的 iOS Paper 风格非破坏性手账画布（手绘笔迹 + 贴纸/和纸胶带 + 可拖拽文字便签）。
@@ -100,12 +108,28 @@ fun PaperJournalCanvasOverlay(
     onTextNoteTransformCommitted: (JournalTextNoteItem) -> Unit = {},
     onRequestEditTextNote: (JournalTextNoteItem) -> Unit = {},
     onDeleteSelectedLayer: (String) -> Unit = {},
+    canvasScale: Float = 1.0f,
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
+    undoDepth: Int = 0,
+    redoDepth: Int = 0,
+    onRewindUndo: () -> Unit = {},
+    onRewindRedo: () -> Unit = {},
+    onRewindActiveChanged: (Boolean) -> Unit = {},
 ) {
     val latestTool by rememberUpdatedState(activeTool)
     val latestInkArgb by rememberUpdatedState(activeInkColorArgb)
     val latestOnCommit by rememberUpdatedState(onStrokeCommitted)
     val latestSelectedLayerId by rememberUpdatedState(selectedLayerId)
     val latestOnSelectLayer by rememberUpdatedState(onSelectLayer)
+    val latestCanvasScale by rememberUpdatedState(canvasScale)
+    val latestCanUndo by rememberUpdatedState(canUndo)
+    val latestCanRedo by rememberUpdatedState(canRedo)
+    val latestUndoDepth by rememberUpdatedState(undoDepth)
+    val latestRedoDepth by rememberUpdatedState(redoDepth)
+    val latestOnRewindUndo by rememberUpdatedState(onRewindUndo)
+    val latestOnRewindRedo by rememberUpdatedState(onRewindRedo)
+    val latestOnRewindActiveChanged by rememberUpdatedState(onRewindActiveChanged)
 
     // 实时落笔缓冲点与渲染版本号（避免每帧重新分配大集合）
     val activePoints = remember { mutableListOf<JournalStrokePoint>() }
@@ -114,6 +138,13 @@ fun PaperJournalCanvasOverlay(
     var activeRevision by remember { mutableIntStateOf(0) }
     val reusablePath = remember { Path() }
     var canvasSizePx by remember { mutableStateOf(IntSize.Zero) }
+
+    // 双指旋转 Rewind 撤销/重做实时状态与双指中心坐标
+    var rewindState by remember { mutableStateOf(PaperRewindGestureState.IDLE) }
+    var rewindCentroidPx by remember { mutableStateOf(Offset.Zero) }
+    var lastVisibleRewindGeometry by remember {
+        mutableStateOf(PaperRewindGestureSpec.computeArcGeometry(PaperRewindGestureState.IDLE, 0, 0))
+    }
 
     Box(
         modifier = modifier
@@ -173,9 +204,11 @@ fun PaperJournalCanvasOverlay(
                             val event = awaitPointerEvent()
                             val pressedChanges = event.changes.filter { it.pressed }
 
-                            // 第二根手指介入：立即交还控制权给双指缩放手势
+                            // 第二根手指介入：放弃未完成的单指杂笔，进入双指 Rewind / 放大镜仲裁
                             if (pressedChanges.size >= 2) {
                                 abortedByMultiTouch = true
+                                activePoints.clear()
+                                activeRevision++
                                 break
                             }
 
@@ -233,6 +266,81 @@ fun PaperJournalCanvasOverlay(
                         } else {
                             activePoints.clear()
                             activeRevision++
+                        }
+
+                        // 双指介入后仲裁经典 Rewind 旋转手势（仅在未选中贴纸/便签且画布为 1.0x 时激活）
+                        if (abortedByMultiTouch) {
+                            var localRewind = PaperRewindGestureState.IDLE
+                            var notifiedActive = false
+                            try {
+                                while (true) {
+                                    val multiEvent = awaitPointerEvent()
+                                    val pressed = multiEvent.changes.filter { it.pressed }
+                                    if (pressed.size < 2) break
+
+                                    val eligible = PaperRewindGestureSpec.canEngageRewind(
+                                        selectedLayerId = latestSelectedLayerId,
+                                        canvasScale = latestCanvasScale,
+                                        isDrawingEnabled = isDrawingEnabled,
+                                    )
+                                    val rotDelta = multiEvent.calculateRotation()
+                                    val zoomFactor = multiEvent.calculateZoom()
+                                    val centroid = multiEvent.calculateCentroid(useCurrent = false)
+                                    if (centroid != Offset.Unspecified) {
+                                        rewindCentroidPx = centroid
+                                    }
+
+                                    val stepResult = PaperRewindGestureSpec.advance(
+                                        state = localRewind,
+                                        rotationDeltaDeg = rotDelta,
+                                        zoomFactor = zoomFactor,
+                                        canUndo = latestCanUndo,
+                                        canRedo = latestCanRedo,
+                                        undoDepth = latestUndoDepth,
+                                        redoDepth = latestRedoDepth,
+                                        eligible = eligible,
+                                    )
+                                    localRewind = stepResult.state
+                                    rewindState = localRewind
+
+                                    if (localRewind.isActive && !notifiedActive) {
+                                        notifiedActive = true
+                                        latestOnRewindActiveChanged(true)
+                                    }
+
+                                    if (stepResult.undoStepsToApply > 0) {
+                                        repeat(stepResult.undoStepsToApply) {
+                                            latestOnRewindUndo()
+                                        }
+                                    }
+                                    if (stepResult.redoStepsToApply > 0) {
+                                        repeat(stepResult.redoStepsToApply) {
+                                            latestOnRewindRedo()
+                                        }
+                                    }
+
+                                    if (localRewind.isActive) {
+                                        lastVisibleRewindGeometry = PaperRewindGestureSpec.computeArcGeometry(
+                                            state = localRewind,
+                                            undoDepth = latestUndoDepth,
+                                            redoDepth = latestRedoDepth,
+                                        )
+                                    }
+
+                                    if (stepResult.shouldConsumePointer) {
+                                        multiEvent.changes.forEach { it.consume() }
+                                    }
+                                    if (localRewind.abortedByZoom) {
+                                        // 明确为捏合放大意图，礼让给父容器放大镜
+                                        break
+                                    }
+                                }
+                            } finally {
+                                rewindState = PaperRewindGestureState.IDLE
+                                if (notifiedActive) {
+                                    latestOnRewindActiveChanged(false)
+                                }
+                            }
                         }
                     }
                 },
@@ -308,6 +416,147 @@ fun PaperJournalCanvasOverlay(
                 }
             }
         }
+
+        // 4. 双指旋转 Rewind 弧形微指示器（仅激活时浮现，drawWithCache 零分配 + 物理弹簧收起，零渐隐）
+        val liveGeometry = PaperRewindGestureSpec.computeArcGeometry(
+            state = rewindState,
+            undoDepth = undoDepth,
+            redoDepth = redoDepth,
+        )
+        val displayGeometry = if (liveGeometry.isVisible) liveGeometry else lastVisibleRewindGeometry
+        RewindArcMicroIndicator(
+            visible = rewindState.isActive,
+            geometry = displayGeometry,
+            centroidPx = rewindCentroidPx,
+            canvasSizePx = canvasSizePx,
+        )
+    }
+}
+
+/**
+ * iOS Paper 经典双指 Rewind 弧形刻度微指示器：
+ * - 使用 `Modifier.drawWithCache` 零分配绘制半透明暖象牙弧线与刻度；
+ * - 中心展示等宽 `tnum` 剩余步数刻度；
+ * - 松手后通过高阻尼物理弹簧缩放收起，严守零 `fadeIn`/`fadeOut`/`Crossfade`。
+ */
+@Composable
+private fun RewindArcMicroIndicator(
+    visible: Boolean,
+    geometry: PaperRewindArcGeometry,
+    centroidPx: Offset,
+    canvasSizePx: IntSize,
+) {
+    val springProgress by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+        label = "paper_rewind_arc_spring",
+    )
+    if (springProgress <= 0.02f && !visible) return
+    if (canvasSizePx.width <= 1 || canvasSizePx.height <= 1) return
+
+    val density = LocalDensity.current
+    val diameterDp = 112.dp
+    val diameterPx = with(density) { diameterDp.toPx() }
+    val halfPx = diameterPx * 0.5f
+    val marginPx = with(density) { 16.dp.toPx() }
+
+    val rawX = if (centroidPx.x.isFinite() && centroidPx != Offset.Zero) centroidPx.x else canvasSizePx.width * 0.5f
+    val rawY = if (centroidPx.y.isFinite() && centroidPx != Offset.Zero) centroidPx.y else canvasSizePx.height * 0.5f
+    val clampedX = rawX.coerceIn(halfPx + marginPx, (canvasSizePx.width - halfPx - marginPx).coerceAtLeast(halfPx))
+    val clampedY = rawY.coerceIn(halfPx + marginPx, (canvasSizePx.height - halfPx - marginPx).coerceAtLeast(halfPx))
+
+    val arcTint = if (geometry.hitBoundary) RewindArcBoundaryColor else RewindArcIvoryColor
+
+    Box(
+        modifier = Modifier
+            .offset {
+                IntOffset(
+                    x = (clampedX - halfPx).roundToInt(),
+                    y = (clampedY - halfPx).roundToInt(),
+                )
+            }
+            .size(diameterDp)
+            .graphicsLayer {
+                transformOrigin = TransformOrigin.Center
+                val s = (0.72f + 0.28f * springProgress).coerceIn(0.01f, 1.08f)
+                scaleX = s
+                scaleY = s
+            }
+            .drawWithCache {
+                val strokeWidthPx = 2.2.dp.toPx()
+                val trackStroke = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+                val activeStroke = Stroke(width = strokeWidthPx, cap = StrokeCap.Round)
+                val inset = strokeWidthPx + 4.dp.toPx()
+                val arcSize = Size(
+                    width = (size.width - inset * 2f).coerceAtLeast(1f),
+                    height = (size.height - inset * 2f).coerceAtLeast(1f),
+                )
+                val arcTopLeft = Offset(inset, inset)
+                val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                val radius = arcSize.minDimension * 0.5f
+                val tickOuterR = radius - 3.dp.toPx()
+                val tickInnerR = radius - 8.dp.toPx()
+                val tickStrokePx = 1.1.dp.toPx()
+
+                onDrawBehind {
+                    // 极克制微暗圆轨底环
+                    drawCircle(
+                        color = RewindBadgeSurface,
+                        radius = radius + 2.dp.toPx(),
+                        center = center,
+                    )
+                    drawArc(
+                        color = RewindArcIvoryColor.copy(alpha = 0.20f),
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = arcTopLeft,
+                        size = arcSize,
+                        style = trackStroke,
+                    )
+                    // 暖象牙动态旋转进度弧
+                    drawArc(
+                        color = arcTint.copy(alpha = 0.90f),
+                        startAngle = geometry.startAngleDeg,
+                        sweepAngle = geometry.sweepAngleDeg,
+                        useCenter = false,
+                        topLeft = arcTopLeft,
+                        size = arcSize,
+                        style = activeStroke,
+                    )
+                    // 精密机械棘轮刻度线
+                    val ticks = geometry.tickCount.coerceIn(1, PaperRewindGestureSpec.ARC_MAX_TICKS)
+                    val spanDeg = 220f
+                    val baseStart = -90f - spanDeg * 0.5f
+                    for (i in 0 until ticks) {
+                        val frac = if (ticks <= 1) 0.5f else i.toFloat() / (ticks - 1).toFloat()
+                        val deg = baseStart + frac * spanDeg
+                        val rad = Math.toRadians(deg.toDouble())
+                        val cosA = cos(rad).toFloat()
+                        val sinA = sin(rad).toFloat()
+                        drawLine(
+                            color = arcTint.copy(alpha = 0.36f),
+                            start = Offset(center.x + cosA * tickInnerR, center.y + sinA * tickInnerR),
+                            end = Offset(center.x + cosA * tickOuterR, center.y + sinA * tickOuterR),
+                            strokeWidth = tickStrokePx,
+                            cap = StrokeCap.Round,
+                        )
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = geometry.labelText.ifBlank { "0" },
+            color = arcTint,
+            style = TextStyle(
+                fontFamily = LifeFonts.TechMono,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                fontFeatureSettings = "tnum",
+            ),
+            maxLines = 1,
+        )
     }
 }
 

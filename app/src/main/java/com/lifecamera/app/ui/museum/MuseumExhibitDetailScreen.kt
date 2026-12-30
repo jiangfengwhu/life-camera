@@ -97,6 +97,7 @@ import com.lifecamera.app.data.PaperJournalStorage
 import com.lifecamera.app.data.PhotoExifContract
 import com.lifecamera.app.data.PhotoExifSnapshot
 import com.lifecamera.app.data.PhotoExportOutcome
+import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.museumMicroCementWallBackground
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
@@ -108,6 +109,8 @@ import com.lifecamera.app.ui.journal.JournalStroke
 import com.lifecamera.app.ui.journal.JournalTextFontStyle
 import com.lifecamera.app.ui.journal.JournalTextNoteItem
 import com.lifecamera.app.ui.journal.PAPER_INK_PALETTE
+import com.lifecamera.app.ui.journal.PaperCornerMetadataPillModel
+import com.lifecamera.app.ui.journal.PaperCornerMetadataPillSpec
 import com.lifecamera.app.ui.journal.PaperJournalCanvasOverlay
 import com.lifecamera.app.ui.journal.PaperJournalCanvasSnapshot
 import com.lifecamera.app.ui.journal.PaperJournalContract
@@ -116,6 +119,7 @@ import com.lifecamera.app.ui.journal.PaperJournalExporter
 import com.lifecamera.app.ui.journal.PaperJournalStickerAndExportContract
 import com.lifecamera.app.ui.journal.PaperJournalUiState
 import com.lifecamera.app.ui.journal.PaperJournalUndoStack
+import com.lifecamera.app.ui.journal.PaperTactileCue
 import com.lifecamera.app.ui.journal.PaperToolTray
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
 import com.lifecamera.app.ui.motion.SharedElementTransitionContract
@@ -444,12 +448,19 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
-    // 异步非阻塞加载精简光学 EXIF（仅在角落微抽屉中低调呈现）
+    // 异步非阻塞加载精简光学 EXIF（用于顶部角落极简微胶囊与微抽屉）
     var exifSnapshot by remember(record.id, record.photoPath) {
         mutableStateOf<PhotoExifSnapshot?>(null)
     }
     LaunchedEffect(record.id, record.photoPath) {
         exifSnapshot = PhotoStorage.readPhotoExifSnapshot(record.photoPath)
+    }
+
+    // 双指 Rewind 激活态与顶部角落极简 EXIF/稀有度微胶囊展开态
+    var isRewindActive by remember(record.id) { mutableStateOf(false) }
+    var isMetadataPillExpanded by remember(record.id) { mutableStateOf(false) }
+    val resolvedRarity = remember(record.rating) {
+        record.rating?.resolvedRarity() ?: PhotoRarity.COMMON
     }
 
     // 光学缩放状态（双指捏合 1.0×~3.5×、收起态双击 1.0×↔2.25×、钳位平移）
@@ -629,6 +640,7 @@ fun MuseumExhibitDetailScreen(
 
     BackHandler(
         enabled = journalUiState.editingTextNoteId != null ||
+            isMetadataPillExpanded ||
             journalUiState.isInfoDrawerOpen ||
             journalUiState.selectedLayerId != null ||
             isLoupeZoomed,
@@ -637,6 +649,10 @@ fun MuseumExhibitDetailScreen(
             journalUiState.editingTextNoteId != null -> {
                 tactile.haptic(HapticCue.TICK)
                 journalUiState = journalUiState.setEditingTextNote(null)
+            }
+            isMetadataPillExpanded -> {
+                tactile.haptic(HapticCue.TICK)
+                isMetadataPillExpanded = false
             }
             journalUiState.isInfoDrawerOpen -> {
                 tactile.haptic(HapticCue.TICK)
@@ -704,7 +720,29 @@ fun MuseumExhibitDetailScreen(
 
     val latestTrayExpanded by rememberUpdatedState(journalUiState.isTrayExpanded)
     val latestInfoOpen by rememberUpdatedState(journalUiState.isInfoDrawerOpen)
+    val latestMetadataPillOpen by rememberUpdatedState(isMetadataPillExpanded)
     val latestSelectedLayerId by rememberUpdatedState(journalUiState.selectedLayerId)
+    val latestIsRewindActive by rememberUpdatedState(isRewindActive)
+
+    val isMetadataPillVisible = PaperCornerMetadataPillSpec.shouldShowPill(
+        isTrayExpanded = journalUiState.isTrayExpanded,
+        isCanvasZoomed = isLoupeZoomed,
+        isRewindActive = isRewindActive,
+        isEditingTextNote = journalUiState.editingTextNoteId != null,
+    )
+    LaunchedEffect(isMetadataPillVisible) {
+        if (!isMetadataPillVisible && isMetadataPillExpanded) {
+            isMetadataPillExpanded = false
+        }
+    }
+    val metadataPillModel = remember(resolvedRarity, defaultStampDate, exifSnapshot, isMetadataPillExpanded) {
+        PaperCornerMetadataPillSpec.buildModel(
+            rarity = resolvedRarity,
+            captureDateLabel = defaultStampDate,
+            exifSnapshot = exifSnapshot,
+            isExpanded = isMetadataPillExpanded,
+        )
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -794,6 +832,7 @@ fun MuseumExhibitDetailScreen(
                             }
                             val anyConsumed = event.changes.any { it.isConsumed }
                             val allowPanOrZoom = !anyConsumed &&
+                                !latestIsRewindActive &&
                                 latestSelectedLayerId == null &&
                                 (
                                     pressedCount >= 2 ||
@@ -833,10 +872,12 @@ fun MuseumExhibitDetailScreen(
                     if (journalUiState.isTrayExpanded) return@pointerInput
                     detectTapGestures(
                         onTap = {
-                            if (latestInfoOpen) {
+                            if (latestMetadataPillOpen) {
+                                isMetadataPillExpanded = false
+                            } else if (latestInfoOpen) {
                                 journalUiState = journalUiState.closeInfoDrawer()
                             } else {
-                                tactile.playDarkroomDrawerLatch(expanded = true)
+                                tactile.playPaperJournalCue(PaperTactileCue.TRAY_TOGGLE, craftRenderBudget.tier)
                                 journalUiState = journalUiState.setTrayExpanded(true)
                             }
                         },
@@ -865,10 +906,10 @@ fun MuseumExhibitDetailScreen(
                     val touchSlop = viewConfiguration.touchSlop
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        if (!ExhibitPagerGestureContract.canStartHorizontalSwipe(
+                        if (latestIsRewindActive || !ExhibitPagerGestureContract.canStartHorizontalSwipe(
                                 loupeScale = loupeScale.value,
                                 isEditingNote = latestTrayExpanded,
-                                isFramePickerOpen = latestInfoOpen,
+                                isFramePickerOpen = latestInfoOpen || latestMetadataPillOpen,
                                 exhibitCount = safeTotalExhibitCount,
                             )
                         ) {
@@ -992,6 +1033,7 @@ fun MuseumExhibitDetailScreen(
                     activeInkColorArgb = journalUiState.activeInk.argb,
                     isDrawingEnabled = journalUiState.isTrayExpanded &&
                         !journalUiState.isInfoDrawerOpen &&
+                        !isMetadataPillExpanded &&
                         journalUiState.editingTextNoteId == null,
                     onStrokeCommitted = { newStroke ->
                         committedStrokes = undoStack.pushStroke(newStroke)
@@ -1024,12 +1066,51 @@ fun MuseumExhibitDetailScreen(
                         applyCanvasSnapshot(nextSnapshot)
                         journalUiState = journalUiState.selectLayer(null)
                     },
+                    canvasScale = loupeScale.value,
+                    canUndo = undoStack.canUndo,
+                    canRedo = undoStack.canRedo,
+                    undoDepth = undoStack.undoDepth,
+                    redoDepth = undoStack.redoDepth,
+                    onRewindUndo = {
+                        if (undoStack.canUndo) {
+                            applyCanvasSnapshot(undoStack.undoSnapshot())
+                            journalUiState = journalUiState.selectLayer(null)
+                            tactile.playPaperJournalCue(PaperTactileCue.REWIND_STEP, craftRenderBudget.tier)
+                        }
+                    },
+                    onRewindRedo = {
+                        if (undoStack.canRedo) {
+                            applyCanvasSnapshot(undoStack.redoSnapshot())
+                            journalUiState = journalUiState.selectLayer(null)
+                            tactile.playPaperJournalCue(PaperTactileCue.REWIND_STEP, craftRenderBudget.tier)
+                        }
+                    },
+                    onRewindActiveChanged = { active ->
+                        isRewindActive = active
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
         }
 
-        // 2. 顶部极克制角落微图标（Edge-to-Edge 安全区避让，默认绝不遮挡整张照片）
+        // 1.5 外侧透明点击收起层：当微胶囊浮层或右上角菜单展开时，轻点外侧任意位置立即收起
+        if (isMetadataPillExpanded || journalUiState.isInfoDrawerOpen) {
+            val outsideInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = outsideInteraction,
+                        indication = null,
+                        onClick = {
+                            isMetadataPillExpanded = false
+                            journalUiState = journalUiState.closeInfoDrawer()
+                        },
+                    ),
+            )
+        }
+
+        // 2. 顶部极克制角落微图标 + EXIF/稀有度微胶囊（Edge-to-Edge 安全区避让，默认绝不遮挡整张照片）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1042,15 +1123,34 @@ fun MuseumExhibitDetailScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CornerMicroCircleButton(
-                contentDesc = "返回展厅画廊",
-                isActive = false,
-                onClick = {
-                    tactile.haptic(HapticCue.TICK)
-                    onBack()
-                },
-            ) { tint ->
-                BackArrowMicroIcon(tint = tint)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CornerMicroCircleButton(
+                    contentDesc = "返回展厅画廊",
+                    isActive = false,
+                    onClick = {
+                        tactile.haptic(HapticCue.TICK)
+                        onBack()
+                    },
+                ) { tint ->
+                    BackArrowMicroIcon(tint = tint)
+                }
+
+                PaperCornerMetadataPillButton(
+                    visible = isMetadataPillVisible,
+                    isExpanded = isMetadataPillExpanded,
+                    model = metadataPillModel,
+                    onClick = {
+                        tactile.playPaperJournalCue(PaperTactileCue.INK_SELECT, craftRenderBudget.tier)
+                        val nextExpanded = !isMetadataPillExpanded
+                        isMetadataPillExpanded = nextExpanded
+                        if (nextExpanded) {
+                            journalUiState = journalUiState.closeInfoDrawer().closeStickerPicker()
+                        }
+                    },
+                )
             }
 
             Row(
@@ -1062,7 +1162,8 @@ fun MuseumExhibitDetailScreen(
                     isActive = journalUiState.isTrayExpanded,
                     onClick = {
                         val nextExpanded = !journalUiState.isTrayExpanded
-                        tactile.playDarkroomDrawerLatch(expanded = nextExpanded)
+                        isMetadataPillExpanded = false
+                        tactile.playPaperJournalCue(PaperTactileCue.TRAY_TOGGLE, craftRenderBudget.tier)
                         journalUiState = journalUiState.setTrayExpanded(nextExpanded)
                     },
                 ) { tint ->
@@ -1074,6 +1175,7 @@ fun MuseumExhibitDetailScreen(
                     isActive = journalUiState.isInfoDrawerOpen,
                     onClick = {
                         tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.68f)
+                        isMetadataPillExpanded = false
                         journalUiState = journalUiState.toggleInfoDrawer()
                     },
                 ) { tint ->
@@ -1081,6 +1183,20 @@ fun MuseumExhibitDetailScreen(
                 }
             }
         }
+
+        // 2.5 顶部角落 EXIF / 7 级稀有度色条 / 画框三色票半透明深炭灰磨砂微浮层（物理弹簧收放，零渐隐）
+        PaperCornerMetadataPillOverlay(
+            visible = isMetadataPillVisible && isMetadataPillExpanded,
+            model = metadataPillModel,
+            currentMatTheme = currentMatTheme,
+            onSelectMatTheme = { theme -> switchMatTheme(theme) },
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(
+                    top = (safeArea.topDp + 64f).dp,
+                    start = (safeArea.startDp + 12f).dp,
+                ),
+        )
 
         // 3. 角落极简信息/画框 3 色票/分享导出/可撤销删除微抽屉（物理弹簧缩放位移，零渐隐）
         CornerExhibitMicroDrawer(
@@ -1237,6 +1353,283 @@ fun MuseumExhibitDetailScreen(
                         bottom = (safeArea.bottomDp + 8f).dp,
                     ),
             )
+        }
+    }
+}
+
+@Composable
+private fun PaperCornerMetadataPillButton(
+    visible: Boolean,
+    isExpanded: Boolean,
+    model: PaperCornerMetadataPillModel,
+    onClick: () -> Unit,
+) {
+    val visibilityProgress by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+        label = "corner_metadata_pill_visibility",
+    )
+    if (visibilityProgress <= 0.02f && !visible) return
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val pillShape = RoundedCornerShape(999.dp)
+
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .graphicsLayer {
+                val p = visibilityProgress.coerceIn(0f, 1f)
+                translationY = (1f - p) * (-48.dp.toPx())
+                val s = 0.88f + 0.12f * p
+                scaleX = s
+                scaleY = s
+            }
+            .semantics {
+                role = Role.Button
+                selected = isExpanded
+                contentDescription = model.accessibilityDescription
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(pillShape)
+                .background(MicroChromeSurface)
+                .border(
+                    width = if (isExpanded) 1.dp else 0.5.dp,
+                    color = if (isExpanded) ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.78f) else MicroChromeBorder,
+                    shape = pillShape,
+                )
+                .padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(model.rarityDotDiameterDp.dp)
+                    .clip(CircleShape)
+                    .background(model.rarity.primaryColor),
+            )
+            if (model.compactLabel.isNotBlank()) {
+                Text(
+                    text = model.compactLabel,
+                    style = MuseumTypographyTokens.plaqueMonoStyle.copy(
+                        color = ContrastTypographyContract.GalleryTextPrimary,
+                        fontSize = 11.sp,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaperCornerMetadataPillOverlay(
+    visible: Boolean,
+    model: PaperCornerMetadataPillModel,
+    currentMatTheme: ExhibitMatTheme,
+    onSelectMatTheme: (ExhibitMatTheme) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val expandProgress by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.80f, stiffness = 430f),
+        label = "corner_metadata_pill_overlay_expand",
+    )
+    if (expandProgress <= 0.02f && !visible) return
+
+    val panelShape = RoundedCornerShape(18.dp)
+    val panelInteraction = remember { MutableInteractionSource() }
+
+    Column(
+        modifier = modifier
+            .widthIn(min = 224.dp, max = 264.dp)
+            .graphicsLayer {
+                transformOrigin = TransformOrigin(0f, 0f)
+                val p = expandProgress.coerceIn(0f, 1f)
+                val s = 0.84f + 0.16f * p
+                scaleX = s
+                scaleY = s
+                translationY = (1f - p) * (-16.dp.toPx())
+            }
+            .clip(panelShape)
+            .background(Color(0xEB14151B))
+            .border(0.5.dp, MicroChromeBorder, panelShape)
+            .clickable(
+                interactionSource = panelInteraction,
+                indication = null,
+                onClick = {},
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // 1. 7 级稀有度色条与矿物色名
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(model.rarityDotDiameterDp.dp)
+                        .clip(CircleShape)
+                        .background(model.rarity.primaryColor),
+                )
+                Text(
+                    text = "${model.rarity.displayName} · ${model.rarity.pigmentLabel}",
+                    color = ContrastTypographyContract.GalleryTextPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (model.captureDateDisplay.isNotBlank()) {
+                Text(
+                    text = model.captureDateDisplay,
+                    style = MuseumTypographyTokens.plaqueMonoStyle.copy(
+                        color = ContrastTypographyContract.GalleryTextSecondary,
+                        fontSize = 10.sp,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    maxLines = 1,
+                )
+            }
+        }
+
+        // 7 段极克制稀有度色条
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (tier in PhotoRarity.entries) {
+                val isLit = tier.tierIndex <= model.rarity.tierIndex
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            if (isLit) {
+                                tier.primaryColor.copy(alpha = 0.92f)
+                            } else {
+                                Color(0x28DCE4F2)
+                            },
+                        ),
+                )
+            }
+        }
+
+        // 2. 净化后的纯净 EXIF 光学参数（零 1mm 异常焦段、零悬孤 ·）
+        if (model.expandedExifSummary.isNotBlank()) {
+            Text(
+                text = model.expandedExifSummary,
+                style = MuseumTypographyTokens.plaqueMonoStyle.copy(
+                    color = ContrastTypographyContract.GalleryTextPrimary,
+                    fontSize = 11.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (model.expandedSecondaryMeta.isNotBlank()) {
+            Text(
+                text = model.expandedSecondaryMeta,
+                style = MuseumTypographyTokens.plaqueMonoStyle.copy(
+                    color = ContrastTypographyContract.GalleryTextSecondary,
+                    fontSize = 10.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(MicroChromeBorder),
+        )
+
+        // 3. 画框材质三色票快捷切换（同步首页 3D 画框：黑胡桃木 / 阳极黑曜石 / 拉丝青铜）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "展墙画框",
+                color = ContrastTypographyContract.GalleryTextSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                text = currentMatTheme.materialLabel,
+                color = ContrastTypographyContract.BrassPlaqueText,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (theme in ExhibitMatTheme.entries) {
+                val isSelected = theme == currentMatTheme
+                val swatchInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(48.dp)
+                        .semantics {
+                            role = Role.RadioButton
+                            selected = isSelected
+                            contentDescription = AccessibilitySemanticsContract.buildFrameSwatchDescription(
+                                materialName = theme.materialLabel,
+                                isSelected = isSelected,
+                            )
+                            stateDescription = if (isSelected) "当前画框材质" else "切换为${theme.materialLabel}"
+                        }
+                        .clickable(
+                            interactionSource = swatchInteraction,
+                            indication = null,
+                            onClick = { onSelectMatTheme(theme) },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = if (isSelected) 1.75.dp else 0.75.dp,
+                                color = if (isSelected) ContrastTypographyContract.BrassPlaqueText else MicroChromeBorder,
+                                shape = CircleShape,
+                            )
+                            .padding(3.dp)
+                            .clip(CircleShape)
+                            .background(theme.swatchColor),
+                    )
+                }
+            }
         }
     }
 }
