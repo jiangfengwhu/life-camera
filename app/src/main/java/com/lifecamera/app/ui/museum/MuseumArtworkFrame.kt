@@ -78,6 +78,8 @@ import com.lifecamera.app.shaders.MuseumFramePbrShader
 import com.lifecamera.app.shaders.MuseumFrameWallShadowShader
 import com.lifecamera.app.shaders.PaperFiberShader
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
+import com.lifecamera.app.ui.journal.PaperJournalDocument
+import com.lifecamera.app.ui.journal.PaperJournalReadOnlyOverlay
 import com.lifecamera.app.ui.motion.SharedElementTransitionContract
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
@@ -317,6 +319,8 @@ fun MuseumArtworkFrame(
     tiltYProvider: () -> Float = { tiltY },
     developTimeSecondsProvider: () -> Float = { developTimeSeconds },
     isCenterSlot: Boolean = true,
+    journalDocument: PaperJournalDocument? = null,
+    showJournalOverlay: Boolean = false,
 ) {
     val outerFrameDp = ArtworkFrameProportions.OUTER_FRAME_DP.dp
     val brassFilletDp = ArtworkFrameProportions.BRASS_FILLET_DP.dp
@@ -1282,6 +1286,25 @@ fun MuseumArtworkFrame(
                             }
                         },
                 )
+
+                // iOS Paper 手账物理装裱叠层：精准落于照片原图之上、45° 无酸卡纸内槽阴影与防眩光光学玻璃掠射反光之下；
+                // 像素针瀑布显影进行中自动隐藏，避免干扰显影动画。
+                if (showJournalOverlay &&
+                    !isDevelopActive &&
+                    journalDocument != null &&
+                    journalDocument.hasJournalContent
+                ) {
+                    val defaultJournalDateLabel = remember(record.id, record.stampText, record.timestampMillis) {
+                        record.stampText.ifBlank {
+                            SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(record.timestampMillis))
+                        }
+                    }
+                    PaperJournalReadOnlyOverlay(
+                        document = journalDocument,
+                        defaultDateLabel = defaultJournalDateLabel,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             } else {
                 // 空展厅态（严格零内置样片）：深邃黑曜绒画布肌理与引导
                 EmptyLinenCanvas(modifier = Modifier.fillMaxSize())

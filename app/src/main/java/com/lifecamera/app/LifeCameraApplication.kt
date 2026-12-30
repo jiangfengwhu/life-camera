@@ -11,6 +11,7 @@ import coil.memory.MemoryCache
 import com.lifecamera.app.data.CacheTrimAction
 import com.lifecamera.app.data.ImageCacheBudget
 import com.lifecamera.app.data.ImageCacheBudgetContract
+import com.lifecamera.app.data.PaperJournalStorage
 import com.lifecamera.app.data.PhotoAmbientColorExtractor
 import com.lifecamera.app.ui.museum.MicroCementWallTextureCache
 
@@ -66,12 +67,14 @@ class LifeCameraApplication : Application(), ImageLoaderFactory {
                 managedImageLoader?.memoryCache?.trimMemory(level)
                 if (level >= ImageCacheBudgetContract.TRIM_MEMORY_BACKGROUND) {
                     PhotoAmbientColorExtractor.clearCache()
+                    PaperJournalStorage.clearMemoryCache()
                 }
             }
             CacheTrimAction.CLEAR_MEMORY_CACHE -> {
                 managedImageLoader?.memoryCache?.clear()
                 PhotoAmbientColorExtractor.clearCache()
                 MicroCementWallTextureCache.clear()
+                PaperJournalStorage.clearMemoryCache()
             }
         }
     }
@@ -81,6 +84,7 @@ class LifeCameraApplication : Application(), ImageLoaderFactory {
         managedImageLoader?.memoryCache?.clear()
         PhotoAmbientColorExtractor.clearCache()
         MicroCementWallTextureCache.clear()
+        PaperJournalStorage.clearMemoryCache()
     }
 
     private fun resolveDeviceCacheBudget(): ImageCacheBudget {
