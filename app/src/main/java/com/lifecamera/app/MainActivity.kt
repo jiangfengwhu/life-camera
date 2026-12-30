@@ -45,6 +45,7 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.audio.rememberGyroTilt
 import com.lifecamera.app.data.CaptureSceneMeta
+import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MemoryRepository
 import com.lifecamera.app.data.PersistedStore
@@ -61,6 +62,8 @@ import com.lifecamera.app.ui.camera.DualFormCollapsedContract
 import com.lifecamera.app.ui.camera.TwoStagePullDownContract
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.camera.rememberCameraHardwareSession
+import com.lifecamera.app.ui.darkroom.BatchImportProgress
+import com.lifecamera.app.ui.darkroom.DarkroomBatchImportContract
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
 import com.lifecamera.app.ui.motion.NavigationDebounceGuard
 import com.lifecamera.app.ui.motion.SharedElementTransitionContract
@@ -76,6 +79,7 @@ import com.lifecamera.app.ui.theme.LifeCameraTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -181,6 +185,8 @@ fun LifeCameraRoot() {
     var rootUiState by remember { mutableStateOf(LifeCameraRootState()) }
     val inFrameDevelopAnim = remember { Animatable(1f) }
     var activeDevelopJob by remember { mutableStateOf<Job?>(null) }
+    var batchImportProgress by remember { mutableStateOf(BatchImportProgress()) }
+    var activeBatchImportJob by remember { mutableStateOf<Job?>(null) }
     val exhibitNavDebounceGuard = remember { NavigationDebounceGuard() }
     // 从主照片墙一口气两段式深拉时的第二段溢出距离（dp）
     var galleryStage2PullDp by remember { mutableFloatStateOf(0f) }
@@ -417,6 +423,28 @@ fun LifeCameraRoot() {
         launchSilentPhotoRating(recordId, photoFile, meta)
     }
 
+    fun launchSilentBatchPhotoRating(items: List<Triple<String, File, CaptureSceneMeta>>) {
+        if (items.isEmpty()) return
+        scope.launch(Dispatchers.Default) {
+            for ((recordId, photoFile, meta) in items) {
+                coroutineContext.ensureActive()
+                val rating = runSuspendCatching {
+                    PhotoRatingEngine.rateFromFile(photoFile, meta)
+                }.getOrNull() ?: continue
+                val updated = repository.updateRatingAsync(recordId, rating)
+                withContext(Dispatchers.Main) {
+                    store = updated
+                }
+            }
+        }
+    }
+
+    fun cancelBatchImport() {
+        activeBatchImportJob?.cancel()
+        activeBatchImportJob = null
+        batchImportProgress = BatchImportProgress(isRunning = false)
+    }
+
     fun handleAlbumPhotoSelected(uri: Uri, dateTakenMillis: Long) {
         tactile.playDarkroomDrawerLatch(expanded = false)
         closeAlbumDrawer()
@@ -459,6 +487,104 @@ fun LifeCameraRoot() {
                 ),
             )
         }
+    }
+
+    fun handleBatchAlbumPhotosSelected(selectedPhotos: List<LocalAlbumPhoto>) {
+        val batchItems = selectedPhotos
+            .distinctBy { if (it.mediaId > 0L) it.mediaId.toString() else it.contentUri }
+            .take(DarkroomBatchImportContract.MAX_BATCH_SELECTION)
+        if (batchItems.isEmpty() || activeBatchImportJob?.isActive == true) return
+
+        batchImportProgress = BatchImportProgress(
+            completedCount = 0,
+            totalCount = batchItems.size,
+            succeededCount = 0,
+            failedCount = 0,
+            isRunning = true,
+        )
+
+        var currentJob: Job? = null
+        currentJob = scope.launch {
+            var succeededCount = 0
+            var failedCount = 0
+            var lastImportedRecord: MemoryRecord? = null
+            val pendingRatings = mutableListOf<Triple<String, File, CaptureSceneMeta>>()
+            var finishedNormally = false
+            try {
+                for ((index, photo) in batchItems.withIndex()) {
+                    coroutineContext.ensureActive()
+                    val imported = runSuspendCatching {
+                        PhotoStorage.importPhotoFromUri(
+                            context = context,
+                            uri = Uri.parse(photo.contentUri),
+                            fallbackTimestampMillis = photo.dateTakenMillis,
+                        )
+                    }.getOrNull()
+
+                    if (imported != null) {
+                        val recordId = UUID.randomUUID().toString()
+                        val newRecord = MemoryRecord(
+                            id = recordId,
+                            photoPath = imported.file.absolutePath,
+                            note = "",
+                            location = "",
+                            timestampMillis = imported.meta.timestampMillis,
+                            stampText = imported.meta.stampText,
+                            sourceMediaUri = imported.sourceUri,
+                        )
+                        store = repository.addMemoryAsync(newRecord)
+                        lastImportedRecord = newRecord
+                        succeededCount++
+                        val hour = Calendar.getInstance().apply { timeInMillis = imported.meta.timestampMillis }
+                            .get(Calendar.HOUR_OF_DAY)
+                        pendingRatings.add(
+                            Triple(
+                                recordId,
+                                imported.file,
+                                CaptureSceneMeta(
+                                    hourOfDay = hour,
+                                    focalLengthMm = imported.meta.focalLengthMm,
+                                ),
+                            ),
+                        )
+                    } else {
+                        failedCount++
+                    }
+
+                    batchImportProgress = BatchImportProgress(
+                        completedCount = index + 1,
+                        totalCount = batchItems.size,
+                        succeededCount = succeededCount,
+                        failedCount = failedCount,
+                        isRunning = true,
+                    )
+                }
+                finishedNormally = true
+            } finally {
+                if (activeBatchImportJob === currentJob) {
+                    activeBatchImportJob = null
+                }
+                batchImportProgress = BatchImportProgress(
+                    completedCount = succeededCount + failedCount,
+                    totalCount = batchItems.size,
+                    succeededCount = succeededCount,
+                    failedCount = failedCount,
+                    isRunning = false,
+                )
+                if (pendingRatings.isNotEmpty()) {
+                    launchSilentBatchPhotoRating(pendingRatings.toList())
+                }
+                val focusRecord = lastImportedRecord
+                if (finishedNormally && focusRecord != null) {
+                    tactile.playDarkroomDrawerLatch(expanded = false)
+                    closeAlbumDrawer()
+                    dispatchUiEvent(RootUiEvent.SelectDeckIndex(0))
+                    // 仅对最新导入的一张触发单次平滑展示，避免叠加多次并发显影动画
+                    triggerInFrameDevelop(focusRecord.id)
+                }
+            }
+        }
+        activeBatchImportJob = currentJob
     }
 
     fun enterExhibitDetail(record: MemoryRecord) {
@@ -778,7 +904,7 @@ fun LifeCameraRoot() {
             )
         }
 
-        // 3. 底部上滑暗房接触印相抽屉（Darkroom Contact Sheet Drawer）本地相册导入
+        // 3. 底部上滑暗房接触印相抽屉（Darkroom Contact Sheet Drawer）本地相册单张/多选批量导入
         if (albumDrawerAnim.value > 0.005f) {
             DarkroomContactSheetDrawer(
                 sheetFractionAnim = albumDrawerAnim,
@@ -787,7 +913,17 @@ fun LifeCameraRoot() {
                 onSelectPhoto = { uri, dateTakenMillis ->
                     handleAlbumPhotoSelected(uri, dateTakenMillis)
                 },
-                onDismiss = { closeAlbumDrawer() },
+                onDismiss = {
+                    cancelBatchImport()
+                    closeAlbumDrawer()
+                },
+                batchImportProgress = batchImportProgress,
+                onBatchImportPhotos = { selectedPhotos ->
+                    handleBatchAlbumPhotosSelected(selectedPhotos)
+                },
+                onCancelBatchImport = {
+                    cancelBatchImport()
+                },
             )
         }
     }
