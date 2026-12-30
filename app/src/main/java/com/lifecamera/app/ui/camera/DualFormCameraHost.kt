@@ -1031,16 +1031,22 @@ fun DualFormCameraHost(
         }
     }
 
-    // 零每帧分配预缓存：为全部胶片预设构建原生 4×5 ColorMatrix RenderEffect（原片直出为 null 零离屏开销）
-    val cachedFilmPreviewEffects = remember {
+    // 零每帧分配预缓存：结合三档热降级预算与高光/暗部动态范围保护构建原生 4×5 ColorMatrix RenderEffect（原片直出为 null 零离屏开销）
+    val proColorPipelineBudget = ProFilmLutToneMappingAndExposureGuardContract.budgetFor(renderTier)
+    val cachedFilmPreviewEffects = remember(renderTier) {
         FilmStyle.entries.associateWith { style ->
             val profile = FilmColorScienceContract.profileFor(style)
-            if (profile.isOriginalBypass) {
+            if (profile.isOriginalBypass || !proColorPipelineBudget.enableCoreFilmColorMatrix) {
                 null
             } else {
+                val guardedMatrix = ProFilmLutToneMappingAndExposureGuardContract.buildGuardedColorMatrix4x5(
+                    style = style,
+                    exposureEv = 0f,
+                    renderTier = renderTier,
+                )
                 AndroidRenderEffect.createColorFilterEffect(
                     AndroidColorMatrixColorFilter(
-                        AndroidColorMatrix(profile.copyColorMatrix4x5()),
+                        AndroidColorMatrix(guardedMatrix),
                     ),
                 ).asComposeRenderEffect()
             }
