@@ -119,6 +119,7 @@ import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.ui.theme.MuseumTypographyTokens
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.PI
@@ -737,6 +738,31 @@ fun MuseumGalleryScreen(
 
                 Spacer(modifier = Modifier.height(baseResponsiveLayout.topStarlightBreathDp.dp))
 
+                val isActivelyDeveloping = developingRecordId != null &&
+                    !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)
+                val canQuickReturn = GalleryNavigationRhythmContract.canQuickReturnToLatest(
+                    currentIndex = focusedDeckIndex,
+                    totalCount = memories.size,
+                    isDeveloping = isActivelyDeveloping,
+                    albumDrawerFraction = albumDrawerFraction,
+                    cameraRevealProgress = cameraRevealProgress,
+                )
+                var quickReturnAnnouncement by remember { mutableStateOf("") }
+                LaunchedEffect(quickReturnAnnouncement) {
+                    if (quickReturnAnnouncement.isNotEmpty()) {
+                        delay(1200L)
+                        quickReturnAnnouncement = ""
+                    }
+                }
+                fun triggerQuickReturnToLatest() {
+                    if (!canQuickReturn) return
+                    tactile.haptic(HapticCue.TICK)
+                    quickReturnAnnouncement = GalleryNavigationRhythmContract.formatReturnToLatestAnnouncement(
+                        totalCount = memories.size,
+                    )
+                    animateToSlot(0)
+                }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Start,
@@ -744,23 +770,51 @@ fun MuseumGalleryScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 22.dp, vertical = baseResponsiveLayout.headerVerticalPaddingDp.dp),
                 ) {
+                    val gallerySubLabel = GalleryHeaderContract.formatHeaderSubLabel(
+                        activeIndex = focusedDeckIndex,
+                        record = focusedRecord,
+                        isEmpty = memories.isEmpty(),
+                    )
                     Column(
-                        modifier = Modifier.drawBehind {
-                            val haloR = maxOf(size.width * 0.78f, size.height * 1.35f)
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        Color(0xFF010102).copy(alpha = 0.76f),
-                                        Color(0xFF010102).copy(alpha = 0.36f),
-                                        Color.Transparent,
-                                    ),
-                                    center = Offset(size.width * 0.44f, size.height * 0.50f),
-                                    radius = haloR,
-                                ),
-                                radius = haloR,
-                                center = Offset(size.width * 0.44f, size.height * 0.50f),
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .then(
+                                if (canQuickReturn) {
+                                    Modifier
+                                        .semantics(mergeDescendants = true) {
+                                            role = Role.Button
+                                            contentDescription = "人生相机，$gallerySubLabel，轻点${GalleryNavigationRhythmContract.QUICK_RETURN_ACTION_LABEL}"
+                                            onClick(label = GalleryNavigationRhythmContract.QUICK_RETURN_ACTION_LABEL) {
+                                                triggerQuickReturnToLatest()
+                                                true
+                                            }
+                                        }
+                                        .pointerInput(canQuickReturn, memories.size) {
+                                            detectTapGestures { triggerQuickReturnToLatest() }
+                                        }
+                                } else {
+                                    Modifier
+                                },
                             )
-                        },
+                            .drawBehind {
+                                val haloR = maxOf(size.width * 0.78f, size.height * 1.35f)
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            Color(0xFF010102).copy(alpha = 0.76f),
+                                            Color(0xFF010102).copy(alpha = 0.36f),
+                                            Color.Transparent,
+                                        ),
+                                        center = Offset(size.width * 0.44f, size.height * 0.50f),
+                                        radius = haloR,
+                                    ),
+                                    radius = haloR,
+                                    center = Offset(size.width * 0.44f, size.height * 0.50f),
+                                )
+                            }
+                            .padding(end = 8.dp, top = 2.dp, bottom = 2.dp),
                     ) {
                         Text(
                             text = "人生相机",
@@ -771,11 +825,6 @@ fun MuseumGalleryScreen(
                             letterSpacing = 0.8.sp,
                         )
                         Spacer(modifier = Modifier.height(2.dp))
-                        val gallerySubLabel = GalleryHeaderContract.formatHeaderSubLabel(
-                            activeIndex = focusedDeckIndex,
-                            record = focusedRecord,
-                            isEmpty = memories.isEmpty(),
-                        )
                         Text(
                             text = gallerySubLabel,
                             color = ContrastTypographyContract.GalleryTextSecondary,
@@ -784,6 +833,16 @@ fun MuseumGalleryScreen(
                             fontSize = if (memories.isEmpty()) 11.sp else 10.sp,
                             letterSpacing = if (memories.isEmpty()) 0.35.sp else 0.9.sp,
                             style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                    if (quickReturnAnnouncement.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(0.dp)
+                                .semantics {
+                                    liveRegion = LiveRegionMode.Polite
+                                    contentDescription = quickReturnAnnouncement
+                                },
                         )
                     }
                 }
@@ -906,6 +965,7 @@ fun MuseumGalleryScreen(
                             )
                             val tyDp = PhotoDeckPhysics.computeTranslationYDp(delta)
                             val rotZ = PhotoDeckPhysics.computeRotationZDeg(delta)
+                            val depthSpec = GalleryNavigationRhythmContract.computeDeckCardDepthSpec(delta)
                             val rotY = if (memories.size <= 1) {
                                 ((singleOverscrollX.value / 22f) * 4.5f).coerceIn(
                                     -PhotoDeckPhysics.MAX_CARD_ROTATION_Y_DEG,
@@ -914,10 +974,10 @@ fun MuseumGalleryScreen(
                             } else {
                                 PhotoDeckPhysics.computeRotationYDeg(delta)
                             }
-                            val scale = PhotoDeckPhysics.computeScale(delta)
-                            val dimAlpha = PhotoDeckPhysics.computeDepthDimAlpha(delta)
+                            val scale = depthSpec.scale
+                            val dimAlpha = depthSpec.dimAlpha
                             val z = PhotoDeckPhysics.computeZIndex(delta)
-                            val cardEdgeAlpha = (1f - ((absDelta - 1.25f) / 0.75f).coerceIn(0f, 1f))
+                            val cardEdgeAlpha = depthSpec.edgeAlpha
                             val plaqueAlpha = (1f - absDelta * 1.15f).coerceIn(0f, 1f)
                             val isDeveloping = record.id == developingRecordId && !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)
                             val isCenterSlot = slotIndex == centerSlot && absDelta < 0.28f
@@ -1580,8 +1640,11 @@ private fun MuseumUndoDeleteCapsuleHost(
 }
 
 /**
- * 底部日韩清爽轻量页码圆点 + 胶片序号胶囊条（仅多张照片时显现，零底栏纯粹感）：
- * - 轻透奶白亚克力小胶囊 + 等宽胶片编号 `NO.01` + 多巴胺电光橘高亮弹性胶囊圆点
+ * 底部动态滑动窗指示点微节奏条（仅多张照片时显现，由 [GalleryNavigationRhythmContract.computeDeckIndicatorWindow] 驱动）：
+ * - 最多展示 7 颗呼吸微点，杜绝多图拥挤溢出；
+ * - 活跃展品渲染为极克制暖象牙细胶囊（`14dp × 3dp`），相邻点为 `3.5dp` 微圆点；
+ * - 窗口两端哨兵边缘点随剩余未展示数量平滑缩小至 `2.2dp` 并柔和降透至 `alpha 0.28f`；
+ * - 纯弹簧微动效与 Canvas 绘制（零 `fadeIn`/`fadeOut`/`Crossfade`），并严格服从第 53 轮 `OverlayChromeAvoidanceContract`。
  */
 @Composable
 private fun MuseumBrassDotPagination(
@@ -1589,82 +1652,58 @@ private fun MuseumBrassDotPagination(
     currentIndex: Int,
     modifier: Modifier = Modifier,
 ) {
-    val maxVisibleDots = 7
-    val visibleRange = if (totalCount <= maxVisibleDots) {
-        0 until totalCount
-    } else {
-        val half = maxVisibleDots / 2
-        val start = (currentIndex - half).coerceIn(0, totalCount - maxVisibleDots)
-        start until (start + maxVisibleDots)
+    val indicatorWindow = remember(totalCount, currentIndex) {
+        GalleryNavigationRhythmContract.computeDeckIndicatorWindow(
+            totalCount = totalCount,
+            currentIndex = currentIndex,
+        )
     }
-    val filmNumber = (currentIndex + 1).toString().padStart(2, '0')
-    val pillShape = RoundedCornerShape(999.dp)
+    if (indicatorWindow.isEmpty()) return
+
+    val activeIvoryColor = remember { Color(GalleryNavigationRhythmContract.WARM_IVORY_PILL_ARGB) }
+    val inactiveDotColor = remember { Color(GalleryNavigationRhythmContract.INACTIVE_DOT_ARGB) }
+    val dotMotionSpring = remember { spring<Dp>(dampingRatio = 0.78f, stiffness = 480f) }
+    val alphaMotionSpring = remember { spring<Float>(dampingRatio = 0.84f, stiffness = 420f) }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.5.dp),
         modifier = modifier
-            .clip(pillShape)
-            .drawBehind {
-                val r = size.height * 0.5f
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF15161B).copy(alpha = 0.88f),
-                            Color(0xFF0A0B0F).copy(alpha = 0.90f),
-                        ),
-                    ),
-                    cornerRadius = CornerRadius(r, r),
-                )
-                drawRoundRect(
-                    color = Color(0xFF282A33).copy(alpha = 0.85f),
-                    cornerRadius = CornerRadius(r, r),
-                    style = Stroke(width = 0.9.dp.toPx()),
-                )
-            }
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
-        Text(
-            text = "NO.$filmNumber",
-            color = ContrastTypographyContract.GalleryTextSecondary,
-            style = MuseumTypographyTokens.microMonoMetaStyle.copy(
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.7.sp,
-            ),
-        )
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            for (i in visibleRange) {
-                val isActive = i == currentIndex
-                val dotWidth by animateDpAsState(
-                    targetValue = if (isActive) 16.dp else 5.dp,
-                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 520f),
-                    label = "gallery_dot_width_$i",
+        for (dot in indicatorWindow) {
+            key(dot.itemIndex) {
+                val animatedWidth by animateDpAsState(
+                    targetValue = dot.widthDp.dp,
+                    animationSpec = dotMotionSpring,
+                    label = "gallery_rhythm_dot_w_${dot.itemIndex}",
+                )
+                val animatedHeight by animateDpAsState(
+                    targetValue = dot.heightDp.dp,
+                    animationSpec = dotMotionSpring,
+                    label = "gallery_rhythm_dot_h_${dot.itemIndex}",
+                )
+                val animatedAlpha by animateFloatAsState(
+                    targetValue = dot.alpha,
+                    animationSpec = alphaMotionSpring,
+                    label = "gallery_rhythm_dot_a_${dot.itemIndex}",
                 )
                 Canvas(
                     modifier = Modifier.size(
-                        width = dotWidth,
-                        height = 5.dp,
+                        width = animatedWidth,
+                        height = animatedHeight,
                     ),
                 ) {
-                    if (isActive) {
+                    if (dot.isActive) {
                         val r = size.height * 0.5f
                         drawRoundRect(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color(0xFFFF6B3D),
-                                    Color(0xFFFF8C5A),
-                                ),
-                            ),
+                            color = activeIvoryColor.copy(alpha = animatedAlpha.coerceIn(0f, 1f)),
                             cornerRadius = CornerRadius(r, r),
                         )
                     } else {
                         drawCircle(
-                            color = Color(0xFF454854).copy(alpha = 0.82f),
-                            radius = size.minDimension * 0.46f,
+                            color = inactiveDotColor.copy(alpha = animatedAlpha.coerceIn(0f, 1f)),
+                            radius = size.minDimension * 0.5f,
                         )
                     }
                 }

@@ -203,26 +203,24 @@ internal object PhotoDeckPhysics {
     /**
      * 物理 3D 水平翻转倾角（`rotationY`，单位：度）：
      * - `delta = 0`：严格 `0°`；
-     * - 向左/右滑离中心时呈现克制的 3D 扑克卡组透视偏转（严格钳位在 `[-MAX_CARD_ROTATION_Y_DEG, MAX_CARD_ROTATION_Y_DEG]`），
+     * - 向左/右滑离中心时由 `GalleryNavigationRhythmContract.computeDeckCardDepthSpec` 驱动克制 3D 倾角权重，
+     *   严格钳位在 `[-MAX_CARD_ROTATION_Y_DEG, MAX_CARD_ROTATION_Y_DEG]`，
      *   并与 `MuseumLightingPhysicsContract` 实时联动驱动 PBR 外框高光、防眩玻璃微掠光与 45° 卡纸芯层受光。
      */
     fun computeRotationYDeg(delta: Float): Float {
         if (!delta.isFinite()) return 0f
-        val clamped = delta.coerceIn(-1.2f, 1.2f)
-        return (-clamped * 5.4f).coerceIn(-MAX_CARD_ROTATION_Y_DEG, MAX_CARD_ROTATION_Y_DEG)
+        val depthSpec = GalleryNavigationRhythmContract.computeDeckCardDepthSpec(delta)
+        return (-depthSpec.signedTiltWeight * MAX_CARD_ROTATION_Y_DEG)
+            .coerceIn(-MAX_CARD_ROTATION_Y_DEG, MAX_CARD_ROTATION_Y_DEG)
     }
 
-    /** 景深缩放：焦点卡严格 `1.0f`，左右邻卡精准落位 `SIDE_SCALE = 0.885f`。 */
-    fun computeScale(delta: Float): Float {
-        val absD = abs(delta).coerceIn(0f, 1.4f)
-        return (1f - (1f - SIDE_SCALE) * absD).coerceIn(0.80f, 1f)
-    }
+    /** 景深缩放：统一由 `GalleryNavigationRhythmContract.computeDeckCardDepthSpec` 驱动，焦点卡严格 `1.0f`，左右邻卡 `0.885f`。 */
+    fun computeScale(delta: Float): Float =
+        GalleryNavigationRhythmContract.computeDeckCardDepthSpec(delta).scale
 
-    /** 后方卡组柔和景深压层暗角透明度（焦点卡严格 `0f`，邻卡平滑压暗突出前景焦点）。 */
-    fun computeDepthDimAlpha(delta: Float): Float {
-        val t = abs(delta).coerceIn(0f, 1.3f)
-        return (t * t * MAX_DEPTH_DIM_ALPHA).coerceIn(0f, 0.55f)
-    }
+    /** 后方卡组柔和景深压层暗角透明度：统一由 `GalleryNavigationRhythmContract.computeDeckCardDepthSpec` 驱动。 */
+    fun computeDepthDimAlpha(delta: Float): Float =
+        GalleryNavigationRhythmContract.computeDeckCardDepthSpec(delta).dimAlpha
 
     /** 景深渲染层级：在 `|delta| = 0.5` 处平滑交接，确保升格新卡自然浮至最前层。 */
     fun computeZIndex(delta: Float): Float = 20f - abs(delta) * 10f
