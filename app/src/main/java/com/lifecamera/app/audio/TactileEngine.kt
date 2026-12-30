@@ -11,6 +11,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.SoundPool
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -18,8 +19,10 @@ import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -30,6 +33,8 @@ import com.lifecamera.app.data.IdempotentResourceGuard
 import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.ResourceLifecycleController
 import com.lifecamera.app.data.ResourceLifecyclePhase
+import com.lifecamera.app.ui.camera.HorizonLevelState
+import com.lifecamera.app.ui.camera.ProHorizonLevelContract
 import com.lifecamera.app.ui.camera.ProOpticalDialAndHapticsContract
 import com.lifecamera.app.ui.camera.ShutterPressStage
 import com.lifecamera.app.ui.motion.GyroTiltFilterContract
@@ -1458,4 +1463,153 @@ fun rememberGyroTilt(
     }
 
     return tiltState
+}
+
+/**
+ * Pro 形态专属低功耗隐形重力水平仪传感器订阅（复用 `TYPE_GRAVITY` / 回退 `TYPE_ACCELEROMETER`）：
+ * - 仅在 Pro 形态相机活跃且非 `THERMAL_GUARD` 热降级档位时注册传感器，Pico 形态与 `THERMAL_GUARD` 保持零功耗；
+ * - 绑定 [LocalLifecycleOwner]：`ON_RESUME` 自动注册、`ON_PAUSE` / `ON_STOP` 立即反注册并静默重置，`onDispose` 幂等清理；
+ * - 经 [ProHorizonLevelContract.computeFilteredRollDegrees] 帧率无关低通滤波与 [ProHorizonLevelContract.evaluateHorizonLevelState]
+ *   滞回状态机处理，在水平对齐上升沿且满足 `450ms` 冷却防抖时回调 [onLevelAlignedHaptic]。
+ */
+@Composable
+fun rememberProHorizonLevelState(
+    enabled: Boolean,
+    renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
+    onLevelAlignedHaptic: () -> Unit = {},
+): State<HorizonLevelState> {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val levelState = remember { mutableStateOf(ProHorizonLevelContract.HIDDEN_STATE) }
+    val latestOnLevelAlignedHaptic by rememberUpdatedState(onLevelAlignedHaptic)
+    val shouldRun = ProHorizonLevelContract.shouldEnableHorizonSensor(
+        isProModeActive = enabled,
+        isForeground = true,
+        renderTier = renderTier,
+    )
+
+    DisposableEffect(context, lifecycleOwner, shouldRun, renderTier) {
+        if (!shouldRun) {
+            levelState.value = ProHorizonLevelContract.HIDDEN_STATE
+            return@DisposableEffect onDispose { }
+        }
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val sensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+
+        if (sensorManager == null || sensor == null) {
+            levelState.value = ProHorizonLevelContract.HIDDEN_STATE
+            return@DisposableEffect onDispose { }
+        }
+
+        val activeBudget = ThermalAndBatteryCraftContract.budgetFor(renderTier)
+        val minIntervalMs = activeBudget.gyroMinIntervalMs
+            .coerceAtLeast(ThermalAndBatteryCraftContract.ULTRA_GYRO_MIN_INTERVAL_MS)
+
+        var previousFilteredDeg = Float.NaN
+        var currentState = ProHorizonLevelContract.HIDDEN_STATE
+        var lastTimestampNs = 0L
+        var isRegistered = false
+
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val values = event.values
+                if (values.size < 3) return
+                val nowNs = event.timestamp
+                if (lastTimestampNs > 0L && nowNs > lastTimestampNs) {
+                    val elapsedMs = (nowNs - lastTimestampNs) / 1_000_000L
+                    if (!ThermalAndBatteryCraftContract.shouldAcceptGyroSample(elapsedMs, activeBudget)) {
+                        return
+                    }
+                }
+                val dtMs = if (lastTimestampNs > 0L && nowNs > lastTimestampNs) {
+                    (nowNs - lastTimestampNs) / 1_000_000f
+                } else {
+                    minIntervalMs.toFloat().coerceAtLeast(16.67f)
+                }
+                lastTimestampNs = nowNs
+
+                val sample = ProHorizonLevelContract.computeFilteredRollDegrees(
+                    ax = values[0],
+                    ay = values[1],
+                    az = values[2],
+                    previousFilteredDeg = previousFilteredDeg,
+                    dtMs = dtMs,
+                )
+                previousFilteredDeg = if (sample.isFlat) Float.NaN else sample.rollOffsetDeg
+
+                val nextState = ProHorizonLevelContract.evaluateHorizonLevelState(
+                    sample = sample,
+                    previousState = currentState,
+                    nowMs = SystemClock.elapsedRealtime(),
+                    renderTier = renderTier,
+                    enabled = true,
+                )
+                currentState = nextState
+                if (levelState.value != nextState) {
+                    levelState.value = nextState
+                }
+                if (nextState.shouldTriggerLevelHaptic) {
+                    latestOnLevelAlignedHaptic()
+                }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+
+        val samplingPeriodUs = if (minIntervalMs <= 20L) {
+            SensorManager.SENSOR_DELAY_GAME
+        } else {
+            (minIntervalMs * 1000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        }
+
+        fun registerSensorIfNeeded() {
+            if (!isRegistered) {
+                lastTimestampNs = 0L
+                previousFilteredDeg = Float.NaN
+                val ok = runCatching {
+                    sensorManager.registerListener(listener, sensor, samplingPeriodUs)
+                }.getOrDefault(false)
+                isRegistered = ok
+            }
+        }
+
+        fun unregisterSensorAndReset() {
+            if (isRegistered) {
+                runCatching { sensorManager.unregisterListener(listener) }
+                isRegistered = false
+            }
+            lastTimestampNs = 0L
+            previousFilteredDeg = Float.NaN
+            currentState = ProHorizonLevelContract.HIDDEN_STATE
+            if (levelState.value != ProHorizonLevelContract.HIDDEN_STATE) {
+                levelState.value = ProHorizonLevelContract.HIDDEN_STATE
+            }
+        }
+
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> registerSensorIfNeeded()
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP,
+                -> unregisterSensorAndReset()
+                else -> Unit
+            }
+        }
+
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            registerSensorIfNeeded()
+        }
+
+        val disposeGuard = IdempotentResourceGuard()
+        onDispose {
+            disposeGuard.releaseOnce {
+                lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+                unregisterSensorAndReset()
+            }
+        }
+    }
+
+    return levelState
 }
