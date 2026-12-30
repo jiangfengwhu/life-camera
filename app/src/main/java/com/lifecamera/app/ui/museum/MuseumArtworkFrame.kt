@@ -33,11 +33,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -85,6 +87,7 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.tan
 
 /**
  * 3D 画框内窗孔径裁切几何（纯 Kotlin 不可变数据，单位 dp）：
@@ -304,6 +307,8 @@ fun MuseumArtworkFrame(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     isSharedTransitionEntering: Boolean = false,
+    cardRotationYDeg: Float = 0f,
+    enableDynamicLight: Boolean = true,
 ) {
     val outerFrameDp = ArtworkFrameProportions.OUTER_FRAME_DP.dp
     val brassFilletDp = ArtworkFrameProportions.BRASS_FILLET_DP.dp
@@ -435,6 +440,24 @@ fun MuseumArtworkFrame(
         label = "museum_artwork_frame_aspect",
     )
 
+    // 陀螺仪 × 3D 卡片倾角物理反射光耦合（THERMAL_GUARD 下零多余计算平滑回退至 35° 静谧展厅主光）
+    val coupledLight = MuseumLightingPhysicsContract.computeCoupledLightVector(
+        gyroTiltX = tiltX,
+        gyroTiltY = tiltY,
+        cardRotationYDeg = cardRotationYDeg,
+        enableDynamicLight = enableDynamicLight,
+    )
+    val glassGlintSpec = MuseumLightingPhysicsContract.computeGlassGlintSpec(
+        lightVector = coupledLight,
+        aspectRatio = frameAspectRatio,
+    )
+    val matBevelLighting = MuseumLightingPhysicsContract.computeMatBevelLighting(
+        lightVector = coupledLight,
+    )
+    val latestMatBevelLighting by rememberUpdatedState(matBevelLighting)
+    val effectiveLightX = coupledLight.lightX
+    val effectiveLightY = coupledLight.lightY
+
     val resolvedWidthDp = explicitWidthDp ?: fittedGeometry?.widthDp?.takeIf { it > 0f }?.dp
     val widthModifier = if (resolvedWidthDp != null) {
         Modifier.width(resolvedWidthDp)
@@ -451,8 +474,8 @@ fun MuseumArtworkFrame(
             .drawBehind {
                 val w = size.width
                 val h = size.height
-                val shadowShiftX = (2.5f - tiltX * 9.0f).dp.toPx()
-                val shadowShiftY = (16f + tiltY * 5.0f).dp.toPx()
+                val shadowShiftX = (2.5f - effectiveLightX * 9.0f).dp.toPx()
+                val shadowShiftY = (16f + effectiveLightY * 5.0f).dp.toPx()
 
                 // 1A. 暗墙底部与侧向大范围椭圆径向高斯羽化环境软影（0.94f 处完全归零透明）
                 val ambientCx = w * 0.5f + shadowShiftX * 0.72f
@@ -502,9 +525,9 @@ fun MuseumArtworkFrame(
                     cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
                 )
 
-                // 2A. 实体 3D 外框厚度立面（右侧与底侧物理厚边挤压，随陀螺仪微调透视露边，复用 Path 零每帧分配）
-                val extrudeRight = (3.6f - tiltX * 1.1f).coerceIn(2.0f, 5.2f).dp.toPx()
-                val extrudeBottom = (4.4f + tiltY * 1.0f).coerceIn(2.8f, 6.0f).dp.toPx()
+                // 2A. 实体 3D 外框厚度立面（右侧与底侧物理厚边挤压，随耦合主光与陀螺仪微调透视露边，复用 Path 零每帧分配）
+                val extrudeRight = (3.6f - effectiveLightX * 1.1f).coerceIn(2.0f, 5.2f).dp.toPx()
+                val extrudeBottom = (4.4f + effectiveLightY * 1.0f).coerceIn(2.8f, 6.0f).dp.toPx()
                 rightThicknessPath.reset()
                 rightThicknessPath.moveTo(w, 0f)
                 rightThicknessPath.lineTo(w + extrudeRight, extrudeBottom * 0.72f)
@@ -576,11 +599,11 @@ fun MuseumArtworkFrame(
                 }
             }
             .graphicsLayer {
-                // 克制的陀螺仪 3D 微倾，与墙面投影和玻璃斜光形成物理闭环（显影期间保持画框稳重零多余形变）
+                // 克制的陀螺仪 3D 微倾，与墙面投影和玻璃斜光形成物理闭环（THERMAL_GUARD 静态光下保持画框稳重零形变）
                 clip = false
                 cameraDistance = 16f * density
-                rotationX = (-tiltY * 1.8f).coerceIn(-3.5f, 3.5f)
-                rotationY = (tiltX * 2.2f).coerceIn(-3.0f, 3.0f)
+                rotationX = if (enableDynamicLight) (-tiltY * 1.8f).coerceIn(-3.5f, 3.5f) else 0f
+                rotationY = if (enableDynamicLight) (tiltX * 2.2f).coerceIn(-3.0f, 3.0f) else 0f
             }
             .then(frameClickModifier),
     ) {
@@ -622,7 +645,7 @@ fun MuseumArtworkFrame(
             val matH = (filletH - filletPx * 2f).coerceAtLeast(1f)
             if (matPaperShader != null && matPaperBrush != null) {
                 matPaperShader.setFloatUniform("uResolution", matW, matH)
-                matPaperShader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
+                matPaperShader.setFloatUniform("uTilt", effectiveLightX, effectiveLightY)
                 matPaperShader.setFloatUniform("uWarmth", matWarmth)
                 matPaperShader.setFloatUniform("uDeboss", 0.0f)
                 translate(left = matLeft, top = matTop) {
@@ -650,7 +673,7 @@ fun MuseumArtworkFrame(
             if (framePbrShader != null && framePbrBrush != null) {
                 framePbrShader.setFloatUniform("uResolution", w.coerceAtLeast(1f), h.coerceAtLeast(1f))
                 framePbrShader.setFloatUniform("uFrameWidth", framePx)
-                framePbrShader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
+                framePbrShader.setFloatUniform("uTilt", effectiveLightX, effectiveLightY)
                 framePbrShader.setFloatUniform("uMaterialMode", frameStyle.pbrMaterialMode)
                 framePbrShader.setFloatUniform("uRabbetShadowWidth", 5.5.dp.toPx())
                 drawRect(brush = framePbrBrush)
@@ -812,8 +835,8 @@ fun MuseumArtworkFrame(
                     val dx = (cos(angle) * r).toFloat()
                     val dy = (sin(angle) * r).toFloat()
                     val shimmerColors = if (resolvedRarity == PhotoRarity.MYTHIC) {
-                        // 380nm–520nm 薄膜干涉珍珠母贝虹彩：结合时间相位与陀螺仪倾角微移
-                        val basePhase = ((developTimeSeconds % cycleSec) / cycleSec) + tiltX * 0.14f
+                        // 380nm–520nm 薄膜干涉珍珠母贝虹彩：结合时间相位与耦合主光水平偏移微移
+                        val basePhase = ((developTimeSeconds % cycleSec) / cycleSec) + effectiveLightX * 0.14f
                         listOf(0.0f, 0.25f, 0.50f, 0.75f, 1.0f).map { step ->
                             PhotoRarity.sampleThinFilmIridescence(basePhase + step * 0.65f)
                                 .copy(alpha = animatedRarityLinerAlpha)
@@ -919,6 +942,77 @@ fun MuseumArtworkFrame(
             )
         }
 
+        // === 层 5B：drawWithCache 零分配 1.25.dp 45° 斜切无酸博物馆卡纸纸芯微工艺 ===
+        // 仅在画框尺寸变化时预构建四边 45° 梯形纸芯 Path，每帧仅读取耦合主光权重绘制暖象牙受光芯线与背光微嵌阴影
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val coreWidthPx = MuseumLightingPhysicsContract.MAT_BEVEL_CORE_DP.dp.toPx()
+                    val innerL = innerInsetSide.toPx()
+                    val innerT = innerInsetTop.toPx()
+                    val innerR = (w - innerInsetSide.toPx()).coerceAtLeast(innerL)
+                    val innerB = (h - innerInsetBottom.toPx()).coerceAtLeast(innerT)
+                    val outerL = (innerL - coreWidthPx).coerceAtLeast(0f)
+                    val outerT = (innerT - coreWidthPx).coerceAtLeast(0f)
+                    val outerR = (innerR + coreWidthPx).coerceAtMost(w)
+                    val outerB = (innerB + coreWidthPx).coerceAtMost(h)
+
+                    val topCorePath = Path().apply {
+                        moveTo(outerL, outerT)
+                        lineTo(outerR, outerT)
+                        lineTo(innerR, innerT)
+                        lineTo(innerL, innerT)
+                        close()
+                    }
+                    val leftCorePath = Path().apply {
+                        moveTo(outerL, outerT)
+                        lineTo(innerL, innerT)
+                        lineTo(innerL, innerB)
+                        lineTo(outerL, outerB)
+                        close()
+                    }
+                    val bottomCorePath = Path().apply {
+                        moveTo(outerL, outerB)
+                        lineTo(innerL, innerB)
+                        lineTo(innerR, innerB)
+                        lineTo(outerR, outerB)
+                        close()
+                    }
+                    val rightCorePath = Path().apply {
+                        moveTo(outerR, outerT)
+                        lineTo(outerR, outerB)
+                        lineTo(innerR, innerB)
+                        lineTo(innerR, innerT)
+                        close()
+                    }
+                    val warmIvoryCore = Color(0xFFF9F4EA)
+                    val recessedCoreShadow = Color(0xFF1A1714)
+
+                    onDrawBehind {
+                        val bevelLight = latestMatBevelLighting
+                        drawPath(
+                            path = topCorePath,
+                            color = warmIvoryCore.copy(alpha = bevelLight.topHighlightAlpha),
+                        )
+                        drawPath(
+                            path = leftCorePath,
+                            color = warmIvoryCore.copy(alpha = bevelLight.leftHighlightAlpha),
+                        )
+                        drawPath(
+                            path = bottomCorePath,
+                            color = recessedCoreShadow.copy(alpha = bevelLight.bottomShadowAlpha),
+                        )
+                        drawPath(
+                            path = rightCorePath,
+                            color = recessedCoreShadow.copy(alpha = bevelLight.rightShadowAlpha),
+                        )
+                    }
+                },
+        )
+
         // === 层 6：内窗实拍照片 / 亚麻空画布 + 真实卡纸内窗投射影 + 防眩光博物馆光学玻璃覆膜 ===
         // 严格使用内窗孔径圆角矩形裁切，确保像素针瀑布 AGSL RenderEffect 仅在 3D 画框内窗孔径内显影，绝不向外溢出
         val innerApertureShape = remember {
@@ -1008,55 +1102,59 @@ fun MuseumArtworkFrame(
                 )
 
                 // 博物馆低眩防反射光学玻璃（Tru Vue Optium 标杆）：
-                // 采用 Schlick Fresnel（F0 = 0.04）极淡对角天光掠射反光，让照片通透如宝石且绝不发灰
-                val viewCos = (1.0f - (kotlin.math.abs(tiltX) * 0.34f + kotlin.math.abs(tiltY) * 0.26f))
-                    .coerceIn(0.32f, 1.0f)
-                val oneMinusCos = 1.0f - viewCos
-                val fresnelF0 = 0.04f
-                val schlickFresnel = fresnelF0 + (1.0f - fresnelF0) *
-                    (oneMinusCos * oneMinusCos * oneMinusCos * oneMinusCos * oneMinusCos)
-                val skyGlareAlpha = (0.028f + schlickFresnel * 0.24f).coerceIn(0.026f, 0.068f)
+                // 由 MuseumLightingPhysicsContract 按耦合主光与画幅比例计算极克制斜向掠射微光（强度硬上限 <= 0.085f）
+                val skyGlareAlpha = glassGlintSpec.primaryAlpha
+                val thinGlareAlpha = glassGlintSpec.secondaryAlpha
+                val centerX = size.width * glassGlintSpec.sweepFraction
+                val slantTan = tan(glassGlintSpec.slantAngleDeg * PI / 180.0).toFloat()
+                val bandHalfW = size.width * 0.21f
+                val bandDropH = size.height * 0.50f
+                val slantShiftX = bandDropH * slantTan
 
-                val shift = tiltX * size.width * 0.085f
                 glassGlareMainPath.reset()
-                glassGlareMainPath.moveTo(-size.width * 0.08f + shift, 0f)
-                glassGlareMainPath.lineTo(size.width * 0.36f + shift, 0f)
-                glassGlareMainPath.lineTo(size.width * 0.04f + shift, size.height * 0.48f)
-                glassGlareMainPath.lineTo(-size.width * 0.14f + shift, size.height * 0.30f)
+                glassGlareMainPath.moveTo(centerX - bandHalfW, 0f)
+                glassGlareMainPath.lineTo(centerX + bandHalfW, 0f)
+                glassGlareMainPath.lineTo(centerX + bandHalfW - slantShiftX, bandDropH)
+                glassGlareMainPath.lineTo(centerX - bandHalfW - slantShiftX, bandDropH)
                 glassGlareMainPath.close()
                 drawPath(
                     path = glassGlareMainPath,
                     brush = Brush.linearGradient(
                         colors = listOf(
                             Color(0xFFEEF6FF).copy(alpha = skyGlareAlpha),
-                            Color(0xFFE4F0FB).copy(alpha = skyGlareAlpha * 0.32f),
+                            Color(0xFFE4F0FB).copy(alpha = skyGlareAlpha * 0.34f),
                             Color.Transparent,
                         ),
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width * 0.34f, size.height * 0.44f),
+                        start = Offset(centerX - bandHalfW * 0.6f, 0f),
+                        end = Offset(centerX + bandHalfW * 0.5f - slantShiftX * 0.55f, bandDropH),
                     ),
                 )
+
+                val thinCenterX = centerX + size.width * 0.26f
+                val thinHalfW = size.width * 0.032f
+                val thinDropH = size.height * 0.58f
+                val thinSlantShiftX = thinDropH * slantTan
                 glassGlareThinPath.reset()
-                glassGlareThinPath.moveTo(size.width * 0.46f + shift * 1.12f, 0f)
-                glassGlareThinPath.lineTo(size.width * 0.52f + shift * 1.12f, 0f)
-                glassGlareThinPath.lineTo(size.width * 0.14f + shift * 1.12f, size.height * 0.56f)
-                glassGlareThinPath.lineTo(size.width * 0.09f + shift * 1.12f, size.height * 0.51f)
+                glassGlareThinPath.moveTo(thinCenterX - thinHalfW, 0f)
+                glassGlareThinPath.lineTo(thinCenterX + thinHalfW, 0f)
+                glassGlareThinPath.lineTo(thinCenterX + thinHalfW - thinSlantShiftX, thinDropH)
+                glassGlareThinPath.lineTo(thinCenterX - thinHalfW - thinSlantShiftX, thinDropH)
                 glassGlareThinPath.close()
                 drawPath(
                     path = glassGlareThinPath,
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            Color(0xFFEAF4FF).copy(alpha = skyGlareAlpha * 0.58f),
+                            Color(0xFFEAF4FF).copy(alpha = thinGlareAlpha),
                             Color.Transparent,
                         ),
-                        start = Offset(size.width * 0.46f, 0f),
-                        end = Offset(size.width * 0.10f, size.height * 0.54f),
+                        start = Offset(thinCenterX, 0f),
+                        end = Offset(thinCenterX - thinSlantShiftX * 0.85f, thinDropH),
                     ),
                 )
 
                 // 0.5dp 内唇精密倒角捕光（顶部与左侧冷月白光学折射细线 + 底部与右侧微影收口）
                 val innerLipStrokePx = 0.5.dp.toPx()
-                val edgeSheenAlpha = (0.065f + schlickFresnel * 0.38f).coerceIn(0.06f, 0.18f)
+                val edgeSheenAlpha = glassGlintSpec.edgeSheenAlpha
                 drawLine(
                     brush = Brush.horizontalGradient(
                         colors = listOf(

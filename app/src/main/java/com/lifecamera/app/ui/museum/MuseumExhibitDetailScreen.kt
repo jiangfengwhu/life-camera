@@ -1496,6 +1496,8 @@ fun MuseumExhibitDetailScreen(
                             sharedTransitionScope = sharedTransitionScope,
                             animatedVisibilityScope = animatedVisibilityScope,
                             isSharedTransitionEntering = true,
+                            cardRotationYDeg = if (isLoupeZoomed) 0f else spreadParallax.rotationYDeg,
+                            enableDynamicLight = craftRenderBudget.enableGyroParallax,
                         )
                     }
 
