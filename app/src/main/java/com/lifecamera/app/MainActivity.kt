@@ -389,10 +389,14 @@ fun LifeCameraRoot() {
         }
     }
 
-    // 音效、触觉反馈与陀螺仪默认全开（陀螺仪按系统热状态与省电预算自动分级降载）
+    // 音效、触觉反馈与陀螺仪默认全开（陀螺仪与触觉声景按系统热状态、省电与减弱动效预算自动分级降载）
     LaunchedEffect(tactile) {
         tactile.soundEnabled = true
         tactile.hapticsEnabled = true
+    }
+    LaunchedEffect(tactile, craftRenderBudget.tier, motionPolicy.isReducedMotion) {
+        tactile.activeRenderTier = craftRenderBudget.tier
+        tactile.reducedMotionEnabled = motionPolicy.isReducedMotion
     }
 
     // 严禁在顶层解构读取高频陀螺仪 State.value，统一通过 lambda provider 下沉至绘制阶段，根除全树每帧重组；
