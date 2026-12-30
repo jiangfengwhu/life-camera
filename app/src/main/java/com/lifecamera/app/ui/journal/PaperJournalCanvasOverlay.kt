@@ -1,39 +1,87 @@
 package com.lifecamera.app.ui.journal
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lifecamera.app.ui.theme.LifeFonts
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+private val SelectionWarmIvoryBorder = Color(0xFFF5EFE4)
+private val DeleteMicroBadgeBg = Color(0xE6181A22)
 
 /**
- * 叠加在全屏整张照片之上的 iOS Paper 风格非破坏性矢量手绘画布。
+ * 叠加在全屏整张照片之上的 iOS Paper 风格非破坏性手账画布（手绘笔迹 + 贴纸/和纸胶带 + 可拖拽文字便签）。
  *
  * 渲染与交互特性：
- * - 采用 `CompositingStrategy.Offscreen` 离屏合成，使橡皮擦（`BlendMode.Clear`）仅擦除手账笔迹而绝不损伤底图照片；
- * - 支持 5 种画具差异化二次贝塞尔平滑渲染（钢笔速度变宽锐边、马克笔半透明高亮、铅笔微颗粒石墨、水彩多层柔边晕染、橡皮擦）；
- * - 严格手势仲裁：仅在 [isDrawingEnabled] 为 `true` 时接管单指落笔绘画；一旦检测到第二根手指按下，立即交还给父容器处理双指捏合缩放；
- * - 所有笔迹采样点均以归一化坐标（`0f..1f`）提交，保证跨屏与后续高清导出 100% 像素级对齐。
+ * - 底层笔迹采用 `CompositingStrategy.Offscreen` 离屏合成，使橡皮擦（`BlendMode.Clear`）仅擦除手账笔迹而绝不损伤底图照片；
+ * - 顶层叠加贴纸/和纸胶带与自由文字便签图层，支持单指拖拽、双指缩放/旋转、点击选中与再次轻点便签原地编辑；
+ * - 选中态显示极克制 `0.5.dp` 暖象牙微框与删除微钮，轻触画布空白处即时取消选中；
+ * - 所有笔迹与图层均以归一化坐标（`0f..1f`）提交，保证跨屏与离线高清导出 100% 等比对齐。
  */
 @Composable
 fun PaperJournalCanvasOverlay(
@@ -43,10 +91,21 @@ fun PaperJournalCanvasOverlay(
     isDrawingEnabled: Boolean,
     onStrokeCommitted: (JournalStroke) -> Unit,
     modifier: Modifier = Modifier,
+    stickers: List<JournalStickerItem> = emptyList(),
+    textNotes: List<JournalTextNoteItem> = emptyList(),
+    defaultDateLabel: String = "",
+    selectedLayerId: String? = null,
+    onSelectLayer: (String?) -> Unit = {},
+    onStickerTransformCommitted: (JournalStickerItem) -> Unit = {},
+    onTextNoteTransformCommitted: (JournalTextNoteItem) -> Unit = {},
+    onRequestEditTextNote: (JournalTextNoteItem) -> Unit = {},
+    onDeleteSelectedLayer: (String) -> Unit = {},
 ) {
     val latestTool by rememberUpdatedState(activeTool)
     val latestInkArgb by rememberUpdatedState(activeInkColorArgb)
     val latestOnCommit by rememberUpdatedState(onStrokeCommitted)
+    val latestSelectedLayerId by rememberUpdatedState(selectedLayerId)
+    val latestOnSelectLayer by rememberUpdatedState(onSelectLayer)
 
     // 实时落笔缓冲点与渲染版本号（避免每帧重新分配大集合）
     val activePoints = remember { mutableListOf<JournalStrokePoint>() }
@@ -54,143 +113,804 @@ fun PaperJournalCanvasOverlay(
     var activeStrokeColorArgb by remember { mutableStateOf(activeInkColorArgb) }
     var activeRevision by remember { mutableIntStateOf(0) }
     val reusablePath = remember { Path() }
+    var canvasSizePx by remember { mutableStateOf(IntSize.Zero) }
 
-    Canvas(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .graphicsLayer {
-                // 离屏图层隔离，确保橡皮擦 BlendMode.Clear 仅作用于手账笔迹层
-                compositingStrategy = CompositingStrategy.Offscreen
+            .onSizeChanged { canvasSizePx = it },
+    ) {
+        // 1. 离屏矢量手绘笔迹层
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    // 离屏图层隔离，确保橡皮擦 BlendMode.Clear 仅作用于手账笔迹层
+                    compositingStrategy = CompositingStrategy.Offscreen
+                }
+                .pointerInput(isDrawingEnabled) {
+                    if (!isDrawingEnabled) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (down.isConsumed) return@awaitEachGesture
+
+                        // 若当前已有选中的贴纸或文字便签，轻触空白处即时取消选中，绝不误画杂笔
+                        if (latestSelectedLayerId != null) {
+                            latestOnSelectLayer(null)
+                            down.consume()
+                            return@awaitEachGesture
+                        }
+
+                        val widthPx = size.width.toFloat()
+                        val heightPx = size.height.toFloat()
+                        if (widthPx <= 1f || heightPx <= 1f) return@awaitEachGesture
+
+                        val tool = latestTool
+                        val colorArgb = latestInkArgb
+                        activeStrokeTool = tool
+                        activeStrokeColorArgb = colorArgb
+                        activePoints.clear()
+
+                        var lastPos = down.position
+                        var lastTimeMs = down.uptimeMillis
+                        var smoothedWidthRatio = 1f
+
+                        val firstPoint = PaperJournalContract.toNormalizedPoint(
+                            pixelX = down.position.x,
+                            pixelY = down.position.y,
+                            canvasWidthPx = widthPx,
+                            canvasHeightPx = heightPx,
+                            widthRatio = 1f,
+                            timestampMs = down.uptimeMillis,
+                        )
+                        activePoints.add(firstPoint)
+                        activeRevision++
+                        down.consume()
+
+                        var abortedByMultiTouch = false
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressedChanges = event.changes.filter { it.pressed }
+
+                            // 第二根手指介入：立即交还控制权给双指缩放手势
+                            if (pressedChanges.size >= 2) {
+                                abortedByMultiTouch = true
+                                break
+                            }
+
+                            val activeChange = event.changes.firstOrNull { it.id == down.id }
+                            if (activeChange == null || !activeChange.pressed) {
+                                break
+                            }
+
+                            val currentPos = activeChange.position
+                            val dx = currentPos.x - lastPos.x
+                            val dy = currentPos.y - lastPos.y
+                            val distPx = hypot(dx, dy)
+
+                            if (distPx >= 1.5f) {
+                                val dtMs = (activeChange.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
+                                val velocityPxPerSec = distPx / (dtMs / 1000f)
+                                val targetRatio = PaperJournalContract.computeVelocityWidthRatio(
+                                    tool = tool,
+                                    velocityPxPerSec = velocityPxPerSec,
+                                )
+                                // 低通平滑笔锋粗细变化，避免速度尖峰造成锯齿
+                                smoothedWidthRatio = smoothedWidthRatio * 0.65f + targetRatio * 0.35f
+
+                                if (activePoints.size < PaperJournalContract.MAX_POINTS_PER_STROKE) {
+                                    activePoints.add(
+                                        PaperJournalContract.toNormalizedPoint(
+                                            pixelX = currentPos.x,
+                                            pixelY = currentPos.y,
+                                            canvasWidthPx = widthPx,
+                                            canvasHeightPx = heightPx,
+                                            widthRatio = smoothedWidthRatio,
+                                            timestampMs = activeChange.uptimeMillis,
+                                        ),
+                                    )
+                                    activeRevision++
+                                }
+                                lastPos = currentPos
+                                lastTimeMs = activeChange.uptimeMillis
+                            }
+                            activeChange.consume()
+                        }
+
+                        if (!abortedByMultiTouch && activePoints.isNotEmpty()) {
+                            val committed = JournalStroke(
+                                id = "stroke_${System.currentTimeMillis()}_${System.nanoTime() and 0xFFFF}",
+                                tool = tool,
+                                colorArgb = colorArgb,
+                                baseWidthNormalized = tool.baseWidthNormalized,
+                                opacity = tool.defaultOpacity,
+                                points = activePoints.toList(),
+                            ).sanitized()
+                            activePoints.clear()
+                            activeRevision++
+                            latestOnCommit(committed)
+                        } else {
+                            activePoints.clear()
+                            activeRevision++
+                        }
+                    }
+                },
+        ) {
+            // 读取 revision 以触发活跃笔迹增量重绘
+            @Suppress("UNUSED_VARIABLE")
+            val tick = activeRevision
+
+            val minDim = min(size.width, size.height)
+            if (minDim <= 1f) return@Canvas
+
+            // 1. 绘制已提交矢量图层笔迹
+            for (stroke in strokes) {
+                drawJournalStroke(
+                    stroke = stroke,
+                    minDim = minDim,
+                    reusablePath = reusablePath,
+                )
             }
-            .pointerInput(isDrawingEnabled) {
-                if (!isDrawingEnabled) return@pointerInput
+
+            // 2. 绘制当前正在书写的实时笔迹
+            if (activePoints.isNotEmpty()) {
+                drawStrokePoints(
+                    points = activePoints,
+                    tool = activeStrokeTool,
+                    colorArgb = activeStrokeColorArgb,
+                    baseWidthNormalized = activeStrokeTool.baseWidthNormalized,
+                    opacity = activeStrokeTool.defaultOpacity,
+                    minDim = minDim,
+                    reusablePath = reusablePath,
+                )
+            }
+        }
+
+        // 2. 非破坏性贴纸/和纸胶带图层
+        if (canvasSizePx.width > 1 && canvasSizePx.height > 1) {
+            val canvasW = canvasSizePx.width.toFloat()
+            val canvasH = canvasSizePx.height.toFloat()
+            val minDimPx = min(canvasW, canvasH)
+
+            for (sticker in stickers) {
+                key(sticker.id) {
+                    StickerCanvasLayerItem(
+                        sticker = sticker,
+                        canvasWidthPx = canvasW,
+                        canvasHeightPx = canvasH,
+                        minDimPx = minDimPx,
+                        defaultDateLabel = defaultDateLabel,
+                        isSelected = sticker.id == selectedLayerId,
+                        isInteractive = isDrawingEnabled,
+                        onSelect = { onSelectLayer(sticker.id) },
+                        onTransformCommitted = onStickerTransformCommitted,
+                        onDelete = { onDeleteSelectedLayer(sticker.id) },
+                    )
+                }
+            }
+
+            // 3. 自由排版手账文字便签图层
+            for (note in textNotes) {
+                key(note.id) {
+                    TextNoteCanvasLayerItem(
+                        note = note,
+                        canvasWidthPx = canvasW,
+                        canvasHeightPx = canvasH,
+                        minDimPx = minDimPx,
+                        isSelected = note.id == selectedLayerId,
+                        isInteractive = isDrawingEnabled,
+                        onSelect = { onSelectLayer(note.id) },
+                        onRequestEdit = { onRequestEditTextNote(note) },
+                        onTransformCommitted = onTextNoteTransformCommitted,
+                        onDelete = { onDeleteSelectedLayer(note.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StickerCanvasLayerItem(
+    sticker: JournalStickerItem,
+    canvasWidthPx: Float,
+    canvasHeightPx: Float,
+    minDimPx: Float,
+    defaultDateLabel: String,
+    isSelected: Boolean,
+    isInteractive: Boolean,
+    onSelect: () -> Unit,
+    onTransformCommitted: (JournalStickerItem) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val latestSticker by rememberUpdatedState(sticker)
+    val latestOnSelect by rememberUpdatedState(onSelect)
+    val latestOnCommit by rememberUpdatedState(onTransformCommitted)
+
+    var liveDxPx by remember(sticker.id, sticker.x, sticker.y) { mutableFloatStateOf(0f) }
+    var liveDyPx by remember(sticker.id, sticker.x, sticker.y) { mutableFloatStateOf(0f) }
+    var liveZoom by remember(sticker.id, sticker.scale) { mutableFloatStateOf(1f) }
+    var liveRotDelta by remember(sticker.id, sticker.rotationDeg) { mutableFloatStateOf(0f) }
+
+    val (baseW, baseH) = PaperJournalStickerAndExportContract.computeStickerSizePx(
+        kind = sticker.kind,
+        canvasMinDimensionPx = minDimPx,
+        scale = sticker.scale,
+    )
+    val padPx = with(density) { 10.dp.toPx() }
+    val boxW = baseW + padPx * 2f
+    val boxH = baseH + padPx * 2f
+
+    val centerX = sticker.x * canvasWidthPx + liveDxPx
+    val centerY = sticker.y * canvasHeightPx + liveDyPx
+    val effectiveRotation = PaperJournalStickerAndExportContract.sanitizeRotationDeg(
+        sticker.rotationDeg + liveRotDelta,
+    )
+
+    Box(
+        modifier = Modifier
+            .offset {
+                IntOffset(
+                    x = (centerX - boxW * 0.5f).roundToInt(),
+                    y = (centerY - boxH * 0.5f).roundToInt(),
+                )
+            }
+            .size(
+                width = with(density) { boxW.toDp() },
+                height = with(density) { boxH.toDp() },
+            )
+            .graphicsLayer {
+                transformOrigin = TransformOrigin.Center
+                rotationZ = effectiveRotation
+                scaleX = liveZoom
+                scaleY = liveZoom
+            }
+            .semantics {
+                contentDescription = sticker.kind.accessibilityDescription
+            }
+            .pointerInput(sticker.id, isInteractive) {
+                if (!isInteractive) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    val widthPx = size.width.toFloat()
-                    val heightPx = size.height.toFloat()
-                    if (widthPx <= 1f || heightPx <= 1f) return@awaitEachGesture
-
-                    val tool = latestTool
-                    val colorArgb = latestInkArgb
-                    activeStrokeTool = tool
-                    activeStrokeColorArgb = colorArgb
-                    activePoints.clear()
-
-                    var lastPos = down.position
-                    var lastTimeMs = down.uptimeMillis
-                    var smoothedWidthRatio = 1f
-
-                    val firstPoint = PaperJournalContract.toNormalizedPoint(
-                        pixelX = down.position.x,
-                        pixelY = down.position.y,
-                        canvasWidthPx = widthPx,
-                        canvasHeightPx = heightPx,
-                        widthRatio = 1f,
-                        timestampMs = down.uptimeMillis,
-                    )
-                    activePoints.add(firstPoint)
-                    activeRevision++
                     down.consume()
+                    latestOnSelect()
 
-                    var abortedByMultiTouch = false
+                    var accDx = 0f
+                    var accDy = 0f
+                    var accZoom = 1f
+                    var accRot = 0f
+                    var moved = false
 
                     while (true) {
                         val event = awaitPointerEvent()
-                        val pressedChanges = event.changes.filter { it.pressed }
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
 
-                        // 第二根手指介入：立即交还控制权给双指缩放手势
-                        if (pressedChanges.size >= 2) {
-                            abortedByMultiTouch = true
-                            break
-                        }
+                        val pan = event.calculatePan()
+                        val zoom = if (pressed.size >= 2) event.calculateZoom() else 1f
+                        val rot = if (pressed.size >= 2) event.calculateRotation() else 0f
 
-                        val activeChange = event.changes.firstOrNull { it.id == down.id }
-                        if (activeChange == null || !activeChange.pressed) {
-                            break
-                        }
+                        if (pan != Offset.Zero || abs(zoom - 1f) > 0.002f || abs(rot) > 0.2f) {
+                            moved = true
+                            // 将局部坐标系平移按当前旋转角与缩放换算回画布全局坐标
+                            val rad = Math.toRadians((latestSticker.rotationDeg + accRot).toDouble())
+                            val cosA = cos(rad).toFloat()
+                            val sinA = sin(rad).toFloat()
+                            val worldDx = (pan.x * cosA - pan.y * sinA) * accZoom
+                            val worldDy = (pan.x * sinA + pan.y * cosA) * accZoom
 
-                        val currentPos = activeChange.position
-                        val dx = currentPos.x - lastPos.x
-                        val dy = currentPos.y - lastPos.y
-                        val distPx = hypot(dx, dy)
-
-                        if (distPx >= 1.5f) {
-                            val dtMs = (activeChange.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
-                            val velocityPxPerSec = distPx / (dtMs / 1000f)
-                            val targetRatio = PaperJournalContract.computeVelocityWidthRatio(
-                                tool = tool,
-                                velocityPxPerSec = velocityPxPerSec,
+                            accDx += worldDx
+                            accDy += worldDy
+                            val targetScale = PaperJournalStickerAndExportContract.sanitizeLayerScale(
+                                latestSticker.scale * accZoom * zoom,
                             )
-                            // 低通平滑笔锋粗细变化，避免速度尖峰造成锯齿
-                            smoothedWidthRatio = smoothedWidthRatio * 0.65f + targetRatio * 0.35f
+                            accZoom = (targetScale / latestSticker.scale.coerceAtLeast(0.1f)).coerceIn(0.2f, 5f)
+                            accRot += rot
 
-                            if (activePoints.size < PaperJournalContract.MAX_POINTS_PER_STROKE) {
-                                activePoints.add(
-                                    PaperJournalContract.toNormalizedPoint(
-                                        pixelX = currentPos.x,
-                                        pixelY = currentPos.y,
-                                        canvasWidthPx = widthPx,
-                                        canvasHeightPx = heightPx,
-                                        widthRatio = smoothedWidthRatio,
-                                        timestampMs = activeChange.uptimeMillis,
-                                    ),
-                                )
-                                activeRevision++
-                            }
-                            lastPos = currentPos
-                            lastTimeMs = activeChange.uptimeMillis
+                            liveDxPx = accDx
+                            liveDyPx = accDy
+                            liveZoom = accZoom
+                            liveRotDelta = accRot
                         }
-                        activeChange.consume()
+                        event.changes.forEach { it.consume() }
                     }
 
-                    if (!abortedByMultiTouch && activePoints.isNotEmpty()) {
-                        val committed = JournalStroke(
-                            id = "stroke_${System.currentTimeMillis()}_${System.nanoTime() and 0xFFFF}",
-                            tool = tool,
-                            colorArgb = colorArgb,
-                            baseWidthNormalized = tool.baseWidthNormalized,
-                            opacity = tool.defaultOpacity,
-                            points = activePoints.toList(),
-                        ).sanitized()
-                        activePoints.clear()
-                        activeRevision++
-                        latestOnCommit(committed)
-                    } else {
-                        activePoints.clear()
-                        activeRevision++
+                    if (moved) {
+                        val updated = PaperJournalStickerAndExportContract.applyStickerTransform(
+                            item = latestSticker,
+                            deltaPxX = accDx,
+                            deltaPxY = accDy,
+                            canvasWidthPx = canvasWidthPx,
+                            canvasHeightPx = canvasHeightPx,
+                            zoomFactor = accZoom,
+                            rotationDeltaDeg = accRot,
+                        )
+                        liveDxPx = 0f
+                        liveDyPx = 0f
+                        liveZoom = 1f
+                        liveRotDelta = 0f
+                        latestOnCommit(updated)
                     }
                 }
             },
+        contentAlignment = Alignment.Center,
     ) {
-        // 读取 revision 以触发活跃笔迹增量重绘
-        @Suppress("UNUSED_VARIABLE")
-        val tick = activeRevision
-
-        val minDim = min(size.width, size.height)
-        if (minDim <= 1f) return@Canvas
-
-        // 1. 绘制已提交矢量图层笔迹
-        for (stroke in strokes) {
-            drawJournalStroke(
-                stroke = stroke,
-                minDim = minDim,
-                reusablePath = reusablePath,
+        Box(
+            modifier = Modifier
+                .size(
+                    width = with(density) { baseW.toDp() },
+                    height = with(density) { baseH.toDp() },
+                )
+                .then(
+                    if (isSelected) {
+                        Modifier.border(
+                            width = 0.5.dp,
+                            color = SelectionWarmIvoryBorder.copy(alpha = 0.88f),
+                            shape = RoundedCornerShape(6.dp),
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            StickerVectorCanvas(
+                sticker = sticker,
+                defaultDateLabel = defaultDateLabel,
+                modifier = Modifier.fillMaxSize(),
             )
         }
 
-        // 2. 绘制当前正在书写的实时笔迹
-        if (activePoints.isNotEmpty()) {
-            drawStrokePoints(
-                points = activePoints,
-                tool = activeStrokeTool,
-                colorArgb = activeStrokeColorArgb,
-                baseWidthNormalized = activeStrokeTool.baseWidthNormalized,
-                opacity = activeStrokeTool.defaultOpacity,
-                minDim = minDim,
-                reusablePath = reusablePath,
+        if (isSelected && isInteractive) {
+            LayerDeleteMicroButton(
+                contentDesc = "删除选中的${sticker.kind.displayName}",
+                onClick = onDelete,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 12.dp, y = (-12).dp),
             )
         }
     }
+}
+
+@Composable
+private fun TextNoteCanvasLayerItem(
+    note: JournalTextNoteItem,
+    canvasWidthPx: Float,
+    canvasHeightPx: Float,
+    minDimPx: Float,
+    isSelected: Boolean,
+    isInteractive: Boolean,
+    onSelect: () -> Unit,
+    onRequestEdit: () -> Unit,
+    onTransformCommitted: (JournalTextNoteItem) -> Unit,
+    onDelete: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val latestNote by rememberUpdatedState(note)
+    val latestSelected by rememberUpdatedState(isSelected)
+    val latestOnSelect by rememberUpdatedState(onSelect)
+    val latestOnRequestEdit by rememberUpdatedState(onRequestEdit)
+    val latestOnCommit by rememberUpdatedState(onTransformCommitted)
+
+    var measuredSizePx by remember { mutableStateOf(IntSize.Zero) }
+    var liveDxPx by remember(note.id, note.x, note.y) { mutableFloatStateOf(0f) }
+    var liveDyPx by remember(note.id, note.x, note.y) { mutableFloatStateOf(0f) }
+    var liveZoom by remember(note.id, note.scale) { mutableFloatStateOf(1f) }
+    var liveRotDelta by remember(note.id, note.rotationDeg) { mutableFloatStateOf(0f) }
+
+    val fontSizePx = PaperJournalStickerAndExportContract.computeTextNoteFontSizePx(
+        canvasMinDimensionPx = minDimPx,
+        scale = note.scale,
+    )
+    val fontSizeSp = with(density) { fontSizePx.toSp() }
+    val textColor = Color(note.colorArgb)
+    val isDarkInk = textColor.luminance() < 0.36f
+    val pillColor = if (isDarkInk) Color(0xD6F5EFE4) else Color(0x760C0D12)
+    val fontFamily = remember(note.fontStyle) { resolveComposeFontFamily(note.fontStyle) }
+    val maxWidthDp = with(density) { (canvasWidthPx * 0.78f).coerceAtLeast(120f).toDp() }
+
+    val centerX = note.x * canvasWidthPx + liveDxPx
+    val centerY = note.y * canvasHeightPx + liveDyPx
+    val effectiveRotation = PaperJournalStickerAndExportContract.sanitizeRotationDeg(
+        note.rotationDeg + liveRotDelta,
+    )
+
+    Box(
+        modifier = Modifier
+            .onSizeChanged { measuredSizePx = it }
+            .offset {
+                IntOffset(
+                    x = (centerX - measuredSizePx.width * 0.5f).roundToInt(),
+                    y = (centerY - measuredSizePx.height * 0.5f).roundToInt(),
+                )
+            }
+            .graphicsLayer {
+                transformOrigin = TransformOrigin.Center
+                rotationZ = effectiveRotation
+                scaleX = liveZoom
+                scaleY = liveZoom
+            }
+            .semantics {
+                contentDescription = "文字便签：${note.text}"
+            }
+            .pointerInput(note.id, isInteractive) {
+                if (!isInteractive) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    val wasAlreadySelected = latestSelected
+                    if (!wasAlreadySelected) {
+                        latestOnSelect()
+                    }
+
+                    var accDx = 0f
+                    var accDy = 0f
+                    var accZoom = 1f
+                    var accRot = 0f
+                    var totalTravel = 0f
+                    var transformed = false
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+
+                        val pan = event.calculatePan()
+                        val zoom = if (pressed.size >= 2) event.calculateZoom() else 1f
+                        val rot = if (pressed.size >= 2) event.calculateRotation() else 0f
+
+                        totalTravel += hypot(pan.x, pan.y)
+                        if (totalTravel > 6f || abs(zoom - 1f) > 0.002f || abs(rot) > 0.2f) {
+                            transformed = true
+                            val rad = Math.toRadians((latestNote.rotationDeg + accRot).toDouble())
+                            val cosA = cos(rad).toFloat()
+                            val sinA = sin(rad).toFloat()
+                            val worldDx = (pan.x * cosA - pan.y * sinA) * accZoom
+                            val worldDy = (pan.x * sinA + pan.y * cosA) * accZoom
+
+                            accDx += worldDx
+                            accDy += worldDy
+                            val targetScale = PaperJournalStickerAndExportContract.sanitizeLayerScale(
+                                latestNote.scale * accZoom * zoom,
+                            )
+                            accZoom = (targetScale / latestNote.scale.coerceAtLeast(0.1f)).coerceIn(0.2f, 5f)
+                            accRot += rot
+
+                            liveDxPx = accDx
+                            liveDyPx = accDy
+                            liveZoom = accZoom
+                            liveRotDelta = accRot
+                        }
+                        event.changes.forEach { it.consume() }
+                    }
+
+                    if (transformed) {
+                        val updated = PaperJournalStickerAndExportContract.applyTextNoteTransform(
+                            item = latestNote,
+                            deltaPxX = accDx,
+                            deltaPxY = accDy,
+                            canvasWidthPx = canvasWidthPx,
+                            canvasHeightPx = canvasHeightPx,
+                            zoomFactor = accZoom,
+                            rotationDeltaDeg = accRot,
+                        )
+                        liveDxPx = 0f
+                        liveDyPx = 0f
+                        liveZoom = 1f
+                        liveRotDelta = 0f
+                        latestOnCommit(updated)
+                    } else if (wasAlreadySelected) {
+                        // 轻点已选中的文字便签进入原地编辑
+                        latestOnRequestEdit()
+                    }
+                }
+            }
+            .padding(10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val noteShape = RoundedCornerShape(8.dp)
+        Box(
+            modifier = Modifier
+                .widthIn(min = 48.dp, max = maxWidthDp)
+                .clip(noteShape)
+                .background(pillColor)
+                .then(
+                    if (isSelected) {
+                        Modifier.border(
+                            width = 0.5.dp,
+                            color = SelectionWarmIvoryBorder.copy(alpha = 0.90f),
+                            shape = noteShape,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = note.text,
+                color = textColor,
+                style = TextStyle(
+                    fontFamily = fontFamily,
+                    fontSize = fontSizeSp,
+                    lineHeight = (fontSizeSp.value * 1.24f).sp,
+                    textAlign = TextAlign.Center,
+                    shadow = Shadow(
+                        color = Color(0x80000000),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 4f,
+                    ),
+                ),
+            )
+        }
+
+        if (isSelected && isInteractive) {
+            LayerDeleteMicroButton(
+                contentDesc = "删除选中的文字便签",
+                onClick = onDelete,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 12.dp, y = (-12).dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LayerDeleteMicroButton(
+    contentDesc: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .size(48.dp)
+            .semantics {
+                role = Role.Button
+                contentDescription = contentDesc
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(DeleteMicroBadgeBg)
+                .border(0.5.dp, SelectionWarmIvoryBorder.copy(alpha = 0.85f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.size(10.dp)) {
+                val sw = 1.4.dp.toPx()
+                drawLine(
+                    color = SelectionWarmIvoryBorder,
+                    start = Offset(size.width * 0.2f, size.height * 0.2f),
+                    end = Offset(size.width * 0.8f, size.height * 0.8f),
+                    strokeWidth = sw,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = SelectionWarmIvoryBorder,
+                    start = Offset(size.width * 0.8f, size.height * 0.2f),
+                    end = Offset(size.width * 0.2f, size.height * 0.8f),
+                    strokeWidth = sw,
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StickerVectorCanvas(
+    sticker: JournalStickerItem,
+    defaultDateLabel: String,
+    modifier: Modifier = Modifier,
+) {
+    val baseColor = Color(sticker.colorArgb)
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            when (sticker.kind) {
+                JournalStickerKind.WASHI_TAPE_WARM -> {
+                    val jagW = (w * 0.032f).coerceAtLeast(3f)
+                    val steps = 6
+                    val tapePath = Path().apply {
+                        moveTo(jagW, 0f)
+                        lineTo(w - jagW, 0f)
+                        for (i in 1..steps) {
+                            val y = h * (i.toFloat() / steps)
+                            val x = if (i % 2 == 1) w else w - jagW
+                            lineTo(x, y)
+                        }
+                        lineTo(jagW, h)
+                        for (i in steps - 1 downTo 0) {
+                            val y = h * (i.toFloat() / steps)
+                            val x = if (i % 2 == 1) 0f else jagW
+                            lineTo(x, y)
+                        }
+                        close()
+                    }
+                    drawPath(path = tapePath, color = baseColor.copy(alpha = 0.78f))
+                    var x = h * 0.35f
+                    while (x < w - h * 0.15f) {
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.24f),
+                            start = Offset(x, h * 0.08f),
+                            end = Offset(x - h * 0.35f, h * 0.92f),
+                            strokeWidth = (h * 0.035f).coerceAtLeast(1f),
+                        )
+                        x += h * 0.42f
+                    }
+                    drawPath(
+                        path = tapePath,
+                        color = Color.Black.copy(alpha = 0.14f),
+                        style = Stroke(width = (h * 0.028f).coerceAtLeast(1f)),
+                    )
+                }
+
+                JournalStickerKind.DATE_STAMP -> {
+                    val inset = (min(w, h) * 0.10f).coerceAtLeast(2f)
+                    val radius = h * 0.14f
+                    drawRoundRect(
+                        color = baseColor.copy(alpha = 0.10f),
+                        cornerRadius = CornerRadius(radius, radius),
+                    )
+                    drawRoundRect(
+                        color = baseColor.copy(alpha = 0.88f),
+                        cornerRadius = CornerRadius(radius, radius),
+                        style = Stroke(width = (h * 0.048f).coerceAtLeast(1.8f)),
+                    )
+                    drawRoundRect(
+                        color = baseColor.copy(alpha = 0.82f),
+                        topLeft = Offset(inset, inset),
+                        size = Size((w - inset * 2f).coerceAtLeast(1f), (h - inset * 2f).coerceAtLeast(1f)),
+                        cornerRadius = CornerRadius(radius * 0.65f, radius * 0.65f),
+                        style = Stroke(
+                            width = (h * 0.024f).coerceAtLeast(1f),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(h * 0.10f, h * 0.06f), 0f),
+                        ),
+                    )
+                }
+
+                JournalStickerKind.WAX_SEAL -> {
+                    val cx = w * 0.5f
+                    val cy = h * 0.5f
+                    val r = min(w, h) * 0.46f
+                    val sealPath = Path()
+                    val vertices = 24
+                    for (i in 0..vertices) {
+                        val angle = (2.0 * PI * i / vertices).toFloat()
+                        val wobble = 1f + 0.065f * sin(angle * 3f + 0.6f) + 0.035f * cos(angle * 5f)
+                        val px = cx + cos(angle) * r * wobble
+                        val py = cy + sin(angle) * r * wobble
+                        if (i == 0) sealPath.moveTo(px, py) else sealPath.lineTo(px, py)
+                    }
+                    sealPath.close()
+                    drawPath(path = sealPath, color = baseColor.copy(alpha = 0.94f))
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.22f),
+                        radius = r * 0.72f,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = (r * 0.12f).coerceAtLeast(2f)),
+                    )
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.26f),
+                        radius = r * 0.64f,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = (r * 0.06f).coerceAtLeast(1.2f)),
+                    )
+                    val sr = r * 0.30f
+                    val star = Path().apply {
+                        moveTo(cx, cy - sr)
+                        lineTo(cx + sr * 0.28f, cy - sr * 0.28f)
+                        lineTo(cx + sr, cy)
+                        lineTo(cx + sr * 0.28f, cy + sr * 0.28f)
+                        lineTo(cx, cy + sr)
+                        lineTo(cx - sr * 0.28f, cy + sr * 0.28f)
+                        lineTo(cx - sr, cy)
+                        lineTo(cx - sr * 0.28f, cy - sr * 0.28f)
+                        close()
+                    }
+                    drawPath(path = star, color = Color.White.copy(alpha = 0.78f))
+                }
+
+                JournalStickerKind.POLAROID_CORNER -> {
+                    val corner = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(w, 0f)
+                        lineTo(0f, h)
+                        close()
+                    }
+                    drawPath(path = corner, color = baseColor.copy(alpha = 0.88f))
+                    drawLine(
+                        color = Color.Black.copy(alpha = 0.22f),
+                        start = Offset(w * 0.09f, h * 0.78f),
+                        end = Offset(w * 0.78f, h * 0.09f),
+                        strokeWidth = (min(w, h) * 0.045f).coerceAtLeast(1.4f),
+                    )
+                }
+
+                JournalStickerKind.STAR_MARK -> {
+                    val cx = w * 0.5f
+                    val cy = h * 0.5f
+                    val r = min(w, h) * 0.44f
+                    val star = Path().apply {
+                        moveTo(cx, cy - r)
+                        quadraticTo(cx + r * 0.12f, cy - r * 0.12f, cx + r, cy)
+                        quadraticTo(cx + r * 0.12f, cy + r * 0.12f, cx, cy + r)
+                        quadraticTo(cx - r * 0.12f, cy + r * 0.12f, cx - r, cy)
+                        quadraticTo(cx - r * 0.12f, cy - r * 0.12f, cx, cy - r)
+                        close()
+                    }
+                    drawPath(
+                        path = star,
+                        color = baseColor.copy(alpha = 0.94f),
+                        style = Stroke(
+                            width = (r * 0.14f).coerceAtLeast(2f),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
+                    drawCircle(
+                        color = baseColor.copy(alpha = 0.85f),
+                        radius = r * 0.10f,
+                        center = Offset(cx + r * 0.68f, cy - r * 0.62f),
+                    )
+                }
+
+                JournalStickerKind.ARROW_DOODLE -> {
+                    val stroke = Stroke(
+                        width = (h * 0.085f).coerceAtLeast(2.2f),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    )
+                    val shaft = Path().apply {
+                        moveTo(w * 0.08f, h * 0.68f)
+                        quadraticTo(w * 0.47f, h * 0.22f, w * 0.89f, h * 0.47f)
+                    }
+                    drawPath(path = shaft, color = baseColor.copy(alpha = 0.94f), style = stroke)
+                    val head = Path().apply {
+                        moveTo(w * 0.72f, h * 0.28f)
+                        lineTo(w * 0.91f, h * 0.48f)
+                        lineTo(w * 0.69f, h * 0.64f)
+                    }
+                    drawPath(path = head, color = baseColor.copy(alpha = 0.94f), style = stroke)
+                }
+            }
+        }
+
+        if (sticker.kind == JournalStickerKind.DATE_STAMP) {
+            val stampText = sticker.label.ifBlank { defaultDateLabel.ifBlank { "2026.12.30" } }
+            Text(
+                text = stampText,
+                color = baseColor.copy(alpha = 0.92f),
+                style = TextStyle(
+                    fontFamily = LifeFonts.TechMono,
+                    fontSize = (11f * sticker.scale).coerceIn(8f, 24f).sp,
+                    letterSpacing = 1.sp,
+                ),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+private fun resolveComposeFontFamily(style: JournalTextFontStyle): FontFamily = when (style) {
+    JournalTextFontStyle.HANDWRITING_SERIF -> LifeFonts.DisplaySerif
+    JournalTextFontStyle.MODERN_SANS -> LifeFonts.ModernSans
+    JournalTextFontStyle.TYPEWRITER_MONO -> LifeFonts.TechMono
 }
 
 private fun DrawScope.drawJournalStroke(

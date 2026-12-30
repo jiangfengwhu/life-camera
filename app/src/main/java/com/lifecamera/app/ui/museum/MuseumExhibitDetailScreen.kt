@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -57,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
@@ -77,6 +79,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -99,10 +102,18 @@ import com.lifecamera.app.shaders.museumMicroCementWallBackground
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.exhibit.ExhibitPagerAction
 import com.lifecamera.app.ui.exhibit.ExhibitPagerGestureContract
+import com.lifecamera.app.ui.journal.JournalStickerItem
+import com.lifecamera.app.ui.journal.JournalStickerKind
 import com.lifecamera.app.ui.journal.JournalStroke
+import com.lifecamera.app.ui.journal.JournalTextFontStyle
+import com.lifecamera.app.ui.journal.JournalTextNoteItem
+import com.lifecamera.app.ui.journal.PAPER_INK_PALETTE
 import com.lifecamera.app.ui.journal.PaperJournalCanvasOverlay
+import com.lifecamera.app.ui.journal.PaperJournalCanvasSnapshot
 import com.lifecamera.app.ui.journal.PaperJournalContract
 import com.lifecamera.app.ui.journal.PaperJournalDocument
+import com.lifecamera.app.ui.journal.PaperJournalExporter
+import com.lifecamera.app.ui.journal.PaperJournalStickerAndExportContract
 import com.lifecamera.app.ui.journal.PaperJournalUiState
 import com.lifecamera.app.ui.journal.PaperJournalUndoStack
 import com.lifecamera.app.ui.journal.PaperToolTray
@@ -352,37 +363,61 @@ fun MuseumExhibitDetailScreen(
         mutableStateOf(ExhibitMatTheme.resolveForRecord(record, frameStyle))
     }
 
-    // iOS Paper 手账创作状态机与有界撤销/重做栈
+    // iOS Paper 手账创作状态机与统一有界撤销/重做栈（笔迹 + 贴纸/和纸胶带 + 自由文字便签）
     var journalUiState by remember(record.id) { mutableStateOf(PaperJournalUiState()) }
     val undoStack = remember(record.id) { PaperJournalUndoStack() }
     var committedStrokes by remember(record.id) { mutableStateOf<List<JournalStroke>>(emptyList()) }
+    var committedStickers by remember(record.id) { mutableStateOf<List<JournalStickerItem>>(emptyList()) }
+    var committedTextNotes by remember(record.id) { mutableStateOf<List<JournalTextNoteItem>>(emptyList()) }
     var journalLoaded by remember(record.id) { mutableStateOf(false) }
     var dirtyRevision by remember(record.id) { mutableIntStateOf(0) }
     var lastSavedRevision by remember(record.id) { mutableIntStateOf(0) }
 
+    val hasAnyJournalContent = committedStrokes.isNotEmpty() ||
+        committedStickers.isNotEmpty() ||
+        committedTextNotes.isNotEmpty()
+
+    val defaultStampDate = remember(record.timestampMillis) {
+        val safeMillis = if (record.timestampMillis > 0L) record.timestampMillis else System.currentTimeMillis()
+        SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(safeMillis))
+    }
+
+    fun applyCanvasSnapshot(snapshot: PaperJournalCanvasSnapshot) {
+        committedStrokes = snapshot.strokes
+        committedStickers = snapshot.stickers
+        committedTextNotes = snapshot.textNotes
+        dirtyRevision++
+    }
+
     val latestRecordId by rememberUpdatedState(record.id)
     val latestCommittedStrokes by rememberUpdatedState(committedStrokes)
+    val latestCommittedStickers by rememberUpdatedState(committedStickers)
+    val latestCommittedTextNotes by rememberUpdatedState(committedTextNotes)
     val latestDirtyRevision by rememberUpdatedState(dirtyRevision)
     val latestLastSavedRevision by rememberUpdatedState(lastSavedRevision)
 
-    // 异步加载该照片对应的非破坏性手账矢量文档
+    // 异步加载该照片对应的非破坏性手账矢量文档（100% 兼容第 80 轮旧版 JSON）
     LaunchedEffect(record.id) {
         journalLoaded = false
         val doc = PaperJournalStorage.loadDocument(context, record.id)
-        undoStack.reset(doc.strokes)
+        undoStack.resetDocument(doc)
         committedStrokes = undoStack.currentStrokes
+        committedStickers = undoStack.currentStickers
+        committedTextNotes = undoStack.currentTextNotes
         dirtyRevision = 0
         lastSavedRevision = 0
         journalLoaded = true
     }
 
-    // 画完自动防抖异步原子持久化
+    // 创作后自动防抖异步原子持久化
     LaunchedEffect(record.id, dirtyRevision, journalLoaded) {
         if (!journalLoaded || dirtyRevision == lastSavedRevision) return@LaunchedEffect
         delay(PaperJournalContract.AUTO_SAVE_DEBOUNCE_MS)
         val doc = PaperJournalDocument(
             photoId = record.id,
             strokes = committedStrokes,
+            stickers = committedStickers,
+            textNotes = committedTextNotes,
             updatedAtMillis = System.currentTimeMillis(),
         )
         if (PaperJournalStorage.saveDocument(context, doc)) {
@@ -390,13 +425,15 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
-    // 离场或切换照片时即时冲刷未保存笔迹，绝不丢失创作
+    // 离场或切换照片时即时冲刷未保存手账创作，绝不丢失
     DisposableEffect(record.id) {
         onDispose {
             if (latestDirtyRevision != latestLastSavedRevision) {
                 val doc = PaperJournalDocument(
                     photoId = latestRecordId,
                     strokes = latestCommittedStrokes,
+                    stickers = latestCommittedStickers,
+                    textNotes = latestCommittedTextNotes,
                     updatedAtMillis = System.currentTimeMillis(),
                 )
                 val appContext = context.applicationContext
@@ -494,22 +531,39 @@ fun MuseumExhibitDetailScreen(
     fun handleSaveToGallery() {
         if (isExportingToGallery) return
         isExportingToGallery = true
-        journalUiState = journalUiState.closeInfoDrawer()
+        journalUiState = journalUiState.closeInfoDrawer().selectLayer(null)
+        val currentDoc = PaperJournalDocument(
+            photoId = record.id,
+            strokes = committedStrokes,
+            stickers = committedStickers,
+            textNotes = committedTextNotes,
+            updatedAtMillis = System.currentTimeMillis(),
+        )
         scope.launch {
             val outcome = try {
-                PhotoStorage.exportPhotoToSystemGallery(
-                    context = context,
-                    sourcePath = record.photoPath,
-                    recordId = record.id,
-                    capturedAtMillis = record.timestampMillis,
-                )
+                if (PaperJournalStickerAndExportContract.shouldBypassComposition(currentDoc)) {
+                    PhotoStorage.exportPhotoToSystemGallery(
+                        context = context,
+                        sourcePath = record.photoPath,
+                        recordId = record.id,
+                        capturedAtMillis = record.timestampMillis,
+                    )
+                } else {
+                    PaperJournalExporter.exportToSystemGallery(
+                        context = context,
+                        sourcePath = record.photoPath,
+                        recordId = record.id,
+                        capturedAtMillis = record.timestampMillis,
+                        document = currentDoc,
+                    )
+                }
             } finally {
                 isExportingToGallery = false
             }
             when (outcome) {
                 is PhotoExportOutcome.SavedToGallery -> {
                     tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.80f)
-                    showSpringToast("已存进相册")
+                    showSpringToast(if (currentDoc.hasJournalContent) "高清手账已存进相册" else "已存进相册")
                 }
                 is PhotoExportOutcome.Failed -> {
                     tactile.haptic(HapticCue.TICK)
@@ -523,25 +577,42 @@ fun MuseumExhibitDetailScreen(
     fun handleSharePhoto() {
         if (isPreparingShare) return
         isPreparingShare = true
-        journalUiState = journalUiState.closeInfoDrawer()
+        journalUiState = journalUiState.closeInfoDrawer().selectLayer(null)
+        val currentDoc = PaperJournalDocument(
+            photoId = record.id,
+            strokes = committedStrokes,
+            stickers = committedStickers,
+            textNotes = committedTextNotes,
+            updatedAtMillis = System.currentTimeMillis(),
+        )
         scope.launch {
             val shareUri = try {
-                PhotoStorage.createShareablePhotoUri(
-                    context = context,
-                    sourcePath = record.photoPath,
-                )
+                if (PaperJournalStickerAndExportContract.shouldBypassComposition(currentDoc)) {
+                    PhotoStorage.createShareablePhotoUri(
+                        context = context,
+                        sourcePath = record.photoPath,
+                    )
+                } else {
+                    PaperJournalExporter.createShareableJournalUri(
+                        context = context,
+                        sourcePath = record.photoPath,
+                        recordId = record.id,
+                        capturedAtMillis = record.timestampMillis,
+                        document = currentDoc,
+                    )
+                }
             } finally {
                 isPreparingShare = false
             }
             if (shareUri == null) {
                 tactile.haptic(HapticCue.TICK)
-                showSpringToast("原图暂时找不到了")
+                showSpringToast(if (currentDoc.hasJournalContent) "手账合成暂时失败了" else "原图暂时找不到了")
                 return@launch
             }
             tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.74f)
             val chooserIntent = PhotoStorage.createPhotoShareChooserIntent(
                 shareUri = shareUri,
-                chooserTitle = "分享原图",
+                chooserTitle = if (currentDoc.hasJournalContent) "分享手账作品" else "分享原图",
             )
             if (runCatching { context.startActivity(chooserIntent) }.isFailure) {
                 showSpringToast("暂时打不开分享面板")
@@ -556,11 +627,24 @@ fun MuseumExhibitDetailScreen(
         deleteCallback(record)
     }
 
-    BackHandler(enabled = journalUiState.isInfoDrawerOpen || isLoupeZoomed) {
+    BackHandler(
+        enabled = journalUiState.editingTextNoteId != null ||
+            journalUiState.isInfoDrawerOpen ||
+            journalUiState.selectedLayerId != null ||
+            isLoupeZoomed,
+    ) {
         when {
+            journalUiState.editingTextNoteId != null -> {
+                tactile.haptic(HapticCue.TICK)
+                journalUiState = journalUiState.setEditingTextNote(null)
+            }
             journalUiState.isInfoDrawerOpen -> {
                 tactile.haptic(HapticCue.TICK)
                 journalUiState = journalUiState.closeInfoDrawer()
+            }
+            journalUiState.selectedLayerId != null -> {
+                tactile.haptic(HapticCue.TICK)
+                journalUiState = journalUiState.selectLayer(null)
             }
             isLoupeZoomed -> {
                 tactile.haptic(HapticCue.TICK)
@@ -620,6 +704,7 @@ fun MuseumExhibitDetailScreen(
 
     val latestTrayExpanded by rememberUpdatedState(journalUiState.isTrayExpanded)
     val latestInfoOpen by rememberUpdatedState(journalUiState.isInfoDrawerOpen)
+    val latestSelectedLayerId by rememberUpdatedState(journalUiState.selectedLayerId)
 
     BoxWithConstraints(
         modifier = modifier
@@ -707,8 +792,13 @@ fun MuseumExhibitDetailScreen(
                                 }
                                 break
                             }
-                            val allowPanOrZoom = pressedCount >= 2 ||
-                                (!latestTrayExpanded && loupeScale.value > ExhibitLoupeContract.ZOOM_ACTIVE_THRESHOLD)
+                            val anyConsumed = event.changes.any { it.isConsumed }
+                            val allowPanOrZoom = !anyConsumed &&
+                                latestSelectedLayerId == null &&
+                                (
+                                    pressedCount >= 2 ||
+                                        (!latestTrayExpanded && loupeScale.value > ExhibitLoupeContract.ZOOM_ACTIVE_THRESHOLD)
+                                    )
                             if (allowPanOrZoom) {
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
@@ -900,10 +990,39 @@ fun MuseumExhibitDetailScreen(
                     strokes = committedStrokes,
                     activeTool = journalUiState.activeTool,
                     activeInkColorArgb = journalUiState.activeInk.argb,
-                    isDrawingEnabled = journalUiState.isTrayExpanded && !journalUiState.isInfoDrawerOpen,
+                    isDrawingEnabled = journalUiState.isTrayExpanded &&
+                        !journalUiState.isInfoDrawerOpen &&
+                        journalUiState.editingTextNoteId == null,
                     onStrokeCommitted = { newStroke ->
                         committedStrokes = undoStack.pushStroke(newStroke)
                         dirtyRevision++
+                    },
+                    stickers = committedStickers,
+                    textNotes = committedTextNotes,
+                    defaultDateLabel = defaultStampDate,
+                    selectedLayerId = journalUiState.selectedLayerId,
+                    onSelectLayer = { layerId ->
+                        journalUiState = journalUiState.selectLayer(layerId)
+                    },
+                    onStickerTransformCommitted = { updatedSticker ->
+                        applyCanvasSnapshot(undoStack.updateSticker(updatedSticker))
+                    },
+                    onTextNoteTransformCommitted = { updatedNote ->
+                        applyCanvasSnapshot(undoStack.updateTextNote(updatedNote))
+                    },
+                    onRequestEditTextNote = { note ->
+                        tactile.haptic(HapticCue.TICK)
+                        journalUiState = journalUiState.setEditingTextNote(note.id)
+                    },
+                    onDeleteSelectedLayer = { layerId ->
+                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK, volume = 0.65f)
+                        val nextSnapshot = if (committedStickers.any { it.id == layerId }) {
+                            undoStack.removeSticker(layerId)
+                        } else {
+                            undoStack.removeTextNote(layerId)
+                        }
+                        applyCanvasSnapshot(nextSnapshot)
+                        journalUiState = journalUiState.selectLayer(null)
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -971,6 +1090,7 @@ fun MuseumExhibitDetailScreen(
             exhibitNumber = exhibitNumber,
             totalExhibitCount = safeTotalExhibitCount,
             hasDeleteAction = onDeleteRecord != null,
+            hasJournalContent = hasAnyJournalContent,
             onSelectMatTheme = { theme -> switchMatTheme(theme) },
             onSaveToGallery = { handleSaveToGallery() },
             onSharePhoto = { handleSharePhoto() },
@@ -1013,41 +1133,111 @@ fun MuseumExhibitDetailScreen(
         }
 
         // 5. 底部悬浮 iOS Paper 拟物物理笔具托盘（可随时物理弹簧优雅收放）
-        PaperToolTray(
-            uiState = journalUiState,
-            canUndo = undoStack.canUndo,
-            canRedo = undoStack.canRedo,
-            hasStrokes = committedStrokes.isNotEmpty(),
-            tactile = tactile,
-            onSelectTool = { tool ->
-                journalUiState = journalUiState.selectTool(tool)
-            },
-            onSelectInk = { inkIndex ->
-                journalUiState = journalUiState.selectInk(inkIndex)
-            },
-            onUndo = {
-                committedStrokes = undoStack.undo()
-                dirtyRevision++
-            },
-            onRedo = {
-                committedStrokes = undoStack.redo()
-                dirtyRevision++
-            },
-            onClearAll = {
-                committedStrokes = undoStack.clear()
-                dirtyRevision++
-            },
-            onCollapseTray = {
-                journalUiState = journalUiState.setTrayExpanded(false)
-            },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(
-                    start = safeArea.startDp.dp,
-                    end = safeArea.endDp.dp,
-                    bottom = safeArea.bottomDp.dp,
-                ),
-        )
+        val editingNote = committedTextNotes.firstOrNull { it.id == journalUiState.editingTextNoteId }
+        if (editingNote == null) {
+            PaperToolTray(
+                uiState = journalUiState,
+                canUndo = undoStack.canUndo,
+                canRedo = undoStack.canRedo,
+                hasStrokes = hasAnyJournalContent,
+                tactile = tactile,
+                onSelectTool = { tool ->
+                    journalUiState = journalUiState.selectTool(tool)
+                },
+                onSelectInk = { inkIndex ->
+                    val nextUi = journalUiState.selectInk(inkIndex)
+                    journalUiState = nextUi
+                    val targetArgb = nextUi.activeInk.argb
+                    val selectedId = nextUi.selectedLayerId
+                    if (selectedId != null) {
+                        val selectedSticker = committedStickers.firstOrNull { it.id == selectedId }
+                        if (selectedSticker != null) {
+                            applyCanvasSnapshot(undoStack.updateSticker(selectedSticker.copy(colorArgb = targetArgb)))
+                        } else {
+                            val selectedNote = committedTextNotes.firstOrNull { it.id == selectedId }
+                            if (selectedNote != null) {
+                                applyCanvasSnapshot(undoStack.updateTextNote(selectedNote.copy(colorArgb = targetArgb)))
+                            }
+                        }
+                    }
+                },
+                onUndo = {
+                    applyCanvasSnapshot(undoStack.undoSnapshot())
+                    journalUiState = journalUiState.selectLayer(null)
+                },
+                onRedo = {
+                    applyCanvasSnapshot(undoStack.redoSnapshot())
+                    journalUiState = journalUiState.selectLayer(null)
+                },
+                onClearAll = {
+                    applyCanvasSnapshot(undoStack.clearAll())
+                    journalUiState = journalUiState.selectLayer(null)
+                },
+                onCollapseTray = {
+                    journalUiState = journalUiState.setTrayExpanded(false)
+                },
+                onToggleStickerPicker = {
+                    journalUiState = journalUiState.toggleStickerPicker()
+                },
+                onPickSticker = { kind ->
+                    val stagger = (committedStickers.size % 5) * 0.03f
+                    val newSticker = JournalStickerItem(
+                        id = "sticker_${System.currentTimeMillis()}_${System.nanoTime() and 0xFFFF}",
+                        kind = kind,
+                        x = (0.46f + stagger).coerceIn(0.2f, 0.8f),
+                        y = (0.42f + stagger).coerceIn(0.2f, 0.8f),
+                        scale = 1.0f,
+                        rotationDeg = if (kind == JournalStickerKind.WASHI_TAPE_WARM) -8f else 0f,
+                        colorArgb = kind.defaultColorArgb,
+                        label = if (kind == JournalStickerKind.DATE_STAMP) defaultStampDate else "",
+                    )
+                    applyCanvasSnapshot(undoStack.addSticker(newSticker))
+                    journalUiState = journalUiState.closeStickerPicker().selectLayer(newSticker.id)
+                },
+                onAddTextNote = {
+                    val stagger = (committedTextNotes.size % 4) * 0.04f
+                    val newNote = JournalTextNoteItem(
+                        id = "note_${System.currentTimeMillis()}_${System.nanoTime() and 0xFFFF}",
+                        x = 0.5f,
+                        y = (0.48f + stagger).coerceIn(0.22f, 0.78f),
+                        text = "写下此刻",
+                        fontStyle = JournalTextFontStyle.HANDWRITING_SERIF,
+                        colorArgb = journalUiState.activeInk.argb,
+                        scale = 1.0f,
+                        rotationDeg = 0f,
+                    )
+                    applyCanvasSnapshot(undoStack.addTextNote(newNote))
+                    journalUiState = journalUiState.setEditingTextNote(newNote.id)
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = safeArea.startDp.dp,
+                        end = safeArea.endDp.dp,
+                        bottom = safeArea.bottomDp.dp,
+                    ),
+            )
+        } else {
+            // 5.5 自由手账文字便签原地编辑悬浮微条（含 3 字体切换与 IME 安全区避让）
+            InlineTextNoteEditorBar(
+                note = editingNote,
+                tactile = tactile,
+                onCommit = { updated ->
+                    applyCanvasSnapshot(undoStack.updateTextNote(updated))
+                    journalUiState = journalUiState.setEditingTextNote(null)
+                },
+                onDismiss = {
+                    journalUiState = journalUiState.setEditingTextNote(null)
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = (safeArea.startDp + 10f).dp,
+                        end = (safeArea.endDp + 10f).dp,
+                        bottom = (safeArea.bottomDp + 8f).dp,
+                    ),
+            )
+        }
     }
 }
 
@@ -1110,6 +1300,7 @@ private fun CornerExhibitMicroDrawer(
     exhibitNumber: Int,
     totalExhibitCount: Int,
     hasDeleteAction: Boolean,
+    hasJournalContent: Boolean,
     onSelectMatTheme: (ExhibitMatTheme) -> Unit,
     onSaveToGallery: () -> Unit,
     onSharePhoto: () -> Unit,
@@ -1249,7 +1440,7 @@ private fun CornerExhibitMicroDrawer(
         )
 
         MicroDrawerActionRow(
-            label = "分享原图",
+            label = if (hasJournalContent) "分享手账作品" else "分享原图",
             textColor = ContrastTypographyContract.GalleryTextPrimary,
             onClick = onSharePhoto,
         )
@@ -1347,5 +1538,214 @@ private fun MoreDotsMicroIcon(tint: Color) {
         drawCircle(color = tint, radius = r, center = Offset(size.width * 0.22f, cy))
         drawCircle(color = tint, radius = r, center = Offset(size.width * 0.50f, cy))
         drawCircle(color = tint, radius = r, center = Offset(size.width * 0.78f, cy))
+    }
+}
+
+@Composable
+private fun InlineTextNoteEditorBar(
+    note: JournalTextNoteItem,
+    tactile: TactileEngine,
+    onCommit: (JournalTextNoteItem) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var draftText by remember(note.id) { mutableStateOf(note.text) }
+    var draftStyle by remember(note.id) { mutableStateOf(note.fontStyle) }
+    var draftColorArgb by remember(note.id) { mutableStateOf(note.colorArgb) }
+    val enterScale = remember(note.id) { Animatable(0.92f) }
+    LaunchedEffect(note.id) {
+        enterScale.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 420f))
+    }
+
+    val panelShape = RoundedCornerShape(22.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = enterScale.value
+                scaleY = enterScale.value
+            }
+            .clip(panelShape)
+            .background(MicroDrawerSurface)
+            .border(0.5.dp, MicroChromeBorder, panelShape)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // 字体样式切换行（手写衬线 / 无衬线 / 打字机）+ 完成钮
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (style in JournalTextFontStyle.entries) {
+                    val isSelected = draftStyle == style
+                    val chipShape = RoundedCornerShape(999.dp)
+                    val interactionSource = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(chipShape)
+                            .background(if (isSelected) Color(0x33E7C582) else Color(0xFF1C1E26))
+                            .border(
+                                width = 0.5.dp,
+                                color = if (isSelected) ContrastTypographyContract.BrassPlaqueText else MicroChromeBorder,
+                                shape = chipShape,
+                            )
+                            .semantics {
+                                role = Role.RadioButton
+                                selected = isSelected
+                                contentDescription = style.accessibilityDescription
+                            }
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = null,
+                                onClick = {
+                                    tactile.playKnurledWheelTick(velocityNormalized = 0.4f)
+                                    draftStyle = style
+                                },
+                            )
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = style.displayName,
+                            color = if (isSelected) ContrastTypographyContract.BrassPlaqueText else ContrastTypographyContract.GalleryTextPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            val doneInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFFE7C582))
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "完成编辑文字便签"
+                    }
+                    .clickable(
+                        interactionSource = doneInteraction,
+                        indication = null,
+                        onClick = {
+                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK, volume = 0.68f)
+                            onCommit(
+                                note.copy(
+                                    text = draftText,
+                                    fontStyle = draftStyle,
+                                    colorArgb = draftColorArgb,
+                                ),
+                            )
+                        },
+                    )
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "完成",
+                    color = Color(0xFF14151B),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+
+        // 精简墨水色点选择行
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PAPER_INK_PALETTE.take(6).forEach { swatch ->
+                val isSelected = draftColorArgb == swatch.argb
+                val interactionSource = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(36.dp)
+                        .semantics {
+                            role = Role.RadioButton
+                            selected = isSelected
+                            contentDescription = "便签文字颜色：${swatch.name}"
+                        }
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            onClick = {
+                                tactile.playKnurledWheelTick(velocityNormalized = 0.3f)
+                                draftColorArgb = swatch.argb
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .border(
+                                width = if (isSelected) 1.5.dp else 0.5.dp,
+                                color = if (isSelected) Color(0xFFF5EFE4) else MicroChromeBorder,
+                                shape = CircleShape,
+                            )
+                            .padding(2.dp)
+                            .clip(CircleShape)
+                            .background(Color(swatch.argb)),
+                    )
+                }
+            }
+
+            val cancelInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "取消编辑文字便签"
+                    }
+                    .clickable(
+                        interactionSource = cancelInteraction,
+                        indication = null,
+                        onClick = onDismiss,
+                    )
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "取消",
+                    color = ContrastTypographyContract.GalleryTextSecondary,
+                    fontSize = 12.sp,
+                )
+            }
+        }
+
+        // 原地输入框
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF0E0F14))
+                .border(0.5.dp, MicroChromeBorder, RoundedCornerShape(12.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            BasicTextField(
+                value = draftText,
+                onValueChange = { next -> draftText = next.take(140) },
+                textStyle = TextStyle(
+                    color = ContrastTypographyContract.GalleryTextPrimary,
+                    fontSize = 14.sp,
+                ),
+                cursorBrush = SolidColor(Color(0xFFF5EFE4)),
+                maxLines = 3,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }

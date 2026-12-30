@@ -146,15 +146,24 @@ data class JournalStroke(
 
 /**
  * 单张照片对应的非破坏性手账矢量图层文档。
+ *
+ * 向后兼容说明：
+ * - `stickers` 与 `textNotes` 均提供 `emptyList()` 默认值，确保第 80 轮已落盘的旧版 JSON 100% 无损反序列化。
  */
 @Serializable
 data class PaperJournalDocument(
     val version: Int = PaperJournalContract.CURRENT_SCHEMA_VERSION,
     val photoId: String,
     val strokes: List<JournalStroke> = emptyList(),
+    val stickers: List<JournalStickerItem> = emptyList(),
+    val textNotes: List<JournalTextNoteItem> = emptyList(),
     val updatedAtMillis: Long = 0L,
 ) {
-    /** 返回清洗后的安全文档，保留合法笔迹并限制上限防内存膨胀。 */
+    /** 当前文档是否包含任意有效手账创作内容（笔迹、贴纸或文字便签）。 */
+    val hasJournalContent: Boolean
+        get() = strokes.isNotEmpty() || stickers.isNotEmpty() || textNotes.isNotEmpty()
+
+    /** 返回清洗后的安全文档，保留合法笔迹/贴纸/便签并限制上限防内存膨胀。 */
     fun sanitized(): PaperJournalDocument = PaperJournalDocument(
         version = version.coerceAtLeast(1),
         photoId = photoId.trim(),
@@ -162,6 +171,13 @@ data class PaperJournalDocument(
             .takeLast(PaperJournalContract.MAX_STROKES_PER_DOCUMENT)
             .map { it.sanitized() }
             .filter { it.points.isNotEmpty() },
+        stickers = stickers
+            .takeLast(PaperJournalStickerAndExportContract.MAX_STICKERS_PER_DOCUMENT)
+            .map { it.sanitized() },
+        textNotes = textNotes
+            .takeLast(PaperJournalStickerAndExportContract.MAX_TEXT_NOTES_PER_DOCUMENT)
+            .map { it.sanitized() }
+            .filter { it.text.isNotBlank() },
         updatedAtMillis = updatedAtMillis.coerceAtLeast(0L),
     )
 
@@ -170,26 +186,59 @@ data class PaperJournalDocument(
             version = PaperJournalContract.CURRENT_SCHEMA_VERSION,
             photoId = photoId.trim(),
             strokes = emptyList(),
+            stickers = emptyList(),
+            textNotes = emptyList(),
             updatedAtMillis = 0L,
         )
     }
 }
 
 /**
- * 有界撤销/重做栈，支持撤销、重做、落笔提交与一键清空，防止长时间创作造成内存膨胀。
+ * 统一手账画布不可变快照（纳入有界撤销/重做历史栈：手绘笔迹 + 贴纸/和纸胶带 + 自由文字便签）。
+ */
+data class PaperJournalCanvasSnapshot(
+    val strokes: List<JournalStroke> = emptyList(),
+    val stickers: List<JournalStickerItem> = emptyList(),
+    val textNotes: List<JournalTextNoteItem> = emptyList(),
+) {
+    val isEmpty: Boolean
+        get() = strokes.isEmpty() && stickers.isEmpty() && textNotes.isEmpty()
+}
+
+/**
+ * 统一有界撤销/重做栈，将手绘笔迹、贴纸/和纸胶带与自由文字便签的新增/移动/缩放/旋转/编辑/删除与清空全面纳入同一历史时间线，
+ * 防止长时间创作造成内存膨胀。
  */
 class PaperJournalUndoStack(
     initialStrokes: List<JournalStroke> = emptyList(),
     val maxHistoryEntries: Int = PaperJournalContract.DEFAULT_MAX_UNDO_HISTORY,
+    initialStickers: List<JournalStickerItem> = emptyList(),
+    initialTextNotes: List<JournalTextNoteItem> = emptyList(),
 ) {
     private val safeLimit: Int = maxHistoryEntries.coerceAtLeast(1)
-    private val undoSnapshots: ArrayDeque<List<JournalStroke>> = ArrayDeque()
-    private val redoSnapshots: ArrayDeque<List<JournalStroke>> = ArrayDeque()
-    private var current: List<JournalStroke> = initialStrokes.map { it.sanitized() }
+    private val undoSnapshots: ArrayDeque<PaperJournalCanvasSnapshot> = ArrayDeque()
+    private val redoSnapshots: ArrayDeque<PaperJournalCanvasSnapshot> = ArrayDeque()
+    private var current: PaperJournalCanvasSnapshot = sanitizeSnapshot(
+        strokes = initialStrokes,
+        stickers = initialStickers,
+        textNotes = initialTextNotes,
+    )
 
-    /** 当前画布笔迹快照（不可变视图）。 */
-    val currentStrokes: List<JournalStroke>
+    /** 当前完整画布图层快照（笔迹 + 贴纸 + 文字便签）。 */
+    val currentSnapshot: PaperJournalCanvasSnapshot
         get() = current
+
+    /** 当前画布笔迹快照（不可变视图，保持既有 API 兼容）。 */
+    val currentStrokes: List<JournalStroke>
+        get() = current.strokes
+
+    /** 当前画布贴纸快照。 */
+    val currentStickers: List<JournalStickerItem>
+        get() = current.stickers
+
+    /** 当前画布文字便签快照。 */
+    val currentTextNotes: List<JournalTextNoteItem>
+        get() = current.textNotes
 
     val canUndo: Boolean
         get() = undoSnapshots.isNotEmpty()
@@ -203,28 +252,103 @@ class PaperJournalUndoStack(
     val redoDepth: Int
         get() = redoSnapshots.size
 
-    /** 重置画布至指定文档笔迹并清空历史记录（用于切换照片或初次加载）。 */
+    /** 重置画布至指定文档笔迹并清空历史记录（保持既有调用向后兼容）。 */
     fun reset(strokes: List<JournalStroke>) {
+        reset(strokes = strokes, stickers = emptyList(), textNotes = emptyList())
+    }
+
+    /** 重置画布至完整文档快照并清空历史记录（用于切换照片或初次加载）。 */
+    fun resetDocument(document: PaperJournalDocument) {
+        val clean = document.sanitized()
+        reset(
+            strokes = clean.strokes,
+            stickers = clean.stickers,
+            textNotes = clean.textNotes,
+        )
+    }
+
+    /** 重置画布至指定笔迹/贴纸/便签并清空历史记录。 */
+    fun reset(
+        strokes: List<JournalStroke>,
+        stickers: List<JournalStickerItem>,
+        textNotes: List<JournalTextNoteItem>,
+    ) {
         undoSnapshots.clear()
         redoSnapshots.clear()
-        current = strokes
-            .takeLast(PaperJournalContract.MAX_STROKES_PER_DOCUMENT)
-            .map { it.sanitized() }
-            .filter { it.points.isNotEmpty() }
+        current = sanitizeSnapshot(strokes = strokes, stickers = stickers, textNotes = textNotes)
     }
 
     /** 提交一条新笔迹，记录撤销快照并清空重做分支。 */
     fun pushStroke(stroke: JournalStroke): List<JournalStroke> {
         val clean = stroke.sanitized()
-        if (clean.points.isEmpty()) return current
-        recordUndoSnapshot(current)
-        redoSnapshots.clear()
-        current = (current + clean).takeLast(PaperJournalContract.MAX_STROKES_PER_DOCUMENT)
+        if (clean.points.isEmpty()) return current.strokes
+        commitNext(
+            current.copy(
+                strokes = (current.strokes + clean).takeLast(PaperJournalContract.MAX_STROKES_PER_DOCUMENT),
+            ),
+        )
+        return current.strokes
+    }
+
+    /** 新增一枚手账贴纸/和纸胶带并纳入撤销历史。 */
+    fun addSticker(sticker: JournalStickerItem): PaperJournalCanvasSnapshot {
+        val clean = sticker.sanitized()
+        val nextStickers = (current.stickers.filterNot { it.id == clean.id } + clean)
+            .takeLast(PaperJournalStickerAndExportContract.MAX_STICKERS_PER_DOCUMENT)
+        commitNext(current.copy(stickers = nextStickers))
         return current
     }
 
-    /** 撤销一步并返回更新后的笔迹列表。 */
-    fun undo(): List<JournalStroke> {
+    /** 更新指定贴纸的位置/缩放/旋转/色票并纳入撤销历史。 */
+    fun updateSticker(sticker: JournalStickerItem): PaperJournalCanvasSnapshot {
+        val clean = sticker.sanitized()
+        val idx = current.stickers.indexOfFirst { it.id == clean.id }
+        if (idx < 0 || current.stickers[idx] == clean) return current
+        val updated = current.stickers.toMutableList().apply { this[idx] = clean }
+        commitNext(current.copy(stickers = updated))
+        return current
+    }
+
+    /** 删除指定贴纸并纳入撤销历史。 */
+    fun removeSticker(stickerId: String): PaperJournalCanvasSnapshot {
+        if (current.stickers.none { it.id == stickerId }) return current
+        commitNext(current.copy(stickers = current.stickers.filterNot { it.id == stickerId }))
+        return current
+    }
+
+    /** 新增一条自由文字便签并纳入撤销历史。 */
+    fun addTextNote(note: JournalTextNoteItem): PaperJournalCanvasSnapshot {
+        val clean = note.sanitized()
+        if (clean.text.isBlank()) return current
+        val nextNotes = (current.textNotes.filterNot { it.id == clean.id } + clean)
+            .takeLast(PaperJournalStickerAndExportContract.MAX_TEXT_NOTES_PER_DOCUMENT)
+        commitNext(current.copy(textNotes = nextNotes))
+        return current
+    }
+
+    /** 更新指定文字便签的文案/字体/位置/缩放/旋转/色票并纳入撤销历史（若文本清空则自动删除）。 */
+    fun updateTextNote(note: JournalTextNoteItem): PaperJournalCanvasSnapshot {
+        val clean = note.sanitized()
+        val idx = current.textNotes.indexOfFirst { it.id == clean.id }
+        if (idx < 0) return current
+        if (clean.text.isBlank()) {
+            return removeTextNote(clean.id)
+        }
+        if (current.textNotes[idx] == clean) return current
+        val updated = current.textNotes.toMutableList().apply { this[idx] = clean }
+        commitNext(current.copy(textNotes = updated))
+        return current
+    }
+
+    /** 删除指定文字便签并纳入撤销历史。 */
+    fun removeTextNote(noteId: String): PaperJournalCanvasSnapshot {
+        if (current.textNotes.none { it.id == noteId }) return current
+        commitNext(current.copy(textNotes = current.textNotes.filterNot { it.id == noteId }))
+        return current
+    }
+
+    /** 撤销一步并返回更新后的完整图层快照。 */
+    fun undoSnapshot(): PaperJournalCanvasSnapshot {
         if (undoSnapshots.isEmpty()) return current
         redoSnapshots.addLast(current)
         while (redoSnapshots.size > safeLimit) {
@@ -234,29 +358,60 @@ class PaperJournalUndoStack(
         return current
     }
 
-    /** 重做一步并返回更新后的笔迹列表。 */
-    fun redo(): List<JournalStroke> {
+    /** 重做一步并返回更新后的完整图层快照。 */
+    fun redoSnapshot(): PaperJournalCanvasSnapshot {
         if (redoSnapshots.isEmpty()) return current
         recordUndoSnapshot(current)
         current = redoSnapshots.removeLast()
         return current
     }
 
-    /** 清空全部笔迹（可撤销）。若当前已为空则无副作用。 */
-    fun clear(): List<JournalStroke> {
-        if (current.isEmpty()) return current
-        recordUndoSnapshot(current)
-        redoSnapshots.clear()
-        current = emptyList()
+    /** 清空全部手账图层（笔迹 + 贴纸 + 文字便签，可撤销）。 */
+    fun clearAll(): PaperJournalCanvasSnapshot {
+        if (current.isEmpty) return current
+        commitNext(PaperJournalCanvasSnapshot())
         return current
     }
 
-    private fun recordUndoSnapshot(snapshot: List<JournalStroke>) {
+    /** 撤销一步并返回更新后的笔迹列表（保持既有单测兼容）。 */
+    fun undo(): List<JournalStroke> = undoSnapshot().strokes
+
+    /** 重做一步并返回更新后的笔迹列表（保持既有单测兼容）。 */
+    fun redo(): List<JournalStroke> = redoSnapshot().strokes
+
+    /** 清空全部手账图层并返回空笔迹列表（保持既有单测兼容）。 */
+    fun clear(): List<JournalStroke> = clearAll().strokes
+
+    private fun commitNext(next: PaperJournalCanvasSnapshot) {
+        recordUndoSnapshot(current)
+        redoSnapshots.clear()
+        current = next
+    }
+
+    private fun recordUndoSnapshot(snapshot: PaperJournalCanvasSnapshot) {
         undoSnapshots.addLast(snapshot)
         while (undoSnapshots.size > safeLimit) {
             undoSnapshots.removeFirst()
         }
     }
+
+    private fun sanitizeSnapshot(
+        strokes: List<JournalStroke>,
+        stickers: List<JournalStickerItem>,
+        textNotes: List<JournalTextNoteItem>,
+    ): PaperJournalCanvasSnapshot = PaperJournalCanvasSnapshot(
+        strokes = strokes
+            .takeLast(PaperJournalContract.MAX_STROKES_PER_DOCUMENT)
+            .map { it.sanitized() }
+            .filter { it.points.isNotEmpty() },
+        stickers = stickers
+            .takeLast(PaperJournalStickerAndExportContract.MAX_STICKERS_PER_DOCUMENT)
+            .map { it.sanitized() },
+        textNotes = textNotes
+            .takeLast(PaperJournalStickerAndExportContract.MAX_TEXT_NOTES_PER_DOCUMENT)
+            .map { it.sanitized() }
+            .filter { it.text.isNotBlank() },
+    )
 }
 
 /**
@@ -267,6 +422,9 @@ data class PaperJournalUiState(
     val selectedInkIndex: Int = 1, // 默认暖象牙，在暗调与实拍照片上均清晰优雅
     val isTrayExpanded: Boolean = true,
     val isInfoDrawerOpen: Boolean = false,
+    val isStickerPickerOpen: Boolean = false,
+    val selectedLayerId: String? = null,
+    val editingTextNoteId: String? = null,
 ) {
     val activeInk: PaperInkSwatch
         get() = PAPER_INK_PALETTE[selectedInkIndex.coerceIn(0, PAPER_INK_PALETTE.lastIndex)]
@@ -275,11 +433,14 @@ data class PaperJournalUiState(
     fun toolElevationDp(tool: PaperBrushTool): Float =
         if (tool == activeTool) PaperJournalContract.SELECTED_TOOL_ELEVATION_DP else 0f
 
-    /** 切换当前画具（若托盘已收起则自动展开，并收起角落信息抽屉）。 */
+    /** 切换当前画具（若托盘已收起则自动展开，收起贴纸微条/角落信息抽屉并取消选中图层）。 */
     fun selectTool(tool: PaperBrushTool): PaperJournalUiState = copy(
         activeTool = tool,
         isTrayExpanded = true,
         isInfoDrawerOpen = false,
+        isStickerPickerOpen = false,
+        selectedLayerId = null,
+        editingTextNoteId = null,
     )
 
     /** 选择墨水色票；若当前处于橡皮擦模式则自动切回钢笔以便立即可书写。 */
@@ -296,15 +457,47 @@ data class PaperJournalUiState(
     /** 切换工具托盘展开/收起沉浸态。 */
     fun toggleTray(): PaperJournalUiState = setTrayExpanded(!isTrayExpanded)
 
-    /** 显式设置工具托盘展开/收起状态（展开托盘时自动收起顶部微抽屉避免遮挡）。 */
+    /** 显式设置工具托盘展开/收起状态（展开托盘时自动收起顶部微抽屉；收起托盘时收起贴纸条并取消选中）。 */
     fun setTrayExpanded(expanded: Boolean): PaperJournalUiState = copy(
         isTrayExpanded = expanded,
         isInfoDrawerOpen = if (expanded) false else isInfoDrawerOpen,
+        isStickerPickerOpen = if (expanded) isStickerPickerOpen else false,
+        selectedLayerId = if (expanded) selectedLayerId else null,
+        editingTextNoteId = if (expanded) editingTextNoteId else null,
+    )
+
+    /** 切换底部贴纸/和纸胶带微选择条。 */
+    fun toggleStickerPicker(): PaperJournalUiState = copy(
+        isTrayExpanded = true,
+        isStickerPickerOpen = !isStickerPickerOpen,
+        isInfoDrawerOpen = false,
+        editingTextNoteId = null,
+    )
+
+    /** 关闭贴纸微选择条。 */
+    fun closeStickerPicker(): PaperJournalUiState =
+        if (isStickerPickerOpen) copy(isStickerPickerOpen = false) else this
+
+    /** 选中或取消选中画布上的贴纸/文字便签图层。 */
+    fun selectLayer(layerId: String?): PaperJournalUiState = copy(
+        selectedLayerId = layerId,
+        isInfoDrawerOpen = false,
+        editingTextNoteId = if (layerId == null || layerId != editingTextNoteId) null else editingTextNoteId,
+    )
+
+    /** 进入或退出指定文字便签的原地编辑模式。 */
+    fun setEditingTextNote(noteId: String?): PaperJournalUiState = copy(
+        editingTextNoteId = noteId,
+        selectedLayerId = noteId ?: selectedLayerId,
+        isStickerPickerOpen = false,
+        isInfoDrawerOpen = false,
     )
 
     /** 切换顶部角落极简信息/画框微抽屉。 */
     fun toggleInfoDrawer(): PaperJournalUiState = copy(
         isInfoDrawerOpen = !isInfoDrawerOpen,
+        isStickerPickerOpen = false,
+        editingTextNoteId = null,
     )
 
     /** 关闭顶部角落微抽屉。 */
