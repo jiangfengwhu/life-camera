@@ -6,7 +6,6 @@ import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -25,14 +24,14 @@ data class PhotoAmbientPalette(
 /**
  * 轻量照片主色与氛围色提取器（对标 Retro / Cosmos 照片主色环境光晕）：
  * - 对当前展示照片进行 32×32 下采样，加权提取最具代表性的主氛围色与辅助冷/暖光色；
- * - 按 `memoryId` 缓存提取结果，切图时零重复解码开销；
+ * - 按 `memoryId` 使用线程安全有界 LRU 缓存（上限 [MAX_CACHE_ENTRIES] = 24 条），切图零重复解码且 500+ 藏品下零无限内存增长；
  * - 空画廊或文件不可读时平滑回退至克制的极暗香槟金/深夜微光（[FALLBACK_PALETTE]）；
  * - 提供纯 Kotlin [extractFromArgb] 入口，便于 JVM 单元测试直接验证算法与缓存契约。
  */
 object PhotoAmbientColorExtractor {
 
     private const val SAMPLE_SIZE = 32
-    private const val MAX_CACHE_ENTRIES = 64
+    const val MAX_CACHE_ENTRIES: Int = GalleryScalabilityContract.MAX_AURA_PALETTE_CACHE_ENTRIES
 
     /** 空画廊或解码失败时的克制极暗香槟金 / 深夜星幕微光回退调色板。 */
     val FALLBACK_PALETTE: PhotoAmbientPalette = PhotoAmbientPalette(
@@ -41,26 +40,43 @@ object PhotoAmbientColorExtractor {
         accentGlowColor = Color(0xFF5A452C),
     )
 
-    private val cacheByMemoryId = ConcurrentHashMap<String, PhotoAmbientPalette>()
+    private val cacheLock = Any()
 
-    fun getCached(memoryId: String): PhotoAmbientPalette? = cacheByMemoryId[memoryId]
+    private val cacheByMemoryId = object : LinkedHashMap<String, PhotoAmbientPalette>(
+        MAX_CACHE_ENTRIES + 2,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, PhotoAmbientPalette>?,
+        ): Boolean = size > MAX_CACHE_ENTRIES
+    }
+
+    fun getCached(memoryId: String): PhotoAmbientPalette? = synchronized(cacheLock) {
+        cacheByMemoryId[memoryId]
+    }
 
     fun putCached(memoryId: String, palette: PhotoAmbientPalette) {
-        if (cacheByMemoryId.size >= MAX_CACHE_ENTRIES && !cacheByMemoryId.containsKey(memoryId)) {
-            cacheByMemoryId.clear()
+        synchronized(cacheLock) {
+            cacheByMemoryId[memoryId] = palette
         }
-        cacheByMemoryId[memoryId] = palette
+    }
+
+    fun cachedEntryCount(): Int = synchronized(cacheLock) {
+        cacheByMemoryId.size
     }
 
     fun clearCache() {
-        cacheByMemoryId.clear()
+        synchronized(cacheLock) {
+            cacheByMemoryId.clear()
+        }
     }
 
     /**
      * 异步提取并缓存指定记忆照片的主氛围光色（运行在 [Dispatchers.Default]）。
      */
     suspend fun extractForMemory(memoryId: String, photoPath: String): PhotoAmbientPalette {
-        cacheByMemoryId[memoryId]?.let { return it }
+        getCached(memoryId)?.let { return it }
         val extracted = withContext(Dispatchers.Default) {
             runSuspendCatching { decodeAndExtract(File(photoPath)) }.getOrNull()
         } ?: FALLBACK_PALETTE

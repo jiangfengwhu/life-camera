@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -77,10 +80,37 @@ class MemoryRepository(
         encodeDefaults = true
     }
 
+    private val _storeFlow = MutableStateFlow(PersistedStore())
+
+    /** 当前图库持久化快照的不可变 StateFlow，供上层轻量观测。 */
+    val storeFlow: StateFlow<PersistedStore> = _storeFlow.asStateFlow()
+
+    private val _idIndexMapFlow = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    /** 衍生不可变 `id -> index` 查找映射，支持 500+ 大规模图库 `O(1)` 定位。 */
+    val idIndexMapFlow: StateFlow<Map<String, Int>> = _idIndexMapFlow.asStateFlow()
+
+    private var cachedStore: PersistedStore? = null
+    private var lastPersistedEncodedJson: String? = null
+
     /** 最近一次读取的自愈诊断信息（正常读取主文件时为 null） */
     @Volatile
     var lastRecoveryDiagnostic: String? = null
         private set
+
+    /**
+     * 基于衍生 `id -> index` 映射执行 `O(1)` 展品索引查找。
+     */
+    fun findIndexById(recordId: String?): Int? =
+        GalleryScalabilityContract.resolveRecordIndexById(_idIndexMapFlow.value, recordId)
+
+    private fun publishSnapshotLocked(store: PersistedStore) {
+        cachedStore = store
+        _storeFlow.value = store
+        _idIndexMapFlow.value = GalleryScalabilityContract.buildRecordIdIndexMap(store.memories)
+    }
+
+    private fun currentSnapshotLocked(): PersistedStore = cachedStore ?: load()
 
     private fun resolvedBackupFile(primary: File): File =
         backupFile ?: File(primary.absoluteFile.parentFile, "${primary.name}.bak")
@@ -123,15 +153,27 @@ class MemoryRepository(
             val cleaned = maybePruneStore(loadedStore)
             if (cleaned.memories.size != loadedStore.memories.size) {
                 saveInternal(cleaned)
+            } else {
+                publishSnapshotLocked(cleaned)
+                lastPersistedEncodedJson = runCatching { json.encodeToString(cleaned) }.getOrNull()
             }
             return@synchronized cleaned
         }
 
         // 兼容未配置 storeFile 的内存/单测 SharedPreferences 模式
-        val raw = prefs.getString(KEY_STORE, null) ?: return@synchronized PersistedStore()
+        val raw = prefs.getString(KEY_STORE, null)
+        if (raw == null) {
+            val empty = PersistedStore()
+            publishSnapshotLocked(empty)
+            lastPersistedEncodedJson = null
+            return@synchronized empty
+        }
         val decoded = runCatching { json.decodeFromString<PersistedStore>(raw) }
             .getOrDefault(PersistedStore())
-        return@synchronized maybePruneStore(decoded)
+        val cleaned = maybePruneStore(decoded)
+        publishSnapshotLocked(cleaned)
+        lastPersistedEncodedJson = raw
+        return@synchronized cleaned
     }
 
     private fun maybePruneStore(store: PersistedStore): PersistedStore {
@@ -149,8 +191,14 @@ class MemoryRepository(
     }
 
     private fun saveInternal(store: PersistedStore) {
+        publishSnapshotLocked(store)
         val encoded = json.encodeToString(store)
         val primary = storeFile
+        // 去重防抖写入：若序列化内容与最近一次已落盘快照完全一致且目标存储存在，则跳过冗余磁盘写入
+        val backingStoreReady = primary == null || (primary.exists() && primary.length() > 0L)
+        if (encoded == lastPersistedEncodedJson && backingStoreReady) {
+            return
+        }
         if (primary != null) {
             val backup = resolvedBackupFile(primary)
             val written = PhotoPersistenceContract.writeAtomicallyWithBackup(
@@ -163,14 +211,24 @@ class MemoryRepository(
                 // 极端磁盘异常兜底保留至 SharedPreferences，绝不静默丢片
                 prefs.edit().putString(KEY_STORE, encoded).apply()
             }
+            lastPersistedEncodedJson = encoded
         } else {
             prefs.edit().putString(KEY_STORE, encoded).apply()
+            lastPersistedEncodedJson = encoded
         }
     }
 
     fun addMemory(record: MemoryRecord): PersistedStore = synchronized(ioLock) {
-        val current = load()
-        val updatedMemories = listOf(record) + current.memories.filterNot { it.id == record.id }
+        val current = currentSnapshotLocked()
+        val existingIndex = GalleryScalabilityContract.resolveRecordIndexById(_idIndexMapFlow.value, record.id)
+        val updatedMemories = ArrayList<MemoryRecord>(current.memories.size + 1).apply {
+            add(record)
+            for (i in current.memories.indices) {
+                if (i != existingIndex && current.memories[i].id != record.id) {
+                    add(current.memories[i])
+                }
+            }
+        }
         val next = current.copy(memories = updatedMemories)
         saveInternal(next)
         next
@@ -180,14 +238,13 @@ class MemoryRepository(
      * 更新已有照片的名字、小心情、胶片日期或横/竖排版偏好，并即时持久化到磁盘。
      */
     fun updateMemory(updated: MemoryRecord): PersistedStore = synchronized(ioLock) {
-        val current = load()
-        val exists = current.memories.any { it.id == updated.id }
-        val updatedMemories = if (exists) {
-            current.memories.map { existing ->
-                if (existing.id == updated.id) updated else existing
-            }
-        } else {
-            current.memories
+        val current = currentSnapshotLocked()
+        val targetIndex = GalleryScalabilityContract.resolveRecordIndexById(_idIndexMapFlow.value, updated.id)
+            ?: return@synchronized current
+        if (targetIndex !in current.memories.indices) return@synchronized current
+        if (current.memories[targetIndex] == updated) return@synchronized current
+        val updatedMemories = ArrayList<MemoryRecord>(current.memories).apply {
+            this[targetIndex] = updated
         }
         val next = current.copy(memories = updatedMemories)
         saveInternal(next)
@@ -198,14 +255,16 @@ class MemoryRepository(
      * 实时切换并持久化单张展品的 3D 实体画框 PBR 材质与对应卡纸氛围色。
      */
     fun updateFrameStyle(memoryId: String, frameStyle: String, matTheme: String): PersistedStore = synchronized(ioLock) {
-        val current = load()
-        if (current.memories.none { it.id == memoryId }) return@synchronized current
-        val updatedMemories = current.memories.map { existing ->
-            if (existing.id == memoryId) {
-                existing.copy(frameStyle = frameStyle, matTheme = matTheme)
-            } else {
-                existing
-            }
+        val current = currentSnapshotLocked()
+        val targetIndex = GalleryScalabilityContract.resolveRecordIndexById(_idIndexMapFlow.value, memoryId)
+            ?: return@synchronized current
+        if (targetIndex !in current.memories.indices) return@synchronized current
+        val existing = current.memories[targetIndex]
+        if (existing.frameStyle == frameStyle && existing.matTheme == matTheme) {
+            return@synchronized current
+        }
+        val updatedMemories = ArrayList<MemoryRecord>(current.memories).apply {
+            this[targetIndex] = existing.copy(frameStyle = frameStyle, matTheme = matTheme)
         }
         val next = current.copy(memories = updatedMemories)
         saveInternal(next)
@@ -216,10 +275,14 @@ class MemoryRepository(
      * 后台静默评分完成后，将 7 级稀有度与四维评分结果写入对应照片记录。
      */
     fun updateRating(memoryId: String, rating: PhotoRating): PersistedStore = synchronized(ioLock) {
-        val current = load()
-        if (current.memories.none { it.id == memoryId }) return@synchronized current
-        val updatedMemories = current.memories.map { existing ->
-            if (existing.id == memoryId) existing.copy(rating = rating) else existing
+        val current = currentSnapshotLocked()
+        val targetIndex = GalleryScalabilityContract.resolveRecordIndexById(_idIndexMapFlow.value, memoryId)
+            ?: return@synchronized current
+        if (targetIndex !in current.memories.indices) return@synchronized current
+        val existing = current.memories[targetIndex]
+        if (existing.rating == rating) return@synchronized current
+        val updatedMemories = ArrayList<MemoryRecord>(current.memories).apply {
+            this[targetIndex] = existing.copy(rating = rating)
         }
         val next = current.copy(memories = updatedMemories)
         saveInternal(next)
@@ -230,12 +293,20 @@ class MemoryRepository(
      * 移除单张照片记录并清理其私有图片文件。
      */
     fun deleteMemory(memoryId: String): PersistedStore = synchronized(ioLock) {
-        val current = load()
-        val target = current.memories.firstOrNull { it.id == memoryId } ?: return@synchronized current
+        val current = currentSnapshotLocked()
+        val targetIndex = GalleryScalabilityContract.resolveRecordIndexById(_idIndexMapFlow.value, memoryId)
+            ?: return@synchronized current
+        val target = current.memories.getOrNull(targetIndex) ?: return@synchronized current
         if (target.photoPath.isNotBlank()) {
             runCatching { File(target.photoPath).takeIf { it.isFile }?.delete() }
         }
-        val updatedMemories = current.memories.filterNot { it.id == memoryId }
+        val updatedMemories = ArrayList<MemoryRecord>((current.memories.size - 1).coerceAtLeast(0)).apply {
+            for (i in current.memories.indices) {
+                if (i != targetIndex && current.memories[i].id != memoryId) {
+                    add(current.memories[i])
+                }
+            }
+        }
         val next = current.copy(memories = updatedMemories)
         saveInternal(next)
         next
@@ -246,9 +317,20 @@ class MemoryRepository(
      * 原子移除持久化索引条目并物理删除对应本地照片文件，确保应用退出后零悬空。
      */
     fun commitPendingDeletion(memoryId: String, photoPath: String): PersistedStore = synchronized(ioLock) {
-        val current = load()
-        val target = current.memories.firstOrNull { it.id == memoryId }
-        val updatedMemories = current.memories.filterNot { it.id == memoryId }
+        val current = currentSnapshotLocked()
+        val targetIndex = GalleryScalabilityContract.resolveRecordIndexById(_idIndexMapFlow.value, memoryId)
+        val target = targetIndex?.let { current.memories.getOrNull(it) }
+        val updatedMemories = if (target != null) {
+            ArrayList<MemoryRecord>((current.memories.size - 1).coerceAtLeast(0)).apply {
+                for (i in current.memories.indices) {
+                    if (i != targetIndex && current.memories[i].id != memoryId) {
+                        add(current.memories[i])
+                    }
+                }
+            }
+        } else {
+            current.memories
+        }
         val next = if (updatedMemories.size != current.memories.size) {
             current.copy(memories = updatedMemories).also { saveInternal(it) }
         } else {
@@ -269,7 +351,7 @@ class MemoryRepository(
      * 撤销删除时将展品按原始索引精准插回列表并原子持久化（安全钳位索引，绝不越界或重复）。
      */
     fun restoreMemoryAtIndex(record: MemoryRecord, targetIndex: Int): PersistedStore = synchronized(ioLock) {
-        val current = load()
+        val current = currentSnapshotLocked()
         val withoutDuplicate = current.memories.filterNot { it.id == record.id }
         val safeIndex = ExhibitUndoDeleteContract.computeRestoreIndex(
             originalIndex = targetIndex,
@@ -285,13 +367,15 @@ class MemoryRepository(
     }
 
     fun updateSettings(settings: AppSettings): PersistedStore = synchronized(ioLock) {
-        val next = load().copy(settings = settings)
+        val current = currentSnapshotLocked()
+        if (current.settings == settings) return@synchronized current
+        val next = current.copy(settings = settings)
         saveInternal(next)
         next
     }
 
     fun clearAllRecords(): PersistedStore = synchronized(ioLock) {
-        val current = load()
+        val current = currentSnapshotLocked()
         current.memories.forEach { record ->
             val path = record.photoPath
             if (path.isNotBlank()) {

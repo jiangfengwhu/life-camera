@@ -120,9 +120,12 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.camera.ViewfinderAspectContract
+import com.lifecamera.app.data.GalleryScalabilityContract
 import com.lifecamera.app.data.IdempotentResourceGuard
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PhotoStorage
+import com.lifecamera.app.data.StorageHealthLevel
+import com.lifecamera.app.data.StoragePreflightResult
 import com.lifecamera.app.data.runSuspendCatching
 import com.lifecamera.app.shaders.CncWellChamferShader
 import com.lifecamera.app.shaders.OpticalLensTransitionShader
@@ -174,6 +177,8 @@ fun DualFormCameraHost(
     tiltX: Float = 0f,
     tiltY: Float = 0f,
     externalStage2PullDp: Float = 0f,
+    onPreflightCaptureStorage: (() -> StoragePreflightResult)? = null,
+    onStorageGuardNotice: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -762,6 +767,19 @@ fun DualFormCameraHost(
     // 触发拍照（分别执行 Pico 暖白频闪/橄榄闪光灯放电 或 Pro 机械黑幕脉冲）
     fun triggerCapture() {
         if (!session.tryBeginCapture()) return
+        val preflight = onPreflightCaptureStorage?.invoke()
+            ?: PhotoStorage.checkStorageForCapture(context)
+        if (!preflight.canProceed) {
+            session.finishCapture()
+            tactile.haptic(HapticCue.TICK)
+            onStorageGuardNotice?.invoke(
+                preflight.userMessage ?: GalleryScalabilityContract.CRITICAL_STORAGE_USER_MESSAGE,
+            )
+            return
+        }
+        if (preflight.level == StorageHealthLevel.LOW_WARNING && !preflight.userMessage.isNullOrBlank()) {
+            onStorageGuardNotice?.invoke(preflight.userMessage)
+        }
         val inPro = proExpandAnim.value >= 0.5f
         val targetAspectRatio = ViewfinderAspectContract.aspectRatioForMode(inProMode = inPro)
         // 仅 Pro 模式应用选中的胶片预设，Pico Cam 1:1 便携模式保持纯粹无滤镜直出
