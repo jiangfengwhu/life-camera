@@ -35,6 +35,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +93,7 @@ import com.lifecamera.app.ui.museum.MuseumFrameStyle
 import com.lifecamera.app.ui.museum.MuseumGalleryScreen
 import com.lifecamera.app.ui.museum.MuseumResponsiveLayoutContract
 import com.lifecamera.app.ui.museum.MuseumStorageGuardCapsuleHost
+import com.lifecamera.app.ui.perf.SystemThermalObserver
 import com.lifecamera.app.ui.state.LifeCameraRootState
 import com.lifecamera.app.ui.state.LifeCameraUiStateContract
 import com.lifecamera.app.ui.state.RootOverlayStage
@@ -164,6 +166,8 @@ fun LifeCameraRoot() {
 
     var store by remember { mutableStateOf(PersistedStore()) }
     val tactile = remember { TactileEngine(context) }
+    val thermalObserver = remember(context) { SystemThermalObserver(context) }
+    val craftRenderBudget by thermalObserver.renderBudget.collectAsState()
     val cameraSession = rememberCameraHardwareSession(context)
     var isAppForeground by remember {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
@@ -290,9 +294,12 @@ fun LifeCameraRoot() {
         }
     }
 
-    DisposableEffect(tactile, lifecycleOwner) {
+    DisposableEffect(tactile, thermalObserver, lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
+                Lifecycle.Event.ON_START -> {
+                    thermalObserver.start()
+                }
                 Lifecycle.Event.ON_RESUME -> {
                     isAppForeground = true
                     val grantedNow = ContextCompat.checkSelfPermission(
@@ -311,11 +318,13 @@ fun LifeCameraRoot() {
                 }
                 Lifecycle.Event.ON_STOP -> {
                     isAppForeground = false
+                    thermalObserver.stop()
                     tactile.onPause()
                     commitPendingDeletionNow()
                     flushPendingCameraPreferencesNow()
                 }
                 Lifecycle.Event.ON_DESTROY -> {
+                    thermalObserver.dispose()
                     commitPendingDeletionNow()
                     flushPendingCameraPreferencesNow()
                     cameraSession.releaseCurrentBinding()
@@ -325,8 +334,12 @@ fun LifeCameraRoot() {
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            thermalObserver.start()
+        }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            thermalObserver.dispose()
             commitPendingDeletionNow()
             flushPendingCameraPreferencesNow()
             cameraSession.releaseCurrentBinding()
@@ -334,13 +347,16 @@ fun LifeCameraRoot() {
         }
     }
 
-    // 音效、触觉反馈与陀螺仪默认全开
+    // 音效、触觉反馈与陀螺仪默认全开（陀螺仪按系统热状态与省电预算自动分级降载）
     LaunchedEffect(tactile) {
         tactile.soundEnabled = true
         tactile.hapticsEnabled = true
     }
 
-    val gyroTilt by rememberGyroTilt(enabled = true)
+    val gyroTilt by rememberGyroTilt(
+        enabled = craftRenderBudget.enableGyroParallax,
+        minSampleIntervalMs = craftRenderBudget.gyroMinIntervalMs,
+    )
 
     // 三段连续物理弹簧状态机：CLOSED ↔ PICO_PORTABLE ↔ PRO_FULLSCREEN
     val picoOpenAnim = remember { Animatable(0f) }
@@ -1188,6 +1204,7 @@ fun LifeCameraRoot() {
                             null
                         },
                         onDismissStorageGuardNotice = { dismissStorageGuardNotice() },
+                        craftRenderBudget = craftRenderBudget,
                     )
                 } else {
                     val exhibitIndex = GalleryScalabilityContract.resolveRecordIndexById(memoryIndexMap, selectedRecord.id) ?: 0
@@ -1228,6 +1245,7 @@ fun LifeCameraRoot() {
                         onBack = {
                             returnFromExhibitDetail(returningRecordId = selectedRecord.id)
                         },
+                        craftRenderBudget = craftRenderBudget,
                     )
                 }
             }

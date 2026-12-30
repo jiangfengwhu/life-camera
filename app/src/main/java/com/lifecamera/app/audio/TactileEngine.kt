@@ -31,6 +31,8 @@ import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.ResourceLifecycleController
 import com.lifecamera.app.data.ResourceLifecyclePhase
 import com.lifecamera.app.ui.motion.GyroTiltFilterContract
+import com.lifecamera.app.ui.perf.CraftRenderTier
+import com.lifecamera.app.ui.perf.ThermalAndBatteryCraftContract
 import com.lifecamera.app.ui.tactile.AudioEnvironmentSnapshot
 import com.lifecamera.app.ui.tactile.AudioModeRespectContract
 import com.lifecamera.app.ui.tactile.SystemRingerMode
@@ -1254,12 +1256,16 @@ class TactileEngine(context: Context) {
  * - 在不支持重力/加速度传感器的设备上优雅零崩溃保持归零。
  */
 @Composable
-fun rememberGyroTilt(enabled: Boolean): State<Offset> {
+fun rememberGyroTilt(
+    enabled: Boolean,
+    minSampleIntervalMs: Long = ThermalAndBatteryCraftContract.ULTRA_GYRO_MIN_INTERVAL_MS,
+): State<Offset> {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val tiltState = remember { mutableStateOf(Offset.Zero) }
+    val safeMinIntervalMs = minSampleIntervalMs.coerceAtLeast(ThermalAndBatteryCraftContract.ULTRA_GYRO_MIN_INTERVAL_MS)
 
-    DisposableEffect(context, lifecycleOwner, enabled) {
+    DisposableEffect(context, lifecycleOwner, enabled, safeMinIntervalMs) {
         if (!enabled) {
             tiltState.value = Offset.Zero
             return@DisposableEffect onDispose { }
@@ -1273,6 +1279,17 @@ fun rememberGyroTilt(enabled: Boolean): State<Offset> {
             return@DisposableEffect onDispose { }
         }
 
+        val activeBudget = ThermalAndBatteryCraftContract.budgetFor(
+            if (safeMinIntervalMs >= ThermalAndBatteryCraftContract.BALANCED_GYRO_MIN_INTERVAL_MS) {
+                CraftRenderTier.BALANCED
+            } else {
+                CraftRenderTier.ULTRA
+            },
+        ).copy(
+            gyroMinIntervalMs = safeMinIntervalMs,
+            enableGyroParallax = true,
+        )
+
         var filtered = GyroTiltFilterContract.resetOnLifecyclePause()
         var lastTimestampNs = 0L
         var isRegistered = false
@@ -1282,10 +1299,16 @@ fun rememberGyroTilt(enabled: Boolean): State<Offset> {
                 val values = event.values
                 if (values.size < 2) return
                 val nowNs = event.timestamp
+                if (lastTimestampNs > 0L && nowNs > lastTimestampNs) {
+                    val elapsedMs = (nowNs - lastTimestampNs) / 1_000_000L
+                    if (!ThermalAndBatteryCraftContract.shouldAcceptGyroSample(elapsedMs, activeBudget)) {
+                        return
+                    }
+                }
                 val dtMs = if (lastTimestampNs > 0L && nowNs > lastTimestampNs) {
                     (nowNs - lastTimestampNs) / 1_000_000f
                 } else {
-                    16.67f
+                    safeMinIntervalMs.toFloat().coerceAtLeast(16.67f)
                 }
                 lastTimestampNs = nowNs
 
@@ -1307,11 +1330,17 @@ fun rememberGyroTilt(enabled: Boolean): State<Offset> {
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
 
+        val samplingPeriodUs = if (safeMinIntervalMs <= 20L) {
+            SensorManager.SENSOR_DELAY_GAME
+        } else {
+            (safeMinIntervalMs * 1000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        }
+
         fun registerSensorIfNeeded() {
             if (!isRegistered) {
                 lastTimestampNs = 0L
                 val ok = runCatching {
-                    sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+                    sensorManager.registerListener(listener, sensor, samplingPeriodUs)
                 }.getOrDefault(false)
                 isRegistered = ok
             }

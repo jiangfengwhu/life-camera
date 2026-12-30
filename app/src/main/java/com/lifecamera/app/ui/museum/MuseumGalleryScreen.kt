@@ -111,6 +111,9 @@ import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.album.DarkroomFilmRailHandleVisual
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
+import com.lifecamera.app.ui.perf.CraftRenderBudget
+import com.lifecamera.app.ui.perf.CraftRenderTier
+import com.lifecamera.app.ui.perf.ThermalAndBatteryCraftContract
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.ui.theme.MuseumTypographyTokens
@@ -164,18 +167,34 @@ fun MuseumGalleryScreen(
     onUndoPendingDeletion: (() -> Unit)? = null,
     storageGuardNotice: String? = null,
     onDismissStorageGuardNotice: (() -> Unit)? = null,
+    craftRenderBudget: CraftRenderBudget = ThermalAndBatteryCraftContract.budgetFor(CraftRenderTier.ULTRA),
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val density = LocalDensity.current
 
-    // 连续时间轴驱动劳斯莱斯星空顶光纤星点微呼吸与画框内显影水波纹
+    // 连续时间轴驱动劳斯莱斯星空顶光纤星点微呼吸与氛围光：按热状态与省电预算自动节流，
+    // THERMAL_GUARD 下不启帧循环，保持静谧恒亮静态星海、零每帧重绘开销。
     var timeSeconds by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
-        val startNanos = withFrameNanos { it }
+    LaunchedEffect(
+        craftRenderBudget.tier,
+        craftRenderBudget.starlightTargetFps,
+        craftRenderBudget.starlightTimeScale,
+    ) {
+        if (craftRenderBudget.starlightTargetFps <= 0 || craftRenderBudget.starlightTimeScale <= 0f) {
+            return@LaunchedEffect
+        }
+        var lastFrameNanos = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->
-                timeSeconds = ((now - startNanos) / 1_000_000_000.0).toFloat()
+                val elapsedMs = (now - lastFrameNanos) / 1_000_000L
+                if (!ThermalAndBatteryCraftContract.shouldThrottleStarlightFrame(elapsedMs, craftRenderBudget)) {
+                    lastFrameNanos = now
+                    timeSeconds += ThermalAndBatteryCraftContract.computeStarlightDeltaSeconds(
+                        elapsedMsSinceLastFrame = elapsedMs,
+                        budget = craftRenderBudget,
+                    )
+                }
             }
         }
     }
@@ -412,19 +431,25 @@ fun MuseumGalleryScreen(
     val auraVelocitySpring = remember {
         spring<Float>(dampingRatio = 0.88f, stiffness = 180f)
     }
-    val targetAuraParallax = (
-        PhotoAmbientAuraShader.computeClampedParallaxOffset(rawDeckParallaxDelta) * 0.72f +
-            blendedAuraFrame.parallaxShiftX * 2.0f
-        ).coerceIn(
-        -PhotoAmbientAuraShader.MAX_PARALLAX_OFFSET,
-        PhotoAmbientAuraShader.MAX_PARALLAX_OFFSET,
-    )
+    val targetAuraParallax = if (craftRenderBudget.enableAmbientAuraMotion) {
+        (
+            PhotoAmbientAuraShader.computeClampedParallaxOffset(rawDeckParallaxDelta) * 0.72f +
+                blendedAuraFrame.parallaxShiftX * 2.0f
+            ).coerceIn(
+            -PhotoAmbientAuraShader.MAX_PARALLAX_OFFSET,
+            PhotoAmbientAuraShader.MAX_PARALLAX_OFFSET,
+        )
+    } else {
+        0f
+    }
     val smoothAuraParallaxOffset by animateFloatAsState(
         targetValue = targetAuraParallax,
         animationSpec = auraParallaxSpring,
         label = "ambient_aura_parallax_offset",
     )
-    val rawAuraSwipeVelocity = if (isHorizontalDragging) {
+    val rawAuraSwipeVelocity = if (!craftRenderBudget.enableAmbientAuraMotion) {
+        0f
+    } else if (isHorizontalDragging) {
         deckDragVelocitySlotsPerSec
     } else {
         scrollPosition.velocity
@@ -450,12 +475,12 @@ fun MuseumGalleryScreen(
             )
             // 照片主色环境光晕视差散射层（OKLab 实时拖拽三点插值，叠于纯黑劳斯莱斯星空顶之上、3D 扇形照片卡组之下，y < 0.24 严格归零）
             .photoAmbientAuraOverlay(
-                timeSeconds = timeSeconds,
+                timeSeconds = if (craftRenderBudget.enableAmbientAuraMotion) timeSeconds else 0f,
                 primaryColor = blendedAuraFrame.palette.primaryColor,
                 secondaryColor = blendedAuraFrame.palette.secondaryColor,
                 accentColor = blendedAuraFrame.palette.accentColor,
-                tiltX = tiltX,
-                tiltY = tiltY,
+                tiltX = if (craftRenderBudget.enableGyroParallax) tiltX else 0f,
+                tiltY = if (craftRenderBudget.enableGyroParallax) tiltY else 0f,
                 dimAmount = dimAmount,
                 developGlow = activeDevelopGlow,
                 auraIntensity = if (memories.isEmpty()) {
