@@ -1157,6 +1157,7 @@ fun MuseumExhibitDetailScreen(
                         isRewindActive = active
                     },
                     strokeWeightPreset = journalUiState.strokeWeightPreset,
+                    renderTier = craftRenderBudget.tier,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
