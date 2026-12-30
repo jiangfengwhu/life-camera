@@ -423,21 +423,26 @@ object PaperJournalExporter {
         minDimPx: Float,
         reusablePath: Path,
     ) {
-        val points = stroke.points
-        if (points.isEmpty()) return
+        val geometry = PaperCalligraphyStrokeSpec.buildCalligraphyStrokeGeometry(stroke)
+        if (geometry.sanitizedPoints.isEmpty()) return
 
-        val baseWidthPx = (minDimPx * stroke.baseWidthNormalized).coerceIn(
-            PaperJournalContract.MIN_STROKE_WIDTH_PX,
-            PaperJournalContract.MAX_STROKE_WIDTH_PX * (minDimPx / 1080f).coerceAtLeast(1f),
+        val maxWidthPx = PaperJournalContract.MAX_STROKE_WIDTH_PX * (minDimPx / 1080f).coerceAtLeast(1f)
+        val baseWidthPx = PaperCalligraphyStrokeSpec.computeEffectiveBaseWidthPx(
+            baseWidthNormalized = stroke.baseWidthNormalized,
+            weightMultiplier = stroke.weightMultiplier,
+            minDimPx = minDimPx,
+            minStrokePx = PaperJournalContract.MIN_STROKE_WIDTH_PX,
+            maxStrokePx = maxWidthPx,
         )
         val argbInt = stroke.colorArgb.toInt()
+        val profile = PaperCalligraphyStrokeSpec.profileFor(stroke.tool)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             isDither = true
             strokeJoin = Paint.Join.ROUND
         }
 
-        if (points.size == 1) {
-            val pt = points[0]
+        if (geometry.isSingleDot) {
+            val pt = geometry.sanitizedPoints[0]
             val cx = pt.x * canvasWidthPx
             val cy = pt.y * canvasHeightPx
             val radius = (baseWidthPx * pt.widthRatio * 0.5f).coerceAtLeast(1f)
@@ -461,41 +466,29 @@ object PaperJournalExporter {
             return
         }
 
+        val segments = geometry.segments
         paint.style = Paint.Style.STROKE
         when (stroke.tool) {
             PaperBrushTool.FOUNTAIN_PEN -> {
                 paint.color = applyAlpha(argbInt, stroke.opacity)
                 paint.strokeCap = Paint.Cap.ROUND
-                var prevMidX = points[0].x * canvasWidthPx
-                var prevMidY = points[0].y * canvasHeightPx
-                val maxWidthPx = PaperJournalContract.MAX_STROKE_WIDTH_PX * (minDimPx / 1080f).coerceAtLeast(1f)
-                for (i in 1 until points.size) {
-                    val pPrev = points[i - 1]
-                    val pCurr = points[i]
-                    val x0 = pPrev.x * canvasWidthPx
-                    val y0 = pPrev.y * canvasHeightPx
-                    val x1 = pCurr.x * canvasWidthPx
-                    val y1 = pCurr.y * canvasHeightPx
-                    val midX = (x0 + x1) * 0.5f
-                    val midY = (y0 + y1) * 0.5f
-
+                for (seg in segments) {
                     reusablePath.reset()
-                    reusablePath.moveTo(prevMidX, prevMidY)
-                    reusablePath.quadTo(x0, y0, midX, midY)
-                    paint.strokeWidth = (baseWidthPx * ((pPrev.widthRatio + pCurr.widthRatio) * 0.5f))
+                    reusablePath.moveTo(seg.startX * canvasWidthPx, seg.startY * canvasHeightPx)
+                    reusablePath.quadTo(
+                        seg.ctrlX * canvasWidthPx,
+                        seg.ctrlY * canvasHeightPx,
+                        seg.endX * canvasWidthPx,
+                        seg.endY * canvasHeightPx,
+                    )
+                    paint.strokeWidth = (baseWidthPx * seg.widthRatio)
                         .coerceIn(PaperJournalContract.MIN_STROKE_WIDTH_PX, maxWidthPx)
                     canvas.drawPath(reusablePath, paint)
-                    prevMidX = midX
-                    prevMidY = midY
                 }
-                val last = points.last()
-                paint.strokeWidth = (baseWidthPx * last.widthRatio)
-                    .coerceIn(PaperJournalContract.MIN_STROKE_WIDTH_PX, maxWidthPx)
-                canvas.drawLine(prevMidX, prevMidY, last.x * canvasWidthPx, last.y * canvasHeightPx, paint)
             }
 
             PaperBrushTool.MARKER -> {
-                buildSmoothAndroidPath(points, canvasWidthPx, canvasHeightPx, reusablePath)
+                buildSmoothAndroidPathFromSegments(segments, canvasWidthPx, canvasHeightPx, reusablePath)
                 paint.color = applyAlpha(argbInt, stroke.opacity)
                 paint.strokeCap = Paint.Cap.SQUARE
                 paint.strokeWidth = baseWidthPx
@@ -503,52 +496,66 @@ object PaperJournalExporter {
             }
 
             PaperBrushTool.PENCIL -> {
-                buildSmoothAndroidPath(points, canvasWidthPx, canvasHeightPx, reusablePath)
+                buildSmoothAndroidPathFromSegments(segments, canvasWidthPx, canvasHeightPx, reusablePath)
+                val cleanPts = geometry.sanitizedPoints
+                val avgRatio = segments.map { it.widthRatio }.average().toFloat().coerceIn(0.70f, 1.25f)
+                val effectivePencilWidth = (baseWidthPx * avgRatio)
+                    .coerceIn(PaperJournalContract.MIN_STROKE_WIDTH_PX, maxWidthPx)
                 paint.color = applyAlpha(argbInt, (stroke.opacity * 0.72f).coerceIn(0.05f, 1f))
                 paint.strokeCap = Paint.Cap.ROUND
-                paint.strokeWidth = baseWidthPx
+                paint.strokeWidth = effectivePencilWidth
                 canvas.drawPath(reusablePath, paint)
 
                 val grainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.FILL
-                    color = applyAlpha(argbInt, (stroke.opacity * 0.36f).coerceIn(0.04f, 0.65f))
+                    color = applyAlpha(argbInt, (stroke.opacity * profile.grainAlphaScale).coerceIn(0.04f, 0.65f))
                 }
-                val grainRadius = (baseWidthPx * 0.34f).coerceAtLeast(0.8f)
-                val step = if (points.size > 160) 2 else 1
+                val grainRadius = (effectivePencilWidth * profile.grainRadiusRatio).coerceAtLeast(0.8f)
+                val step = if (cleanPts.size > 160) 2 else 1
+                val density = profile.grainDensity.coerceIn(1, 2)
                 var idx = 0
-                while (idx < points.size) {
-                    val p = points[idx]
-                    val hash = ((idx * 2654435761L) xor (p.timestampMs * 31L)).toInt()
-                    val jitterX = ((hash and 0xFF) / 255f - 0.5f) * baseWidthPx * 0.85f
-                    val jitterY = (((hash ushr 8) and 0xFF) / 255f - 0.5f) * baseWidthPx * 0.85f
-                    canvas.drawCircle(
-                        p.x * canvasWidthPx + jitterX,
-                        p.y * canvasHeightPx + jitterY,
-                        grainRadius,
-                        grainPaint,
-                    )
+                while (idx < cleanPts.size) {
+                    val p = cleanPts[idx]
+                    for (sub in 0 until density) {
+                        val (jitterX, jitterY) = PaperCalligraphyStrokeSpec.computePencilGrainOffset(
+                            pointIndex = idx,
+                            grainSubIndex = sub,
+                            timestampMs = p.timestampMs,
+                            baseWidthPx = effectivePencilWidth,
+                            profile = profile,
+                        )
+                        canvas.drawCircle(
+                            p.x * canvasWidthPx + jitterX,
+                            p.y * canvasHeightPx + jitterY,
+                            grainRadius,
+                            grainPaint,
+                        )
+                    }
                     idx += step
                 }
             }
 
             PaperBrushTool.WATERCOLOR -> {
-                buildSmoothAndroidPath(points, canvasWidthPx, canvasHeightPx, reusablePath)
+                buildSmoothAndroidPathFromSegments(segments, canvasWidthPx, canvasHeightPx, reusablePath)
                 paint.strokeCap = Paint.Cap.ROUND
-                paint.color = applyAlpha(argbInt, (stroke.opacity * 0.28f).coerceIn(0.02f, 0.45f))
-                paint.strokeWidth = baseWidthPx * 1.52f
-                canvas.drawPath(reusablePath, paint)
-
-                paint.color = applyAlpha(argbInt, (stroke.opacity * 0.48f).coerceIn(0.03f, 0.60f))
-                paint.strokeWidth = baseWidthPx * 1.12f
-                canvas.drawPath(reusablePath, paint)
-
-                paint.color = applyAlpha(argbInt, (stroke.opacity * 0.64f).coerceIn(0.04f, 0.75f))
-                paint.strokeWidth = baseWidthPx * 0.74f
-                canvas.drawPath(reusablePath, paint)
+                val avgRatio = segments.map { it.widthRatio }.average().toFloat().coerceIn(0.82f, 1.28f)
+                val layers = PaperCalligraphyStrokeSpec.computeWatercolorLayers(
+                    baseWidthPx = baseWidthPx,
+                    opacity = stroke.opacity,
+                    averageWidthRatio = avgRatio,
+                    profile = profile,
+                )
+                val wetEdgeArgb = darkenArgbForWetEdge(argbInt)
+                for (layer in layers) {
+                    val baseRgb = if (layer.isWetEdge) wetEdgeArgb else argbInt
+                    paint.color = applyAlpha(baseRgb, layer.alpha)
+                    paint.strokeWidth = layer.widthPx
+                    canvas.drawPath(reusablePath, paint)
+                }
             }
 
             PaperBrushTool.ERASER -> {
-                buildSmoothAndroidPath(points, canvasWidthPx, canvasHeightPx, reusablePath)
+                buildSmoothAndroidPathFromSegments(segments, canvasWidthPx, canvasHeightPx, reusablePath)
                 paint.strokeCap = Paint.Cap.ROUND
                 paint.strokeWidth = baseWidthPx
                 paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
@@ -557,27 +564,31 @@ object PaperJournalExporter {
         }
     }
 
-    private fun buildSmoothAndroidPath(
-        points: List<JournalStrokePoint>,
+    private fun buildSmoothAndroidPathFromSegments(
+        segments: List<PaperBezierSegment>,
         canvasWidthPx: Float,
         canvasHeightPx: Float,
         outPath: Path,
     ) {
         outPath.reset()
-        outPath.moveTo(points[0].x * canvasWidthPx, points[0].y * canvasHeightPx)
-        if (points.size == 2) {
-            outPath.lineTo(points[1].x * canvasWidthPx, points[1].y * canvasHeightPx)
-            return
+        if (segments.isEmpty()) return
+        val first = segments[0]
+        outPath.moveTo(first.startX * canvasWidthPx, first.startY * canvasHeightPx)
+        for (seg in segments) {
+            outPath.quadTo(
+                seg.ctrlX * canvasWidthPx,
+                seg.ctrlY * canvasHeightPx,
+                seg.endX * canvasWidthPx,
+                seg.endY * canvasHeightPx,
+            )
         }
-        for (i in 1 until points.size - 1) {
-            val x0 = points[i].x * canvasWidthPx
-            val y0 = points[i].y * canvasHeightPx
-            val x1 = points[i + 1].x * canvasWidthPx
-            val y1 = points[i + 1].y * canvasHeightPx
-            outPath.quadTo(x0, y0, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f)
-        }
-        val last = points.last()
-        outPath.lineTo(last.x * canvasWidthPx, last.y * canvasHeightPx)
+    }
+
+    private fun darkenArgbForWetEdge(argb: Int): Int {
+        val r = (((argb shr 16) and 0xFF) * 0.80f).roundToInt().coerceIn(0, 255)
+        val g = (((argb shr 8) and 0xFF) * 0.80f).roundToInt().coerceIn(0, 255)
+        val b = ((argb and 0xFF) * 0.80f).roundToInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
     private fun drawStickerOnAndroidCanvas(

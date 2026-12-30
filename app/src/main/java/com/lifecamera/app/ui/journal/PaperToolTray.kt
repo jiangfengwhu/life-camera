@@ -86,6 +86,7 @@ fun PaperToolTray(
     onToggleStickerPicker: () -> Unit = {},
     onAddTextNote: () -> Unit = {},
     onPickSticker: (JournalStickerKind) -> Unit = {},
+    onSelectStrokeWeight: (PaperStrokeWeightPreset) -> Unit = {},
 ) {
     val trayExpandProgress by animateFloatAsState(
         targetValue = if (uiState.isTrayExpanded) 1f else 0f,
@@ -231,7 +232,8 @@ fun PaperToolTray(
             }
         }
 
-        // 2. 精选 9 色高级手账墨水调色圆点条
+        // 2. 照片自适应 OKLab 3 色（极细 0.5dp 暖金微环区分）+ 9 色经典无印墨水盘（共 12 色）
+        val mergedSwatches = uiState.allInkSwatches.ifEmpty { PAPER_INK_PALETTE }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -240,11 +242,13 @@ fun PaperToolTray(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PAPER_INK_PALETTE.forEachIndexed { index, swatch ->
+            mergedSwatches.forEachIndexed { index, swatch ->
                 val isSelected = index == uiState.selectedInkIndex && !uiState.activeTool.isEraser
+                val isPhotoAdaptive = PaperPhotoAdaptivePaletteSpec.isPhotoAdaptiveSwatch(swatch)
                 InkSwatchDot(
                     swatch = swatch,
                     isSelected = isSelected,
+                    isPhotoAdaptive = isPhotoAdaptive,
                     onClick = {
                         tactile.playPaperJournalCue(PaperTactileCue.INK_SELECT)
                         onSelectInk(index)
@@ -253,7 +257,29 @@ fun PaperToolTray(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        // 2.5 画具行旁极克制三档笔触粗细切换（细 / 中 / 粗，热区 >= 48dp + INK_SELECT 轻触觉）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val weightDotTint = if (uiState.activeTool.isEraser) TrayControlActiveColor else activeInkColor
+            for (preset in PaperStrokeWeightPreset.entries) {
+                StrokeWeightPresetDot(
+                    preset = preset,
+                    dotColor = weightDotTint,
+                    isSelected = uiState.strokeWeightPreset == preset,
+                    onClick = {
+                        tactile.playPaperJournalCue(PaperTactileCue.INK_SELECT)
+                        onSelectStrokeWeight(preset)
+                    },
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(2.dp))
 
         // 3. 拟物物理笔具托盘（5 支精工矢量画具，选中上浮 10dp + 棘轮触觉）
         Row(
@@ -284,6 +310,7 @@ fun PaperToolTray(
 private fun InkSwatchDot(
     swatch: PaperInkSwatch,
     isSelected: Boolean,
+    isPhotoAdaptive: Boolean,
     onClick: () -> Unit,
 ) {
     val scale by animateFloatAsState(
@@ -293,6 +320,16 @@ private fun InkSwatchDot(
     )
     val swatchColor = Color(swatch.argb)
     val interactionSource = remember { MutableInteractionSource() }
+    val ringWidth = when {
+        isSelected -> 2.dp
+        isPhotoAdaptive -> 0.5.dp
+        else -> 0.75.dp
+    }
+    val ringColor = when {
+        isSelected -> Color(0xFFF4F1EA)
+        isPhotoAdaptive -> TrayControlHighlightColor
+        else -> Color(0x66DCE4F2)
+    }
 
     Box(
         modifier = Modifier
@@ -301,7 +338,7 @@ private fun InkSwatchDot(
             .semantics {
                 role = Role.RadioButton
                 selected = isSelected
-                contentDescription = "${swatch.name}墨水"
+                contentDescription = if (isPhotoAdaptive) "取自照片的${swatch.name}墨水" else "${swatch.name}墨水"
                 stateDescription = if (isSelected) "已选中" else "未选中"
             }
             .clickable(
@@ -320,14 +357,80 @@ private fun InkSwatchDot(
                 }
                 .clip(CircleShape)
                 .border(
-                    width = if (isSelected) 2.dp else 0.75.dp,
-                    color = if (isSelected) Color(0xFFF4F1EA) else Color(0x66DCE4F2),
+                    width = ringWidth,
+                    color = ringColor,
                     shape = CircleShape,
                 )
-                .padding(if (isSelected) 3.dp else 1.dp)
+                .padding(if (isSelected) 3.dp else if (isPhotoAdaptive) 2.dp else 1.dp)
                 .clip(CircleShape)
                 .background(swatchColor),
         )
+    }
+}
+
+@Composable
+private fun StrokeWeightPresetDot(
+    preset: PaperStrokeWeightPreset,
+    dotColor: Color,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    val scale by animateFloatAsState(
+        targetValue = if (isSelected) 1.16f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = 480f),
+        label = "stroke_weight_scale_${preset.name}",
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(48.dp)
+            .semantics {
+                role = Role.RadioButton
+                selected = isSelected
+                contentDescription = preset.accessibilityDescription
+                stateDescription = if (isSelected) "已选中" else "未选中"
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(CircleShape)
+                .then(
+                    if (isSelected) {
+                        Modifier.border(
+                            width = 1.dp,
+                            color = TrayControlActiveColor.copy(alpha = 0.88f),
+                            shape = CircleShape,
+                        )
+                    } else {
+                        Modifier.border(
+                            width = 0.5.dp,
+                            color = TrayBorderColor,
+                            shape = CircleShape,
+                        )
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(preset.dotDiameterDp.dp)
+                    .clip(CircleShape)
+                    .background(if (isSelected) dotColor else TrayControlActiveColor.copy(alpha = 0.58f)),
+            )
+        }
     }
 }
 

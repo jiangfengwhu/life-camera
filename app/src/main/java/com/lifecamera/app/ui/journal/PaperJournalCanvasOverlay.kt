@@ -120,9 +120,11 @@ fun PaperJournalCanvasOverlay(
     onRewindUndo: () -> Unit = {},
     onRewindRedo: () -> Unit = {},
     onRewindActiveChanged: (Boolean) -> Unit = {},
+    strokeWeightPreset: PaperStrokeWeightPreset = PaperStrokeWeightPreset.MEDIUM,
 ) {
     val latestTool by rememberUpdatedState(activeTool)
     val latestInkArgb by rememberUpdatedState(activeInkColorArgb)
+    val latestWeightPreset by rememberUpdatedState(strokeWeightPreset)
     val latestOnCommit by rememberUpdatedState(onStrokeCommitted)
     val latestSelectedLayerId by rememberUpdatedState(selectedLayerId)
     val latestOnSelectLayer by rememberUpdatedState(onSelectLayer)
@@ -139,9 +141,11 @@ fun PaperJournalCanvasOverlay(
     val activePoints = remember { mutableListOf<JournalStrokePoint>() }
     var activeStrokeTool by remember { mutableStateOf(activeTool) }
     var activeStrokeColorArgb by remember { mutableStateOf(activeInkColorArgb) }
+    var activeStrokeWeightMultiplier by remember { mutableFloatStateOf(strokeWeightPreset.multiplier) }
     var activeRevision by remember { mutableIntStateOf(0) }
     val reusablePath = remember { Path() }
     var canvasSizePx by remember { mutableStateOf(IntSize.Zero) }
+    val committedStrokesState = rememberUpdatedState(strokes)
 
     // 双指旋转 Rewind 撤销/重做实时状态与双指中心坐标
     var rewindState by remember { mutableStateOf(PaperRewindGestureState.IDLE) }
@@ -155,8 +159,8 @@ fun PaperJournalCanvasOverlay(
             .fillMaxSize()
             .onSizeChanged { canvasSizePx = it },
     ) {
-        // 1. 离屏矢量手绘笔迹层
-        Canvas(
+        // 1. 离屏矢量手绘笔迹层（已提交笔迹经 drawWithCache 零每帧路径分配缓存，实时笔迹增量绘制）
+        Spacer(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -182,8 +186,10 @@ fun PaperJournalCanvasOverlay(
 
                         val tool = latestTool
                         val colorArgb = latestInkArgb
+                        val weightMultiplier = latestWeightPreset.multiplier
                         activeStrokeTool = tool
                         activeStrokeColorArgb = colorArgb
+                        activeStrokeWeightMultiplier = weightMultiplier
                         activePoints.clear()
 
                         var lastPos = down.position
@@ -229,12 +235,12 @@ fun PaperJournalCanvasOverlay(
                             if (distPx >= 1.5f) {
                                 val dtMs = (activeChange.uptimeMillis - lastTimeMs).coerceAtLeast(1L)
                                 val velocityPxPerSec = distPx / (dtMs / 1000f)
-                                val targetRatio = PaperJournalContract.computeVelocityWidthRatio(
+                                // 使用 PaperCalligraphyStrokeSpec 速度低通滤波，消除速度尖峰锯齿
+                                smoothedWidthRatio = PaperCalligraphyStrokeSpec.computeVelocityWidthRatio(
                                     tool = tool,
                                     velocityPxPerSec = velocityPxPerSec,
+                                    previousWidthRatio = smoothedWidthRatio,
                                 )
-                                // 低通平滑笔锋粗细变化，避免速度尖峰造成锯齿
-                                smoothedWidthRatio = smoothedWidthRatio * 0.65f + targetRatio * 0.35f
 
                                 if (activePoints.size < PaperJournalContract.MAX_POINTS_PER_STROKE) {
                                     activePoints.add(
@@ -263,6 +269,7 @@ fun PaperJournalCanvasOverlay(
                                 baseWidthNormalized = tool.baseWidthNormalized,
                                 opacity = tool.defaultOpacity,
                                 points = activePoints.toList(),
+                                weightMultiplier = weightMultiplier,
                             ).sanitized()
                             activePoints.clear()
                             activeRevision++
@@ -347,37 +354,60 @@ fun PaperJournalCanvasOverlay(
                             }
                         }
                     }
+                }
+                .drawWithCache {
+                    val currentStrokes = committedStrokesState.value
+                    val minDim = min(size.width, size.height)
+                    val editBudget = FrameJournalPreviewBudget(
+                        isRenderable = minDim > 1f,
+                        innerWidthPx = size.width,
+                        innerHeightPx = size.height,
+                        minDimensionPx = minDim,
+                        scaleRatioToReference = 1.0f,
+                        strokeWidthScale = 1.0f,
+                        minStrokeWidthPx = PaperJournalContract.MIN_STROKE_WIDTH_PX,
+                        maxStrokeWidthPx = PaperJournalContract.MAX_STROKE_WIDTH_PX,
+                        stickerScaleMultiplier = 1.0f,
+                        textNoteScaleMultiplier = 1.0f,
+                        pencilGrainStride = 1,
+                    )
+                    val cachedCommitted = if (editBudget.isRenderable) {
+                        buildCachedStrokeDrawCommands(
+                            strokes = currentStrokes,
+                            canvasSize = size,
+                            budget = editBudget,
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    onDrawBehind {
+                        // 读取 revision 以触发活跃笔迹增量重绘（不触发已提交路径缓存重建）
+                        @Suppress("UNUSED_VARIABLE")
+                        val tick = activeRevision
+
+                        if (!editBudget.isRenderable) return@onDrawBehind
+
+                        // 1. 绘制缓存的已提交矢量图层笔迹（零每帧 Path 分配）
+                        for (cmd in cachedCommitted) {
+                            drawCachedStrokeCommand(cmd)
+                        }
+
+                        // 2. 绘制当前正在书写的实时笔迹
+                        if (activePoints.isNotEmpty()) {
+                            drawStrokePoints(
+                                points = activePoints,
+                                tool = activeStrokeTool,
+                                colorArgb = activeStrokeColorArgb,
+                                baseWidthNormalized = activeStrokeTool.baseWidthNormalized,
+                                weightMultiplier = activeStrokeWeightMultiplier,
+                                opacity = activeStrokeTool.defaultOpacity,
+                                minDim = minDim,
+                                reusablePath = reusablePath,
+                            )
+                        }
+                    }
                 },
-        ) {
-            // 读取 revision 以触发活跃笔迹增量重绘
-            @Suppress("UNUSED_VARIABLE")
-            val tick = activeRevision
-
-            val minDim = min(size.width, size.height)
-            if (minDim <= 1f) return@Canvas
-
-            // 1. 绘制已提交矢量图层笔迹
-            for (stroke in strokes) {
-                drawJournalStroke(
-                    stroke = stroke,
-                    minDim = minDim,
-                    reusablePath = reusablePath,
-                )
-            }
-
-            // 2. 绘制当前正在书写的实时笔迹
-            if (activePoints.isNotEmpty()) {
-                drawStrokePoints(
-                    points = activePoints,
-                    tool = activeStrokeTool,
-                    colorArgb = activeStrokeColorArgb,
-                    baseWidthNormalized = activeStrokeTool.baseWidthNormalized,
-                    opacity = activeStrokeTool.defaultOpacity,
-                    minDim = minDim,
-                    reusablePath = reusablePath,
-                )
-            }
-        }
+        )
 
         // 2. 非破坏性贴纸/和纸胶带图层
         if (canvasSizePx.width > 1 && canvasSizePx.height > 1) {
@@ -1183,6 +1213,7 @@ private fun DrawScope.drawJournalStroke(
         tool = stroke.tool,
         colorArgb = stroke.colorArgb,
         baseWidthNormalized = stroke.baseWidthNormalized,
+        weightMultiplier = stroke.weightMultiplier,
         opacity = stroke.opacity,
         minDim = minDim,
         reusablePath = reusablePath,
@@ -1194,19 +1225,30 @@ private fun DrawScope.drawStrokePoints(
     tool: PaperBrushTool,
     colorArgb: Long,
     baseWidthNormalized: Float,
+    weightMultiplier: Float,
     opacity: Float,
     minDim: Float,
     reusablePath: Path,
 ) {
-    val baseWidthPx = (minDim * baseWidthNormalized).coerceIn(
-        PaperJournalContract.MIN_STROKE_WIDTH_PX,
-        PaperJournalContract.MAX_STROKE_WIDTH_PX,
+    val geometry = PaperCalligraphyStrokeSpec.buildCalligraphyStrokeGeometry(
+        points = points,
+        tool = tool,
+        baseWidthNormalized = baseWidthNormalized,
+        weightMultiplier = weightMultiplier,
+    )
+    if (geometry.sanitizedPoints.isEmpty()) return
+
+    val baseWidthPx = PaperCalligraphyStrokeSpec.computeEffectiveBaseWidthPx(
+        baseWidthNormalized = baseWidthNormalized,
+        weightMultiplier = weightMultiplier,
+        minDimPx = minDim,
     )
     val baseColor = Color(colorArgb)
+    val profile = PaperCalligraphyStrokeSpec.profileFor(tool)
 
-    // 单点轻触：直接绘制圆点
-    if (points.size == 1) {
-        val pt = points[0]
+    // 单点轻触或重合点收敛：直接绘制圆点
+    if (geometry.isSingleDot) {
+        val pt = geometry.sanitizedPoints[0]
         val center = Offset(pt.x * size.width, pt.y * size.height)
         val radius = (baseWidthPx * pt.widthRatio * 0.5f).coerceAtLeast(1f)
         when (tool) {
@@ -1237,27 +1279,21 @@ private fun DrawScope.drawStrokePoints(
         return
     }
 
+    val segments = geometry.segments
     when (tool) {
         PaperBrushTool.FOUNTAIN_PEN -> {
-            // 钢笔：分段二次贝塞尔平滑 + 基于速度映射的实时笔锋粗细变化
+            // 钢笔：分段二次贝塞尔中点平滑 + 速度与起收笔尖锋渐变（taperStart / taperEnd）
             val inkColor = baseColor.copy(alpha = opacity)
-            var prevMidX = points[0].x * size.width
-            var prevMidY = points[0].y * size.height
-            for (i in 1 until points.size) {
-                val pPrev = points[i - 1]
-                val pCurr = points[i]
-                val x0 = pPrev.x * size.width
-                val y0 = pPrev.y * size.height
-                val x1 = pCurr.x * size.width
-                val y1 = pCurr.y * size.height
-                val midX = (x0 + x1) * 0.5f
-                val midY = (y0 + y1) * 0.5f
-
+            for (seg in segments) {
                 reusablePath.reset()
-                reusablePath.moveTo(prevMidX, prevMidY)
-                reusablePath.quadraticTo(x0, y0, midX, midY)
-
-                val segWidth = (baseWidthPx * ((pPrev.widthRatio + pCurr.widthRatio) * 0.5f))
+                reusablePath.moveTo(seg.startX * size.width, seg.startY * size.height)
+                reusablePath.quadraticTo(
+                    seg.ctrlX * size.width,
+                    seg.ctrlY * size.height,
+                    seg.endX * size.width,
+                    seg.endY * size.height,
+                )
+                val segWidth = (baseWidthPx * seg.widthRatio)
                     .coerceIn(PaperJournalContract.MIN_STROKE_WIDTH_PX, PaperJournalContract.MAX_STROKE_WIDTH_PX)
                 drawPath(
                     path = reusablePath,
@@ -1268,25 +1304,12 @@ private fun DrawScope.drawStrokePoints(
                         join = StrokeJoin.Round,
                     ),
                 )
-                prevMidX = midX
-                prevMidY = midY
             }
-            val last = points.last()
-            drawLine(
-                color = inkColor,
-                start = Offset(prevMidX, prevMidY),
-                end = Offset(last.x * size.width, last.y * size.height),
-                strokeWidth = (baseWidthPx * last.widthRatio).coerceIn(
-                    PaperJournalContract.MIN_STROKE_WIDTH_PX,
-                    PaperJournalContract.MAX_STROKE_WIDTH_PX,
-                ),
-                cap = StrokeCap.Round,
-            )
         }
 
         PaperBrushTool.MARKER -> {
-            // 马克笔：半透明宽幅斜头高亮笔触
-            buildSmoothBezierPath(points, reusablePath)
+            // 马克笔：平头稳定半透明叠色
+            buildSmoothBezierPathFromSegments(segments, reusablePath)
             drawPath(
                 path = reusablePath,
                 color = baseColor.copy(alpha = opacity),
@@ -1299,71 +1322,74 @@ private fun DrawScope.drawStrokePoints(
         }
 
         PaperBrushTool.PENCIL -> {
-            // 铅笔：主石墨核心 + 微偏移细颗粒双层质感
-            buildSmoothBezierPath(points, reusablePath)
+            // 铅笔：随速度微收敛核心 + 有机纸齿微颗粒双层分布
+            buildSmoothBezierPathFromSegments(segments, reusablePath)
+            val avgRatio = segments.map { it.widthRatio }.average().toFloat().coerceIn(0.70f, 1.25f)
+            val effectivePencilWidth = (baseWidthPx * avgRatio)
+                .coerceIn(PaperJournalContract.MIN_STROKE_WIDTH_PX, PaperJournalContract.MAX_STROKE_WIDTH_PX)
             drawPath(
                 path = reusablePath,
                 color = baseColor.copy(alpha = (opacity * 0.72f).coerceIn(0.05f, 1f)),
                 style = Stroke(
-                    width = baseWidthPx,
+                    width = effectivePencilWidth,
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round,
                 ),
             )
-            // 沿采样点叠加细微石墨纸纹颗粒
-            val grainColor = baseColor.copy(alpha = (opacity * 0.36f).coerceIn(0.04f, 0.65f))
-            val grainRadius = (baseWidthPx * 0.34f).coerceAtLeast(0.8f)
-            val step = if (points.size > 160) 2 else 1
+            val cleanPts = geometry.sanitizedPoints
+            val grainColor = baseColor.copy(alpha = (opacity * profile.grainAlphaScale).coerceIn(0.04f, 0.65f))
+            val grainRadius = (effectivePencilWidth * profile.grainRadiusRatio).coerceAtLeast(0.8f)
+            val step = if (cleanPts.size > 160) 2 else 1
+            val density = profile.grainDensity.coerceIn(1, 2)
             var idx = 0
-            while (idx < points.size) {
-                val p = points[idx]
-                val hash = ((idx * 2654435761L) xor (p.timestampMs * 31L)).toInt()
-                val jitterX = ((hash and 0xFF) / 255f - 0.5f) * baseWidthPx * 0.85f
-                val jitterY = (((hash ushr 8) and 0xFF) / 255f - 0.5f) * baseWidthPx * 0.85f
-                drawCircle(
-                    color = grainColor,
-                    radius = grainRadius,
-                    center = Offset(p.x * size.width + jitterX, p.y * size.height + jitterY),
-                )
+            while (idx < cleanPts.size) {
+                val p = cleanPts[idx]
+                for (sub in 0 until density) {
+                    val (jitterX, jitterY) = PaperCalligraphyStrokeSpec.computePencilGrainOffset(
+                        pointIndex = idx,
+                        grainSubIndex = sub,
+                        timestampMs = p.timestampMs,
+                        baseWidthPx = effectivePencilWidth,
+                        profile = profile,
+                    )
+                    drawCircle(
+                        color = grainColor,
+                        radius = grainRadius,
+                        center = Offset(p.x * size.width + jitterX, p.y * size.height + jitterY),
+                    )
+                }
                 idx += step
             }
         }
 
         PaperBrushTool.WATERCOLOR -> {
-            // 水彩笔刷：宽幅低不透明度三层同心柔边晕染
-            buildSmoothBezierPath(points, reusablePath)
-            drawPath(
-                path = reusablePath,
-                color = baseColor.copy(alpha = (opacity * 0.28f).coerceIn(0.02f, 0.45f)),
-                style = Stroke(
-                    width = baseWidthPx * 1.52f,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round,
-                ),
+            // 水彩笔刷：低速微晕扩散 + 外缘微深色素沉积（Wet-Edge）多层透明参数
+            buildSmoothBezierPathFromSegments(segments, reusablePath)
+            val avgRatio = segments.map { it.widthRatio }.average().toFloat().coerceIn(0.82f, 1.28f)
+            val layers = PaperCalligraphyStrokeSpec.computeWatercolorLayers(
+                baseWidthPx = baseWidthPx,
+                opacity = opacity,
+                averageWidthRatio = avgRatio,
+                profile = profile,
             )
-            drawPath(
-                path = reusablePath,
-                color = baseColor.copy(alpha = (opacity * 0.48f).coerceIn(0.03f, 0.60f)),
-                style = Stroke(
-                    width = baseWidthPx * 1.12f,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round,
-                ),
-            )
-            drawPath(
-                path = reusablePath,
-                color = baseColor.copy(alpha = (opacity * 0.64f).coerceIn(0.04f, 0.75f)),
-                style = Stroke(
-                    width = baseWidthPx * 0.74f,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round,
-                ),
-            )
+            val wetEdgeTint = darkenColorForWetEdge(baseColor)
+            for (layer in layers) {
+                val layerColor = (if (layer.isWetEdge) wetEdgeTint else baseColor).copy(alpha = layer.alpha)
+                drawPath(
+                    path = reusablePath,
+                    color = layerColor,
+                    style = Stroke(
+                        width = layer.widthPx,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    ),
+                )
+            }
         }
 
         PaperBrushTool.ERASER -> {
-            // 橡皮擦：离屏图层精确擦除笔迹，零损底图照片
-            buildSmoothBezierPath(points, reusablePath)
+            // 橡皮擦：离屏图层柔和可控擦除，零损底图照片
+            buildSmoothBezierPathFromSegments(segments, reusablePath)
             drawPath(
                 path = reusablePath,
                 color = Color.Transparent,
@@ -1378,28 +1404,30 @@ private fun DrawScope.drawStrokePoints(
     }
 }
 
-private fun DrawScope.buildSmoothBezierPath(
-    points: List<JournalStrokePoint>,
+private fun DrawScope.buildSmoothBezierPathFromSegments(
+    segments: List<PaperBezierSegment>,
     outPath: Path,
 ) {
     outPath.reset()
-    val firstX = points[0].x * size.width
-    val firstY = points[0].y * size.height
-    outPath.moveTo(firstX, firstY)
-    if (points.size == 2) {
-        outPath.lineTo(points[1].x * size.width, points[1].y * size.height)
-        return
+    if (segments.isEmpty()) return
+    val first = segments[0]
+    outPath.moveTo(first.startX * size.width, first.startY * size.height)
+    for (seg in segments) {
+        outPath.quadraticTo(
+            seg.ctrlX * size.width,
+            seg.ctrlY * size.height,
+            seg.endX * size.width,
+            seg.endY * size.height,
+        )
     }
-    for (i in 1 until points.size - 1) {
-        val x0 = points[i].x * size.width
-        val y0 = points[i].y * size.height
-        val x1 = points[i + 1].x * size.width
-        val y1 = points[i + 1].y * size.height
-        outPath.quadraticTo(x0, y0, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f)
-    }
-    val last = points.last()
-    outPath.lineTo(last.x * size.width, last.y * size.height)
 }
+
+private fun darkenColorForWetEdge(color: Color): Color = Color(
+    red = (color.red * 0.80f).coerceIn(0f, 1f),
+    green = (color.green * 0.80f).coerceIn(0f, 1f),
+    blue = (color.blue * 0.80f).coerceIn(0f, 1f),
+    alpha = 1f,
+)
 
 /**
  * 面向首页 3D 博物馆画框的只读轻量 iOS Paper 手账叠层渲染器：
@@ -1631,9 +1659,6 @@ private sealed interface CachedJournalStrokeDrawCmd {
     data class FountainPen(
         val color: Color,
         val segments: List<CachedFountainSegment>,
-        val tailStart: Offset,
-        val tailEnd: Offset,
-        val tailWidthPx: Float,
     ) : CachedJournalStrokeDrawCmd
 
     data class Marker(
@@ -1651,14 +1676,14 @@ private sealed interface CachedJournalStrokeDrawCmd {
         val grainCenters: List<Offset>,
     ) : CachedJournalStrokeDrawCmd
 
+    data class CachedWatercolorLayer(
+        val color: Color,
+        val stroke: Stroke,
+    )
+
     data class Watercolor(
         val path: Path,
-        val outerColor: Color,
-        val outerStroke: Stroke,
-        val midColor: Color,
-        val midStroke: Stroke,
-        val innerColor: Color,
-        val innerStroke: Stroke,
+        val layers: List<CachedWatercolorLayer>,
     ) : CachedJournalStrokeDrawCmd
 
     data class Eraser(
@@ -1681,15 +1706,22 @@ private fun buildCachedStrokeDrawCommands(
     val maxStrokePx = budget.maxStrokeWidthPx
 
     for (stroke in strokes) {
-        val points = stroke.points
-        if (points.isEmpty()) continue
+        val geometry = PaperCalligraphyStrokeSpec.buildCalligraphyStrokeGeometry(stroke)
+        if (geometry.sanitizedPoints.isEmpty()) continue
 
-        val baseWidthPx = (minDim * stroke.baseWidthNormalized * budget.strokeWidthScale)
-            .coerceIn(minStrokePx, maxStrokePx)
+        val baseWidthPx = PaperCalligraphyStrokeSpec.computeEffectiveBaseWidthPx(
+            baseWidthNormalized = stroke.baseWidthNormalized,
+            weightMultiplier = stroke.weightMultiplier,
+            minDimPx = minDim,
+            scaleMultiplier = budget.strokeWidthScale,
+            minStrokePx = minStrokePx,
+            maxStrokePx = maxStrokePx,
+        )
         val baseColor = Color(stroke.colorArgb)
+        val profile = PaperCalligraphyStrokeSpec.profileFor(stroke.tool)
 
-        if (points.size == 1) {
-            val pt = points[0]
+        if (geometry.isSingleDot) {
+            val pt = geometry.sanitizedPoints[0]
             val radius = (baseWidthPx * pt.widthRatio * 0.5f).coerceAtLeast(0.75f)
             commands.add(
                 CachedJournalStrokeDrawCmd.SingleDot(
@@ -1703,29 +1735,24 @@ private fun buildCachedStrokeDrawCommands(
             continue
         }
 
+        val segments = geometry.segments
         when (stroke.tool) {
             PaperBrushTool.FOUNTAIN_PEN -> {
                 val inkColor = baseColor.copy(alpha = stroke.opacity)
-                val segments = ArrayList<CachedFountainSegment>(points.size - 1)
-                var prevMidX = points[0].x * w
-                var prevMidY = points[0].y * h
-                for (i in 1 until points.size) {
-                    val pPrev = points[i - 1]
-                    val pCurr = points[i]
-                    val x0 = pPrev.x * w
-                    val y0 = pPrev.y * h
-                    val x1 = pCurr.x * w
-                    val y1 = pCurr.y * h
-                    val midX = (x0 + x1) * 0.5f
-                    val midY = (y0 + y1) * 0.5f
-
+                val cachedSegments = ArrayList<CachedFountainSegment>(segments.size)
+                for (seg in segments) {
                     val segPath = Path().apply {
-                        moveTo(prevMidX, prevMidY)
-                        quadraticTo(x0, y0, midX, midY)
+                        moveTo(seg.startX * w, seg.startY * h)
+                        quadraticTo(
+                            seg.ctrlX * w,
+                            seg.ctrlY * h,
+                            seg.endX * w,
+                            seg.endY * h,
+                        )
                     }
-                    val segWidth = (baseWidthPx * ((pPrev.widthRatio + pCurr.widthRatio) * 0.5f))
+                    val segWidth = (baseWidthPx * seg.widthRatio)
                         .coerceIn(minStrokePx, maxStrokePx)
-                    segments.add(
+                    cachedSegments.add(
                         CachedFountainSegment(
                             path = segPath,
                             stroke = Stroke(
@@ -1735,23 +1762,17 @@ private fun buildCachedStrokeDrawCommands(
                             ),
                         ),
                     )
-                    prevMidX = midX
-                    prevMidY = midY
                 }
-                val last = points.last()
                 commands.add(
                     CachedJournalStrokeDrawCmd.FountainPen(
                         color = inkColor,
-                        segments = segments,
-                        tailStart = Offset(prevMidX, prevMidY),
-                        tailEnd = Offset(last.x * w, last.y * h),
-                        tailWidthPx = (baseWidthPx * last.widthRatio).coerceIn(minStrokePx, maxStrokePx),
+                        segments = cachedSegments,
                     ),
                 )
             }
 
             PaperBrushTool.MARKER -> {
-                val path = createSmoothBezierPathForSize(points, w, h)
+                val path = createSmoothBezierPathFromSegments(segments, w, h)
                 commands.add(
                     CachedJournalStrokeDrawCmd.Marker(
                         path = path,
@@ -1766,17 +1787,27 @@ private fun buildCachedStrokeDrawCommands(
             }
 
             PaperBrushTool.PENCIL -> {
-                val path = createSmoothBezierPathForSize(points, w, h)
-                val baseStep = if (points.size > 160) 2 else 1
+                val path = createSmoothBezierPathFromSegments(segments, w, h)
+                val cleanPts = geometry.sanitizedPoints
+                val avgRatio = segments.map { it.widthRatio }.average().toFloat().coerceIn(0.70f, 1.25f)
+                val effectivePencilWidth = (baseWidthPx * avgRatio).coerceIn(minStrokePx, maxStrokePx)
+                val baseStep = if (cleanPts.size > 160) 2 else 1
                 val step = (baseStep * budget.pencilGrainStride).coerceAtLeast(1)
-                val grains = ArrayList<Offset>((points.size / step) + 1)
+                val density = if (budget.pencilGrainStride > 1) 1 else profile.grainDensity.coerceIn(1, 2)
+                val grains = ArrayList<Offset>(((cleanPts.size / step) + 1) * density)
                 var idx = 0
-                while (idx < points.size) {
-                    val p = points[idx]
-                    val hash = ((idx * 2654435761L) xor (p.timestampMs * 31L)).toInt()
-                    val jitterX = ((hash and 0xFF) / 255f - 0.5f) * baseWidthPx * 0.85f
-                    val jitterY = (((hash ushr 8) and 0xFF) / 255f - 0.5f) * baseWidthPx * 0.85f
-                    grains.add(Offset(p.x * w + jitterX, p.y * h + jitterY))
+                while (idx < cleanPts.size) {
+                    val p = cleanPts[idx]
+                    for (sub in 0 until density) {
+                        val (jitterX, jitterY) = PaperCalligraphyStrokeSpec.computePencilGrainOffset(
+                            pointIndex = idx,
+                            grainSubIndex = sub,
+                            timestampMs = p.timestampMs,
+                            baseWidthPx = effectivePencilWidth,
+                            profile = profile,
+                        )
+                        grains.add(Offset(p.x * w + jitterX, p.y * h + jitterY))
+                    }
                     idx += step
                 }
                 commands.add(
@@ -1784,46 +1815,47 @@ private fun buildCachedStrokeDrawCommands(
                         path = path,
                         coreColor = baseColor.copy(alpha = (stroke.opacity * 0.72f).coerceIn(0.05f, 1f)),
                         coreStroke = Stroke(
-                            width = baseWidthPx,
+                            width = effectivePencilWidth,
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round,
                         ),
-                        grainColor = baseColor.copy(alpha = (stroke.opacity * 0.36f).coerceIn(0.04f, 0.65f)),
-                        grainRadius = (baseWidthPx * 0.34f).coerceAtLeast(0.6f),
+                        grainColor = baseColor.copy(alpha = (stroke.opacity * profile.grainAlphaScale).coerceIn(0.04f, 0.65f)),
+                        grainRadius = (effectivePencilWidth * profile.grainRadiusRatio).coerceAtLeast(0.6f),
                         grainCenters = grains,
                     ),
                 )
             }
 
             PaperBrushTool.WATERCOLOR -> {
-                val path = createSmoothBezierPathForSize(points, w, h)
+                val path = createSmoothBezierPathFromSegments(segments, w, h)
+                val avgRatio = segments.map { it.widthRatio }.average().toFloat().coerceIn(0.82f, 1.28f)
+                val specLayers = PaperCalligraphyStrokeSpec.computeWatercolorLayers(
+                    baseWidthPx = baseWidthPx,
+                    opacity = stroke.opacity,
+                    averageWidthRatio = avgRatio,
+                    profile = profile,
+                )
+                val wetEdgeTint = darkenColorForWetEdge(baseColor)
+                val cachedLayers = specLayers.map { layer ->
+                    CachedJournalStrokeDrawCmd.CachedWatercolorLayer(
+                        color = (if (layer.isWetEdge) wetEdgeTint else baseColor).copy(alpha = layer.alpha),
+                        stroke = Stroke(
+                            width = layer.widthPx,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
+                }
                 commands.add(
                     CachedJournalStrokeDrawCmd.Watercolor(
                         path = path,
-                        outerColor = baseColor.copy(alpha = (stroke.opacity * 0.28f).coerceIn(0.02f, 0.45f)),
-                        outerStroke = Stroke(
-                            width = baseWidthPx * 1.52f,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                        ),
-                        midColor = baseColor.copy(alpha = (stroke.opacity * 0.48f).coerceIn(0.03f, 0.60f)),
-                        midStroke = Stroke(
-                            width = baseWidthPx * 1.12f,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                        ),
-                        innerColor = baseColor.copy(alpha = (stroke.opacity * 0.64f).coerceIn(0.04f, 0.75f)),
-                        innerStroke = Stroke(
-                            width = baseWidthPx * 0.74f,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                        ),
+                        layers = cachedLayers,
                     ),
                 )
             }
 
             PaperBrushTool.ERASER -> {
-                val path = createSmoothBezierPathForSize(points, w, h)
+                val path = createSmoothBezierPathFromSegments(segments, w, h)
                 commands.add(
                     CachedJournalStrokeDrawCmd.Eraser(
                         path = path,
@@ -1840,26 +1872,23 @@ private fun buildCachedStrokeDrawCommands(
     return commands
 }
 
-private fun createSmoothBezierPathForSize(
-    points: List<JournalStrokePoint>,
+private fun createSmoothBezierPathFromSegments(
+    segments: List<PaperBezierSegment>,
     widthPx: Float,
     heightPx: Float,
 ): Path {
     val path = Path()
-    path.moveTo(points[0].x * widthPx, points[0].y * heightPx)
-    if (points.size == 2) {
-        path.lineTo(points[1].x * widthPx, points[1].y * heightPx)
-        return path
+    if (segments.isEmpty()) return path
+    val first = segments[0]
+    path.moveTo(first.startX * widthPx, first.startY * heightPx)
+    for (seg in segments) {
+        path.quadraticTo(
+            seg.ctrlX * widthPx,
+            seg.ctrlY * heightPx,
+            seg.endX * widthPx,
+            seg.endY * heightPx,
+        )
     }
-    for (i in 1 until points.size - 1) {
-        val x0 = points[i].x * widthPx
-        val y0 = points[i].y * heightPx
-        val x1 = points[i + 1].x * widthPx
-        val y1 = points[i + 1].y * heightPx
-        path.quadraticTo(x0, y0, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f)
-    }
-    val last = points.last()
-    path.lineTo(last.x * widthPx, last.y * heightPx)
     return path
 }
 
@@ -1901,13 +1930,6 @@ private fun DrawScope.drawCachedStrokeCommand(cmd: CachedJournalStrokeDrawCmd) {
                     style = seg.stroke,
                 )
             }
-            drawLine(
-                color = cmd.color,
-                start = cmd.tailStart,
-                end = cmd.tailEnd,
-                strokeWidth = cmd.tailWidthPx,
-                cap = StrokeCap.Round,
-            )
         }
 
         is CachedJournalStrokeDrawCmd.Marker -> {
@@ -1934,9 +1956,9 @@ private fun DrawScope.drawCachedStrokeCommand(cmd: CachedJournalStrokeDrawCmd) {
         }
 
         is CachedJournalStrokeDrawCmd.Watercolor -> {
-            drawPath(path = cmd.path, color = cmd.outerColor, style = cmd.outerStroke)
-            drawPath(path = cmd.path, color = cmd.midColor, style = cmd.midStroke)
-            drawPath(path = cmd.path, color = cmd.innerColor, style = cmd.innerStroke)
+            for (layer in cmd.layers) {
+                drawPath(path = cmd.path, color = layer.color, style = layer.stroke)
+            }
         }
 
         is CachedJournalStrokeDrawCmd.Eraser -> {
