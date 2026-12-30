@@ -2,7 +2,11 @@ package com.lifecamera.app.data
 
 import android.content.Context
 import com.lifecamera.app.ui.journal.PaperJournalDocument
+import com.lifecamera.app.ui.museum.PaperJournalMemoryCacheContract
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -13,12 +17,14 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 /**
- * iOS Paper 手账文档原子持久化存储（按 `photoId` 独立落盘至应用私有目录）。
+ * iOS Paper 手账文档原子持久化存储与有界 LRU 内存缓存（按 `photoId` 独立落盘至应用私有目录）。
  *
- * 可靠性保障：
+ * 可靠性、一致性与零卡顿保障：
  * - 写入采用两阶段原子提交：同目录 `.tmp` 写入 -> `FileDescriptor.sync()` 刷盘 -> 原子 `Files.move` 重命名；
- * - 无对应文件时安全返回空文档 [PaperJournalDocument.empty]；
- * - 读取损坏、截断或非法 JSON 时自动安全自愈（返回空文档并静默清理损坏数据或等待下次覆写），绝不崩溃；
+ * - 内置线程安全有界 LRU 内存缓存（容量 [MAX_MEMORY_CACHE_ENTRIES] = 32）与单调递增 [journalRevision] 变更通知；
+ * - 详情页保存或删除成功后同步更新内存缓存并递增 [journalRevision]，首页 3D 画框毫秒级即时同步；
+ * - 提供非阻塞内存快查 [peekCachedDocument] 与异步加载 [loadDocumentCached]（严格在 `Dispatchers.IO` 读盘）；
+ * - 无对应文件时安全返回空文档 [PaperJournalDocument.empty]，读取损坏 JSON 自动自愈绝不崩溃；
  * - 文件名严格清洗，防御路径穿越（`..` / `/` / `\`）与控制字符注入。
  */
 object PaperJournalStorage {
@@ -27,14 +33,81 @@ object PaperJournalStorage {
     private const val FILE_EXTENSION: String = ".json"
     private const val TMP_SUFFIX: String = ".tmp"
 
+    /** 内存 LRU 缓存最大文档容量（默认 32 份）。 */
+    const val MAX_MEMORY_CACHE_ENTRIES: Int = PaperJournalMemoryCacheContract.DEFAULT_MAX_CACHE_ENTRIES
+
     private val json: Json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
         isLenient = false
     }
 
+    private val cacheLock = Any()
+
+    private val memoryLruCache = object : LinkedHashMap<String, PaperJournalDocument>(
+        MAX_MEMORY_CACHE_ENTRIES + 2,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, PaperJournalDocument>?,
+        ): Boolean = PaperJournalMemoryCacheContract.shouldEvictEldest(size, MAX_MEMORY_CACHE_ENTRIES)
+    }
+
+    private val _journalRevision = MutableStateFlow(0L)
+
+    /** 全局手账文档变更版本号（每次保存或删除落盘成功后单调递增）。 */
+    val journalRevision: StateFlow<Long> = _journalRevision.asStateFlow()
+
     /** 获取应用私有目录下的手账存储根目录。 */
     fun journalDirectory(context: Context): File = File(context.filesDir, JOURNAL_DIR_NAME)
+
+    private fun normalizeCacheKey(photoId: String): String = sanitizePhotoIdForFilename(photoId)
+
+    /**
+     * 非阻塞内存 LRU 快查（零磁盘 I/O，可安全在组合期初始化状态）。
+     * 命中返回缓存文档（含已知为空的负缓存文档），未命中返回 `null`。
+     */
+    fun peekCachedDocument(photoId: String): PaperJournalDocument? {
+        if (photoId.isBlank()) return null
+        val key = normalizeCacheKey(photoId)
+        return synchronized(cacheLock) {
+            memoryLruCache[key]
+        }
+    }
+
+    /** 将指定文档写入有界 LRU 内存缓存（线程安全）。 */
+    internal fun putCachedDocument(photoId: String, document: PaperJournalDocument) {
+        if (photoId.isBlank()) return
+        val key = normalizeCacheKey(photoId)
+        val cleanDoc = document.sanitized()
+        synchronized(cacheLock) {
+            memoryLruCache[key] = cleanDoc
+        }
+    }
+
+    /** 返回当前有界 LRU 内存缓存中的文档条目数（供单元测试校验容量上限）。 */
+    fun cachedEntryCount(): Int = synchronized(cacheLock) {
+        memoryLruCache.size
+    }
+
+    /** 清空有界 LRU 内存缓存（接入 `LifeCameraApplication` 低内存与修剪回调）。 */
+    fun clearMemoryCache() {
+        synchronized(cacheLock) {
+            memoryLruCache.clear()
+        }
+    }
+
+    private fun updateCacheAndBumpRevision(photoId: String, document: PaperJournalDocument) {
+        val key = normalizeCacheKey(photoId)
+        val cleanDoc = document.sanitized()
+        synchronized(cacheLock) {
+            if (photoId.isNotBlank()) {
+                memoryLruCache[key] = cleanDoc
+            }
+            _journalRevision.value = PaperJournalMemoryCacheContract.nextRevision(_journalRevision.value)
+        }
+    }
 
     /** 将任意 `photoId` 清洗为安全单层文件名，防御路径穿越与非法字符。 */
     fun sanitizePhotoIdForFilename(photoId: String): String {
@@ -81,18 +154,37 @@ object PaperJournalStorage {
     }
 
     /**
+     * 缓存优先同步加载（供 IO 线程与纯 JVM 单元测试验证 LRU 命中与回填行为）。
+     */
+    fun loadDocumentCachedSync(baseDir: File, photoId: String): PaperJournalDocument {
+        if (photoId.isBlank()) return PaperJournalDocument.empty(photoId)
+        peekCachedDocument(photoId)?.let { return it }
+        val loaded = loadDocumentSync(baseDir, photoId)
+        putCachedDocument(photoId, loaded)
+        return loaded
+    }
+
+    /**
      * 同步原子写入指定照片的手账文档（`.tmp` + `fsync` + `rename`）。
      * 若文档内笔迹、贴纸与文字便签全部为空则清理旧文件，避免残留空 JSON 垃圾。
+     * 落盘成功后同步更新有界 LRU 内存缓存并递增 [journalRevision]。
      */
     fun saveDocumentSync(baseDir: File, document: PaperJournalDocument): Boolean {
         val sanitizedDoc = document.sanitized()
         val targetFile = resolveDocumentFile(baseDir, sanitizedDoc.photoId)
         if (!sanitizedDoc.hasJournalContent) {
-            return if (targetFile.exists()) {
+            val deletedOrClean = if (targetFile.exists()) {
                 runCatching { targetFile.delete() }.getOrDefault(false)
             } else {
                 true
             }
+            if (deletedOrClean) {
+                updateCacheAndBumpRevision(
+                    photoId = sanitizedDoc.photoId,
+                    document = PaperJournalDocument.empty(sanitizedDoc.photoId),
+                )
+            }
+            return deletedOrClean
         }
         val parent = targetFile.absoluteFile.parentFile ?: return false
         val tmpFile = File(parent, "${targetFile.name}$TMP_SUFFIX")
@@ -108,6 +200,10 @@ object PaperJournalStorage {
                 fos.fd.sync()
             }
             atomicRename(tmpFile, targetFile)
+            updateCacheAndBumpRevision(
+                photoId = sanitizedDoc.photoId,
+                document = sanitizedDoc,
+            )
             true
         } catch (_: Throwable) {
             false
@@ -118,29 +214,62 @@ object PaperJournalStorage {
         }
     }
 
-    /** 同步删除指定照片的手账文件。 */
+    /**
+     * 同步删除指定照片的手账文件。
+     * 删除成功后同步将内存缓存更新为空文档并递增 [journalRevision]。
+     */
     fun deleteDocumentSync(baseDir: File, photoId: String): Boolean {
         val file = resolveDocumentFile(baseDir, photoId)
-        if (!file.exists()) return true
-        return runCatching { file.delete() }.getOrDefault(false)
+        val deletedOrMissing = if (!file.exists()) {
+            true
+        } else {
+            runCatching { file.delete() }.getOrDefault(false)
+        }
+        if (deletedOrMissing) {
+            updateCacheAndBumpRevision(
+                photoId = photoId,
+                document = PaperJournalDocument.empty(photoId),
+            )
+        }
+        return deletedOrMissing
     }
 
-    /** 异步在 `Dispatchers.IO` 加载手账文档（保持协程取消卫生）。 */
-    suspend fun loadDocument(context: Context, photoId: String): PaperJournalDocument =
-        withContext(Dispatchers.IO) {
-            loadDocumentSync(journalDirectory(context), photoId)
+    /**
+     * 缓存优先异步加载手账文档：
+     * - 命中内存 LRU 缓存时直接返回，零磁盘 I/O；
+     * - 未命中时严格在 `Dispatchers.IO` 读盘并回填至有界 LRU 缓存。
+     */
+    suspend fun loadDocumentCached(context: Context, photoId: String): PaperJournalDocument {
+        if (photoId.isBlank()) return PaperJournalDocument.empty(photoId)
+        peekCachedDocument(photoId)?.let { return it }
+        val appContext = context.applicationContext
+        val loaded = withContext(Dispatchers.IO) {
+            loadDocumentSync(journalDirectory(appContext), photoId)
         }
+        putCachedDocument(photoId, loaded)
+        return loaded
+    }
+
+    /** 异步在 `Dispatchers.IO` 加载手账文档并同步回填缓存（保持既有调用兼容与协程取消卫生）。 */
+    suspend fun loadDocument(context: Context, photoId: String): PaperJournalDocument {
+        val appContext = context.applicationContext
+        val loaded = withContext(Dispatchers.IO) {
+            loadDocumentSync(journalDirectory(appContext), photoId)
+        }
+        putCachedDocument(photoId, loaded)
+        return loaded
+    }
 
     /** 异步在 `Dispatchers.IO` 原子保存手账文档（保持协程取消卫生）。 */
     suspend fun saveDocument(context: Context, document: PaperJournalDocument): Boolean =
         withContext(Dispatchers.IO) {
-            saveDocumentSync(journalDirectory(context), document)
+            saveDocumentSync(journalDirectory(context.applicationContext), document)
         }
 
     /** 异步在 `Dispatchers.IO` 删除手账文档。 */
     suspend fun deleteDocument(context: Context, photoId: String): Boolean =
         withContext(Dispatchers.IO) {
-            deleteDocumentSync(journalDirectory(context), photoId)
+            deleteDocumentSync(journalDirectory(context.applicationContext), photoId)
         }
 
     private fun atomicRename(sourceTmp: File, destination: File) {

@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -96,6 +97,7 @@ import com.lifecamera.app.data.ExhibitUndoDeleteContract
 import com.lifecamera.app.data.GalleryScalabilityContract
 import com.lifecamera.app.data.ImageCacheBudgetContract
 import com.lifecamera.app.data.MemoryRecord
+import com.lifecamera.app.data.PaperJournalStorage
 import com.lifecamera.app.data.PendingExhibitDeletion
 import com.lifecamera.app.data.PhotoAmbientColorExtractor
 import com.lifecamera.app.data.PhotoRarity
@@ -173,6 +175,7 @@ fun MuseumGalleryScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
     val zeroFloatProvider = remember { { 0f } }
+    val journalRevision by PaperJournalStorage.journalRevision.collectAsState()
 
     // 连续时间轴按需驱动像素针显影、空态克制呼吸引导与稀有度微光点：
     // 1. 仅使用 mutableFloatStateOf + lambda provider，在绘制阶段读取，绝不在顶层触发整棵画廊树重组；
@@ -980,6 +983,25 @@ fun MuseumGalleryScreen(
                             val rarityDotAlpha = (1f - absDelta * 1.15f).coerceIn(0f, 1f)
                             val isDeveloping = record.id == developingRecordId && !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)
                             val isCenterSlot = slotIndex == centerSlot && absDelta < 0.28f
+                            val slotOffsetInt = slotIndex - centerSlot
+                            val shouldLoadJournal = MuseumFrameJournalPreviewContract.shouldLoadJournalDocumentForSlot(slotOffsetInt)
+                            var slotJournalDocument by remember(record.id) {
+                                mutableStateOf(PaperJournalStorage.peekCachedDocument(record.id))
+                            }
+                            LaunchedEffect(record.id, journalRevision, shouldLoadJournal) {
+                                if (!shouldLoadJournal) return@LaunchedEffect
+                                val cached = PaperJournalStorage.peekCachedDocument(record.id)
+                                if (cached != null) {
+                                    slotJournalDocument = cached
+                                    return@LaunchedEffect
+                                }
+                                slotJournalDocument = PaperJournalStorage.loadDocumentCached(context, record.id)
+                            }
+                            val showJournalOverlay = MuseumFrameJournalPreviewContract.shouldRenderJournalOverlayInFrame(
+                                document = slotJournalDocument,
+                                slotOffset = slotOffsetInt,
+                                isDeveloping = isDeveloping,
+                            )
                             val cardAccessibilityDesc = remember(
                                 slotIndex,
                                 memories.size,
@@ -1118,6 +1140,8 @@ fun MuseumGalleryScreen(
                                         tiltYProvider = if (isCenterSlot) tiltYProvider else zeroFloatProvider,
                                         developTimeSecondsProvider = if (isCenterSlot) timeSecondsProvider else zeroFloatProvider,
                                         isCenterSlot = isCenterSlot,
+                                        journalDocument = slotJournalDocument,
+                                        showJournalOverlay = showJournalOverlay,
                                     )
                                 }
 

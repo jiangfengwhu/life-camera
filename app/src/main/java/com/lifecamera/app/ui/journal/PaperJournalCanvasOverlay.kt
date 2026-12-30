@@ -14,6 +14,8 @@ import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -67,6 +69,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lifecamera.app.ui.museum.FrameJournalPreviewBudget
+import com.lifecamera.app.ui.museum.MuseumFrameJournalPreviewContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlin.math.PI
 import kotlin.math.abs
@@ -965,6 +969,7 @@ private fun StickerVectorCanvas(
     sticker: JournalStickerItem,
     defaultDateLabel: String,
     modifier: Modifier = Modifier,
+    fontScaleFactor: Float = 1.0f,
 ) {
     val baseColor = Color(sticker.colorArgb)
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -1142,13 +1147,18 @@ private fun StickerVectorCanvas(
 
         if (sticker.kind == JournalStickerKind.DATE_STAMP) {
             val stampText = sticker.label.ifBlank { defaultDateLabel.ifBlank { "2026.12.30" } }
+            val safeFontScale = if (fontScaleFactor.isFinite() && fontScaleFactor > 0f) {
+                fontScaleFactor.coerceIn(0.35f, 1.5f)
+            } else {
+                1.0f
+            }
             Text(
                 text = stampText,
                 color = baseColor.copy(alpha = 0.92f),
                 style = TextStyle(
                     fontFamily = LifeFonts.TechMono,
-                    fontSize = (11f * sticker.scale).coerceIn(8f, 24f).sp,
-                    letterSpacing = 1.sp,
+                    fontSize = (11f * sticker.scale * safeFontScale).coerceIn(5.5f, 24f).sp,
+                    letterSpacing = (1f * safeFontScale).sp,
                 ),
                 maxLines = 1,
             )
@@ -1389,4 +1399,553 @@ private fun DrawScope.buildSmoothBezierPath(
     }
     val last = points.last()
     outPath.lineTo(last.x * size.width, last.y * size.height)
+}
+
+/**
+ * 面向首页 3D 博物馆画框的只读轻量 iOS Paper 手账叠层渲染器：
+ * - 零手势监听、零交互态、零选中框与零编辑控件，彻底避免干扰 3D 扇形卡组滑动与点击；
+ * - 使用 `Modifier.drawWithCache` 预构建并缓存全部静态笔迹路径（钢笔/马克笔/铅笔/水彩/橡皮擦离屏合成），
+ *   3D 翻页与陀螺仪微倾角重绘期间零每帧 `Path` 分配；
+ * - 根据画框内窗物理尺寸自动通过 [MuseumFrameJournalPreviewContract.computeFrameJournalPreviewBudget]
+ *   等比缩放笔迹粗细边界、6 种贴纸/和纸胶带与 3 种字体文字便签。
+ */
+@Composable
+fun PaperJournalReadOnlyOverlay(
+    document: PaperJournalDocument,
+    modifier: Modifier = Modifier,
+    defaultDateLabel: String = "",
+) {
+    if (!document.hasJournalContent) return
+
+    val density = LocalDensity.current
+    val strokesState = rememberUpdatedState(document.strokes)
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val canvasW = with(density) { maxWidth.toPx() }
+        val canvasH = with(density) { maxHeight.toPx() }
+        val previewBudget = remember(canvasW, canvasH, density.density) {
+            MuseumFrameJournalPreviewContract.computeFrameJournalPreviewBudget(
+                innerWidthPx = canvasW,
+                innerHeightPx = canvasH,
+                density = density.density,
+            )
+        }
+        if (!previewBudget.isRenderable) return@BoxWithConstraints
+
+        // 1. 静态手绘笔迹离屏合成层（仅存在笔迹时启用离屏缓冲 + drawWithCache 零每帧 Path 分配）
+        if (document.strokes.isNotEmpty()) {
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        compositingStrategy = CompositingStrategy.Offscreen
+                    }
+                    .drawWithCache {
+                        val currentStrokes = strokesState.value
+                        val drawBudget = MuseumFrameJournalPreviewContract.computeFrameJournalPreviewBudget(
+                            innerWidthPx = size.width,
+                            innerHeightPx = size.height,
+                            density = this.density,
+                        )
+                        val cachedCommands = if (drawBudget.isRenderable) {
+                            buildCachedStrokeDrawCommands(
+                                strokes = currentStrokes,
+                                canvasSize = size,
+                                budget = drawBudget,
+                            )
+                        } else {
+                            emptyList()
+                        }
+                        onDrawBehind {
+                            for (cmd in cachedCommands) {
+                                drawCachedStrokeCommand(cmd)
+                            }
+                        }
+                    },
+            )
+        }
+
+        // 2. 只读非破坏性 6 种贴纸/和纸胶带图层
+        if (document.stickers.isNotEmpty()) {
+            val minDimPx = previewBudget.minDimensionPx
+            for (sticker in document.stickers) {
+                key(sticker.id) {
+                    ReadOnlyStickerLayerItem(
+                        sticker = sticker,
+                        canvasWidthPx = previewBudget.innerWidthPx,
+                        canvasHeightPx = previewBudget.innerHeightPx,
+                        minDimPx = minDimPx,
+                        defaultDateLabel = defaultDateLabel,
+                        fontScaleFactor = previewBudget.stickerScaleMultiplier,
+                    )
+                }
+            }
+        }
+
+        // 3. 只读自由排版 3 种字体文字便签图层
+        if (document.textNotes.isNotEmpty()) {
+            val minDimPx = previewBudget.minDimensionPx
+            for (note in document.textNotes) {
+                key(note.id) {
+                    ReadOnlyTextNoteLayerItem(
+                        note = note,
+                        canvasWidthPx = previewBudget.innerWidthPx,
+                        canvasHeightPx = previewBudget.innerHeightPx,
+                        minDimPx = minDimPx,
+                        scaleFactor = previewBudget.textNoteScaleMultiplier,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadOnlyStickerLayerItem(
+    sticker: JournalStickerItem,
+    canvasWidthPx: Float,
+    canvasHeightPx: Float,
+    minDimPx: Float,
+    defaultDateLabel: String,
+    fontScaleFactor: Float,
+) {
+    val density = LocalDensity.current
+    val (baseW, baseH) = PaperJournalStickerAndExportContract.computeStickerSizePx(
+        kind = sticker.kind,
+        canvasMinDimensionPx = minDimPx,
+        scale = sticker.scale,
+    )
+    val centerX = sticker.x * canvasWidthPx
+    val centerY = sticker.y * canvasHeightPx
+    val effectiveRotation = PaperJournalStickerAndExportContract.sanitizeRotationDeg(sticker.rotationDeg)
+
+    Box(
+        modifier = Modifier
+            .offset {
+                IntOffset(
+                    x = (centerX - baseW * 0.5f).roundToInt(),
+                    y = (centerY - baseH * 0.5f).roundToInt(),
+                )
+            }
+            .size(
+                width = with(density) { baseW.toDp() },
+                height = with(density) { baseH.toDp() },
+            )
+            .graphicsLayer {
+                transformOrigin = TransformOrigin.Center
+                rotationZ = effectiveRotation
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        StickerVectorCanvas(
+            sticker = sticker,
+            defaultDateLabel = defaultDateLabel,
+            fontScaleFactor = fontScaleFactor,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@Composable
+private fun ReadOnlyTextNoteLayerItem(
+    note: JournalTextNoteItem,
+    canvasWidthPx: Float,
+    canvasHeightPx: Float,
+    minDimPx: Float,
+    scaleFactor: Float,
+) {
+    val density = LocalDensity.current
+    var measuredSizePx by remember { mutableStateOf(IntSize.Zero) }
+
+    val fontSizePx = PaperJournalStickerAndExportContract.computeTextNoteFontSizePx(
+        canvasMinDimensionPx = minDimPx,
+        scale = note.scale,
+    )
+    val fontSizeSp = with(density) { fontSizePx.toSp() }
+    val textColor = Color(note.colorArgb)
+    val isDarkInk = textColor.luminance() < 0.36f
+    val pillColor = if (isDarkInk) Color(0xD6F5EFE4) else Color(0x760C0D12)
+    val fontFamily = remember(note.fontStyle) { resolveComposeFontFamily(note.fontStyle) }
+    val maxWidthDp = with(density) { (canvasWidthPx * 0.78f).coerceAtLeast(64f).toDp() }
+    val safeScale = scaleFactor.coerceIn(0.35f, 1.25f)
+    val noteCornerDp = (8f * safeScale).coerceIn(3f, 8f).dp
+    val padHorizontalDp = (12f * safeScale).coerceIn(4f, 12f).dp
+    val padVerticalDp = (7f * safeScale).coerceIn(2.5f, 7f).dp
+    val minWidthDp = (48f * safeScale).coerceIn(20f, 48f).dp
+
+    val centerX = note.x * canvasWidthPx
+    val centerY = note.y * canvasHeightPx
+    val effectiveRotation = PaperJournalStickerAndExportContract.sanitizeRotationDeg(note.rotationDeg)
+
+    Box(
+        modifier = Modifier
+            .onSizeChanged { measuredSizePx = it }
+            .offset {
+                IntOffset(
+                    x = (centerX - measuredSizePx.width * 0.5f).roundToInt(),
+                    y = (centerY - measuredSizePx.height * 0.5f).roundToInt(),
+                )
+            }
+            .graphicsLayer {
+                transformOrigin = TransformOrigin.Center
+                rotationZ = effectiveRotation
+            }
+            .widthIn(min = minWidthDp, max = maxWidthDp)
+            .clip(RoundedCornerShape(noteCornerDp))
+            .background(pillColor)
+            .padding(horizontal = padHorizontalDp, vertical = padVerticalDp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = note.text,
+            color = textColor,
+            style = TextStyle(
+                fontFamily = fontFamily,
+                fontSize = fontSizeSp,
+                lineHeight = (fontSizeSp.value * 1.24f).sp,
+                textAlign = TextAlign.Center,
+                shadow = Shadow(
+                    color = Color(0x80000000),
+                    offset = Offset(0f, 1.5f * safeScale),
+                    blurRadius = (4f * safeScale).coerceAtLeast(1f),
+                ),
+            ),
+        )
+    }
+}
+
+private data class CachedFountainSegment(
+    val path: Path,
+    val stroke: Stroke,
+)
+
+private sealed interface CachedJournalStrokeDrawCmd {
+    data class SingleDot(
+        val tool: PaperBrushTool,
+        val baseColor: Color,
+        val opacity: Float,
+        val center: Offset,
+        val radius: Float,
+    ) : CachedJournalStrokeDrawCmd
+
+    data class FountainPen(
+        val color: Color,
+        val segments: List<CachedFountainSegment>,
+        val tailStart: Offset,
+        val tailEnd: Offset,
+        val tailWidthPx: Float,
+    ) : CachedJournalStrokeDrawCmd
+
+    data class Marker(
+        val path: Path,
+        val color: Color,
+        val stroke: Stroke,
+    ) : CachedJournalStrokeDrawCmd
+
+    data class Pencil(
+        val path: Path,
+        val coreColor: Color,
+        val coreStroke: Stroke,
+        val grainColor: Color,
+        val grainRadius: Float,
+        val grainCenters: List<Offset>,
+    ) : CachedJournalStrokeDrawCmd
+
+    data class Watercolor(
+        val path: Path,
+        val outerColor: Color,
+        val outerStroke: Stroke,
+        val midColor: Color,
+        val midStroke: Stroke,
+        val innerColor: Color,
+        val innerStroke: Stroke,
+    ) : CachedJournalStrokeDrawCmd
+
+    data class Eraser(
+        val path: Path,
+        val stroke: Stroke,
+    ) : CachedJournalStrokeDrawCmd
+}
+
+private fun buildCachedStrokeDrawCommands(
+    strokes: List<JournalStroke>,
+    canvasSize: Size,
+    budget: FrameJournalPreviewBudget,
+): List<CachedJournalStrokeDrawCmd> {
+    if (strokes.isEmpty() || !budget.isRenderable) return emptyList()
+    val commands = ArrayList<CachedJournalStrokeDrawCmd>(strokes.size)
+    val w = canvasSize.width
+    val h = canvasSize.height
+    val minDim = budget.minDimensionPx
+    val minStrokePx = budget.minStrokeWidthPx
+    val maxStrokePx = budget.maxStrokeWidthPx
+
+    for (stroke in strokes) {
+        val points = stroke.points
+        if (points.isEmpty()) continue
+
+        val baseWidthPx = (minDim * stroke.baseWidthNormalized * budget.strokeWidthScale)
+            .coerceIn(minStrokePx, maxStrokePx)
+        val baseColor = Color(stroke.colorArgb)
+
+        if (points.size == 1) {
+            val pt = points[0]
+            val radius = (baseWidthPx * pt.widthRatio * 0.5f).coerceAtLeast(0.75f)
+            commands.add(
+                CachedJournalStrokeDrawCmd.SingleDot(
+                    tool = stroke.tool,
+                    baseColor = baseColor,
+                    opacity = stroke.opacity,
+                    center = Offset(pt.x * w, pt.y * h),
+                    radius = radius,
+                ),
+            )
+            continue
+        }
+
+        when (stroke.tool) {
+            PaperBrushTool.FOUNTAIN_PEN -> {
+                val inkColor = baseColor.copy(alpha = stroke.opacity)
+                val segments = ArrayList<CachedFountainSegment>(points.size - 1)
+                var prevMidX = points[0].x * w
+                var prevMidY = points[0].y * h
+                for (i in 1 until points.size) {
+                    val pPrev = points[i - 1]
+                    val pCurr = points[i]
+                    val x0 = pPrev.x * w
+                    val y0 = pPrev.y * h
+                    val x1 = pCurr.x * w
+                    val y1 = pCurr.y * h
+                    val midX = (x0 + x1) * 0.5f
+                    val midY = (y0 + y1) * 0.5f
+
+                    val segPath = Path().apply {
+                        moveTo(prevMidX, prevMidY)
+                        quadraticTo(x0, y0, midX, midY)
+                    }
+                    val segWidth = (baseWidthPx * ((pPrev.widthRatio + pCurr.widthRatio) * 0.5f))
+                        .coerceIn(minStrokePx, maxStrokePx)
+                    segments.add(
+                        CachedFountainSegment(
+                            path = segPath,
+                            stroke = Stroke(
+                                width = segWidth,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round,
+                            ),
+                        ),
+                    )
+                    prevMidX = midX
+                    prevMidY = midY
+                }
+                val last = points.last()
+                commands.add(
+                    CachedJournalStrokeDrawCmd.FountainPen(
+                        color = inkColor,
+                        segments = segments,
+                        tailStart = Offset(prevMidX, prevMidY),
+                        tailEnd = Offset(last.x * w, last.y * h),
+                        tailWidthPx = (baseWidthPx * last.widthRatio).coerceIn(minStrokePx, maxStrokePx),
+                    ),
+                )
+            }
+
+            PaperBrushTool.MARKER -> {
+                val path = createSmoothBezierPathForSize(points, w, h)
+                commands.add(
+                    CachedJournalStrokeDrawCmd.Marker(
+                        path = path,
+                        color = baseColor.copy(alpha = stroke.opacity),
+                        stroke = Stroke(
+                            width = baseWidthPx,
+                            cap = StrokeCap.Square,
+                            join = StrokeJoin.Round,
+                        ),
+                    ),
+                )
+            }
+
+            PaperBrushTool.PENCIL -> {
+                val path = createSmoothBezierPathForSize(points, w, h)
+                val baseStep = if (points.size > 160) 2 else 1
+                val step = (baseStep * budget.pencilGrainStride).coerceAtLeast(1)
+                val grains = ArrayList<Offset>((points.size / step) + 1)
+                var idx = 0
+                while (idx < points.size) {
+                    val p = points[idx]
+                    val hash = ((idx * 2654435761L) xor (p.timestampMs * 31L)).toInt()
+                    val jitterX = ((hash and 0xFF) / 255f - 0.5f) * baseWidthPx * 0.85f
+                    val jitterY = (((hash ushr 8) and 0xFF) / 255f - 0.5f) * baseWidthPx * 0.85f
+                    grains.add(Offset(p.x * w + jitterX, p.y * h + jitterY))
+                    idx += step
+                }
+                commands.add(
+                    CachedJournalStrokeDrawCmd.Pencil(
+                        path = path,
+                        coreColor = baseColor.copy(alpha = (stroke.opacity * 0.72f).coerceIn(0.05f, 1f)),
+                        coreStroke = Stroke(
+                            width = baseWidthPx,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                        grainColor = baseColor.copy(alpha = (stroke.opacity * 0.36f).coerceIn(0.04f, 0.65f)),
+                        grainRadius = (baseWidthPx * 0.34f).coerceAtLeast(0.6f),
+                        grainCenters = grains,
+                    ),
+                )
+            }
+
+            PaperBrushTool.WATERCOLOR -> {
+                val path = createSmoothBezierPathForSize(points, w, h)
+                commands.add(
+                    CachedJournalStrokeDrawCmd.Watercolor(
+                        path = path,
+                        outerColor = baseColor.copy(alpha = (stroke.opacity * 0.28f).coerceIn(0.02f, 0.45f)),
+                        outerStroke = Stroke(
+                            width = baseWidthPx * 1.52f,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                        midColor = baseColor.copy(alpha = (stroke.opacity * 0.48f).coerceIn(0.03f, 0.60f)),
+                        midStroke = Stroke(
+                            width = baseWidthPx * 1.12f,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                        innerColor = baseColor.copy(alpha = (stroke.opacity * 0.64f).coerceIn(0.04f, 0.75f)),
+                        innerStroke = Stroke(
+                            width = baseWidthPx * 0.74f,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    ),
+                )
+            }
+
+            PaperBrushTool.ERASER -> {
+                val path = createSmoothBezierPathForSize(points, w, h)
+                commands.add(
+                    CachedJournalStrokeDrawCmd.Eraser(
+                        path = path,
+                        stroke = Stroke(
+                            width = baseWidthPx,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    ),
+                )
+            }
+        }
+    }
+    return commands
+}
+
+private fun createSmoothBezierPathForSize(
+    points: List<JournalStrokePoint>,
+    widthPx: Float,
+    heightPx: Float,
+): Path {
+    val path = Path()
+    path.moveTo(points[0].x * widthPx, points[0].y * heightPx)
+    if (points.size == 2) {
+        path.lineTo(points[1].x * widthPx, points[1].y * heightPx)
+        return path
+    }
+    for (i in 1 until points.size - 1) {
+        val x0 = points[i].x * widthPx
+        val y0 = points[i].y * heightPx
+        val x1 = points[i + 1].x * widthPx
+        val y1 = points[i + 1].y * heightPx
+        path.quadraticTo(x0, y0, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f)
+    }
+    val last = points.last()
+    path.lineTo(last.x * widthPx, last.y * heightPx)
+    return path
+}
+
+private fun DrawScope.drawCachedStrokeCommand(cmd: CachedJournalStrokeDrawCmd) {
+    when (cmd) {
+        is CachedJournalStrokeDrawCmd.SingleDot -> {
+            when (cmd.tool) {
+                PaperBrushTool.ERASER -> drawCircle(
+                    color = Color.Transparent,
+                    radius = cmd.radius,
+                    center = cmd.center,
+                    blendMode = BlendMode.Clear,
+                )
+                PaperBrushTool.WATERCOLOR -> {
+                    drawCircle(
+                        color = cmd.baseColor.copy(alpha = (cmd.opacity * 0.35f).coerceIn(0.02f, 1f)),
+                        radius = cmd.radius * 1.45f,
+                        center = cmd.center,
+                    )
+                    drawCircle(
+                        color = cmd.baseColor.copy(alpha = (cmd.opacity * 0.65f).coerceIn(0.02f, 1f)),
+                        radius = cmd.radius * 0.90f,
+                        center = cmd.center,
+                    )
+                }
+                else -> drawCircle(
+                    color = cmd.baseColor.copy(alpha = cmd.opacity),
+                    radius = cmd.radius,
+                    center = cmd.center,
+                )
+            }
+        }
+
+        is CachedJournalStrokeDrawCmd.FountainPen -> {
+            for (seg in cmd.segments) {
+                drawPath(
+                    path = seg.path,
+                    color = cmd.color,
+                    style = seg.stroke,
+                )
+            }
+            drawLine(
+                color = cmd.color,
+                start = cmd.tailStart,
+                end = cmd.tailEnd,
+                strokeWidth = cmd.tailWidthPx,
+                cap = StrokeCap.Round,
+            )
+        }
+
+        is CachedJournalStrokeDrawCmd.Marker -> {
+            drawPath(
+                path = cmd.path,
+                color = cmd.color,
+                style = cmd.stroke,
+            )
+        }
+
+        is CachedJournalStrokeDrawCmd.Pencil -> {
+            drawPath(
+                path = cmd.path,
+                color = cmd.coreColor,
+                style = cmd.coreStroke,
+            )
+            for (pt in cmd.grainCenters) {
+                drawCircle(
+                    color = cmd.grainColor,
+                    radius = cmd.grainRadius,
+                    center = pt,
+                )
+            }
+        }
+
+        is CachedJournalStrokeDrawCmd.Watercolor -> {
+            drawPath(path = cmd.path, color = cmd.outerColor, style = cmd.outerStroke)
+            drawPath(path = cmd.path, color = cmd.midColor, style = cmd.midStroke)
+            drawPath(path = cmd.path, color = cmd.innerColor, style = cmd.innerStroke)
+        }
+
+        is CachedJournalStrokeDrawCmd.Eraser -> {
+            drawPath(
+                path = cmd.path,
+                color = Color.Transparent,
+                style = cmd.stroke,
+                blendMode = BlendMode.Clear,
+            )
+        }
+    }
 }
