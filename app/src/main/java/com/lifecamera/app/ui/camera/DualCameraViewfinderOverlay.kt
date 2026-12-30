@@ -428,6 +428,7 @@ internal fun DualSecondaryPipWindow(
     onAnchorCommitted: (PipAnchor) -> Unit,
     onPipBoundsInRootChanged: (Rect) -> Unit,
     modifier: Modifier = Modifier,
+    aspectRatio: CameraAspectRatio = CameraAspectRatioContract.DEFAULT_PRO_RATIO,
     filmRenderEffectProvider: () -> RenderEffect? = { null },
 ) {
     val density = LocalDensity.current
@@ -441,27 +442,50 @@ internal fun DualSecondaryPipWindow(
         )
     }
 
-    val targetRect = remember(shape, anchor, containerWidthPx, containerHeightPx, safeTopPx, safeBottomPx, safeSidePx) {
-        DualCameraContract.computePipRect(
-            shape = shape,
-            anchor = anchor,
-            containerWidth = containerWidthPx,
-            containerHeight = containerHeightPx,
-            safeTop = safeTopPx,
-            safeBottom = safeBottomPx,
-            safeSide = safeSidePx,
+    val framingBounds = remember(
+        shape,
+        currentCorner,
+        aspectRatio,
+        containerWidthPx,
+        containerHeightPx,
+        safeTopPx,
+        safeBottomPx,
+        safeSidePx,
+    ) {
+        CameraOpticalFramingCraftContract.computePipBoundsForAspectRatio(
+            viewfinderWidthPx = containerWidthPx,
+            viewfinderHeightPx = containerHeightPx,
+            pipCorner = currentCorner,
+            pipShape = shape,
+            safeStartPx = safeSidePx,
+            safeEndPx = safeSidePx,
+            safeTopPx = safeTopPx,
+            safeBottomPx = safeBottomPx,
         )
     }
-    val pipBounds = remember(containerWidthPx, containerHeightPx, targetRect.width, targetRect.height, safeTopPx, safeBottomPx, safeSidePx) {
+    val targetRect = framingBounds.safeRect
+    val pipBounds = remember(
+        containerWidthPx,
+        containerHeightPx,
+        targetRect.width,
+        targetRect.height,
+        framingBounds.bounds,
+        safeTopPx,
+        safeBottomPx,
+        safeSidePx,
+    ) {
+        val effSide = safeSidePx.coerceAtMost(containerWidthPx * 0.35f)
+        val effTop = safeTopPx.coerceAtMost(containerHeightPx * 0.35f)
+        val effBottom = safeBottomPx.coerceAtMost(containerHeightPx * 0.35f)
         DualPipPhysicsContract.computePipBounds(
             containerWidthPx = containerWidthPx,
             containerHeightPx = containerHeightPx,
             pipWidthPx = targetRect.width,
             pipHeightPx = targetRect.height,
-            safeStartPx = safeSidePx,
-            safeEndPx = safeSidePx,
-            safeTopPx = safeTopPx,
-            safeBottomPx = safeBottomPx,
+            safeStartPx = effSide,
+            safeEndPx = effSide,
+            safeTopPx = effTop,
+            safeBottomPx = effBottom,
         )
     }
     val (targetX, targetY) = remember(currentCorner, pipBounds) {
@@ -531,9 +555,20 @@ internal fun DualSecondaryPipWindow(
         label = "pip_drag_tilt_y",
     )
 
-    // 锚点、形态或容器尺寸变化时以临界欠阻尼物理弹簧平滑落位
-    LaunchedEffect(targetX, targetY) {
+    // 锚点、形态、画幅比例或容器尺寸变化时先将越界偏移安全钳位，再以临界欠阻尼物理弹簧平滑落位
+    LaunchedEffect(targetX, targetY, pipBounds, aspectRatio) {
         if (!isDragging) {
+            val (clampedX, clampedY) = CameraOpticalFramingCraftContract.clampPipOffsetForNewAspect(
+                currentOffsetX = offsetX.value,
+                currentOffsetY = offsetY.value,
+                newBounds = pipBounds,
+            )
+            if (clampedX != offsetX.value) {
+                offsetX.snapTo(clampedX)
+            }
+            if (clampedY != offsetY.value) {
+                offsetY.snapTo(clampedY)
+            }
             launch {
                 offsetX.animateTo(
                     targetX,

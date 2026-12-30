@@ -352,6 +352,10 @@ class CameraHardwareSession(
     var manualFocusDiopters by mutableFloatStateOf(ManualFocusOpticsContract.mapNormalizedToDiopters(0.5f))
         private set
 
+    /** Pro 相机长按光学 AE/AF 持久锁定状态（对标 Halide Mark II / Leica LUX，由 [CameraOpticalFramingCraftContract] 驱动）。 */
+    var opticalAeAfLockState by mutableStateOf(OpticalAeAfLockState())
+        private set
+
     var hasCameraPermission by mutableStateOf(initialHasPermission)
     var cameraAvailable by mutableStateOf(true)
         private set
@@ -509,6 +513,13 @@ class CameraHardwareSession(
 
     /** 同框模式下主副画面一键互换（驱动物理弹簧动画并同步翻转主镜头朝向）。 */
     fun swapDualPrimarySecondary() {
+        if (CameraOpticalFramingCraftContract.shouldAutoUnlockOnLensOrModeChange(
+                state = opticalAeAfLockState,
+                lensChanged = true,
+            )
+        ) {
+            unlockAeAf(cancelHardwareFocus = true)
+        }
         useFrontCamera = !useFrontCamera
         dualSwapGeneration++
         if (boundOwner != CameraSurfaceOwner.NONE && hasCameraPermission) {
@@ -541,21 +552,51 @@ class CameraHardwareSession(
     /** 循环切换 Pico 随身相机画幅比例（1:1 → 3:4 → 4:3 → 16:9 → 1:1）。 */
     fun cyclePicoAspectRatio(): CameraAspectRatio {
         picoAspectRatio = CameraAspectRatioContract.nextRatio(picoAspectRatio)
+        if (CameraOpticalFramingCraftContract.shouldAutoUnlockOnLensOrModeChange(
+                state = opticalAeAfLockState,
+                aspectChanged = true,
+            )
+        ) {
+            unlockAeAf(cancelHardwareFocus = true)
+        }
         return picoAspectRatio
     }
 
     /** 循环切换 Pro 专业相机画幅比例（3:4 → 4:3 → 16:9 → 1:1 → 3:4）。 */
     fun cycleProAspectRatio(): CameraAspectRatio {
         proAspectRatio = CameraAspectRatioContract.nextRatio(proAspectRatio)
+        if (CameraOpticalFramingCraftContract.shouldAutoUnlockOnLensOrModeChange(
+                state = opticalAeAfLockState,
+                aspectChanged = true,
+            )
+        ) {
+            unlockAeAf(cancelHardwareFocus = true)
+        }
         return proAspectRatio
     }
 
     fun updatePicoAspectRatio(ratio: CameraAspectRatio) {
+        if (picoAspectRatio == ratio) return
         picoAspectRatio = ratio
+        if (CameraOpticalFramingCraftContract.shouldAutoUnlockOnLensOrModeChange(
+                state = opticalAeAfLockState,
+                aspectChanged = true,
+            )
+        ) {
+            unlockAeAf(cancelHardwareFocus = true)
+        }
     }
 
     fun updateProAspectRatio(ratio: CameraAspectRatio) {
+        if (proAspectRatio == ratio) return
         proAspectRatio = ratio
+        if (CameraOpticalFramingCraftContract.shouldAutoUnlockOnLensOrModeChange(
+                state = opticalAeAfLockState,
+                aspectChanged = true,
+            )
+        ) {
+            unlockAeAf(cancelHardwareFocus = true)
+        }
     }
 
     /**
@@ -601,6 +642,7 @@ class CameraHardwareSession(
             normalized = manualFocusNormalized,
             minFocusDiopters = manualFocusMinDiopters,
         )
+        unlockAeAf(cancelHardwareFocus = true)
         clearHardwareManualFocusOverride()
     }
 
@@ -688,6 +730,13 @@ class CameraHardwareSession(
     }
 
     fun toggleLens() {
+        if (CameraOpticalFramingCraftContract.shouldAutoUnlockOnLensOrModeChange(
+                state = opticalAeAfLockState,
+                lensChanged = true,
+            )
+        ) {
+            unlockAeAf(cancelHardwareFocus = true)
+        }
         useFrontCamera = !useFrontCamera
         if (boundOwner != CameraSurfaceOwner.NONE && hasCameraPermission) {
             beginLensSwitchHandoff(currentLensId())
@@ -854,6 +903,13 @@ class CameraHardwareSession(
 
     fun toggleManualMode() {
         isManualMode = !isManualMode
+        if (isManualMode && CameraOpticalFramingCraftContract.shouldAutoUnlockOnLensOrModeChange(
+                state = opticalAeAfLockState,
+                manualFocusEnabled = true,
+            )
+        ) {
+            unlockAeAf(cancelHardwareFocus = false)
+        }
         if (!isManualMode) {
             clearHardwareManualFocusOverride()
         }
@@ -1117,6 +1173,9 @@ class CameraHardwareSession(
         val safeNormY = if (normalizedY.isFinite()) normalizedY.coerceIn(0f, 1f) else 0.5f
         val safeW = if (surfaceWidth.isFinite() && surfaceWidth > 0f) surfaceWidth else 1f
         val safeH = if (surfaceHeight.isFinite() && surfaceHeight > 0f) surfaceHeight else 1f
+        if (opticalAeAfLockState.isLocked) {
+            opticalAeAfLockState = CameraOpticalFramingCraftContract.unlockAeAf(opticalAeAfLockState)
+        }
         clearHardwareManualFocusOverride()
         return runCatching {
             val point = meteringPointFactory.createPoint(safeNormX * safeW, safeNormY * safeH)
@@ -1129,6 +1188,63 @@ class CameraHardwareSession(
             cam.cameraControl.startFocusAndMetering(action)
             true
         }.getOrDefault(false)
+    }
+
+    /**
+     * Pro 相机长按光学 AE/AF 持久锁定（对标 Halide Mark II / Leica LUX）：
+     * - 归一化锚点严格经 [CameraOpticalFramingCraftContract.lockAeAf] 安全钳位至 `[0.06f, 0.94f]`；
+     * - 通过 CameraX `FocusMeteringAction.Builder(...).disableAutoCancel()` 启用长时 AE/AF 锁定；
+     * - 硬件未就绪时仍保持纯状态机一致且 `runCatching` 零崩溃兜底。
+     */
+    fun lockAeAf(
+        normalizedX: Float,
+        normalizedY: Float,
+        meteringPointFactory: MeteringPointFactory?,
+        surfaceWidth: Float = 1f,
+        surfaceHeight: Float = 1f,
+    ): OpticalAeAfLockState {
+        val nextLock = CameraOpticalFramingCraftContract.lockAeAf(
+            normalizedX = normalizedX,
+            normalizedY = normalizedY,
+            currentState = opticalAeAfLockState,
+        )
+        opticalAeAfLockState = nextLock
+        clearHardwareManualFocusOverride()
+        val cam = boundCamera
+        if (cam != null && meteringPointFactory != null) {
+            val safeW = if (surfaceWidth.isFinite() && surfaceWidth > 0f) surfaceWidth else 1f
+            val safeH = if (surfaceHeight.isFinite() && surfaceHeight > 0f) surfaceHeight else 1f
+            runCatching {
+                val point = meteringPointFactory.createPoint(
+                    nextLock.normalizedX * safeW,
+                    nextLock.normalizedY * safeH,
+                )
+                val action = FocusMeteringAction.Builder(
+                    point,
+                    FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE,
+                )
+                    .disableAutoCancel()
+                    .build()
+                cam.cameraControl.startFocusAndMetering(action)
+            }
+        }
+        return nextLock
+    }
+
+    /**
+     * 干净解除 Pro 相机光学 AE/AF 锁定并恢复自动连续测光对焦。
+     */
+    fun unlockAeAf(cancelHardwareFocus: Boolean = true): OpticalAeAfLockState {
+        val wasLocked = opticalAeAfLockState.isLocked
+        val nextState = CameraOpticalFramingCraftContract.unlockAeAf(opticalAeAfLockState)
+        opticalAeAfLockState = nextState
+        if (wasLocked && cancelHardwareFocus) {
+            val cam = boundCamera
+            if (cam != null) {
+                runCatching { cam.cameraControl.cancelFocusAndMetering() }
+            }
+        }
+        return nextState
     }
 
     fun focusAt(previewView: PreviewView, x: Float, y: Float) {
@@ -1589,6 +1705,9 @@ class CameraHardwareSession(
         boundOwner = CameraSurfaceOwner.NONE
         isCapturingDualStageTwo = false
         isPreviewStreaming = false
+        if (opticalAeAfLockState.isLocked) {
+            opticalAeAfLockState = CameraOpticalFramingCraftContract.unlockAeAf(opticalAeAfLockState)
+        }
         handoffState = CameraWarmupAndHandoffContract.settleToLive()
         runCatching { providerToUnbind?.unbindAll() }
         if (captureState != CameraCaptureState.IDLE) {
