@@ -497,6 +497,8 @@ fun MuseumArtworkFrame(
     )
     val latestBevelCoreHighlight by rememberUpdatedState(animatedBevelCoreHighlight)
     val latestBevelCoreShadow by rememberUpdatedState(animatedBevelCoreShadow)
+    val latestFrameStyle by rememberUpdatedState(frameStyle)
+    val latestRenderTier by rememberUpdatedState(renderTier)
 
     val resolvedWidthDp = explicitWidthDp ?: fittedGeometry?.widthDp?.takeIf { it > 0f }?.dp
     val widthModifier = if (resolvedWidthDp != null) {
@@ -1191,6 +1193,12 @@ fun MuseumArtworkFrame(
                             lightY = coupledLight.lightY,
                             enableDynamicLight = activeDynamicLight,
                         )
+                        val frameOptics = GalleryAmbientOpticsCohesionContract.resolveFrameOpticalResponse(
+                            frameStyle = latestFrameStyle,
+                            renderTier = latestRenderTier,
+                        )
+                        val bevelEdgeBoost = frameOptics.matBevelEdgeBoost
+                        val materialGrazingTint = Color(frameOptics.grazingHighlightArgb)
                         val adaptiveCoreHighlight = latestBevelCoreHighlight
                         val adaptiveCoreShadow = latestBevelCoreShadow
 
@@ -1204,23 +1212,32 @@ fun MuseumArtworkFrame(
                             color = bevelBacklitShade.copy(alpha = rabbetSpec.topBevelShadeAlpha),
                         )
 
-                        // 左/右 45° 斜切面（随顶光水平偏移微调棉纸受光层次）
+                        // 左/右 45° 斜切面（随顶光水平偏移与画框材质 3600K 光学响应微调棉纸受光层次）
                         drawPath(
                             path = leftCorePath,
-                            color = adaptiveCoreHighlight.copy(alpha = rabbetSpec.leftBevelLightAlpha * 0.62f),
+                            color = adaptiveCoreHighlight.copy(
+                                alpha = (rabbetSpec.leftBevelLightAlpha * 0.62f * bevelEdgeBoost).coerceIn(0f, 0.92f),
+                            ),
                         )
                         drawPath(
                             path = rightCorePath,
-                            color = adaptiveCoreHighlight.copy(alpha = rabbetSpec.rightBevelLightAlpha * 0.72f),
+                            color = adaptiveCoreHighlight.copy(
+                                alpha = (rabbetSpec.rightBevelLightAlpha * 0.72f * bevelEdgeBoost).coerceIn(0f, 0.92f),
+                            ),
                         )
 
-                        // 底部 45° 斜切面（朝上直迎顶部 3600K 轨道射灯 → 捕获暖白掠射高光，露出无酸棉纸切芯微亮边）
+                        // 底部 45° 斜切面（朝上直迎顶部 3600K 轨道射灯 → 捕获暖白掠射高光，并与画框材质镜面温色协同）
+                        val bottomHighlightAlpha = (rabbetSpec.bottomBevelHighlightAlpha * bevelEdgeBoost).coerceIn(0f, 0.96f)
                         drawPath(
                             path = bottomCorePath,
-                            color = bevelWarmHighlight.copy(alpha = rabbetSpec.bottomBevelHighlightAlpha),
+                            color = bevelWarmHighlight.copy(alpha = bottomHighlightAlpha),
+                        )
+                        drawPath(
+                            path = bottomCorePath,
+                            color = materialGrazingTint.copy(alpha = (bottomHighlightAlpha * 0.16f).coerceIn(0f, 0.18f)),
                         )
                         drawLine(
-                            color = Color(0xFFFFFBF2).copy(alpha = (rabbetSpec.bottomBevelHighlightAlpha * 0.85f).coerceIn(0f, 0.92f)),
+                            color = Color(0xFFFFFBF2).copy(alpha = (bottomHighlightAlpha * 0.85f).coerceIn(0f, 0.94f)),
                             start = Offset(innerL, innerB),
                             end = Offset(innerR, innerB),
                             strokeWidth = cornerStrokePx,
@@ -1450,11 +1467,17 @@ fun MuseumArtworkFrame(
                             }
 
                             // 4. 博物馆防眩光学玻璃（Tru Vue Optium 标杆）：
-                            // 中心完全通透无雾感，仅保留极克制（<= 0.065f）对角掠射反光与内槽玻璃边缘微光
-                            val skyGlareAlpha = glintSpec.primaryAlpha
-                                .coerceAtMost(MuseumLightingPhysicsContract.MAX_GLASS_GLINT_ALPHA)
-                            val thinGlareAlpha = glintSpec.secondaryAlpha
-                                .coerceAtMost(MuseumLightingPhysicsContract.MAX_GLASS_GLINT_ALPHA)
+                            // 中心完全通透无雾感，仅保留极克制（<= 0.065f）对角掠射反光与内槽玻璃边缘微光，
+                            // 并由 GalleryAmbientOpticsCohesionContract 统一协调三种画框材质在 3600K 顶光下的反射语汇
+                            val frameOptics = GalleryAmbientOpticsCohesionContract.resolveFrameOpticalResponse(
+                                frameStyle = latestFrameStyle,
+                                renderTier = latestRenderTier,
+                            )
+                            val glassScale = frameOptics.glassGlintCohesionScale
+                            val skyGlareAlpha = (glintSpec.primaryAlpha * glassScale)
+                                .coerceIn(0f, MuseumLightingPhysicsContract.MAX_GLASS_GLINT_ALPHA)
+                            val thinGlareAlpha = (glintSpec.secondaryAlpha * glassScale)
+                                .coerceIn(0f, MuseumLightingPhysicsContract.MAX_GLASS_GLINT_ALPHA)
                             val centerX = w * glintSpec.sweepFraction
                             val slantTan = tan(glintSpec.slantAngleDeg * PI / 180.0).toFloat()
                             val bandHalfW = w * 0.19f
@@ -1502,12 +1525,13 @@ fun MuseumArtworkFrame(
                                 ),
                             )
 
-                            // 5. 0.5dp 内槽玻璃精密倒角微光（顶/左冷月白光学边缘折射 + 底/右深影收口）
-                            val edgeSheenAlpha = glintSpec.edgeSheenAlpha
+                            // 5. 0.5dp 内槽玻璃精密倒角微光（与画框 3600K 掠射色温协同的光学边缘折射 + 底/右深影收口）
+                            val edgeSheenAlpha = (glintSpec.edgeSheenAlpha * glassScale).coerceIn(0f, 0.165f)
+                            val edgeSheenTint = Color(frameOptics.grazingHighlightArgb)
                             drawLine(
                                 brush = Brush.horizontalGradient(
                                     colors = listOf(
-                                        Color(0xFFF4F8FF).copy(alpha = edgeSheenAlpha),
+                                        edgeSheenTint.copy(alpha = edgeSheenAlpha),
                                         Color(0xFFE6F0FA).copy(alpha = edgeSheenAlpha * 0.42f),
                                         Color.Transparent,
                                     ),
@@ -1519,7 +1543,7 @@ fun MuseumArtworkFrame(
                             drawLine(
                                 brush = Brush.verticalGradient(
                                     colors = listOf(
-                                        Color(0xFFF4F8FF).copy(alpha = edgeSheenAlpha * 0.84f),
+                                        edgeSheenTint.copy(alpha = edgeSheenAlpha * 0.84f),
                                         Color(0xFFE6F0FA).copy(alpha = edgeSheenAlpha * 0.30f),
                                         Color.Transparent,
                                     ),

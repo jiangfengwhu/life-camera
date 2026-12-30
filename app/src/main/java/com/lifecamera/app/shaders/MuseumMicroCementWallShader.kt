@@ -18,12 +18,15 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import com.lifecamera.app.ui.museum.GalleryAmbientOpticsCohesionContract
+import com.lifecamera.app.ui.museum.GalleryWallTintBlendSpec
 import com.lifecamera.app.ui.museum.MicroCementWallMaterialSpec
 import com.lifecamera.app.ui.museum.MicroCementWallTextureCache
 import com.lifecamera.app.ui.museum.MicroCementWallTextureCacheContract
 import com.lifecamera.app.ui.museum.MuseumWallLightingContract
 import com.lifecamera.app.ui.museum.WallPhotoBounceTint
 import org.intellij.lang.annotations.Language
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -504,6 +507,7 @@ fun Modifier.museumMicroCementWallBackground(
     gyroTiltYProvider: (() -> Float)? = null,
     swipeOffsetProvider: (() -> Float)? = null,
     dimAmountProvider: (() -> Float)? = null,
+    wallTintBlendProvider: (() -> GalleryWallTintBlendSpec)? = null,
 ): Modifier = composed {
     val effectiveThermalGuard = isThermalGuard || materialSpec.isThermalGuard
     val safeSpotlight = if (spotlightIntensity.isFinite()) spotlightIntensity.coerceIn(0f, 1.35f) else 1.0f
@@ -587,19 +591,24 @@ fun Modifier.museumMicroCementWallBackground(
                 center = Offset(size.width * 0.50f, size.height * (safeFocusCenterY * 0.72f)),
                 radius = (size.maxDimension * 0.74f * safeFocusSpreadScale).coerceAtLeast(1f),
             )
-            val bounceOverlayBrush = if (safeBounceStrength > 0.0005f) {
+            val bounceCenter = Offset(size.width * 0.50f, size.height * (safeFocusCenterY + 0.03f))
+            val bounceRadius = (size.maxDimension * 0.56f * safeFocusSpreadScale).coerceAtLeast(1f)
+            val bounceOverlayBrush = if (wallTintBlendProvider == null && safeBounceStrength > 0.0005f) {
                 Brush.radialGradient(
                     colorStops = arrayOf(
                         0.00f to bounceColor.copy(alpha = safeBounceStrength),
                         0.55f to bounceColor.copy(alpha = safeBounceStrength * 0.45f),
                         1.00f to Color.Transparent,
                     ),
-                    center = Offset(size.width * 0.50f, size.height * (safeFocusCenterY + 0.03f)),
-                    radius = (size.maxDimension * 0.56f * safeFocusSpreadScale).coerceAtLeast(1f),
+                    center = bounceCenter,
+                    radius = bounceRadius,
                 )
             } else {
                 null
             }
+            var cachedDynamicTintArgb = 0
+            var cachedDynamicBounceWeight = -1f
+            var cachedDynamicBounceBrush: Brush? = null
 
             onDrawBehind {
                 val rawTiltX = gyroTiltXProvider?.invoke() ?: gyroTiltX
@@ -653,9 +662,42 @@ fun Modifier.museumMicroCementWallBackground(
                     drawRect(brush = instantTopGlowBrush)
                 }
 
-                // 极轻量照片主色 OKLab 漫反射叠光（严格 <= 12%）
-                if (bounceOverlayBrush != null) {
-                    drawRect(brush = bounceOverlayBrush)
+                // 极轻量照片主色 OKLab 漫反射叠光（严格 <= 12%）：
+                // 优先在绘制期延迟读取 wallTintBlendProvider（零组合期重组，静止态命中缓存零堆分配）
+                val activeBounceBrush = if (wallTintBlendProvider != null) {
+                    val dynamicSpec = wallTintBlendProvider()
+                    val clampedWeight = if (dynamicSpec.bounceWeight.isFinite()) {
+                        dynamicSpec.bounceWeight.coerceIn(0f, GalleryAmbientOpticsCohesionContract.MAX_WALL_BOUNCE_WEIGHT)
+                    } else {
+                        0f
+                    }
+                    if (clampedWeight <= 0.0005f || dynamicSpec.isThermalStaticFallback) {
+                        null
+                    } else {
+                        if (cachedDynamicBounceBrush == null ||
+                            dynamicSpec.tintArgb != cachedDynamicTintArgb ||
+                            abs(clampedWeight - cachedDynamicBounceWeight) > 0.0005f
+                        ) {
+                            val tintColor = Color(dynamicSpec.tintArgb)
+                            cachedDynamicTintArgb = dynamicSpec.tintArgb
+                            cachedDynamicBounceWeight = clampedWeight
+                            cachedDynamicBounceBrush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.00f to tintColor.copy(alpha = clampedWeight),
+                                    0.55f to tintColor.copy(alpha = clampedWeight * 0.45f),
+                                    1.00f to Color.Transparent,
+                                ),
+                                center = bounceCenter,
+                                radius = bounceRadius,
+                            )
+                        }
+                        cachedDynamicBounceBrush
+                    }
+                } else {
+                    bounceOverlayBrush
+                }
+                if (activeBounceBrush != null) {
+                    drawRect(brush = activeBounceBrush)
                 }
 
                 // 暗房/相机展开压暗
