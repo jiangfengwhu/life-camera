@@ -46,6 +46,10 @@ import com.lifecamera.app.ui.components.computeTriggersToFire
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
 import com.lifecamera.app.ui.layout.NavigationBarMode
 import com.lifecamera.app.ui.motion.LifeCameraMotion
+import com.lifecamera.app.ui.state.LifeCameraRootState
+import com.lifecamera.app.ui.state.LifeCameraUiStateContract
+import com.lifecamera.app.ui.state.RootOverlayStage
+import com.lifecamera.app.ui.state.RootUiEvent
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -6073,6 +6077,284 @@ class LifeCameraUnitTest {
 
         assertTrue("MemoryRepository 挂起持久化接口必须校验 coroutineContext.ensureActive()", memoryRepoSrc.contains("coroutineContext.ensureActive()"))
         assertTrue("DarkroomContactSheetDrawer 异步加载必须使用 finally 复位 isLoading", darkroomSrc.contains("finally {\n                isLoading = false"))
+    }
+
+    @Test
+    fun round30RootStateMachineMutualExclusionAndProcessDeathSnapshot() {
+        val contract = LifeCameraUiStateContract
+
+        // 1. 初始默认态满足不变量
+        val initial = LifeCameraRootState()
+        assertEquals(RootOverlayStage.GALLERY, initial.stage)
+        assertEquals(0, initial.activeDeckIndex)
+        assertEquals(null, initial.selectedExhibitId)
+        assertEquals(null, initial.developingPhotoId)
+        assertFalse(initial.isDualCameraEnabled)
+        assertFalse(initial.isProModePreferred)
+        assertTrue(contract.isInvariantSatisfied(initial))
+
+        // 2. 卡组索引选择与负数安全钳位
+        val atDeck2 = contract.reduce(initial, RootUiEvent.SelectDeckIndex(2))
+        assertEquals(2, atDeck2.activeDeckIndex)
+        assertEquals(0, contract.reduce(atDeck2, RootUiEvent.SelectDeckIndex(-7)).activeDeckIndex)
+
+        // 3. 打开暗房抽屉 -> 打开 Pico/Pro 相机必收起暗房且满足互斥
+        val inDarkroom = contract.reduce(atDeck2, RootUiEvent.OpenDarkroom)
+        assertEquals(RootOverlayStage.DARKROOM_DRAWER, inDarkroom.stage)
+        assertTrue(inDarkroom.isDarkroomOpen)
+        assertTrue(contract.isInvariantSatisfied(inDarkroom))
+
+        val inPicoFromDarkroom = contract.reduce(inDarkroom, RootUiEvent.OpenPicoCamera)
+        assertEquals(RootOverlayStage.CAMERA_PICO, inPicoFromDarkroom.stage)
+        assertFalse(inPicoFromDarkroom.isDarkroomOpen)
+        assertFalse(inPicoFromDarkroom.isProModePreferred)
+        assertTrue(contract.isInvariantSatisfied(inPicoFromDarkroom))
+
+        // 相机打开期间严禁叠加开启暗房或展品详情
+        assertEquals(inPicoFromDarkroom, contract.reduce(inPicoFromDarkroom, RootUiEvent.OpenDarkroom))
+        assertEquals(inPicoFromDarkroom, contract.reduce(inPicoFromDarkroom, RootUiEvent.OpenExhibit("m1")))
+
+        // Pico -> Pro -> Pico -> CloseCamera 状态转移与偏好记录
+        val inPro = contract.reduce(inPicoFromDarkroom, RootUiEvent.OpenProCamera)
+        assertEquals(RootOverlayStage.CAMERA_PRO, inPro.stage)
+        assertTrue(inPro.isProModePreferred)
+        assertEquals(inPro, contract.reduce(inPro, RootUiEvent.OpenDarkroom))
+        assertEquals(inPro, contract.reduce(inPro, RootUiEvent.OpenExhibit("m1")))
+
+        val closedCamera = contract.reduce(inPro, RootUiEvent.CloseCamera)
+        assertEquals(RootOverlayStage.GALLERY, closedCamera.stage)
+        assertTrue("关闭 Pro 相机后仍保留用户 Pro 形态偏好", closedCamera.isProModePreferred)
+        assertTrue(contract.isInvariantSatisfied(closedCamera))
+
+        // 4. 展品详情页打开、互斥拦截与打开相机强制收起详情
+        val inExhibit = contract.reduce(closedCamera, RootUiEvent.OpenExhibit("photo_42"))
+        assertEquals(RootOverlayStage.EXHIBIT_DETAIL, inExhibit.stage)
+        assertEquals("photo_42", inExhibit.selectedExhibitId)
+        assertTrue(inExhibit.isExhibitDetailOpen)
+        assertEquals(inExhibit, contract.reduce(inExhibit, RootUiEvent.OpenDarkroom))
+        assertEquals(inExhibit, contract.reduce(inExhibit, RootUiEvent.OpenExhibit("photo_99")))
+
+        val picoFromExhibit = contract.reduce(inExhibit, RootUiEvent.OpenPicoCamera)
+        assertEquals(RootOverlayStage.CAMERA_PICO, picoFromExhibit.stage)
+        assertEquals("打开相机必清空当前展品详情", null, picoFromExhibit.selectedExhibitId)
+        assertTrue(contract.isInvariantSatisfied(picoFromExhibit))
+
+        val closedExhibit = contract.reduce(inExhibit, RootUiEvent.CloseExhibit)
+        assertEquals(RootOverlayStage.GALLERY, closedExhibit.stage)
+        assertEquals(null, closedExhibit.selectedExhibitId)
+
+        // 5. 两幕式显影仪式：强制聚焦 index 0，且进行中严格拦截暗房与展品详情误触
+        val developing = contract.reduce(inDarkroom, RootUiEvent.StartDeveloping("fresh_shot_1"))
+        assertEquals(RootOverlayStage.DEVELOPING_CEREMONY, developing.stage)
+        assertEquals("fresh_shot_1", developing.developingPhotoId)
+        assertEquals(0, developing.activeDeckIndex)
+        assertEquals(null, developing.selectedExhibitId)
+        assertTrue(developing.isDeveloping)
+        assertEquals("显影中必须拦截开启暗房抽屉", developing, contract.reduce(developing, RootUiEvent.OpenDarkroom))
+        assertEquals("显影中必须拦截开启展品详情", developing, contract.reduce(developing, RootUiEvent.OpenExhibit("fresh_shot_1")))
+
+        val finishedDevelop = contract.reduce(developing, RootUiEvent.FinishDeveloping)
+        assertEquals(RootOverlayStage.GALLERY, finishedDevelop.stage)
+        assertEquals(null, finishedDevelop.developingPhotoId)
+        assertTrue(contract.isInvariantSatisfied(finishedDevelop))
+
+        // 6. 删除当前展品与图库变空时自动安全钳位并优雅退回 GALLERY
+        val exhibitAtIndex3 = contract.reduce(
+            contract.reduce(initial, RootUiEvent.SelectDeckIndex(3)),
+            RootUiEvent.OpenExhibit("m3"),
+        )
+        val afterKeepingM3 = contract.reduce(
+            exhibitAtIndex3,
+            RootUiEvent.SyncMemoriesCount(count = 2, existingIds = setOf("m1", "m3")),
+        )
+        assertEquals(RootOverlayStage.EXHIBIT_DETAIL, afterKeepingM3.stage)
+        assertEquals("m3", afterKeepingM3.selectedExhibitId)
+        assertEquals("索引应从 3 安全钳位至 count-1=1", 1, afterKeepingM3.activeDeckIndex)
+
+        val afterDeletingM3 = contract.reduce(
+            afterKeepingM3,
+            RootUiEvent.SyncMemoriesCount(count = 1, existingIds = setOf("m1")),
+        )
+        assertEquals("删除当前浏览展品必退回 GALLERY", RootOverlayStage.GALLERY, afterDeletingM3.stage)
+        assertEquals(null, afterDeletingM3.selectedExhibitId)
+        assertEquals(0, afterDeletingM3.activeDeckIndex)
+
+        val afterEmptyGallery = contract.reduce(
+            developing.copy(activeDeckIndex = 4),
+            RootUiEvent.SyncMemoriesCount(count = 0, existingIds = emptySet()),
+        )
+        assertEquals(RootOverlayStage.GALLERY, afterEmptyGallery.stage)
+        assertEquals(0, afterEmptyGallery.activeDeckIndex)
+        assertEquals(null, afterEmptyGallery.selectedExhibitId)
+        assertEquals(null, afterEmptyGallery.developingPhotoId)
+
+        // 7. 进程重建/配置变更安全快照序列化与恢复
+        val exhibitSnapshot = contract.serializeRestoreSnapshot(
+            LifeCameraRootState(
+                stage = RootOverlayStage.EXHIBIT_DETAIL,
+                activeDeckIndex = 2,
+                selectedExhibitId = "exhibit|id=42",
+                isDualCameraEnabled = true,
+                isProModePreferred = true,
+            ),
+        )
+        val restoredExhibit = contract.restoreFromSnapshot(
+            raw = exhibitSnapshot,
+            availableRecordIds = setOf("a", "b", "exhibit|id=42"),
+        )
+        assertEquals(RootOverlayStage.EXHIBIT_DETAIL, restoredExhibit.stage)
+        assertEquals("exhibit|id=42", restoredExhibit.selectedExhibitId)
+        assertEquals(2, restoredExhibit.activeDeckIndex)
+        assertTrue(restoredExhibit.isProModePreferred)
+        assertFalse("瞬态双摄硬件态在进程重启后必须安全复位为 false", restoredExhibit.isDualCameraEnabled)
+        assertEquals(null, restoredExhibit.developingPhotoId)
+
+        // 原展品在重启前已被外部删除时，安全回落至 GALLERY 并钳位索引
+        val restoredDeletedExhibit = contract.restoreFromSnapshot(
+            raw = exhibitSnapshot,
+            availableRecordIds = setOf("only_one"),
+        )
+        assertEquals(RootOverlayStage.GALLERY, restoredDeletedExhibit.stage)
+        assertEquals(null, restoredDeletedExhibit.selectedExhibitId)
+        assertEquals(0, restoredDeletedExhibit.activeDeckIndex)
+        assertTrue(restoredDeletedExhibit.isProModePreferred)
+
+        // 瞬态阶段（相机 / 暗房 / 显影仪式）重启后一律安全回落至 GALLERY，杜绝僵尸弹窗
+        for (transientStage in listOf(
+            RootOverlayStage.CAMERA_PICO,
+            RootOverlayStage.CAMERA_PRO,
+            RootOverlayStage.DARKROOM_DRAWER,
+            RootOverlayStage.DEVELOPING_CEREMONY,
+        )) {
+            val raw = contract.serializeRestoreSnapshot(
+                LifeCameraRootState(
+                    stage = transientStage,
+                    activeDeckIndex = 1,
+                    developingPhotoId = if (transientStage == RootOverlayStage.DEVELOPING_CEREMONY) "d1" else null,
+                    isDualCameraEnabled = true,
+                    isProModePreferred = transientStage == RootOverlayStage.CAMERA_PRO,
+                ),
+            )
+            val restored = contract.restoreFromSnapshot(raw, availableRecordIds = setOf("p0", "p1"))
+            assertEquals("瞬态 $transientStage 重建后必回落 GALLERY", RootOverlayStage.GALLERY, restored.stage)
+            assertEquals(1, restored.activeDeckIndex)
+            assertEquals(null, restored.selectedExhibitId)
+            assertEquals(null, restored.developingPhotoId)
+            assertFalse(restored.isDualCameraEnabled)
+        }
+
+        // 空串、损坏格式或空图库安全兜底
+        assertEquals(LifeCameraRootState(), contract.restoreFromSnapshot(null, setOf("a")))
+        assertEquals(LifeCameraRootState(), contract.restoreFromSnapshot("", setOf("a")))
+        assertEquals(LifeCameraRootState(), contract.restoreFromSnapshot("corrupted_payload", setOf("a")))
+        val restoredEmpty = contract.restoreFromSnapshot(exhibitSnapshot, emptySet())
+        assertEquals(RootOverlayStage.GALLERY, restoredEmpty.stage)
+        assertEquals(0, restoredEmpty.activeDeckIndex)
+        assertEquals(null, restoredEmpty.selectedExhibitId)
+    }
+
+    @Test
+    fun round30MilestoneFullAppRedlineRegressionSuite() {
+        val mainJavaDir = File("src/main/java")
+        assertTrue("src/main/java 目录必须存在", mainJavaDir.exists())
+        val allKotlinFiles = mainJavaDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .toList()
+        assertTrue("应扫描到全部生产 Kotlin 源码", allKotlinFiles.isNotEmpty())
+
+        // 1. 全仓 AGSL 着色器零 dFdx / dFdy
+        val shaderDir = File("src/main/java/com/lifecamera/app/shaders")
+        val shaderFiles = shaderDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        assertTrue("应扫描到全仓 AGSL 着色器源码", shaderFiles.isNotEmpty())
+        val tripleQuotedRegex = Regex("\"\"\"(.*?)\"\"\"", RegexOption.DOT_MATCHES_ALL)
+        for (shaderFile in shaderFiles) {
+            val content = shaderFile.readText()
+            val agslBodies = tripleQuotedRegex.findAll(content).map { it.groupValues[1] }.toList()
+            for (body in agslBodies) {
+                assertFalse("第 30 轮红线：AGSL 着色器严禁 dFdx（${shaderFile.name}）", body.contains("dFdx"))
+                assertFalse("第 30 轮红线：AGSL 着色器严禁 dFdy（${shaderFile.name}）", body.contains("dFdy"))
+            }
+        }
+
+        // 2. 全仓 UI 零 fadeIn/fadeOut/Crossfade、零底部 NavigationBar、零 GlobalScope
+        val forbiddenTransitions = listOf("fadeIn(", "fadeOut(", "Crossfade(")
+        val forbiddenBottomBars = listOf(
+            "NavigationBar(",
+            "NavigationBarItem(",
+            "BottomAppBar(",
+            "import androidx.compose.material3.NavigationBar",
+        )
+        val forbiddenUserCopy = listOf(
+            "/100",
+            "第一次",
+            "初次",
+            "首次",
+            "乌丝栏",
+            "宣纸",
+            "朱砂",
+            "跋文",
+            "展签",
+            "入馆",
+            "合匣",
+            "徽章匣",
+            "待发掘",
+            "岁月",
+            "拾光",
+            "我的徽章",
+            "图鉴",
+        )
+        val blockCommentRegex = Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL)
+        val lineCommentRegex = Regex("//[^\\n]*")
+        val stringLiteralRegex = Regex("\"([^\"\\\\]|\\\\.)*\"")
+
+        for (file in allKotlinFiles) {
+            val raw = file.readText()
+            for (token in forbiddenTransitions) {
+                assertFalse("第 30 轮红线：严禁出现渐隐转场 $token（${file.name}）", raw.contains(token))
+            }
+            for (barToken in forbiddenBottomBars) {
+                assertFalse("第 30 轮红线：严禁出现底部导航栏 $barToken（${file.name}）", raw.contains(barToken))
+            }
+            assertFalse("第 30 轮红线：全仓业务代码严禁 GlobalScope（${file.name}）", raw.contains("GlobalScope"))
+            assertFalse("第 30 轮红线：严禁孤立 CoroutineScope(Dispatchers.*)（${file.name}）", raw.contains("CoroutineScope(Dispatchers."))
+
+            // 剥离三引号着色器与注释后，检查全部用户可见字符串字面量
+            val withoutTripleQuotes = tripleQuotedRegex.replace(raw, "")
+            val withoutComments = lineCommentRegex.replace(blockCommentRegex.replace(withoutTripleQuotes, ""), "")
+            for (match in stringLiteralRegex.findAll(withoutComments)) {
+                val literal = match.value
+                for (term in forbiddenUserCopy) {
+                    assertFalse(
+                        "第 30 轮红线：用户文案字面量严禁包含 '$term'（${file.name}: $literal）",
+                        literal.contains(term),
+                    )
+                }
+            }
+        }
+
+        // 检查 strings.xml 文案红线
+        val stringsXml = File("src/main/res/values/strings.xml").readText()
+        for (term in forbiddenUserCopy) {
+            assertFalse("strings.xml 严禁包含禁用词 '$term'", stringsXml.contains(term))
+        }
+
+        // 3. 主题纯黑 #010102、LifeCameraApplication 注册、Edge-to-Edge 深色系统栏锁定与 MainActivity 状态机接线
+        val themeSrc = File("src/main/java/com/lifecamera/app/ui/theme/Theme.kt").readText()
+        val themesXml = File("src/main/res/values/themes.xml").readText()
+        val manifestXml = File("src/main/AndroidManifest.xml").readText()
+        val mainActivitySrc = File("src/main/java/com/lifecamera/app/MainActivity.kt").readText()
+
+        assertTrue("Theme.kt 必须锁定纯黑 StarlightVoid = Color(0xFF010102)", themeSrc.contains("0xFF010102"))
+        assertTrue("themes.xml 必须锁定冷启动纯黑窗口背景 #010102", themesXml.contains("#010102"))
+        assertTrue("themes.xml 必须锁定深色状态栏（浅色图标）", themesXml.contains("windowLightStatusBar\">false"))
+        assertTrue("themes.xml 必须锁定深色导航栏（浅色图标）", themesXml.contains("windowLightNavigationBar\">false"))
+        assertTrue("themes.xml 必须禁用三键导航栏对比度遮罩", themesXml.contains("enforceNavigationBarContrast\">false"))
+        assertTrue("AndroidManifest.xml 必须注册 LifeCameraApplication", manifestXml.contains("android:name=\".LifeCameraApplication\""))
+        assertTrue("MainActivity 必须锁定 SystemBarStyle.dark Edge-to-Edge", mainActivitySrc.contains("SystemBarStyle.dark("))
+        assertTrue("MainActivity 必须禁用导航栏对比度遮罩", mainActivitySrc.contains("isNavigationBarContrastEnforced"))
+        assertTrue("MainActivity 必须开启 SHORT_EDGES 挖孔屏延展", mainActivitySrc.contains("LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES"))
+        assertTrue("MainActivity 必须接入 LifeCameraUiStateContract", mainActivitySrc.contains("LifeCameraUiStateContract"))
+        assertTrue("MainActivity 必须接入 rememberSaveable 快照持久化", mainActivitySrc.contains("rememberSaveable"))
     }
 
     /** 提取以指定 `{` 索引开始的配对大括号代码块，用于静态审计绘制热路径零分配。 */
