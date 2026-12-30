@@ -3,14 +3,11 @@ package com.lifecamera.app.ui.museum
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -117,6 +114,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -222,39 +220,76 @@ fun MuseumGalleryScreen(
     val latestOnPullUpDragDelta by rememberUpdatedState(onPullUpDragDelta)
     val latestOnPullUpDragEnd by rememberUpdatedState(onPullUpDragEnd)
 
-    // 照片主色环境光晕提取与平滑插值（按 memoryId 缓存，空画廊回退至极暗香槟金/深夜微光）
+    // 预提取当前焦点与左右邻卡的三点氛围色板至内存缓存，确保起手拖拽首帧即可 120fps OKLab 实时流淌过渡
+    var auraPaletteCacheRevision by remember { mutableIntStateOf(0) }
     val focusedDeckIndex = if (memories.isEmpty()) {
         0
     } else {
         scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
     }
     val focusedRecord = memories.getOrNull(focusedDeckIndex)
-    var ambientPalette by remember {
-        mutableStateOf(
-            focusedRecord?.let { PhotoAmbientColorExtractor.getCached(it.id) }
-                ?: PhotoAmbientColorExtractor.FALLBACK_PALETTE,
-        )
-    }
-    LaunchedEffect(focusedRecord?.id, focusedRecord?.photoPath) {
-        ambientPalette = if (focusedRecord == null) {
-            PhotoAmbientColorExtractor.FALLBACK_PALETTE
-        } else {
-            PhotoAmbientColorExtractor.extractForMemory(
-                memoryId = focusedRecord.id,
-                photoPath = focusedRecord.photoPath,
-            )
+    val prevRecord = memories.getOrNull(focusedDeckIndex - 1)
+    val nextRecord = memories.getOrNull(focusedDeckIndex + 1)
+    LaunchedEffect(
+        focusedRecord?.id,
+        focusedRecord?.photoPath,
+        prevRecord?.id,
+        prevRecord?.photoPath,
+        nextRecord?.id,
+        nextRecord?.photoPath,
+    ) {
+        val candidates = listOfNotNull(focusedRecord, nextRecord, prevRecord)
+        for (record in candidates) {
+            if (PhotoAmbientColorExtractor.getCached(record.id) == null) {
+                PhotoAmbientColorExtractor.extractForMemory(
+                    memoryId = record.id,
+                    photoPath = record.photoPath,
+                )
+                auraPaletteCacheRevision++
+            }
         }
     }
-    val auraColorSpec = remember { tween<Color>(durationMillis = 540, easing = FastOutSlowInEasing) }
-    val animatedAuraPrimary by animateColorAsState(
-        targetValue = ambientPalette.primaryColor,
-        animationSpec = auraColorSpec,
-        label = "ambient_aura_primary",
+
+    // 基于 OKLab 感知均匀色空间计算 3D 扇形卡组连续拖拽与松手吸附全周期的三点氛围光插值帧（零跳变、无泥灰中点）
+    val deckScrollPos = scrollPosition.value
+    val auraAnchorIndex: Int
+    val auraDragOffsetFraction: Float
+    if (memories.isEmpty()) {
+        auraAnchorIndex = 0
+        auraDragOffsetFraction = 0f
+    } else if (memories.size == 1) {
+        auraAnchorIndex = 0
+        auraDragOffsetFraction = (singleOverscrollX.value / 22f).coerceIn(-1f, 1f)
+    } else {
+        val maxIdx = memories.lastIndex
+        when {
+            deckScrollPos < 0f -> {
+                auraAnchorIndex = 0
+                auraDragOffsetFraction = deckScrollPos
+            }
+            deckScrollPos > maxIdx.toFloat() -> {
+                auraAnchorIndex = maxIdx
+                auraDragOffsetFraction = deckScrollPos - maxIdx.toFloat()
+            }
+            else -> {
+                val baseIdx = floor(deckScrollPos).toInt().coerceIn(0, maxIdx)
+                auraAnchorIndex = baseIdx
+                auraDragOffsetFraction = (deckScrollPos - baseIdx.toFloat()).coerceIn(0f, 1f)
+            }
+        }
+    }
+    @Suppress("UNUSED_VARIABLE")
+    val auraCacheRevisionTick = auraPaletteCacheRevision
+    val adjacentAuraPair = AmbientAuraInterpolationContract.resolveAdjacentPalettePair(
+        records = memories,
+        activeIndex = auraAnchorIndex,
+        dragOffsetFraction = auraDragOffsetFraction,
     )
-    val animatedAuraSecondary by animateColorAsState(
-        targetValue = ambientPalette.secondaryColor,
-        animationSpec = auraColorSpec,
-        label = "ambient_aura_secondary",
+    val blendedAuraFrame = AmbientAuraInterpolationContract.blendDeckAura(
+        currentPalette = adjacentAuraPair.currentPalette,
+        neighborPalette = adjacentAuraPair.neighborPalette,
+        dragProgressFraction = adjacentAuraPair.dragProgressFraction,
+        dragDirectionSign = adjacentAuraPair.dragDirectionSign,
     )
 
     // 外部索引变更（例如拍照新挂画至 index 0 或删除照片）时平滑同步照片卡组位置；
@@ -333,8 +368,15 @@ fun MuseumGalleryScreen(
     val auraVelocitySpring = remember {
         spring<Float>(dampingRatio = 0.88f, stiffness = 180f)
     }
+    val targetAuraParallax = (
+        PhotoAmbientAuraShader.computeClampedParallaxOffset(rawDeckParallaxDelta) * 0.72f +
+            blendedAuraFrame.parallaxShiftX * 2.0f
+        ).coerceIn(
+        -PhotoAmbientAuraShader.MAX_PARALLAX_OFFSET,
+        PhotoAmbientAuraShader.MAX_PARALLAX_OFFSET,
+    )
     val smoothAuraParallaxOffset by animateFloatAsState(
-        targetValue = PhotoAmbientAuraShader.computeClampedParallaxOffset(rawDeckParallaxDelta),
+        targetValue = targetAuraParallax,
         animationSpec = auraParallaxSpring,
         label = "ambient_aura_parallax_offset",
     )
@@ -362,16 +404,21 @@ fun MuseumGalleryScreen(
                 dimAmount = dimAmount,
                 developGlow = activeDevelopGlow,
             )
-            // 照片主色环境光晕视差散射层（叠于纯黑劳斯莱斯星空顶之上、3D 扇形照片卡组之下，y < 0.24 严格归零）
+            // 照片主色环境光晕视差散射层（OKLab 实时拖拽三点插值，叠于纯黑劳斯莱斯星空顶之上、3D 扇形照片卡组之下，y < 0.24 严格归零）
             .photoAmbientAuraOverlay(
                 timeSeconds = timeSeconds,
-                primaryColor = animatedAuraPrimary,
-                secondaryColor = animatedAuraSecondary,
+                primaryColor = blendedAuraFrame.palette.primaryColor,
+                secondaryColor = blendedAuraFrame.palette.secondaryColor,
+                accentColor = blendedAuraFrame.palette.accentColor,
                 tiltX = tiltX,
                 tiltY = tiltY,
                 dimAmount = dimAmount,
                 developGlow = activeDevelopGlow,
-                auraIntensity = if (memories.isEmpty()) 0.48f else 0.88f,
+                auraIntensity = if (memories.isEmpty()) {
+                    AmbientAuraInterpolationContract.EMPTY_GALLERY_BREATHING_INTENSITY
+                } else {
+                    blendedAuraFrame.breathingIntensity
+                },
                 parallaxOffset = smoothAuraParallaxOffset,
                 swipeVelocity = smoothAuraSwipeVelocity,
             )
