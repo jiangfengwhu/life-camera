@@ -85,11 +85,24 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
+ * 3D 画框内窗孔径裁切几何（纯 Kotlin 不可变数据，单位 dp）：
+ * 用于精确约束像素针瀑布显影与照片渲染严格落于卡纸 45° 斜切内窗孔径内，绝不向木质外框外侧溢出。
+ */
+data class InnerApertureBounds(
+    val leftDp: Float,
+    val topDp: Float,
+    val widthDp: Float,
+    val heightDp: Float,
+    val cornerRadiusDp: Float,
+)
+
+/**
  * 3D 实体装裱画框紧凑比例契约（大幅收窄卡纸留白，让照片饱满撑满画框内部，同时完整保留 7 层 3D 雕刻框体与低眩玻璃）：
  * - 外框实体雕刻木框/金属框：15.0.dp
  * - 香槟金属极细内衬线：1.4.dp
  * - 极窄精致斜切卡纸边：左右/上 5.0.dp，下 6.0.dp（严格收窄于 4.dp–7.dp 紧凑区间）
  * - 45° 斜切卡纸内窗倒角：2.0.dp
+ * - 内窗孔径精密裁切圆角：1.0.dp（紧贴斜切内窗，确保 AGSL 像素针瀑布 RenderEffect 零溢出）
  */
 object ArtworkFrameProportions {
     const val OUTER_FRAME_DP: Float = 15.0f
@@ -98,16 +111,46 @@ object ArtworkFrameProportions {
     const val MAT_TOP_DP: Float = 5.0f
     const val MAT_BOTTOM_DP: Float = 6.0f
     const val BEVEL_DP: Float = 2.0f
+    const val INNER_APERTURE_CORNER_DP: Float = 1.0f
+
+    /** 计算水平方向单侧总装裱内缩（dp）。 */
+    fun totalSideInsetDp(): Float = OUTER_FRAME_DP + BRASS_FILLET_DP + MAT_SIDE_DP + BEVEL_DP
+
+    /** 计算顶部总装裱内缩（dp）。 */
+    fun totalTopInsetDp(): Float = OUTER_FRAME_DP + BRASS_FILLET_DP + MAT_TOP_DP + BEVEL_DP
+
+    /** 计算底部总装裱内缩（dp）。 */
+    fun totalBottomInsetDp(): Float = OUTER_FRAME_DP + BRASS_FILLET_DP + MAT_BOTTOM_DP + BEVEL_DP
+
+    /**
+     * 计算给定 3D 画框外轮廓尺寸下的精确内窗照片孔径矩形（dp），
+     * 供像素针瀑布显影裁切与单元测试校验（防御 0/负值/非有限值输入）。
+     */
+    fun computeInnerApertureBounds(
+        frameWidthDp: Float,
+        frameHeightDp: Float,
+    ): InnerApertureBounds {
+        val safeW = if (frameWidthDp.isFinite()) frameWidthDp.coerceAtLeast(0f) else 0f
+        val safeH = if (frameHeightDp.isFinite()) frameHeightDp.coerceAtLeast(0f) else 0f
+        val insetSide = totalSideInsetDp()
+        val insetTop = totalTopInsetDp()
+        val insetBottom = totalBottomInsetDp()
+        val innerW = (safeW - insetSide * 2f).coerceAtLeast(0f)
+        val innerH = (safeH - insetTop - insetBottom).coerceAtLeast(0f)
+        return InnerApertureBounds(
+            leftDp = insetSide.coerceAtMost(safeW * 0.5f),
+            topDp = insetTop.coerceAtMost(safeH),
+            widthDp = innerW,
+            heightDp = innerH,
+            cornerRadiusDp = INNER_APERTURE_CORNER_DP,
+        )
+    }
 
     /** 计算给定画框尺寸下照片实际可视面积占画框总面积的比例，确保画面饱满具视觉冲击力。 */
     fun computePhotoAreaRatio(frameWidthDp: Float = 320f, frameAspectRatio: Float = 0.79f): Float {
         val frameHeightDp = frameWidthDp / frameAspectRatio
-        val insetSide = OUTER_FRAME_DP + BRASS_FILLET_DP + MAT_SIDE_DP + BEVEL_DP
-        val insetTop = OUTER_FRAME_DP + BRASS_FILLET_DP + MAT_TOP_DP + BEVEL_DP
-        val insetBottom = OUTER_FRAME_DP + BRASS_FILLET_DP + MAT_BOTTOM_DP + BEVEL_DP
-        val photoW = (frameWidthDp - insetSide * 2f).coerceAtLeast(0f)
-        val photoH = (frameHeightDp - insetTop - insetBottom).coerceAtLeast(0f)
-        return (photoW * photoH) / (frameWidthDp * frameHeightDp).coerceAtLeast(1f)
+        val bounds = computeInnerApertureBounds(frameWidthDp, frameHeightDp)
+        return (bounds.widthDp * bounds.heightDp) / (frameWidthDp * frameHeightDp).coerceAtLeast(1f)
     }
 }
 
@@ -875,6 +918,10 @@ fun MuseumArtworkFrame(
         }
 
         // === 层 6：内窗实拍照片 / 亚麻空画布 + 真实卡纸内窗投射影 + 防眩光博物馆光学玻璃覆膜 ===
+        // 严格使用内窗孔径圆角矩形裁切，确保像素针瀑布 AGSL RenderEffect 仅在 3D 画框内窗孔径内显影，绝不向外溢出
+        val innerApertureShape = remember {
+            RoundedCornerShape(ArtworkFrameProportions.INNER_APERTURE_CORNER_DP.dp)
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -884,6 +931,7 @@ fun MuseumArtworkFrame(
                     top = innerInsetTop,
                     bottom = innerInsetBottom,
                 )
+                .clip(innerApertureShape)
                 .background(Color(0xFF121110)),
         ) {
             if (record != null) {
@@ -897,14 +945,17 @@ fun MuseumArtworkFrame(
                         .crossfade(false)
                         .build()
                 }
-                // 首页 3D 画框内直接对真实照片挂接 AGSL 纯净像素针瀑布 RenderEffect（100% 原图像素采样，首尾静止态 renderEffect = null 零开销直出）
+                // 首页 3D 画框内直接对真实照片挂接 AGSL 纯净像素针瀑布 RenderEffect（100% 原图像素采样，clip = true 严锁内窗孔径，首尾静止态 renderEffect = null 零开销直出）
                 AsyncImage(
                     model = artworkRequest,
                     contentDescription = "相框照片",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
+                        .clip(innerApertureShape)
                         .graphicsLayer {
+                            clip = true
+                            shape = innerApertureShape
                             renderEffect = if (isDevelopActive) {
                                 PhotoDissolveRebuildShader.createRenderEffectOrNull(
                                     shader = dissolveRebuildShader,

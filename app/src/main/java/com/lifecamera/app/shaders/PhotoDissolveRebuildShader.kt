@@ -67,11 +67,14 @@ object PhotoDissolveRebuildShader {
 
         half4 main(float2 fragCoord) {
             float p = clamp(uProgress, 0.0, 1.0);
+            float2 res = max(uResolution, float2(1.0, 1.0));
+            if (fragCoord.x < 0.0 || fragCoord.y < 0.0 || fragCoord.x >= res.x || fragCoord.y >= res.y) {
+                return half4(0.0);
+            }
             if (p <= 0.001 || p >= 0.995) {
                 return uContent.eval(fragCoord);
             }
 
-            float2 res = max(uResolution, float2(1.0, 1.0));
             float2 uv = fragCoord / res;
             float aspect = res.x / res.y;
 

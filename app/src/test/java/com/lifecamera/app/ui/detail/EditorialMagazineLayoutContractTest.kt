@@ -159,5 +159,75 @@ class EditorialMagazineLayoutContractTest {
         assertTrue("必须保留 FileProvider 分享", detailSrc.contains("PhotoStorage.createShareablePhotoUri("))
         assertTrue("必须保留可撤销移出画廊回调", detailSrc.contains("onDeleteRecord"))
         assertTrue("必须保留 TalkBack 语义与 >= 48dp 热区", detailSrc.contains("minimumInteractiveComponentSize()") && detailSrc.contains("AccessibilitySemanticsContract"))
+        assertTrue("顶栏期号必须严格锚定 Alignment.Center 并受限于安全宽", detailSrc.contains("Alignment.CenterStart") && detailSrc.contains("Alignment.CenterEnd") && detailSrc.contains("computeRunningHeadCenterMaxWidthDp("))
+    }
+
+    @Test
+    fun colophonOpticsSanitizesTinyUncalibratedFocalLengthAndPreventsTrailingOrphanDot() {
+        // 1. 过滤模拟器异常 1mm 与 < 8mm 未校准物理焦段
+        assertEquals(null, com.lifecamera.app.data.PhotoExifContract.formatFocalLength(rawFocalLength35mm = null, rawFocalLengthMm = 1.0))
+        assertEquals(null, com.lifecamera.app.data.PhotoExifContract.formatFocalLength(rawFocalLength35mm = 1, rawFocalLengthMm = 1.0))
+        assertEquals(null, com.lifecamera.app.data.PhotoExifContract.sanitizeColophonFocalLength("1mm"))
+        assertEquals(null, com.lifecamera.app.data.PhotoExifContract.sanitizeColophonFocalLength("4.2mm"))
+        assertEquals(null, com.lifecamera.app.data.PhotoExifContract.sanitizeColophonFocalLength("7.9mm"))
+        assertEquals("8mm", com.lifecamera.app.data.PhotoExifContract.sanitizeColophonFocalLength("8mm"))
+        assertEquals("35mm", com.lifecamera.app.data.PhotoExifContract.sanitizeColophonFocalLength("35mm"))
+
+        // 2. 模拟器典型 EXIF（1mm · f/4.0 · 1/100s · ISO 200）：必须剔除 1mm 并自动两行分组，绝无行尾悬孤中点
+        val emulatorSnapshot = PhotoExifSnapshot(
+            focalLengthMm = "1mm",
+            aperture = "f/4.0",
+            shutterSpeed = "1/100s",
+            iso = "ISO 200",
+            resolution = "960 × 960",
+        )
+        val emulatorRows = EditorialMagazineLayoutContract.buildEditorialColophonRows(
+            exifSnapshot = emulatorSnapshot,
+            aspectBadgeLabel = "1:1",
+            timestampMillis = 1_798_569_000_000L,
+            frameMaterialLabel = "黑胡桃木",
+        )
+        val emulatorOptics = emulatorRows[0]
+        assertFalse("Colophon 光学栏绝不能显示荒谬的 1mm", emulatorOptics.value.contains("1mm"))
+        assertEquals("f/4.0 · 1/100s · ISO 200", emulatorOptics.value)
+        assertEquals(listOf("f/4.0 · 1/100s", "ISO 200"), emulatorOptics.displayLines)
+        for (line in emulatorOptics.displayLines) {
+            assertFalse("光学排版行首不得出现悬孤中点: $line", line.trim().startsWith("·"))
+            assertFalse("光学排版行尾不得出现悬孤中点: $line", line.trim().endsWith("·"))
+        }
+
+        // 3. 完整四项光学参数（35mm · f/4.0 · 1/100s · ISO 200）：自动分为两行对称组合，绝无行尾悬孤中点
+        val fourPartLines = EditorialMagazineLayoutContract.formatColophonOpticsLines(
+            listOf("35mm", "f/4.0", "1/100s", "ISO 200"),
+        )
+        assertEquals(listOf("35mm · f/4.0", "1/100s · ISO 200"), fourPartLines)
+        for (line in fourPartLines) {
+            assertFalse("行尾不得出现悬孤中点: $line", line.trim().endsWith("·"))
+        }
+    }
+
+    @Test
+    fun runningHeadCenterMaxWidthPreventsCollisionAcrossViewports() {
+        val standardWidth = EditorialMagazineLayoutContract.computeRunningHeadCenterMaxWidthDp(
+            viewportWidthDp = 411f,
+            rightActionCount = 3,
+            horizontalPaddingDp = 8f,
+        )
+        assertTrue("标准屏宽下居中期号应具备充足可读宽度: $standardWidth", standardWidth >= 90f)
+        assertTrue("标准屏宽下居中期号宽度不得侵入右侧三图标热区", standardWidth <= 411f - 16f - 48f * 3f * 2f)
+
+        val compactWidth = EditorialMagazineLayoutContract.computeRunningHeadCenterMaxWidthDp(
+            viewportWidthDp = 320f,
+            rightActionCount = 3,
+            horizontalPaddingDp = 4f,
+        )
+        assertTrue("紧凑屏宽下居中期号应回退至安全下限 >= 64dp: $compactWidth", compactWidth >= 64f)
+
+        val editModeWidth = EditorialMagazineLayoutContract.computeRunningHeadCenterMaxWidthDp(
+            viewportWidthDp = 411f,
+            rightActionCount = 1,
+            horizontalPaddingDp = 8f,
+        )
+        assertTrue("编辑态单图标下中央可用宽度应大于浏览态三图标", editModeWidth > standardWidth)
     }
 }

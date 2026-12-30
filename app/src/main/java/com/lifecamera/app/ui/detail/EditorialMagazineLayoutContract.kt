@@ -11,12 +11,14 @@ import kotlin.math.roundToInt
  * 摄影画册版权页（Editorial Colophon）单条精密索引模型：
  * - [label]：克制中文栏名（如 `光学`、`画幅`、`时刻`、`装裱`）；
  * - [value]：等宽 `tnum` 精密数值（如 `24mm · f/4.0 · 1/125s · ISO 200`）；
- * - [technicalTag]：大写微字距杂志技术栏标签（`OPTICS`、`FORMAT`、`CAPTURED`、`MOUNTING`）。
+ * - [technicalTag]：大写微字距杂志技术栏标签（`OPTICS`、`FORMAT`、`CAPTURED`、`MOUNTING`）；
+ * - [displayLines]：出版级分组行列表（确保任何屏宽与字号下绝不在行尾遗留悬孤中点 `·`）。
  */
 data class EditorialColophonRow(
     val label: String,
     val value: String,
     val technicalTag: String = "",
+    val displayLines: List<String> = listOf(value),
 )
 
 /**
@@ -206,8 +208,49 @@ object EditorialMagazineLayoutContract {
     }
 
     /**
+     * 将光学参数列表智能编排为 1~2 行出版级紧凑分组（严格禁止任何行首或行尾出现悬孤中点 `·`）：
+     * - 1~2 项：单行拼接（如 `f/4.0 · 1/125s`）；
+     * - 3 项：前 2 项首行、第 3 项次行（如 `f/4.0 · 1/125s` 与 `ISO 200`）；
+     * - 4 项及以上：前后均分为两行（如 `35mm · f/4.0` 与 `1/125s · ISO 200`）。
+     */
+    fun formatColophonOpticsLines(opticsParts: List<String>): List<String> {
+        val cleaned = opticsParts.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleaned.isEmpty()) return emptyList()
+        if (cleaned.size <= 2) {
+            return listOf(cleaned.joinToString(PhotoExifContract.SUMMARY_SEPARATOR))
+        }
+        val splitIndex = if (cleaned.size == 3) 2 else (cleaned.size + 1) / 2
+        val firstLine = cleaned.take(splitIndex).joinToString(PhotoExifContract.SUMMARY_SEPARATOR)
+        val secondLine = cleaned.drop(splitIndex).joinToString(PhotoExifContract.SUMMARY_SEPARATOR)
+        return listOf(firstLine, secondLine).filter { it.isNotEmpty() }
+    }
+
+    /**
+     * 计算顶部杂志眉标栏（Running Head）中央严格光学居中期号（如 `NO. 01 / 01`）的最大安全宽度（dp），
+     * 保证中央期号锚定 `Alignment.Center` 时与左侧返回键及右侧 1~3 枚 `48.dp` 热区图标均保留安全呼吸间距不碰撞。
+     */
+    fun computeRunningHeadCenterMaxWidthDp(
+        viewportWidthDp: Float,
+        rightActionCount: Int,
+        horizontalPaddingDp: Float = 8f,
+        actionSlotWidthDp: Float = 48f,
+        safetyGapDp: Float = 6f,
+    ): Float {
+        val safeViewport = if (viewportWidthDp.isFinite() && viewportWidthDp > 0f) viewportWidthDp else 390f
+        val safePadding = if (horizontalPaddingDp.isFinite()) horizontalPaddingDp.coerceAtLeast(0f) else 8f
+        val safeActionWidth = if (actionSlotWidthDp.isFinite()) actionSlotWidthDp.coerceAtLeast(48f) else 48f
+        val safeGap = if (safetyGapDp.isFinite()) safetyGapDp.coerceAtLeast(0f) else 6f
+        val safeRightCount = rightActionCount.coerceIn(1, 3)
+
+        val innerWidth = (safeViewport - safePadding * 2f).coerceAtLeast(160f)
+        val maxSideOccupied = maxOf(safeActionWidth, safeActionWidth * safeRightCount)
+        val availableCenteredWidth = innerWidth - (maxSideOccupied + safeGap) * 2f
+        return availableCenteredWidth.coerceIn(64f, innerWidth)
+    }
+
+    /**
      * 生成底部出版级版权页（Editorial Colophon）2×2 精密索引四行：
-     * 1. `光学`（`OPTICS`）：如 `24mm · f/4.0 · 1/125s · ISO 200`；
+     * 1. `光学`（`OPTICS`）：过滤 `< 8mm` 未校准微小物理焦段，按两行对称分组杜绝行尾悬孤 `·`；
      * 2. `画幅`（`FORMAT`）：如 `1:1 · 960×960`；
      * 3. `时刻`（`CAPTURED`）：如 `2026.12.29 · 18:30`；
      * 4. `装裱`（`MOUNTING`）：如 `黑胡桃木` / `阳极黑曜石` / `拉丝青铜`。
@@ -222,7 +265,7 @@ object EditorialMagazineLayoutContract {
     ): List<EditorialColophonRow> {
         val opticsParts = if (exifSnapshot != null) {
             listOfNotNull(
-                exifSnapshot.focalLengthMm?.trim()?.takeIf { it.isNotEmpty() },
+                PhotoExifContract.sanitizeColophonFocalLength(exifSnapshot.focalLengthMm),
                 exifSnapshot.aperture?.trim()?.takeIf { it.isNotEmpty() },
                 exifSnapshot.shutterSpeed?.trim()?.takeIf { it.isNotEmpty() },
                 exifSnapshot.iso?.trim()?.takeIf { it.isNotEmpty() },
@@ -234,6 +277,10 @@ object EditorialMagazineLayoutContract {
             opticsParts.isNotEmpty() -> opticsParts.joinToString(PhotoExifContract.SUMMARY_SEPARATOR)
             !exifSnapshot?.cameraModel.isNullOrBlank() -> exifSnapshot!!.cameraModel!!.trim()
             else -> FALLBACK_OPTICS_VALUE
+        }
+        val opticsDisplayLines = when {
+            opticsParts.isNotEmpty() -> formatColophonOpticsLines(opticsParts)
+            else -> listOf(opticsValue)
         }
 
         val cleanAspect = aspectBadgeLabel.trim().ifEmpty { "3:4" }
@@ -260,21 +307,25 @@ object EditorialMagazineLayoutContract {
                 label = "光学",
                 value = opticsValue,
                 technicalTag = "OPTICS",
+                displayLines = opticsDisplayLines,
             ),
             EditorialColophonRow(
                 label = "画幅",
                 value = formatValue,
                 technicalTag = "FORMAT",
+                displayLines = listOf(formatValue),
             ),
             EditorialColophonRow(
                 label = "时刻",
                 value = momentValue,
                 technicalTag = "CAPTURED",
+                displayLines = listOf(momentValue),
             ),
             EditorialColophonRow(
                 label = "装裱",
                 value = cleanMounting,
                 technicalTag = "MOUNTING",
+                displayLines = listOf(cleanMounting),
             ),
         )
     }
