@@ -356,8 +356,7 @@ class EditorialShareCardContractTest {
         assertTrue("PhotoStorage 必须提供 sharedCardsCacheDir 与 createShareableCardUri", storageSrc.contains("fun sharedCardsCacheDir(") && storageSrc.contains("suspend fun createShareableCardUri("))
 
         val detailSrc = File(projectRoot, "app/src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
-        assertTrue("详情页必须接入 EditorialShareCardRenderer", detailSrc.contains("EditorialShareCardRenderer.renderAndCacheShareCard("))
-        assertTrue("详情页分享按钮必须保留轻点原图 + 长按装裱卡片无障碍语义", detailSrc.contains("onLongClickLabel = EditorialShareCardContract.LONG_CLICK_SHARE_CARD_LABEL") && detailSrc.contains("onLongPress"))
+        assertTrue("详情页必须保留 FileProvider 安全原图分享入口", detailSrc.contains("PhotoStorage.createShareablePhotoUri(") && detailSrc.contains("createPhotoShareChooserIntent("))
     }
 
     private fun locateProjectRoot(): File {

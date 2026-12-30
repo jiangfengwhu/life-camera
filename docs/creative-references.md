@@ -163,9 +163,11 @@
 
 ---
 
-## 10. 高级杂志风照片详情页排版基准（Cereal / Kinfolk / MUBI / Cosmos / Apple News+ Editorial Monograph）
+## 10. [已由第 11 节正式取代] 历史杂志风照片详情页排版基准（Cereal / Kinfolk / MUBI / Cosmos / Apple News+ Editorial Monograph）
 
-针对照片详情页彻底推倒重做，告别普通工具型 App「深灰圆角矩形卡片从上到下堆叠」的沉闷套路，全面对标全球顶级独立摄影画册与高级杂志出版物（Cereal、Kinfolk、MUBI、Cosmos、Apple News+ 杂志跨页）的编辑排印与视觉秩序：
+> **方向迭代说明（第 80 轮用户直接指令 `#direct`）**：旧版「杂志风多栏详情页（`PLATE` 眉标 + 大号衬线标题 + 底部 2×2 Colophon 栏栅）」已正式废弃，由下方 **第 11 节「iOS Paper（Paper by FiftyThree / WeTransfer）全屏手账创作编辑页」** 彻底推倒重做并正式取代。
+
+针对照片详情页历史调研参考（保留溯源存档）：
 
 | 标杆出版物 / 应用 | 核心排版与视觉工艺特征 | 本项目落地映射 |
 | --- | --- | --- |
@@ -183,6 +185,27 @@
 4. **印前色票式画框材质微条（Print-Studio Swatch Bar）**：取消笨重的材质卡片容器，在画作主图正下方嵌入极简水平 3 枚材质微圆色票（黑胡桃木 / 阳极黑曜石 / 拉丝青铜），当前选中态仅以一圈纤细金属描边与极简材质名标示；
 5. **无框原地沉浸编辑（Borderless Inline Editorial Editing）**：点击衬线主标题或随记正文即可直接在版面上无框编辑（`BasicTextField` 搭配 `imePadding()`），绝不使用笨重的 `OutlinedTextField` 方框；
 6. **出版级版权页 Colophon 光学铭牌（Editorial Colophon Footer）**：将 EXIF 参数、画幅比例、拍摄时间与装裱材质排布成摄影画册末尾的 2×2 精密版权索引表（`0.5.dp` Hairline Rule 分隔、等宽 `tnum` 数值对齐、WCAG AA/AAA 对比度合规）。
+
+---
+
+## 11. iOS Paper（Paper by FiftyThree / WeTransfer）全屏手账创作编辑页基准（正式取代旧版杂志风详情页）
+
+遵照第 80 轮用户重大方向调整指令（`#direct`），正式放弃旧版「杂志风详情页」多栏排版方案，将展品详情页彻底推倒重做为对标 **iOS Paper（Paper by FiftyThree / WeTransfer）** 的**全屏整图手账创作编辑页**：打开即是一整张满屏照片，用户可直接落笔在照片上手绘创作，底部拟物物理笔具托盘随时优雅收放。
+
+| 参考标杆 | 核心创作与交互特征 | 本项目落地映射 |
+| --- | --- | --- |
+| **Paper by FiftyThree / WeTransfer** | 打开即无干扰全屏画布、底部实体物理笔具托盘（选中笔头物理上浮）、速度感知钢笔/马克笔/铅笔/水彩毛笔与橡皮擦、精选墨水调色盘、一键收放沉浸态 | `MuseumExhibitDetailScreen` 打开即全屏整张照片（保留共享元素平滑展开）+ `PaperJournalCanvasOverlay` 非破坏性矢量手绘层 + `PaperToolTray` 底部悬浮拟物物理工具托盘 |
+| **Apple PencilKit / Paper Ink Engine** | 二次贝塞尔平滑笔迹、速度-粗细压感钢笔锋、水彩多层柔边晕染、离屏橡皮擦精准擦除而不损底图 | `PaperJournalContract`（5 种 `PaperBrushTool`、`computeStrokeWidthPx` 速度映射、9 枚 `PAPER_INK_PALETTE` 精选墨水、归一化 `0f..1f` 坐标、`PaperJournalUndoStack` 有界撤销/重做栈）与 `PaperJournalCanvasOverlay`（`CompositingStrategy.Offscreen` + `BlendMode.Clear`） |
+| **非破坏性矢量分层与原子存储** | 原图永不被破坏性覆写，手账矢量按归一化坐标独立存储，支持任意屏幕比例与后续高清导出 100% 对齐 | `PaperJournalStorage` 按 `photoId` 以 `.tmp` + `fsync` + 原子 `rename` 持久化 `PaperJournalDocument`，损坏 JSON 自动安全自愈 |
+
+### 6 条手账创作页可执行硬规范
+
+1. **打开即全屏整张照片（Full-Screen Photo Canvas First）**：彻底移除旧版 `PLATE` 眉标、大号衬线标题与底部 2×2 Colophon 栏栅；进入详情页即以极度干净的全屏整张照片为绝对主角，保留首页画框到全屏画布的共享元素物理弹簧展开；
+2. **底部拟物物理笔具托盘与选中上浮（Tactile Floating Tool Tray）**：矢量精绘 5 支实体画具（钢笔尖 / 斜头马克笔 / 木质铅笔 / 水彩毛笔 / 橡皮擦），选中画具以物理弹簧上浮 `10dp` 并触发清脆棘轮触觉；搭配 9 枚精选高级手账墨水（炭黑墨、暖象牙、朱砂红、焦糖琥珀、森林青、普鲁士靛、赤陶粉、暖沙灰、松石绿）、撤销/重做钮与一键收起托盘钮；
+3. **压感/速度感知与五类差异化笔触（Expressive Five-Brush Engine）**：实时二次贝塞尔平滑渲染，清晰区分钢笔速度变宽锐边、马克笔半透明宽幅高亮、铅笔微颗粒石墨、水彩多层低不透明度柔边晕染与离屏橡皮擦；
+4. **一键收放沉浸态与极克制角落微菜单（Immersive Toggle & Minimal Chrome）**：托盘收起后物理弹簧滑出屏幕，整张照片与手账创作 100% 满屏呈现（轻触画布或点击角落微笔尖图标重新展开）；顶部仅留极简微图标与按需展开的角落微抽屉（画框 3 材质色票、存相册、分享、可撤销移出与精简光学参数），默认绝不遮挡整张照片；
+5. **非破坏性归一化矢量与原子自愈存储（Normalized Non-Destructive Layer）**：所有采样点严格归一化并钳制至 `0f..1f`（防御 `NaN`/`Infinity`），落笔后自动防抖异步原子落盘，任意屏幕比例零偏移；
+6. **严格手势仲裁与无渐隐红线（Strict Gesture Arbitration & Zero Fade）**：托盘展开时单指落笔绘画 + 双指捏合缩放；托盘收起时支持双指缩放与左右滑切换相邻展品；全部控件满足 `>= 48dp` 触控热区、Edge-to-Edge 安全区避让，且全链路零 `fadeIn`/`fadeOut`/`Crossfade`。
 
 ---
 

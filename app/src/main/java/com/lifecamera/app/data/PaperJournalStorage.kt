@@ -1,0 +1,162 @@
+package com.lifecamera.app.data
+
+import android.content.Context
+import com.lifecamera.app.ui.journal.PaperJournalDocument
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+/**
+ * iOS Paper 手账文档原子持久化存储（按 `photoId` 独立落盘至应用私有目录）。
+ *
+ * 可靠性保障：
+ * - 写入采用两阶段原子提交：同目录 `.tmp` 写入 -> `FileDescriptor.sync()` 刷盘 -> 原子 `Files.move` 重命名；
+ * - 无对应文件时安全返回空文档 [PaperJournalDocument.empty]；
+ * - 读取损坏、截断或非法 JSON 时自动安全自愈（返回空文档并静默清理损坏数据或等待下次覆写），绝不崩溃；
+ * - 文件名严格清洗，防御路径穿越（`..` / `/` / `\`）与控制字符注入。
+ */
+object PaperJournalStorage {
+
+    private const val JOURNAL_DIR_NAME: String = "paper_journals"
+    private const val FILE_EXTENSION: String = ".json"
+    private const val TMP_SUFFIX: String = ".tmp"
+
+    private val json: Json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        isLenient = false
+    }
+
+    /** 获取应用私有目录下的手账存储根目录。 */
+    fun journalDirectory(context: Context): File = File(context.filesDir, JOURNAL_DIR_NAME)
+
+    /** 将任意 `photoId` 清洗为安全单层文件名，防御路径穿越与非法字符。 */
+    fun sanitizePhotoIdForFilename(photoId: String): String {
+        val trimmed = photoId.trim()
+        if (trimmed.isEmpty()) return "unknown_photo"
+        val cleaned = buildString(trimmed.length) {
+            for (ch in trimmed) {
+                if (ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' || ch == '_' || ch == '-') {
+                    append(ch)
+                } else {
+                    append('_')
+                }
+            }
+        }.trim('_')
+        return cleaned.ifEmpty { "photo_${trimmed.hashCode().toUInt()}" }.take(96)
+    }
+
+    /** 解析指定 `photoId` 在 `baseDir` 下的目标持久化文件。 */
+    fun resolveDocumentFile(baseDir: File, photoId: String): File =
+        File(baseDir, "${sanitizePhotoIdForFilename(photoId)}$FILE_EXTENSION")
+
+    /**
+     * 同步读取指定照片的手账文档（供纯 JVM 单测与 IO 线程调用）。
+     * - 文件不存在或为空：返回 [PaperJournalDocument.empty]；
+     * - JSON 损坏/截断/反序列化异常：安全自愈返回 [PaperJournalDocument.empty]，绝不崩溃。
+     */
+    fun loadDocumentSync(baseDir: File, photoId: String): PaperJournalDocument {
+        val file = resolveDocumentFile(baseDir, photoId)
+        if (!file.exists() || !file.isFile || file.length() <= 0L) {
+            return PaperJournalDocument.empty(photoId)
+        }
+        return runCatching {
+            val raw = file.readText(Charsets.UTF_8)
+            if (raw.isBlank()) {
+                return PaperJournalDocument.empty(photoId)
+            }
+            val parsed = json.decodeFromString<PaperJournalDocument>(raw)
+            parsed.copy(photoId = photoId.trim().ifEmpty { parsed.photoId }).sanitized()
+        }.getOrElse {
+            // 读取损坏 JSON 时安全自愈：移除损坏文件并返回干净空文档
+            runCatching { file.delete() }
+            PaperJournalDocument.empty(photoId)
+        }
+    }
+
+    /**
+     * 同步原子写入指定照片的手账文档（`.tmp` + `fsync` + `rename`）。
+     * 若文档笔迹为空则清理旧文件，避免残留空 JSON 垃圾。
+     */
+    fun saveDocumentSync(baseDir: File, document: PaperJournalDocument): Boolean {
+        val sanitizedDoc = document.sanitized()
+        val targetFile = resolveDocumentFile(baseDir, sanitizedDoc.photoId)
+        if (sanitizedDoc.strokes.isEmpty()) {
+            return if (targetFile.exists()) {
+                runCatching { targetFile.delete() }.getOrDefault(false)
+            } else {
+                true
+            }
+        }
+        val parent = targetFile.absoluteFile.parentFile ?: return false
+        val tmpFile = File(parent, "${targetFile.name}$TMP_SUFFIX")
+        return try {
+            if (!parent.exists()) {
+                parent.mkdirs()
+            }
+            val encoded = json.encodeToString(sanitizedDoc)
+            val bytes = encoded.toByteArray(Charsets.UTF_8)
+            FileOutputStream(tmpFile).use { fos ->
+                fos.write(bytes)
+                fos.flush()
+                fos.fd.sync()
+            }
+            atomicRename(tmpFile, targetFile)
+            true
+        } catch (_: Throwable) {
+            false
+        } finally {
+            if (tmpFile.exists()) {
+                runCatching { tmpFile.delete() }
+            }
+        }
+    }
+
+    /** 同步删除指定照片的手账文件。 */
+    fun deleteDocumentSync(baseDir: File, photoId: String): Boolean {
+        val file = resolveDocumentFile(baseDir, photoId)
+        if (!file.exists()) return true
+        return runCatching { file.delete() }.getOrDefault(false)
+    }
+
+    /** 异步在 `Dispatchers.IO` 加载手账文档（保持协程取消卫生）。 */
+    suspend fun loadDocument(context: Context, photoId: String): PaperJournalDocument =
+        withContext(Dispatchers.IO) {
+            loadDocumentSync(journalDirectory(context), photoId)
+        }
+
+    /** 异步在 `Dispatchers.IO` 原子保存手账文档（保持协程取消卫生）。 */
+    suspend fun saveDocument(context: Context, document: PaperJournalDocument): Boolean =
+        withContext(Dispatchers.IO) {
+            saveDocumentSync(journalDirectory(context), document)
+        }
+
+    /** 异步在 `Dispatchers.IO` 删除手账文档。 */
+    suspend fun deleteDocument(context: Context, photoId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            deleteDocumentSync(journalDirectory(context), photoId)
+        }
+
+    private fun atomicRename(sourceTmp: File, destination: File) {
+        try {
+            Files.move(
+                sourceTmp.toPath(),
+                destination.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(
+                sourceTmp.toPath(),
+                destination.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        }
+    }
+}
