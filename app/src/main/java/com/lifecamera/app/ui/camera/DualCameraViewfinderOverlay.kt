@@ -34,9 +34,11 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,6 +83,7 @@ import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 private val DualObsidianBg = Color(0xFF151418)
@@ -427,6 +430,14 @@ internal fun DualSecondaryPipWindow(
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val currentCorner = PipCorner.fromPipAnchor(anchor)
+    val containerAspectRatio = containerWidthPx.coerceAtLeast(1f) / containerHeightPx.coerceAtLeast(1f)
+    val targetGeometry = remember(shape, containerAspectRatio) {
+        DualPipPhysicsContract.resolveShapeGeometry(
+            shape = shape,
+            containerAspectRatio = containerAspectRatio,
+        )
+    }
 
     val targetRect = remember(shape, anchor, containerWidthPx, containerHeightPx, safeTopPx, safeBottomPx, safeSidePx) {
         DualCameraContract.computePipRect(
@@ -439,39 +450,103 @@ internal fun DualSecondaryPipWindow(
             safeSide = safeSidePx,
         )
     }
+    val pipBounds = remember(containerWidthPx, containerHeightPx, targetRect.width, targetRect.height, safeTopPx, safeBottomPx, safeSidePx) {
+        DualPipPhysicsContract.computePipBounds(
+            containerWidthPx = containerWidthPx,
+            containerHeightPx = containerHeightPx,
+            pipWidthPx = targetRect.width,
+            pipHeightPx = targetRect.height,
+            safeStartPx = safeSidePx,
+            safeEndPx = safeSidePx,
+            safeTopPx = safeTopPx,
+            safeBottomPx = safeBottomPx,
+        )
+    }
+    val (targetX, targetY) = remember(currentCorner, pipBounds) {
+        DualPipPhysicsContract.computeCornerPosition(currentCorner, pipBounds)
+    }
 
-    val offsetX = remember { Animatable(targetRect.left) }
-    val offsetY = remember { Animatable(targetRect.top) }
+    val latestPipBounds by rememberUpdatedState(pipBounds)
+    val latestTargetX by rememberUpdatedState(targetX)
+    val latestTargetY by rememberUpdatedState(targetY)
+
+    val offsetX = remember { Animatable(targetX) }
+    val offsetY = remember { Animatable(targetY) }
     val swapPulseAnim = remember { Animatable(1f) }
     var isDragging by remember { mutableStateOf(false) }
+    var targetElevationScale by remember { mutableFloatStateOf(DualPipPhysicsContract.REST_ELEVATION_SCALE) }
+    var targetTiltXDeg by remember { mutableFloatStateOf(0f) }
+    var targetTiltYDeg by remember { mutableFloatStateOf(0f) }
+
+    // 5 形态连续微变形弹簧插值（宽、高、圆角归一化系数同步连续变形，零 fadeIn/fadeOut/Crossfade）
+    val animatedWidthPx by animateFloatAsState(
+        targetValue = targetRect.width,
+        animationSpec = spring(
+            dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
+            stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
+        ),
+        label = "pip_morph_width",
+    )
+    val animatedHeightPx by animateFloatAsState(
+        targetValue = targetRect.height,
+        animationSpec = spring(
+            dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
+            stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
+        ),
+        label = "pip_morph_height",
+    )
+    val animatedCornerFraction by animateFloatAsState(
+        targetValue = targetGeometry.cornerRadiusFraction,
+        animationSpec = spring(
+            dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
+            stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
+        ),
+        label = "pip_morph_corner",
+    )
 
     val dragScale by animateFloatAsState(
-        targetValue = if (isDragging) DualCameraContract.PIP_DRAG_SCALE else 1f,
+        targetValue = targetElevationScale,
         animationSpec = spring(
-            dampingRatio = DualCameraContract.PIP_SNAP_SPRING_DAMPING,
-            stiffness = DualCameraContract.PIP_SNAP_SPRING_STIFFNESS,
+            dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+            stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
         ),
         label = "pip_drag_scale",
     )
+    val animatedTiltXDeg by animateFloatAsState(
+        targetValue = targetTiltXDeg,
+        animationSpec = spring(
+            dampingRatio = 0.78f,
+            stiffness = 520f,
+        ),
+        label = "pip_drag_tilt_x",
+    )
+    val animatedTiltYDeg by animateFloatAsState(
+        targetValue = targetTiltYDeg,
+        animationSpec = spring(
+            dampingRatio = 0.78f,
+            stiffness = 520f,
+        ),
+        label = "pip_drag_tilt_y",
+    )
 
-    // 锚点或尺寸变化时以物理弹簧平滑落位
-    LaunchedEffect(targetRect.left, targetRect.top) {
+    // 锚点、形态或容器尺寸变化时以临界欠阻尼物理弹簧平滑落位
+    LaunchedEffect(targetX, targetY) {
         if (!isDragging) {
             launch {
                 offsetX.animateTo(
-                    targetRect.left,
+                    targetX,
                     spring(
-                        dampingRatio = DualCameraContract.PIP_SNAP_SPRING_DAMPING,
-                        stiffness = DualCameraContract.PIP_SNAP_SPRING_STIFFNESS,
+                        dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+                        stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
                     ),
                 )
             }
             launch {
                 offsetY.animateTo(
-                    targetRect.top,
+                    targetY,
                     spring(
-                        dampingRatio = DualCameraContract.PIP_SNAP_SPRING_DAMPING,
-                        stiffness = DualCameraContract.PIP_SNAP_SPRING_STIFFNESS,
+                        dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+                        stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
                     ),
                 )
             }
@@ -492,38 +567,32 @@ internal fun DualSecondaryPipWindow(
         }
     }
 
-    val pipShape: Shape = remember(shape) {
-        when (shape) {
-            DualLayoutShape.CIRCLE -> CircleShape
-            DualLayoutShape.SQUIRCLE -> RoundedCornerShape(percent = 28)
-            DualLayoutShape.CAPSULE -> RoundedCornerShape(percent = 50)
-            else -> RoundedCornerShape(16.dp)
-        }
-    }
+    val dynamicCornerRadiusPx = (min(animatedWidthPx, animatedHeightPx) * animatedCornerFraction).coerceAtLeast(0f)
+    val pipShape: Shape = RoundedCornerShape(size = dynamicCornerRadiusPx)
 
-    val pipWidthDp = with(density) { targetRect.width.toDp() }
-    val pipHeightDp = with(density) { targetRect.height.toDp() }
+    val pipWidthDp = with(density) { animatedWidthPx.coerceAtLeast(1f).toDp() }
+    val pipHeightDp = with(density) { animatedHeightPx.coerceAtLeast(1f).toDp() }
     val dragLiftProgress by animateFloatAsState(
         targetValue = if (isDragging) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = DualCameraContract.PIP_SNAP_SPRING_DAMPING,
-            stiffness = DualCameraContract.PIP_SNAP_SPRING_STIFFNESS,
+            dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+            stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
         ),
         label = "pip_drag_lift",
     )
     val ambientElevationDp: Dp by animateDpAsState(
         targetValue = if (isDragging) DualCameraContract.PIP_DRAG_ELEVATION_DP.dp else DualCameraContract.PIP_REST_ELEVATION_DP.dp,
         animationSpec = spring(
-            dampingRatio = DualCameraContract.PIP_SNAP_SPRING_DAMPING,
-            stiffness = DualCameraContract.PIP_SNAP_SPRING_STIFFNESS,
+            dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+            stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
         ),
         label = "pip_ambient_elevation",
     )
     val contactElevationDp: Dp by animateDpAsState(
         targetValue = if (isDragging) 9.dp else 3.5.dp,
         animationSpec = spring(
-            dampingRatio = DualCameraContract.PIP_SNAP_SPRING_DAMPING,
-            stiffness = DualCameraContract.PIP_SNAP_SPRING_STIFFNESS,
+            dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+            stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
         ),
         label = "pip_contact_elevation",
     )
@@ -531,6 +600,7 @@ internal fun DualSecondaryPipWindow(
     Box(
         modifier = modifier
             .offset { IntOffset(offsetX.value.roundToInt(), offsetY.value.roundToInt()) }
+            .minimumInteractiveComponentSize()
             .size(width = pipWidthDp, height = pipHeightDp)
             .onGloballyPositioned { coords ->
                 onPipBoundsInRootChanged(coords.boundsInRoot())
@@ -539,6 +609,9 @@ internal fun DualSecondaryPipWindow(
                 val s = dragScale * swapPulseAnim.value
                 scaleX = s
                 scaleY = s
+                rotationX = animatedTiltXDeg
+                rotationY = animatedTiltYDeg
+                cameraDistance = 12f * density.density
             }
             // 双层真实光学投影：外层大范围柔和环境影 + 近场深沉接触影（拖起 1.04× 时同步抬升海拔）
             .shadow(
@@ -556,10 +629,11 @@ internal fun DualSecondaryPipWindow(
             .clip(pipShape)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
-                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
-                    controlName = "双摄画中画副窗",
-                    stateLabel = "轻点互换主副镜头，双击切换窗形",
+                contentDescription = DualPipPhysicsContract.buildPipAccessibilityDescription(
+                    corner = currentCorner,
+                    shape = shape,
                 )
+                stateDescription = currentCorner.chineseLabel
                 onClick(label = "互换主副镜头") {
                     tactile.playKnurledWheelTick(0.52f)
                     onSwapPrimarySecondary()
@@ -580,89 +654,141 @@ internal fun DualSecondaryPipWindow(
             }
             .pointerInput(shape, containerWidthPx, containerHeightPx, safeTopPx, safeBottomPx, safeSidePx) {
                 val velocityTracker = VelocityTracker()
+                var dragOriginX = 0f
+                var dragOriginY = 0f
+                var cumulativeDragX = 0f
+                var cumulativeDragY = 0f
                 detectDragGestures(
                     onDragStart = {
                         isDragging = true
+                        dragOriginX = offsetX.value
+                        dragOriginY = offsetY.value
+                        cumulativeDragX = 0f
+                        cumulativeDragY = 0f
                         velocityTracker.resetTracking()
+                        val startFeedback = DualPipPhysicsContract.computeDragFeedback(
+                            rawX = dragOriginX,
+                            rawY = dragOriginY,
+                            velocityXPxPerSec = 0f,
+                            velocityYPxPerSec = 0f,
+                            bounds = latestPipBounds,
+                            isDragging = true,
+                        )
+                        targetElevationScale = startFeedback.elevationScale
+                        targetTiltXDeg = startFeedback.tiltXDeg
+                        targetTiltYDeg = startFeedback.tiltYDeg
                         tactile.haptic(HapticCue.TICK)
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        val minX = safeSidePx * 0.5f
-                        val maxX = (containerWidthPx - targetRect.width - safeSidePx * 0.5f).coerceAtLeast(minX)
-                        val minY = safeTopPx * 0.5f
-                        val maxY = (containerHeightPx - targetRect.height - safeBottomPx * 0.5f).coerceAtLeast(minY)
+                        cumulativeDragX += dragAmount.x
+                        cumulativeDragY += dragAmount.y
+                        val containerSpaceX = dragOriginX + cumulativeDragX
+                        val containerSpaceY = dragOriginY + cumulativeDragY
+                        velocityTracker.addPosition(
+                            change.uptimeMillis,
+                            Offset(containerSpaceX, containerSpaceY),
+                        )
+                        val vel = velocityTracker.calculateVelocity()
+                        val feedback = DualPipPhysicsContract.computeDragFeedback(
+                            rawX = containerSpaceX,
+                            rawY = containerSpaceY,
+                            velocityXPxPerSec = vel.x,
+                            velocityYPxPerSec = vel.y,
+                            bounds = latestPipBounds,
+                            isDragging = true,
+                        )
+                        targetElevationScale = feedback.elevationScale
+                        targetTiltXDeg = feedback.tiltXDeg
+                        targetTiltYDeg = feedback.tiltYDeg
                         scope.launch {
-                            offsetX.snapTo((offsetX.value + dragAmount.x).coerceIn(minX, maxX))
-                            offsetY.snapTo((offsetY.value + dragAmount.y).coerceIn(minY, maxY))
+                            offsetX.snapTo(feedback.xPx)
+                            offsetY.snapTo(feedback.yPx)
                         }
                     },
                     onDragEnd = {
                         isDragging = false
+                        val bounds = latestPipBounds
                         val vel = velocityTracker.calculateVelocity()
-                        val nextAnchor = DualCameraContract.resolveNearestAnchorWithInertia(
-                            currentCenterX = offsetX.value + targetRect.width * 0.5f,
-                            currentCenterY = offsetY.value + targetRect.height * 0.5f,
+                        val releaseFeedback = DualPipPhysicsContract.computeDragFeedback(
+                            rawX = offsetX.value,
+                            rawY = offsetY.value,
                             velocityXPxPerSec = vel.x,
                             velocityYPxPerSec = vel.y,
-                            shape = shape,
-                            containerWidth = containerWidthPx,
-                            containerHeight = containerHeightPx,
-                            safeTop = safeTopPx,
-                            safeBottom = safeBottomPx,
-                            safeSide = safeSidePx,
+                            bounds = bounds,
+                            isDragging = false,
                         )
-                        val snapRect = DualCameraContract.computePipRect(
-                            shape = shape,
-                            anchor = nextAnchor,
-                            containerWidth = containerWidthPx,
-                            containerHeight = containerHeightPx,
-                            safeTop = safeTopPx,
-                            safeBottom = safeBottomPx,
-                            safeSide = safeSidePx,
+                        targetElevationScale = releaseFeedback.elevationScale
+                        targetTiltXDeg = releaseFeedback.tiltXDeg
+                        targetTiltYDeg = releaseFeedback.tiltYDeg
+
+                        val predictedCorner = DualPipPhysicsContract.predictSnapCorner(
+                            currentX = offsetX.value,
+                            currentY = offsetY.value,
+                            velocityXPxPerSec = vel.x,
+                            velocityYPxPerSec = vel.y,
+                            bounds = bounds,
                         )
-                        onAnchorCommitted(nextAnchor)
+                        val (snapX, snapY) = DualPipPhysicsContract.computeCornerPosition(
+                            corner = predictedCorner,
+                            bounds = bounds,
+                        )
+                        val clampedVx = if (vel.x.isFinite()) {
+                            vel.x.coerceIn(-DualPipPhysicsContract.MAX_VELOCITY_PX_PER_SEC, DualPipPhysicsContract.MAX_VELOCITY_PX_PER_SEC)
+                        } else {
+                            0f
+                        }
+                        val clampedVy = if (vel.y.isFinite()) {
+                            vel.y.coerceIn(-DualPipPhysicsContract.MAX_VELOCITY_PX_PER_SEC, DualPipPhysicsContract.MAX_VELOCITY_PX_PER_SEC)
+                        } else {
+                            0f
+                        }
+                        onAnchorCommitted(predictedCorner.toPipAnchor())
                         tactile.playMagneticCornerSnap()
                         scope.launch {
                             launch {
                                 offsetX.animateTo(
-                                    snapRect.left,
-                                    spring(
-                                        dampingRatio = DualCameraContract.PIP_SNAP_SPRING_DAMPING,
-                                        stiffness = DualCameraContract.PIP_SNAP_SPRING_STIFFNESS,
+                                    targetValue = snapX,
+                                    animationSpec = spring(
+                                        dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+                                        stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
                                     ),
+                                    initialVelocity = clampedVx * 0.35f,
                                 )
                             }
                             launch {
                                 offsetY.animateTo(
-                                    snapRect.top,
-                                    spring(
-                                        dampingRatio = DualCameraContract.PIP_SNAP_SPRING_DAMPING,
-                                        stiffness = DualCameraContract.PIP_SNAP_SPRING_STIFFNESS,
+                                    targetValue = snapY,
+                                    animationSpec = spring(
+                                        dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+                                        stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
                                     ),
+                                    initialVelocity = clampedVy * 0.35f,
                                 )
                             }
                         }
                     },
                     onDragCancel = {
                         isDragging = false
+                        targetElevationScale = DualPipPhysicsContract.REST_ELEVATION_SCALE
+                        targetTiltXDeg = 0f
+                        targetTiltYDeg = 0f
                         scope.launch {
                             launch {
                                 offsetX.animateTo(
-                                    targetRect.left,
-                                    spring(
-                                        dampingRatio = DualCameraContract.PIP_SNAP_SPRING_DAMPING,
-                                        stiffness = DualCameraContract.PIP_SNAP_SPRING_STIFFNESS,
+                                    targetValue = latestTargetX,
+                                    animationSpec = spring(
+                                        dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+                                        stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
                                     ),
                                 )
                             }
                             launch {
                                 offsetY.animateTo(
-                                    targetRect.top,
-                                    spring(
-                                        dampingRatio = DualCameraContract.PIP_SNAP_SPRING_DAMPING,
-                                        stiffness = DualCameraContract.PIP_SNAP_SPRING_STIFFNESS,
+                                    targetValue = latestTargetY,
+                                    animationSpec = spring(
+                                        dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+                                        stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
                                     ),
                                 )
                             }

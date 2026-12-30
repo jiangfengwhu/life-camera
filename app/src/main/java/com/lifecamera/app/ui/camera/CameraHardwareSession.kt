@@ -450,6 +450,12 @@ class CameraHardwareSession(
         dualPipAnchor = anchor
     }
 
+    val dualPipCorner: PipCorner
+        get() = PipCorner.fromPipAnchor(dualPipAnchor)
+
+    val dualPipNormalizedCorner: PipNormalizedCorner
+        get() = DualPipPhysicsContract.computeNormalizedCorner(dualPipCorner)
+
     /** 同框模式下主副画面一键互换（驱动物理弹簧动画并同步翻转主镜头朝向）。 */
     fun swapDualPrimarySecondary() {
         useFrontCamera = !useFrontCamera
@@ -1260,6 +1266,7 @@ class CameraHardwareSession(
         val captureGeneration = bindingGuard.currentGeneration
         val capturedShape = dualLayoutShape
         val capturedAnchor = dualPipAnchor
+        val capturedPipCorner = PipCorner.fromPipAnchor(capturedAnchor)
         val capturedPrimaryIsFront = useFrontCamera
         val capturedSecondaryIsFront = !capturedPrimaryIsFront
         val capturedFocalMm = opticalFocalLengthMm()
@@ -1293,6 +1300,7 @@ class CameraHardwareSession(
                             focalLengthMm = capturedFocalMm,
                             targetAspectRatio = targetAspectRatio,
                             filmStyle = filmStyle,
+                            pipCorner = capturedPipCorner,
                         )
                     }
                     if (composed != null) {
@@ -1378,6 +1386,7 @@ class CameraHardwareSession(
                             focalLengthMm = capturedFocalMm,
                             targetAspectRatio = targetAspectRatio,
                             filmStyle = filmStyle,
+                            pipCorner = capturedPipCorner,
                         )
                     }
                     if (composed != null) {

@@ -22,6 +22,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -2213,18 +2214,57 @@ fun DualFormCameraHost(
                 val dualShape = session.dualLayoutShape
                 val isSplitVertical = isDualActive && dualShape == DualLayoutShape.SPLIT_VERTICAL
                 val isSplitHorizontal = isDualActive && dualShape == DualLayoutShape.SPLIT_HORIZONTAL
+                val dualGeometry = DualPipPhysicsContract.resolveShapeGeometry(
+                    shape = dualShape,
+                    containerAspectRatio = vfContainerWidthPx / vfContainerHeightPx,
+                )
+                val animatedPrimaryWidthFraction by animateFloatAsState(
+                    targetValue = if (isSplitHorizontal) dualGeometry.widthFraction else 1f,
+                    animationSpec = spring(
+                        dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
+                        stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
+                    ),
+                    label = "dual_split_primary_w",
+                )
+                val animatedPrimaryHeightFraction by animateFloatAsState(
+                    targetValue = if (isSplitVertical) dualGeometry.heightFraction else 1f,
+                    animationSpec = spring(
+                        dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
+                        stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
+                    ),
+                    label = "dual_split_primary_h",
+                )
+                val animatedSplitSecondaryWidthFraction by animateFloatAsState(
+                    targetValue = if (isSplitHorizontal) dualGeometry.widthFraction else 1f,
+                    animationSpec = spring(
+                        dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
+                        stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
+                    ),
+                    label = "dual_split_secondary_w",
+                )
+                val animatedSplitSecondaryHeightFraction by animateFloatAsState(
+                    targetValue = if (isSplitVertical) dualGeometry.heightFraction else 1f,
+                    animationSpec = spring(
+                        dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
+                        stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
+                    ),
+                    label = "dual_split_secondary_h",
+                )
 
                 if (session.hasCameraPermission && session.cameraAvailable) {
                     val primaryModifier = when {
                         isSplitVertical -> Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
-                            .fillMaxHeight(0.5f)
+                            .fillMaxHeight(animatedPrimaryHeightFraction.coerceIn(0.1f, 1f))
                         isSplitHorizontal -> Modifier
                             .align(Alignment.CenterStart)
-                            .fillMaxWidth(0.5f)
+                            .fillMaxWidth(animatedPrimaryWidthFraction.coerceIn(0.1f, 1f))
                             .fillMaxHeight()
-                        else -> Modifier.fillMaxSize()
+                        else -> Modifier
+                            .align(Alignment.TopStart)
+                            .fillMaxWidth(animatedPrimaryWidthFraction.coerceIn(0.1f, 1f))
+                            .fillMaxHeight(animatedPrimaryHeightFraction.coerceIn(0.1f, 1f))
                     }
                     Box(modifier = primaryModifier) {
                         AndroidView(
@@ -2300,11 +2340,11 @@ fun DualFormCameraHost(
                             Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .fillMaxHeight(0.5f)
+                                .fillMaxHeight(animatedSplitSecondaryHeightFraction.coerceIn(0.1f, 1f))
                         } else {
                             Modifier
                                 .align(Alignment.CenterEnd)
-                                .fillMaxWidth(0.5f)
+                                .fillMaxWidth(animatedSplitSecondaryWidthFraction.coerceIn(0.1f, 1f))
                                 .fillMaxHeight()
                         }
                         Box(modifier = secondarySplitModifier) {
