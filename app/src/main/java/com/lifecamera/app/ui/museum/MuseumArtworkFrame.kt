@@ -1,17 +1,18 @@
 package com.lifecamera.app.ui.museum
 
-import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.exifinterface.media.ExifInterface
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -65,8 +66,10 @@ import coil.size.Precision
 import com.lifecamera.app.LifeCameraApplication
 import com.lifecamera.app.camera.ViewfinderAspectContract
 import com.lifecamera.app.data.MemoryRecord
+import com.lifecamera.app.data.PhotoNaturalDimensions
 import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.PhotoRating
+import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.MuseumFramePbrShader
 import com.lifecamera.app.shaders.PaperFiberShader
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
@@ -110,38 +113,51 @@ object ArtworkFrameProportions {
 }
 
 /**
- * 轻量读取本地照片真实像素尺寸与 EXIF 方向（仅解码边界 `inJustDecodeBounds = true`，零位图内存分配），
- * 并经 `ViewfinderAspectContract.clampFrameAspectRatio` 映射至安全画框宽高比（`0.72f..1.35f`）。
+ * 从有界内存 LRU 缓存无阻塞解析本地照片安全画框宽高比（严格零主线程磁盘 IO）：
+ * - 空路径返回 [ViewfinderAspectContract.DEFAULT_EMPTY_FRAME_ASPECT_RATIO]；
+ * - 命中 [PhotoStorage.getCachedPhotoDimensions] 时通过 [MuseumFrameAspectContract.resolveSafeAspectRatio]
+ *   映射至安全美学比例区间 `[0.66f, 1.45f]`。
  */
 internal fun resolveArtworkFrameAspectRatio(photoPath: String?): Float {
     if (photoPath.isNullOrBlank()) {
         return ViewfinderAspectContract.DEFAULT_EMPTY_FRAME_ASPECT_RATIO
     }
-    return runCatching {
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(photoPath, opts)
-        var w = opts.outWidth
-        var h = opts.outHeight
-        if (w <= 0 || h <= 0) {
-            return ViewfinderAspectContract.DEFAULT_EMPTY_FRAME_ASPECT_RATIO
+    val cached = PhotoStorage.getCachedPhotoDimensions(photoPath)
+    return if (cached != null && cached.isValid) {
+        MuseumFrameAspectContract.resolveSafeAspectRatio(
+            widthPx = cached.widthPx,
+            heightPx = cached.heightPx,
+            fallbackAspect = ViewfinderAspectContract.DEFAULT_EMPTY_FRAME_ASPECT_RATIO,
+        )
+    } else {
+        ViewfinderAspectContract.DEFAULT_EMPTY_FRAME_ASPECT_RATIO
+    }
+}
+
+/**
+ * 异步非阻塞读取并记住本地照片经 EXIF 方向校正后的自然像素宽高（零位图解码、零主线程磁盘 IO）。
+ */
+@Composable
+internal fun rememberPhotoNaturalDimensions(photoPath: String?): PhotoNaturalDimensions? {
+    var dimensions by remember(photoPath) {
+        mutableStateOf(PhotoStorage.getCachedPhotoDimensions(photoPath))
+    }
+    LaunchedEffect(photoPath) {
+        if (photoPath.isNullOrBlank()) {
+            dimensions = null
+            return@LaunchedEffect
         }
-        val orientation = runCatching {
-            ExifInterface(photoPath).getAttributeInt(
-                ExifInterface.TAG_ORIENTATION,
-                ExifInterface.ORIENTATION_NORMAL,
-            )
-        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-        val rotated90Or270 = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
-            orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
-            orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
-            orientation == ExifInterface.ORIENTATION_TRANSVERSE
-        if (rotated90Or270) {
-            val tmp = w
-            w = h
-            h = tmp
+        val cached = PhotoStorage.getCachedPhotoDimensions(photoPath)
+        if (cached != null) {
+            dimensions = cached
+            return@LaunchedEffect
         }
-        ViewfinderAspectContract.clampFrameAspectRatio(w, h)
-    }.getOrDefault(ViewfinderAspectContract.DEFAULT_EMPTY_FRAME_ASPECT_RATIO)
+        val probed = PhotoStorage.probePhotoDimensions(photoPath)
+        if (probed != null) {
+            dimensions = probed
+        }
+    }
+    return dimensions
 }
 
 /**
@@ -235,6 +251,7 @@ fun MuseumArtworkFrame(
     modifier: Modifier = Modifier,
     widthFraction: Float = 0.84f,
     explicitWidthDp: Dp? = null,
+    fittedGeometry: FittedFrameGeometry? = null,
     matTintColor: Color? = null,
     matWarmth: Float = 0.06f,
     developProgress: Float = 1f,
@@ -349,12 +366,40 @@ fun MuseumArtworkFrame(
         else -> Modifier
     }
 
-    val frameAspectRatio = remember(record?.photoPath) {
-        resolveArtworkFrameAspectRatio(record?.photoPath)
+    val asyncPhotoDimensions = if (fittedGeometry == null && record != null) {
+        rememberPhotoNaturalDimensions(record.photoPath)
+    } else {
+        null
     }
+    val targetFrameAspectRatio = when {
+        fittedGeometry != null -> fittedGeometry.contentAspectRatio
+        record == null -> resolveArtworkFrameAspectRatio(null)
+        asyncPhotoDimensions != null && asyncPhotoDimensions.isValid -> MuseumFrameAspectContract.resolveSafeAspectRatio(
+            widthPx = asyncPhotoDimensions.widthPx,
+            heightPx = asyncPhotoDimensions.heightPx,
+            fallbackAspect = MuseumFrameAspectContract.inferDefaultAspectRatio(
+                stampText = record.stampText,
+                sourceMediaUri = record.sourceMediaUri,
+            ),
+        )
+        else -> MuseumFrameAspectContract.resolveSafeAspectRatio(
+            widthPx = 0,
+            heightPx = 0,
+            fallbackAspect = MuseumFrameAspectContract.inferDefaultAspectRatio(
+                stampText = record.stampText,
+                sourceMediaUri = record.sourceMediaUri,
+            ),
+        )
+    }
+    val frameAspectRatio by animateFloatAsState(
+        targetValue = targetFrameAspectRatio,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+        label = "museum_artwork_frame_aspect",
+    )
 
-    val widthModifier = if (explicitWidthDp != null) {
-        Modifier.width(explicitWidthDp)
+    val resolvedWidthDp = explicitWidthDp ?: fittedGeometry?.widthDp?.takeIf { it > 0f }?.dp
+    val widthModifier = if (resolvedWidthDp != null) {
+        Modifier.width(resolvedWidthDp)
     } else {
         Modifier.fillMaxWidth(widthFraction)
     }
