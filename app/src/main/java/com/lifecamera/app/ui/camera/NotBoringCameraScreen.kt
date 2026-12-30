@@ -243,17 +243,23 @@ internal fun ProElectricPurpleLutWheel(
     modifier: Modifier = Modifier,
     tiltX: Float = 0f,
     tiltY: Float = 0f,
+    renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
 ) {
     val scope = rememberCoroutineScope()
     val wheelAngleAnim = remember { Animatable(0f) }
     val activeGlowAnim = remember { Animatable(0.18f) }
     var lastDetentIndex by remember { mutableIntStateOf(0) }
     var lastFilmDetentTriggerMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
+    var instantAngularVelDegPerSec by remember { mutableFloatStateOf(0f) }
 
     val shader = remember { KnurledCylinderWheelShader.createRuntimeShaderOrNull() }
     val shaderBrush = remember(shader) { shader?.let(::ShaderBrush) }
 
-    fun checkDetentCrossing(angleRad: Float, velocityNormalized: Float = 0.28f) {
+    fun checkDetentCrossing(
+        angleRad: Float,
+        velocityNormalized: Float = 0.28f,
+        angularVelocityDegPerSec: Float = instantAngularVelDegPerSec,
+    ) {
         val nextIdx = CameraMotionTokens.wheelAngleToDetentIndex(
             angleRad = angleRad,
             detentStepRad = CameraMotionTokens.PURPLE_WHEEL_DETENT_RAD,
@@ -263,15 +269,30 @@ internal fun ProElectricPurpleLutWheel(
             lastDetentIndex = nextIdx
             onStepStyle(if (delta > 0) 1 else -1)
             val nowMs = android.os.SystemClock.elapsedRealtime()
+            val phaseError = ProMechanicalShutterAndDialContract.computeDetentPhaseError(
+                angleRad = angleRad,
+                detentStepRad = CameraMotionTokens.PURPLE_WHEEL_DETENT_RAD,
+            )
+            val feedbackSpec = ProMechanicalShutterAndDialContract.computeDialDetentFeedbackSpec(
+                angularVelocityDegPerSec = angularVelocityDegPerSec,
+                detentPhaseError = phaseError,
+                renderTier = renderTier,
+                isSilentMode = !tactile.soundEnabled,
+            )
             if (ProViewfinderOpticalCraftContract.shouldTriggerFilmStockDetent(
                     nowMs = nowMs,
                     lastTriggerMs = lastFilmDetentTriggerMs,
                     isSilentMode = !tactile.soundEnabled,
                     hapticsEnabled = tactile.hapticsEnabled,
+                    minIntervalMs = feedbackSpec.debounceIntervalMs,
+                ) && ProMechanicalShutterAndDialContract.shouldAcceptDialDetentTrigger(
+                    nowMs = nowMs,
+                    lastTriggerMs = lastFilmDetentTriggerMs,
+                    feedbackSpec = feedbackSpec,
                 )
             ) {
                 lastFilmDetentTriggerMs = nowMs
-                tactile.playKnurledWheelTick(velocityNormalized)
+                tactile.playKnurledWheelTick(maxOf(velocityNormalized, feedbackSpec.normalizedVelocity))
             }
         }
     }
@@ -311,11 +332,13 @@ internal fun ProElectricPurpleLutWheel(
                         // 维护本地累计角度避免高刷下并发 snapTo 读取旧值导致竞态发涩
                         dragAngle += deltaRad
                         val targetAngle = dragAngle
+                        val angVelDegPerSec = (deltaRad * 60f * (180f / PI.toFloat()))
+                        instantAngularVelDegPerSec = angVelDegPerSec
                         val normVel = TactileAcousticContract.normalizeDragVelocity(
                             velocityMagnitude = dragAmount * 60f,
                             referenceMax = 1800f,
                         )
-                        checkDetentCrossing(targetAngle, normVel)
+                        checkDetentCrossing(targetAngle, normVel, angVelDegPerSec)
                         scope.launch {
                             wheelAngleAnim.snapTo(targetAngle)
                         }
@@ -329,13 +352,16 @@ internal fun ProElectricPurpleLutWheel(
                                     initialVelocity = initialRadVel,
                                     animationSpec = CameraMotionTokens.WheelFlingDecay,
                                 ) {
+                                    val decayAngVelDeg = velocity * (180f / PI.toFloat())
+                                    instantAngularVelDegPerSec = decayAngVelDeg
                                     val decayVelNorm = TactileAcousticContract.normalizeDragVelocity(
                                         velocityMagnitude = velocity,
                                         referenceMax = 14f,
                                     )
-                                    checkDetentCrossing(value, decayVelNorm)
+                                    checkDetentCrossing(value, decayVelNorm, decayAngVelDeg)
                                 }
                             }
+                            instantAngularVelDegPerSec = 0f
                             val snapped = CameraMotionTokens.snapWheelAngleToDetent(
                                 angleRad = wheelAngleAnim.value,
                                 detentStepRad = CameraMotionTokens.PURPLE_WHEEL_DETENT_RAD,
@@ -344,13 +370,14 @@ internal fun ProElectricPurpleLutWheel(
                                 targetValue = snapped,
                                 animationSpec = CameraMotionTokens.WheelDetentSnapSpring,
                             ) {
-                                checkDetentCrossing(value, 0.22f)
+                                checkDetentCrossing(value, 0.22f, 0f)
                             }
                             activeGlowAnim.animateTo(0.18f, tween(180))
                             onScrollActiveChanged(false)
                         }
                     },
                     onDragCancel = {
+                        instantAngularVelDegPerSec = 0f
                         scope.launch {
                             val snapped = CameraMotionTokens.snapWheelAngleToDetent(
                                 angleRad = wheelAngleAnim.value,
@@ -410,16 +437,28 @@ internal fun ProElectricPurpleLutWheel(
             val wheelW = (size.width - pad * 2f).coerceAtLeast(1f)
             val wheelH = (size.height - pad * 2f).coerceAtLeast(1f)
             if (shader != null && shaderBrush != null) {
+                val renderPhaseError = ProMechanicalShutterAndDialContract.computeDetentPhaseError(
+                    angleRad = wheelAngleAnim.value,
+                    detentStepRad = CameraMotionTokens.PURPLE_WHEEL_DETENT_RAD,
+                )
+                val dialVisualSpec = ProMechanicalShutterAndDialContract.computeDialDetentFeedbackSpec(
+                    angularVelocityDegPerSec = instantAngularVelDegPerSec,
+                    detentPhaseError = renderPhaseError,
+                    renderTier = renderTier,
+                    isSilentMode = !tactile.soundEnabled,
+                )
+                val effectiveGlow = (glow + dialVisualSpec.knurlShadowBreath * 0.14f).coerceIn(0f, 0.72f)
+                val effectiveTiltX = (tiltX + dialVisualSpec.highlightMicroShiftNormalized * 0.18f).coerceIn(-1f, 1f)
                 shader.setFloatUniform("uResolution", wheelW, wheelH)
                 shader.setFloatUniform("uWheelAngleRad", wheelAngleAnim.value + seatSpinOffsetProvider())
                 shader.setFloatUniform("uOrientation", 0f)
                 shader.setFloatUniform("uRibCount", 10f)
                 shader.setFloatUniform("uRecessDepth", recess)
-                shader.setFloatUniform("uAmbientGlow", glow)
+                shader.setFloatUniform("uAmbientGlow", effectiveGlow)
                 shader.setFloatUniform("uColorRidge", 0.455f, 0.118f, 0.835f)  // #741ED5
                 shader.setFloatUniform("uColorMid", 0.247f, 0.031f, 0.639f)    // #3F08A3
                 shader.setFloatUniform("uColorValley", 0.106f, 0.008f, 0.459f) // #1B0275
-                shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
+                shader.setFloatUniform("uTilt", effectiveTiltX, tiltY.coerceIn(-1f, 1f))
 
                 translate(left = pad, top = pad) {
                     drawRect(
@@ -467,17 +506,24 @@ internal fun ProAmberVerticalExposureWheel(
     currentExposureIndexProvider: () -> Int = { 0 },
     tiltX: Float = 0f,
     tiltY: Float = 0f,
+    renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
 ) {
     val scope = rememberCoroutineScope()
     val wheelAngleAnim = remember { Animatable(0f) }
     val activeGlowAnim = remember { Animatable(0.36f) }
     var lastDetentIndex by remember { mutableIntStateOf(0) }
+    var lastAmberDetentTriggerMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
+    var instantAngularVelDegPerSec by remember { mutableFloatStateOf(0f) }
     val hapticEvaluator = remember { DialDetentHapticEvaluator() }
 
     val shader = remember { KnurledCylinderWheelShader.createRuntimeShaderOrNull() }
     val shaderBrush = remember(shader) { shader?.let(::ShaderBrush) }
 
-    fun checkDetentCrossing(angleRad: Float, velocityNormalized: Float = 0.30f) {
+    fun checkDetentCrossing(
+        angleRad: Float,
+        velocityNormalized: Float = 0.30f,
+        angularVelocityDegPerSec: Float = instantAngularVelDegPerSec,
+    ) {
         val nextIdx = CameraMotionTokens.wheelAngleToDetentIndex(
             angleRad = angleRad,
             detentStepRad = CameraMotionTokens.AMBER_WHEEL_DETENT_RAD,
@@ -493,6 +539,16 @@ internal fun ProAmberVerticalExposureWheel(
                 val nextEv = nextExposureIdx * ExposureCompensationContract.DEFAULT_HARDWARE_RANGE.stepEv
                 val evSnap = ProOpticalDialAndHapticsContract.computeEvMagneticSnap(rawEv = nextEv)
                 val nowMs = android.os.SystemClock.elapsedRealtime()
+                val phaseError = ProMechanicalShutterAndDialContract.computeDetentPhaseError(
+                    angleRad = angleRad,
+                    detentStepRad = CameraMotionTokens.AMBER_WHEEL_DETENT_RAD,
+                )
+                val feedbackSpec = ProMechanicalShutterAndDialContract.computeDialDetentFeedbackSpec(
+                    angularVelocityDegPerSec = angularVelocityDegPerSec,
+                    detentPhaseError = phaseError,
+                    renderTier = renderTier,
+                    isSilentMode = !tactile.soundEnabled,
+                )
                 val decision = hapticEvaluator.evaluate(
                     snap = evSnap,
                     nowMs = nowMs,
@@ -503,9 +559,17 @@ internal fun ProAmberVerticalExposureWheel(
                     ExposureCompensationContract.didHitZeroDetent(prevExposureIdx, nextExposureIdx)
                 ) {
                     // 跨过 0.0 EV 中心机械磁吸零点：清脆双击微触觉确认，便于盲操精准回零
+                    lastAmberDetentTriggerMs = nowMs
                     tactile.playDialZeroCenterConfirm()
-                } else if (decision.shouldTrigger) {
-                    tactile.playKnurledWheelTick(decision.velocityNormalized)
+                } else if (decision.shouldTrigger &&
+                    ProMechanicalShutterAndDialContract.shouldAcceptDialDetentTrigger(
+                        nowMs = nowMs,
+                        lastTriggerMs = lastAmberDetentTriggerMs,
+                        feedbackSpec = feedbackSpec,
+                    )
+                ) {
+                    lastAmberDetentTriggerMs = nowMs
+                    tactile.playKnurledWheelTick(maxOf(decision.velocityNormalized, feedbackSpec.normalizedVelocity))
                 }
             }
         }
@@ -546,11 +610,13 @@ internal fun ProAmberVerticalExposureWheel(
                         // 维护本地累计角度避免高刷下并发 snapTo 读取旧值导致竞态发涩
                         dragAngle += deltaRad
                         val targetAngle = dragAngle
+                        val angVelDegPerSec = (deltaRad * 60f * (180f / PI.toFloat()))
+                        instantAngularVelDegPerSec = angVelDegPerSec
                         val normVel = TactileAcousticContract.normalizeDragVelocity(
                             velocityMagnitude = dy * 60f,
                             referenceMax = 1600f,
                         )
-                        checkDetentCrossing(targetAngle, normVel)
+                        checkDetentCrossing(targetAngle, normVel, angVelDegPerSec)
                         scope.launch {
                             wheelAngleAnim.snapTo(targetAngle)
                         }
@@ -564,13 +630,16 @@ internal fun ProAmberVerticalExposureWheel(
                                     initialVelocity = initialRadVel,
                                     animationSpec = CameraMotionTokens.WheelFlingDecay,
                                 ) {
+                                    val decayAngVelDeg = velocity * (180f / PI.toFloat())
+                                    instantAngularVelDegPerSec = decayAngVelDeg
                                     val decayVelNorm = TactileAcousticContract.normalizeDragVelocity(
                                         velocityMagnitude = velocity,
                                         referenceMax = 14f,
                                     )
-                                    checkDetentCrossing(value, decayVelNorm)
+                                    checkDetentCrossing(value, decayVelNorm, decayAngVelDeg)
                                 }
                             }
+                            instantAngularVelDegPerSec = 0f
                             val snapped = CameraMotionTokens.snapWheelAngleToDetent(
                                 angleRad = wheelAngleAnim.value,
                                 detentStepRad = CameraMotionTokens.AMBER_WHEEL_DETENT_RAD,
@@ -579,13 +648,14 @@ internal fun ProAmberVerticalExposureWheel(
                                 targetValue = snapped,
                                 animationSpec = CameraMotionTokens.WheelDetentSnapSpring,
                             ) {
-                                checkDetentCrossing(value, 0.24f)
+                                checkDetentCrossing(value, 0.24f, 0f)
                             }
                             activeGlowAnim.animateTo(0.36f, tween(180))
                             onScrollActiveChanged(false)
                         }
                     },
                     onDragCancel = {
+                        instantAngularVelDegPerSec = 0f
                         scope.launch {
                             val snapped = CameraMotionTokens.snapWheelAngleToDetent(
                                 angleRad = wheelAngleAnim.value,
@@ -608,16 +678,30 @@ internal fun ProAmberVerticalExposureWheel(
             val wheelW = (size.width - pad * 2f).coerceAtLeast(1f)
             val wheelH = (size.height - pad * 2f).coerceAtLeast(1f)
             if (shader != null && shaderBrush != null) {
+                val renderPhaseError = ProMechanicalShutterAndDialContract.computeDetentPhaseError(
+                    angleRad = wheelAngleAnim.value,
+                    detentStepRad = CameraMotionTokens.AMBER_WHEEL_DETENT_RAD,
+                )
+                val dialVisualSpec = ProMechanicalShutterAndDialContract.computeDialDetentFeedbackSpec(
+                    angularVelocityDegPerSec = instantAngularVelDegPerSec,
+                    detentPhaseError = renderPhaseError,
+                    renderTier = renderTier,
+                    isSilentMode = !tactile.soundEnabled,
+                )
+                val effectiveAmbientGlow = (ambientGlow + dialVisualSpec.knurlShadowBreath * 0.12f * glowFactor)
+                    .coerceIn(0f, 0.78f)
+                val effectiveTiltY = (tiltY + dialVisualSpec.highlightMicroShiftNormalized * 0.18f)
+                    .coerceIn(-1f, 1f)
                 shader.setFloatUniform("uResolution", wheelW, wheelH)
                 shader.setFloatUniform("uWheelAngleRad", wheelAngleAnim.value + seatSpinOffsetProvider())
                 shader.setFloatUniform("uOrientation", 1f)
                 shader.setFloatUniform("uRibCount", 12f)
                 shader.setFloatUniform("uRecessDepth", recessDepthProvider().coerceIn(0f, 1.2f))
-                shader.setFloatUniform("uAmbientGlow", ambientGlow)
+                shader.setFloatUniform("uAmbientGlow", effectiveAmbientGlow)
                 shader.setFloatUniform("uColorRidge", 1.000f, 0.722f, 0.141f)  // #FFB824
                 shader.setFloatUniform("uColorMid", 1.000f, 0.541f, 0.031f)    // #FF8A08
                 shader.setFloatUniform("uColorValley", 0.761f, 0.259f, 0.000f) // #C24200
-                shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
+                shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), effectiveTiltY)
 
                 translate(left = pad, top = pad) {
                     drawRect(
@@ -1176,123 +1260,189 @@ internal fun ProVerticalZoomSlider(
 /**
  * 底部居中陶瓷白微拱 `+` 快门键帽内容（既可在专业机身单独使用，也可作为 180° Coin-Flip 背面无缝翻出）：
  * - 外圈采用 `cncRecessedWell(isCircle = true)` 铣削深坑，内部采用 `ceramicShutterDome` 瓷釉穹顶着色器
- * - 按压 0–50ms 下沉至 0.92× + +3dp，居中蚀刻深石墨 `+` 十字准星占键帽直径 28%、线宽 2.6dp、圆头端点
+ * - 接入 [ProMechanicalShutterAndDialContract] 两段式按压深度（`0.0..2.8dp`）、微缩比（`0.93f..1.0f`）、
+ *   捕获忙碌态防二次误触锁止，并以 `drawWithCache` 零每帧分配渲染外圈凹槽接触 AO 与顶光釉面高光位移
  */
 @Composable
 internal fun ProCeramicWhiteShutterCap(
     pressProgressProvider: () -> Float,
     modifier: Modifier = Modifier,
     amberGlowProvider: () -> Float = { 0.68f },
+    isCapturingProvider: () -> Boolean = { false },
+    renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
 ) {
+    val isThermalGuard = renderTier == CraftRenderTier.THERMAL_GUARD
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .cncRecessedWell(isCircle = true, depth = 1.20f),
     ) {
-        // 外圈 CNC 深槽接触暗影（按压时槽底阴影收紧加深，强化陶瓷键帽沉入精密圆槽的体积感）
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val press = pressProgressProvider().coerceIn(0f, 1f)
-            val wellRadius = size.minDimension * 0.478f
-            val center = Offset(size.width * 0.5f, size.height * 0.5f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.72f to Color.Transparent,
-                        0.90f to Color(0xFF030205).copy(alpha = 0.58f + 0.24f * press),
-                        1.00f to Color(0xFF010002).copy(alpha = 0.86f),
-                    ),
-                    center = center,
-                    radius = wellRadius,
-                ),
-                radius = wellRadius,
-                center = center,
-            )
-        }
+        // 外圈 CNC 深槽接触 AO 暗影（drawWithCache 预缓存渐变，按压越深凹槽暗影越紧凑真实，零每帧分配）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val wellRadius = size.minDimension * 0.478f
+                    val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                    val baseAoBrush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.72f to Color.Transparent,
+                            0.90f to Color(0xFF030205).copy(alpha = 0.56f),
+                            1.00f to Color(0xFF010002).copy(alpha = 0.86f),
+                        ),
+                        center = center,
+                        radius = wellRadius,
+                    )
+                    val deepPressAoBrush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.64f to Color.Transparent,
+                            0.84f to Color(0xFF020104).copy(alpha = 0.34f),
+                            0.95f to Color(0xFF010002).copy(alpha = 0.54f),
+                            1.00f to Color(0xFF010002).copy(alpha = 0.72f),
+                        ),
+                        center = center,
+                        radius = wellRadius,
+                    )
+                    onDrawBehind {
+                        val spec = ProMechanicalShutterAndDialContract.computeCeramicShutterPressSpecFromProgress(
+                            pressProgress = pressProgressProvider(),
+                            isCapturing = isCapturingProvider(),
+                            isThermalGuard = isThermalGuard,
+                        )
+                        drawCircle(
+                            brush = baseAoBrush,
+                            radius = wellRadius,
+                            center = center,
+                        )
+                        if (spec.recessContactAoDepth > 0.005f) {
+                            drawCircle(
+                                brush = deepPressAoBrush,
+                                radius = wellRadius,
+                                center = center,
+                                alpha = spec.recessContactAoDepth.coerceIn(0f, 1f),
+                            )
+                        }
+                    }
+                },
+        )
 
-        // 陶瓷白微拱瓷釉穹顶（渲染期读取 pressProgress 与 amberGlow，0–50ms 下沉 0.92× + +3dp）
+        // 陶瓷白微拱瓷釉穹顶（渲染期读取两段式按压规格：0.0..2.8dp 物理下陷 + 0.93f..1.0f 微缩 + 捕获忙碌锁止）
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize(0.91f)
                 .graphicsLayer {
-                    val p = pressProgressProvider()
-                    val s = 1f - 0.08f * p
-                    scaleX = s
-                    scaleY = s
-                    translationY = p * 3.dp.toPx()
+                    val spec = ProMechanicalShutterAndDialContract.computeCeramicShutterPressSpecFromProgress(
+                        pressProgress = pressProgressProvider(),
+                        isCapturing = isCapturingProvider(),
+                        isThermalGuard = isThermalGuard,
+                    )
+                    scaleX = spec.buttonScale
+                    scaleY = spec.buttonScale
+                    translationY = spec.sinkDepthDp.dp.toPx()
                 }
                 .ceramicShutterDome(
                     pressedProvider = pressProgressProvider,
                     amberGlowProvider = amberGlowProvider,
                 ),
         ) {
-            // 0.5.dp 顶部瓷釉清漆捕光环 + 居中内嵌微雕感 `+` 十字准星（带极淡顶部微影与底部高光边）
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val press = pressProgressProvider().coerceIn(0f, 1f)
-                val center = Offset(size.width * 0.5f, size.height * 0.5f)
-                val glazeRadius = size.minDimension * 0.456f
+            // 0.5.dp 顶部瓷釉清漆捕光环 + 居中内嵌微雕感 `+` 十字准星（drawWithCache 零每帧分配 + 顶光高光物理位移）
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                        val glazeRadius = size.minDimension * 0.456f
+                        val glazeStroke = Stroke(width = 0.5.dp.toPx())
+                        val topGlazeBrush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.00f to Color.White.copy(alpha = 0.72f),
+                                0.22f to Color(0xFFF3F4F6).copy(alpha = 0.22f),
+                                0.52f to Color.Transparent,
+                                1.00f to Color.Transparent,
+                            ),
+                            startY = center.y - glazeRadius,
+                            endY = center.y + glazeRadius,
+                        )
+                        val arm = size.minDimension * 0.14f
+                        val sw = 2.6.dp.toPx()
+                        val bottomHighlightDy = 0.75.dp.toPx()
+                        val topShadowDy = -0.35.dp.toPx()
+                        val hBottomStart = Offset(center.x - arm, center.y + bottomHighlightDy)
+                        val hBottomEnd = Offset(center.x + arm, center.y + bottomHighlightDy)
+                        val vBottomStart = Offset(center.x, center.y - arm + bottomHighlightDy)
+                        val vBottomEnd = Offset(center.x, center.y + arm + bottomHighlightDy)
+                        val hTopStart = Offset(center.x - arm, center.y + topShadowDy)
+                        val hTopEnd = Offset(center.x + arm, center.y + topShadowDy)
+                        val hMainStart = Offset(center.x - arm, center.y)
+                        val hMainEnd = Offset(center.x + arm, center.y)
+                        val vMainStart = Offset(center.x, center.y - arm)
+                        val vMainEnd = Offset(center.x, center.y + arm)
+                        val glazeWhiteBottomA = Color.White.copy(alpha = 0.58f)
+                        val glazeWhiteBottomB = Color.White.copy(alpha = 0.50f)
+                        val carveTopShadow = Color(0xFF1A181D).copy(alpha = 0.28f)
 
-                // 0.5.dp 顶部清漆捕光弧（按压时柔和衰减）
-                drawCircle(
-                    brush = Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.00f to Color.White.copy(alpha = 0.72f * (1f - 0.35f * press)),
-                            0.22f to Color(0xFFF3F4F6).copy(alpha = 0.22f * (1f - 0.30f * press)),
-                            0.52f to Color.Transparent,
-                            1.00f to Color.Transparent,
-                        ),
-                        startY = center.y - glazeRadius,
-                        endY = center.y + glazeRadius,
-                    ),
-                    radius = glazeRadius,
-                    center = center,
-                    style = Stroke(width = 0.5.dp.toPx()),
-                )
+                        onDrawBehind {
+                            val spec = ProMechanicalShutterAndDialContract.computeCeramicShutterPressSpecFromProgress(
+                                pressProgress = pressProgressProvider(),
+                                isCapturing = isCapturingProvider(),
+                                isThermalGuard = isThermalGuard,
+                            )
+                            val highlightAlpha = (1f - 0.34f * spec.recessContactAoDepth).coerceIn(0.45f, 1f)
+                            val highlightShiftPx = spec.topHighlightShiftDp.dp.toPx()
 
-                val arm = size.minDimension * 0.14f
-                val sw = 2.6.dp.toPx()
-                val bottomHighlightDy = 0.75.dp.toPx()
-                val topShadowDy = -0.35.dp.toPx()
+                            // 0.5.dp 顶部清漆捕光弧（按压时随顶光偏移量微妙下移并柔和衰减）
+                            translate(top = highlightShiftPx) {
+                                drawCircle(
+                                    brush = topGlazeBrush,
+                                    radius = glazeRadius,
+                                    center = center,
+                                    alpha = highlightAlpha,
+                                    style = glazeStroke,
+                                )
+                            }
 
-                // 雕刻槽底沿极淡瓷白反光（营造真实微雕内嵌深度）
-                drawLine(
-                    color = Color.White.copy(alpha = 0.58f),
-                    start = Offset(center.x - arm, center.y + bottomHighlightDy),
-                    end = Offset(center.x + arm, center.y + bottomHighlightDy),
-                    strokeWidth = sw,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = Color.White.copy(alpha = 0.50f),
-                    start = Offset(center.x, center.y - arm + bottomHighlightDy),
-                    end = Offset(center.x, center.y + arm + bottomHighlightDy),
-                    strokeWidth = sw,
-                    cap = StrokeCap.Round,
-                )
-                // 雕刻槽顶沿极淡内阴影
-                drawLine(
-                    color = Color(0xFF1A181D).copy(alpha = 0.28f),
-                    start = Offset(center.x - arm, center.y + topShadowDy),
-                    end = Offset(center.x + arm, center.y + topShadowDy),
-                    strokeWidth = sw,
-                    cap = StrokeCap.Round,
-                )
-                // 居中主蚀刻深石墨十字准星 `+`（总臂长占键帽直径 28%，线宽 2.6dp，StrokeCap.Round）
-                drawLine(
-                    color = ProPalette.CeramicCrosshair,
-                    start = Offset(center.x - arm, center.y),
-                    end = Offset(center.x + arm, center.y),
-                    strokeWidth = sw,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = ProPalette.CeramicCrosshair,
-                    start = Offset(center.x, center.y - arm),
-                    end = Offset(center.x, center.y + arm),
-                    strokeWidth = sw,
-                    cap = StrokeCap.Round,
-                )
-            }
+                            // 雕刻槽底沿极淡瓷白反光（营造真实微雕内嵌深度）
+                            drawLine(
+                                color = glazeWhiteBottomA,
+                                start = hBottomStart,
+                                end = hBottomEnd,
+                                strokeWidth = sw,
+                                cap = StrokeCap.Round,
+                            )
+                            drawLine(
+                                color = glazeWhiteBottomB,
+                                start = vBottomStart,
+                                end = vBottomEnd,
+                                strokeWidth = sw,
+                                cap = StrokeCap.Round,
+                            )
+                            // 雕刻槽顶沿极淡内阴影
+                            drawLine(
+                                color = carveTopShadow,
+                                start = hTopStart,
+                                end = hTopEnd,
+                                strokeWidth = sw,
+                                cap = StrokeCap.Round,
+                            )
+                            // 居中主蚀刻深石墨十字准星 `+`（总臂长占键帽直径 28%，线宽 2.6dp，StrokeCap.Round）
+                            drawLine(
+                                color = ProPalette.CeramicCrosshair,
+                                start = hMainStart,
+                                end = hMainEnd,
+                                strokeWidth = sw,
+                                cap = StrokeCap.Round,
+                            )
+                            drawLine(
+                                color = ProPalette.CeramicCrosshair,
+                                start = vMainStart,
+                                end = vMainEnd,
+                                strokeWidth = sw,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    },
+            )
         }
     }
 }

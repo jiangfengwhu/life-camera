@@ -2118,6 +2118,7 @@ fun DualFormCameraHost(
                         onScrollActiveChanged = { active -> handleStyleScrollActive(active) },
                         tiltX = tiltX,
                         tiltY = tiltY,
+                        renderTier = renderTier,
                         modifier = Modifier.graphicsLayer {
                             val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                             val enterP = DualFormMorphChoreography.proControlStaggeredProgress(morphP, 0.00f)
@@ -2230,6 +2231,7 @@ fun DualFormCameraHost(
                         onScrollActiveChanged = { active -> handleExposureScrollActive(active) },
                         tiltX = tiltX,
                         tiltY = tiltY,
+                        renderTier = renderTier,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .padding(end = deckSideInsetDp)
@@ -3667,7 +3669,13 @@ fun DualFormCameraHost(
                     if (!isProInteractive && !isPicoInteractive) return@pointerInput
                     detectTapGestures(
                         onPress = {
-                            if (!session.canAcceptShutterTap()) {
+                            val proPressLockSpec = ProMechanicalShutterAndDialContract.computeCeramicShutterPressSpec(
+                                isPressed = true,
+                                pressDurationMs = 0f,
+                                isCapturing = session.isCapturing,
+                                isThermalGuard = renderTier == CraftRenderTier.THERMAL_GUARD,
+                            )
+                            if (proPressLockSpec.isCaptureLocked || !session.canAcceptShutterTap()) {
                                 tryAwaitRelease()
                                 return@detectTapGestures
                             }
@@ -3724,12 +3732,14 @@ fun DualFormCameraHost(
                         },
                 )
 
-                // 背面：陶瓷白 `+` 实体快门（rotationX >= 90° 瞬间无缝翻出，实时联动右下琥珀滚轮暖橙 GI 反光）
+                // 背面：陶瓷白 `+` 实体快门（rotationX >= 90° 瞬间无缝翻出，实时联动右下琥珀滚轮暖橙 GI 反光与两段式物理按压）
                 ProCeramicWhiteShutterCap(
                     pressProgressProvider = { shutterPressAnim.value },
                     amberGlowProvider = {
                         seatAmberGlowAnim.value * amberChassisGlowAnim.value * proExpandAnim.value.coerceIn(0f, 1f)
                     },
+                    isCapturingProvider = { session.isCapturing },
+                    renderTier = renderTier,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
