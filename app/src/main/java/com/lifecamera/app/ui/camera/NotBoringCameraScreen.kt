@@ -39,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,6 +92,7 @@ import com.lifecamera.app.shaders.flameAcrylicFlashCavity
 import com.lifecamera.app.shaders.machinedGraphiteCap
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
+import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.ui.theme.MuseumTypographyTokens
@@ -246,6 +248,7 @@ internal fun ProElectricPurpleLutWheel(
     val wheelAngleAnim = remember { Animatable(0f) }
     val activeGlowAnim = remember { Animatable(0.18f) }
     var lastDetentIndex by remember { mutableIntStateOf(0) }
+    var lastFilmDetentTriggerMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
 
     val shader = remember { KnurledCylinderWheelShader.createRuntimeShaderOrNull() }
     val shaderBrush = remember(shader) { shader?.let(::ShaderBrush) }
@@ -259,7 +262,17 @@ internal fun ProElectricPurpleLutWheel(
             val delta = nextIdx - lastDetentIndex
             lastDetentIndex = nextIdx
             onStepStyle(if (delta > 0) 1 else -1)
-            tactile.playKnurledWheelTick(velocityNormalized)
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (ProViewfinderOpticalCraftContract.shouldTriggerFilmStockDetent(
+                    nowMs = nowMs,
+                    lastTriggerMs = lastFilmDetentTriggerMs,
+                    isSilentMode = !tactile.soundEnabled,
+                    hapticsEnabled = tactile.hapticsEnabled,
+                )
+            ) {
+                lastFilmDetentTriggerMs = nowMs
+                tactile.playKnurledWheelTick(velocityNormalized)
+            }
         }
     }
 
@@ -2789,3 +2802,273 @@ internal object ProPalette {
     val AmberValley = Color(0xFFC44D00)
     val AmberAmbientGlow = Color(0x47FF8E0A) // rgba(255, 142, 10, 0.28)
 }
+
+/**
+ * Pro 相机精密黑曜石机加工光学取景窗内框覆层（对标 Leica M11 / Halide Mark II）：
+ * - 热路径严格使用 `drawWithCache` 零每帧堆分配；
+ * - 绘制黑曜石 CNC 内倒角压影、四角 `0.5.dp` 蚀刻光学基准短角标，以及受陀螺仪微倾角驱动的极克制蓝宝石防眩镀膜掠射高光带；
+ * - 蓝宝石防眩镀膜最大不透明度严格 `<= 0.065f`，中心 `75%` 构图区全通透零遮挡；
+ * - 仅在 Pro 形态生效，绝不污染 Pico 取景框，且严格零文字渲染。
+ */
+@Composable
+internal fun ProOpticalBezelOverlay(
+    aspectRatio: CameraAspectRatio,
+    tiltXProvider: () -> Float,
+    tiltYProvider: () -> Float,
+    renderTier: CraftRenderTier,
+    visibilityProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val w = size.width.coerceAtLeast(1f)
+                val h = size.height.coerceAtLeast(1f)
+                val baseSpec = ProViewfinderOpticalCraftContract.computeProBezelOpticalSpec(
+                    aspectRatio = aspectRatio,
+                    viewfinderWidthDp = w / density,
+                    viewfinderHeightDp = h / density,
+                    gyroTiltX = 0f,
+                    gyroTiltY = 0f,
+                    renderTier = renderTier,
+                )
+
+                val cornerRadiusPx = 9.dp.toPx()
+                val innerShadowPx = baseSpec.innerShadowWidthDp.dp.toPx()
+                val innerShadowHalf = innerShadowPx * 0.5f
+                val innerShadowStroke = Stroke(width = innerShadowPx)
+                val chamferStrokePx = 0.6.dp.toPx()
+                val chamferStroke = Stroke(width = chamferStrokePx)
+                val markStrokePx = baseSpec.cornerMarkStrokeDp.dp.toPx()
+                val markShadowPx = markStrokePx + 1.0.dp.toPx()
+                val armPx = baseSpec.cornerMarkArmLengthDp.dp.toPx()
+                val insetPx = baseSpec.cornerMarkInsetDp.dp.toPx()
+
+                val shadowTopLeft = Offset(innerShadowHalf, innerShadowHalf)
+                val shadowSize = Size(
+                    (w - innerShadowPx).coerceAtLeast(1f),
+                    (h - innerShadowPx).coerceAtLeast(1f),
+                )
+                val shadowCorner = CornerRadius(
+                    (cornerRadiusPx - innerShadowHalf).coerceAtLeast(1f),
+                    (cornerRadiusPx - innerShadowHalf).coerceAtLeast(1f),
+                )
+                val chamferTopLeft = Offset(chamferStrokePx, chamferStrokePx)
+                val chamferSize = Size(
+                    (w - chamferStrokePx * 2f).coerceAtLeast(1f),
+                    (h - chamferStrokePx * 2f).coerceAtLeast(1f),
+                )
+                val chamferCorner = CornerRadius(
+                    (cornerRadiusPx - chamferStrokePx).coerceAtLeast(1f),
+                    (cornerRadiusPx - chamferStrokePx).coerceAtLeast(1f),
+                )
+
+                // 黑曜石内槽压影与顶沿车削倒角高光（预缓存零每帧分配）
+                val innerBevelShadowBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF010204),
+                        Color(0xFF040508).copy(alpha = 0.72f),
+                        Color(0xFF040508).copy(alpha = 0.52f),
+                    ),
+                    startY = 0f,
+                    endY = h,
+                )
+                val chamferHighlightBrush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFE6EEFF),
+                        Color(0xFFB4C2D8).copy(alpha = 0.28f),
+                        Color.Transparent,
+                        Color(0xFFDCE3F0).copy(alpha = 0.55f),
+                    ),
+                    start = Offset.Zero,
+                    end = Offset(w, h),
+                )
+
+                // 蓝宝石防眩镀膜掠射高光带：严格锁定于外缘 <= 12.5% 带宽，中心 75% 构图区 100% 透明零遮挡
+                val band = baseSpec.sheenBandWidthFraction.coerceIn(
+                    0.05f,
+                    ProViewfinderOpticalCraftContract.MAX_PERIMETER_BAND_FRACTION,
+                )
+                val sapphireCool = Color(0xFFA8D4FF)
+                val sapphireMid = Color(0xFFC2DCFF).copy(alpha = 0.42f)
+                val sapphireWarm = Color(0xFFD8E4FF).copy(alpha = 0.36f)
+                val topSheenBrush = Brush.verticalGradient(
+                    0.00f to sapphireCool,
+                    (band * 0.45f) to sapphireMid,
+                    band to Color.Transparent,
+                    startY = 0f,
+                    endY = h,
+                )
+                val bottomSheenBrush = Brush.verticalGradient(
+                    (1f - band) to Color.Transparent,
+                    (1f - band * 0.45f) to sapphireWarm,
+                    1.00f to sapphireCool.copy(alpha = 0.80f),
+                    startY = 0f,
+                    endY = h,
+                )
+                val leftSheenBrush = Brush.horizontalGradient(
+                    0.00f to sapphireCool,
+                    (band * 0.45f) to sapphireMid,
+                    band to Color.Transparent,
+                    startX = 0f,
+                    endX = w,
+                )
+                val rightSheenBrush = Brush.horizontalGradient(
+                    (1f - band) to Color.Transparent,
+                    (1f - band * 0.45f) to sapphireWarm,
+                    1.00f to sapphireCool.copy(alpha = 0.80f),
+                    startX = 0f,
+                    endX = w,
+                )
+
+                // 四角 0.5dp 蚀刻光学基准短角标端点（预缓存零每帧分配）
+                val tlCorner = Offset(insetPx, insetPx)
+                val tlH = Offset(insetPx + armPx, insetPx)
+                val tlV = Offset(insetPx, insetPx + armPx)
+
+                val trCorner = Offset(w - insetPx, insetPx)
+                val trH = Offset(w - insetPx - armPx, insetPx)
+                val trV = Offset(w - insetPx, insetPx + armPx)
+
+                val blCorner = Offset(insetPx, h - insetPx)
+                val blH = Offset(insetPx + armPx, h - insetPx)
+                val blV = Offset(insetPx, h - insetPx - armPx)
+
+                val brCorner = Offset(w - insetPx, h - insetPx)
+                val brH = Offset(w - insetPx - armPx, h - insetPx)
+                val brV = Offset(w - insetPx, h - insetPx - armPx)
+
+                onDrawBehind {
+                    val vis = visibilityProvider().coerceIn(0f, 1f)
+                    if (vis <= 0.005f) return@onDrawBehind
+
+                    val spec = ProViewfinderOpticalCraftContract.computeProBezelOpticalSpec(
+                        aspectRatio = aspectRatio,
+                        viewfinderWidthDp = w / density,
+                        viewfinderHeightDp = h / density,
+                        gyroTiltX = tiltXProvider(),
+                        gyroTiltY = tiltYProvider(),
+                        renderTier = renderTier,
+                    )
+
+                    // 1. 蓝宝石防眩镀膜掠射高光带（严格 <= 0.065f，中心 75% 构图区全通透）
+                    val maxSheen = spec.sheenMaxAlpha
+                        .coerceIn(0f, ProViewfinderOpticalCraftContract.MAX_SAPPHIRE_SHEEN_ALPHA)
+                    val topSheenAlpha = (maxSheen * (0.76f - spec.sheenCenterOffsetY * 0.24f))
+                        .coerceIn(0f, ProViewfinderOpticalCraftContract.MAX_SAPPHIRE_SHEEN_ALPHA) * vis
+                    val bottomSheenAlpha = (maxSheen * (0.48f + spec.sheenCenterOffsetY * 0.24f))
+                        .coerceIn(0f, ProViewfinderOpticalCraftContract.MAX_SAPPHIRE_SHEEN_ALPHA) * vis
+                    val leftSheenAlpha = (maxSheen * (0.68f - spec.sheenCenterOffsetX * 0.24f))
+                        .coerceIn(0f, ProViewfinderOpticalCraftContract.MAX_SAPPHIRE_SHEEN_ALPHA) * vis
+                    val rightSheenAlpha = (maxSheen * (0.44f + spec.sheenCenterOffsetX * 0.24f))
+                        .coerceIn(0f, ProViewfinderOpticalCraftContract.MAX_SAPPHIRE_SHEEN_ALPHA) * vis
+
+                    if (topSheenAlpha > 0.001f) {
+                        drawRect(brush = topSheenBrush, alpha = topSheenAlpha)
+                    }
+                    if (bottomSheenAlpha > 0.001f) {
+                        drawRect(brush = bottomSheenBrush, alpha = bottomSheenAlpha)
+                    }
+                    if (leftSheenAlpha > 0.001f) {
+                        drawRect(brush = leftSheenBrush, alpha = leftSheenAlpha)
+                    }
+                    if (rightSheenAlpha > 0.001f) {
+                        drawRect(brush = rightSheenBrush, alpha = rightSheenAlpha)
+                    }
+
+                    // 2. 黑曜石 CNC 机加工内倒角压影 + 极细车削微高光边
+                    drawRoundRect(
+                        brush = innerBevelShadowBrush,
+                        topLeft = shadowTopLeft,
+                        size = shadowSize,
+                        cornerRadius = shadowCorner,
+                        alpha = (spec.innerShadowAlpha * vis).coerceIn(0f, 1f),
+                        style = innerShadowStroke,
+                    )
+                    drawRoundRect(
+                        brush = chamferHighlightBrush,
+                        topLeft = chamferTopLeft,
+                        size = chamferSize,
+                        cornerRadius = chamferCorner,
+                        alpha = (spec.chamferHighlightAlpha * vis).coerceIn(0f, 1f),
+                        style = chamferStroke,
+                    )
+
+                    // 3. 四角 0.5dp 蚀刻光学基准短角标（不干扰构图线、AE/AF 锁定角标与隐形水平仪）
+                    val markShadow = Color(0xFF040508).copy(alpha = (0.20f * vis).coerceIn(0f, 1f))
+                    val markEtched = Color(0xFFEAF0FA).copy(alpha = (spec.cornerMarkAlpha * vis).coerceIn(0f, 1f))
+
+                    drawLine(markShadow, tlCorner, tlH, markShadowPx, cap = StrokeCap.Square)
+                    drawLine(markShadow, tlCorner, tlV, markShadowPx, cap = StrokeCap.Square)
+                    drawLine(markShadow, trCorner, trH, markShadowPx, cap = StrokeCap.Square)
+                    drawLine(markShadow, trCorner, trV, markShadowPx, cap = StrokeCap.Square)
+                    drawLine(markShadow, blCorner, blH, markShadowPx, cap = StrokeCap.Square)
+                    drawLine(markShadow, blCorner, blV, markShadowPx, cap = StrokeCap.Square)
+                    drawLine(markShadow, brCorner, brH, markShadowPx, cap = StrokeCap.Square)
+                    drawLine(markShadow, brCorner, brV, markShadowPx, cap = StrokeCap.Square)
+
+                    drawLine(markEtched, tlCorner, tlH, markStrokePx, cap = StrokeCap.Square)
+                    drawLine(markEtched, tlCorner, tlV, markStrokePx, cap = StrokeCap.Square)
+                    drawLine(markEtched, trCorner, trH, markStrokePx, cap = StrokeCap.Square)
+                    drawLine(markEtched, trCorner, trV, markStrokePx, cap = StrokeCap.Square)
+                    drawLine(markEtched, blCorner, blH, markStrokePx, cap = StrokeCap.Square)
+                    drawLine(markEtched, blCorner, blV, markStrokePx, cap = StrokeCap.Square)
+                    drawLine(markEtched, brCorner, brH, markStrokePx, cap = StrokeCap.Square)
+                    drawLine(markEtched, brCorner, brV, markStrokePx, cap = StrokeCap.Square)
+                }
+            },
+    )
+}
+
+/**
+ * Pro 胶片色系切换瞬态光学微印章（`1100ms` 自动收起，单行 `tnum` 极简铭文）：
+ * - 采用纯 `graphicsLayer { alpha }` 确定性缓动曲线驱动，连续快拨自动平滑续期防闪烁；
+ * - 绝不常驻遮挡画面，仅在 Pro 形态生效。
+ */
+@Composable
+internal fun ProFilmStockOpticalStamp(
+    label: String,
+    alphaProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    if (label.isBlank()) return
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+            .graphicsLayer {
+                val a = alphaProvider().coerceIn(0f, 1f)
+                alpha = a
+                val s = 0.94f + 0.06f * a
+                scaleX = s
+                scaleY = s
+                translationY = (1f - a) * 4.dp.toPx()
+            }
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0xFF06070A).copy(alpha = 0.84f))
+            .border(0.5.dp, Color(0xFFEAF0FA).copy(alpha = 0.28f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(4.dp)
+                .clip(CircleShape)
+                .background(ProPalette.AmberGoldHud.copy(alpha = 0.90f)),
+        )
+        Text(
+            text = label,
+            color = ContrastTypographyContract.GalleryTextPrimary,
+            style = TextStyle(
+                fontFamily = LifeFonts.TechMono,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.sp,
+                letterSpacing = 1.2.sp,
+                fontFeatureSettings = "tnum",
+            ),
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+

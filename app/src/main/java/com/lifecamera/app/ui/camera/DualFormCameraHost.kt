@@ -67,6 +67,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -207,8 +208,10 @@ fun DualFormCameraHost(
     var evAdjustGeneration by remember { mutableIntStateOf(0) }
     var manualFocusRingVisible by remember { mutableStateOf(false) }
 
-    // 瞬态 HUD 活跃状态（紫色风格滚轮 / 琥珀曝光滚轮 / 左侧变焦滑槽 / 珊瑚红手动对焦环）
+    // 瞬态 HUD 活跃状态（紫色风格滚轮 / 琥珀曝光滚轮 / 左侧变焦滑槽 / 珊瑚红手动对焦环 / 胶片色系瞬态光学微印章）
     var styleScrollActive by remember { mutableStateOf(false) }
+    var filmStockToastState by remember { mutableStateOf(FilmStockToastState.HIDDEN) }
+    var filmStockToastAlpha by remember { mutableFloatStateOf(0f) }
     var exposureScrollActive by remember { mutableStateOf(false) }
     var zoomScrollActive by remember { mutableStateOf(false) }
     var manualFocusDragActive by remember { mutableStateOf(false) }
@@ -290,6 +293,28 @@ fun DualFormCameraHost(
         renderTier = renderTier,
         onLevelAlignedHaptic = { tactile.haptic(HapticCue.TICK) },
     )
+
+    // Pro 胶片色系切换 1100ms 瞬态光学微印章帧时钟（到期自动停表归零，零后台空转、零常驻遮挡、Pico 零侵入）
+    LaunchedEffect(filmStockToastState.generation, filmStockToastState.isVisible, isProInteractive) {
+        if (!isProInteractive || !filmStockToastState.isVisible) {
+            filmStockToastAlpha = 0f
+            return@LaunchedEffect
+        }
+        while (filmStockToastState.isVisible && isProInteractive) {
+            withFrameNanos {
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                val nextAlpha = ProViewfinderOpticalCraftContract.computeFilmStockIndicatorAlpha(
+                    state = filmStockToastState,
+                    nowMs = nowMs,
+                )
+                filmStockToastAlpha = nextAlpha
+                if (ProViewfinderOpticalCraftContract.isFilmStockToastExpired(filmStockToastState, nowMs)) {
+                    filmStockToastState = FilmStockToastState.HIDDEN
+                    filmStockToastAlpha = 0f
+                }
+            }
+        }
+    }
 
     var hasRequestedCameraPermissionOnce by remember { mutableStateOf(false) }
     var hasAutoRequestedCameraPermission by remember { mutableStateOf(false) }
@@ -521,6 +546,8 @@ fun DualFormCameraHost(
         } else {
             manualFocusRingVisible = false
             manualFocusDragActive = false
+            filmStockToastState = FilmStockToastState.HIDDEN
+            filmStockToastAlpha = 0f
             manualFocusCapsuleHideJob?.cancel()
             focusBreathingResetJob?.cancel()
             launch { manualFocusCapsuleAnim.animateTo(0f, tween(110)) }
@@ -2075,7 +2102,13 @@ fun DualFormCameraHost(
                         tactile = tactile,
                         onStepStyle = { delta ->
                             session.stepStyle(delta)
-                            val activeFilmId = session.currentStyle.code
+                            val activeStyle = session.currentStyle
+                            val activeFilmId = activeStyle.code
+                            filmStockToastState = ProViewfinderOpticalCraftContract.triggerFilmStockToast(
+                                previousState = filmStockToastState,
+                                style = activeStyle,
+                                nowMs = android.os.SystemClock.elapsedRealtime(),
+                            )
                             onCameraPreferenceChanged?.invoke { prefs ->
                                 CameraPreferenceContract.sanitizeCameraPreferences(
                                     prefs.copy(proFilmStockId = activeFilmId),
@@ -3151,6 +3184,23 @@ fun DualFormCameraHost(
                         .align(Alignment.Center)
                         .size(width = activeOverlayWidthDp, height = activeOverlayHeightDp),
                 ) {
+                // Pro 专属精密黑曜石机加工内框、四角 0.5dp 蚀刻光学基准短角标与陀螺仪蓝宝石防眩镀膜掠射微光（drawWithCache 零每帧分配，中心 75% 全通透，Pico 模式零侵入）
+                if (proExpandAnim.value > 0.35f) {
+                    ProOpticalBezelOverlay(
+                        aspectRatio = session.proAspectRatio,
+                        tiltXProvider = { tiltX },
+                        tiltYProvider = { tiltY },
+                        renderTier = renderTier,
+                        visibilityProvider = {
+                            val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+                            val curtainAlpha = shutterCurtainAlpha.value
+                            CameraMotionTokens.segmentProgress(morphP, 0.35f, 1f) *
+                                (if (curtainAlpha > 0.15f) 0f else 1f)
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
                 // Pro 专属 0.5.dp 蚀刻光学构图参考线（drawWithCache 零每帧分配，默认收起，Pico 模式零侵入）
                 if (proExpandAnim.value > 0.55f && session.viewfinderGridMode != ViewfinderGridMode.OFF) {
                     ProOpticalGridOverlay(
@@ -3462,6 +3512,33 @@ fun DualFormCameraHost(
                             .align(Alignment.BottomCenter)
                             .padding(horizontal = 18.dp)
                             .padding(bottom = 36.dp),
+                    )
+                }
+
+                // Pro 胶片色系切换 1100ms 瞬态光学微印章（纯 graphicsLayer { alpha } 确定性缓动，严格避让双摄 PiP 安全区、AE/AF 锁定标与顶部画幅/模式栏）
+                if (isProInteractive &&
+                    proExpandAnim.value > 0.55f &&
+                    filmStockToastState.isVisible &&
+                    filmStockToastAlpha > 0.005f
+                ) {
+                    val stampBottomPadding = when {
+                        session.dualCameraEnabled && (zoomScrollActive || zoomCapsuleAnim.value > 0.01f) -> 122.dp
+                        session.dualCameraEnabled -> 88.dp
+                        zoomScrollActive || zoomCapsuleAnim.value > 0.01f -> 80.dp
+                        else -> 44.dp
+                    }
+                    ProFilmStockOpticalStamp(
+                        label = filmStockToastState.stockLabel,
+                        alphaProvider = {
+                            val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+                            val curtainAlpha = shutterCurtainAlpha.value
+                            filmStockToastAlpha *
+                                CameraMotionTokens.segmentProgress(morphP, 0.55f, 1f) *
+                                (if (curtainAlpha > 0.15f) 0f else 1f)
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = stampBottomPadding),
                     )
                 }
 
