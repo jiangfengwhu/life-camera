@@ -91,6 +91,7 @@ import com.lifecamera.app.shaders.cncRecessedWell
 import com.lifecamera.app.shaders.flameAcrylicFlashCavity
 import com.lifecamera.app.shaders.machinedGraphiteCap
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
+import com.lifecamera.app.ui.accessibility.AppAccessibilityLabelSpec
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
@@ -302,13 +303,12 @@ internal fun ProElectricPurpleLutWheel(
             .size(width = width, height = height)
             .cncRecessedWell(cornerRadius = 16.dp, depth = 1.05f)
             .semantics(mergeDescendants = true) {
+                val filmWheelSemantic = AppAccessibilityLabelSpec.cameraFilmWheelSemantics()
                 role = Role.Button
-                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
-                    controlName = "胶片风格滚轮",
-                    stateLabel = "左右滑动切换胶片色彩",
-                )
+                contentDescription = filmWheelSemantic.contentDescription
+                filmWheelSemantic.stateDescription?.let { stateDescription = it }
                 if (enabled) {
-                    onClick(label = "切换下一个胶片风格") {
+                    onClick(label = filmWheelSemantic.clickActionLabel ?: "切换下一个胶片风格") {
                         onStepStyle(1)
                         true
                     }
@@ -767,7 +767,9 @@ internal fun ProMechanicalFlashSwitch(
 
     val knobDiameter = width - 8.dp
 
-    val flashStateText = if (enabled) "当前已开启" else "当前已关闭"
+    val flashSemantic = remember(enabled) {
+        AppAccessibilityLabelSpec.cameraFlashSemantics(enabled = enabled, isProMode = true)
+    }
     Box(
         modifier = modifier
             .size(width = width, height = height)
@@ -778,13 +780,10 @@ internal fun ProMechanicalFlashSwitch(
             )
             .semantics(mergeDescendants = true) {
                 role = Role.Switch
-                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
-                    controlName = "闪光灯",
-                    stateLabel = flashStateText,
-                )
-                stateDescription = flashStateText
+                contentDescription = flashSemantic.contentDescription
+                flashSemantic.stateDescription?.let { stateDescription = it }
                 if (interactive) {
-                    onClick(label = if (enabled) "关闭闪光灯" else "开启闪光灯") {
+                    onClick(label = flashSemantic.clickActionLabel ?: if (enabled) "关闭闪光灯" else "开启闪光灯") {
                         onToggle(!enabled)
                         true
                     }
@@ -2450,10 +2449,14 @@ internal fun ProManualFocusGearOverlay(
             modifier = Modifier
                 .size(132.dp)
                 .semantics(mergeDescendants = true) {
+                    val focusSemantic = AppAccessibilityLabelSpec.cameraManualFocusSemantics(
+                        isManualMode = true,
+                        distanceLabel = distanceLabel,
+                    )
                     role = Role.Button
-                    contentDescription = currentTelemetry.accessibilityLabel
-                    stateDescription = distanceLabel
-                    onClick(label = "收起手动对焦环") {
+                    contentDescription = focusSemantic.contentDescription
+                    focusSemantic.stateDescription?.let { stateDescription = it }
+                    onClick(label = focusSemantic.clickActionLabel ?: "收起手动对焦环") {
                         onDismiss()
                         true
                     }

@@ -139,6 +139,7 @@ import com.lifecamera.app.shaders.OpticalLensTransitionShader
 import com.lifecamera.app.shaders.PicoAnodizedChassisShader
 import com.lifecamera.app.shaders.cncObsidianChassis
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
+import com.lifecamera.app.ui.accessibility.AppAccessibilityLabelSpec
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.components.IrisShutterOverlay
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
@@ -2111,8 +2112,21 @@ fun DualFormCameraHost(
                         }
                     }
                     .semantics {
+                        val expandSemantic = AppAccessibilityLabelSpec.cameraExpandToProSemantics()
                         role = Role.Button
-                        contentDescription = "展开全屏专业相机"
+                        contentDescription = expandSemantic.contentDescription
+                        expandSemantic.stateDescription?.let { stateDescription = it }
+                        if (isPicoInteractive) {
+                            onClick(label = expandSemantic.clickActionLabel ?: "展开专业相机") {
+                                if (!session.isCapturing) {
+                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                    latestOnExpandToPro()
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                        }
                     },
             ) {
                 Canvas(
@@ -2445,13 +2459,12 @@ fun DualFormCameraHost(
                         translationY = (1f - enterP) * -8.dp.toPx()
                     }
                     .semantics(mergeDescendants = true) {
+                        val dismissSemantic = AppAccessibilityLabelSpec.cameraDismissToGallerySemantics(isProMode = true)
                         role = Role.Button
-                        contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
-                            controlName = "关闭专业相机",
-                            stateLabel = "下拉直接关闭相机返回画廊",
-                        )
+                        contentDescription = dismissSemantic.contentDescription
+                        dismissSemantic.stateDescription?.let { stateDescription = it }
                         if (isProInteractive) {
-                            onClick(label = "下拉直接关闭相机返回画廊") {
+                            onClick(label = dismissSemantic.clickActionLabel ?: "关闭相机返回画廊") {
                                 onClose()
                                 true
                             }
@@ -3928,18 +3941,17 @@ fun DualFormCameraHost(
                 }
                 .semantics(mergeDescendants = true) {
                     role = Role.Button
-                    val shutterState = when {
-                        session.isCapturing -> "正在拍摄"
-                        proExpandAnim.value >= 0.5f -> "专业模式就绪"
-                        else -> "随身模式就绪"
-                    }
-                    contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
-                        controlName = "快门",
-                        stateLabel = shutterState,
+                    val shutterSemantic = AppAccessibilityLabelSpec.cameraShutterSemantics(
+                        isProMode = proExpandAnim.value >= 0.5f,
+                        isCapturing = session.isCapturing,
                     )
-                    stateDescription = shutterState
+                    contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
+                        controlName = if (proExpandAnim.value >= 0.5f) "专业相机快门" else "随身相机快门",
+                        stateLabel = shutterSemantic.stateDescription.orEmpty(),
+                    )
+                    shutterSemantic.stateDescription?.let { stateDescription = it }
                     if (isProInteractive || isPicoInteractive) {
-                        onClick(label = "拍照") {
+                        onClick(label = shutterSemantic.clickActionLabel ?: "拍照") {
                             val morphGuard = evaluateCurrentShutterMorphGuard()
                             if (morphGuard.canFireShutter && session.canAcceptShutterTap()) {
                                 triggerCapture()
@@ -4602,14 +4614,15 @@ internal fun PicoAspectRatioCapsuleButton(
             .size(width = 56.dp, height = AccessibilitySemanticsContract.MIN_TOUCH_TARGET_DP.dp)
             .minimumInteractiveComponentSize()
             .semantics(mergeDescendants = true) {
-                role = Role.Button
-                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
-                    controlName = "画幅比例",
-                    stateLabel = aspectRatio.talkBackLabel,
+                val aspectSemantic = AppAccessibilityLabelSpec.cameraAspectRatioSemantics(
+                    aspectTalkBackLabel = aspectRatio.talkBackLabel,
+                    isProMode = false,
                 )
-                stateDescription = aspectRatio.talkBackLabel
+                role = Role.Button
+                contentDescription = aspectSemantic.contentDescription
+                aspectSemantic.stateDescription?.let { stateDescription = it }
                 if (interactive) {
-                    onClick(label = "切换画幅比例") {
+                    onClick(label = aspectSemantic.clickActionLabel ?: "切换画幅比例") {
                         val pattern = CameraOpticalFramingCraftContract.aspectSwitchHapticPattern(
                             CameraAspectRatioContract.nextRatio(aspectRatio),
                         )
@@ -4740,14 +4753,15 @@ internal fun ProAspectRatioToggleButton(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .semantics(mergeDescendants = true) {
-                role = Role.Button
-                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
-                    controlName = "画幅比例",
-                    stateLabel = aspectRatio.talkBackLabel,
+                val aspectSemantic = AppAccessibilityLabelSpec.cameraAspectRatioSemantics(
+                    aspectTalkBackLabel = aspectRatio.talkBackLabel,
+                    isProMode = true,
                 )
-                stateDescription = aspectRatio.talkBackLabel
+                role = Role.Button
+                contentDescription = aspectSemantic.contentDescription
+                aspectSemantic.stateDescription?.let { stateDescription = it }
                 if (interactive) {
-                    onClick(label = "切换画幅比例") {
+                    onClick(label = aspectSemantic.clickActionLabel ?: "切换画幅比例") {
                         val pattern = CameraOpticalFramingCraftContract.aspectSwitchHapticPattern(
                             CameraAspectRatioContract.nextRatio(aspectRatio),
                         )

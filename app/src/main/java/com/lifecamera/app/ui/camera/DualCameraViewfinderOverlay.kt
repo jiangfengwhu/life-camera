@@ -83,6 +83,7 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
+import com.lifecamera.app.ui.accessibility.AppAccessibilityLabelSpec
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
@@ -120,7 +121,9 @@ internal fun DualViewfinderToggleButton(
     val btnSize = if (compact) 28.dp else 34.dp
     val touchTargetSize = maxOf(btnSize, AccessibilitySemanticsContract.MIN_TOUCH_TARGET_DP.dp)
     val cornerDp = if (compact) 8.dp else 10.dp
-    val dualStateText = if (enabled) "当前已开启" else "当前已关闭"
+    val dualSemantic = remember(enabled, compact) {
+        AppAccessibilityLabelSpec.cameraDualModeSemantics(enabled = enabled, isProMode = !compact)
+    }
 
     // 外层 >= 48dp 隐形热区包裹精确视觉按键，保持安全区视觉紧凑且零误触
     Box(
@@ -130,13 +133,10 @@ internal fun DualViewfinderToggleButton(
             .minimumInteractiveComponentSize()
             .semantics(mergeDescendants = true) {
                 role = Role.Switch
-                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
-                    controlName = "前后双摄同框",
-                    stateLabel = dualStateText,
-                )
-                stateDescription = dualStateText
+                contentDescription = dualSemantic.contentDescription
+                dualSemantic.stateDescription?.let { stateDescription = it }
                 if (interactive) {
-                    onClick(label = if (enabled) "关闭双摄同框" else "开启双摄同框") {
+                    onClick(label = dualSemantic.clickActionLabel ?: if (enabled) "关闭双摄同框" else "开启双摄同框") {
                         tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.75f)
                         onToggle()
                         true
