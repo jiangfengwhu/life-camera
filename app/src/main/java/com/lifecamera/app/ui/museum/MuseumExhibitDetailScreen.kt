@@ -1314,6 +1314,7 @@ fun MuseumExhibitDetailScreen(
                             onDone = { commitEdits() },
                             onDelete = if (onDeleteRecord != null) {
                                 {
+                                    isEditing = false
                                     tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
                                     onDeleteRecord(record)
                                 }
@@ -3137,7 +3138,7 @@ private fun MuseumExhibitEditorCard(
                     )
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
-                        contentDescription = if (confirmDeleteArmed) "确认移除这张照片" else "移除照片"
+                        contentDescription = if (confirmDeleteArmed) "确认移出画廊，移出后数秒内可撤销" else "移除照片"
                         onClick(label = if (confirmDeleteArmed) "确认移除" else "移除照片") {
                             if (confirmDeleteArmed) {
                                 onDelete()

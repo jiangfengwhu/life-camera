@@ -92,8 +92,10 @@ import com.lifecamera.app.LifeCameraApplication
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
+import com.lifecamera.app.data.ExhibitUndoDeleteContract
 import com.lifecamera.app.data.ImageCacheBudgetContract
 import com.lifecamera.app.data.MemoryRecord
+import com.lifecamera.app.data.PendingExhibitDeletion
 import com.lifecamera.app.data.PhotoAmbientColorExtractor
 import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.shaders.PhotoAmbientAuraShader
@@ -154,6 +156,8 @@ fun MuseumGalleryScreen(
     developProgress: Float = 1f,
     pullDownOffsetYPx: Float = 0f,
     albumDrawerFraction: Float = 0f,
+    pendingDeletion: PendingExhibitDeletion? = null,
+    onUndoPendingDeletion: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -1062,6 +1066,199 @@ fun MuseumGalleryScreen(
                 }
                 DarkroomFilmRailHandleVisual()
             }
+        }
+
+        // 5. 深黑磨砂博物馆级可撤销删除微胶囊（底部安全区与光轨把手上方，纯物理弹簧位移）
+        MuseumUndoDeleteCapsuleHost(
+            pendingDeletion = pendingDeletion,
+            onUndo = onUndoPendingDeletion,
+            pullDownOffsetYPx = pullDownOffsetYPx,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .zIndex(40f)
+                .padding(
+                    start = (safeArea.startDp + 20f).dp,
+                    end = (safeArea.endDp + 20f).dp,
+                    bottom = (safeArea.bottomDp + 54f).dp,
+                ),
+        )
+    }
+}
+
+/**
+ * 深黑磨砂博物馆级撤销删除微胶囊宿主：
+ * - 使用 `Animatable` 物理弹簧位移出入场（零透明度淡入淡出组件），保持触控响应干脆利落；
+ * - 倒计时进度由 [ExhibitUndoDeleteContract.computeRemainingFraction] 逐帧驱动底边 1.5dp 暖金收缩进度线；
+ * - 「撤销」热区严格通过 `minimumInteractiveComponentSize()` 保证 `>= 48dp`，配色满足 WCAG AAA 对比度与中文 TalkBack 朗读。
+ */
+@Composable
+private fun MuseumUndoDeleteCapsuleHost(
+    pendingDeletion: PendingExhibitDeletion?,
+    onUndo: (() -> Unit)?,
+    pullDownOffsetYPx: Float,
+    modifier: Modifier = Modifier,
+) {
+    val capsuleProgress = remember { Animatable(0f) }
+    var displayedPending by remember { mutableStateOf(pendingDeletion) }
+    if (pendingDeletion != null) {
+        displayedPending = pendingDeletion
+    }
+
+    LaunchedEffect(pendingDeletion?.recordId) {
+        if (pendingDeletion != null) {
+            capsuleProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.78f,
+                    stiffness = 430f,
+                ),
+            )
+        } else {
+            capsuleProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.88f,
+                    stiffness = 380f,
+                ),
+            )
+            if (capsuleProgress.value <= 0.005f) {
+                displayedPending = null
+            }
+        }
+    }
+
+    val activePending = displayedPending ?: return
+    val progress = capsuleProgress.value
+    if (progress <= 0.005f) return
+
+    var remainingFraction by remember(activePending.recordId) {
+        mutableFloatStateOf(
+            ExhibitUndoDeleteContract.computeRemainingFraction(
+                pending = activePending,
+                nowMs = System.currentTimeMillis(),
+            ),
+        )
+    }
+    LaunchedEffect(activePending.recordId, pendingDeletion != null) {
+        if (pendingDeletion == null) return@LaunchedEffect
+        while (true) {
+            withFrameNanos {
+                remainingFraction = ExhibitUndoDeleteContract.computeRemainingFraction(
+                    pending = activePending,
+                    nowMs = System.currentTimeMillis(),
+                )
+            }
+            if (remainingFraction <= 0f) break
+        }
+    }
+
+    val capsuleShape = RoundedCornerShape(999.dp)
+    val warmGoldColor = ContrastTypographyContract.BrassPlaqueText
+    val canClickUndo = pendingDeletion != null && onUndo != null
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier
+            .graphicsLayer {
+                translationY = pullDownOffsetYPx + (1f - progress) * 28.dp.toPx()
+                scaleX = 0.94f + 0.06f * progress
+                scaleY = 0.94f + 0.06f * progress
+                alpha = progress.coerceIn(0f, 1f)
+            }
+            .clip(capsuleShape)
+            .drawBehind {
+                val r = size.height * 0.5f
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF15171F).copy(alpha = 0.95f),
+                            Color(0xFF0A0B10).copy(alpha = 0.96f),
+                        ),
+                    ),
+                    cornerRadius = CornerRadius(r, r),
+                )
+                drawRoundRect(
+                    color = Color(0xFF2D313E).copy(alpha = 0.90f),
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = 0.9.dp.toPx()),
+                )
+            }
+            .drawWithContent {
+                drawContent()
+                val clampedFraction = remainingFraction.coerceIn(0f, 1f)
+                if (clampedFraction > 0.002f) {
+                    val barHeightPx = 1.5.dp.toPx()
+                    val horizontalInsetPx = 18.dp.toPx()
+                    val trackWidth = (size.width - horizontalInsetPx * 2f).coerceAtLeast(0f)
+                    val activeWidth = trackWidth * clampedFraction
+                    val y = size.height - barHeightPx * 0.5f
+                    drawLine(
+                        color = warmGoldColor.copy(alpha = 0.22f),
+                        start = Offset(horizontalInsetPx, y),
+                        end = Offset(horizontalInsetPx + trackWidth, y),
+                        strokeWidth = barHeightPx,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = warmGoldColor,
+                        start = Offset(horizontalInsetPx, y),
+                        end = Offset(horizontalInsetPx + activeWidth, y),
+                        strokeWidth = barHeightPx,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+            .padding(start = 18.dp, end = 6.dp),
+    ) {
+        Text(
+            text = "已移出画廊",
+            color = ContrastTypographyContract.GalleryTextPrimary,
+            fontFamily = LifeFonts.ModernSans,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
+            letterSpacing = 0.35.sp,
+            modifier = Modifier
+                .semantics {
+                    contentDescription = "已移出画廊，可在倒计时结束前点击撤销恢复"
+                }
+                .padding(vertical = 12.dp),
+        )
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(999.dp))
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = "撤销移除，恢复这张照片到画廊原位"
+                    onClick(label = "撤销") {
+                        if (canClickUndo) {
+                            onUndo?.invoke()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+                .pointerInput(activePending.recordId, canClickUndo) {
+                    detectTapGestures {
+                        if (canClickUndo) {
+                            onUndo?.invoke()
+                        }
+                    }
+                }
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = "撤销",
+                color = warmGoldColor,
+                fontFamily = LifeFonts.ModernSans,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.5.sp,
+                letterSpacing = 0.5.sp,
+            )
         }
     }
 }
