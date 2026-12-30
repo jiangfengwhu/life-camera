@@ -70,6 +70,71 @@ object PhotoStorage {
     }
 
     /**
+     * 后台静默清扫 `photos` 目录中的过期孤立图片文件：
+     * - 严格委托 [ExhibitUndoDeleteContract.findOrphanPhotoPaths] 执行安全白名单与 10 分钟保护窗过滤；
+     * - 运行在 `Dispatchers.IO` 并使用 `StructuredConcurrencyContract` 的 [runSuspendCatching] 保持取消安全；
+     * - 绝不触碰活跃引用、待删撤销窗内文件、索引 JSON 或 `.bak` 备份文件。
+     */
+    suspend fun sweepOrphanPhotoFiles(
+        context: Context,
+        referencedPaths: Set<String>,
+        pendingPaths: Set<String> = emptySet(),
+        nowMs: Long = System.currentTimeMillis(),
+        minAgeMs: Long = ExhibitUndoDeleteContract.DEFAULT_ORPHAN_MIN_AGE_MS,
+    ): Int = sweepOrphanPhotoFiles(
+        photosDir = photosDir(context),
+        referencedPaths = referencedPaths,
+        pendingPaths = pendingPaths,
+        nowMs = nowMs,
+        minAgeMs = minAgeMs,
+    )
+
+    /**
+     * 直接针对指定照片目录执行孤立图片文件清扫（支持 JVM 单元测试与生产共用）。
+     */
+    suspend fun sweepOrphanPhotoFiles(
+        photosDir: File,
+        referencedPaths: Set<String>,
+        pendingPaths: Set<String> = emptySet(),
+        nowMs: Long = System.currentTimeMillis(),
+        minAgeMs: Long = ExhibitUndoDeleteContract.DEFAULT_ORPHAN_MIN_AGE_MS,
+    ): Int = withContext(Dispatchers.IO) {
+        coroutineContext.ensureActive()
+        runSuspendCatching {
+            if (!photosDir.exists() || !photosDir.isDirectory) return@runSuspendCatching 0
+            val files = photosDir.listFiles { f -> f.isFile } ?: return@runSuspendCatching 0
+            if (files.isEmpty()) return@runSuspendCatching 0
+
+            val allPaths = ArrayList<String>(files.size)
+            val fileLastModifiedMs = HashMap<String, Long>(files.size)
+            for (file in files) {
+                val path = file.absolutePath
+                allPaths.add(path)
+                fileLastModifiedMs[path] = file.lastModified()
+            }
+
+            val orphanPaths = ExhibitUndoDeleteContract.findOrphanPhotoPaths(
+                allFilesInPhotosDir = allPaths,
+                referencedPaths = referencedPaths,
+                pendingDeletePaths = pendingPaths,
+                fileLastModifiedMs = fileLastModifiedMs,
+                nowMs = nowMs,
+                minAgeMs = minAgeMs,
+            )
+
+            var deletedCount = 0
+            for (orphanPath in orphanPaths) {
+                coroutineContext.ensureActive()
+                val target = File(orphanPath)
+                if (target.exists() && target.isFile && runCatching { target.delete() }.getOrDefault(false)) {
+                    deletedCount++
+                }
+            }
+            deletedCount
+        }.getOrDefault(0)
+    }
+
+    /**
      * 高保真 EXIF 系统相册导出（Android 13+ `MediaStore.Images.Media` + `IS_PENDING = 1 -> 0` 原子写入）：
      * - 严格运行在 `Dispatchers.IO`；
      * - 直接流式拷贝原图字节至 `Pictures/人生相机/`，零二次重压缩画质损失，100% 保留完整 EXIF；

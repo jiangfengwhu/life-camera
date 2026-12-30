@@ -241,6 +241,49 @@ class MemoryRepository(
         next
     }
 
+    /**
+     * 两阶段可撤销删除最终提交：在撤销窗到期、连续删除下一张或退后台/销毁时，
+     * 原子移除持久化索引条目并物理删除对应本地照片文件，确保应用退出后零悬空。
+     */
+    fun commitPendingDeletion(memoryId: String, photoPath: String): PersistedStore = synchronized(ioLock) {
+        val current = load()
+        val target = current.memories.firstOrNull { it.id == memoryId }
+        val updatedMemories = current.memories.filterNot { it.id == memoryId }
+        val next = if (updatedMemories.size != current.memories.size) {
+            current.copy(memories = updatedMemories).also { saveInternal(it) }
+        } else {
+            current
+        }
+        val pathsToDelete = linkedSetOf<String>()
+        if (photoPath.isNotBlank()) pathsToDelete.add(photoPath)
+        target?.photoPath?.takeIf { it.isNotBlank() }?.let { pathsToDelete.add(it) }
+        for (path in pathsToDelete) {
+            if (PhotoPersistenceContract.isSafeImagePath(path)) {
+                runCatching { File(path).takeIf { it.isFile }?.delete() }
+            }
+        }
+        next
+    }
+
+    /**
+     * 撤销删除时将展品按原始索引精准插回列表并原子持久化（安全钳位索引，绝不越界或重复）。
+     */
+    fun restoreMemoryAtIndex(record: MemoryRecord, targetIndex: Int): PersistedStore = synchronized(ioLock) {
+        val current = load()
+        val withoutDuplicate = current.memories.filterNot { it.id == record.id }
+        val safeIndex = ExhibitUndoDeleteContract.computeRestoreIndex(
+            originalIndex = targetIndex,
+            currentListSize = withoutDuplicate.size,
+        )
+        val restored = ArrayList<MemoryRecord>(withoutDuplicate.size + 1).apply {
+            addAll(withoutDuplicate)
+            add(safeIndex, record)
+        }
+        val next = current.copy(memories = restored)
+        saveInternal(next)
+        next
+    }
+
     fun updateSettings(settings: AppSettings): PersistedStore = synchronized(ioLock) {
         val next = load().copy(settings = settings)
         saveInternal(next)
@@ -305,6 +348,18 @@ class MemoryRepository(
         withContext(Dispatchers.IO) {
             coroutineContext.ensureActive()
             deleteMemory(memoryId)
+        }
+
+    suspend fun commitPendingDeletionAsync(memoryId: String, photoPath: String): PersistedStore =
+        withContext(Dispatchers.IO) {
+            coroutineContext.ensureActive()
+            commitPendingDeletion(memoryId = memoryId, photoPath = photoPath)
+        }
+
+    suspend fun restoreMemoryAtIndexAsync(record: MemoryRecord, targetIndex: Int): PersistedStore =
+        withContext(Dispatchers.IO) {
+            coroutineContext.ensureActive()
+            restoreMemoryAtIndex(record = record, targetIndex = targetIndex)
         }
 
     suspend fun updateSettingsAsync(settings: AppSettings): PersistedStore =

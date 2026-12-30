@@ -45,9 +45,11 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.audio.rememberGyroTilt
 import com.lifecamera.app.data.CaptureSceneMeta
+import com.lifecamera.app.data.ExhibitUndoDeleteContract
 import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MemoryRepository
+import com.lifecamera.app.data.PendingExhibitDeletion
 import com.lifecamera.app.data.PersistedStore
 import com.lifecamera.app.data.PhotoRatingEngine
 import com.lifecamera.app.data.PhotoStorage
@@ -76,8 +78,10 @@ import com.lifecamera.app.ui.state.LifeCameraUiStateContract
 import com.lifecamera.app.ui.state.RootOverlayStage
 import com.lifecamera.app.ui.state.RootUiEvent
 import com.lifecamera.app.ui.theme.LifeCameraTheme
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -143,6 +147,53 @@ fun LifeCameraRoot() {
     val tactile = remember { TactileEngine(context) }
     val cameraSession = rememberCameraHardwareSession(context)
 
+    // 两阶段可撤销删除状态与取消安全的 IO 提交作用域（退后台/销毁时仍确保落盘零悬空）
+    var pendingDeletion by remember { mutableStateOf<PendingExhibitDeletion?>(null) }
+    var pendingDeletedRecord by remember { mutableStateOf<MemoryRecord?>(null) }
+    var activeUndoTimerJob by remember { mutableStateOf<Job?>(null) }
+    val deletionCommitScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
+
+    fun applyPersistedStore(persisted: PersistedStore) {
+        val activePendingId = pendingDeletion?.recordId
+        store = if (activePendingId != null) {
+            persisted.copy(memories = persisted.memories.filterNot { it.id == activePendingId })
+        } else {
+            persisted
+        }
+    }
+
+    fun launchCommitDeletionOnIo(recordId: String, photoPath: String) {
+        if (recordId.isBlank() && photoPath.isBlank()) return
+        deletionCommitScope.launch {
+            val persisted = runSuspendCatching {
+                repository.commitPendingDeletionAsync(
+                    memoryId = recordId,
+                    photoPath = photoPath,
+                )
+            }.getOrNull()
+            if (persisted != null) {
+                runSuspendCatching {
+                    withContext(Dispatchers.Main.immediate) {
+                        applyPersistedStore(persisted)
+                    }
+                }
+            }
+        }
+    }
+
+    fun commitPendingDeletionNow(expectedRecordId: String? = null) {
+        val currentPending = pendingDeletion ?: return
+        if (expectedRecordId != null && currentPending.recordId != expectedRecordId) return
+        activeUndoTimerJob?.cancel()
+        activeUndoTimerJob = null
+        pendingDeletion = null
+        pendingDeletedRecord = null
+        launchCommitDeletionOnIo(
+            recordId = currentPending.recordId,
+            photoPath = currentPending.photoPath,
+        )
+    }
+
     DisposableEffect(tactile, lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -150,10 +201,13 @@ fun LifeCameraRoot() {
                     tactile.onResume()
                     tactile.refreshAudioEnvironment()
                 }
-                Lifecycle.Event.ON_PAUSE,
-                Lifecycle.Event.ON_STOP,
-                -> tactile.onPause()
+                Lifecycle.Event.ON_PAUSE -> tactile.onPause()
+                Lifecycle.Event.ON_STOP -> {
+                    tactile.onPause()
+                    commitPendingDeletionNow()
+                }
                 Lifecycle.Event.ON_DESTROY -> {
+                    commitPendingDeletionNow()
                     cameraSession.releaseCurrentBinding()
                     tactile.release()
                 }
@@ -163,6 +217,7 @@ fun LifeCameraRoot() {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            commitPendingDeletionNow()
             cameraSession.releaseCurrentBinding()
             tactile.release()
         }
@@ -279,10 +334,21 @@ fun LifeCameraRoot() {
                     }.getOrNull() ?: continue
                     val updated = repository.updateRatingAsync(record.id, rating)
                     withContext(Dispatchers.Main) {
-                        store = updated
+                        applyPersistedStore(updated)
                     }
                 }
             }
+        }
+        // 首屏图库加载稳定后延迟轻量触发一次孤立照片静默清扫，绝不阻塞冷启动首帧
+        launch {
+            delay(2500L)
+            val referencedPaths = store.memories.map { it.photoPath }.toSet()
+            val pendingPaths = setOfNotNull(pendingDeletion?.photoPath)
+            PhotoStorage.sweepOrphanPhotoFiles(
+                context = context,
+                referencedPaths = referencedPaths,
+                pendingPaths = pendingPaths,
+            )
         }
     }
 
@@ -361,7 +427,7 @@ fun LifeCameraRoot() {
             }.getOrNull() ?: return@launch
             val updated = repository.updateRatingAsync(recordId, rating)
             withContext(Dispatchers.Main) {
-                store = updated
+                applyPersistedStore(updated)
             }
         }
     }
@@ -415,7 +481,7 @@ fun LifeCameraRoot() {
         )
         store = store.copy(memories = listOf(newRecord) + store.memories.filterNot { it.id == newRecord.id })
         scope.launch {
-            store = repository.addMemoryAsync(newRecord)
+            applyPersistedStore(repository.addMemoryAsync(newRecord))
         }
         closeAllCameraForms()
 
@@ -436,7 +502,7 @@ fun LifeCameraRoot() {
                 }.getOrNull() ?: continue
                 val updated = repository.updateRatingAsync(recordId, rating)
                 withContext(Dispatchers.Main) {
-                    store = updated
+                    applyPersistedStore(updated)
                 }
             }
         }
@@ -473,7 +539,7 @@ fun LifeCameraRoot() {
                 stampText = importedMeta.stampText,
                 sourceMediaUri = uri.toString(),
             )
-            store = repository.addMemoryAsync(newRecord)
+            applyPersistedStore(repository.addMemoryAsync(newRecord))
 
             // 同享主页 3D 画框内 2200ms 两幕式 35mm 胶片显影入框动效
             triggerInFrameDevelop(recordId)
@@ -535,7 +601,7 @@ fun LifeCameraRoot() {
                             stampText = imported.meta.stampText,
                             sourceMediaUri = imported.sourceUri,
                         )
-                        store = repository.addMemoryAsync(newRecord)
+                        applyPersistedStore(repository.addMemoryAsync(newRecord))
                         lastImportedRecord = newRecord
                         succeededCount++
                         val hour = Calendar.getInstance().apply { timeInMillis = imported.meta.timestampMillis }
@@ -617,6 +683,90 @@ fun LifeCameraRoot() {
                 deckIndex = targetIndex,
             ),
         )
+    }
+
+    fun scheduleUndoableExhibitDelete(target: MemoryRecord) {
+        val originalIndex = store.memories.indexOfFirst { it.id == target.id }.coerceAtLeast(0)
+        val nowMs = System.currentTimeMillis()
+        val scheduled = ExhibitUndoDeleteContract.schedulePendingDeletion(
+            recordId = target.id,
+            originalIndex = originalIndex,
+            photoPath = target.photoPath,
+            nowMs = nowMs,
+            windowMs = ExhibitUndoDeleteContract.UNDO_WINDOW_MS,
+            existingPending = pendingDeletion,
+        )
+        // 连续删除多张时立即提交前一张的物理文件清除与原子索引更新，绝不泄漏
+        val prevRecordId = scheduled.previousRecordIdToCommitNow
+        val prevPath = scheduled.previousPathToCommitNow
+        if (prevRecordId != null || prevPath != null) {
+            launchCommitDeletionOnIo(
+                recordId = prevRecordId.orEmpty(),
+                photoPath = prevPath.orEmpty(),
+            )
+        }
+
+        val remaining = store.memories.filterNot { it.id == target.id }
+        store = store.copy(memories = remaining)
+        pendingDeletion = scheduled.pending
+        pendingDeletedRecord = target
+
+        val nextIndex = SharedElementTransitionContract.resolveReturnDeckIndex(
+            records = remaining,
+            returningRecordId = target.id,
+            fallbackIndex = galleryIndex,
+        )
+        dispatchUiEvent(RootUiEvent.SelectDeckIndex(nextIndex))
+        dispatchUiEvent(
+            RootUiEvent.SyncMemoriesCount(
+                count = remaining.size,
+                existingIds = remaining.map { it.id }.toSet(),
+            ),
+        )
+        exhibitNavDebounceGuard.reset()
+
+        activeUndoTimerJob?.cancel()
+        val ticketId = scheduled.pending.recordId
+        activeUndoTimerJob = scope.launch {
+            delay(ExhibitUndoDeleteContract.UNDO_WINDOW_MS)
+            commitPendingDeletionNow(expectedRecordId = ticketId)
+        }
+    }
+
+    fun undoPendingExhibitDeletion() {
+        val currentPending = pendingDeletion ?: return
+        val recordToRestore = pendingDeletedRecord ?: return
+        activeUndoTimerJob?.cancel()
+        activeUndoTimerJob = null
+        pendingDeletion = null
+        pendingDeletedRecord = null
+
+        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.80f)
+
+        val withoutDup = store.memories.filterNot { it.id == recordToRestore.id }
+        val restoreIndex = ExhibitUndoDeleteContract.computeRestoreIndex(
+            originalIndex = currentPending.originalIndex,
+            currentListSize = withoutDup.size,
+        )
+        val restoredMemories = ArrayList<MemoryRecord>(withoutDup.size + 1).apply {
+            addAll(withoutDup)
+            add(restoreIndex, recordToRestore)
+        }
+        store = store.copy(memories = restoredMemories)
+        dispatchUiEvent(RootUiEvent.SelectDeckIndex(restoreIndex))
+        dispatchUiEvent(
+            RootUiEvent.SyncMemoriesCount(
+                count = restoredMemories.size,
+                existingIds = restoredMemories.map { it.id }.toSet(),
+            ),
+        )
+        scope.launch {
+            val persisted = repository.restoreMemoryAtIndexAsync(
+                record = recordToRestore,
+                targetIndex = restoreIndex,
+            )
+            applyPersistedStore(persisted)
+        }
     }
 
     fun returnFromExhibitDetail(
@@ -822,6 +972,8 @@ fun LifeCameraRoot() {
                         developProgress = inFrameDevelopAnim.value,
                         pullDownOffsetYPx = galleryPullDownOffsetYPx,
                         albumDrawerFraction = albumDrawerAnim.value,
+                        pendingDeletion = pendingDeletion,
+                        onUndoPendingDeletion = { undoPendingExhibitDeletion() },
                     )
                 } else {
                     val exhibitIndex = store.memories.indexOfFirst { it.id == selectedRecord.id }.coerceAtLeast(0)
@@ -842,35 +994,11 @@ fun LifeCameraRoot() {
                                 memories = store.memories.map { if (it.id == updated.id) updated else it },
                             )
                             scope.launch {
-                                store = repository.updateMemoryAsync(updated)
+                                applyPersistedStore(repository.updateMemoryAsync(updated))
                             }
                         },
                         onDeleteRecord = { target ->
-                            val remaining = store.memories.filterNot { it.id == target.id }
-                            store = store.copy(memories = remaining)
-                            val nextIndex = SharedElementTransitionContract.resolveReturnDeckIndex(
-                                records = remaining,
-                                returningRecordId = target.id,
-                                fallbackIndex = galleryIndex,
-                            )
-                            dispatchUiEvent(RootUiEvent.SelectDeckIndex(nextIndex))
-                            dispatchUiEvent(
-                                RootUiEvent.SyncMemoriesCount(
-                                    count = remaining.size,
-                                    existingIds = remaining.map { it.id }.toSet(),
-                                ),
-                            )
-                            exhibitNavDebounceGuard.reset()
-                            scope.launch {
-                                val persisted = repository.deleteMemoryAsync(target.id)
-                                store = persisted
-                                dispatchUiEvent(
-                                    RootUiEvent.SyncMemoriesCount(
-                                        count = persisted.memories.size,
-                                        existingIds = persisted.memories.map { it.id }.toSet(),
-                                    ),
-                                )
-                            }
+                            scheduleUndoableExhibitDelete(target)
                         },
                         onNavigateExhibit = { nextIndex ->
                             switchExhibitInDetail(nextIndex)
