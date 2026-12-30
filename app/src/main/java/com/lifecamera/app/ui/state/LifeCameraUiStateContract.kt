@@ -61,6 +61,7 @@ sealed interface RootUiEvent {
     data object OpenDarkroom : RootUiEvent
     data object CloseDarkroom : RootUiEvent
     data class OpenExhibit(val id: String) : RootUiEvent
+    data class SwitchExhibit(val id: String, val deckIndex: Int) : RootUiEvent
     data object CloseExhibit : RootUiEvent
     data class StartDeveloping(val id: String) : RootUiEvent
     data object FinishDeveloping : RootUiEvent
@@ -162,6 +163,20 @@ object LifeCameraUiStateContract {
                         RootOverlayStage.DEVELOPING_CEREMONY,
                         -> state
                     }
+                }
+            }
+
+            is RootUiEvent.SwitchExhibit -> {
+                val targetId = event.id.trim()
+                if (state.stage != RootOverlayStage.EXHIBIT_DETAIL || targetId.isEmpty()) {
+                    state
+                } else {
+                    state.copy(
+                        stage = RootOverlayStage.EXHIBIT_DETAIL,
+                        activeDeckIndex = event.deckIndex.coerceAtLeast(0),
+                        selectedExhibitId = targetId,
+                        developingPhotoId = null,
+                    )
                 }
             }
 
