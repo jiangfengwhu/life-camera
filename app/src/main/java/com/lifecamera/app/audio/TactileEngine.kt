@@ -46,8 +46,13 @@ import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.perf.ThermalAndBatteryCraftContract
 import com.lifecamera.app.ui.tactile.AudioEnvironmentSnapshot
 import com.lifecamera.app.ui.tactile.AudioModeRespectContract
+import com.lifecamera.app.ui.tactile.SystemAudioPolitenessSpec
 import com.lifecamera.app.ui.tactile.SystemRingerMode
+import com.lifecamera.app.ui.tactile.TactileAcousticDispatchDecision
+import com.lifecamera.app.ui.tactile.TactileAcousticEvent
+import com.lifecamera.app.ui.tactile.TactileAcousticRateLimiter
 import com.lifecamera.app.ui.tactile.TactileDispatchPolicy
+import com.lifecamera.app.ui.tactile.UnifiedTactileAndAcousticChoreographyContract
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -590,6 +595,7 @@ class TactileEngine(context: Context) {
     private val darkroomBurstPulseCount = AtomicInteger(0)
     private val cachedAudioEnvironment = AtomicReference(AudioEnvironmentSnapshot())
     private val lastEnvRefreshMs = AtomicLong(0L)
+    private val choreographyLimiter = TactileAcousticRateLimiter()
     private val releaseGuard = IdempotentResourceGuard()
     private val lifecycleController = ResourceLifecycleController(ResourceLifecyclePhase.ACTIVE)
 
@@ -624,6 +630,9 @@ class TactileEngine(context: Context) {
 
     @Volatile
     var activeRenderTier: CraftRenderTier = CraftRenderTier.ULTRA
+
+    @Volatile
+    var reducedMotionEnabled: Boolean = false
 
     init {
         // 全部启动期的 SoundPool 音频资源解码、系统音频环境跨进程查询与预合成 PCM 缓冲初始化
@@ -736,11 +745,52 @@ class TactileEngine(context: Context) {
         return AudioModeRespectContract.resolveTactilePolicy(cachedAudioEnvironment.get())
     }
 
+    private fun currentPolitenessSpec(renderTier: CraftRenderTier = activeRenderTier): SystemAudioPolitenessSpec {
+        // 触发热路径节流刷新并复用最新系统音频环境快照
+        currentTactilePolicy()
+        return SystemAudioPolitenessSpec.fromAudioEnvironment(
+            env = cachedAudioEnvironment.get(),
+            isReducedMotion = reducedMotionEnabled,
+            renderTier = renderTier,
+            soundEnabledByApp = soundEnabled,
+            hapticsEnabledByApp = hapticsEnabled,
+        )
+    }
+
+    private fun evaluateChoreography(
+        event: TactileAcousticEvent,
+        velocityNormalized: Float = 0.5f,
+        renderTier: CraftRenderTier = activeRenderTier,
+    ): TactileAcousticDispatchDecision {
+        val nowMs = System.nanoTime() / 1_000_000L
+        return choreographyLimiter.evaluate(
+            event = event,
+            nowMs = nowMs,
+            spec = currentPolitenessSpec(renderTier),
+            velocityNormalized = velocityNormalized,
+        )
+    }
+
+    private fun mapMechanicalSoundEvent(sound: MechanicalSound): TactileAcousticEvent = when (sound) {
+        MechanicalSound.SHUTTER_CLACK -> TactileAcousticEvent.SHUTTER_RELEASE
+        MechanicalSound.DIAL_TICK -> TactileAcousticEvent.DIAL_MICRO_DETENT
+        MechanicalSound.PAPER_FLIP -> TactileAcousticEvent.GALLERY_CARD_SETTLE
+        MechanicalSound.VELVET_LATCH -> TactileAcousticEvent.CAMERA_FORM_SHIFT
+        MechanicalSound.BRASS_STAMP_THUD -> TactileAcousticEvent.DARKROOM_FILM_TAP
+    }
+
+    private fun mapHapticCueEvent(cue: HapticCue): TactileAcousticEvent = when (cue) {
+        HapticCue.HEAVY_THUD -> TactileAcousticEvent.CAMERA_FORM_SHIFT
+        HapticCue.CLICK -> TactileAcousticEvent.PIP_MAGNETIC_SNAP
+        HapticCue.TICK -> TactileAcousticEvent.DARKROOM_FILM_TAP
+    }
+
     /**
      * 退后台 / 暂停态释放瞬态播放中的 AudioTrack，保留引擎可恢复性（幂等防重入）。
      */
     fun onPause() {
         lifecycleController.onPause {
+            choreographyLimiter.reset()
             releaseTransientAudioTracks()
         }
     }
@@ -755,25 +805,20 @@ class TactileEngine(context: Context) {
         }
     }
 
-    fun play(sound: MechanicalSound, volume: Float = 0.85f, rate: Float = 1.0f) {
+    private fun playSoundPoolInternal(sound: MechanicalSound, effectiveVolume: Float, rate: Float) {
         if (!soundEnabled || !lifecycleController.isActive || isReleased) return
-        val policy = currentTactilePolicy()
-        if (!policy.playMechanicalSound) return
-        val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(volume, policy.soundGainMultiplier)
-        if (effectiveVolume <= 0f) return
+        if (!effectiveVolume.isFinite() || effectiveVolume <= 0f) return
         val pool = soundPool ?: return
         val id = soundIds[sound] ?: return
         if (id != 0) {
             runCatching {
-                pool.play(id, effectiveVolume, effectiveVolume, 1, 0, rate.coerceIn(0.7f, 1.4f))
+                pool.play(id, effectiveVolume.coerceIn(0f, 1f), effectiveVolume.coerceIn(0f, 1f), 1, 0, rate.coerceIn(0.7f, 1.4f))
             }
         }
     }
 
-    fun haptic(cue: HapticCue) {
+    private fun hapticInternal(cue: HapticCue) {
         if (!hapticsEnabled || !lifecycleController.isActive || isReleased) return
-        val policy = currentTactilePolicy()
-        if (!policy.playHaptics) return
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
         runCatching {
@@ -786,9 +831,34 @@ class TactileEngine(context: Context) {
         }
     }
 
+    fun play(sound: MechanicalSound, volume: Float = 0.85f, rate: Float = 1.0f) {
+        if (!soundEnabled || !lifecycleController.isActive || isReleased) return
+        val decision = evaluateChoreography(event = mapMechanicalSoundEvent(sound), velocityNormalized = 0.5f)
+        if (!decision.allowAudio) return
+        val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(volume, decision.audioGain)
+        if (effectiveVolume <= 0f) return
+        playSoundPoolInternal(sound, effectiveVolume, rate)
+    }
+
+    fun haptic(cue: HapticCue) {
+        if (!hapticsEnabled || !lifecycleController.isActive || isReleased) return
+        val decision = evaluateChoreography(event = mapHapticCueEvent(cue), velocityNormalized = 0.5f)
+        if (!decision.allowHaptic) return
+        hapticInternal(cue)
+    }
+
     fun feedback(sound: MechanicalSound, cue: HapticCue, volume: Float = 0.85f, rate: Float = 1.0f) {
-        play(sound, volume, rate)
-        haptic(cue)
+        if ((!soundEnabled && !hapticsEnabled) || !lifecycleController.isActive || isReleased) return
+        val decision = evaluateChoreography(event = mapMechanicalSoundEvent(sound), velocityNormalized = 0.55f)
+        if (decision.allowAudio) {
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(volume, decision.audioGain)
+            if (effectiveVolume > 0f) {
+                playSoundPoolInternal(sound, effectiveVolume, rate)
+            }
+        }
+        if (decision.allowHaptic) {
+            hapticInternal(cue)
+        }
     }
 
     /**
@@ -796,24 +866,37 @@ class TactileEngine(context: Context) {
      */
     fun playPicoShutter() {
         if (!lifecycleController.isActive || isReleased) return
-        val policy = currentTactilePolicy()
-        if (hapticsEnabled && policy.playHaptics) {
+        val decision = evaluateChoreography(
+            event = TactileAcousticEvent.SHUTTER_RELEASE,
+            velocityNormalized = 0.85f,
+        )
+        if (!decision.shouldEmitAnything) return
+        if (hapticsEnabled && decision.allowHaptic) {
+            val primaryScale = (0.78f * decision.hapticIntensity / TactileAcousticEvent.SHUTTER_RELEASE.baseHapticIntensity)
+                .coerceIn(0.25f, 1.0f)
+            val secondaryScale = (0.42f * decision.hapticIntensity / TactileAcousticEvent.SHUTTER_RELEASE.baseHapticIntensity)
+                .coerceIn(0.18f, 0.85f)
             vibrateCompositionWithFallback(
                 primitives = listOf(
-                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.78f, 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_CLICK, primaryScale, 0),
                     HapticPrimitiveStep(
                         VibrationEffect.Composition.PRIMITIVE_TICK,
-                        0.42f,
+                        secondaryScale,
                         TactileAcousticContract.PICO_SHUTTER_TRANSIENT_MS,
                     ),
                 ),
                 fallbackTimings = longArrayOf(0L, 14L, 14L, 8L),
-                fallbackAmplitudes = intArrayOf(0, 196, 0, 108),
+                fallbackAmplitudes = intArrayOf(
+                    0,
+                    (primaryScale * 250f).roundToInt().coerceIn(56, 220),
+                    0,
+                    (secondaryScale * 240f).roundToInt().coerceIn(42, 160),
+                ),
                 fallbackCue = HapticCue.CLICK,
             )
         }
-        if (soundEnabled && policy.playMechanicalSound) {
-            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.84f, policy.soundGainMultiplier)
+        if (soundEnabled && decision.allowAudio) {
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.84f, decision.audioGain)
             if (effectiveVolume > 0f) {
                 playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) { pcmBank.picoShutter }
             }
@@ -826,6 +909,11 @@ class TactileEngine(context: Context) {
     fun playProShutterHalfPress(renderTier: CraftRenderTier = activeRenderTier) {
         if (!lifecycleController.isActive || isReleased) return
         val policy = currentTactilePolicy()
+        val outputPolicy = UnifiedTactileAndAcousticChoreographyContract.evaluateOutputPolicy(
+            event = TactileAcousticEvent.SHUTTER_RELEASE,
+            spec = currentPolitenessSpec(renderTier),
+        )
+        if (!outputPolicy.allowHaptic) return
         val profile = ProOpticalDialAndHapticsContract.resolveShutterTactileProfile(
             stage = ShutterPressStage.HALF_PRESS_PRELOAD,
             dispatchPolicy = policy,
@@ -833,12 +921,14 @@ class TactileEngine(context: Context) {
             isProMode = true,
         )
         if (hapticsEnabled && profile.enableHaptics && profile.hapticScale > 0f) {
-            val amp = (profile.hapticScale * 180f).roundToInt().coerceIn(36, 180)
+            val gatedScale = (profile.hapticScale * (outputPolicy.hapticIntensity / TactileAcousticEvent.SHUTTER_RELEASE.baseHapticIntensity))
+                .coerceIn(0.18f, 1.0f)
+            val amp = (gatedScale * 180f).roundToInt().coerceIn(36, 180)
             vibrateCompositionWithFallback(
                 primitives = listOf(
                     HapticPrimitiveStep(
                         VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
-                        profile.hapticScale,
+                        gatedScale,
                         0,
                     ),
                 ),
@@ -855,21 +945,31 @@ class TactileEngine(context: Context) {
     fun playProLeafShutter(renderTier: CraftRenderTier = activeRenderTier) {
         if (!lifecycleController.isActive || isReleased) return
         val policy = currentTactilePolicy()
+        val decision = evaluateChoreography(
+            event = TactileAcousticEvent.SHUTTER_RELEASE,
+            velocityNormalized = 1.0f,
+            renderTier = renderTier,
+        )
+        if (!decision.shouldEmitAnything) return
         val profile = ProOpticalDialAndHapticsContract.resolveShutterTactileProfile(
             stage = ShutterPressStage.FULL_PRESS_RELEASE,
             dispatchPolicy = policy,
             renderTier = renderTier,
             isProMode = true,
         )
-        if (hapticsEnabled && profile.enableHaptics) {
-            val primaryAmp = (profile.hapticScale * 255f).roundToInt().coerceIn(64, 240)
-            val reboundAmp = (profile.reboundHapticScale * 240f).roundToInt().coerceIn(48, 200)
+        if (hapticsEnabled && profile.enableHaptics && decision.allowHaptic) {
+            val intensityRatio = (decision.hapticIntensity / TactileAcousticEvent.SHUTTER_RELEASE.baseHapticIntensity)
+                .coerceIn(0.35f, 1.0f)
+            val primaryScale = (profile.hapticScale * intensityRatio).coerceIn(0.28f, 1.0f)
+            val reboundScale = (profile.reboundHapticScale * intensityRatio).coerceIn(0.22f, 0.92f)
+            val primaryAmp = (primaryScale * 255f).roundToInt().coerceIn(64, 240)
+            val reboundAmp = (reboundScale * 240f).roundToInt().coerceIn(48, 200)
             vibrateCompositionWithFallback(
                 primitives = listOf(
-                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, profile.hapticScale, 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, primaryScale, 0),
                     HapticPrimitiveStep(
                         VibrationEffect.Composition.PRIMITIVE_CLICK,
-                        profile.reboundHapticScale,
+                        reboundScale,
                         profile.reboundDelayMs,
                     ),
                 ),
@@ -878,26 +978,33 @@ class TactileEngine(context: Context) {
                 fallbackCue = HapticCue.HEAVY_THUD,
             )
         }
-        if (soundEnabled && profile.enableAudio && profile.audioGain > 0f) {
-            playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = profile.audioGain) { pcmBank.proLeafShutter }
+        if (soundEnabled && profile.enableAudio && decision.allowAudio) {
+            val effectiveGain = AudioModeRespectContract.computeVelocityGainScale(profile.audioGain, decision.audioGain)
+            if (effectiveGain > 0f) {
+                playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveGain) { pcmBank.proLeafShutter }
+            }
         }
     }
 
     /**
      * 2C. 光学刻度滚轮磁吸归零中心清脆双击确认（如 `0.0 EV` 或 `1.0×` 基准锚点）：
      * - 独特双段清脆微脉冲（`PRIMITIVE_CLICK` + 22ms `PRIMITIVE_TICK`）区分普通棘轮细刻度；
-     * - 声学严格遵守 `AudioModeRespectContract`，静音模式下零外放噪音。
+     * - 声学严格遵守 `AudioModeRespectContract` 与 `UnifiedTactileAndAcousticChoreographyContract`，静音模式下零外放噪音。
      */
     fun playDialZeroCenterConfirm() {
         if (!lifecycleController.isActive || isReleased) return
-        val policy = currentTactilePolicy()
-        if (hapticsEnabled && policy.playHaptics) {
+        val decision = evaluateChoreography(
+            event = TactileAcousticEvent.DIAL_MICRO_DETENT,
+            velocityNormalized = 0.72f,
+        )
+        if (!decision.shouldEmitAnything) return
+        if (hapticsEnabled && decision.allowHaptic) {
             vibrateCompositionWithFallback(
                 primitives = listOf(
-                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.72f, 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_CLICK, (0.72f * decision.hapticIntensity / 0.48f).coerceIn(0.24f, 0.85f), 0),
                     HapticPrimitiveStep(
                         VibrationEffect.Composition.PRIMITIVE_TICK,
-                        0.48f,
+                        (0.48f * decision.hapticIntensity / 0.48f).coerceIn(0.18f, 0.65f),
                         ProOpticalDialAndHapticsContract.ZERO_CENTER_DOUBLE_CLICK_DELAY_MS,
                     ),
                 ),
@@ -911,32 +1018,39 @@ class TactileEngine(context: Context) {
                 fallbackCue = HapticCue.CLICK,
             )
         }
-        if (soundEnabled && policy.playMechanicalSound) {
-            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.76f, policy.soundGainMultiplier)
+        if (soundEnabled && decision.allowAudio) {
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.76f, decision.audioGain)
             if (effectiveVolume > 0f) {
-                play(MechanicalSound.VELVET_LATCH, volume = effectiveVolume, rate = 1.08f)
+                playSoundPoolInternal(MechanicalSound.VELVET_LATCH, effectiveVolume = effectiveVolume, rate = decision.pitchMultiplier)
             }
         }
     }
 
     /**
-     * 3. CNC 金属滚花滚轮 / 变焦 / 对焦环速度映射棘轮刻槽音（内置 22ms 防连发节流与零 GC 缓冲复用）。
+     * 3. CNC 金属滚花滚轮 / 变焦 / 对焦环速度映射棘轮刻槽音（内置热降级自适应冷却窗与零 GC 缓冲复用）。
      */
     fun playKnurledWheelTick(velocityNormalized: Float) {
         if ((!soundEnabled && !hapticsEnabled) || !lifecycleController.isActive || isReleased) return
         val nowMs = System.nanoTime() / 1_000_000L
-        if (!tryAcquireWheelTickSlot(nowMs)) return
+        val decision = choreographyLimiter.evaluate(
+            event = TactileAcousticEvent.DIAL_MICRO_DETENT,
+            nowMs = nowMs,
+            spec = currentPolitenessSpec(),
+            velocityNormalized = velocityNormalized,
+        )
+        if (!decision.shouldEmitAnything) return
+        if (!tryAcquireWheelTickSlot(nowMs, decision.minCooldownMs)) return
 
-        val policy = currentTactilePolicy()
         val params = TactileAcousticContract.mapWheelVelocity(velocityNormalized)
-        if (hapticsEnabled && policy.playHaptics) {
+        if (hapticsEnabled && decision.allowHaptic) {
             val primitive = if (params.useCrispTick) {
                 VibrationEffect.Composition.PRIMITIVE_TICK
             } else {
                 VibrationEffect.Composition.PRIMITIVE_LOW_TICK
             }
-            val scale = (0.26f + 0.44f * params.velocityNormalized).coerceIn(0.24f, 0.74f)
-            val amp = (scale * 220f).roundToInt().coerceIn(48, 220)
+            val scale = ((0.26f + 0.44f * params.velocityNormalized) * (decision.hapticIntensity / TactileAcousticEvent.DIAL_MICRO_DETENT.baseHapticIntensity))
+                .coerceIn(0.18f, 0.74f)
+            val amp = (scale * 220f).roundToInt().coerceIn(42, 220)
             vibrateCompositionWithFallback(
                 primitives = listOf(HapticPrimitiveStep(primitive, scale, 0)),
                 fallbackTimings = longArrayOf(0L, 8L),
@@ -944,10 +1058,10 @@ class TactileEngine(context: Context) {
                 fallbackCue = HapticCue.TICK,
             )
         }
-        if (soundEnabled && policy.playMechanicalSound) {
-            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.74f, policy.soundGainMultiplier)
+        if (soundEnabled && decision.allowAudio) {
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.74f, decision.audioGain)
             if (effectiveVolume > 0f) {
-                val bucket = params.bucketIndex
+                val bucket = decision.velocityBucket.coerceIn(0, pcmBank.wheelTickBuckets.lastIndex)
                 playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) {
                     pcmBank.wheelTickBuckets[bucket]
                 }
@@ -960,20 +1074,24 @@ class TactileEngine(context: Context) {
      */
     fun playMagneticCornerSnap() {
         if (!lifecycleController.isActive || isReleased) return
-        val policy = currentTactilePolicy()
-        if (hapticsEnabled && policy.playHaptics) {
+        val decision = evaluateChoreography(
+            event = TactileAcousticEvent.PIP_MAGNETIC_SNAP,
+            velocityNormalized = 0.65f,
+        )
+        if (!decision.shouldEmitAnything) return
+        if (hapticsEnabled && decision.allowHaptic) {
             vibrateCompositionWithFallback(
                 primitives = listOf(
-                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, 0.64f, 0),
-                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.30f, 16),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, decision.hapticIntensity.coerceIn(0.24f, 0.85f), 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, (decision.hapticIntensity * 0.48f).coerceIn(0.15f, 0.50f), 16),
                 ),
                 fallbackTimings = longArrayOf(0L, 16L, 12L, 8L),
                 fallbackAmplitudes = intArrayOf(0, 168, 0, 82),
                 fallbackCue = HapticCue.CLICK,
             )
         }
-        if (soundEnabled && policy.playMechanicalSound) {
-            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.76f, policy.soundGainMultiplier)
+        if (soundEnabled && decision.allowAudio) {
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.76f, decision.audioGain)
             if (effectiveVolume > 0f) {
                 playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) { pcmBank.magneticCornerSnap }
             }
@@ -985,19 +1103,23 @@ class TactileEngine(context: Context) {
      */
     fun playDeckCardDetent() {
         if (!lifecycleController.isActive || isReleased) return
-        val policy = currentTactilePolicy()
-        if (hapticsEnabled && policy.playHaptics) {
+        val decision = evaluateChoreography(
+            event = TactileAcousticEvent.GALLERY_CARD_SETTLE,
+            velocityNormalized = 0.50f,
+        )
+        if (!decision.shouldEmitAnything) return
+        if (hapticsEnabled && decision.allowHaptic) {
             vibrateCompositionWithFallback(
                 primitives = listOf(
-                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.38f, 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, decision.hapticIntensity.coerceIn(0.16f, 0.55f), 0),
                 ),
                 fallbackTimings = longArrayOf(0L, 9L),
-                fallbackAmplitudes = intArrayOf(0, 96),
+                fallbackAmplitudes = intArrayOf(0, (decision.hapticIntensity * 220f).roundToInt().coerceIn(42, 128)),
                 fallbackCue = HapticCue.TICK,
             )
         }
-        if (soundEnabled && policy.playMechanicalSound) {
-            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.62f, policy.soundGainMultiplier)
+        if (soundEnabled && decision.allowAudio) {
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.62f, decision.audioGain)
             if (effectiveVolume > 0f) {
                 playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) { pcmBank.deckCardDetent }
             }
@@ -1009,17 +1131,22 @@ class TactileEngine(context: Context) {
      */
     fun playDarkroomDrawerLatch(expanded: Boolean) {
         if (!lifecycleController.isActive || isReleased) return
-        val policy = currentTactilePolicy()
-        if (hapticsEnabled && policy.playHaptics) {
+        val decision = evaluateChoreography(
+            event = TactileAcousticEvent.DARKROOM_FILM_TAP,
+            velocityNormalized = if (expanded) 0.70f else 0.45f,
+        )
+        if (!decision.shouldEmitAnything) return
+        if (hapticsEnabled && decision.allowHaptic) {
+            val ratio = (decision.hapticIntensity / TactileAcousticEvent.DARKROOM_FILM_TAP.baseHapticIntensity).coerceIn(0.35f, 1.0f)
             val primitives = if (expanded) {
                 listOf(
-                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.36f, 0),
-                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_TICK, 0.48f, 22),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, (0.36f * ratio).coerceIn(0.16f, 0.60f), 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_TICK, (0.48f * ratio).coerceIn(0.20f, 0.72f), 22),
                 )
             } else {
                 listOf(
-                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.42f, 0),
-                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, 0.32f, 18),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, (0.42f * ratio).coerceIn(0.18f, 0.64f), 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, (0.32f * ratio).coerceIn(0.15f, 0.56f), 18),
                 )
             }
             vibrateCompositionWithFallback(
@@ -1029,8 +1156,8 @@ class TactileEngine(context: Context) {
                 fallbackCue = HapticCue.TICK,
             )
         }
-        if (soundEnabled && policy.playMechanicalSound) {
-            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.66f, policy.soundGainMultiplier)
+        if (soundEnabled && decision.allowAudio) {
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.66f, decision.audioGain)
             if (effectiveVolume > 0f) {
                 playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) {
                     if (expanded) pcmBank.darkroomLatchExpand else pcmBank.darkroomLatchCollapse
@@ -1044,20 +1171,24 @@ class TactileEngine(context: Context) {
      */
     fun playDevelopCompleteChime() {
         if (!lifecycleController.isActive || isReleased) return
-        val policy = currentTactilePolicy()
-        if (hapticsEnabled && policy.playHaptics) {
+        val decision = evaluateChoreography(
+            event = TactileAcousticEvent.DEVELOP_COALESCE_LOCK,
+            velocityNormalized = 0.60f,
+        )
+        if (!decision.shouldEmitAnything) return
+        if (hapticsEnabled && decision.allowHaptic) {
             vibrateCompositionWithFallback(
                 primitives = listOf(
-                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_TICK, 0.34f, 0),
-                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.28f, 24),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_TICK, decision.hapticIntensity.coerceIn(0.16f, 0.55f), 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, (decision.hapticIntensity * 0.80f).coerceIn(0.14f, 0.48f), 24),
                 ),
                 fallbackTimings = longArrayOf(0L, 10L, 20L, 12L),
                 fallbackAmplitudes = intArrayOf(0, 92, 0, 76),
                 fallbackCue = HapticCue.TICK,
             )
         }
-        if (soundEnabled && policy.playMechanicalSound) {
-            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.64f, policy.soundGainMultiplier)
+        if (soundEnabled && decision.allowAudio) {
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.64f, decision.audioGain)
             if (effectiveVolume > 0f) {
                 playCachedPcmAsync(trackSlot = activeChimeTrack, volume = effectiveVolume) { pcmBank.developCompleteChime }
             }
@@ -1066,8 +1197,8 @@ class TactileEngine(context: Context) {
 
     /**
      * 8. iOS Paper 手账实体画具触觉与轻柔声景分发：
-     *    - 严格经 [PaperTactileCueSpec.resolveDispatchPlan] 联合 [AudioModeRespectContract] 静音/震动礼貌规范、
-     *      [CraftRenderTier] 热/省电降载与防抖节流仲裁；
+     *    - 严格经 [PaperTactileCueSpec.resolveDispatchPlan] 联合 [UnifiedTactileAndAcousticChoreographyContract]
+     *      静音/震动礼貌规范、[CraftRenderTier] 热/省电降载与防抖节流仲裁；
      *    - 分别映射画具切换弹起、墨水轻触、贴纸柔韧落纸、Rewind 机械棘轮步进与托盘磁吸阻尼。
      */
     fun playPaperJournalCue(
@@ -1076,6 +1207,13 @@ class TactileEngine(context: Context) {
     ) {
         if ((!soundEnabled && !hapticsEnabled) || !lifecycleController.isActive || isReleased) return
         val nowMs = System.nanoTime() / 1_000_000L
+        val decision = choreographyLimiter.evaluate(
+            event = TactileAcousticEvent.PAPER_TOOL_CLICK,
+            nowMs = nowMs,
+            spec = currentPolitenessSpec(renderTier),
+            velocityNormalized = 0.55f,
+        )
+        if (!decision.shouldEmitAnything) return
         val slotIndex = cue.ordinal
         val lastMs = lastPaperCueTimestampsMs.get(slotIndex)
         val policy = currentTactilePolicy()
@@ -1085,13 +1223,13 @@ class TactileEngine(context: Context) {
             renderTier = renderTier,
             nowMs = nowMs,
             lastTriggeredMs = lastMs,
-            hapticsEnabled = hapticsEnabled,
-            soundEnabled = soundEnabled,
+            hapticsEnabled = hapticsEnabled && decision.allowHaptic,
+            soundEnabled = soundEnabled && decision.allowAudio,
         )
         if (plan.isThrottled) return
         if (!lastPaperCueTimestampsMs.compareAndSet(slotIndex, lastMs, nowMs)) return
 
-        if (plan.shouldPlayHaptic) {
+        if (plan.shouldPlayHaptic && decision.allowHaptic) {
             val intensity = plan.hapticIntensity
             val primitives = when (cue) {
                 PaperTactileCue.TOOL_SWITCH -> listOf(
@@ -1131,37 +1269,40 @@ class TactileEngine(context: Context) {
             )
         }
 
-        if (plan.shouldPlaySound && plan.soundGain > 0f) {
-            when (cue) {
-                PaperTactileCue.TOOL_SWITCH -> {
-                    playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = plan.soundGain) {
-                        pcmBank.wheelTickBuckets[5.coerceAtMost(pcmBank.wheelTickBuckets.lastIndex)]
+        if (plan.shouldPlaySound && decision.allowAudio && plan.soundGain > 0f) {
+            val gatedGain = AudioModeRespectContract.computeVelocityGainScale(plan.soundGain, decision.audioGain)
+            if (gatedGain > 0f) {
+                when (cue) {
+                    PaperTactileCue.TOOL_SWITCH -> {
+                        playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = gatedGain) {
+                            pcmBank.wheelTickBuckets[5.coerceAtMost(pcmBank.wheelTickBuckets.lastIndex)]
+                        }
                     }
-                }
-                PaperTactileCue.INK_SELECT -> {
-                    playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = plan.soundGain) {
-                        pcmBank.wheelTickBuckets[2.coerceAtMost(pcmBank.wheelTickBuckets.lastIndex)]
+                    PaperTactileCue.INK_SELECT -> {
+                        playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = gatedGain) {
+                            pcmBank.wheelTickBuckets[2.coerceAtMost(pcmBank.wheelTickBuckets.lastIndex)]
+                        }
                     }
-                }
-                PaperTactileCue.STICKER_PLACE -> {
-                    play(MechanicalSound.PAPER_FLIP, volume = plan.soundGain, rate = plan.soundRate)
-                }
-                PaperTactileCue.REWIND_STEP -> {
-                    playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = plan.soundGain) {
-                        pcmBank.wheelTickBuckets[4.coerceAtMost(pcmBank.wheelTickBuckets.lastIndex)]
+                    PaperTactileCue.STICKER_PLACE -> {
+                        playSoundPoolInternal(MechanicalSound.PAPER_FLIP, effectiveVolume = gatedGain, rate = plan.soundRate)
                     }
-                }
-                PaperTactileCue.TRAY_TOGGLE -> {
-                    play(MechanicalSound.VELVET_LATCH, volume = plan.soundGain, rate = plan.soundRate)
+                    PaperTactileCue.REWIND_STEP -> {
+                        playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = gatedGain) {
+                            pcmBank.wheelTickBuckets[4.coerceAtMost(pcmBank.wheelTickBuckets.lastIndex)]
+                        }
+                    }
+                    PaperTactileCue.TRAY_TOGGLE -> {
+                        playSoundPoolInternal(MechanicalSound.VELVET_LATCH, effectiveVolume = gatedGain, rate = plan.soundRate)
+                    }
                 }
             }
         }
     }
 
     /**
-     * 9. 暗房接触印相底片库统一触觉与声景防抖分发（第 90 轮）：
-     *    - 经 [DarkroomScrollPerformanceAndTactileContract.evaluateDarkroomTactilePulse] 统合
-     *      `>= 42ms` 最小防抖、滚动速度自适应延长、静音态零声响保留轻柔触觉及 `THERMAL_GUARD` 高频风暴抑制。
+     * 9. 暗房接触印相底片库统一触觉与声景防抖分发：
+     *    - 经 [DarkroomScrollPerformanceAndTactileContract.evaluateDarkroomTactilePulse] 与
+     *      [UnifiedTactileAndAcousticChoreographyContract] 联合仲裁最小防抖、静音礼貌及热降级风暴抑制。
      */
     fun playDarkroomTactileEvent(
         event: DarkroomTactileEvent,
@@ -1170,6 +1311,14 @@ class TactileEngine(context: Context) {
     ) {
         if ((!soundEnabled && !hapticsEnabled) || !lifecycleController.isActive || isReleased) return
         val nowMs = System.nanoTime() / 1_000_000L
+        val velocityNorm = TactileAcousticContract.normalizeDragVelocity(scrollVelocityPxPerSec)
+        val decision = choreographyLimiter.evaluate(
+            event = TactileAcousticEvent.DARKROOM_FILM_TAP,
+            nowMs = nowMs,
+            spec = currentPolitenessSpec(renderTier),
+            velocityNormalized = velocityNorm,
+        )
+        if (!decision.shouldEmitAnything) return
         val slotIndex = event.ordinal
         val lastMs = lastDarkroomCueTimestampsMs.get(slotIndex)
         val policy = currentTactilePolicy()
@@ -1188,8 +1337,8 @@ class TactileEngine(context: Context) {
             lastTriggeredMs = lastMs,
             renderTier = renderTier,
             isSilentMode = isSilentMode,
-            hapticsEnabled = hapticsEnabled && policy.playHaptics,
-            soundEnabled = soundEnabled && policy.playMechanicalSound,
+            hapticsEnabled = hapticsEnabled && policy.playHaptics && decision.allowHaptic,
+            soundEnabled = soundEnabled && policy.playMechanicalSound && decision.allowAudio,
             scrollVelocityPxPerSec = scrollVelocityPxPerSec,
             recentPulseCountInWindow = recentPulses,
         )
@@ -1203,7 +1352,7 @@ class TactileEngine(context: Context) {
             darkroomBurstPulseCount.incrementAndGet()
         }
 
-        if (cadence.shouldEmitHaptic) {
+        if (cadence.shouldEmitHaptic && decision.allowHaptic) {
             val intensity = cadence.hapticIntensity
             val amp = (intensity * 220f).roundToInt().coerceIn(36, 220)
             val primitives = when (event) {
@@ -1249,27 +1398,27 @@ class TactileEngine(context: Context) {
             )
         }
 
-        if (cadence.shouldEmitSound && cadence.soundVolume > 0f) {
+        if (cadence.shouldEmitSound && decision.allowAudio && cadence.soundVolume > 0f) {
             val effectiveVol = AudioModeRespectContract.computeVelocityGainScale(
                 cadence.soundVolume,
-                policy.soundGainMultiplier,
+                decision.audioGain,
             )
             if (effectiveVol > 0f) {
                 when (event) {
                     DarkroomTactileEvent.MULTI_SELECT_TOGGLE -> {
-                        play(MechanicalSound.DIAL_TICK, volume = effectiveVol, rate = 1.04f)
+                        playSoundPoolInternal(MechanicalSound.DIAL_TICK, effectiveVolume = effectiveVol, rate = 1.04f)
                     }
                     DarkroomTactileEvent.SELECT_ALL_OR_CLEAR -> {
-                        play(MechanicalSound.DIAL_TICK, volume = effectiveVol, rate = 0.94f)
+                        playSoundPoolInternal(MechanicalSound.DIAL_TICK, effectiveVolume = effectiveVol, rate = 0.94f)
                     }
                     DarkroomTactileEvent.LOUPE_PEEK_ACTIVATE -> {
-                        play(MechanicalSound.DIAL_TICK, volume = effectiveVol, rate = 1.0f)
+                        playSoundPoolInternal(MechanicalSound.DIAL_TICK, effectiveVolume = effectiveVol, rate = 1.0f)
                     }
                     DarkroomTactileEvent.DELETE_CONFIRM -> {
-                        play(MechanicalSound.BRASS_STAMP_THUD, volume = effectiveVol, rate = 0.96f)
+                        playSoundPoolInternal(MechanicalSound.BRASS_STAMP_THUD, effectiveVolume = effectiveVol, rate = 0.96f)
                     }
                     DarkroomTactileEvent.BATCH_IMPORT_COMPLETE -> {
-                        play(MechanicalSound.VELVET_LATCH, volume = effectiveVol, rate = 1.02f)
+                        playSoundPoolInternal(MechanicalSound.VELVET_LATCH, effectiveVolume = effectiveVol, rate = 1.02f)
                     }
                 }
             }
@@ -1282,13 +1431,20 @@ class TactileEngine(context: Context) {
      */
     fun playRatingChimeCue(rarity: PhotoRarity) {
         if (!lifecycleController.isActive || isReleased) return
-        val policy = currentTactilePolicy()
-        if (hapticsEnabled && policy.playHaptics) {
+        val decision = evaluateChoreography(
+            event = TactileAcousticEvent.DEVELOP_COALESCE_LOCK,
+            velocityNormalized = 0.75f,
+        )
+        if (!decision.shouldEmitAnything) return
+        if (hapticsEnabled && decision.allowHaptic) {
             playRarityHapticComposition(rarity)
         }
-        if (soundEnabled && policy.playMechanicalSound && !audioSynthExecutor.isShutdown) {
-            play(MechanicalSound.BRASS_STAMP_THUD, volume = 0.62f, rate = 0.96f + rarity.ordinal * 0.03f)
-            val effectiveChimeVolume = AudioModeRespectContract.computeVelocityGainScale(0.76f, policy.soundGainMultiplier)
+        if (soundEnabled && decision.allowAudio && !audioSynthExecutor.isShutdown) {
+            val stampVol = AudioModeRespectContract.computeVelocityGainScale(0.62f, decision.audioGain)
+            if (stampVol > 0f) {
+                playSoundPoolInternal(MechanicalSound.BRASS_STAMP_THUD, effectiveVolume = stampVol, rate = 0.96f + rarity.ordinal * 0.03f)
+            }
+            val effectiveChimeVolume = AudioModeRespectContract.computeVelocityGainScale(0.76f, decision.audioGain)
             if (effectiveChimeVolume > 0f) {
                 runCatching {
                     audioSynthExecutor.execute {
@@ -1303,10 +1459,13 @@ class TactileEngine(context: Context) {
         }
     }
 
-    private fun tryAcquireWheelTickSlot(nowMs: Long): Boolean {
+    private fun tryAcquireWheelTickSlot(
+        nowMs: Long,
+        minIntervalMs: Long = TactileAcousticContract.WHEEL_TICK_MIN_INTERVAL_MS,
+    ): Boolean {
         while (true) {
             val last = lastWheelTickMs.get()
-            if (!TactileAcousticContract.shouldEmitThrottledTick(nowMs, last)) {
+            if (!TactileAcousticContract.shouldEmitThrottledTick(nowMs, last, minIntervalMs)) {
                 return false
             }
             if (lastWheelTickMs.compareAndSet(last, nowMs)) {
