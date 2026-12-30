@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,6 +88,9 @@ fun PaperToolTray(
     onAddTextNote: () -> Unit = {},
     onPickSticker: (JournalStickerKind) -> Unit = {},
     onSelectStrokeWeight: (PaperStrokeWeightPreset) -> Unit = {},
+    layoutSpec: PaperJournalSafeAreaLayout = PaperJournalLayoutSafeAreaSpec.defaultStandardLayout(),
+    undoDepth: Int = 0,
+    redoDepth: Int = 0,
 ) {
     val trayExpandProgress by animateFloatAsState(
         targetValue = if (uiState.isTrayExpanded) 1f else 0f,
@@ -106,11 +110,16 @@ fun PaperToolTray(
     }
 
     val activeInkColor = Color(uiState.activeInk.argb)
-    val trayShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+    val trayShape = if (layoutSpec.centerTrayHorizontally) {
+        RoundedCornerShape(26.dp)
+    } else {
+        RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .widthIn(max = layoutSpec.trayMaxWidthDp.dp)
             .graphicsLayer {
                 val hiddenOffsetPx = 240.dp.toPx()
                 translationY = (1f - trayExpandProgress) * hiddenOffsetPx
@@ -128,14 +137,18 @@ fun PaperToolTray(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = layoutSpec.trayHorizontalInnerPaddingDp.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TrayActionIconButton(
-                    contentDesc = "撤销上一步",
+                    semanticLabel = PaperJournalAccessibilitySpec.undoSemantics(
+                        canUndo = canUndo,
+                        undoDepth = undoDepth,
+                    ),
                     enabled = canUndo,
+                    touchTargetDp = layoutSpec.actionButtonSizeDp,
                     onClick = {
                         tactile.playPaperJournalCue(PaperTactileCue.REWIND_STEP)
                         onUndo()
@@ -145,8 +158,12 @@ fun PaperToolTray(
                 }
 
                 TrayActionIconButton(
-                    contentDesc = "重做",
+                    semanticLabel = PaperJournalAccessibilitySpec.redoSemantics(
+                        canRedo = canRedo,
+                        redoDepth = redoDepth,
+                    ),
                     enabled = canRedo,
+                    touchTargetDp = layoutSpec.actionButtonSizeDp,
                     onClick = {
                         tactile.playPaperJournalCue(PaperTactileCue.REWIND_STEP)
                         onRedo()
@@ -156,8 +173,9 @@ fun PaperToolTray(
                 }
 
                 TrayActionIconButton(
-                    contentDesc = "清空全部手账创作",
+                    semanticLabel = PaperJournalAccessibilitySpec.clearAllSemantics(hasContent = hasStrokes),
                     enabled = hasStrokes,
+                    touchTargetDp = layoutSpec.actionButtonSizeDp,
                     onClick = {
                         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.70f)
                         onClearAll()
@@ -169,9 +187,12 @@ fun PaperToolTray(
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TrayActionIconButton(
-                    contentDesc = if (uiState.isStickerPickerOpen) "收起贴纸与和纸胶带选择条" else "展开贴纸与和纸胶带",
+                    semanticLabel = PaperJournalAccessibilitySpec.stickerPickerToggleSemantics(
+                        isOpen = uiState.isStickerPickerOpen,
+                    ),
                     enabled = true,
                     highlighted = uiState.isStickerPickerOpen,
+                    touchTargetDp = layoutSpec.actionButtonSizeDp,
                     onClick = {
                         tactile.playKnurledWheelTick(velocityNormalized = 0.45f)
                         onToggleStickerPicker()
@@ -181,9 +202,12 @@ fun PaperToolTray(
                 }
 
                 TrayActionIconButton(
-                    contentDesc = "新增可拖拽手账文字便签",
+                    semanticLabel = PaperJournalAccessibilitySpec.textNoteAddSemantics(
+                        isEditing = uiState.editingTextNoteId != null,
+                    ),
                     enabled = true,
                     highlighted = uiState.editingTextNoteId != null,
+                    touchTargetDp = layoutSpec.actionButtonSizeDp,
                     onClick = {
                         tactile.playKnurledWheelTick(velocityNormalized = 0.55f)
                         onAddTextNote()
@@ -193,8 +217,9 @@ fun PaperToolTray(
                 }
 
                 TrayActionIconButton(
-                    contentDesc = "收起手账工具托盘，满屏欣赏照片",
+                    semanticLabel = PaperJournalAccessibilitySpec.trayCollapseSemantics(),
                     enabled = true,
+                    touchTargetDp = layoutSpec.actionButtonSizeDp,
                     onClick = {
                         tactile.playPaperJournalCue(PaperTactileCue.TRAY_TOGGLE)
                         onCollapseTray()
@@ -223,6 +248,7 @@ fun PaperToolTray(
                 for (kind in JournalStickerKind.entries) {
                     StickerPickerChip(
                         kind = kind,
+                        minHeightDp = layoutSpec.stickerChipMinHeightDp,
                         onClick = {
                             tactile.playPaperJournalCue(PaperTactileCue.STICKER_PLACE)
                             onPickSticker(kind)
@@ -249,6 +275,7 @@ fun PaperToolTray(
                     swatch = swatch,
                     isSelected = isSelected,
                     isPhotoAdaptive = isPhotoAdaptive,
+                    touchTargetDp = layoutSpec.swatchTouchTargetDp,
                     onClick = {
                         tactile.playPaperJournalCue(PaperTactileCue.INK_SELECT)
                         onSelectInk(index)
@@ -271,6 +298,7 @@ fun PaperToolTray(
                     preset = preset,
                     dotColor = weightDotTint,
                     isSelected = uiState.strokeWeightPreset == preset,
+                    touchTargetDp = layoutSpec.weightDotTouchTargetDp,
                     onClick = {
                         tactile.playPaperJournalCue(PaperTactileCue.INK_SELECT)
                         onSelectStrokeWeight(preset)
@@ -285,7 +313,7 @@ fun PaperToolTray(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = layoutSpec.trayHorizontalInnerPaddingDp.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.Bottom,
         ) {
@@ -296,6 +324,8 @@ fun PaperToolTray(
                     inkColor = activeInkColor,
                     isSelected = isSelected,
                     targetElevationDp = uiState.toolElevationDp(tool),
+                    buttonWidthDp = layoutSpec.toolButtonWidthDp,
+                    buttonHeightDp = layoutSpec.toolButtonHeightDp,
                     onClick = {
                         tactile.playPaperJournalCue(PaperTactileCue.TOOL_SWITCH)
                         onSelectTool(tool)
@@ -311,6 +341,7 @@ private fun InkSwatchDot(
     swatch: PaperInkSwatch,
     isSelected: Boolean,
     isPhotoAdaptive: Boolean,
+    touchTargetDp: Float,
     onClick: () -> Unit,
 ) {
     val scale by animateFloatAsState(
@@ -320,6 +351,11 @@ private fun InkSwatchDot(
     )
     val swatchColor = Color(swatch.argb)
     val interactionSource = remember { MutableInteractionSource() }
+    val semanticLabel = PaperJournalAccessibilitySpec.inkSwatchSemantics(
+        swatch = swatch,
+        isPhotoAdaptive = isPhotoAdaptive,
+        isSelected = isSelected,
+    )
     val ringWidth = when {
         isSelected -> 2.dp
         isPhotoAdaptive -> 0.5.dp
@@ -334,12 +370,12 @@ private fun InkSwatchDot(
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(48.dp)
+            .size(touchTargetDp.coerceAtLeast(PaperJournalLayoutSafeAreaSpec.MIN_TOUCH_TARGET_DP).dp)
             .semantics {
                 role = Role.RadioButton
                 selected = isSelected
-                contentDescription = if (isPhotoAdaptive) "取自照片的${swatch.name}墨水" else "${swatch.name}墨水"
-                stateDescription = if (isSelected) "已选中" else "未选中"
+                contentDescription = semanticLabel.contentDescription
+                semanticLabel.stateDescription?.let { stateDescription = it }
             }
             .clickable(
                 interactionSource = interactionSource,
@@ -373,6 +409,7 @@ private fun StrokeWeightPresetDot(
     preset: PaperStrokeWeightPreset,
     dotColor: Color,
     isSelected: Boolean,
+    touchTargetDp: Float,
     onClick: () -> Unit,
 ) {
     val scale by animateFloatAsState(
@@ -381,16 +418,20 @@ private fun StrokeWeightPresetDot(
         label = "stroke_weight_scale_${preset.name}",
     )
     val interactionSource = remember { MutableInteractionSource() }
+    val semanticLabel = PaperJournalAccessibilitySpec.strokeWeightSemantics(
+        preset = preset,
+        isSelected = isSelected,
+    )
 
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(48.dp)
+            .size(touchTargetDp.coerceAtLeast(PaperJournalLayoutSafeAreaSpec.MIN_TOUCH_TARGET_DP).dp)
             .semantics {
                 role = Role.RadioButton
                 selected = isSelected
-                contentDescription = preset.accessibilityDescription
-                stateDescription = if (isSelected) "已选中" else "未选中"
+                contentDescription = semanticLabel.contentDescription
+                semanticLabel.stateDescription?.let { stateDescription = it }
             }
             .clickable(
                 interactionSource = interactionSource,
@@ -440,6 +481,8 @@ private fun PhysicalBrushInstrumentItem(
     inkColor: Color,
     isSelected: Boolean,
     targetElevationDp: Float,
+    buttonWidthDp: Float,
+    buttonHeightDp: Float,
     onClick: () -> Unit,
 ) {
     val animatedLiftDp by animateFloatAsState(
@@ -448,17 +491,21 @@ private fun PhysicalBrushInstrumentItem(
         label = "paper_tool_lift_${tool.name}",
     )
     val interactionSource = remember { MutableInteractionSource() }
+    val semanticLabel = PaperJournalAccessibilitySpec.brushToolSemantics(
+        tool = tool,
+        isSelected = isSelected,
+    )
 
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .width(56.dp)
-            .height(74.dp)
+            .width(buttonWidthDp.coerceAtLeast(PaperJournalLayoutSafeAreaSpec.MIN_TOUCH_TARGET_DP).dp)
+            .height(buttonHeightDp.coerceAtLeast(PaperJournalLayoutSafeAreaSpec.MIN_TOUCH_TARGET_DP).dp)
             .semantics {
                 role = Role.Tab
                 selected = isSelected
-                contentDescription = tool.accessibilityDescription
-                stateDescription = if (isSelected) "使用中" else "未选中"
+                contentDescription = semanticLabel.contentDescription
+                semanticLabel.stateDescription?.let { stateDescription = it }
             }
             .clickable(
                 interactionSource = interactionSource,
@@ -783,10 +830,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEraserVector(
 
 @Composable
 private fun TrayActionIconButton(
-    contentDesc: String,
+    semanticLabel: PaperJournalSemanticLabel,
     enabled: Boolean,
     onClick: () -> Unit,
     highlighted: Boolean = false,
+    touchTargetDp: Float = PaperJournalLayoutSafeAreaSpec.MIN_TOUCH_TARGET_DP,
     icon: @Composable (Color) -> Unit,
 ) {
     val tint = when {
@@ -798,10 +846,11 @@ private fun TrayActionIconButton(
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(48.dp)
+            .size(touchTargetDp.coerceAtLeast(PaperJournalLayoutSafeAreaSpec.MIN_TOUCH_TARGET_DP).dp)
             .semantics {
                 role = Role.Button
-                contentDescription = contentDesc
+                contentDescription = semanticLabel.contentDescription
+                semanticLabel.stateDescription?.let { stateDescription = it }
             }
             .clickable(
                 enabled = enabled,
@@ -818,20 +867,23 @@ private fun TrayActionIconButton(
 @Composable
 private fun StickerPickerChip(
     kind: JournalStickerKind,
+    minHeightDp: Float,
     onClick: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val chipShape = RoundedCornerShape(14.dp)
+    val semanticLabel = PaperJournalAccessibilitySpec.stickerKindSemantics(kind)
     Row(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .height(48.dp)
+            .height(minHeightDp.coerceAtLeast(PaperJournalLayoutSafeAreaSpec.MIN_TOUCH_TARGET_DP).dp)
             .clip(chipShape)
             .background(Color(0xFF1D1F28))
             .border(width = 0.5.dp, color = TrayBorderColor, shape = chipShape)
             .semantics {
                 role = Role.Button
-                contentDescription = "贴上${kind.accessibilityDescription}"
+                contentDescription = semanticLabel.contentDescription
+                semanticLabel.stateDescription?.let { stateDescription = it }
             }
             .clickable(
                 interactionSource = interactionSource,
