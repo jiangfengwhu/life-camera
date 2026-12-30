@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -57,6 +58,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -81,8 +83,10 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
+import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -430,6 +434,9 @@ internal fun DualSecondaryPipWindow(
     modifier: Modifier = Modifier,
     aspectRatio: CameraAspectRatio = CameraAspectRatioContract.DEFAULT_PRO_RATIO,
     filmRenderEffectProvider: () -> RenderEffect? = { null },
+    gyroTiltXProvider: () -> Float = { 0f },
+    gyroTiltYProvider: () -> Float = { 0f },
+    renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
 ) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -500,6 +507,7 @@ internal fun DualSecondaryPipWindow(
     val offsetY = remember { Animatable(targetY) }
     val swapProgressAnim = remember { Animatable(1f) }
     var isDragging by remember { mutableStateOf(false) }
+    var dragVelocityPxPerSec by remember { mutableFloatStateOf(0f) }
     var targetElevationScale by remember { mutableFloatStateOf(DualPipPhysicsContract.REST_ELEVATION_SCALE) }
     var targetTiltXDeg by remember { mutableFloatStateOf(0f) }
     var targetTiltYDeg by remember { mutableFloatStateOf(0f) }
@@ -609,6 +617,9 @@ internal fun DualSecondaryPipWindow(
 
     val pipWidthDp = with(density) { animatedWidthPx.coerceAtLeast(1f).toDp() }
     val pipHeightDp = with(density) { animatedHeightPx.coerceAtLeast(1f).toDp() }
+    val pipTouchWidthDp = DualCameraOpticalBezelContract.resolvePipTouchTargetSizeDp(pipWidthDp.value).dp
+    val pipTouchHeightDp = DualCameraOpticalBezelContract.resolvePipTouchTargetSizeDp(pipHeightDp.value).dp
+    val isThermalGuard = renderTier == CraftRenderTier.THERMAL_GUARD
     val dragLiftProgress by animateFloatAsState(
         targetValue = if (isDragging) 1f else 0f,
         animationSpec = spring(
@@ -617,8 +628,16 @@ internal fun DualSecondaryPipWindow(
         ),
         label = "pip_drag_lift",
     )
+    val latestOpticsSpec = DualCameraOpticalBezelContract.computePipFloatingOpticsSpec(
+        isDragging = isDragging,
+        velocityPxPerSec = dragVelocityPxPerSec,
+        gyroTiltX = gyroTiltXProvider(),
+        gyroTiltY = gyroTiltYProvider(),
+        isThermalGuard = isThermalGuard,
+        dragLiftProgress = dragLiftProgress,
+    )
     val ambientElevationDp: Dp by animateDpAsState(
-        targetValue = if (isDragging) DualCameraContract.PIP_DRAG_ELEVATION_DP.dp else DualCameraContract.PIP_REST_ELEVATION_DP.dp,
+        targetValue = latestOpticsSpec.ambientShadowElevationDp.dp,
         animationSpec = spring(
             dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
             stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
@@ -626,7 +645,7 @@ internal fun DualSecondaryPipWindow(
         label = "pip_ambient_elevation",
     )
     val contactElevationDp: Dp by animateDpAsState(
-        targetValue = if (isDragging) 9.dp else 3.5.dp,
+        targetValue = latestOpticsSpec.contactShadowElevationDp.dp,
         animationSpec = spring(
             dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
             stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
@@ -638,7 +657,7 @@ internal fun DualSecondaryPipWindow(
         modifier = modifier
             .offset { IntOffset(offsetX.value.roundToInt(), offsetY.value.roundToInt()) }
             .minimumInteractiveComponentSize()
-            .size(width = pipWidthDp, height = pipHeightDp)
+            .size(width = pipTouchWidthDp, height = pipTouchHeightDp)
             .onGloballyPositioned { coords ->
                 onPipBoundsInRootChanged(coords.boundsInRoot())
             }
@@ -651,7 +670,51 @@ internal fun DualSecondaryPipWindow(
                 rotationY = animatedTiltYDeg
                 cameraDistance = 12f * density.density
             }
-            // 双层真实光学投影：外层大范围柔和环境影 + 近场深沉接触影（拖起 1.04× 时同步抬升海拔）
+            // drawWithCache 零每帧分配绘制双层物理海拔投影（静止短距接触影 vs 拖拽抬升扩散柔焦投射影）
+            .drawWithCache {
+                val ambientColor = Color(0xFF030408)
+                val contactColor = Color(0xFF020205)
+                onDrawBehind {
+                    val optics = DualCameraOpticalBezelContract.computePipFloatingOpticsSpec(
+                        isDragging = isDragging,
+                        velocityPxPerSec = dragVelocityPxPerSec,
+                        gyroTiltX = gyroTiltXProvider(),
+                        gyroTiltY = gyroTiltYProvider(),
+                        isThermalGuard = isThermalGuard,
+                        dragLiftProgress = dragLiftProgress,
+                    )
+                    val cornerPx = dynamicCornerRadiusPx.coerceAtLeast(0f)
+                    val ambientSpreadPx = optics.ambientShadowSpreadDp.dp.toPx()
+                    val ambientOffsetYPx = optics.ambientShadowOffsetYDp.dp.toPx()
+                    val contactSpreadPx = optics.contactShadowSpreadDp.dp.toPx()
+                    val contactOffsetYPx = optics.contactShadowOffsetYDp.dp.toPx()
+
+                    // 外层扩散柔焦投射影（两阶羽化，零额外对象分配）
+                    drawRoundRect(
+                        color = ambientColor,
+                        topLeft = Offset(-ambientSpreadPx, -ambientSpreadPx * 0.25f + ambientOffsetYPx),
+                        size = Size(size.width + ambientSpreadPx * 2f, size.height + ambientSpreadPx * 1.45f),
+                        cornerRadius = CornerRadius(cornerPx + ambientSpreadPx * 0.55f, cornerPx + ambientSpreadPx * 0.55f),
+                        alpha = (optics.ambientShadowAlpha * 0.48f).coerceIn(0f, 1f),
+                    )
+                    drawRoundRect(
+                        color = ambientColor,
+                        topLeft = Offset(-ambientSpreadPx * 0.52f, ambientOffsetYPx * 0.62f),
+                        size = Size(size.width + ambientSpreadPx * 1.04f, size.height + ambientSpreadPx * 0.85f),
+                        cornerRadius = CornerRadius(cornerPx + ambientSpreadPx * 0.30f, cornerPx + ambientSpreadPx * 0.30f),
+                        alpha = (optics.ambientShadowAlpha * 0.72f).coerceIn(0f, 1f),
+                    )
+                    // 近场短距接触影（静止紧贴镜框底缘，拖起时随海拔柔和散开）
+                    drawRoundRect(
+                        color = contactColor,
+                        topLeft = Offset(-contactSpreadPx * 0.45f, contactOffsetYPx),
+                        size = Size(size.width + contactSpreadPx * 0.90f, size.height + contactSpreadPx * 0.65f),
+                        cornerRadius = CornerRadius(cornerPx + contactSpreadPx * 0.25f, cornerPx + contactSpreadPx * 0.25f),
+                        alpha = optics.contactShadowAlpha.coerceIn(0f, 1f),
+                    )
+                }
+            }
+            // 双层真实光学硬件阴影辅助景深（随海拔进度平滑插值）
             .shadow(
                 elevation = ambientElevationDp,
                 shape = pipShape,
@@ -699,6 +762,7 @@ internal fun DualSecondaryPipWindow(
                 detectDragGestures(
                     onDragStart = {
                         isDragging = true
+                        dragVelocityPxPerSec = 0f
                         dragOriginX = offsetX.value
                         dragOriginY = offsetY.value
                         cumulativeDragX = 0f
@@ -728,6 +792,7 @@ internal fun DualSecondaryPipWindow(
                             Offset(containerSpaceX, containerSpaceY),
                         )
                         val vel = velocityTracker.calculateVelocity()
+                        dragVelocityPxPerSec = hypot(vel.x.toDouble(), vel.y.toDouble()).toFloat()
                         val feedback = DualPipPhysicsContract.computeDragFeedback(
                             rawX = containerSpaceX,
                             rawY = containerSpaceY,
@@ -746,6 +811,7 @@ internal fun DualSecondaryPipWindow(
                     },
                     onDragEnd = {
                         isDragging = false
+                        dragVelocityPxPerSec = 0f
                         val bounds = latestPipBounds
                         val vel = velocityTracker.calculateVelocity()
                         val releaseFeedback = DualPipPhysicsContract.computeDragFeedback(
@@ -808,6 +874,7 @@ internal fun DualSecondaryPipWindow(
                     },
                     onDragCancel = {
                         isDragging = false
+                        dragVelocityPxPerSec = 0f
                         targetElevationScale = DualPipPhysicsContract.REST_ELEVATION_SCALE
                         targetTiltXDeg = 0f
                         targetTiltYDeg = 0f
@@ -844,54 +911,99 @@ internal fun DualSecondaryPipWindow(
             filmRenderEffectProvider = filmRenderEffectProvider,
         )
 
-        // 顶部边缘光学掠射微光（静止克制，拖起放大 1.04× 时同步增强顶部边缘微光）
+        // drawWithCache 零每帧分配绘制：光学镜面掠射微光（<= 0.07f）+ 内层深暗装配缝 + 外层阳极钛灰 CNC 微倒角框
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
+                .drawWithCache {
+                    val outerStrokePx = DualCameraContract.PIP_OUTER_RIM_DP.dp.toPx()
+                    val innerStrokePx = DualCameraContract.PIP_INNER_SEAM_DP.dp.toPx()
+                    val outerStroke = Stroke(width = outerStrokePx)
+                    val innerStroke = Stroke(width = innerStrokePx)
+                    val innerSeamColor = DualOpticalInnerSeam.copy(alpha = 0.90f)
+                    val sheenBrush = Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.00f to DualCoolSilverRim.copy(alpha = 0.08f + 0.14f * dragLiftProgress),
-                            0.18f to DualCoolSilverRim.copy(alpha = 0.02f + 0.04f * dragLiftProgress),
-                            0.42f to Color.Transparent,
+                            0.00f to Color(DualCameraOpticalBezelContract.TITANIUM_BEZEL_HIGHLIGHT_HEX),
+                            0.24f to Color(DualCameraOpticalBezelContract.TITANIUM_BEZEL_HIGHLIGHT_HEX).copy(alpha = 0.35f),
+                            0.46f to Color.Transparent,
                             1.00f to Color.Transparent,
                         ),
-                    ),
-                ),
-        )
+                    )
+                    val titaniumBezelBrush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(DualCameraOpticalBezelContract.TITANIUM_BEZEL_HIGHLIGHT_HEX),
+                            Color(DualCameraOpticalBezelContract.TITANIUM_BEZEL_MID_HEX).copy(alpha = 0.62f),
+                            Color(DualCameraOpticalBezelContract.TITANIUM_BEZEL_DEEP_HEX).copy(alpha = 0.78f),
+                            Color(DualCameraOpticalBezelContract.TITANIUM_BEZEL_MID_HEX).copy(alpha = 0.58f),
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    )
+                    val stageTwoBezelBrush = Brush.linearGradient(
+                        colors = listOf(DualAmberGlow, DualAmberLed, DualCoolSilverRim),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    )
+                    val outerInset = outerStrokePx * 0.5f
+                    val innerInset = outerStrokePx + innerStrokePx * 0.5f
+                    val innerTopLeft = Offset(innerInset, innerInset)
+                    val innerSize = Size(
+                        (size.width - innerInset * 2f).coerceAtLeast(1f),
+                        (size.height - innerInset * 2f).coerceAtLeast(1f),
+                    )
+                    val outerTopLeft = Offset(outerInset, outerInset)
+                    val outerSize = Size(
+                        (size.width - outerInset * 2f).coerceAtLeast(1f),
+                        (size.height - outerInset * 2f).coerceAtLeast(1f),
+                    )
+                    onDrawBehind {
+                        val optics = DualCameraOpticalBezelContract.computePipFloatingOpticsSpec(
+                            isDragging = isDragging,
+                            velocityPxPerSec = dragVelocityPxPerSec,
+                            gyroTiltX = gyroTiltXProvider(),
+                            gyroTiltY = gyroTiltYProvider(),
+                            isThermalGuard = isThermalGuard,
+                            dragLiftProgress = dragLiftProgress,
+                        )
+                        // 1. 极克制光学镜面掠射微光（严格 <= 0.07f，陀螺仪微偏移，THERMAL_GUARD 自动静态化）
+                        val sheenAlpha = optics.opticalGrazingSheenAlpha.coerceIn(
+                            0f,
+                            DualCameraOpticalBezelContract.MAX_OPTICAL_GRAZING_SHEEN_ALPHA,
+                        )
+                        if (sheenAlpha > 0.001f) {
+                            withTransform({
+                                translate(
+                                    left = optics.sheenCenterOffsetX * size.width * 0.06f,
+                                    top = optics.sheenCenterOffsetY * size.height * 0.04f,
+                                )
+                            }) {
+                                drawRect(brush = sheenBrush, alpha = sheenAlpha)
+                            }
+                        }
 
-        // 双层光学镜框内层：1.dp 深暗精密装配缝（沉入外冷银金属框之内）
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(DualCameraContract.PIP_OUTER_RIM_DP.dp)
-                .border(
-                    width = DualCameraContract.PIP_INNER_SEAM_DP.dp,
-                    color = DualOpticalInnerSeam.copy(alpha = 0.90f),
-                    shape = pipShape,
-                ),
-        )
+                        // 2. 内层 1.0dp 深暗精密装配缝
+                        val cornerPx = dynamicCornerRadiusPx.coerceAtLeast(0f)
+                        val innerCorner = (cornerPx - innerInset).coerceAtLeast(0f)
+                        drawRoundRect(
+                            color = innerSeamColor,
+                            topLeft = innerTopLeft,
+                            size = innerSize,
+                            cornerRadius = CornerRadius(innerCorner, innerCorner),
+                            style = innerStroke,
+                        )
 
-        // 双层光学镜框外层：0.75.dp 冷银金属掠射捕光（拖起时顶部掠射微光同步提亮）
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .border(
-                    width = DualCameraContract.PIP_OUTER_RIM_DP.dp,
-                    brush = Brush.linearGradient(
-                        colors = if (isCapturingStageTwo) {
-                            listOf(DualAmberGlow, DualAmberLed, DualCoolSilverRim)
-                        } else {
-                            listOf(
-                                DualCoolSilverRim.copy(alpha = (0.78f + 0.18f * dragLiftProgress).coerceAtMost(0.96f)),
-                                DualCoolSilverMid.copy(alpha = 0.44f + 0.12f * dragLiftProgress),
-                                Color(0xFF424752).copy(alpha = 0.62f),
-                                DualCoolSilverMid.copy(alpha = 0.56f),
-                            )
-                        },
-                    ),
-                    shape = pipShape,
-                ),
+                        // 3. 外层 0.75dp 阳极钛灰 CNC 微倒角高光框
+                        val outerCorner = (cornerPx - outerInset).coerceAtLeast(0f)
+                        drawRoundRect(
+                            brush = if (isCapturingStageTwo) stageTwoBezelBrush else titaniumBezelBrush,
+                            topLeft = outerTopLeft,
+                            size = outerSize,
+                            cornerRadius = CornerRadius(outerCorner, outerCorner),
+                            alpha = if (isCapturingStageTwo) 0.96f else optics.bezelHighlightAlpha,
+                            style = outerStroke,
+                        )
+                    }
+                },
         )
     }
 }
@@ -913,9 +1025,16 @@ internal fun DualSplitDividerSwapButton(
     dividerSpec: SplitDividerSpec = DualSplitScreenCraftContract.resolveSplitDividerSpec(
         if (isHorizontalSplit) DualLayoutShape.SPLIT_HORIZONTAL else DualLayoutShape.SPLIT_VERTICAL,
     ),
+    gyroTiltXProvider: () -> Float = { 0f },
+    gyroTiltYProvider: () -> Float = { 0f },
+    renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
 ) {
     val pressAnim = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
+    val isThermalGuard = renderTier == CraftRenderTier.THERMAL_GUARD
+    val touchTargetDp = DualCameraOpticalBezelContract.resolvePipTouchTargetSizeDp(
+        visualSizeDp = dividerSpec.swapButtonDiameterDp,
+    ).dp
     val a11yDescription = DualSplitScreenCraftContract.buildSplitSwapAccessibilityDescription(
         isVerticalSplit = !isHorizontalSplit,
         primaryIsBack = primaryIsBack,
@@ -926,10 +1045,11 @@ internal fun DualSplitDividerSwapButton(
         if (primaryIsBack) "当前上方为后置主摄" else "当前上方为前置镜头"
     }
 
-    // 外层 48dp 隐形热区包裹 32dp 精密金属互换圆钮
+    // 外层 >= 48dp 隐形热区包裹 32dp 精密金属互换圆钮
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
+            .size(touchTargetDp)
             .minimumInteractiveComponentSize()
             .semantics(mergeDescendants = true) {
                 role = Role.Button
@@ -961,8 +1081,17 @@ internal fun DualSplitDividerSwapButton(
                 .size(dividerSpec.swapButtonDiameterDp.dp)
                 .graphicsLayer {
                     val p = pressAnim.value.coerceIn(0f, 1f)
-                    val swapSpec = DualSplitScreenCraftContract.evaluateSwapAnimation(swapProgressProvider())
-                    val s = (1f - 0.09f * p) * swapSpec.scaleDip
+                    val swapProgress = swapProgressProvider()
+                    val swapSpec = DualSplitScreenCraftContract.evaluateSwapAnimation(swapProgress)
+                    val septumSpec = DualCameraOpticalBezelContract.computeSplitSeptumCraftSpec(
+                        isPressed = p > 0.01f,
+                        pressProgress = p,
+                        swapRotationProgress = swapProgress,
+                        gyroTiltX = gyroTiltXProvider(),
+                        gyroTiltY = gyroTiltYProvider(),
+                        isThermalGuard = isThermalGuard,
+                    )
+                    val s = septumSpec.swapButtonScale * swapSpec.scaleDip
                     scaleX = s
                     scaleY = s
                     rotationZ = swapSpec.rotationDegrees
@@ -1010,9 +1139,18 @@ internal fun DualSplitDividerSwapButton(
                 center = Offset(cx, cy),
                 style = Stroke(width = 0.75.dp.toPx()),
             )
-            // 顶部 0.5.dp 掠射高光弧
+            // 顶部 0.5.dp CNC 金属微倒角掠射高光弧（耦合互换旋转进度微高光）
+            val septumSpec = DualCameraOpticalBezelContract.computeSplitSeptumCraftSpec(
+                isPressed = pressAnim.value > 0.01f,
+                pressProgress = pressAnim.value,
+                swapRotationProgress = swapProgressProvider(),
+                gyroTiltX = gyroTiltXProvider(),
+                gyroTiltY = gyroTiltYProvider(),
+                isThermalGuard = isThermalGuard,
+            )
             drawArc(
-                color = DualCoolSilverRim.copy(alpha = 0.52f),
+                color = Color(DualCameraOpticalBezelContract.TITANIUM_BEZEL_HIGHLIGHT_HEX)
+                    .copy(alpha = septumSpec.swapButtonRimHighlightAlpha),
                 startAngle = 215f,
                 sweepAngle = 110f,
                 useCenter = false,
@@ -1020,6 +1158,15 @@ internal fun DualSplitDividerSwapButton(
                 size = Size(w - 2.dp.toPx(), h - 2.dp.toPx()),
                 style = Stroke(width = 0.5.dp.toPx(), cap = StrokeCap.Round),
             )
+            if (septumSpec.swapCoupledHighlightAlpha > 0.001f) {
+                drawCircle(
+                    color = Color(DualCameraOpticalBezelContract.TITANIUM_BEZEL_HIGHLIGHT_HEX)
+                        .copy(alpha = septumSpec.swapCoupledHighlightAlpha),
+                    radius = w * 0.46f,
+                    center = Offset(cx, cy),
+                    style = Stroke(width = 0.75.dp.toPx()),
+                )
+            }
 
             // 利落精密矢量双向互换箭头
             val arrowColor = Color(0xFFF2ECE2)

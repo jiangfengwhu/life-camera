@@ -17,6 +17,7 @@ import androidx.exifinterface.media.ExifInterface
 import com.lifecamera.app.camera.ViewfinderAspectContract
 import com.lifecamera.app.camera.ViewfinderCropRect
 import com.lifecamera.app.ui.camera.DualCameraContract
+import com.lifecamera.app.ui.camera.DualCameraOpticalBezelContract
 import com.lifecamera.app.ui.camera.DualLayoutShape
 import com.lifecamera.app.ui.camera.DualPipPhysicsContract
 import com.lifecamera.app.ui.camera.DualSplitScreenCraftContract
@@ -767,13 +768,28 @@ object DualPhotoCompositor {
     }
 
     /**
-     * 渲染 PiP 顶部边缘冷银光学掠射微光（与实时取景器 `DualCameraViewfinderOverlay` 保持一致）。
+     * 渲染 PiP 顶部边缘阳极钛灰光学掠射微光（严格复用 `DualCameraOpticalBezelContract` 静止态 `<= 0.07f` 契约，
+     * 与实时取景器 `DualCameraViewfinderOverlay` 100% 所见即所得一致）。
      */
     private fun drawTopOpticalGrazingSheen(
         canvas: Canvas,
         pipRectF: RectF,
         optical: DualOpticalFrameMetrics,
     ) {
+        val restOptics = DualCameraOpticalBezelContract.computePipFloatingOpticsSpec(
+            isDragging = false,
+            velocityPxPerSec = 0f,
+            gyroTiltX = 0f,
+            gyroTiltY = 0f,
+            isThermalGuard = false,
+        )
+        val topAlpha = (
+            restOptics.opticalGrazingSheenAlpha.coerceIn(
+                0f,
+                DualCameraOpticalBezelContract.MAX_OPTICAL_GRAZING_SHEEN_ALPHA,
+            ) * 255f
+            ).roundToInt().coerceIn(0, 18)
+        val midAlpha = (topAlpha * 0.35f).roundToInt().coerceIn(0, topAlpha)
         val sheenHeight = pipRectF.height() * optical.topGrazingHeightRatio
         val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
@@ -783,8 +799,8 @@ object DualPhotoCompositor {
                 pipRectF.left,
                 pipRectF.top + sheenHeight,
                 intArrayOf(
-                    Color.argb(22, 230, 236, 247),
-                    Color.argb(6, 230, 236, 247),
+                    Color.argb(topAlpha, 220, 226, 236),
+                    Color.argb(midAlpha, 220, 226, 236),
                     Color.TRANSPARENT,
                 ),
                 floatArrayOf(0f, 0.42f, 1f),
@@ -880,22 +896,35 @@ object DualPhotoCompositor {
         dividerRect: RectF,
         optical: DualOpticalFrameMetrics,
     ) {
-        // 1. 深黑 `#08080A` 精密隔断底槽
+        // 1. 深黑 `#08080A` 精密隔断底槽 + 哑光枪灰 CNC 隔断条主体（与 DualCameraOpticalBezelContract 同源）
+        val septumSpec = DualCameraOpticalBezelContract.computeSplitSeptumCraftSpec(
+            isPressed = false,
+            pressProgress = 0f,
+            swapRotationProgress = 1f,
+            gyroTiltX = 0f,
+            gyroTiltY = 0f,
+            isThermalGuard = false,
+        )
         val seamBackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             color = Color.parseColor("#08080A")
         }
         canvas.drawRect(dividerRect, seamBackPaint)
+        val gunmetalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(220, 31, 33, 39)
+        }
+        canvas.drawRect(dividerRect, gunmetalPaint)
 
-        // 2. 居中极克制阳极氧化金属微光芯
+        // 2. 居中极克制哑光枪灰/钛灰阳极微光芯
         val isHorizontalSplit = shape == DualLayoutShape.SPLIT_HORIZONTAL
         val seamSpan = if (isHorizontalSplit) dividerRect.width() else dividerRect.height()
         val barThickness = (optical.splitOpticalBarPx * 0.55f).coerceIn(1f, seamSpan.coerceAtLeast(1f))
         val anodizedColors = intArrayOf(
             Color.argb(0, 20, 19, 22),
-            Color.argb(128, 107, 90, 62),
-            Color.argb(168, 194, 166, 117),
-            Color.argb(128, 107, 90, 62),
+            Color.argb(140, 68, 72, 84),
+            Color.argb(148, 139, 147, 161),
+            Color.argb(140, 68, 72, 84),
             Color.argb(0, 20, 19, 22),
         )
         val anodizedStops = floatArrayOf(0f, 0.24f, 0.50f, 0.76f, 1f)
@@ -933,15 +962,21 @@ object DualPhotoCompositor {
         }
         canvas.drawRect(barRect, barPaint)
 
-        // 3. 1px 高光微倒角边（rgba(255,255,255,0.16) 捕光线）与对侧微暗装配边
-        val highlightAlpha = (DualSplitScreenCraftContract.SEAM_HIGHLIGHT_ALPHA * 255f).roundToInt().coerceIn(1, 255)
+        // 3. 1px CNC 上/左微倒角捕光边与对侧微暗装配阴线（与实时取景器同源）
+        val highlightAlpha = (
+            maxOf(
+                DualSplitScreenCraftContract.SEAM_HIGHLIGHT_ALPHA,
+                septumSpec.upperChamferHighlightAlpha,
+            ) * 255f
+            ).roundToInt().coerceIn(1, 255)
         val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.argb(highlightAlpha, 255, 255, 255)
+            color = Color.argb(highlightAlpha, 220, 226, 236)
         }
+        val shadowEdgeAlpha = (septumSpec.lowerChamferShadowAlpha * 255f).roundToInt().coerceIn(1, 255)
         val shadowEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.argb(96, 0, 0, 0)
+            color = Color.argb(shadowEdgeAlpha, 0, 0, 0)
         }
         if (isHorizontalSplit) {
             // 左右分屏：左侧 1px 捕光倒角，右侧 1px 微暗阴线
