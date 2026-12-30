@@ -4,8 +4,15 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
 import android.util.Range
 import android.util.Size
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
@@ -324,6 +331,15 @@ class CameraHardwareSession(
     var manualFocusNormalized by mutableFloatStateOf(0.5f)
         private set
 
+    var manualFocusMinDiopters by mutableFloatStateOf(ManualFocusOpticsContract.DEFAULT_MIN_FOCUS_DIOPTERS)
+        private set
+
+    var manualFocusHardwareSupported by mutableStateOf(false)
+        private set
+
+    var manualFocusDiopters by mutableFloatStateOf(ManualFocusOpticsContract.mapNormalizedToDiopters(0.5f))
+        private set
+
     var hasCameraPermission by mutableStateOf(initialHasPermission)
     var cameraAvailable by mutableStateOf(true)
         private set
@@ -569,6 +585,9 @@ class CameraHardwareSession(
 
     fun toggleManualMode() {
         isManualMode = !isManualMode
+        if (!isManualMode) {
+            clearHardwareManualFocusOverride()
+        }
     }
 
     fun selectStyle(index: Int) {
@@ -829,6 +848,7 @@ class CameraHardwareSession(
         val safeNormY = if (normalizedY.isFinite()) normalizedY.coerceIn(0f, 1f) else 0.5f
         val safeW = if (surfaceWidth.isFinite() && surfaceWidth > 0f) surfaceWidth else 1f
         val safeH = if (surfaceHeight.isFinite() && surfaceHeight > 0f) surfaceHeight else 1f
+        clearHardwareManualFocusOverride()
         return runCatching {
             val point = meteringPointFactory.createPoint(safeNormX * safeW, safeNormY * safeH)
             val action = FocusMeteringAction.Builder(
@@ -855,23 +875,99 @@ class CameraHardwareSession(
     }
 
     /**
-     * 更新 M 模式下 3D 珊瑚红手动对焦环的归一化物距（0f = 1.4m，1f = ∞），并联动 CameraX 对焦。
+     * 获取当前手动对焦光学遥测状态（委托 [ManualFocusOpticsContract]）。
      */
-    fun updateManualFocus(normalized: Float, previewView: PreviewView? = null) {
-        val clamped = normalized.coerceIn(0f, 1f)
-        manualFocusNormalized = clamped
-        val pv = previewView ?: return
-        val cam = boundCamera ?: return
+    fun currentManualFocusTelemetry(): FocusTelemetry =
+        ManualFocusOpticsContract.resolveFocusTelemetry(
+            normalized = manualFocusNormalized,
+            minFocusDiopters = manualFocusMinDiopters,
+        )
+
+    /**
+     * 配置底层 Camera2 镜头最小对焦屈光度与手动对焦硬件支持能力（不支持时优雅降级）。
+     */
+    fun configureHardwareManualFocus(
+        minFocusDiopters: Float,
+        supported: Boolean,
+    ) {
+        val validMinDiopters = minFocusDiopters.isFinite() && minFocusDiopters > 0f
+        manualFocusHardwareSupported = supported && validMinDiopters
+        manualFocusMinDiopters = if (validMinDiopters) {
+            minFocusDiopters
+        } else {
+            ManualFocusOpticsContract.DEFAULT_MIN_FOCUS_DIOPTERS
+        }
+        manualFocusDiopters = ManualFocusOpticsContract.mapNormalizedToDiopters(
+            normalized = manualFocusNormalized,
+            minFocusDiopters = manualFocusMinDiopters,
+        )
+    }
+
+    /**
+     * 更新 M 模式下 3D 珊瑚红手动对焦环的归一化物距（`0f` 微距 → `1f` 无穷远）：
+     * - 通过 [ManualFocusOpticsContract.mapNormalizedToDiopters] 映射非线性光学屈光度；
+     * - 对支持 Camera2 `LENS_FOCUS_DISTANCE` 的设备平稳下发屈光度，不支持的设备优雅降级至 CameraX 对焦不崩溃。
+     */
+    fun updateManualFocus(normalized: Float, previewView: PreviewView? = null): FocusTelemetry {
+        val safeNorm = ManualFocusOpticsContract.sanitizeNormalized(normalized)
+        val mappedDiopters = ManualFocusOpticsContract.mapNormalizedToDiopters(
+            normalized = safeNorm,
+            minFocusDiopters = manualFocusMinDiopters,
+        )
+        val telemetry = ManualFocusOpticsContract.resolveFocusTelemetry(
+            normalized = safeNorm,
+            minFocusDiopters = manualFocusMinDiopters,
+        )
+        manualFocusNormalized = telemetry.normalizedPosition
+        manualFocusDiopters = mappedDiopters
+
+        val dispatchedCamera2 = if (manualFocusHardwareSupported) {
+            dispatchHardwareManualFocus(mappedDiopters)
+        } else {
+            false
+        }
+        if (dispatchedCamera2) {
+            return telemetry
+        }
+
+        val pv = previewView ?: return telemetry
+        val cam = boundCamera ?: return telemetry
         val w = pv.width.coerceAtLeast(1).toFloat()
         val h = pv.height.coerceAtLeast(1).toFloat()
-        // 根据对焦环旋角微调测光对焦采样点，保持 CameraX 实时响应
-        val sampleX = w * (0.35f + 0.30f * clamped)
+        // 不支持 Camera2 LENS_FOCUS_DISTANCE 时优雅降级为 CameraX 测光对焦采样点，零崩溃
+        val sampleX = w * (0.35f + 0.30f * telemetry.normalizedPosition)
         val sampleY = h * 0.50f
-        val point = pv.meteringPointFactory.createPoint(sampleX, sampleY)
-        val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF)
-            .setAutoCancelDuration(4, TimeUnit.SECONDS)
-            .build()
-        runCatching { cam.cameraControl.startFocusAndMetering(action) }
+        runCatching {
+            val point = pv.meteringPointFactory.createPoint(sampleX, sampleY)
+            val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF)
+                .setAutoCancelDuration(4, TimeUnit.SECONDS)
+                .build()
+            cam.cameraControl.startFocusAndMetering(action)
+        }
+        return telemetry
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun dispatchHardwareManualFocus(diopters: Float): Boolean {
+        val cam = boundCamera ?: return false
+        if (!diopters.isFinite() || diopters < 0f) return false
+        return runCatching {
+            val options = CaptureRequestOptions.Builder()
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, diopters)
+                .build()
+            Camera2CameraControl.from(cam.cameraControl).setCaptureRequestOptions(options)
+            true
+        }.getOrDefault(false)
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun clearHardwareManualFocusOverride() {
+        val cam = boundCamera ?: return
+        if (!manualFocusHardwareSupported) return
+        runCatching {
+            Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions()
+        }
     }
 
     fun hasActiveHardwareCapture(): Boolean {
@@ -1119,6 +1215,34 @@ class CameraHardwareSession(
                 supported = expState.isExposureCompensationSupported,
             )
         }
+
+        detectCamera2ManualFocusCapability(cam)
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun detectCamera2ManualFocusCapability(cam: Camera) {
+        val detected = runCatching {
+            val c2Info = Camera2CameraInfo.from(cam.cameraInfo)
+            val minFocusDist = c2Info.getCameraCharacteristic(
+                CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE,
+            )
+            val afModes = c2Info.getCameraCharacteristic(
+                CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES,
+            )
+            val supportsAfOff = afModes?.contains(CaptureRequest.CONTROL_AF_MODE_OFF) == true
+            val validMin = minFocusDist != null && minFocusDist.isFinite() && minFocusDist > 0f
+            if (validMin && supportsAfOff) {
+                minFocusDist!! to true
+            } else {
+                ManualFocusOpticsContract.DEFAULT_MIN_FOCUS_DIOPTERS to false
+            }
+        }.getOrElse {
+            ManualFocusOpticsContract.DEFAULT_MIN_FOCUS_DIOPTERS to false
+        }
+        configureHardwareManualFocus(
+            minFocusDiopters = detected.first,
+            supported = detected.second,
+        )
     }
 
     /**
