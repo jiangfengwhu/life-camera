@@ -137,6 +137,11 @@ class MemoryRepository(
     var lastRecoveryDiagnostic: String? = null
         private set
 
+    /** 最近一次跨版本 Schema 迁移与坏账隔离报告（便于观测与诊断） */
+    @Volatile
+    var lastMigrationReport: MigrationReport? = null
+        private set
+
     /**
      * 基于衍生 `id -> index` 映射执行 `O(1)` 展品索引查找。
      */
@@ -157,8 +162,10 @@ class MemoryRepository(
     private fun resolvedBackupFile(primary: File): File =
         backupFile ?: File(primary.absoluteFile.parentFile, "${primary.name}.bak")
 
-    private fun isValidPersistedStoreJson(raw: String): Boolean =
-        runCatching { json.decodeFromString<PersistedStore>(raw) }.isSuccess
+    private fun isValidPersistedStoreJson(raw: String): Boolean {
+        val outcome = MediaStoreExifAndMigrationIntegrityContract.quarantineCorruptEntries(raw)
+        return !outcome.report.isWholePayloadCorrupt
+    }
 
     fun load(): PersistedStore = synchronized(ioLock) {
         val primary = storeFile
@@ -168,32 +175,45 @@ class MemoryRepository(
                 (backup.exists() && backup.length() > 0L)
 
             val loadedStore = if (!hasFileStore) {
-                // 老版本升级无感迁移旧版 SharedPreferences 索引至原子双备份文件
+                // 老版本升级无感迁移旧版 SharedPreferences 索引至原子双备份文件（含坏账隔离与缺省补齐）
                 val legacyRaw = prefs.getString(KEY_STORE, null)
                 if (!legacyRaw.isNullOrBlank()) {
-                    val migrated = runCatching { json.decodeFromString<PersistedStore>(legacyRaw) }.getOrNull()
-                    if (migrated != null) {
+                    val outcome = MediaStoreExifAndMigrationIntegrityContract.quarantineCorruptEntries(legacyRaw)
+                    if (!outcome.report.isWholePayloadCorrupt) {
+                        lastMigrationReport = outcome.report
                         lastRecoveryDiagnostic = "已将旧版索引无缝迁移至原子双备份文件"
-                        val cleanedMigrated = maybePruneStore(migrated)
+                        val cleanedMigrated = maybePruneStore(outcome.store)
                         saveInternal(cleanedMigrated)
                         return@synchronized cleanedMigrated
                     }
                 }
+                lastMigrationReport = null
                 lastRecoveryDiagnostic = null
                 PersistedStore()
             } else {
+                var observedReport: MigrationReport? = null
                 val readResult = PhotoPersistenceContract.readWithBackupFallback(
                     primaryFile = primary,
                     backupFile = backup,
-                    parse = { raw -> json.decodeFromString<PersistedStore>(raw) },
+                    parse = { raw ->
+                        val outcome = MediaStoreExifAndMigrationIntegrityContract.quarantineCorruptEntries(raw)
+                        if (outcome.report.isWholePayloadCorrupt) {
+                            error(outcome.report.quarantinedSummaries.firstOrNull() ?: "索引文件主体结构损坏")
+                        }
+                        observedReport = outcome.report
+                        outcome.store
+                    },
                     fallbackValue = { PersistedStore() },
                 )
+                lastMigrationReport = observedReport
                 lastRecoveryDiagnostic = readResult.diagnostic
                 readResult.value
             }
 
             val cleaned = maybePruneStore(loadedStore)
-            if (cleaned.memories.size != loadedStore.memories.size) {
+            val shouldRewriteHealed = cleaned.memories.size != loadedStore.memories.size ||
+                (lastMigrationReport?.quarantinedCount ?: 0) > 0
+            if (shouldRewriteHealed) {
                 saveInternal(cleaned)
             } else {
                 publishSnapshotLocked(cleaned)
@@ -206,12 +226,14 @@ class MemoryRepository(
         val raw = prefs.getString(KEY_STORE, null)
         if (raw == null) {
             val empty = PersistedStore()
+            lastMigrationReport = null
             publishSnapshotLocked(empty)
             lastPersistedEncodedJson = null
             return@synchronized empty
         }
-        val decoded = runCatching { json.decodeFromString<PersistedStore>(raw) }
-            .getOrDefault(PersistedStore())
+        val outcome = MediaStoreExifAndMigrationIntegrityContract.quarantineCorruptEntries(raw)
+        lastMigrationReport = outcome.report
+        val decoded = if (outcome.report.isWholePayloadCorrupt) PersistedStore() else outcome.store
         val cleaned = maybePruneStore(decoded)
         publishSnapshotLocked(cleaned)
         lastPersistedEncodedJson = raw

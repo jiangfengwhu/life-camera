@@ -217,8 +217,15 @@ object PaperJournalStorage {
                 runCatching { file.delete() }
                 return@synchronized PaperJournalAutosavePolicySpec.createCorruptedFallbackDocument(photoId)
             }
-            val parsed = json.decodeFromString<PaperJournalDocument>(raw)
-            parsed.copy(photoId = photoId.trim().ifEmpty { parsed.photoId }).sanitized()
+            val migrated = MediaStoreExifAndMigrationIntegrityContract.migratePaperJournalJson(
+                rawJson = raw,
+                photoIdFallback = photoId,
+            )
+            if (migrated.report.isWholePayloadCorrupt) {
+                runCatching { file.delete() }
+                return@synchronized PaperJournalAutosavePolicySpec.createCorruptedFallbackDocument(photoId)
+            }
+            migrated.document
         }.getOrElse {
             // 读取损坏/截断 JSON 时安全自愈：移除损坏手账文件并返回空文档，绝不崩溃或触碰原图
             runCatching { file.delete() }
