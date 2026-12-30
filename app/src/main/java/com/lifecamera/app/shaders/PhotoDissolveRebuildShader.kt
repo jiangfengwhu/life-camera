@@ -6,38 +6,44 @@ import android.os.Build
 import org.intellij.lang.annotations.Language
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * 2D 离散光纤「像素针瀑布」入框显影原生 AGSL 着色器（Android 13+ API 33+）：
- * - **彻底根除越界拉伸缺陷**：采用安全边界采样 `samplePhotoSafe`，任何超出 `[0, 1]` 范围的采样坐标
- *   能量权重平滑归零，露出纯净深邃的 `#010102` 黑曜石负空间，绝无顶部边缘泥色拉丝竖条；
- * - **2D 离散光纤针束 + 三层视差深度（对标原片丝绸光流美学）**：
- *   - 远景微丝层（约 260 列）：极细暗丝慢速滑落，营造幽深景深；
- *   - 中景主针层（约 136 列）：高饱和真实原图 RGB 主光纤针错落倾泻；
- *   - 前景精锐光针层（约 68 列）：稀疏精锐高光细针快速掠过结晶前沿，针尖微提 `1.28×` 真实原图光能，绝不偏色；
- *   - 每根独立针束由 2D 网格单元 `(colId, cellRow)` 生成独立随机相位、针长、速度与亮度，
- *     横向采用超细高斯核 `exp(-dx * dx * sharpness)` 抗锯齿锐化，纵向采用非对称水滴/针尖包络；
- * - **柔和微曲流场 + 照片严格 1:1 原位光学结晶**：
- *   - 仅对光纤针束施加极克制有机丝绸流线微摆（振幅 `<= 0.012`，定格时平滑归零）；
- *   - 真实照片从始至终在精确原位 `fragCoord` 通过柔美波浪前沿 `revealWave(uv.x, p)` 零位移清晰结晶，
- *     针束与原图采用能量守恒 Screen 柔和融合防过曝发白；
- * - **三段丝绸物理节奏（总时长 `1350ms`）**：
- *   1. 启幕涌现（`0.00 -> 0.22`）：内窗平滑沉入 `#010102` 黑曜石，三层 2D 离散针束自顶沿轻盈涌现；
- *   2. 丝绸瀑布倾泻与原位结晶（`0.22 -> 0.78`）：柔美波浪前沿自上而下优雅扫过，真实原图原位结晶，针尾自然缩短变细；
- *   3. 精密定格收束（`0.78 -> 1.00`）：余留前景细丝以 `easeOutCubic` 温柔减速消融为 100% 锐利原图；
- * - **零开销首尾早退与生产红线**：`p <= 0.001` 与 `p >= 0.995` 严格直出原图；保留 `fragCoord` 越界透明守卫、
- *   零 `dFdx`/`dFdy`/`fwidth`、严格 Premultiplied Alpha 与 `0.018` TPDF 抖动（尾段归零）。
+ * 第 61 轮「高亮度 RGB 棱镜丝绸漏斗」入框显影原生 AGSL 着色器（Android 13+ API 33+）：
+ * 严格对标 `docs/照片动画.mp4` 第一幕（00:02–00:06.5）视觉美学，保留无 35mm 胶片带/齿孔的纯净像素针漏斗：
+ *
+ * 1. **流线型漏斗收束几何（Funnel / Hourglass Stream）**：
+ *    - 汇聚焦点锚定在画框内窗底部中央 `anchor = float2(0.5, 0.96)`；
+ *    - 按距焦点归一化高度 `h = clamp((anchor.y - uv.y) / anchor.y, 0.0, 1.0)` 构造柔和漏斗包络宽度：
+ *      底颈处紧束如光纤汇聚束（半宽 `~0.045..0.065`），中段随三层独立相位 `sin` 丝绸流场 S 形微曲舒展交织，
+ *      接近结晶前沿时优雅展开与原图全宽严丝合缝；
+ *    - 漏斗外围经柔和包络归零露出纯净 `#010102` 黑曜石负空间，所有采样均走 `samplePhotoSafe`，越界严格归零绝不拉丝。
+ * 2. **高亮度 RGB 棱镜色散丝绸光纤束（Luminous Chromatic Silk Filaments）**：
+ *    - 三层交织视差光纤针束（远景高密微丝 `180` 列、中景主力彩针 `95` 列、前景高亮主丝 `42` 列），
+ *      自底部光核沿漏斗流线源源不断向上汇聚至结晶前沿；
+ *    - 每根丝绸光纤对 `R / G / B` 三通道沿切线与法线施加微偏移棱镜色散，叠加原图采样色 + HDR 级核芯提亮（`1.5×–2.3×`）
+ *      与宝石级光谱增艳（电光青、暖琥珀金、炽橙红、亮白核芯），低饱和度照片亦可呈现璀璨彩针流；
+ *    - 底部光核向外散射极细腻的暗背景放射微光丝线，还原原视频黑底放射微芒。
+ * 3. **底部光学汇聚光核与棱镜色散光斑（Radiant Optical Core + Prismatic Halo）**：
+ *    - 在 `anchor = float2(0.5, 0.96)` 处绘制紧致亮白椭圆光学核芯 + 暖香槟金内晕 + 左右微分离的 RGB 棱镜色散光斑；
+ *    - 进度包络严格遵循：平滑点燃（`0.0..0.16`）→ 主流动持续璀璨（`0.16..0.72`）→ 定格前干净回落至 `0.0`（`0.72..0.92`）。
+ * 4. **璀璨像素晶格结晶前沿（Sparkling Chromatic Pixel-Mosaic Crystallization Front）**：
+ *    - 由高密度微像素晶格（`4–7px` 量化晶粒）与短促高亮 RGB 色散像素针构成的活跃闪烁结晶带替代呆板模糊渐变；
+ *    - 已结晶区域严格 `1:1` 零位移、零色偏、锐利清晰的真实原图 `uContent.eval(min(fragCoord, res - float2(1.0)))`。
+ * 5. **1650ms 黄金显影时长与生产红线**：
+ *    - 总时长 `1650ms`；首尾早退（`p <= 0.001 || p >= 0.995`）零开销直出原图；保留 `fragCoord` 越界透明守卫、
+ *      严禁任何偏导函数、严格 Premultiplied Alpha 输出与 `0.018` TPDF 防断层抖动。
  */
 object PhotoDissolveRebuildShader {
 
-    /** 纯净像素针瀑布入框显影总时长（毫秒）。 */
-    const val TOTAL_DURATION_MS: Int = 1350
+    /** 黄金入框显影总时长（毫秒，兼顾 Pico 相机下退 ~250ms 后的完整观赏窗口）。 */
+    const val TOTAL_DURATION_MS: Int = 1650
 
-    /** 第一段「启幕涌现」结束进度（`0.00 -> 0.22`，约 297ms）。 */
+    /** 第一段「光核点燃与漏斗涌现」结束进度（`0.00 -> 0.22`）。 */
     const val STAGE1_END_PROGRESS: Float = 0.22f
 
-    /** 第二段「丝绸瀑布倾泻与原位结晶」结束进度（`0.22 -> 0.78`，约 756ms）。 */
+    /** 第二段「棱镜彩针漏斗流与像素晶格结晶」结束进度（`0.22 -> 0.78`）。 */
     const val STAGE2_END_PROGRESS: Float = 0.78f
 
     /** 起始静止态零开销直出阈值（小于等于此值时直出 1:1 锐利原图）。 */
@@ -49,20 +55,50 @@ object PhotoDissolveRebuildShader {
     /** OLED 暗部防色带三角形概率密度（TPDF）微抖动幅值。 */
     const val OLED_TPDF_DITHER_AMPLITUDE: Float = 0.018f
 
-    /** 远景微丝层基准列数（高密度极细暗丝，慢速滑落）。 */
-    const val FAR_STRATUM_COLUMNS: Float = 260f
+    /** 漏斗汇聚焦点锚点水平归一化坐标（画框内窗底部中央）。 */
+    const val FUNNEL_ANCHOR_X: Float = 0.5f
 
-    /** 中景主针层基准列数（高饱和真实原图 RGB 主光纤针）。 */
-    const val MID_STRATUM_COLUMNS: Float = 136f
+    /** 漏斗汇聚焦点锚点垂直归一化坐标（画框内窗底部中央 `0.96`）。 */
+    const val FUNNEL_ANCHOR_Y: Float = 0.96f
 
-    /** 前景精锐光针层基准列数（稀疏精锐高光细针）。 */
-    const val NEAR_STRATUM_COLUMNS: Float = 68f
+    /** 漏斗底颈紧束半宽（`~0.04..0.07` 区间）。 */
+    const val FUNNEL_NECK_HALF_WIDTH: Float = 0.052f
 
-    /** 前景精锐光针针尖真实原图光能微提倍率（绝不偏色）。 */
-    const val NEAR_SPECULAR_TIP_BOOST: Float = 1.28f
+    /** 远景高密微丝层基准列数（`~180` 列）。 */
+    const val FAR_STRATUM_COLUMNS: Float = 180f
 
-    /** 柔和微曲丝绸流场最大允许振幅（严守 `<= 0.012`）。 */
-    const val MAX_SILK_CURVATURE_AMPLITUDE: Float = 0.012f
+    /** 中景主力彩针层基准列数（`~95` 列）。 */
+    const val MID_STRATUM_COLUMNS: Float = 95f
+
+    /** 前景高亮主丝层基准列数（`~42` 列）。 */
+    const val NEAR_STRATUM_COLUMNS: Float = 42f
+
+    /** 光纤核芯 HDR 能量提亮下界（`1.5×`）。 */
+    const val CORE_HDR_BOOST_MIN: Float = 1.5f
+
+    /** 光纤核芯 HDR 能量提亮上界（`2.3×`）。 */
+    const val CORE_HDR_BOOST_MAX: Float = 2.3f
+
+    /** 前景高亮主丝针尖 HDR 核芯提亮倍率（对齐 `CORE_HDR_BOOST_MAX`）。 */
+    const val NEAR_SPECULAR_TIP_BOOST: Float = 2.25f
+
+    /** 底部光学核芯平滑点燃结束进度（`0.00 -> 0.16`）。 */
+    const val OPTICAL_CORE_IGNITE_END: Float = 0.16f
+
+    /** 底部光学核芯开始回落衰减进度（`0.16 -> 0.72` 持续璀璨）。 */
+    const val OPTICAL_CORE_DECAY_START: Float = 0.72f
+
+    /** 底部光学核芯干净回落归零进度（`0.72 -> 0.92`，成片定格零残留）。 */
+    const val OPTICAL_CORE_DECAY_END: Float = 0.92f
+
+    /** 璀璨像素晶格结晶前沿量化晶粒尺寸下界（`4px`）。 */
+    const val MOSAIC_CELL_MIN_PX: Float = 4.0f
+
+    /** 璀璨像素晶格结晶前沿量化晶粒尺寸上界（`7px`）。 */
+    const val MOSAIC_CELL_MAX_PX: Float = 7.0f
+
+    /** 丝绸漏斗 S 形微曲最大振幅。 */
+    const val MAX_SILK_CURVATURE_AMPLITUDE: Float = 0.048f
 
     @Language("AGSL")
     const val SOURCE: String = """
@@ -99,59 +135,109 @@ object PhotoDissolveRebuildShader {
             return float4(rgb, edgeMask * a);
         }
 
-        // 能量守恒 Screen 柔和融合：保持光纤针束通透光能且严格防止过曝发白
+        // 柔和 HDR 色调映射叠加：保留棱镜高光饱和度与亮白核芯，防止平庸发灰或死白
         float3 screenBlend(float3 baseColor, float3 lightColor) {
             float3 b = clamp(baseColor, 0.0, 1.0);
-            float3 l = clamp(lightColor, 0.0, 1.0);
+            float3 l = float3(1.0) - exp(-max(lightColor, float3(0.0)) * 1.18);
             return float3(1.0) - (float3(1.0) - b) * (float3(1.0) - l);
         }
 
-        // 柔美有机原位结晶波前沿：决定真实照片自上而下原位零位移浮现的位置
+        // 柔美有机原位结晶波前沿：决定真实照片自上而下原位零位移结晶的主边界
         float revealWave(float x, float p) {
             float emergeT = clamp(p / 0.22, 0.0, 1.0);
             float cascadeT = clamp((p - 0.22) / 0.56, 0.0, 1.0);
             float settleT = clamp((p - 0.78) / 0.22, 0.0, 1.0);
             float cascadeSmooth = cascadeT * cascadeT * (3.0 - 2.0 * cascadeT);
-            float baseFront = -0.22 + emergeT * 0.27 + cascadeSmooth * 1.07 + settleT * 0.22;
-            float waveUndulation = sin(x * 6.2831853 + p * 2.4) * 0.048
-                + sin(x * 13.5 - p * 3.1 + 1.2) * 0.024
-                + cos(x * 3.14159265) * 0.022;
-            float waveDamp = 1.0 - smoothstep(0.78, 0.96, p);
+            float baseFront = -0.14 + emergeT * 0.24 + cascadeSmooth * 0.98 + settleT * 0.24;
+            float waveUndulation = sin(x * 6.2831853 + p * 2.6) * 0.036
+                + sin(x * 13.5 - p * 3.4 + 1.1) * 0.018
+                + cos(x * 3.14159265) * 0.016;
+            float waveDamp = 1.0 - smoothstep(0.76, 0.95, p);
             return baseFront + waveUndulation * waveDamp;
         }
 
-        // 2D 离散微米级光纤针束层评估（独立 2D 网格单元、高斯抗锯齿锐化、非对称水滴针尖包络）
-        float4 evalFilamentStratum(
-            float2 silkUv,
+        // 流线型漏斗包络半宽：底颈紧束 (~0.052)，中段优雅舒展，近结晶前沿与原图全宽严丝合缝
+        float funnelHalfWidth(float uvY, float frontY, float anchorY) {
+            float h = clamp((anchorY - uvY) / max(anchorY, 0.0001), 0.0, 1.0);
+            float activeSpan = max(anchorY - clamp(frontY, 0.0, anchorY - 0.08), 0.14);
+            float streamH = clamp((anchorY - uvY) / activeSpan, 0.0, 1.0);
+            float neckW = 0.052;
+            float midW = neckW + 0.175 * pow(max(streamH, 0.0), 1.32) + 0.045 * h;
+            float frontFlare = smoothstep(0.58, 1.0, streamH);
+            return mix(midW, 0.54, frontFlare);
+        }
+
+        // 宝石级棱镜光谱增艳调色：电光青 / 暖琥珀金 / 炽橙红，低饱和度灰米照片亦璀璨通透
+        float3 prismJewelTint(float seed) {
+            float3 electricCyan = float3(0.20, 0.90, 1.00);
+            float3 warmGold = float3(1.00, 0.78, 0.30);
+            float3 fieryOrange = float3(1.00, 0.38, 0.16);
+            float t = fract(seed);
+            if (t < 0.36) {
+                return mix(electricCyan, warmGold, t / 0.36);
+            } else if (t < 0.72) {
+                return mix(warmGold, fieryOrange, (t - 0.36) / 0.36);
+            } else {
+                return mix(fieryOrange, electricCyan, (t - 0.72) / 0.28);
+            }
+        }
+
+        // 高亮度 RGB 棱镜色散丝绸光纤束层（三层视差、独立 S 形扭摆、沿漏斗流线自底部光核向上汇聚）
+        float4 evalPrismaticFunnelStratum(
+            float2 uv,
+            float2 anchor,
             float2 res,
+            float frontY,
             float cols,
             float rows,
             float speed,
             float sharpness,
             float sparsity,
-            float lengthScale,
+            float dispStrength,
+            float layerPhase,
             float layerGain,
-            float tipBoost,
+            float hdrBoost,
             float seed,
             float p,
             float t,
-            float emergePhase,
-            float crystalMask
+            float settleEase
         ) {
-            float colX = silkUv.x * cols;
+            float h = clamp((anchor.y - uv.y) / max(anchor.y, 0.0001), 0.0, 1.0);
+            float halfW = funnelHalfWidth(uv.y, frontY, anchor.y);
+
+            // 多层独立相位 sin 丝绸 S 形微曲扭摆（两端自然锚定，中段舒展交织）
+            float silkArch = sin(h * 3.14159265);
+            float sway = (
+                sin(h * 7.4 - p * 5.6 - t * 2.1 + layerPhase) * 0.032
+                + sin(h * 14.2 + p * 3.8 + layerPhase * 1.7) * 0.014
+            ) * silkArch * (1.0 - settleEase * 0.85);
+
+            float funnelCenter = anchor.x + sway;
+            float relX = uv.x - funnelCenter;
+            float normDist = abs(relX) / max(halfW, 0.025);
+
+            // 漏斗外围经柔和包络严格归零，露出纯净 #010102 黑曜石负空间
+            float funnelEnvelope = 1.0 - smoothstep(0.68, 1.04, normDist);
+            float bottomCut = smoothstep(anchor.y + 0.025, anchor.y - 0.028, uv.y);
+            if (funnelEnvelope <= 0.0005 || bottomCut <= 0.0005) {
+                return float4(0.0);
+            }
+
+            // 像素水平坐标映射至漏斗局部坐标 fx ∈ [0, 1]
+            float fx = clamp(relX / max(2.0 * halfW, 0.05) + 0.5, 0.0, 1.0);
+            float colX = fx * cols;
             float colId = floor(colX);
-            float colSeed1 = hash11(colId * 1.13 + seed * 7.1);
-            float colSeed2 = hash11(colId * 2.71 + seed * 13.7);
+            float colSeed1 = hash11(colId * 1.17 + seed * 7.3);
+            float colSeed2 = hash11(colId * 2.83 + seed * 13.9);
+            float colSeed3 = hash11(colId * 4.19 + seed * 19.1);
 
-            // 微幅列内有机错位，打破机械栅格感；横向超细高斯核抗锯齿锐化
-            float jitterX = (colSeed1 - 0.5) * 0.28;
+            float jitterX = (colSeed1 - 0.5) * 0.26;
             float dx = fract(colX) - 0.5 - jitterX;
-            float hProfile = exp(-dx * dx * sharpness);
 
-            // 2D 纵向独立滑落网格单元 (colId, cellRow)
-            float colSpeed = speed * (0.78 + 0.44 * colSeed2);
-            float fallTravel = p * colSpeed + t * (colSpeed * 0.24) + colSeed1 * 7.3;
-            float rowY = silkUv.y * rows - fallTravel;
+            // 沿漏斗流线自底部光核源源不断向上汇聚至结晶前沿（uv.y 递减方向）
+            float colSpeed = speed * (0.76 + 0.48 * colSeed2);
+            float upwardTravel = p * colSpeed + t * (colSpeed * 0.30) + colSeed1 * 9.1;
+            float rowY = uv.y * rows + upwardTravel;
             float cellRow = floor(rowY);
             float localY = fract(rowY);
 
@@ -159,34 +245,99 @@ object PhotoDissolveRebuildShader {
             float cellRandB = hash21(float2(colId, cellRow) + float2(seed * 29.1, seed * 19.4));
             float cellRandC = hash21(float2(colId, cellRow) + float2(seed * 41.3, seed * 5.9));
 
-            // 针间保留干净黑曜石呼吸负空间
-            float activeCell = smoothstep(sparsity, sparsity + 0.22, cellRandA);
+            float activeCell = smoothstep(sparsity, sparsity + 0.20, cellRandA);
 
-            // 非对称水滴/针尖包络：针尖极速亮起，丝绸尾迹平滑指数衰减至 0（零单元边界硬截断）
-            float tipPos = 0.72 + 0.24 * cellRandB;
-            float needleLen = clamp((0.28 + 0.54 * cellRandC) * lengthScale, 0.08, 0.86);
-            float distBehindTip = tipPos - localY;
-            float headRise = smoothstep(-0.045, 0.0, distBehindTip);
-            float tailExp = exp(-max(distBehindTip, 0.0) / max(needleLen * 0.34, 0.032));
-            float tailCutoff = smoothstep(needleLen, needleLen * 0.58, distBehindTip);
-            float vProfile = headRise * tailExp * tailCutoff;
+            // 非对称高亮流线针尖包络（向上推进，针尖明亮、丝绸尾迹平滑指数衰减）
+            float tipPos = 0.14 + 0.24 * cellRandB;
+            float needleLen = clamp(0.32 + 0.54 * cellRandC, 0.18, 0.86);
+            float distBehindTip = localY - tipPos;
 
-            // 启幕涌现阶段针束自顶沿轻盈倾泻而下
-            float emergeReach = mix(0.16, 1.38, emergePhase) + colSeed2 * 0.20;
-            float emergeGate = smoothstep(emergeReach + 0.16, emergeReach - 0.10, silkUv.y);
+            // 标志性 RGB 棱镜色散：R/G/B 沿法线与切线施加微偏移
+            float latDisp = dispStrength * (0.75 + 0.55 * colSeed3);
+            float tanDisp = 0.036 * dispStrength;
 
-            // 安全采样真实原图 RGB（带极微弱丝绸滞后，越界严格归零，绝不拉伸顶边）
-            float sampleX = (colId + 0.5 + jitterX) / cols;
-            float sampleLag = 0.032 * (1.0 - crystalMask);
-            float4 photoSample = samplePhotoSafe(float2(sampleX, silkUv.y - sampleLag), res);
+            float hR = exp(-((dx - latDisp) * (dx - latDisp)) * sharpness);
+            float hG = exp(-(dx * dx) * sharpness);
+            float hB = exp(-((dx + latDisp) * (dx + latDisp)) * sharpness);
 
-            // 针尖真实原图光能微提（严格基于原图自身 RGB，绝不偏色）
-            float tipSpot = exp(-abs(distBehindTip) * 26.0);
-            float specularScale = mix(1.0, tipBoost, tipSpot);
-            float cellBright = (0.64 + 0.50 * cellRandA) * layerGain;
-            float mask = clamp(hProfile * vProfile * activeCell * emergeGate * photoSample.a, 0.0, 1.0);
-            float3 lightRgb = photoSample.rgb * (mask * cellBright * specularScale);
-            return float4(lightRgb, mask);
+            float dR = distBehindTip - tanDisp;
+            float dG = distBehindTip;
+            float dB = distBehindTip + tanDisp;
+
+            float vR = smoothstep(-0.045, 0.0, dR) * exp(-max(dR, 0.0) / max(needleLen * 0.36, 0.04)) * smoothstep(needleLen, needleLen * 0.55, dR);
+            float vG = smoothstep(-0.045, 0.0, dG) * exp(-max(dG, 0.0) / max(needleLen * 0.36, 0.04)) * smoothstep(needleLen, needleLen * 0.55, dG);
+            float vB = smoothstep(-0.045, 0.0, dB) * exp(-max(dB, 0.0) / max(needleLen * 0.36, 0.04)) * smoothstep(needleLen, needleLen * 0.55, dB);
+
+            float3 prismProfile = float3(hR * vR, hG * vG, hB * vB);
+
+            // 安全采样目标原图色（绝不越界 clamp 拉伸）
+            float sampleU = clamp((colId + 0.5 + jitterX) / max(cols, 1.0), 0.004, 0.996);
+            float4 photoSample = samplePhotoSafe(float2(sampleU, uv.y), res);
+            float3 photoRgb = photoSample.rgb;
+
+            // 即使面对低饱和度灰/米色室内照片，也通过宝石光谱增艳 + HDR 核心提亮呈现璀璨彩针流
+            float3 jewelTint = prismJewelTint(colSeed3 + cellRandB * 0.35 + h * 0.18);
+            float photoLuma = dot(photoRgb, float3(0.299, 0.587, 0.114));
+            float3 vividBase = mix(photoRgb * 1.35 + float3(0.12), jewelTint * (0.68 + 0.55 * photoLuma), 0.56);
+
+            // 针尖炽白高光核芯（1.5x - 2.3x HDR 核心能量提亮）
+            float tipHot = exp(-abs(dG) * 22.0) * hG;
+            float neckDensityBoost = mix(1.42, 1.0, smoothstep(0.0, 0.32, h));
+            float3 filamentRgb = prismProfile * vividBase * (layerGain * hdrBoost * neckDensityBoost);
+            filamentRgb += float3(1.0, 0.96, 0.90) * (tipHot * 0.85 * hdrBoost * layerGain);
+
+            float energyMask = activeCell * funnelEnvelope * bottomCut * max(photoSample.a, 0.82);
+            return float4(filamentRgb * energyMask, clamp(hG * vG * energyMask, 0.0, 1.0));
+        }
+
+        // 底部光学汇聚光核 + 暖香槟金内晕 + 左右微分离 RGB 棱镜色散光斑 + 暗底放射微光丝线
+        float3 evalBottomOpticalCoreAndRays(float2 uv, float2 anchor, float aspect, float p, float t, float uncrystalMask) {
+            // 进度包络：0.0..0.16 平滑点燃 -> 0.16..0.72 持续璀璨 -> 0.72..0.92 干净回落至 0.0
+            float coreEnv = smoothstep(0.005, 0.16, p) * (1.0 - smoothstep(0.72, 0.92, p));
+            if (coreEnv <= 0.0005) {
+                return float3(0.0);
+            }
+
+            float2 d = uv - anchor;
+            float2 da = float2(d.x * aspect, d.y);
+
+            // 1. 紧致亮白椭圆光学核芯
+            float coreDistSq = (da.x * da.x) / (0.095 * 0.095) + (da.y * da.y) / (0.020 * 0.020);
+            float whiteCore = exp(-coreDistSq * 1.45);
+            float innerHotSpot = exp(-coreDistSq * 5.2);
+
+            // 2. 暖香槟金内晕
+            float champagneDistSq = (da.x * da.x) / (0.21 * 0.21) + (da.y * da.y) / (0.068 * 0.068);
+            float champagneHalo = exp(-champagneDistSq * 1.35);
+
+            // 3. 左右微分离的 RGB 棱镜色散光斑（还原原视频底部两侧冷青蓝与暖橙金棱镜光晕）
+            float2 leftShift = da - float2(-0.115, -0.008);
+            float2 rightShift = da - float2(0.115, -0.008);
+            float2 leftOuter = da - float2(-0.185, -0.014);
+            float2 rightOuter = da - float2(0.185, -0.014);
+
+            float prismLeftCyan = exp(-((leftShift.x * leftShift.x) / 0.012 + (leftShift.y * leftShift.y) / 0.0028));
+            float prismRightWarm = exp(-((rightShift.x * rightShift.x) / 0.012 + (rightShift.y * rightShift.y) / 0.0028));
+            float prismLeftWing = exp(-((leftOuter.x * leftOuter.x) / 0.018 + (leftOuter.y * leftOuter.y) / 0.0042));
+            float prismRightWing = exp(-((rightOuter.x * rightOuter.x) / 0.018 + (rightOuter.y * rightOuter.y) / 0.0042));
+
+            // 4. 底部光核向外散射的极细腻暗背景放射微光丝线（还原原视频第 3-10 帧黑底放射微芒）
+            float r = length(da);
+            float angle = atan(da.x, max(-da.y, 0.002));
+            float rayA = pow(0.5 + 0.5 * sin(angle * 34.0 + t * 0.8), 10.0);
+            float rayB = pow(0.5 + 0.5 * sin(angle * 58.0 - t * 0.6 + 1.9), 12.0);
+            float upwardMask = smoothstep(0.02, -0.05, d.y);
+            float rayRadial = exp(-r * 2.45) * smoothstep(0.02, 0.14, r) * upwardMask;
+            float rayPattern = (rayA * 0.65 + rayB * 0.45) * rayRadial;
+            float3 rayColor = mix(float3(0.24, 0.72, 0.96), float3(0.95, 0.72, 0.44), 0.5 + 0.5 * sin(angle * 3.0 + 0.8));
+
+            float3 coreLight = float3(1.0, 0.98, 0.95) * (whiteCore * 1.45 + innerHotSpot * 1.35);
+            coreLight += float3(1.0, 0.82, 0.52) * (champagneHalo * 0.78);
+            coreLight += float3(0.22, 0.82, 1.00) * (prismLeftCyan * 0.52 + prismRightWing * 0.24);
+            coreLight += float3(1.00, 0.50, 0.22) * (prismRightWarm * 0.52 + prismLeftWing * 0.26);
+            coreLight += rayColor * (rayPattern * 0.26 * uncrystalMask);
+
+            return coreLight * coreEnv;
         }
 
         half4 main(float2 fragCoord) {
@@ -200,72 +351,89 @@ object PhotoDissolveRebuildShader {
             }
 
             float2 uv = fragCoord / res;
-            float aspectScale = clamp(res.x / res.y, 0.72, 1.35);
+            float aspect = clamp(res.x / res.y, 0.55, 1.65);
+            float2 anchor = float2(0.5, 0.96);
 
-            // 真实照片严格 1:1 原位采样（0 位移、0 拉伸、0 畸变）
+            // 真实照片严格 1:1 原位采样（0 位移、0 拉伸、0 畸变、0 色偏）
             half4 originalSample = uContent.eval(min(fragCoord, res - float2(1.0)));
             float originalAlpha = clamp(float(originalSample.a), 0.0, 1.0);
             float3 originalRgb = clamp(float3(originalSample.rgb) / max(originalAlpha, 0.0001), 0.0, 1.0);
 
-            // 三段丝绸物理节奏：
-            // 1. 启幕涌现（0.00 -> 0.22）
-            // 2. 丝绸瀑布倾泻与原位结晶（0.22 -> 0.78）
-            // 3. 精密定格收束（0.78 -> 1.00，easeOutCubic 温柔减速消融）
-            float emergePhase = clamp(p / 0.22, 0.0, 1.0);
+            // 三段物理节奏与总包络
             float settleT = clamp((p - 0.78) / 0.22, 0.0, 1.0);
             float invSettle = 1.0 - settleT;
             float settleEaseOutCubic = 1.0 - invSettle * invSettle * invSettle;
             float activeEnvelope = smoothstep(0.001, 0.045, p) * (1.0 - smoothstep(0.93, 0.995, p));
 
-            // 柔和微曲丝绸流场（振幅严格 <= 0.012，定格时平滑归零，消除机械栏杆感）
-            float silkCurveAmp = 0.010 * (1.0 - settleEaseOutCubic) * activeEnvelope;
-            float silkFlow = sin(uv.y * 5.2 + p * 4.5 + uTime * 1.4) * 0.65
-                + sin(uv.y * 11.4 - uTime * 2.1 + uv.x * 6.0) * 0.35;
-            float2 silkUv = float2(uv.x + silkFlow * silkCurveAmp, uv.y);
+            // 璀璨像素晶格结晶前沿（4-7px 高密度量化晶粒 + 活跃闪烁结晶带，替换呆板模糊渐变）
+            float mosaicCellPx = clamp(min(res.x, res.y) / 145.0, 4.0, 7.0);
+            float2 mosaicCellId = floor(fragCoord / mosaicCellPx);
+            float2 mosaicCellUv = (mosaicCellId + float2(0.5)) * mosaicCellPx / res;
+            float cellNoise1 = hash21(mosaicCellId + float2(11.7, 37.3));
+            float cellNoise2 = hash21(mosaicCellId + float2(53.1, 17.9));
+            float cellNoise3 = hash21(mosaicCellId + float2(89.3, 61.7));
 
-            // 原位结晶前沿与局部结晶度（前沿之后照片 1:1 原位清晰显影）
-            float frontY = revealWave(uv.x, p);
-            float crystalMask = smoothstep(frontY + 0.14, frontY - 0.10, uv.y);
-            float frontBand = exp(-abs(uv.y - frontY) * 9.5);
+            float frontY = revealWave(mosaicCellUv.x, p);
+            float frontWaveDamp = 1.0 - smoothstep(0.76, 0.94, p);
+            float cellFrontY = frontY + (cellNoise1 - 0.5) * 0.095 * frontWaveDamp;
 
-            // 结晶后针尾自然缩短变细，尾段随 easeOutCubic 丝滑收束
-            float farLenScale = mix(1.0, 0.32, crystalMask) * (1.0 - 0.65 * settleEaseOutCubic);
-            float midLenScale = mix(1.0, 0.36, crystalMask) * (1.0 - 0.60 * settleEaseOutCubic);
-            float nearLenScale = mix(1.0, 0.44, crystalMask) * (1.0 - 0.50 * settleEaseOutCubic);
+            // 锐利晶格化结晶遮罩：已结晶区严格 1:1 真实原图，未结晶区为 #010102 黑曜石漏斗舞台
+            float crystalMask = smoothstep(cellFrontY + 0.016, cellFrontY - 0.010, uv.y);
+            float uncrystalMask = 1.0 - crystalMask;
 
-            // 三层视差深度（远景 260 列微丝 / 中景 136 列主针 / 前景 68 列 1.28x 精锐光针）
-            float farCols = clamp(260.0 * aspectScale, 200.0, 320.0);
-            float midCols = clamp(136.0 * aspectScale, 108.0, 180.0);
-            float nearCols = clamp(68.0 * aspectScale, 52.0, 96.0);
+            // 结晶前沿活跃闪烁带（璀璨青/白/金微像素晶粒 + 短促高亮 RGB 色散像素针）
+            float distToFront = uv.y - cellFrontY;
+            float mosaicBand = exp(-abs(distToFront) * 34.0) * smoothstep(-0.07, 0.0, distToFront) * frontWaveDamp;
+            float twinkle = 0.55 + 0.45 * sin(uTime * 18.0 + p * 26.0 + cellNoise2 * 43.0);
+            float cellInnerEdge = smoothstep(0.0, 0.18, fract(fragCoord.x / mosaicCellPx))
+                * smoothstep(0.0, 0.18, 1.0 - fract(fragCoord.x / mosaicCellPx))
+                * smoothstep(0.0, 0.18, fract(fragCoord.y / mosaicCellPx))
+                * smoothstep(0.0, 0.18, 1.0 - fract(fragCoord.y / mosaicCellPx));
+            float sparkleMask = smoothstep(0.28, 0.88, cellNoise3) * mosaicBand * twinkle * (0.45 + 0.55 * cellInnerEdge);
 
-            float4 farStratum = evalFilamentStratum(
-                silkUv, res, farCols, 12.0, 1.45, 42.0, 0.18,
-                farLenScale, 0.44, 1.00, 1.3, p, uTime, emergePhase, crystalMask
+            // 前沿短促高亮 RGB 色散微像素针（沿晶格边缘竖向色散闪耀）
+            float microNeedleR = exp(-abs(distToFront - 0.012) * 52.0);
+            float microNeedleG = exp(-abs(distToFront - 0.018) * 52.0);
+            float microNeedleB = exp(-abs(distToFront - 0.024) * 52.0);
+            float3 frontSparklePalette = mix(
+                float3(0.42, 0.94, 1.00),
+                mix(float3(1.00, 0.98, 0.94), float3(1.00, 0.82, 0.42), cellNoise2),
+                cellNoise1
             );
-            float4 midStratum = evalFilamentStratum(
-                silkUv, res, midCols, 7.5, 2.55, 26.0, 0.26,
-                midLenScale, 0.96, 1.08, 3.7, p, uTime, emergePhase, crystalMask
+            float3 crystalFrontSparkle = frontSparklePalette * (sparkleMask * 1.95)
+                + float3(microNeedleR, microNeedleG, microNeedleB) * mix(originalRgb + float3(0.25), frontSparklePalette, 0.60)
+                * (smoothstep(0.35, 0.85, cellNoise2) * 1.25 * frontWaveDamp);
+
+            // 三层交织视差 RGB 棱镜丝绸光纤针束（远景 180 列 / 中景 95 列 / 前景 42 列）
+            float4 farStratum = evalPrismaticFunnelStratum(
+                uv, anchor, res, frontY, 180.0, 11.5, 2.10, 44.0, 0.16,
+                0.085, 0.4, 0.58, 1.55, 1.3, p, uTime, settleEaseOutCubic
             );
-            float4 nearStratum = evalFilamentStratum(
-                silkUv, res, nearCols, 4.5, 4.10, 34.0, 0.48,
-                nearLenScale, 0.92, 1.28, 7.9, p, uTime, emergePhase, crystalMask
+            float4 midStratum = evalPrismaticFunnelStratum(
+                uv, anchor, res, frontY, 95.0, 7.2, 3.25, 30.0, 0.22,
+                0.125, 2.3, 0.96, 1.92, 3.7, p, uTime, settleEaseOutCubic
+            );
+            float4 nearStratum = evalPrismaticFunnelStratum(
+                uv, anchor, res, frontY, 42.0, 4.4, 4.65, 36.0, 0.36,
+                0.165, 4.6, 1.05, 2.25, 7.9, p, uTime, settleEaseOutCubic
             );
 
-            // 结晶前沿之后各层针束自然消融，前景精锐细丝温柔延迟收尾
-            float farFade = (1.0 - crystalMask * 0.92) * (1.0 - settleEaseOutCubic);
-            float midFade = (1.0 - crystalMask * 0.88 + frontBand * 0.22) * (1.0 - settleEaseOutCubic);
-            float nearFade = (1.0 - crystalMask * 0.72 + frontBand * 0.30) * (1.0 - settleEaseOutCubic);
+            // 光纤漏斗流在未结晶区与结晶前沿璀璨交织，进入已结晶区后迅速收敛不遮挡清晰原图
+            float streamGate = (uncrystalMask + mosaicBand * 0.45) * (1.0 - settleEaseOutCubic);
+            float3 funnelLight = farStratum.rgb * clamp(streamGate * 0.85, 0.0, 1.0)
+                + midStratum.rgb * clamp(streamGate * 1.10, 0.0, 1.25)
+                + nearStratum.rgb * clamp(streamGate * 1.25, 0.0, 1.40);
+
+            // 底部光学汇聚光核与棱镜色散光斑（0.0..0.16 点燃 -> 0.16..0.72 璀璨 -> 0.72..0.92 归零）
+            float3 opticalCoreLight = evalBottomOpticalCoreAndRays(uv, anchor, aspect, p, uTime, uncrystalMask);
 
             // 纯净深邃黑曜石负空间基底 (#010102)
             float3 obsidianBackdrop = float3(0.00392, 0.00392, 0.00784);
-
-            // 三层光纤针束能量守恒叠加（防过曝发白）
-            float3 waterfallLight = screenBlend(farStratum.rgb * clamp(farFade, 0.0, 1.0), midStratum.rgb * clamp(midFade, 0.0, 1.25));
-            waterfallLight = screenBlend(waterfallLight, nearStratum.rgb * clamp(nearFade, 0.0, 1.30));
-
-            // 真实原图在原位清晰结晶，并与三层丝绸光纤针束能量守恒柔和融合
             float3 baseCanvas = mix(obsidianBackdrop, originalRgb, crystalMask);
-            float3 fusedRgb = screenBlend(baseCanvas, waterfallLight);
+
+            // 能量守恒柔和融合：已结晶区域保持 1:1 锐利原图，前沿叠加像素晶格微光，未结晶区跃动棱镜漏斗流与光核
+            float3 totalFxLight = funnelLight + crystalFrontSparkle + opticalCoreLight * (uncrystalMask * 0.92 + 0.08);
+            float3 fusedRgb = screenBlend(baseCanvas, totalFxLight);
 
             // 第三段（0.78 -> 1.00）以 easeOutCubic 精密定格收束至 100% 锐利原图
             float3 stageRgb = mix(fusedRgb, originalRgb, settleEaseOutCubic);
@@ -296,13 +464,13 @@ object PhotoDissolveRebuildShader {
     fun isCompleteAndZeroed(progress: Float): Boolean =
         clampProgress(progress) >= COMPLETION_ZERO_THRESHOLD
 
-    /** 第一段「启幕涌现」归一化进度（`0f..1f`，覆盖 `progress ∈ [0.00f, 0.22f]`）。 */
+    /** 第一段「光核点燃与漏斗涌现」归一化进度（`0f..1f`，覆盖 `progress ∈ [0.00f, 0.22f]`）。 */
     fun computeEmergeProgress(progress: Float): Float {
         val p = clampProgress(progress)
         return (p / STAGE1_END_PROGRESS).coerceIn(0f, 1f)
     }
 
-    /** 第二段「丝绸瀑布倾泻与原位结晶」归一化进度（`0f..1f`，覆盖 `progress ∈ [0.22f, 0.78f]`）。 */
+    /** 第二段「棱镜彩针漏斗流与像素晶格结晶」归一化进度（`0f..1f`，覆盖 `progress ∈ [0.22f, 0.78f]`）。 */
     fun computeCascadeProgress(progress: Float): Float {
         val p = clampProgress(progress)
         return ((p - STAGE1_END_PROGRESS) / (STAGE2_END_PROGRESS - STAGE1_END_PROGRESS)).coerceIn(0f, 1f)
@@ -328,21 +496,48 @@ object PhotoDissolveRebuildShader {
         val cascadeT = computeCascadeProgress(p)
         val settleT = computeSettleProgress(p)
         val cascadeSmooth = cascadeT * cascadeT * (3f - 2f * cascadeT)
-        val baseFront = -0.22f + emergeT * 0.27f + cascadeSmooth * 1.07f + settleT * 0.22f
+        val baseFront = -0.14f + emergeT * 0.24f + cascadeSmooth * 0.98f + settleT * 0.24f
         val waveUndulation = (
-            sin(uvX * 2.0 * PI + p * 2.4) * 0.048 +
-                sin(uvX * 13.5 - p * 3.1 + 1.2) * 0.024 +
-                cos(uvX * PI) * 0.022
+            sin(uvX * 2.0 * PI + p * 2.6) * 0.036 +
+                sin(uvX * 13.5 - p * 3.4 + 1.1) * 0.018 +
+                cos(uvX * PI) * 0.016
             ).toFloat()
-        val waveDamp = 1f - smoothstep(STAGE2_END_PROGRESS, 0.96f, p)
+        val waveDamp = 1f - smoothstep(0.76f, 0.95f, p)
         return baseFront + waveUndulation * waveDamp
+    }
+
+    /**
+     * 与 AGSL `funnelHalfWidth(uvY, frontY, anchorY)` 数学同构的流线型漏斗包络半宽计算：
+     * 底颈紧束在 `~0.04..0.07`，中段平滑舒展，接近结晶前沿时优雅展开与原图全宽严丝合缝。
+     */
+    fun computeFunnelHalfWidth(uvY: Float, frontY: Float, anchorY: Float = FUNNEL_ANCHOR_Y): Float {
+        val h = ((anchorY - uvY) / anchorY.coerceAtLeast(0.0001f)).coerceIn(0f, 1f)
+        val clampedFront = frontY.coerceIn(0f, (anchorY - 0.08f).coerceAtLeast(0.01f))
+        val activeSpan = (anchorY - clampedFront).coerceAtLeast(0.14f)
+        val streamH = ((anchorY - uvY) / activeSpan).coerceIn(0f, 1f)
+        val midW = FUNNEL_NECK_HALF_WIDTH + 0.175f * streamH.toDouble().pow(1.32).toFloat() + 0.045f * h
+        val frontFlare = smoothstep(0.58f, 1.0f, streamH)
+        return midW + (0.54f - midW) * frontFlare
+    }
+
+    /**
+     * 与 AGSL `evalBottomOpticalCoreAndRays` 数学同构的底部光学核芯进度包络：
+     * - `0.00 -> 0.16` 平滑点燃；
+     * - `0.16 -> 0.72` 主流动阶段持续璀璨（达峰 `1.0f`）；
+     * - `0.72 -> 0.92` 干净回落至 `0.0f`，成片定格绝无光斑残影。
+     */
+    fun computeOpticalCoreIntensity(progress: Float): Float {
+        val p = clampProgress(progress)
+        if (shouldSkipEffect(p)) return 0f
+        return (smoothstep(0.005f, OPTICAL_CORE_IGNITE_END, p) * (1f - smoothstep(OPTICAL_CORE_DECAY_START, OPTICAL_CORE_DECAY_END, p)))
+            .coerceIn(0f, 1f)
     }
 
     /** 安全采样边界判定（与 AGSL `samplePhotoSafe` 越界归零契约保持一致）。 */
     fun isSampleInBounds(uvX: Float, uvY: Float): Boolean =
         uvX in 0f..1f && uvY in 0f..1f
 
-    /** 像素针瀑布整体活跃强度（首尾严格归零，中段平滑达峰）。 */
+    /** 像素针漏斗整体活跃强度（首尾严格归零，中段平滑达峰）。 */
     fun computeNeedleCascadeIntensity(progress: Float): Float {
         val p = clampProgress(progress)
         if (shouldSkipEffect(p)) return 0f
@@ -351,7 +546,7 @@ object PhotoDissolveRebuildShader {
     }
 
     /**
-     * 外围附加光晕强度：严守「只保留纯净像素针瀑布，不需要其他任何附加光晕特效」红线，恒返回 `0f`。
+     * 画框外围附加光晕强度：所有光核与棱镜光斑严格约束在内窗裁切区域内渲染，外围恒返回 `0f`。
      */
     @Suppress("UNUSED_PARAMETER")
     fun computeOuterAuraHaloIntensity(progress: Float): Float = 0f
@@ -371,7 +566,7 @@ object PhotoDissolveRebuildShader {
     fun createRuntimeShaderOrNull(sdkInt: Int = Build.VERSION.SDK_INT): RuntimeShader? =
         AgslRuntimeGuard.createRuntimeShaderOrNull(SOURCE, sdkInt)
 
-    /** 构建绑定真实照片内容 `uContent` 的像素针瀑布 [RenderEffect]。 */
+    /** 构建绑定真实照片内容 `uContent` 的高亮度 RGB 棱镜丝绸漏斗 [RenderEffect]。 */
     fun createRenderEffect(
         shader: RuntimeShader,
         width: Float,
@@ -386,7 +581,7 @@ object PhotoDissolveRebuildShader {
     }
 
     /**
-     * 安全构建像素针瀑布 [RenderEffect]：
+     * 安全构建高亮度 RGB 棱镜丝绸漏斗 [RenderEffect]：
      * 当 `shader == null`、API < 33、尺寸非法或处于首尾静止态（`progress <= 0.001f || progress >= 0.995f`）时
      * 直接返回 `null`，零离屏 GPU 合成开销直出 1:1 锐利原图。
      */

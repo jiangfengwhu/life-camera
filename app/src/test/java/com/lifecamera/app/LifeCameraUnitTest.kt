@@ -1758,7 +1758,7 @@ class LifeCameraUnitTest {
     fun inFrameDevelopContractAndRepositoryAttachBadgeSupportZeroPopupDevelop() {
         val contract = com.lifecamera.app.InFrameDevelopContract
         assertFalse("拍完瞬间直回星空首页，禁止再弹出独立暗房弹窗", contract.shouldShowLegacyDarkroomOverlay)
-        assertEquals(1350, contract.DEVELOP_DURATION_MS)
+        assertEquals(1650, contract.DEVELOP_DURATION_MS)
         assertEquals(80L, contract.DEVELOP_START_DELAY_MS)
         assertEquals(0f, contract.computeDevelopGlow(0f), 0.001f)
         assertEquals("纯净像素针瀑布模式不得附加外围光晕", 0f, contract.computeDevelopGlow(0.45f), 0.001f)
@@ -1772,7 +1772,7 @@ class LifeCameraUnitTest {
         val lowerSrc = dissolveSrc.lowercase()
         assertTrue("应声明真实照片输入 uniform shader uContent;", dissolveSrc.contains("uniform shader uContent;"))
         assertTrue("像素针必须从原图 uContent.eval 安全采样 RGB（越界归零）", dissolveSrc.contains("uContent.eval(") && dissolveSrc.contains("samplePhotoSafe"))
-        assertTrue("应包含 2D 离散光纤针束与三层视差瀑布结构", dissolveSrc.contains("evalFilamentStratum") && dissolveSrc.contains("farStratum") && dissolveSrc.contains("midStratum") && dissolveSrc.contains("nearStratum"))
+        assertTrue("应包含三层视差高亮度 RGB 棱镜漏斗光纤束结构", dissolveSrc.contains("evalPrismaticFunnelStratum") && dissolveSrc.contains("farStratum") && dissolveSrc.contains("midStratum") && dissolveSrc.contains("nearStratum"))
         assertTrue("应严格在 p <= 0.001 || p >= 0.995 早退直出原图", dissolveSrc.contains("if (p <= 0.001 || p >= 0.995)"))
         assertTrue("应严格采用 Premultiplied Alpha 输出", dissolveSrc.contains("premulRgb"))
         assertTrue("应保留 0.018 TPDF OLED 暗部微抖动", dissolveSrc.contains("0.018"))
@@ -1782,7 +1782,7 @@ class LifeCameraUnitTest {
         assertFalse("不得包含胶片带 filmstrip", lowerSrc.contains("filmstrip"))
         assertFalse("不得包含体积光束 godray/volumetric", lowerSrc.contains("godray") || lowerSrc.contains("volumetric"))
         assertFalse("不得包含散景光斑 bokeh", lowerSrc.contains("bokeh"))
-        assertFalse("不得包含彩虹/色散光晕 chromatic/rainbow", lowerSrc.contains("chromatic") || lowerSrc.contains("rainbow"))
+        assertFalse("不得包含彩虹伪色 rainbow", lowerSrc.contains("rainbow"))
 
         val tempDir = File(System.getProperty("java.io.tmpdir"), "life_camera_update_rating_${System.nanoTime()}")
         tempDir.mkdirs()
@@ -2016,8 +2016,8 @@ class LifeCameraUnitTest {
     fun photoDissolveRebuildTwoActProgressAndZeroResidueContractsPass() {
         val shader = com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 
-        // 1. 纯净像素针瀑布总时长 1350ms、三段自然物理节奏分界 0.22f / 0.78f
-        assertEquals(1350, shader.TOTAL_DURATION_MS)
+        // 1. 纯净像素针漏斗总时长 1650ms、三段自然物理节奏分界 0.22f / 0.78f
+        assertEquals(1650, shader.TOTAL_DURATION_MS)
         assertEquals(0.22f, shader.STAGE1_END_PROGRESS, 0.0001f)
         assertEquals(0.78f, shader.STAGE2_END_PROGRESS, 0.0001f)
         assertEquals(0f, shader.computeEmergeProgress(0f), 0.0001f)
@@ -2379,14 +2379,14 @@ class LifeCameraUnitTest {
                 ContactSheetDrawerPhysics.computeHandleToTitleGapDp(0.58f),
         )
 
-        // 4. PhotoDissolveRebuildShader 纯净像素针瀑布三段物理节奏校验（总时长 1350ms，0.22 / 0.78 分界）
+        // 4. PhotoDissolveRebuildShader 纯净像素针漏斗三段物理节奏校验（总时长 1650ms，0.22 / 0.78 分界）
         val shader = com.lifecamera.app.shaders.PhotoDissolveRebuildShader
         val stage1Ms = shader.TOTAL_DURATION_MS * shader.STAGE1_END_PROGRESS
         val stage2Ms = shader.TOTAL_DURATION_MS * (shader.STAGE2_END_PROGRESS - shader.STAGE1_END_PROGRESS)
         val stage3Ms = shader.TOTAL_DURATION_MS * (1f - shader.STAGE2_END_PROGRESS)
-        assertTrue("启幕涌现时长应在 280..320ms 左右，实际=$stage1Ms", stage1Ms in 280f..320f)
-        assertTrue("像素针瀑布倾泻沉降时长应在 730..790ms 左右，实际=$stage2Ms", stage2Ms in 730f..790f)
-        assertTrue("精密定格成片时长应在 280..320ms 左右，实际=$stage3Ms", stage3Ms in 280f..320f)
+        assertTrue("光核点燃与漏斗涌现时长应在 340..390ms 左右，实际=$stage1Ms", stage1Ms in 340f..390f)
+        assertTrue("棱镜彩针漏斗流与结晶时长应在 890..960ms 左右，实际=$stage2Ms", stage2Ms in 890f..960f)
+        assertTrue("精密定格成片时长应在 340..390ms 左右，实际=$stage3Ms", stage3Ms in 340f..390f)
         val src = shader.SOURCE
         assertTrue("必须从真实照片 uContent 采样像素针色彩", src.contains("uniform shader uContent;") && src.contains("uContent.eval("))
         assertTrue("应严格包含首尾零开销早退直出原图", src.contains("if (p <= 0.001 || p >= 0.995)"))
@@ -2660,21 +2660,21 @@ class LifeCameraUnitTest {
         val src = shader.SOURCE
         val lowerSrc = src.lowercase()
 
-        // 1. 纯净像素针瀑布时长与三段物理节奏契约：1350ms，0.00->0.22 启幕涌现，0.22->0.78 瀑布倾泻沉降，0.78->1.00 精密定格
-        assertEquals(1350, shader.TOTAL_DURATION_MS)
+        // 1. 纯净像素针漏斗时长与三段物理节奏契约：1650ms，0.00->0.22 光核点燃涌现，0.22->0.78 棱镜漏斗流与晶格结晶，0.78->1.00 精密定格
+        assertEquals(1650, shader.TOTAL_DURATION_MS)
         assertEquals(0.22f, shader.STAGE1_END_PROGRESS, 0.0001f)
         assertEquals(0.78f, shader.STAGE2_END_PROGRESS, 0.0001f)
         assertEquals(0.001f, shader.IDLE_START_THRESHOLD, 0.0001f)
         assertEquals(0.995f, shader.COMPLETION_ZERO_THRESHOLD, 0.0001f)
-        assertEquals(1350, com.lifecamera.app.InFrameDevelopContract.DEVELOP_DURATION_MS)
+        assertEquals(1650, com.lifecamera.app.InFrameDevelopContract.DEVELOP_DURATION_MS)
 
-        // 2. AGSL 源码核心纯净像素针瀑布架构契约（100% 原图真实 RGB 采样）
+        // 2. AGSL 源码核心 RGB 棱镜丝绸漏斗架构契约
         assertTrue("必须声明 uniform shader uContent;", src.contains("uniform shader uContent;"))
         assertTrue("必须通过 uContent.eval 与 samplePhotoSafe 安全采样真实照片像素", src.contains("uContent.eval(") && src.contains("samplePhotoSafe"))
-        assertTrue("必须包含 2D 离散光纤针束、三层视差深度与非对称水滴尾迹衰减", src.contains("evalFilamentStratum") && src.contains("farStratum") && src.contains("midStratum") && src.contains("nearStratum") && src.contains("tailExp"))
-        assertTrue("必须包含原位结晶波与能量守恒融合", src.contains("revealWave") && src.contains("screenBlend") && src.contains("settleEaseOutCubic"))
+        assertTrue("必须包含漏斗几何、三层棱镜光纤针束与底部光学光核", src.contains("funnelHalfWidth") && src.contains("evalPrismaticFunnelStratum") && src.contains("farStratum") && src.contains("midStratum") && src.contains("nearStratum") && src.contains("evalBottomOpticalCoreAndRays"))
+        assertTrue("必须包含像素晶格结晶前沿、原位结晶波与能量守恒融合", src.contains("mosaicCellPx") && src.contains("revealWave") && src.contains("screenBlend") && src.contains("settleEaseOutCubic"))
 
-        // 3. 严苛负向红线：彻底删除胶片带、齿孔、体积光束、散景光斑、彩虹/色散光晕与负片显影逻辑
+        // 3. 严苛负向红线：彻底禁止胶片带、齿孔、体积光束、散景光斑、彩虹伪色与暗房洗印逻辑
         val forbiddenEffectKeywords = listOf(
             "sprocket",
             "filmstrip",
@@ -2683,7 +2683,6 @@ class LifeCameraUnitTest {
             "bokeh",
             "sdhexagon",
             "sdroundedbox",
-            "chromatic",
             "rainbow",
             "amberfilmcolor",
             "developwash",
@@ -4782,18 +4781,18 @@ class LifeCameraUnitTest {
         val shader = com.lifecamera.app.shaders.PhotoDissolveRebuildShader
         val src = shader.SOURCE
 
-        // 1. 纯净像素针瀑布时长与三段分界常量契约
-        assertEquals(1350, shader.TOTAL_DURATION_MS)
+        // 1. 纯净像素针漏斗时长与三段分界常量契约
+        assertEquals(1650, shader.TOTAL_DURATION_MS)
         assertEquals(0.22f, shader.STAGE1_END_PROGRESS, 0.0001f)
         assertEquals(0.78f, shader.STAGE2_END_PROGRESS, 0.0001f)
         assertEquals(0.001f, shader.IDLE_START_THRESHOLD, 0.0001f)
         assertEquals(0.995f, shader.COMPLETION_ZERO_THRESHOLD, 0.0001f)
         assertEquals(0.018f, shader.OLED_TPDF_DITHER_AMPLITUDE, 0.0001f)
 
-        // 2. 纯净像素针瀑布核心语义：原图真实采样、极克制中心微收敛、0.018 TPDF 抖动、首尾早退与零偏导
+        // 2. 棱镜丝绸漏斗核心语义：原图真实采样、漏斗收束、RGB 棱镜色散、0.018 TPDF 抖动、首尾早退与零偏导
         assertTrue("应包含真实照片像素采样 uContent.eval", src.contains("uniform shader uContent;") && src.contains("uContent.eval("))
-        assertTrue("应包含柔和微曲丝绸流场 silkCurveAmp", src.contains("silkCurveAmp"))
-        assertTrue("应包含 2D 离散针束与非对称指数尾迹衰减", src.contains("evalFilamentStratum") && src.contains("tailExp"))
+        assertTrue("应包含漏斗收束几何与丝绸 S 形微曲", src.contains("funnelHalfWidth") && src.contains("silkArch"))
+        assertTrue("应包含三层棱镜光纤针束与底部光学光核", src.contains("evalPrismaticFunnelStratum") && src.contains("evalBottomOpticalCoreAndRays"))
         assertTrue("应包含 0.018 TPDF OLED 防色带抖动", src.contains("0.018"))
         assertTrue("应严格包含 uProgress 边界安全钳位与首尾早退", src.contains("clamp(uProgress, 0.0, 1.0)") && src.contains("if (p <= 0.001 || p >= 0.995)"))
         assertTrue("应严格采用 Premultiplied Alpha 输出", src.contains("premulRgb"))

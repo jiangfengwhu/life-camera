@@ -7,12 +7,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 第 54 轮「像素针瀑布」原生 AGSL 着色器契约与静态源码审计测试：
- * 1. 验证越界采样严格安全归零（彻底根除顶部第 0 行 clamp 拉伸造成的泥色拉丝竖条）；
- * 2. 验证 2D 离散光纤针束函数（独立 2D 单元、高斯横向锐化、非对称水滴/针尖包络、黑曜石呼吸负空间）；
- * 3. 验证三层视差深度（260 / 136 / 68 列、前景 1.28× 真实原图光能、柔和微曲流场振幅 <= 0.012）；
- * 4. 验证照片严格 1:1 原位光学结晶波与能量守恒融合、三段丝绸节奏与 easeOutCubic 收束；
- * 5. 验证 Android 13+ AGSL 生产红线与对外 API 全量向后兼容。
+ * 第 61 轮「高亮度 RGB 棱镜丝绸漏斗」原生 AGSL 着色器契约与静态源码审计测试：
+ * 1. 验证越界采样严格安全归零（彻底根除越界 clamp 拉伸造成的泥色拉丝竖条）；
+ * 2. 验证流线型漏斗收束几何（anchor = float2(0.5, 0.96)、底颈紧束、S 形丝绸扭摆与结晶前沿展开）；
+ * 3. 验证三层视差高亮度 RGB 棱镜色散光纤束（180 / 95 / 42 列、1.5×–2.3× HDR 提亮与暗底放射微芒）；
+ * 4. 验证底部光学汇聚光核（0..0.16 点燃 / 0.16..0.72 璀璨 / 0.72..0.92 归零）与 4–7px 像素晶格结晶前沿；
+ * 5. 验证 1650ms 黄金显影时长、Android 13+ AGSL 生产红线与对外 API 全量向后兼容。
  */
 class PhotoDissolveRebuildShaderContractTest {
 
@@ -35,7 +35,7 @@ class PhotoDissolveRebuildShaderContractTest {
         // 2. 必须使用深邃黑曜石基底 #010102 (≈ 0.00392, 0.00392, 0.00784)
         assertTrue("必须包含 #010102 深邃黑曜石负空间基底", src.contains("obsidianBackdrop") && src.contains("0.00392"))
 
-        // 3. 保留第 53 轮 fragCoord 越界透明守卫
+        // 3. 保留 fragCoord 越界透明守卫
         assertTrue(
             "必须保留 fragCoord 越界返回透明 half4(0.0) 守卫",
             src.contains("fragCoord.x < 0.0 || fragCoord.y < 0.0 || fragCoord.x >= res.x || fragCoord.y >= res.y") &&
@@ -53,35 +53,31 @@ class PhotoDissolveRebuildShaderContractTest {
     }
 
     @Test
-    fun agslSourceImplements2dDiscreteFilamentsThreeLayerParallaxSilkCurvatureAndInPlaceCrystallization() {
+    fun agslSourceImplementsPrismaticFunnelFilamentsOpticalCoreAndPixelMosaicCrystallization() {
         val src = PhotoDissolveRebuildShader.SOURCE
 
-        // 1. 2D 离散光纤针束函数：独立 (colId, cellRow) 单元、高斯横向锐化与非对称水滴针尖包络
-        assertTrue("必须定义 2D 离散光纤针束函数 evalFilamentStratum", src.contains("float4 evalFilamentStratum("))
+        // 1. 流线型漏斗几何与三层视差棱镜光纤束（远景 180 列 / 中景 95 列 / 前景 42 列）
+        assertTrue("必须定义漏斗包络宽度函数 funnelHalfWidth", src.contains("float funnelHalfWidth("))
+        assertTrue("必须定义棱镜漏斗光纤束评估函数 evalPrismaticFunnelStratum", src.contains("float4 evalPrismaticFunnelStratum("))
         assertTrue("必须基于 2D 网格单元 (colId, cellRow) 生成独立随机性", src.contains("float2(colId, cellRow)"))
-        assertTrue("横向必须使用超细高斯核 exp(-dx * dx * sharpness) 抗锯齿锐化", src.contains("exp(-dx * dx * sharpness)"))
-        assertTrue("纵向必须包含针尖快速亮起与尾迹平滑指数衰减", src.contains("headRise") && src.contains("tailExp") && src.contains("tailCutoff"))
+        assertEquals(180f, PhotoDissolveRebuildShader.FAR_STRATUM_COLUMNS, 0.001f)
+        assertEquals(95f, PhotoDissolveRebuildShader.MID_STRATUM_COLUMNS, 0.001f)
+        assertEquals(42f, PhotoDissolveRebuildShader.NEAR_STRATUM_COLUMNS, 0.001f)
+        assertTrue("前景核芯提亮倍率应在 1.5..2.3 HDR 区间", PhotoDissolveRebuildShader.NEAR_SPECULAR_TIP_BOOST in 1.5f..2.3f)
+        assertTrue("应包含远景 180 列微丝层", src.contains("180.0") && src.contains("farStratum"))
+        assertTrue("应包含中景 95 列主力彩针层", src.contains("95.0") && src.contains("midStratum"))
+        assertTrue("应包含前景 42 列高亮主丝层", src.contains("42.0") && src.contains("nearStratum"))
 
-        // 2. 三层视差深度（远景 ~260 列 / 中景 ~136 列 / 前景 ~68 列且针尖 1.28x 真实原图光能）
-        assertEquals(260f, PhotoDissolveRebuildShader.FAR_STRATUM_COLUMNS, 0.001f)
-        assertEquals(136f, PhotoDissolveRebuildShader.MID_STRATUM_COLUMNS, 0.001f)
-        assertEquals(68f, PhotoDissolveRebuildShader.NEAR_STRATUM_COLUMNS, 0.001f)
-        assertEquals(1.28f, PhotoDissolveRebuildShader.NEAR_SPECULAR_TIP_BOOST, 0.001f)
-        assertTrue("应包含远景 260 列微丝层", src.contains("260.0") && src.contains("farStratum"))
-        assertTrue("应包含中景 136 列主针层", src.contains("136.0") && src.contains("midStratum"))
-        assertTrue("应包含前景 68 列 1.28x 精锐光针层", src.contains("68.0") && src.contains("1.28") && src.contains("nearStratum"))
+        // 2. 底部光学汇聚光核与暗背景放射微芒
+        assertTrue("必须定义底部光核与放射微芒函数 evalBottomOpticalCoreAndRays", src.contains("float3 evalBottomOpticalCoreAndRays("))
+        assertTrue("必须包含亮白椭圆核心与香槟金内晕", src.contains("whiteCore") && src.contains("champagneHalo"))
+        assertTrue("必须包含左右微分离 RGB 棱镜光斑", src.contains("prismLeftCyan") && src.contains("prismRightWarm"))
 
-        // 3. 柔和微曲流场（振幅 <= 0.012 且定格归零）
-        assertTrue(
-            "柔和微曲流场最大振幅必须严格 <= 0.012",
-            PhotoDissolveRebuildShader.MAX_SILK_CURVATURE_AMPLITUDE <= 0.012f,
-        )
-        assertTrue("应包含柔和微曲流场 silkCurveAmp 与 silkUv", src.contains("silkCurveAmp") && src.contains("silkUv"))
-
-        // 4. 真实照片 1:1 原位光学结晶波与能量守恒融合
+        // 3. 璀璨 4-7px 像素晶格结晶前沿 + 真实照片 1:1 原位采样 + easeOutCubic 收束
         assertTrue("必须定义原位结晶波函数 revealWave", src.contains("float revealWave(float x, float p)"))
+        assertTrue("必须包含 4-7px 像素晶格结晶前沿 mosaicCellPx 与 crystalFrontSparkle", src.contains("mosaicCellPx") && src.contains("crystalFrontSparkle"))
         assertTrue("真实原图必须在精确原位 fragCoord 零位移采样", src.contains("uContent.eval(min(fragCoord, res - float2(1.0)))"))
-        assertTrue("必须使用能量守恒 screenBlend 柔和融合防过曝", src.contains("float3 screenBlend("))
+        assertTrue("必须使用柔和 HDR screenBlend 融合防过曝", src.contains("float3 screenBlend("))
         assertTrue("第三段定格必须使用 easeOutCubic 温柔减速收束", src.contains("settleEaseOutCubic"))
     }
 
@@ -98,7 +94,7 @@ class PhotoDissolveRebuildShaderContractTest {
         assertTrue("必须严格输出 Premultiplied Alpha", src.contains("premulRgb"))
         assertTrue("必须保留 0.018 TPDF OLED 暗部微抖动", src.contains("0.018"))
 
-        // 2. 严禁残留胶片带、齿孔、体积光束、散景、色散、彩虹或琥珀染色
+        // 2. 严禁残留 35mm 胶片带、齿孔、体积光束、散景或暗房显影洗印杂质
         val forbiddenKeywords = listOf(
             "sprocket",
             "filmstrip",
@@ -107,14 +103,12 @@ class PhotoDissolveRebuildShaderContractTest {
             "bokeh",
             "sdhexagon",
             "sdroundedbox",
-            "chromatic",
             "rainbow",
-            "amber",
             "developwash",
             "halidegrain",
         )
         for (keyword in forbiddenKeywords) {
-            assertFalse("纯净像素针瀑布严禁残留 $keyword", lowerSrc.contains(keyword))
+            assertFalse("纯净像素针漏斗严禁残留 $keyword", lowerSrc.contains(keyword))
         }
     }
 
@@ -122,15 +116,15 @@ class PhotoDissolveRebuildShaderContractTest {
     fun publicApiAndMathematicalContractsStayCompatibleAndMonotonic() {
         val shader = PhotoDissolveRebuildShader
 
-        // 1. 时长与分界常量兼容
-        assertEquals(1350, shader.TOTAL_DURATION_MS)
+        // 1. 1650ms 黄金显影时长与分界常量兼容
+        assertEquals(1650, shader.TOTAL_DURATION_MS)
         assertEquals(0.22f, shader.STAGE1_END_PROGRESS, 0.0001f)
         assertEquals(0.78f, shader.STAGE2_END_PROGRESS, 0.0001f)
         assertEquals(0.001f, shader.IDLE_START_THRESHOLD, 0.0001f)
         assertEquals(0.995f, shader.COMPLETION_ZERO_THRESHOLD, 0.0001f)
         assertEquals(0.018f, shader.OLED_TPDF_DITHER_AMPLITUDE, 0.0001f)
 
-        // 2. 首尾零开销跳过与外围光晕恒归零
+        // 2. 首尾零开销跳过与画框外围光晕恒归零
         assertTrue(shader.shouldSkipEffect(0f))
         assertTrue(shader.shouldSkipEffect(0.001f))
         assertFalse(shader.shouldSkipEffect(0.15f))
