@@ -102,11 +102,8 @@ import com.lifecamera.app.data.PendingExhibitDeletion
 import com.lifecamera.app.data.PhotoAmbientColorExtractor
 import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.PhotoStorage
-import com.lifecamera.app.shaders.PhotoAmbientAuraShader
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
-import com.lifecamera.app.shaders.museumSpotlightBackground
-import com.lifecamera.app.shaders.photoAmbientAuraOverlay
-import com.lifecamera.app.shaders.starlightHeadlinerBackground
+import com.lifecamera.app.shaders.museumMicroCementWallBackground
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.album.DarkroomFilmRailHandleVisual
@@ -129,15 +126,15 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * 纯黑劳斯莱斯星空顶 + 照片主色环境光晕 + 3D 立体叠放扇形照片卡组主空间（全 App 零底部导航栏）：
- * - 背景：AGSL `StarlightHeadlinerShader`（`#010102` 纯黑劳斯莱斯星空顶 + 顶栏星点安全遮罩）
- *   叠合 `PhotoAmbientAuraShader`（随当前焦点照片主色平滑流动呼吸的柔雾环境光晕）；
+ * 当代摄影美术馆深炭灰微水泥展墙 + 顶部轨道射灯 + 3D 立体叠放扇形照片卡组主空间（全 App 零底部导航栏）：
+ * - 背景：AGSL `MuseumMicroCementWallShader`（深炭灰 `#141517` ~ `#1B1C1F` PBR 解析法线微水泥展墙 +
+ *   顶部 3600K 暖白博物馆轨道射灯 + 经 OKLab 物理衰减 `<= 12%` 的焦点照片主色墙面自然漫反射）；
  * - 顶部栏区：
- *   - 顶部居中：极简星银「下拉拍一张～」拉手，支持点击或向下拖拽 1:1 跟手无缝唤起迷你朱红 Pico Cam
+ *   - 顶部居中：极简拉手，支持点击或向下拖拽 1:1 跟手唤起暗房底片库
  *   - 左上：「人生相机」标识与清透状态副标（顶栏极度纯净，零冗余按钮）
- * - 底部安全区上方：极简暗房胶片光轨把手，支持上滑或轻触呼出「暗房接触印相抽屉」导入本地相册照片
- * - 中央展品区：3D 立体叠放扇形照片卡组（`PhotoDeckPhysics`，对标 Retro / Cosmos / Not Boring Vibes）
- *   - 画框外底边正下方 10.dp 居中呈现克制 7 级稀有度微色点（画框内零遮挡）；
+ * - 底部安全区上方：极简手势光轨把手，支持上滑或轻触唤起迷你朱红 Pico Cam
+ * - 中央展品区：3D 立体叠放扇形照片卡组（`PhotoDeckPhysics`），背后挂载贴墙 AO 接触影 + 柔焦投射影
+ *   - 画框外底边正下方 10.dp 居中呈现克制 7 级稀有度微色点（画框下方严格零文字）；
  *   - 抽屉升起时中央 3D 画框柔和微缩退让（`scale 1.0 -> 0.94`）。
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -175,8 +172,8 @@ fun MuseumGalleryScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
 
-    // 连续时间轴驱动劳斯莱斯星空顶光纤星点微呼吸与氛围光：按热状态与省电预算自动节流，
-    // THERMAL_GUARD 下不启帧循环，保持静谧恒亮静态星海、零每帧重绘开销。
+    // 连续时间轴驱动像素针显影、空态克制呼吸引导与稀有度微光点：按热状态与省电预算自动节流，
+    // THERMAL_GUARD 下不启帧循环，保持静态深炭灰微水泥展墙零每帧重绘开销。
     var timeSeconds by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(
         craftRenderBudget.tier,
@@ -421,46 +418,44 @@ fun MuseumGalleryScreen(
         }
     }
 
-    // 3D 照片卡组滑动视差漂移与速度滞后平滑传递给光色氛围层（克制幅度，remember 缓存弹簧零分配）
+    // 3D 照片卡组滑动视差微移平滑传递给微水泥展墙（克制幅度，remember 缓存弹簧零分配）
     val rawDeckParallaxDelta = if (memories.size <= 1) {
         (singleOverscrollX.value / 22f) * 0.28f
     } else {
         scrollPosition.value - safeIndex.toFloat()
     }
-    val auraParallaxSpring = remember {
+    val wallSwipeParallaxSpring = remember {
         spring<Float>(dampingRatio = 0.86f, stiffness = 210f)
     }
-    val auraVelocitySpring = remember {
-        spring<Float>(dampingRatio = 0.88f, stiffness = 180f)
-    }
-    val targetAuraParallax = if (craftRenderBudget.enableAmbientAuraMotion) {
+    val targetWallSwipeOffset = if (craftRenderBudget.enableAmbientAuraMotion) {
         (
-            PhotoAmbientAuraShader.computeClampedParallaxOffset(rawDeckParallaxDelta) * 0.72f +
-                blendedAuraFrame.parallaxShiftX * 2.0f
-            ).coerceIn(
-            -PhotoAmbientAuraShader.MAX_PARALLAX_OFFSET,
-            PhotoAmbientAuraShader.MAX_PARALLAX_OFFSET,
+            MuseumWallLightingContract.computeClampedWallSwipeOffset(rawDeckParallaxDelta) * 0.78f +
+                blendedAuraFrame.parallaxShiftX * 1.4f
+            ).coerceIn(-1f, 1f)
+    } else {
+        0f
+    }
+    val smoothWallSwipeOffset by animateFloatAsState(
+        targetValue = targetWallSwipeOffset,
+        animationSpec = wallSwipeParallaxSpring,
+        label = "micro_cement_wall_swipe_offset",
+    )
+
+    // 当前焦点照片主色经 OKLab 低饱和度物理衰减（严格 <= 12%），柔和浸润微水泥受光墙面，替代虚幻霓虹光晕
+    val wallPhotoBounceTint = remember(
+        memories.isEmpty(),
+        blendedAuraFrame.palette.primaryArgb,
+        activeDevelopGlow,
+    ) {
+        MuseumWallLightingContract.computeWallPhotoBounceTint(
+            photoDominantArgb = if (memories.isEmpty()) null else blendedAuraFrame.palette.primaryArgb,
+            hasPhoto = memories.isNotEmpty(),
+            maxBounceRatio = (
+                MuseumWallLightingContract.DEFAULT_WALL_BOUNCE_RATIO + activeDevelopGlow * 0.025f
+                ).coerceAtMost(MuseumWallLightingContract.MAX_WALL_BOUNCE_RATIO),
         )
-    } else {
-        0f
     }
-    val smoothAuraParallaxOffset by animateFloatAsState(
-        targetValue = targetAuraParallax,
-        animationSpec = auraParallaxSpring,
-        label = "ambient_aura_parallax_offset",
-    )
-    val rawAuraSwipeVelocity = if (!craftRenderBudget.enableAmbientAuraMotion) {
-        0f
-    } else if (isHorizontalDragging) {
-        deckDragVelocitySlotsPerSec
-    } else {
-        scrollPosition.velocity
-    }
-    val smoothAuraSwipeVelocity by animateFloatAsState(
-        targetValue = PhotoAmbientAuraShader.computeClampedSwipeVelocity(rawAuraSwipeVelocity),
-        animationSpec = auraVelocitySpring,
-        label = "ambient_aura_swipe_velocity",
-    )
+    val isWallThermalGuard = !craftRenderBudget.enableGyroParallax
 
     BoxWithConstraints(
         modifier = modifier
@@ -468,30 +463,15 @@ fun MuseumGalleryScreen(
             .onGloballyPositioned { coords ->
                 rootTopYInRoot = coords.positionInRoot().y
             }
-            .starlightHeadlinerBackground(
-                timeSeconds = timeSeconds,
-                tiltX = tiltX,
-                tiltY = tiltY,
+            // 当代摄影美术馆深炭灰微水泥展墙 + 顶部 3600K 轨道射灯 + 照片主色 <= 12% 自然漫反射（已彻底移除星空顶）
+            .museumMicroCementWallBackground(
+                gyroTiltX = tiltX,
+                gyroTiltY = tiltY,
+                swipeOffset = smoothWallSwipeOffset,
+                photoBounceTint = wallPhotoBounceTint,
                 dimAmount = dimAmount,
-                developGlow = activeDevelopGlow,
-            )
-            // 照片主色环境光晕视差散射层（OKLab 实时拖拽三点插值，叠于纯黑劳斯莱斯星空顶之上、3D 扇形照片卡组之下，y < 0.24 严格归零）
-            .photoAmbientAuraOverlay(
-                timeSeconds = if (craftRenderBudget.enableAmbientAuraMotion) timeSeconds else 0f,
-                primaryColor = blendedAuraFrame.palette.primaryColor,
-                secondaryColor = blendedAuraFrame.palette.secondaryColor,
-                accentColor = blendedAuraFrame.palette.accentColor,
-                tiltX = if (craftRenderBudget.enableGyroParallax) tiltX else 0f,
-                tiltY = if (craftRenderBudget.enableGyroParallax) tiltY else 0f,
-                dimAmount = dimAmount,
-                developGlow = activeDevelopGlow,
-                auraIntensity = if (memories.isEmpty()) {
-                    AmbientAuraInterpolationContract.EMPTY_GALLERY_BREATHING_INTENSITY
-                } else {
-                    blendedAuraFrame.breathingIntensity
-                },
-                parallaxOffset = smoothAuraParallaxOffset,
-                swipeVelocity = smoothAuraSwipeVelocity,
+                spotlightIntensity = if (memories.isEmpty()) 1.06f else 1.0f,
+                isThermalGuard = isWallThermalGuard,
             )
             // 三向手势物理方向仲裁（Initial 通道，带死区与夹角滞回，锁轴后同周期绝不串台）：
             // - 位移未超过 touchSlop 或尚处滞回灰区绝不消费事件，确保中央画框/铭牌/拉手 100% 灵敏点击；
@@ -680,19 +660,6 @@ fun MuseumGalleryScreen(
                 photoAspectRatio = GalleryEmptyStateContract.FRAME_ASPECT_RATIO,
             )
         }
-        // 空态星海展厅顶置体积聚光灯（叠于纯黑劳斯莱斯星空顶之上，remember 缓存零每帧分配）
-        if (memories.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .museumSpotlightBackground(
-                        timeSeconds = timeSeconds,
-                        tiltX = tiltX,
-                        tiltY = tiltY,
-                        dimAmount = dimAmount,
-                    ),
-            )
-        }
 
         // 顶栏与底栏通过 OverlayChromeAvoidanceContract 独立应用纯 graphicsLayer 避让变换（严禁 fadeIn/fadeOut/Crossfade）：
         // - 顶栏严格受限于 statusBarsPadding 之下（绝不进入系统状态栏与时钟重叠），随相机上滑在 0.08..0.42 区间丝滑收隐；
@@ -803,8 +770,8 @@ fun MuseumGalleryScreen(
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         colors = listOf(
-                                            Color(0xFF010102).copy(alpha = 0.76f),
-                                            Color(0xFF010102).copy(alpha = 0.36f),
+                                            Color(0xFF141517).copy(alpha = 0.56f),
+                                            Color(0xFF141517).copy(alpha = 0.24f),
                                             Color.Transparent,
                                         ),
                                         center = Offset(size.width * 0.44f, size.height * 0.50f),
@@ -870,14 +837,15 @@ fun MuseumGalleryScreen(
                     },
             ) {
                 if (memories.isEmpty()) {
-                    // 空展厅：私人暗房星海展台空画框微光学剪影（零假图，0.5dp 精密金属边线 + 微光学镀膜反光）
-                    MuseumEmptyStarlightStage(
+                    // 空展厅：当代摄影美术馆微水泥展墙极简空挂画位（零假图，顶部柔和轨道射灯照亮，0.5dp 精密金属边线 + 贴墙微影）
+                    MuseumEmptyGalleryWallStage(
                         timeSeconds = timeSeconds,
                         tiltX = tiltX,
                         tiltY = tiltY,
                         overscrollX = singleOverscrollX.value,
                         onOpenCamera = onTriggerPullDownCamera,
                         frameWidthDp = baseResponsiveLayout.frameWidthDp.dp,
+                        enableDynamicLight = craftRenderBudget.enableGyroParallax,
                     )
                 } else {
                     val centerSlot = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
@@ -1636,25 +1604,33 @@ private fun MuseumBrassDotPagination(
 }
 
 /**
- * 画廊空态私人暗房「星海展台」微光学空画框剪影：
+ * 当代摄影美术馆空展墙「空挂画位」极简架构剪影：
  * - 严格零内置假照片；
- * - 0.5.dp 冷银/香槟金精密金属边线 + 微光学镀膜斜向反光 + 深暗内槽微暗影 + 四角取景微角标；
+ * - 挂载于深炭灰微水泥展墙与顶部 3600K 轨道射灯之下，由 `MuseumWallLightingContract.computeFrameWallShadowSpec` 驱动贴墙微影；
+ * - 0.5.dp 暖香槟/冷银精密金属边线 + 哑光深炭内槽 + 四角建筑挂画定位角标，纯粹克制的当代摄影美术馆风格；
  * - 搭配清脆年轻的一句话邀请文案，轻触展框直接唤起相机，与上下滑动手势零冲突。
  */
 @Composable
-private fun MuseumEmptyStarlightStage(
+private fun MuseumEmptyGalleryWallStage(
     timeSeconds: Float,
     tiltX: Float,
     tiltY: Float,
     overscrollX: Float,
     onOpenCamera: () -> Unit,
     frameWidthDp: Dp? = null,
+    enableDynamicLight: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
     val breathPulse = GalleryEmptyStateContract.computeBreathingPulse(timeSeconds)
-    val clampedTiltX = tiltX.coerceIn(-1f, 1f)
-    val clampedTiltY = tiltY.coerceIn(-1f, 1f)
+    val clampedTiltX = if (enableDynamicLight) tiltX.coerceIn(-1f, 1f) else 0f
+    val clampedTiltY = if (enableDynamicLight) tiltY.coerceIn(-1f, 1f) else 0f
+    val emptyShadowSpec = MuseumWallLightingContract.computeFrameWallShadowSpec(
+        gyroTiltX = clampedTiltX,
+        gyroTiltY = clampedTiltY,
+        cardRotationYDeg = 0f,
+        enableDynamicLight = enableDynamicLight,
+    )
     val emptyWidthModifier = if (frameWidthDp != null) {
         Modifier.width(frameWidthDp)
     } else {
@@ -1669,8 +1645,8 @@ private fun MuseumEmptyStarlightStage(
             .graphicsLayer {
                 cameraDistance = 14f * density.density
                 translationX = overscrollX
-                rotationY = clampedTiltX * 2.4f
-                rotationX = -clampedTiltY * 2.0f
+                rotationY = clampedTiltX * 2.0f
+                rotationX = -clampedTiltY * 1.6f
             }
             .semantics(mergeDescendants = true) {
                 role = Role.Button
@@ -1684,61 +1660,66 @@ private fun MuseumEmptyStarlightStage(
                 detectTapGestures { onOpenCamera() }
             },
     ) {
-        // 空画框微光学镀膜剪影 + 0.5dp 冷银/香槟金精密金属边线 + 内槽微暗影
+        // 极简空挂画位 + 贴墙微影 + 0.5dp 精密金属边线 + 四角建筑挂画定位角标
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val cornerR = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+            val cornerR = CornerRadius(6.dp.toPx(), 6.dp.toPx())
             val hairlinePx = GalleryEmptyStateContract.FRAME_HAIRLINE_DP.dp.toPx()
 
-            // 1. 底部与外缘克制展台悬浮柔影
+            // 1. 随顶部轨道射灯落下的轻柔挂画位投射影与贴墙 AO
+            val castShiftX = emptyShadowSpec.castOffsetXDp.dp.toPx() * 0.65f
+            val castShiftY = emptyShadowSpec.castOffsetYDp.dp.toPx() * 0.65f
             drawRoundRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        Color(0xFF000000).copy(alpha = 0.56f),
-                        Color(0xFF000000).copy(alpha = 0.22f),
-                        Color.Transparent,
-                    ),
-                    center = Offset(w * 0.5f, h * 0.54f),
-                    radius = maxOf(w, h) * 0.68f,
+                color = Color(0xFF050608).copy(alpha = 0.34f),
+                topLeft = Offset(castShiftX - 4.dp.toPx(), castShiftY - 1.dp.toPx()),
+                size = Size(w + 8.dp.toPx(), h + 8.dp.toPx()),
+                cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
+            )
+            drawRoundRect(
+                color = Color(0xFF020204).copy(alpha = emptyShadowSpec.aoAlpha * 0.52f),
+                topLeft = Offset(
+                    emptyShadowSpec.aoOffsetXDp.dp.toPx() - 1.dp.toPx(),
+                    emptyShadowSpec.aoOffsetYDp.dp.toPx(),
                 ),
+                size = Size(w + 2.dp.toPx(), h + 2.dp.toPx()),
                 cornerRadius = cornerR,
             )
 
-            // 2. 深暗丝绒展框内腔底色（不发灰，与 #010102 星空自然融汇）
+            // 2. 深炭灰微水泥空挂画内槽底色（与 #141517 ~ #1B1C1F 展墙温润一体）
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF090B10).copy(alpha = 0.72f),
-                        Color(0xFF040508).copy(alpha = 0.80f),
-                        Color(0xFF020204).copy(alpha = 0.86f),
+                        Color(0xFF1A1B1F).copy(alpha = 0.64f),
+                        Color(0xFF151619).copy(alpha = 0.72f),
+                        Color(0xFF111215).copy(alpha = 0.78f),
                     ),
                 ),
                 cornerRadius = cornerR,
             )
 
-            // 3. 微光学镀膜斜向反光（随陀螺仪轻柔滑移，克制透明度 <= 0.08）
-            val sheenShift = clampedTiltX * w * 0.16f
+            // 3. 顶部 3600K 暖白射灯微弱掠射斜光（克制透明度 <= 0.06）
+            val sheenShift = clampedTiltX * w * 0.14f
             drawRoundRect(
                 brush = Brush.linearGradient(
                     colors = listOf(
                         Color.Transparent,
-                        Color(0xFFCDE2FF).copy(alpha = 0.048f + 0.018f * breathPulse),
-                        Color(0xFFF3DEC0).copy(alpha = 0.032f + 0.012f * breathPulse),
+                        Color(0xFFFFF1DC).copy(alpha = 0.040f + 0.014f * breathPulse),
+                        Color(0xFFDCE3EE).copy(alpha = 0.022f + 0.008f * breathPulse),
                         Color.Transparent,
                     ),
-                    start = Offset(w * 0.08f + sheenShift, 0f),
-                    end = Offset(w * 0.84f + sheenShift, h * 0.72f),
+                    start = Offset(w * 0.10f + sheenShift, 0f),
+                    end = Offset(w * 0.84f + sheenShift, h * 0.70f),
                 ),
                 cornerRadius = cornerR,
             )
 
-            // 4. 内槽微暗影（顶部与四周轻柔凹陷景深）
-            val insetShadowPx = 12.dp.toPx()
+            // 4. 顶缘柔暗内槽景深
+            val insetShadowPx = 10.dp.toPx()
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF000000).copy(alpha = 0.52f),
+                        Color(0xFF000000).copy(alpha = 0.36f),
                         Color.Transparent,
                     ),
                     startY = 0f,
@@ -1747,31 +1728,31 @@ private fun MuseumEmptyStarlightStage(
                 cornerRadius = cornerR,
             )
 
-            // 5. 0.5dp 精密冷银/香槟金金属边线（随陀螺仪掠射微亮）
+            // 5. 0.5dp 精密香槟暖金/哑光银建筑边线（呼应顶部 3600K 轨道射灯）
             drawRoundRect(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color(0xFFDCE4F4).copy(alpha = 0.52f + 0.16f * breathPulse),
-                        Color(0xFFE6CFA8).copy(alpha = 0.44f + 0.14f * breathPulse),
-                        Color(0xFF474E5E).copy(alpha = 0.34f),
-                        Color(0xFFC6D2E6).copy(alpha = 0.42f),
+                        Color(0xFFE8D8BE).copy(alpha = 0.48f + 0.14f * breathPulse),
+                        Color(0xFFC8CED8).copy(alpha = 0.36f + 0.10f * breathPulse),
+                        Color(0xFF474A52).copy(alpha = 0.32f),
+                        Color(0xFFD5C7B0).copy(alpha = 0.38f),
                     ),
-                    start = Offset(w * (0.10f + clampedTiltX * 0.12f), 0f),
-                    end = Offset(w * (0.92f + clampedTiltX * 0.12f), h),
+                    start = Offset(w * (0.12f + clampedTiltX * 0.10f), 0f),
+                    end = Offset(w * (0.90f + clampedTiltX * 0.10f), h),
                 ),
                 cornerRadius = cornerR,
                 style = Stroke(width = hairlinePx),
             )
 
-            // 6. 内嵌无酸装裱槽细线与四角微取景角标
+            // 6. 内嵌装裱槽细线与四角建筑挂画定位角标
             val matInset = 14.dp.toPx()
             val innerSize = Size(
                 (w - matInset * 2f).coerceAtLeast(1f),
                 (h - matInset * 2f).coerceAtLeast(1f),
             )
-            val innerR = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+            val innerR = CornerRadius(3.dp.toPx(), 3.dp.toPx())
             drawRoundRect(
-                color = Color(0xFFE6CFA8).copy(alpha = 0.14f + 0.05f * breathPulse),
+                color = Color(0xFFE6CFA8).copy(alpha = 0.15f + 0.04f * breathPulse),
                 topLeft = Offset(matInset, matInset),
                 size = innerSize,
                 cornerRadius = innerR,
@@ -1780,7 +1761,7 @@ private fun MuseumEmptyStarlightStage(
 
             val tickLen = 7.dp.toPx()
             val tickStroke = 0.75.dp.toPx()
-            val tickColor = Color(0xFFDCE4F4).copy(alpha = 0.42f + 0.14f * breathPulse)
+            val tickColor = Color(0xFFE6D8C2).copy(alpha = 0.42f + 0.12f * breathPulse)
             val left = matInset
             val top = matInset
             val right = w - matInset
@@ -1993,7 +1974,7 @@ internal object GalleryEmptyStateContract {
     const val SUBTITLE_TEXT: String = "轻点展框或上滑开启相机"
     const val TOP_GUIDE_TEXT: String = "下拉打开暗房底片库"
     const val BOTTOM_GUIDE_A11Y_DESCRIPTION: String = "开启相机，上滑或点击拍照"
-    const val STAGE_CODE_LABEL: String = "STARLIGHT GALLERY · 00"
+    const val STAGE_CODE_LABEL: String = "CONTEMPORARY GALLERY · 00"
 
     /** 返回画廊空态全部展示文案列表，用于自动化红线扫描。 */
     fun allEmptyStateTexts(): List<String> = listOf(
