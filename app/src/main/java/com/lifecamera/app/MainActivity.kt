@@ -102,6 +102,7 @@ import com.lifecamera.app.ui.museum.MuseumGalleryScreen
 import com.lifecamera.app.ui.museum.PixelNeedleDevelopChoreographyContract
 import com.lifecamera.app.ui.museum.MuseumResponsiveLayoutContract
 import com.lifecamera.app.ui.museum.MuseumStorageGuardCapsuleHost
+import com.lifecamera.app.ui.perf.AppColdStartAndMemoryPressureContract
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.perf.SystemThermalObserver
 import com.lifecamera.app.ui.state.LifeCameraRootState
@@ -353,7 +354,11 @@ fun LifeCameraRoot() {
             }
             @Suppress("DEPRECATION")
             override fun onTrimMemory(level: Int) {
-                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+                val plan = AppColdStartAndMemoryPressureContract.computeMemoryTrimActionPlan(
+                    trimLevel = level,
+                    isAppForeground = isAppForeground,
+                )
+                if (plan.shouldForceReleaseCameraSession) {
                     cameraSession.forceImmediateRelease(CameraReleaseTrigger.LOW_MEMORY)
                 }
             }
@@ -451,7 +456,7 @@ fun LifeCameraRoot() {
     LaunchedEffect(cameraSession, isAppForeground, cameraSession.hasCameraPermission) {
         if (!isAppForeground || !cameraSession.hasCameraPermission) return@LaunchedEffect
         withFrameNanos { }
-        delay(180L)
+        delay(AppColdStartAndMemoryPressureContract.CAMERA_PREWARM_POST_FRAME_DELAY_MS)
         if (isAppForeground && cameraSession.hasCameraPermission) {
             cameraSession.prewarmProviderAsync(
                 context = context,
@@ -535,7 +540,7 @@ fun LifeCameraRoot() {
         }
         // 首屏图库加载稳定后延迟轻量触发一次孤立照片静默清扫，绝不阻塞冷启动首帧
         launch {
-            delay(2500L)
+            delay(AppColdStartAndMemoryPressureContract.ORPHAN_SWEEP_POST_FRAME_DELAY_MS)
             val referencedPaths = store.memories.map { it.photoPath }.toSet()
             val pendingPaths = setOfNotNull(pendingDeletion?.photoPath)
             PhotoStorage.sweepOrphanPhotoFiles(

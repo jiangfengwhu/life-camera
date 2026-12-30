@@ -463,7 +463,17 @@ fun MuseumExhibitDetailScreen(
         committedTextNotes = undoStack.currentTextNotes
         dirtyRevision = 0
         lastSavedRevision = 0
+        PaperJournalStorage.markDraftClean(record.id)
         journalLoaded = true
+    }
+
+    // 同步未落盘脏草稿保护标记，确保低内存压力裁剪 LRU 缓存时绝不误伤正在编辑中的手账草稿
+    LaunchedEffect(record.id, dirtyRevision, lastSavedRevision, journalLoaded) {
+        if (journalLoaded && dirtyRevision != lastSavedRevision) {
+            PaperJournalStorage.markDraftDirty(record.id)
+        } else {
+            PaperJournalStorage.markDraftClean(record.id)
+        }
     }
 
     // 创作后 350ms 静默防抖异步原子持久化（经由 PaperJournalAutosavePolicySpec 统一评估）
@@ -486,6 +496,7 @@ fun MuseumExhibitDetailScreen(
         )
         if (PaperJournalStorage.saveDocument(context, doc)) {
             lastSavedRevision = decision.revisionToPersist
+            PaperJournalStorage.markDraftClean(record.id)
         }
     }
 
