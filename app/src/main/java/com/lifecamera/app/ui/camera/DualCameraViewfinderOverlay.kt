@@ -472,7 +472,7 @@ internal fun DualSecondaryPipWindow(
 
     val offsetX = remember { Animatable(targetX) }
     val offsetY = remember { Animatable(targetY) }
-    val swapPulseAnim = remember { Animatable(1f) }
+    val swapProgressAnim = remember { Animatable(1f) }
     var isDragging by remember { mutableStateOf(false) }
     var targetElevationScale by remember { mutableFloatStateOf(DualPipPhysicsContract.REST_ELEVATION_SCALE) }
     var targetTiltXDeg by remember { mutableFloatStateOf(0f) }
@@ -553,11 +553,11 @@ internal fun DualSecondaryPipWindow(
         }
     }
 
-    // 主副互换时触发物理弹簧过渡（dampingRatio = 0.78f, stiffness = 420f，零 fadeIn/fadeOut）
+    // 主副互换时触发物理弹簧呼吸回弹（dampingRatio = 0.78f, stiffness = 420f，零淡入淡出）
     LaunchedEffect(swapGeneration) {
         if (swapGeneration > 0) {
-            swapPulseAnim.snapTo(0.86f)
-            swapPulseAnim.animateTo(
+            swapProgressAnim.snapTo(0f)
+            swapProgressAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
                     dampingRatio = DualCameraContract.SWAP_SPRING_DAMPING,
@@ -606,7 +606,8 @@ internal fun DualSecondaryPipWindow(
                 onPipBoundsInRootChanged(coords.boundsInRoot())
             }
             .graphicsLayer {
-                val s = dragScale * swapPulseAnim.value
+                val swapSpec = DualSplitScreenCraftContract.evaluateSwapAnimation(swapProgressAnim.value)
+                val s = dragScale * swapSpec.scaleDip
                 scaleX = s
                 scaleY = s
                 rotationX = animatedTiltXDeg
@@ -859,8 +860,10 @@ internal fun DualSecondaryPipWindow(
 }
 
 /**
- * 分屏模式下居中于 1.dp 阳极氧化暗金/黑曜石隔断条的精密微凹金属互换圆钮（`⇅` / `⇄`）：
- * - 径向微凹暗黑金属腔底 + `0.5.dp` 上沿冷白高光 + 柔和微投影 + 利落矢量互换箭头。
+ * 分屏模式下居中于 1.dp 精密金属倒角隔断条的微凹金属互换圆钮（`⇅` / `⇄`）：
+ * - 外层保留 `>= 48.dp` 隐形触控热区，内层 `32.dp` 径向微凹暗黑金属腔底 + `0.5.dp` 上沿冷白高光 + 利落矢量互换箭头；
+ * - 互换瞬间由 `DualSplitScreenCraftContract.evaluateSwapAnimation` 驱动顺时针 `0° -> 180°` 物理弹簧旋转与呼吸回弹，联动 `TactileEngine` 机械咔哒声与触觉反馈；
+ * - 中文 TalkBack 语义明确播报当前主副画面位置。
  */
 @Composable
 internal fun DualSplitDividerSwapButton(
@@ -868,9 +871,23 @@ internal fun DualSplitDividerSwapButton(
     tactile: TactileEngine,
     onSwap: () -> Unit,
     modifier: Modifier = Modifier,
+    primaryIsBack: Boolean = true,
+    swapProgressProvider: () -> Float = { 1f },
+    dividerSpec: SplitDividerSpec = DualSplitScreenCraftContract.resolveSplitDividerSpec(
+        if (isHorizontalSplit) DualLayoutShape.SPLIT_HORIZONTAL else DualLayoutShape.SPLIT_VERTICAL,
+    ),
 ) {
     val pressAnim = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
+    val a11yDescription = DualSplitScreenCraftContract.buildSplitSwapAccessibilityDescription(
+        isVerticalSplit = !isHorizontalSplit,
+        primaryIsBack = primaryIsBack,
+    )
+    val a11yState = if (isHorizontalSplit) {
+        if (primaryIsBack) "当前左侧为后置主摄" else "当前左侧为前置镜头"
+    } else {
+        if (primaryIsBack) "当前上方为后置主摄" else "当前上方为前置镜头"
+    }
 
     // 外层 48dp 隐形热区包裹 32dp 精密金属互换圆钮
     Box(
@@ -879,24 +896,22 @@ internal fun DualSplitDividerSwapButton(
             .minimumInteractiveComponentSize()
             .semantics(mergeDescendants = true) {
                 role = Role.Button
-                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
-                    controlName = "分屏镜头互换",
-                    stateLabel = if (isHorizontalSplit) "左右分屏" else "上下分屏",
-                )
-                onClick(label = "互换主副镜头") {
-                    tactile.playKnurledWheelTick(0.56f)
+                contentDescription = a11yDescription
+                stateDescription = a11yState
+                onClick(label = "互换前后画面") {
+                    tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.62f)
                     onSwap()
                     true
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(isHorizontalSplit, primaryIsBack) {
                 detectTapGestures(
                     onPress = {
                         scope.launch { pressAnim.animateTo(1f, spring(dampingRatio = 0.76f, stiffness = 900f)) }
                         val released = tryAwaitRelease()
                         scope.launch { pressAnim.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 620f)) }
                         if (released) {
-                            tactile.playKnurledWheelTick(0.56f)
+                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.62f)
                             onSwap()
                         }
                     },
@@ -906,15 +921,17 @@ internal fun DualSplitDividerSwapButton(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(32.dp)
+                .size(dividerSpec.swapButtonDiameterDp.dp)
                 .graphicsLayer {
                     val p = pressAnim.value.coerceIn(0f, 1f)
-                    val s = 1f - 0.09f * p
+                    val swapSpec = DualSplitScreenCraftContract.evaluateSwapAnimation(swapProgressProvider())
+                    val s = (1f - 0.09f * p) * swapSpec.scaleDip
                     scaleX = s
                     scaleY = s
+                    rotationZ = swapSpec.rotationDegrees
                 }
                 .shadow(
-                    elevation = 6.dp,
+                    elevation = dividerSpec.swapButtonElevationDp.dp,
                     shape = CircleShape,
                     ambientColor = Color.Black.copy(alpha = 0.72f),
                     spotColor = Color.Black.copy(alpha = 0.86f),

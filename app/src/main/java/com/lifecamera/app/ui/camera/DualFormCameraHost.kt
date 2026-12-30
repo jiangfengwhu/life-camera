@@ -70,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -2372,12 +2373,50 @@ fun DualFormCameraHost(
                 val dualShape = session.dualLayoutShape
                 val isSplitVertical = isDualActive && dualShape == DualLayoutShape.SPLIT_VERTICAL
                 val isSplitHorizontal = isDualActive && dualShape == DualLayoutShape.SPLIT_HORIZONTAL
+                val primaryIsBack = !session.useFrontCamera
                 val dualGeometry = DualPipPhysicsContract.resolveShapeGeometry(
                     shape = dualShape,
                     containerAspectRatio = vfContainerWidthPx / vfContainerHeightPx,
                 )
+                val splitDividerSpec = DualSplitScreenCraftContract.resolveSplitDividerSpec(dualShape)
+                val splitSeamPx = with(localDensity) {
+                    if (splitDividerSpec.orientation == SplitDividerOrientation.NONE) {
+                        0f
+                    } else {
+                        DualCameraContract.SPLIT_OPTICAL_BAR_DP.dp.toPx()
+                    }
+                }
+                val splitAxisPx = if (isSplitVertical) vfContainerHeightPx else vfContainerWidthPx
+                val splitSeamNormalized = if (isSplitVertical || isSplitHorizontal) {
+                    splitSeamPx / splitAxisPx.coerceAtLeast(1f)
+                } else {
+                    0f
+                }
+                val (backSplitPane, frontSplitPane) = DualSplitScreenCraftContract.resolveSplitPanesNormalized(
+                    isVerticalSplit = isSplitVertical,
+                    primaryIsBack = primaryIsBack,
+                    seamNormalizedThickness = splitSeamNormalized,
+                )
+                val primarySplitPane = if (primaryIsBack) backSplitPane else frontSplitPane
+                val secondarySplitPane = if (primaryIsBack) frontSplitPane else backSplitPane
+
+                // 主副互换弹簧微动效（驱动中缝光脉冲、互换钮 180° 旋转与双窗 0.965f 呼吸回弹，零淡入淡出）
+                val dualSwapAnim = remember { Animatable(1f) }
+                LaunchedEffect(session.dualSwapGeneration) {
+                    if (session.dualSwapGeneration > 0) {
+                        dualSwapAnim.snapTo(0f)
+                        dualSwapAnim.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(
+                                dampingRatio = DualCameraContract.SWAP_SPRING_DAMPING,
+                                stiffness = DualCameraContract.SWAP_SPRING_STIFFNESS,
+                            ),
+                        )
+                    }
+                }
+
                 val animatedPrimaryWidthFraction by animateFloatAsState(
-                    targetValue = if (isSplitHorizontal) dualGeometry.widthFraction else 1f,
+                    targetValue = if (isSplitHorizontal) primarySplitPane.width else 1f,
                     animationSpec = spring(
                         dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
                         stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
@@ -2385,7 +2424,7 @@ fun DualFormCameraHost(
                     label = "dual_split_primary_w",
                 )
                 val animatedPrimaryHeightFraction by animateFloatAsState(
-                    targetValue = if (isSplitVertical) dualGeometry.heightFraction else 1f,
+                    targetValue = if (isSplitVertical) primarySplitPane.height else 1f,
                     animationSpec = spring(
                         dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
                         stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
@@ -2393,7 +2432,7 @@ fun DualFormCameraHost(
                     label = "dual_split_primary_h",
                 )
                 val animatedSplitSecondaryWidthFraction by animateFloatAsState(
-                    targetValue = if (isSplitHorizontal) dualGeometry.widthFraction else 1f,
+                    targetValue = if (isSplitHorizontal) secondarySplitPane.width else 1f,
                     animationSpec = spring(
                         dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
                         stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
@@ -2401,7 +2440,7 @@ fun DualFormCameraHost(
                     label = "dual_split_secondary_w",
                 )
                 val animatedSplitSecondaryHeightFraction by animateFloatAsState(
-                    targetValue = if (isSplitVertical) dualGeometry.heightFraction else 1f,
+                    targetValue = if (isSplitVertical) secondarySplitPane.height else 1f,
                     animationSpec = spring(
                         dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
                         stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
@@ -2468,8 +2507,9 @@ fun DualFormCameraHost(
                                         scaleX = previewScale * focusBreathing
                                         scaleY = previewScale * focusBreathing
                                     } else {
-                                        scaleX = focusBreathing
-                                        scaleY = focusBreathing
+                                        val swapDip = DualSplitScreenCraftContract.evaluateSwapAnimation(dualSwapAnim.value).scaleDip
+                                        scaleX = focusBreathing * swapDip
+                                        scaleY = focusBreathing * swapDip
                                     }
                                 },
                         )
@@ -2517,7 +2557,13 @@ fun DualFormCameraHost(
                                 .fillMaxWidth(animatedSplitSecondaryWidthFraction.coerceIn(0.1f, 1f))
                                 .fillMaxHeight()
                         }
-                        Box(modifier = secondarySplitModifier) {
+                        Box(
+                            modifier = secondarySplitModifier.graphicsLayer {
+                                val swapDip = DualSplitScreenCraftContract.evaluateSwapAnimation(dualSwapAnim.value).scaleDip
+                                scaleX = swapDip
+                                scaleY = swapDip
+                            },
+                        ) {
                             DualSecondaryPreviewContent(
                                 captureMode = session.dualCaptureMode,
                                 fallbackBitmap = session.lastSecondaryPreviewBitmap ?: liveMirrorRefBitmap,
@@ -2533,45 +2579,100 @@ fun DualFormCameraHost(
                                 },
                             )
                         }
-                        // 1.dp 精密阳极氧化暗金/黑曜石隔断条（对标 DoubleTake / AndroidLiquidGlass）
+                        // 1.dp 精密中缝金属倒角隔断条（drawWithCache 零每帧分配：#08080A 深黑底槽 + 0.5.dp 高光倒角线 + 互换微光脉冲）
+                        val seamTotalThicknessDp = (
+                            splitDividerSpec.dividerThicknessDp +
+                                splitDividerSpec.highlightLineDp +
+                                splitDividerSpec.shadowEdgeDp
+                            ).dp
                         Box(
-                            modifier = if (isSplitVertical) {
-                                Modifier
-                                    .align(Alignment.Center)
-                                    .fillMaxWidth()
-                                    .height(DualCameraContract.SPLIT_OPTICAL_BAR_DP.dp)
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            colors = listOf(
-                                                Color(0xFF141316),
-                                                Color(0xFF6B5A3E).copy(alpha = 0.78f),
-                                                Color(0xFFC2A675).copy(alpha = 0.86f),
-                                                Color(0xFF6B5A3E).copy(alpha = 0.78f),
-                                                Color(0xFF141316),
-                                            ),
-                                        ),
-                                    )
-                            } else {
-                                Modifier
-                                    .align(Alignment.Center)
-                                    .width(DualCameraContract.SPLIT_OPTICAL_BAR_DP.dp)
-                                    .fillMaxHeight()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(
-                                                Color(0xFF141316),
-                                                Color(0xFF6B5A3E).copy(alpha = 0.78f),
-                                                Color(0xFFC2A675).copy(alpha = 0.86f),
-                                                Color(0xFF6B5A3E).copy(alpha = 0.78f),
-                                                Color(0xFF141316),
-                                            ),
-                                        ),
-                                    )
+                            modifier = (
+                                if (isSplitVertical) {
+                                    Modifier
+                                        .align(Alignment.Center)
+                                        .fillMaxWidth()
+                                        .height(seamTotalThicknessDp)
+                                } else {
+                                    Modifier
+                                        .align(Alignment.Center)
+                                        .width(seamTotalThicknessDp)
+                                        .fillMaxHeight()
+                                }
+                                ).drawWithCache {
+                                val baseColor = Color(DualSplitScreenCraftContract.SEAM_BASE_COLOR_HEX)
+                                val highlightColor = Color.White.copy(
+                                    alpha = DualSplitScreenCraftContract.SEAM_HIGHLIGHT_ALPHA,
+                                )
+                                val shadowEdgeColor = Color.Black.copy(alpha = 0.38f)
+                                val highlightPx = splitDividerSpec.highlightLineDp.dp.toPx().coerceAtLeast(1f)
+                                val shadowPx = splitDividerSpec.shadowEdgeDp.dp.toPx().coerceAtLeast(1f)
+                                val anodizedColors = listOf(
+                                    Color(0xFF141316).copy(alpha = 0.20f),
+                                    Color(0xFF6B5A3E).copy(alpha = 0.62f),
+                                    Color(0xFFC2A675).copy(alpha = 0.72f),
+                                    Color(0xFF6B5A3E).copy(alpha = 0.62f),
+                                    Color(0xFF141316).copy(alpha = 0.20f),
+                                )
+                                val anodizedBrush = if (isSplitVertical) {
+                                    Brush.horizontalGradient(colors = anodizedColors)
+                                } else {
+                                    Brush.verticalGradient(colors = anodizedColors)
+                                }
+                                val pulseColors = listOf(
+                                    Color.Transparent,
+                                    Color(0xFFDCE3EE),
+                                    Color(0xFFFFD599),
+                                    Color(0xFFDCE3EE),
+                                    Color.Transparent,
+                                )
+                                val pulseBrush = if (isSplitVertical) {
+                                    Brush.horizontalGradient(colors = pulseColors)
+                                } else {
+                                    Brush.verticalGradient(colors = pulseColors)
+                                }
+                                onDrawBehind {
+                                    // 1. 深黑 #08080A 精密底槽
+                                    drawRect(color = baseColor)
+                                    // 2. 中轴克制阳极氧化金属芯
+                                    drawRect(brush = anodizedBrush, alpha = 0.55f)
+                                    // 3. 0.5.dp 顶部（上下分屏）/ 左侧（左右分屏）金属高光倒角线 + 对侧微暗装配边
+                                    if (isSplitVertical) {
+                                        drawRect(
+                                            color = highlightColor,
+                                            topLeft = Offset.Zero,
+                                            size = Size(size.width, highlightPx),
+                                        )
+                                        drawRect(
+                                            color = shadowEdgeColor,
+                                            topLeft = Offset(0f, (size.height - shadowPx).coerceAtLeast(0f)),
+                                            size = Size(size.width, shadowPx),
+                                        )
+                                    } else {
+                                        drawRect(
+                                            color = highlightColor,
+                                            topLeft = Offset.Zero,
+                                            size = Size(highlightPx, size.height),
+                                        )
+                                        drawRect(
+                                            color = shadowEdgeColor,
+                                            topLeft = Offset((size.width - shadowPx).coerceAtLeast(0f), 0f),
+                                            size = Size(shadowPx, size.height),
+                                        )
+                                    }
+                                    // 4. 互换瞬间克制 0.28f 琥珀/银灰微光脉冲（首尾严格归 0f）
+                                    val pulseAlpha = DualSplitScreenCraftContract.evaluateSwapAnimation(dualSwapAnim.value).seamPulseAlpha
+                                    if (pulseAlpha > 0.001f) {
+                                        drawRect(brush = pulseBrush, alpha = pulseAlpha)
+                                    }
+                                }
                             },
                         )
-                        // 中缝居中微型机械互换钮（⇅ / ⇄）
+                        // 中缝居中精密微凹金属互换钮（⇅ / ⇄）
                         DualSplitDividerSwapButton(
                             isHorizontalSplit = isSplitHorizontal,
+                            primaryIsBack = primaryIsBack,
+                            swapProgressProvider = { dualSwapAnim.value },
+                            dividerSpec = splitDividerSpec,
                             tactile = tactile,
                             onSwap = { session.swapDualPrimarySecondary() },
                             modifier = Modifier.align(Alignment.Center),
