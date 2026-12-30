@@ -17,6 +17,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -26,6 +27,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -37,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -72,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -101,6 +105,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -373,6 +378,15 @@ private val DateScrubberThumbIdleColor = Color(0xFFD2D8E6).copy(alpha = 0.72f)
 private val DateScrubberThumbActiveColor = ContrastTypographyContract.BrassPlaqueText
 private val DateScrubberCapsuleBg = Color(DarkroomDateScrubberContract.CAPSULE_SURFACE_ARGB).copy(alpha = 0.96f)
 private val DateScrubberCapsuleRim = ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.48f)
+private val LoupePeekSpring = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = Spring.StiffnessMediumLow,
+)
+private val LoupePreviewShape = RoundedCornerShape(10.dp)
+private val LoupeScrimBaseColor = Color(DarkroomLoupePeekContract.LOUPE_SCRIM_SURFACE_ARGB)
+private val LoupeFrameBorderColor = ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.52f)
+private val LoupeActionCapsuleBg = Color(DarkroomLoupePeekContract.LOUPE_ACTION_CAPSULE_BG_ARGB).copy(alpha = 0.96f)
+private val LoupeActionCapsuleRim = ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.54f)
 
 private fun selectionIdOf(photo: LocalAlbumPhoto): String =
     if (photo.mediaId > 0L) photo.mediaId.toString() else photo.contentUri
@@ -515,7 +529,16 @@ fun DarkroomContactSheetDrawer(
     var selectedBucketId by remember { mutableStateOf(DarkroomBucketContract.ALL_BUCKET_ID) }
     var columnCount by remember { mutableIntStateOf(3) }
     var selectionState by remember { mutableStateOf(BatchSelectionState()) }
+    var loupePeekState by remember { mutableStateOf(DarkroomLoupePeekContract.dismissPeek()) }
+    var isScrubbingDate by remember { mutableStateOf(false) }
     val isBatchImporting = batchImportProgress.isRunning
+
+    // 进入多选态或批导入进行中时，自动收回光学检片浮层，确保手势零冲突
+    LaunchedEffect(selectionState.isMultiSelectMode, isBatchImporting) {
+        if ((selectionState.isMultiSelectMode || isBatchImporting) && loupePeekState.isActive) {
+            loupePeekState = DarkroomLoupePeekContract.dismissPeek()
+        }
+    }
 
     // 多选态或批导入进行中按返回键优先退出多选 / 取消批导入，绝不直接误关抽屉
     BackHandler(enabled = selectionState.isMultiSelectMode || isBatchImporting) {
@@ -525,6 +548,12 @@ fun DarkroomContactSheetDrawer(
         } else {
             selectionState = DarkroomBatchImportContract.clearSelection()
         }
+    }
+
+    // 暗房光学放大镜检片浮层激活时，系统返回键优先丝滑收回检片浮层
+    BackHandler(enabled = loupePeekState.isActive) {
+        tactile.haptic(HapticCue.TICK)
+        loupePeekState = DarkroomLoupePeekContract.dismissPeek()
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -857,6 +886,9 @@ fun DarkroomContactSheetDrawer(
                 isBatchImporting = isBatchImporting,
                 onToggleMultiSelect = {
                     if (!isBatchImporting) {
+                        if (loupePeekState.isActive) {
+                            loupePeekState = DarkroomLoupePeekContract.dismissPeek()
+                        }
                         if (selectionState.isMultiSelectMode) {
                             tactile.haptic(HapticCue.TICK)
                             selectionState = DarkroomBatchImportContract.clearSelection()
@@ -1031,10 +1063,20 @@ fun DarkroomContactSheetDrawer(
                                         },
                                         onLongPress = {
                                             if (isBatchImporting) return@ContactSheetPhotoTile
-                                            if (!selectionState.isMultiSelectMode) {
-                                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.75f)
-                                                selectionState = DarkroomBatchImportContract.enterMultiSelectWith(photoSelectionId)
-                                            } else {
+                                            if (DarkroomLoupePeekContract.canActivatePeek(
+                                                    isMultiSelectMode = selectionState.isMultiSelectMode,
+                                                    isScrubbingDate = isScrubbingDate,
+                                                )
+                                            ) {
+                                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.68f)
+                                                loupePeekState = DarkroomLoupePeekContract.activatePeek(
+                                                    photoId = photo.mediaId,
+                                                    uriString = photo.contentUri,
+                                                    widthPx = photo.width,
+                                                    heightPx = photo.height,
+                                                    dateTakenEpochSec = photo.dateTakenMillis / 1000L,
+                                                )
+                                            } else if (selectionState.isMultiSelectMode) {
                                                 val next = DarkroomBatchImportContract.toggleSelection(
                                                     state = selectionState,
                                                     mediaId = photoSelectionId,
@@ -1086,6 +1128,12 @@ fun DarkroomContactSheetDrawer(
                             totalGridItems = gridItemTimestampsEpochSec.size,
                             dateAnchors = dateAnchors,
                             tactile = tactile,
+                            onScrubbingStateChanged = { scrubbing ->
+                                isScrubbingDate = scrubbing
+                                if (scrubbing && loupePeekState.isActive) {
+                                    loupePeekState = DarkroomLoupePeekContract.dismissPeek()
+                                }
+                            },
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
                                 .fillMaxHeight()
@@ -1132,6 +1180,32 @@ fun DarkroomContactSheetDrawer(
                 DarkroomFilmRailHandleVisual()
             }
         }
+
+        // 长按无侵入式暗房光学放大镜检片浮层（纯黑磨砂 + 原比例未裁切高清预览 + 单行 tnum 元信息 + 唯一「选入画廊」微胶囊）
+        DarkroomLoupePeekOverlay(
+            peekState = loupePeekState,
+            safeTopDp = safeArea.topDp,
+            safeBottomDp = safeArea.bottomDp,
+            onDismiss = {
+                tactile.haptic(HapticCue.TICK)
+                loupePeekState = DarkroomLoupePeekContract.dismissPeek()
+            },
+            onSelectIntoGallery = { activeState ->
+                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
+                loupePeekState = DarkroomLoupePeekContract.dismissPeek()
+                val matchedPhoto = photos.firstOrNull {
+                    (activeState.photoId > 0L && it.mediaId == activeState.photoId) ||
+                        it.contentUri == activeState.uriString
+                }
+                val resolvedDateTakenMillis = when {
+                    matchedPhoto != null -> matchedPhoto.dateTakenMillis
+                    activeState.dateTakenEpochSec > 0L -> activeState.dateTakenEpochSec * 1000L
+                    else -> System.currentTimeMillis()
+                }
+                onSelectPhoto(Uri.parse(activeState.uriString), resolvedDateTakenMillis)
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -1701,7 +1775,7 @@ private fun ContactSheetPhotoTile(
             "相册底片，$dateText$bucketPart$importTag"
         } else {
             val importStatus = if (isImported) "已加入画廊" else "点击导入画廊"
-            "相册底片，$dateText$bucketPart，$importStatus"
+            "相册底片，$dateText$bucketPart，$importStatus，长按放大检片"
         }
     }
     val tileAccessibilityDesc = remember(baseAccessibilityDesc, selectionOrdinal, isMultiSelectMode) {
@@ -2090,6 +2164,7 @@ private fun DarkroomDateScrubberOverlay(
     totalGridItems: Int,
     dateAnchors: List<DarkroomDateAnchor>,
     tactile: TactileEngine,
+    onScrubbingStateChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -2117,6 +2192,11 @@ private fun DarkroomDateScrubberOverlay(
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var scrubberVisible by remember { mutableStateOf(false) }
     var trackHeightPx by remember { mutableFloatStateOf(0f) }
+    val latestOnScrubbingStateChanged by rememberUpdatedState(onScrubbingStateChanged)
+
+    LaunchedEffect(isDraggingScrubber) {
+        latestOnScrubbingStateChanged(isDraggingScrubber)
+    }
 
     val isGridScrolling by remember(gridState) {
         derivedStateOf { gridState.isScrollInProgress }
@@ -2574,6 +2654,224 @@ private fun DarkroomEmptyAlbumState(
                     fontSize = 12.5.sp,
                     letterSpacing = 0.25.sp,
                 )
+            }
+        }
+    }
+}
+
+/**
+ * 暗房长按无侵入式光学放大镜检片浮层（零 fadeIn/fadeOut/Crossfade，纯物理弹簧 `graphicsLayer` 浮起与收回）：
+ * - 纯黑磨砂暗房遮罩 + 居中未裁切原比例高清预览（`ContentScale.Fit` + `0.5.dp` 暖金微描边 + 深邃投影）；
+ * - 预览图正下方展示极克制出版级单行 `tnum` 拍摄时刻与画幅比例；
+ * - 下方提供唯一极简动作微胶囊「选入画廊」（`>= 48.dp` 触控热区、WCAG AAA 对比度），一键冲印入画廊；
+ * - 轻点纯黑磨砂背景或按系统返回键丝滑收回。
+ */
+@Composable
+private fun DarkroomLoupePeekOverlay(
+    peekState: DarkroomLoupePeekState,
+    safeTopDp: Float,
+    safeBottomDp: Float,
+    onDismiss: () -> Unit,
+    onSelectIntoGallery: (DarkroomLoupePeekState) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var lastActiveState by remember { mutableStateOf(peekState) }
+    if (peekState.isActive) {
+        lastActiveState = peekState
+    }
+
+    val revealProgress by animateFloatAsState(
+        targetValue = if (peekState.isActive) 1f else 0f,
+        animationSpec = LoupePeekSpring,
+        label = "darkroom_loupe_peek_reveal",
+    )
+    if (!peekState.isActive && revealProgress <= 0.01f) return
+    if (lastActiveState.uriString.isBlank()) return
+
+    val context = LocalContext.current
+    val activeState = lastActiveState
+    val captionText = remember(
+        activeState.dateTakenEpochSec,
+        activeState.widthPx,
+        activeState.heightPx,
+    ) {
+        DarkroomLoupePeekContract.formatDarkroomPeekCaption(
+            dateTakenEpochSec = activeState.dateTakenEpochSec,
+            widthPx = activeState.widthPx,
+            heightPx = activeState.heightPx,
+        )
+    }
+    val overlayAccessibilityDesc = remember(activeState.dateTakenEpochSec) {
+        DarkroomLoupePeekContract.formatPeekAccessibilityDescription(
+            dateTakenEpochSec = activeState.dateTakenEpochSec,
+        )
+    }
+    val actionAccessibilityDesc = remember {
+        DarkroomLoupePeekContract.formatPeekActionAccessibilityDescription()
+    }
+    val highResRequest = remember(activeState.uriString) {
+        ImageRequest.Builder(context)
+            .data(activeState.uriString)
+            .size(1440)
+            .precision(Precision.AUTOMATIC)
+            .bitmapConfig(Bitmap.Config.ARGB_8888)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.DISABLED)
+            .crossfade(false)
+            .build()
+    }
+
+    BoxWithConstraints(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .drawBehind {
+                val p = revealProgress.coerceIn(0f, 1f)
+                drawRect(LoupeScrimBaseColor.copy(alpha = 0.90f * p))
+            }
+            .semantics {
+                contentDescription = overlayAccessibilityDesc
+            }
+            .pointerInput(peekState.isActive) {
+                detectTapGestures {
+                    if (peekState.isActive) {
+                        onDismiss()
+                    }
+                }
+            },
+    ) {
+        val topPadDp = safeTopDp.coerceAtLeast(16f) + 12f
+        val bottomPadDp = safeBottomDp.coerceAtLeast(16f) + 16f
+        val bounds = remember(
+            activeState.widthPx,
+            activeState.heightPx,
+            maxWidth,
+            maxHeight,
+            topPadDp,
+            bottomPadDp,
+        ) {
+            DarkroomLoupePeekContract.computeLoupePreviewBounds(
+                photoWidthPx = activeState.widthPx,
+                photoHeightPx = activeState.heightPx,
+                containerWidthDp = maxWidth.value,
+                containerHeightDp = (maxHeight.value - topPadDp - bottomPadDp).coerceAtLeast(120f),
+            )
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = topPadDp.dp, bottom = bottomPadDp.dp)
+                .graphicsLayer {
+                    val p = revealProgress.coerceIn(0f, 1f)
+                    val s = 0.90f + 0.10f * p
+                    scaleX = s
+                    scaleY = s
+                    alpha = p
+                },
+        ) {
+            // 未裁切原比例高清暗房检片框（0.5.dp 暖金微描边 + 深邃投影）
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(
+                        width = bounds.widthDp.dp,
+                        height = bounds.heightDp.dp,
+                    )
+                    .shadow(
+                        elevation = 28.dp,
+                        shape = LoupePreviewShape,
+                        ambientColor = Color.Black,
+                        spotColor = Color.Black,
+                    )
+                    .clip(LoupePreviewShape)
+                    .background(Color(0xFF0A0B0E))
+                    .pointerInput(activeState.photoId) {
+                        detectTapGestures { /* 轻点底片本体不误关检片浮层 */ }
+                    },
+            ) {
+                AsyncImage(
+                    model = highResRequest,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .border(
+                            width = DarkroomLoupePeekContract.LOUPE_FRAME_BORDER_DP.dp,
+                            color = LoupeFrameBorderColor,
+                            shape = LoupePreviewShape,
+                        ),
+                )
+            }
+
+            if (captionText.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = captionText,
+                    color = ContrastTypographyContract.GalleryTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    style = TextStyle(
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.5.sp,
+                        letterSpacing = 0.95.sp,
+                        fontFeatureSettings = ContrastTypographyContract.TabularNumFeature,
+                    ),
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 唯一极简动作微胶囊「选入画廊」（>= 48.dp 触控热区、WCAG AAA 对比度）
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .heightIn(min = DarkroomLoupePeekContract.LOUPE_ACTION_TOUCH_MIN_DP.dp)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = actionAccessibilityDesc
+                        onClick(label = DarkroomLoupePeekContract.LOUPE_SELECT_ACTION_LABEL) {
+                            if (peekState.isActive) {
+                                onSelectIntoGallery(activeState)
+                            }
+                            true
+                        }
+                    }
+                    .pointerInput(activeState.photoId, peekState.isActive) {
+                        detectTapGestures {
+                            if (peekState.isActive) {
+                                onSelectIntoGallery(activeState)
+                            }
+                        }
+                    },
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(PillShape)
+                        .background(LoupeActionCapsuleBg)
+                        .border(0.75.dp, LoupeActionCapsuleRim, PillShape)
+                        .padding(horizontal = 24.dp, vertical = 11.dp),
+                ) {
+                    Text(
+                        text = DarkroomLoupePeekContract.LOUPE_SELECT_ACTION_LABEL,
+                        color = ContrastTypographyContract.GalleryTextPrimary,
+                        style = TextStyle(
+                            fontFamily = LifeFonts.ModernSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.5.sp,
+                            letterSpacing = 0.45.sp,
+                        ),
+                    )
+                }
             }
         }
     }
