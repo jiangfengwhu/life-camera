@@ -612,8 +612,18 @@ fun DualFormCameraHost(
         }
     }
 
-    // 形态切换或冷启动进镜时若底层尚未进入 STREAMING，拉起光学快门帘消除半帧拉伸与绿色缓冲闪烁
+    // 形态切换或冷启动进镜时若底层尚未进入 STREAMING，拉起光学快门帘消除半帧拉伸与绿色缓冲闪烁；
+    // 离开 Pro 形态（收起至 Pico 或关闭相机）时自动干净解除光学 AE/AF 锁定。
     LaunchedEffect(cameraMode) {
+        if (cameraMode != CameraFormMode.PRO_FULLSCREEN &&
+            CameraOpticalFramingCraftContract.shouldAutoUnlockOnLensOrModeChange(
+                state = session.opticalAeAfLockState,
+                cameraClosedOrCollapsed = true,
+            )
+        ) {
+            session.unlockAeAf(cancelHardwareFocus = true)
+            focusPoint = null
+        }
         if (cameraMode != CameraFormMode.CLOSED &&
             session.hasCameraPermission &&
             !session.isPreviewStreaming &&
@@ -621,6 +631,16 @@ fun DualFormCameraHost(
         ) {
             session.beginLensSwitchHandoff("${cameraMode.name}_${session.currentLensId()}")
         }
+    }
+
+    // 当切镜、切画幅或开启手动对焦外部解除 AE/AF 锁定时，同步清理残留锁定角标
+    var wasAeAfLocked by remember { mutableStateOf(false) }
+    LaunchedEffect(session.opticalAeAfLockState.isLocked) {
+        val lockedNow = session.opticalAeAfLockState.isLocked
+        if (wasAeAfLocked && !lockedNow) {
+            focusPoint = null
+        }
+        wasAeAfLocked = lockedNow
     }
 
     // 分时双摄降级模式下的实时镜像参考预演帧采样（无上次另一侧抓拍帧时保持副窗实时鲜活，零黑屏）
@@ -2651,33 +2671,62 @@ fun DualFormCameraHost(
                                     }
                                 },
                         )
-                        // PreviewView 上方透明 Compose 触摸拦截层：短按响应光学对焦/M 环，纵向拖拽 100% 透传给外层全机身二段下拉检测器
+                        // PreviewView 上方透明 Compose 触摸拦截层：短按响应光学对焦/解除锁定/M 环，Pro 长按触发光学 AE/AF 锁定，纵向拖拽 100% 透传给外层全机身二段下拉检测器
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .pointerInput(session, isProInteractive) {
-                                    detectTapGestures { offset ->
-                                        if (isProInteractive && session.isManualMode) {
-                                            // M 模式下点击取景器对焦区呼出/收起 3D 珊瑚红手动对焦环
-                                            manualFocusRingVisible = !manualFocusRingVisible
-                                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.55f)
-                                        } else {
-                                            focusPoint = offset
-                                            focusGeneration++
-                                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.45f)
-                                            previewViewRef?.let { pv ->
+                                .pointerInput(session, isProInteractive, vfContainerWidthPx, vfContainerHeightPx) {
+                                    detectTapGestures(
+                                        onLongPress = { offset ->
+                                            if (isProInteractive && !session.isManualMode) {
                                                 val w = size.width.coerceAtLeast(1).toFloat()
                                                 val h = size.height.coerceAtLeast(1).toFloat()
-                                                session.tapToFocus(
+                                                val locked = session.lockAeAf(
                                                     normalizedX = offset.x / w,
                                                     normalizedY = offset.y / h,
-                                                    meteringPointFactory = pv.meteringPointFactory,
-                                                    surfaceWidth = pv.width.coerceAtLeast(1).toFloat(),
-                                                    surfaceHeight = pv.height.coerceAtLeast(1).toFloat(),
+                                                    meteringPointFactory = previewViewRef?.meteringPointFactory,
+                                                    surfaceWidth = previewViewRef?.width?.coerceAtLeast(1)?.toFloat() ?: w,
+                                                    surfaceHeight = previewViewRef?.height?.coerceAtLeast(1)?.toFloat() ?: h,
+                                                )
+                                                focusPoint = Offset(
+                                                    x = locked.normalizedX * vfContainerWidthPx,
+                                                    y = locked.normalizedY * vfContainerHeightPx,
+                                                )
+                                                focusGeneration++
+                                                tactile.feedback(
+                                                    MechanicalSound.VELVET_LATCH,
+                                                    HapticCue.CLICK,
+                                                    volume = 0.65f,
                                                 )
                                             }
-                                        }
-                                    }
+                                        },
+                                        onTap = { offset ->
+                                            if (isProInteractive && session.opticalAeAfLockState.isLocked) {
+                                                session.unlockAeAf(cancelHardwareFocus = true)
+                                                focusPoint = null
+                                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.42f)
+                                            } else if (isProInteractive && session.isManualMode) {
+                                                // M 模式下点击取景器对焦区呼出/收起 3D 珊瑚红手动对焦环
+                                                manualFocusRingVisible = !manualFocusRingVisible
+                                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.55f)
+                                            } else {
+                                                focusPoint = offset
+                                                focusGeneration++
+                                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.45f)
+                                                previewViewRef?.let { pv ->
+                                                    val w = size.width.coerceAtLeast(1).toFloat()
+                                                    val h = size.height.coerceAtLeast(1).toFloat()
+                                                    session.tapToFocus(
+                                                        normalizedX = offset.x / w,
+                                                        normalizedY = offset.y / h,
+                                                        meteringPointFactory = pv.meteringPointFactory,
+                                                        surfaceWidth = pv.width.coerceAtLeast(1).toFloat(),
+                                                        surfaceHeight = pv.height.coerceAtLeast(1).toFloat(),
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    )
                                 },
                         )
                     }
@@ -2869,6 +2918,7 @@ fun DualFormCameraHost(
                     flashChargePulseProvider = {
                         PicoCameraPhysicsContract.computeFlashChargePulse(oliveFlashChargeElapsedMs.value)
                     },
+                    aspectRatio = session.picoAspectRatio,
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -2877,9 +2927,21 @@ fun DualFormCameraHost(
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val morphP = proExpandAnim.value.coerceIn(0f, 1f)
 
-                    // Pro 3:4 光学取景玻璃极微弱对角天光反光（alpha = 0.045f）+ 0.5.dp 内沿玻璃微高光描边
+                    // Pro 光学取景玻璃极微弱对角天光反光（alpha = 0.045f）+ 多画幅均衡光学暗角 + 0.5.dp 内沿玻璃微高光描边
                     if (morphP > 0.35f) {
                         val proGlassVis = CameraMotionTokens.segmentProgress(morphP, 0.35f, 1f)
+                        val proVignetteAlpha = CameraOpticalFramingCraftContract.aspectRatioVignetteStrength(
+                            session.proAspectRatio,
+                        ) * 0.65f * proGlassVis
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                0.00f to Color.Transparent,
+                                0.72f to Color.Transparent,
+                                1.00f to Color(0xFF040508).copy(alpha = proVignetteAlpha.coerceIn(0f, 0.18f)),
+                                center = Offset(size.width * 0.5f, size.height * 0.5f),
+                                radius = (size.maxDimension * 0.74f).coerceAtLeast(1f),
+                            ),
+                        )
                         val sheenAlpha = 0.045f * proGlassVis
                         drawRect(
                             brush = Brush.linearGradient(
@@ -2943,7 +3005,7 @@ fun DualFormCameraHost(
                     )
                 }
 
-                // Halide / Leica 级 0.75.dp 四折角光学对焦测光角标（物理弹簧锁焦 + 1200ms 平滑缩放隐退 + Pro 曝光分离微浮标，零 fadeIn/fadeOut，Pico 零提示文字）
+                // Halide / Leica 级 0.75.dp 四折角光学对焦测光角标（物理弹簧锁焦 + Pro 长按 AE/AF 锁定 0.5.dp 暖金双角标脉冲 + 1200ms 平滑缩放隐退 + Pro 曝光分离微浮标，零 fadeIn/fadeOut，Pico 零提示文字）
                 OpticalFocusReticle(
                     focusPoint = focusPoint,
                     focusGeneration = focusGeneration,
@@ -2953,6 +3015,10 @@ fun DualFormCameraHost(
                     exposureEv = session.exposureEv,
                     showEvBadge = isProInteractive && focusPoint != null && (exposureScrollActive || evCapsuleAnim.value > 0.01f),
                     evBadgeProgressProvider = { evCapsuleAnim.value },
+                    isAeAfLocked = isProInteractive && session.opticalAeAfLockState.isLocked,
+                    aeAfLockTalkBackLabel = CameraOpticalFramingCraftContract.buildAeAfLockTalkBackDescription(
+                        session.opticalAeAfLockState,
+                    ),
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -3073,6 +3139,7 @@ fun DualFormCameraHost(
                             }
                         },
                         onPipBoundsInRootChanged = { pipBoundsInRoot = it },
+                        aspectRatio = if (isProInteractive) session.proAspectRatio else session.picoAspectRatio,
                     )
                 } else if (pipBoundsInRoot != Rect.Zero) {
                     pipBoundsInRoot = Rect.Zero
@@ -3950,13 +4017,22 @@ internal fun PicoAspectRatioCapsuleButton(
                 stateDescription = aspectRatio.talkBackLabel
                 if (interactive) {
                     onClick(label = "切换画幅比例") {
-                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.7f)
+                        val pattern = CameraOpticalFramingCraftContract.aspectSwitchHapticPattern(
+                            CameraAspectRatioContract.nextRatio(aspectRatio),
+                        )
+                        tactile.playKnurledWheelTick(pattern.ratchetVelocityNormalized)
+                        tactile.feedback(
+                            MechanicalSound.DIAL_TICK,
+                            HapticCue.CLICK,
+                            volume = pattern.soundVolume,
+                            rate = pattern.soundRate,
+                        )
                         latestOnCycle()
                         true
                     }
                 }
             }
-            .pointerInput(interactive) {
+            .pointerInput(interactive, aspectRatio) {
                 if (!interactive) return@pointerInput
                 detectTapGestures(
                     onPress = {
@@ -3968,7 +4044,16 @@ internal fun PicoAspectRatioCapsuleButton(
                             pressAnim.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 620f))
                         }
                         if (released) {
-                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.7f)
+                            val pattern = CameraOpticalFramingCraftContract.aspectSwitchHapticPattern(
+                                CameraAspectRatioContract.nextRatio(aspectRatio),
+                            )
+                            tactile.playKnurledWheelTick(pattern.ratchetVelocityNormalized)
+                            tactile.feedback(
+                                MechanicalSound.DIAL_TICK,
+                                HapticCue.CLICK,
+                                volume = pattern.soundVolume,
+                                rate = pattern.soundRate,
+                            )
                             latestOnCycle()
                         }
                     },
@@ -4070,13 +4155,22 @@ internal fun ProAspectRatioToggleButton(
                 stateDescription = aspectRatio.talkBackLabel
                 if (interactive) {
                     onClick(label = "切换画幅比例") {
-                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.7f)
+                        val pattern = CameraOpticalFramingCraftContract.aspectSwitchHapticPattern(
+                            CameraAspectRatioContract.nextRatio(aspectRatio),
+                        )
+                        tactile.playKnurledWheelTick(pattern.ratchetVelocityNormalized)
+                        tactile.feedback(
+                            MechanicalSound.DIAL_TICK,
+                            HapticCue.CLICK,
+                            volume = pattern.soundVolume,
+                            rate = pattern.soundRate,
+                        )
                         latestOnCycle()
                         true
                     }
                 }
             }
-            .pointerInput(interactive) {
+            .pointerInput(interactive, aspectRatio) {
                 if (!interactive) return@pointerInput
                 detectTapGestures(
                     onPress = {
@@ -4088,7 +4182,16 @@ internal fun ProAspectRatioToggleButton(
                             pressAnim.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 620f))
                         }
                         if (released) {
-                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.7f)
+                            val pattern = CameraOpticalFramingCraftContract.aspectSwitchHapticPattern(
+                                CameraAspectRatioContract.nextRatio(aspectRatio),
+                            )
+                            tactile.playKnurledWheelTick(pattern.ratchetVelocityNormalized)
+                            tactile.feedback(
+                                MechanicalSound.DIAL_TICK,
+                                HapticCue.CLICK,
+                                volume = pattern.soundVolume,
+                                rate = pattern.soundRate,
+                            )
                             latestOnCycle()
                         }
                     },

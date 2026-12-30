@@ -717,6 +717,7 @@ internal fun PicoSapphireViewfinderOverlay(
     shutterPressProvider: () -> Float,
     flashChargePulseProvider: () -> Float,
     modifier: Modifier = Modifier,
+    aspectRatio: CameraAspectRatio = CameraAspectRatioContract.DEFAULT_PICO_RATIO,
 ) {
     val sapphireShader = remember { PicoSapphireOpticsShader.createRuntimeShaderOrNull() }
     val sapphireBrush = remember(sapphireShader) { sapphireShader?.let(::ShaderBrush) }
@@ -796,6 +797,16 @@ internal fun PicoSapphireViewfinderOverlay(
                         isShutterPressed = pressProgress > 0.15f,
                         flashChargePulse = flashChargePulseProvider(),
                     )
+                    // 随多画幅比例平衡四角暗角强度，保证 16:9 与 1:1 光学通透度一致
+                    val aspectVignetteRatio = (
+                        CameraOpticalFramingCraftContract.aspectRatioVignetteStrength(aspectRatio) /
+                            CameraOpticalFramingCraftContract.aspectRatioVignetteStrength(CameraAspectRatio.RATIO_1_1)
+                        ).coerceIn(0.75f, 1.05f)
+                    val balancedVignetteAlpha = (optics.vignetteEdgeAlpha * aspectVignetteRatio)
+                        .coerceIn(
+                            PicoSapphireOpticsContract.VIGNETTE_EDGE_ALPHA_MIN,
+                            PicoSapphireOpticsContract.VIGNETTE_EDGE_ALPHA_MAX,
+                        )
 
                     if (sapphireShader != null && sapphireBrush != null) {
                         sapphireShader.setFloatUniform("uResolution", glassW, glassH)
@@ -805,7 +816,7 @@ internal fun PicoSapphireViewfinderOverlay(
                         sapphireShader.setFloatUniform("uGlintOriginX", optics.glintOriginX)
                         sapphireShader.setFloatUniform("uGlintOriginY", optics.glintOriginY)
                         sapphireShader.setFloatUniform("uGlintAlpha", optics.glintAlpha)
-                        sapphireShader.setFloatUniform("uVignetteEdgeAlpha", optics.vignetteEdgeAlpha)
+                        sapphireShader.setFloatUniform("uVignetteEdgeAlpha", balancedVignetteAlpha)
                         sapphireShader.setFloatUniform("uInnerBevelShadowAlpha", optics.innerBevelShadowAlpha)
                         sapphireShader.setFloatUniform("uCoatingTintPhase", optics.coatingTintPhase)
                         sapphireShader.setFloatUniform("uVisibility", vis)
@@ -825,7 +836,7 @@ internal fun PicoSapphireViewfinderOverlay(
                             topLeft = glassTopLeft,
                             size = glassSize,
                             cornerRadius = glassCornerRadius,
-                            alpha = (optics.vignetteEdgeAlpha * vis).coerceIn(0f, 1f),
+                            alpha = (balancedVignetteAlpha * vis).coerceIn(0f, 1f),
                         )
                         val shadowInset = innerShadowPx * 0.5f
                         drawRoundRect(

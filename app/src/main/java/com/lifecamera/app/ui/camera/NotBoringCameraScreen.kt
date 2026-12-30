@@ -5,6 +5,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -57,8 +62,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -2322,13 +2329,36 @@ internal fun OpticalFocusReticle(
     exposureEv: Float = 0f,
     showEvBadge: Boolean = false,
     evBadgeProgressProvider: () -> Float = { 0f },
+    isAeAfLocked: Boolean = false,
+    aeAfLockTalkBackLabel: String = "",
 ) {
     val scaleAnim = remember { Animatable(0f) }
     var lastFocusGen by remember { mutableIntStateOf(-1) }
+    val effectiveAeAfLocked = isProMode && isAeAfLocked
     val reticleColor = if (isProMode) ProPalette.AmberGoldHud else Color(0xFFE6ECF5)
     val latestOnDismiss by rememberUpdatedState(onReticleDismissed)
 
-    LaunchedEffect(focusPoint, focusGeneration, evAdjustGeneration) {
+    // Pro 长按 AE/AF 锁定态：纯弹簧缩放驱动微标与 0.5.dp 暖金精密双角标脉冲（零 fadeIn/fadeOut/Crossfade）
+    val lockBadgeScale by animateFloatAsState(
+        targetValue = if (effectiveAeAfLocked && focusPoint != null) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.70f,
+            stiffness = 620f,
+        ),
+        label = "ae_af_lock_badge_scale",
+    )
+    val lockPulseTransition = rememberInfiniteTransition(label = "ae_af_lock_pulse")
+    val lockPulsePhase by lockPulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1280, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "ae_af_lock_pulse_phase",
+    )
+
+    LaunchedEffect(focusPoint, focusGeneration, evAdjustGeneration, effectiveAeAfLocked) {
         if (focusPoint != null) {
             if (focusGeneration != lastFocusGen) {
                 lastFocusGen = focusGeneration
@@ -2349,15 +2379,17 @@ internal fun OpticalFocusReticle(
                     ),
                 )
             }
-            delay(OpticalFocusReticleContract.HOLD_DURATION_MS)
-            scaleAnim.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(
-                    durationMillis = OpticalFocusReticleContract.RETRACT_DURATION_MS,
-                    easing = CameraMotionTokens.HudFadeOutEasing,
-                ),
-            )
-            latestOnDismiss()
+            if (!effectiveAeAfLocked) {
+                delay(OpticalFocusReticleContract.HOLD_DURATION_MS)
+                scaleAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = OpticalFocusReticleContract.RETRACT_DURATION_MS,
+                        easing = CameraMotionTokens.HudFadeOutEasing,
+                    ),
+                )
+                latestOnDismiss()
+            }
         } else {
             lastFocusGen = -1
             scaleAnim.snapTo(0f)
@@ -2365,7 +2397,16 @@ internal fun OpticalFocusReticle(
     }
 
     val fp = focusPoint ?: return
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .semantics {
+                if (effectiveAeAfLocked && aeAfLockTalkBackLabel.isNotBlank()) {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = aeAfLockTalkBackLabel
+                }
+            },
+    ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val currentScale = scaleAnim.value
             if (currentScale <= 0.01f) return@Canvas
@@ -2382,23 +2423,50 @@ internal fun OpticalFocusReticle(
             val shadowColor = Color(0xFF050508).copy(alpha = 0.42f)
             val shadowStroke = strokePx + 1.0.dp.toPx()
 
-            fun drawFourCorners(color: Color, width: Float) {
+            fun drawFourCornersAt(
+                l: Float,
+                t: Float,
+                r: Float,
+                b: Float,
+                cornerArm: Float,
+                color: Color,
+                width: Float,
+            ) {
                 // 左上折角
-                drawLine(color, Offset(left, top + arm), Offset(left, top), width, cap = StrokeCap.Square)
-                drawLine(color, Offset(left, top), Offset(left + arm, top), width, cap = StrokeCap.Square)
+                drawLine(color, Offset(l, t + cornerArm), Offset(l, t), width, cap = StrokeCap.Square)
+                drawLine(color, Offset(l, t), Offset(l + cornerArm, t), width, cap = StrokeCap.Square)
                 // 右上折角
-                drawLine(color, Offset(right - arm, top), Offset(right, top), width, cap = StrokeCap.Square)
-                drawLine(color, Offset(right, top), Offset(right, top + arm), width, cap = StrokeCap.Square)
+                drawLine(color, Offset(r - cornerArm, t), Offset(r, t), width, cap = StrokeCap.Square)
+                drawLine(color, Offset(r, t), Offset(r, t + cornerArm), width, cap = StrokeCap.Square)
                 // 左下折角
-                drawLine(color, Offset(left, bottom - arm), Offset(left, bottom), width, cap = StrokeCap.Square)
-                drawLine(color, Offset(left, bottom), Offset(left + arm, bottom), width, cap = StrokeCap.Square)
+                drawLine(color, Offset(l, b - cornerArm), Offset(l, b), width, cap = StrokeCap.Square)
+                drawLine(color, Offset(l, b), Offset(l + cornerArm, b), width, cap = StrokeCap.Square)
                 // 右下折角
-                drawLine(color, Offset(right - arm, bottom), Offset(right, bottom), width, cap = StrokeCap.Square)
-                drawLine(color, Offset(right, bottom), Offset(right, bottom - arm), width, cap = StrokeCap.Square)
+                drawLine(color, Offset(r - cornerArm, b), Offset(r, b), width, cap = StrokeCap.Square)
+                drawLine(color, Offset(r, b), Offset(r, b - cornerArm), width, cap = StrokeCap.Square)
             }
 
-            drawFourCorners(shadowColor, shadowStroke)
-            drawFourCorners(reticleColor, strokePx)
+            drawFourCornersAt(left, top, right, bottom, arm, shadowColor, shadowStroke)
+            drawFourCornersAt(left, top, right, bottom, arm, reticleColor, strokePx)
+
+            // Pro AE/AF 锁定态：0.5.dp 暖金精密双角标脉冲外框（仅 Pro 形态，零淡入淡出原语）
+            if (effectiveAeAfLocked) {
+                val pulseScale = 1f + CameraOpticalFramingCraftContract.AE_AF_LOCK_PULSE_MAX_SCALE_DELTA * lockPulsePhase
+                val outerGapPx = CameraOpticalFramingCraftContract.AE_AF_LOCK_OUTER_BRACKET_GAP_DP.dp.toPx() * pulseScale
+                val outerHalf = half + outerGapPx
+                val outerArm = outerHalf * 2f * (OpticalFocusReticleContract.CORNER_ARM_FRACTION * 0.88f)
+                val doubleBracketStrokePx = CameraOpticalFramingCraftContract.AE_AF_LOCK_DOUBLE_BRACKET_STROKE_DP.dp.toPx()
+                val outerColor = ProPalette.AmberGoldHud.copy(alpha = 0.62f + 0.30f * lockPulsePhase)
+                drawFourCornersAt(
+                    l = fp.x - outerHalf,
+                    t = fp.y - outerHalf,
+                    r = fp.x + outerHalf,
+                    b = fp.y + outerHalf,
+                    cornerArm = outerArm,
+                    color = outerColor,
+                    width = doubleBracketStrokePx,
+                )
+            }
 
             // 中心微测光锚点（随缩放同步收束）
             val centerCross = 2.6.dp.toPx() * currentScale.coerceAtMost(1.05f)
@@ -2416,6 +2484,49 @@ internal fun OpticalFocusReticle(
                 strokeWidth = strokePx,
                 cap = StrokeCap.Round,
             )
+        }
+
+        // Pro 专属长按 AE/AF 锁定极克制 tnum 微标（纯 graphicsLayer 弹簧缩放，零 fadeIn/fadeOut/Crossfade，Pico 严格零文字）
+        if (isProMode && lockBadgeScale > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .graphicsLayer {
+                        val reticleS = scaleAnim.value.coerceIn(0f, 1f)
+                        val s = (lockBadgeScale * reticleS).coerceIn(0f, 1.06f)
+                        scaleX = s
+                        scaleY = s
+                        val halfBoxPx = (OpticalFocusReticleContract.RETICLE_BOX_SIZE_DP * 0.5f).dp.toPx()
+                        val gapPx = 8.dp.toPx()
+                        translationX = (fp.x - size.width * 0.5f).coerceAtLeast(8.dp.toPx())
+                        val preferAbove = fp.y - halfBoxPx - size.height - gapPx
+                        translationY = if (preferAbove >= 42.dp.toPx()) {
+                            preferAbove
+                        } else {
+                            fp.y + halfBoxPx + gapPx
+                        }
+                    }
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFF06070A).copy(alpha = 0.88f))
+                    .border(
+                        CameraOpticalFramingCraftContract.AE_AF_LOCK_DOUBLE_BRACKET_STROKE_DP.dp,
+                        ProPalette.AmberGoldHud.copy(alpha = 0.86f),
+                        RoundedCornerShape(999.dp),
+                    )
+                    .padding(horizontal = 7.dp, vertical = 2.5.dp),
+            ) {
+                Text(
+                    text = CameraOpticalFramingCraftContract.AE_AF_LOCK_BADGE_LABEL,
+                    color = ProPalette.AmberGoldHud,
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.5.sp,
+                    letterSpacing = 0.4.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
 
         // Pro 专属点击对焦-曝光分离微浮标：仅 Pro 态对焦框亮起且轻转 EV 滚轮时同步弹出，纯弹簧缩放收起，Pico 严格零文字
@@ -2436,7 +2547,8 @@ internal fun OpticalFocusReticle(
                         val gapPx = 6.dp.toPx()
                         translationX = (fp.x - size.width * 0.5f).coerceAtLeast(8.dp.toPx())
                         val preferAbove = fp.y - halfBoxPx - size.height - gapPx
-                        translationY = if (preferAbove >= 42.dp.toPx()) {
+                        // 若上方已有 AE/AF 锁定微标则自动落位至对焦框下方，杜绝视觉重叠
+                        translationY = if (!effectiveAeAfLocked && preferAbove >= 42.dp.toPx()) {
                             preferAbove
                         } else {
                             fp.y + halfBoxPx + gapPx
