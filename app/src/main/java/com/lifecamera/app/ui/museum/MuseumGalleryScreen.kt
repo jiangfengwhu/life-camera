@@ -274,7 +274,7 @@ fun MuseumGalleryScreen(
     val latestOnPullUpDragEnd by rememberUpdatedState(onPullUpDragEnd)
 
     // 预提取当前焦点与左右邻卡的三点氛围色板至内存缓存，确保起手拖拽首帧即可 120fps OKLab 实时流淌过渡
-    var auraPaletteCacheRevision by remember { mutableIntStateOf(0) }
+    val auraPaletteCacheRevisionState = remember { mutableIntStateOf(0) }
     val focusedDeckIndex = if (memories.isEmpty()) {
         0
     } else {
@@ -298,52 +298,110 @@ fun MuseumGalleryScreen(
                     memoryId = record.id,
                     photoPath = record.photoPath,
                 )
-                auraPaletteCacheRevision++
+                auraPaletteCacheRevisionState.intValue++
             }
         }
     }
 
-    // 基于 OKLab 感知均匀色空间计算 3D 扇形卡组连续拖拽与松手吸附全周期的三点氛围光插值帧（零跳变、无泥灰中点）
-    val deckScrollPos = scrollPosition.value
-    val auraAnchorIndex: Int
-    val auraDragOffsetFraction: Float
-    if (memories.isEmpty()) {
-        auraAnchorIndex = 0
-        auraDragOffsetFraction = 0f
-    } else if (memories.size == 1) {
-        auraAnchorIndex = 0
-        auraDragOffsetFraction = (singleOverscrollX.value / 22f).coerceIn(-1f, 1f)
-    } else {
-        val maxIdx = memories.lastIndex
-        when {
-            deckScrollPos < 0f -> {
-                auraAnchorIndex = 0
-                auraDragOffsetFraction = deckScrollPos
-            }
-            deckScrollPos > maxIdx.toFloat() -> {
-                auraAnchorIndex = maxIdx
-                auraDragOffsetFraction = deckScrollPos - maxIdx.toFloat()
-            }
-            else -> {
-                val baseIdx = floor(deckScrollPos).toInt().coerceIn(0, maxIdx)
-                auraAnchorIndex = baseIdx
-                auraDragOffsetFraction = (deckScrollPos - baseIdx.toFloat()).coerceIn(0f, 1f)
+    // 供绘制期延迟读取的墙面 OKLab 漫反射插值数据源（零组合期高频重组）
+    val latestMemories by rememberUpdatedState(memories)
+    val latestRenderTier by rememberUpdatedState(craftRenderBudget.tier)
+    val activeDevelopGlow = remember(developingRecordId, developProgress) {
+        if (developingRecordId == null) {
+            0f
+        } else {
+            PhotoDissolveRebuildShader.computeOuterAuraHaloIntensity(developProgress)
+        }
+    }
+    // 静态焦点色板回退（仅焦点切换或缓存就绪时刷新，绝不在滑卡期间高频重组）
+    val staticAuraPair = remember(focusedRecord?.id, memories.size, auraPaletteCacheRevisionState.intValue) {
+        AmbientAuraInterpolationContract.resolveAdjacentPalettePair(
+            records = memories,
+            activeIndex = focusedDeckIndex,
+            dragOffsetFraction = 0f,
+        )
+    }
+    val blendedAuraFrame = remember(staticAuraPair) {
+        AmbientAuraInterpolationContract.blendDeckAura(
+            currentPalette = staticAuraPair.currentPalette,
+            neighborPalette = staticAuraPair.neighborPalette,
+            dragProgressFraction = staticAuraPair.dragProgressFraction,
+            dragDirectionSign = staticAuraPair.dragDirectionSign,
+        )
+    }
+    val wallPhotoBounceTint = remember(
+        memories.isEmpty(),
+        blendedAuraFrame.palette.primaryArgb,
+        activeDevelopGlow,
+    ) {
+        MuseumWallLightingContract.computeWallPhotoBounceTint(
+            photoDominantArgb = if (memories.isEmpty()) null else blendedAuraFrame.palette.primaryArgb,
+            hasPhoto = memories.isNotEmpty(),
+            maxBounceRatio = (
+                MuseumWallLightingContract.DEFAULT_WALL_BOUNCE_RATIO + activeDevelopGlow * 0.025f
+                ).coerceAtMost(MuseumWallLightingContract.MAX_WALL_BOUNCE_RATIO),
+        )
+    }
+    val latestActiveDevelopGlow by rememberUpdatedState(activeDevelopGlow)
+    val wallTintBlendProvider = remember {
+        {
+            @Suppress("UNUSED_VARIABLE")
+            val cacheRevision = auraPaletteCacheRevisionState.intValue
+            val currentMemories = latestMemories
+            val tier = latestRenderTier
+            if (currentMemories.isEmpty()) {
+                if (tier == CraftRenderTier.THERMAL_GUARD) {
+                    GalleryAmbientOpticsCohesionContract.THERMAL_GUARD_STATIC_WALL_SPEC
+                } else {
+                    GalleryAmbientOpticsCohesionContract.NEUTRAL_WARM_CHARCOAL_SPEC
+                }
+            } else {
+                val deckPos = scrollPosition.value
+                val maxIdx = currentMemories.lastIndex
+                val anchorIdx: Int
+                val neighborIdx: Int
+                val offsetFrac: Float
+                if (currentMemories.size == 1) {
+                    anchorIdx = 0
+                    neighborIdx = 0
+                    offsetFrac = 0f
+                } else if (deckPos <= 0f) {
+                    anchorIdx = 0
+                    neighborIdx = 0
+                    offsetFrac = 0f
+                } else if (deckPos >= maxIdx.toFloat()) {
+                    anchorIdx = maxIdx
+                    neighborIdx = maxIdx
+                    offsetFrac = 0f
+                } else {
+                    anchorIdx = floor(deckPos).toInt().coerceIn(0, maxIdx)
+                    neighborIdx = (anchorIdx + 1).coerceAtMost(maxIdx)
+                    offsetFrac = (deckPos - anchorIdx.toFloat()).coerceIn(0f, 1f)
+                }
+                val currentArgb = PhotoAmbientColorExtractor.getCached(currentMemories[anchorIdx].id)?.let { palette ->
+                    AmbientAuraInterpolationContract.fromPhotoAmbientPalette(palette).primaryArgb
+                }
+                val neighborArgb = if (neighborIdx == anchorIdx) {
+                    currentArgb
+                } else {
+                    PhotoAmbientColorExtractor.getCached(currentMemories[neighborIdx].id)?.let { palette ->
+                        AmbientAuraInterpolationContract.fromPhotoAmbientPalette(palette).primaryArgb
+                    }
+                }
+                val requestedWeight = (
+                    GalleryAmbientOpticsCohesionContract.DEFAULT_WALL_BOUNCE_WEIGHT +
+                        latestActiveDevelopGlow * 0.025f
+                    ).coerceAtMost(GalleryAmbientOpticsCohesionContract.MAX_WALL_BOUNCE_WEIGHT)
+                GalleryAmbientOpticsCohesionContract.computeBlendedWallTint(
+                    currentDominantArgb = currentArgb,
+                    neighborDominantArgb = neighborArgb,
+                    deckOffsetFraction = offsetFrac,
+                    renderTier = tier,
+                    requestedBounceWeight = requestedWeight,
+                )
             }
         }
     }
-    @Suppress("UNUSED_VARIABLE")
-    val auraCacheRevisionTick = auraPaletteCacheRevision
-    val adjacentAuraPair = AmbientAuraInterpolationContract.resolveAdjacentPalettePair(
-        records = memories,
-        activeIndex = auraAnchorIndex,
-        dragOffsetFraction = auraDragOffsetFraction,
-    )
-    val blendedAuraFrame = AmbientAuraInterpolationContract.blendDeckAura(
-        currentPalette = adjacentAuraPair.currentPalette,
-        neighborPalette = adjacentAuraPair.neighborPalette,
-        dragProgressFraction = adjacentAuraPair.dragProgressFraction,
-        dragDirectionSign = adjacentAuraPair.dragDirectionSign,
-    )
 
     // 外部索引变更（例如拍照新挂画至 index 0 或删除照片）时平滑同步照片卡组位置；
     // 若当前已在向同一 safeIndex 执行吸附动画（settlingTargetIndex == safeIndex），绝不抢占取消。
@@ -423,14 +481,6 @@ fun MuseumGalleryScreen(
         )
     }
 
-    val activeDevelopGlow = remember(developingRecordId, developProgress) {
-        if (developingRecordId == null) {
-            0f
-        } else {
-            PhotoDissolveRebuildShader.computeOuterAuraHaloIntensity(developProgress)
-        }
-    }
-
     // 3D 照片卡组滑动视差微移平滑传递给微水泥展墙（克制幅度，remember 缓存弹簧零分配）
     val rawDeckParallaxDelta = if (memories.size <= 1) {
         (singleOverscrollX.value / 22f) * 0.28f
@@ -441,10 +491,7 @@ fun MuseumGalleryScreen(
         spring<Float>(dampingRatio = 0.86f, stiffness = 210f)
     }
     val targetWallSwipeOffset = if (craftRenderBudget.enableAmbientAuraMotion) {
-        (
-            MuseumWallLightingContract.computeClampedWallSwipeOffset(rawDeckParallaxDelta) * 0.78f +
-                blendedAuraFrame.parallaxShiftX * 1.4f
-            ).coerceIn(-1f, 1f)
+        MuseumWallLightingContract.computeClampedWallSwipeOffset(rawDeckParallaxDelta)
     } else {
         0f
     }
@@ -453,21 +500,9 @@ fun MuseumGalleryScreen(
         animationSpec = wallSwipeParallaxSpring,
         label = "micro_cement_wall_swipe_offset",
     )
+    val latestWallSwipeOffset by rememberUpdatedState(smoothWallSwipeOffset)
+    val wallSwipeOffsetProvider = remember { { latestWallSwipeOffset } }
 
-    // 当前焦点照片主色经 OKLab 低饱和度物理衰减（严格 <= 12%），柔和浸润微水泥受光墙面，替代虚幻霓虹光晕
-    val wallPhotoBounceTint = remember(
-        memories.isEmpty(),
-        blendedAuraFrame.palette.primaryArgb,
-        activeDevelopGlow,
-    ) {
-        MuseumWallLightingContract.computeWallPhotoBounceTint(
-            photoDominantArgb = if (memories.isEmpty()) null else blendedAuraFrame.palette.primaryArgb,
-            hasPhoto = memories.isNotEmpty(),
-            maxBounceRatio = (
-                MuseumWallLightingContract.DEFAULT_WALL_BOUNCE_RATIO + activeDevelopGlow * 0.025f
-                ).coerceAtMost(MuseumWallLightingContract.MAX_WALL_BOUNCE_RATIO),
-        )
-    }
     val isWallThermalGuard = !craftRenderBudget.enableGyroParallax
     val wallMaterialSpec = remember(isWallThermalGuard) {
         MuseumWallLightingContract.computeMicroCementWallMaterialSpec(
@@ -518,9 +553,8 @@ fun MuseumGalleryScreen(
             .onGloballyPositioned { coords ->
                 rootTopYInRoot = coords.positionInRoot().y
             }
-            // 当代摄影美术馆深炭灰微水泥展墙（预烘焙静态纹理缓存 + 3600K 顶光掠射 + OKLab 照片主色 <= 12% 漫反射）
+            // 当代摄影美术馆深炭灰微水泥展墙（预烘焙静态纹理缓存 + 3600K 顶光掠射 + 绘制期延迟读取 OKLab 照片主色 <= 12% 连续漫反射）
             .museumMicroCementWallBackground(
-                swipeOffset = smoothWallSwipeOffset,
                 photoBounceTint = wallPhotoBounceTint,
                 spotlightIntensity = if (memories.isEmpty()) 1.06f else 1.0f,
                 isThermalGuard = isWallThermalGuard,
@@ -529,7 +563,9 @@ fun MuseumGalleryScreen(
                 materialSpec = wallMaterialSpec,
                 gyroTiltXProvider = tiltXProvider,
                 gyroTiltYProvider = tiltYProvider,
+                swipeOffsetProvider = wallSwipeOffsetProvider,
                 dimAmountProvider = dimAmountProvider,
+                wallTintBlendProvider = wallTintBlendProvider,
             )
             // 三向手势物理方向仲裁（Initial 通道，带死区与夹角滞回，锁轴后同周期绝不串台）：
             // - 位移未超过 touchSlop 或尚处滞回灰区绝不消费事件，确保中央画框/铭牌/拉手 100% 灵敏点击；
