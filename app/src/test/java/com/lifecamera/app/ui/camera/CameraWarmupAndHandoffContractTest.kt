@@ -274,4 +274,66 @@ class CameraWarmupAndHandoffContractTest {
             }
         }
     }
+
+    @Test
+    fun picoToProMorphNeverTriggersHandoffCurtainOrOffscreenRenderEffectAndSharesSinglePreviewView() {
+        val contract = CameraWarmupAndHandoffContract
+        // 1. Pico ↔ Pro 形态切换期间绝不触发黑屏光学快门帘
+        assertFalse(
+            "Pico -> Pro 切换期间严禁拉起黑屏光学快门帘",
+            contract.shouldTriggerModeSwitchHandoffCurtain(
+                isSwitchingBetweenPicoAndPro = true,
+                isPreviewStreaming = false,
+                isSharedSurfaceBound = true,
+                hasCameraPermission = true,
+            ),
+        )
+        assertFalse(
+            "已处于 STREAMING 实时流态时严禁拉起黑屏光学快门帘",
+            contract.shouldTriggerModeSwitchHandoffCurtain(
+                isSwitchingBetweenPicoAndPro = false,
+                isPreviewStreaming = true,
+                isSharedSurfaceBound = true,
+                hasCameraPermission = true,
+            ),
+        )
+        assertTrue(
+            "冷启动从关闭态进入且尚未 STREAMING/未绑定时允许启用光学快门帘",
+            contract.shouldTriggerModeSwitchHandoffCurtain(
+                isSwitchingBetweenPicoAndPro = false,
+                isPreviewStreaming = false,
+                isSharedSurfaceBound = false,
+                hasCameraPermission = true,
+            ),
+        )
+
+        // 2. Pico ↔ Pro 活流变形阶段（openP >= 0.92f 且 morphP > 0）严禁挂载离屏 OpticalLensTransitionShader
+        for (morphP in listOf(0.05f, 0.25f, 0.5f, 0.75f, 0.95f, 1.0f)) {
+            assertFalse(
+                "Pico -> Pro 活流变形(morphP=$morphP)严禁触发离屏 RenderEffect 防止闪屏",
+                contract.shouldApplyMorphOpticalRenderEffect(picoOpenProgress = 1.0f, proExpandProgress = morphP),
+            )
+        }
+        assertTrue(
+            "冷启动画廊展开至 Pico 过程允许克制光学镜头转场",
+            contract.shouldApplyMorphOpticalRenderEffect(picoOpenProgress = 0.5f, proExpandProgress = 0f),
+        )
+
+        // 3. 静态架构审计：DualFormCameraHost 必须仅存在单一共享主 PreviewView 构造，并接入形态切换零黑幕守卫
+        val hostSrc = File("src/main/java/com/lifecamera/app/ui/camera/DualFormCameraHost.kt").readText()
+        val previewViewFactoryCount = Regex("PreviewView\\(ctx\\)").findAll(hostSrc).count()
+        assertEquals(
+            "DualFormCameraHost 必须让 Pico 与 Pro 共享唯一持久化的主 PreviewView 实例（绝不双分支重建）",
+            1,
+            previewViewFactoryCount,
+        )
+        assertTrue(
+            "DualFormCameraHost 必须接入 shouldTriggerModeSwitchHandoffCurtain 防止 Pico->Pro 黑屏遮幕",
+            hostSrc.contains("CameraWarmupAndHandoffContract.shouldTriggerModeSwitchHandoffCurtain("),
+        )
+        assertTrue(
+            "DualFormCameraHost 必须接入 shouldApplyMorphOpticalRenderEffect 防止 Pico->Pro 离屏 RenderEffect 闪烁",
+            hostSrc.contains("CameraWarmupAndHandoffContract.shouldApplyMorphOpticalRenderEffect("),
+        )
+    }
 }

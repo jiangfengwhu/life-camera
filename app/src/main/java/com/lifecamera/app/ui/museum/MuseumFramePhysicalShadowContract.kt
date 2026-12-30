@@ -109,7 +109,7 @@ object MuseumFramePhysicalShadowContract {
     /** 3D 卡组旋转倾角安全钳位上限（度）。 */
     const val MAX_DECK_TILT_DEGREES: Float = 45f
 
-    /** 第一级：紧贴接触闭塞影（Tight Contact AO）物理边界（2..6dp）。 */
+    /** 第一级：紧贴接触闭塞影（Tight Contact AO）物理边界（2..6dp，顶边仅保留 1..2.5dp 极细贴墙暗缝）。 */
     const val MAX_CONTACT_AO_OFFSET_X_DP: Float = 2.4f
     const val MIN_CONTACT_AO_OFFSET_Y_DP: Float = 2.0f
     const val MAX_CONTACT_AO_OFFSET_Y_DP: Float = 6.0f
@@ -117,16 +117,16 @@ object MuseumFramePhysicalShadowContract {
     const val MAX_CONTACT_AO_SPREAD_DP: Float = 6.0f
     const val MIN_CONTACT_AO_ALPHA: Float = 0.28f
     const val MAX_CONTACT_AO_ALPHA: Float = 0.88f
-    const val CONTACT_TOP_EDGE_RATIO: Float = 0.22f
+    const val CONTACT_TOP_EDGE_RATIO: Float = 0.10f
 
     /** 第二级：定向本影（Directional Umbra Core）物理边界（10..18dp 垂直下移）。 */
     const val MAX_UMBRA_OFFSET_X_DP: Float = 9.5f
     const val MIN_UMBRA_OFFSET_Y_DP: Float = 10.0f
     const val MAX_UMBRA_OFFSET_Y_DP: Float = 18.0f
-    const val MIN_UMBRA_BLUR_DP: Float = 5.5f
-    const val MAX_UMBRA_BLUR_DP: Float = 14.0f
-    const val MIN_UMBRA_ALPHA: Float = 0.18f
-    const val MAX_UMBRA_ALPHA: Float = 0.56f
+    const val MIN_UMBRA_BLUR_DP: Float = 6.5f
+    const val MAX_UMBRA_BLUR_DP: Float = 15.0f
+    const val MIN_UMBRA_ALPHA: Float = 0.16f
+    const val MAX_UMBRA_ALPHA: Float = 0.52f
     const val MIN_TRAPEZOID_SPREAD: Float = 0.022f
     const val MAX_TRAPEZOID_SPREAD: Float = 0.072f
 
@@ -134,16 +134,21 @@ object MuseumFramePhysicalShadowContract {
     const val MAX_PENUMBRA_OFFSET_X_DP: Float = 16.0f
     const val MIN_PENUMBRA_OFFSET_Y_DP: Float = 22.0f
     const val MAX_PENUMBRA_OFFSET_Y_DP: Float = 38.0f
-    const val MIN_PENUMBRA_BLUR_DP: Float = 18.0f
-    const val MAX_PENUMBRA_BLUR_DP: Float = 38.0f
-    const val MIN_PENUMBRA_ALPHA: Float = 0.10f
-    const val MAX_PENUMBRA_ALPHA: Float = 0.36f
-    const val DEFAULT_WALL_ROUGHNESS_MODULATION: Float = 0.68f
+    const val MIN_PENUMBRA_BLUR_DP: Float = 20.0f
+    const val MAX_PENUMBRA_BLUR_DP: Float = 40.0f
+    const val MIN_PENUMBRA_ALPHA: Float = 0.08f
+    const val MAX_PENUMBRA_ALPHA: Float = 0.30f
+    const val DEFAULT_WALL_ROUGHNESS_MODULATION: Float = 0.62f
 
-    /** 3600K 暖白射灯对应的偏冷深炭影基色（B > G > R，绝非脏灰或死黑）。 */
-    const val COOL_SHADOW_RED: Float = 0.016f
-    const val COOL_SHADOW_GREEN: Float = 0.020f
-    const val COOL_SHADOW_BLUE: Float = 0.031f
+    /** 与深炭灰微水泥展墙自然融合的纯中性微暖炭黑阴影基色（R >= G >= B，彻底消除冷蓝/青灰偏色）。 */
+    const val NEUTRAL_WARM_CHARCOAL_RED: Float = 0.0090f
+    const val NEUTRAL_WARM_CHARCOAL_GREEN: Float = 0.0085f
+    const val NEUTRAL_WARM_CHARCOAL_BLUE: Float = 0.0080f
+
+    /** 向后兼容常量别名，指向纯中性微暖炭黑阴影基色。 */
+    const val COOL_SHADOW_RED: Float = NEUTRAL_WARM_CHARCOAL_RED
+    const val COOL_SHADOW_GREEN: Float = NEUTRAL_WARM_CHARCOAL_GREEN
+    const val COOL_SHADOW_BLUE: Float = NEUTRAL_WARM_CHARCOAL_BLUE
 
     /** 侧卡退远最大有效槽位距离与最小深度衰减系数。 */
     const val MAX_SIDE_CARD_SLOT_DISTANCE: Float = 2.0f
@@ -157,10 +162,10 @@ object MuseumFramePhysicalShadowContract {
     const val MIN_MAT_BOTTOM_SHADOW_DP: Float = 0.6f
     const val MAX_MAT_BOTTOM_SHADOW_DP: Float = 1.6f
 
-    /** 阴影画布安全外扩留白（确保半影在到达绘制边界前完全自然消散，绝无硬矩形裁切边）。 */
-    const val DEFAULT_CANVAS_PAD_HORIZONTAL_DP: Float = 44f
-    const val DEFAULT_CANVAS_PAD_TOP_DP: Float = 18f
-    const val DEFAULT_CANVAS_PAD_BOTTOM_DP: Float = 66f
+    /** 阴影画布充足安全外扩留白（确保最大半影与梯形扩张在触达绘制区边缘前严格平滑衰减至 0.0，绝无矩形暗框断层）。 */
+    const val DEFAULT_CANVAS_PAD_HORIZONTAL_DP: Float = 88f
+    const val DEFAULT_CANVAS_PAD_TOP_DP: Float = 28f
+    const val DEFAULT_CANVAS_PAD_BOTTOM_DP: Float = 116f
 
     /** 预计算 `THERMAL_GUARD` 零每帧分配静态物理墙面阴影规格（焦点卡）。 */
     val STATIC_PHYSICAL_SHADOW_SPEC: FramePhysicalShadowSpec = buildStaticShadowSpec(

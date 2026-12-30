@@ -46,6 +46,28 @@ class MuseumFrameWallShadowShaderTest {
         assertTrue("必须包含定向本影梯形扩张透视 umbraTrapezoid", src.contains("umbraTrapezoid"))
         assertTrue("必须包含半影微水泥粗糙度调制 roughnessModFactor", src.contains("roughnessModFactor"))
         assertTrue("必须包含 THERMAL_GUARD 热降级快速路径", src.contains("thermalGuard < 0.5"))
+
+        // 4. 严禁矩形边界硬切、严禁顶边上方大片暗影、严禁冷蓝/青灰偏色
+        assertTrue(
+            "必须基于各方向真实外扩留白计算宽幅 smoothstep 边缘归零包络",
+            src.contains("fadeLeft * fadeRight * fadeTop * fadeBottom"),
+        )
+        assertTrue(
+            "必须对画框顶边之上施加紧致接触暗缝衰减 topCreviceMask",
+            src.contains("aboveTopEdgePx") && src.contains("topCreviceMask"),
+        )
+        assertTrue(
+            "本影与半影在顶边之上必须严格归零（smoothstep 下界 > -1.0）",
+            src.contains("smoothstep(-0.96, -0.28, relYNorm)") && src.contains("smoothstep(-0.90, -0.15, relYNorm)"),
+        )
+        assertFalse(
+            "严禁对半影蓝通道施加冷蓝/青灰偏色放大系数",
+            src.contains("float3(1.10, 1.24, 1.48)"),
+        )
+        assertTrue(
+            "阴影必须采用纯中性暖炭黑融合（R >= G >= B）",
+            src.contains("neutralBase"),
+        )
     }
 
     @Test

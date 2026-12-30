@@ -66,12 +66,27 @@ class MuseumFramePhysicalShadowContractTest {
                         spec.umbraAlpha > spec.penumbraAlpha,
                     )
 
-                    // 底实顶薄（防止悬空）+ 顶光梯形扩张透视 + 3600K 暖光对应偏冷深炭影（B > G > R）
-                    assertTrue("顶边接触闭塞比例应远薄于底边", spec.contactTopEdgeRatio in 0.10f..0.35f)
+                    // 顶边极薄接触暗缝（绝不出现大片顶影）+ 顶光梯形扩张透视 + 纯中性暖炭黑融合（零冷蓝/青灰偏色）
+                    assertTrue("顶边接触闭塞比例应极薄（<= 0.15f）", spec.contactTopEdgeRatio in 0.04f..0.15f)
                     assertTrue("顶光投射必须带正向梯形扩张透视", spec.trapezoidPerspectiveSpread > 0f)
                     assertTrue(
-                        "3600K 暖墙光对应的阴影基色应偏冷深炭（B > G > R）",
-                        spec.coolShadowBlue > spec.coolShadowGreen && spec.coolShadowGreen > spec.coolShadowRed,
+                        "阴影基色应为纯中性微暖炭黑（R >= G >= B 且无冷蓝偏色）",
+                        spec.coolShadowRed >= spec.coolShadowGreen &&
+                            spec.coolShadowGreen >= spec.coolShadowBlue &&
+                            spec.coolShadowBlue <= 0.015f,
+                    )
+                    // 阴影画布四周外扩留白必须充足，保证最大半影在到达画布边界前严格衰减归零（零矩形硬切）
+                    assertTrue(
+                        "水平画布外扩留白(${spec.canvasPadHorizontalDp}dp)必须大于最大水平偏移与柔焦半影半径",
+                        spec.canvasPadHorizontalDp > abs(spec.penumbraOffsetXDp) + spec.penumbraBlurDp * 1.45f,
+                    )
+                    assertTrue(
+                        "底部画布外扩留白(${spec.canvasPadBottomDp}dp)必须大于最大向下偏移与柔焦半影半径",
+                        spec.canvasPadBottomDp > spec.penumbraOffsetYDp + spec.penumbraBlurDp * 1.45f,
+                    )
+                    assertTrue(
+                        "顶部画布外扩留白(${spec.canvasPadTopDp}dp)必须大于接触暗缝扩散半径",
+                        spec.canvasPadTopDp >= spec.contactAoSpreadDp * 3.0f,
                     )
                 }
             }

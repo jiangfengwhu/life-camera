@@ -1971,9 +1971,9 @@ class LifeCameraUnitTest {
             ),
         )
 
-        // 2. 适度下拉或轻快下滑返回半屏迷你 Pico Cam
+        // 2. 适度下拉或轻快下滑直接归约为 CLOSE_TO_GALLERY（一步到位关闭相机回画廊，不再停留 Pico Cam）
         assertEquals(
-            com.lifecamera.app.ui.camera.ProReturnAction.COLLAPSE_TO_PICO,
+            com.lifecamera.app.ui.camera.ProReturnAction.CLOSE_TO_GALLERY,
             contract.resolveTopPullReturnAction(
                 totalPullDownYPx = 240f,
                 velocityYPxPerSec = 420f,
@@ -1982,7 +1982,7 @@ class LifeCameraUnitTest {
             ),
         )
         assertEquals(
-            com.lifecamera.app.ui.camera.ProReturnAction.COLLAPSE_TO_PICO,
+            com.lifecamera.app.ui.camera.ProReturnAction.CLOSE_TO_GALLERY,
             contract.resolveTopPullReturnAction(
                 totalPullDownYPx = 320f,
                 velocityYPxPerSec = 0f,
