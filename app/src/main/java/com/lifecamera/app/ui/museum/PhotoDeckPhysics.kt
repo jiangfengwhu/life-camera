@@ -134,6 +134,7 @@ internal object PhotoDeckPhysics {
     const val FRAME_WIDTH_FRACTION: Float = 0.78f
     const val SIDE_SCALE: Float = 0.885f
     const val SIDE_FAN_ROTATION_Z_DEG: Float = 5.5f
+    const val MAX_CARD_ROTATION_Y_DEG: Float = 6.5f
     const val DRAG_TILT_BOOST_DEG: Float = 2.0f
     const val SIDE_PEEK_OFFSET_RATIO: Float = 0.235f
     const val SWIPE_FAN_ARC_RATIO: Float = 0.16f
@@ -197,6 +198,18 @@ internal object PhotoDeckPhysics {
         val absD = abs(delta).coerceIn(0f, 1.4f)
         val dragBoost = sin(absD.coerceAtMost(1f) * PI).toFloat() * DRAG_TILT_BOOST_DEG
         return signDir * (SIDE_FAN_ROTATION_Z_DEG * absD + dragBoost)
+    }
+
+    /**
+     * 物理 3D 水平翻转倾角（`rotationY`，单位：度）：
+     * - `delta = 0`：严格 `0°`；
+     * - 向左/右滑离中心时呈现克制的 3D 扑克卡组透视偏转（严格钳位在 `[-MAX_CARD_ROTATION_Y_DEG, MAX_CARD_ROTATION_Y_DEG]`），
+     *   并与 `MuseumLightingPhysicsContract` 实时联动驱动 PBR 外框高光、防眩玻璃微掠光与 45° 卡纸芯层受光。
+     */
+    fun computeRotationYDeg(delta: Float): Float {
+        if (!delta.isFinite()) return 0f
+        val clamped = delta.coerceIn(-1.2f, 1.2f)
+        return (-clamped * 5.4f).coerceIn(-MAX_CARD_ROTATION_Y_DEG, MAX_CARD_ROTATION_Y_DEG)
     }
 
     /** 景深缩放：焦点卡严格 `1.0f`，左右邻卡精准落位 `SIDE_SCALE = 0.885f`。 */

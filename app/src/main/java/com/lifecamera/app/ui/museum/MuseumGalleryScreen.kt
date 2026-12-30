@@ -906,6 +906,14 @@ fun MuseumGalleryScreen(
                             )
                             val tyDp = PhotoDeckPhysics.computeTranslationYDp(delta)
                             val rotZ = PhotoDeckPhysics.computeRotationZDeg(delta)
+                            val rotY = if (memories.size <= 1) {
+                                ((singleOverscrollX.value / 22f) * 4.5f).coerceIn(
+                                    -PhotoDeckPhysics.MAX_CARD_ROTATION_Y_DEG,
+                                    PhotoDeckPhysics.MAX_CARD_ROTATION_Y_DEG,
+                                )
+                            } else {
+                                PhotoDeckPhysics.computeRotationYDeg(delta)
+                            }
                             val scale = PhotoDeckPhysics.computeScale(delta)
                             val dimAlpha = PhotoDeckPhysics.computeDepthDimAlpha(delta)
                             val z = PhotoDeckPhysics.computeZIndex(delta)
@@ -991,6 +999,7 @@ fun MuseumGalleryScreen(
                                         cameraDistance = PhotoDeckPhysics.CAMERA_DISTANCE_FACTOR * density.density
                                         translationX = tx + if (memories.size <= 1) singleOverscrollX.value else 0f
                                         translationY = tyDp.dp.toPx()
+                                        rotationY = rotY
                                         rotationZ = rotZ
                                         scaleX = scale
                                         scaleY = scale
@@ -1032,6 +1041,8 @@ fun MuseumGalleryScreen(
                                         sharedTransitionScope = if (isCenterSlot) sharedTransitionScope else null,
                                         animatedVisibilityScope = if (isCenterSlot) animatedVisibilityScope else null,
                                         isSharedTransitionEntering = false,
+                                        cardRotationYDeg = rotY,
+                                        enableDynamicLight = craftRenderBudget.enableGyroParallax,
                                     )
                                 }
 
