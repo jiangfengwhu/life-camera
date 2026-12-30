@@ -6357,6 +6357,144 @@ class LifeCameraUnitTest {
         assertTrue("MainActivity 必须接入 rememberSaveable 快照持久化", mainActivitySrc.contains("rememberSaveable"))
     }
 
+    @Test
+    fun round31PhotoExifContractFormattingSanitizationAndDetailPlaqueWiringPass() {
+        val contract = com.lifecamera.app.data.PhotoExifContract
+
+        // 1. 焦段格式化：35mm 等效焦段优先、物理焦段整数/1 位小数、非法/越界/NaN 严格返回 null
+        assertEquals("28mm", contract.formatFocalLength(rawFocalLength35mm = 28, rawFocalLengthMm = 6.86))
+        assertEquals("35mm", contract.formatFocalLength(rawFocalLength35mm = 35, rawFocalLengthMm = null))
+        assertEquals("50mm", contract.formatFocalLength(rawFocalLength35mm = null, rawFocalLengthMm = 50.0))
+        assertEquals("4.2mm", contract.formatFocalLength(rawFocalLength35mm = null, rawFocalLengthMm = 4.23))
+        assertEquals("135mm", contract.formatFocalLength(rawFocalLength35mm = null, rawFocalLengthMm = 135.4))
+        assertEquals("24mm", contract.formatFocalLength(rawFocalLength35mm = 0, rawFocalLengthMm = 24.0))
+        assertEquals("28mm", contract.formatFocalLength(rawFocalLength35mm = 2500, rawFocalLengthMm = 28.0))
+        assertEquals(null, contract.formatFocalLength(rawFocalLength35mm = 0, rawFocalLengthMm = 0.0))
+        assertEquals(null, contract.formatFocalLength(rawFocalLength35mm = -28, rawFocalLengthMm = -4.2))
+        assertEquals(null, contract.formatFocalLength(rawFocalLength35mm = null, rawFocalLengthMm = Double.NaN))
+        assertEquals(null, contract.formatFocalLength(rawFocalLength35mm = null, rawFocalLengthMm = Double.POSITIVE_INFINITY))
+        assertEquals(null, contract.formatFocalLength(rawFocalLength35mm = 2001, rawFocalLengthMm = 2000.5))
+
+        // 2. 光圈格式化：< 10 保留 1 位小数，>= 10 整数去多余 .0，非法/零/负/NaN 返回 null
+        assertEquals("f/1.8", contract.formatAperture(1.8))
+        assertEquals("f/2.0", contract.formatAperture(2.0))
+        assertEquals("f/2.8", contract.formatAperture(2.8))
+        assertEquals("f/10", contract.formatAperture(10.0))
+        assertEquals("f/11", contract.formatAperture(11.0))
+        assertEquals("f/16", contract.formatAperture(16.0))
+        assertEquals("f/10.5", contract.formatAperture(10.5))
+        assertEquals(null, contract.formatAperture(0.0))
+        assertEquals(null, contract.formatAperture(-1.8))
+        assertEquals(null, contract.formatAperture(Double.NaN))
+        assertEquals(null, contract.formatAperture(Double.POSITIVE_INFINITY))
+        assertEquals(null, contract.formatAperture(null))
+
+        // 3. 快门速度精确换算标准摄影分数与秒数，非法/零/负/NaN 返回 null
+        assertEquals("1/1000s", contract.formatShutterSpeed(0.001))
+        assertEquals("1/250s", contract.formatShutterSpeed(0.004))
+        assertEquals("1/125s", contract.formatShutterSpeed(0.008))
+        assertEquals("1/60s", contract.formatShutterSpeed(1.0 / 60.0))
+        assertEquals("1/2s", contract.formatShutterSpeed(0.5))
+        assertEquals("0.8s", contract.formatShutterSpeed(0.8))
+        assertEquals("1s", contract.formatShutterSpeed(1.0))
+        assertEquals("1.5s", contract.formatShutterSpeed(1.5))
+        assertEquals("2s", contract.formatShutterSpeed(2.0))
+        assertEquals("30s", contract.formatShutterSpeed(30.0))
+        assertEquals(null, contract.formatShutterSpeed(0.0))
+        assertEquals(null, contract.formatShutterSpeed(-0.004))
+        assertEquals(null, contract.formatShutterSpeed(Double.NaN))
+        assertEquals(null, contract.formatShutterSpeed(Double.NEGATIVE_INFINITY))
+        assertEquals(null, contract.formatShutterSpeed(null))
+
+        // 4. ISO 与分辨率格式化及越界/非法过滤
+        assertEquals("ISO 100", contract.formatIso(100))
+        assertEquals("ISO 3200", contract.formatIso(3200))
+        assertEquals("ISO 1024000", contract.formatIso(1_024_000))
+        assertEquals(null, contract.formatIso(0))
+        assertEquals(null, contract.formatIso(-100))
+        assertEquals(null, contract.formatIso(1_024_001))
+        assertEquals(null, contract.formatIso(null))
+
+        assertEquals("3024 × 4032", contract.formatResolution(3024, 4032))
+        assertEquals(null, contract.formatResolution(0, 4032))
+        assertEquals(null, contract.formatResolution(3024, -1))
+        assertEquals(null, contract.formatResolution(0, 0))
+
+        // 5. 机型与拍摄时间清洗过滤垃圾占位符
+        assertEquals("Leica Q3", contract.sanitizeCameraModel("  Leica   Q3  "))
+        assertEquals(null, contract.sanitizeCameraModel("null"))
+        assertEquals(null, contract.sanitizeCameraModel("Unknown"))
+        assertEquals(null, contract.sanitizeCameraModel("   "))
+        assertEquals("2026.12.29 18:30", contract.sanitizeCaptureDateTime("2026:12:29 18:30:45"))
+        assertEquals(null, contract.sanitizeCaptureDateTime("0000:00:00 00:00:00"))
+
+        // 6. buildSummaryLine 与 buildSecondaryMetaLine 拼接与优雅降级
+        val fullSnapshot = com.lifecamera.app.data.PhotoExifSnapshot(
+            focalLengthMm = "28mm",
+            aperture = "f/1.8",
+            shutterSpeed = "1/250s",
+            iso = "ISO 100",
+            cameraModel = "Pixel 9 Pro",
+            resolution = "3024 × 4032",
+            captureDateTime = "2026.12.29 18:30",
+        )
+        assertEquals("28mm · f/1.8 · 1/250s · ISO 100", contract.buildSummaryLine(fullSnapshot))
+        assertEquals("Pixel 9 Pro · 3024 × 4032", contract.buildSecondaryMetaLine(fullSnapshot))
+        assertTrue(fullSnapshot.hasDisplayableData)
+
+        val partialSnapshot = com.lifecamera.app.data.PhotoExifSnapshot(
+            focalLengthMm = "35mm",
+            aperture = null,
+            shutterSpeed = "1/60s",
+            iso = null,
+            cameraModel = null,
+            resolution = "2048 × 2048",
+            captureDateTime = null,
+        )
+        assertEquals("35mm · 1/60s", contract.buildSummaryLine(partialSnapshot))
+        assertEquals("2048 × 2048", contract.buildSecondaryMetaLine(partialSnapshot))
+
+        val resolutionOnlySnapshot = com.lifecamera.app.data.PhotoExifSnapshot(
+            resolution = "3024 × 4032",
+            cameraModel = "Ricoh GR III",
+        )
+        assertEquals("3024 × 4032", contract.buildSummaryLine(resolutionOnlySnapshot))
+        assertEquals("Ricoh GR III", contract.buildSecondaryMetaLine(resolutionOnlySnapshot))
+
+        val emptySnapshot = com.lifecamera.app.data.PhotoExifSnapshot()
+        assertEquals(null, contract.buildSummaryLine(emptySnapshot))
+        assertEquals(null, contract.buildSecondaryMetaLine(emptySnapshot))
+        assertFalse(emptySnapshot.hasDisplayableData)
+
+        // 7. TalkBack 自然中文无障碍合并朗读文案
+        val opticalOnlySnapshot = com.lifecamera.app.data.PhotoExifSnapshot(
+            focalLengthMm = "28mm",
+            aperture = "f/1.8",
+            shutterSpeed = "1/250s",
+            iso = "ISO 100",
+        )
+        assertEquals(
+            "拍摄参数：28毫米，光圈 f 1.8，快门 1/250 秒，感光度 100",
+            contract.buildAccessibilityDescription(opticalOnlySnapshot),
+        )
+        assertEquals("", contract.buildAccessibilityDescription(emptySnapshot))
+
+        // 8. 静态接线审计：MuseumExhibitDetailScreen.kt 与 PhotoStorage.kt 正确接入光学 EXIF 铭牌与异步读取
+        val detailSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
+        assertTrue("MuseumExhibitDetailScreen 必须接入 PhotoExifContract", detailSrc.contains("PhotoExifContract"))
+        assertTrue("MuseumExhibitDetailScreen 必须通过 PhotoStorage.readPhotoExifSnapshot 异步加载 EXIF", detailSrc.contains("PhotoStorage.readPhotoExifSnapshot("))
+        assertTrue("MuseumExhibitDetailScreen 必须包含 ExhibitOpticalExifPlaque 光学参数铭牌组件", detailSrc.contains("fun ExhibitOpticalExifPlaque("))
+        assertTrue("MuseumExhibitDetailScreen 必须启用等宽数字排印 tnum", detailSrc.contains("fontFeatureSettings = \"tnum\""))
+        assertTrue("MuseumExhibitDetailScreen 光学铭牌必须接入自然中文无障碍合并朗读", detailSrc.contains("PhotoExifContract.buildAccessibilityDescription("))
+        assertTrue("MuseumExhibitDetailScreen 光学铭牌必须使用 ContrastTypographyContract 合规色板", detailSrc.contains("ContrastTypographyContract.BrassPlaqueText"))
+        assertFalse("MuseumExhibitDetailScreen 严禁 fadeIn/fadeOut/Crossfade", detailSrc.contains("fadeIn(") || detailSrc.contains("fadeOut(") || detailSrc.contains("Crossfade("))
+
+        val storageSrc = File("src/main/java/com/lifecamera/app/data/PhotoStorage.kt").readText()
+        assertTrue("PhotoStorage 必须提供 suspend readPhotoExifSnapshot 异步读取入口", storageSrc.contains("suspend fun readPhotoExifSnapshot("))
+        assertTrue("PhotoStorage 读取 EXIF 必须严格运行在 Dispatchers.IO 并使用 runSuspendCatching", storageSrc.contains("withContext(Dispatchers.IO)") && storageSrc.contains("runSuspendCatching"))
+        assertTrue("PhotoStorage 读取 EXIF 必须交由 PhotoExifContract 清洗格式化", storageSrc.contains("PhotoExifContract.formatFocalLength(") && storageSrc.contains("PhotoExifContract.formatShutterSpeed("))
+    }
+
     /** 提取以指定 `{` 索引开始的配对大括号代码块，用于静态审计绘制热路径零分配。 */
     private fun extractBraceBlock(source: String, openBraceIndex: Int): String {
         var depth = 0

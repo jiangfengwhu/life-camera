@@ -292,6 +292,60 @@ object PhotoStorage {
     }
 
     /**
+     * 异步非阻塞读取本地照片文件的真实光学 EXIF 参数快照：
+     * - 严格在 `Dispatchers.IO` 内通过 [runSuspendCatching] 执行，保持协程取消卫生，绝不阻塞主线程与共享元素入场动画；
+     * - 读取 35mm 等效焦段、物理焦段、光圈、快门、ISO、机型、真实分辨率与拍摄时间，统一交由 [PhotoExifContract] 清洗格式化；
+     * - 若 EXIF 未记录宽高，则轻量使用 `inJustDecodeBounds = true` 读取真实像素尺寸（零像素内存分配）；
+     * - 若照片不存在或无任何有效可展示参数，返回 `null`，绝不伪造任何占位值。
+     */
+    suspend fun readPhotoExifSnapshot(filePath: String): PhotoExifSnapshot? = withContext(Dispatchers.IO) {
+        if (!PhotoPersistenceContract.isValidLocalImageFile(filePath)) return@withContext null
+        runSuspendCatching {
+            val file = File(filePath)
+            val exif = ExifInterface(file.absolutePath)
+
+            val rawFocal35 = exif.getAttributeInt(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, 0)
+                .takeIf { it > 0 }
+            val rawFocalMm = exif.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, -1.0)
+                .takeIf { it.isFinite() && it > 0.0 }
+            val rawAperture = exif.getAttributeDouble(ExifInterface.TAG_F_NUMBER, -1.0)
+                .takeIf { it.isFinite() && it > 0.0 }
+            val rawExposureTime = exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, -1.0)
+                .takeIf { it.isFinite() && it > 0.0 }
+            val rawIso = exif.getAttributeInt(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, 0)
+                .takeIf { it > 0 }
+            val rawModel = exif.getAttribute(ExifInterface.TAG_MODEL)
+            val rawDateTime = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+                ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+
+            var width = exif.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, 0)
+            var height = exif.getAttributeInt(ExifInterface.TAG_IMAGE_LENGTH, 0)
+            if (width <= 0 || height <= 0) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    width = bounds.outWidth
+                    height = bounds.outHeight
+                }
+            }
+
+            val snapshot = PhotoExifSnapshot(
+                focalLengthMm = PhotoExifContract.formatFocalLength(
+                    rawFocalLength35mm = rawFocal35,
+                    rawFocalLengthMm = rawFocalMm,
+                ),
+                aperture = PhotoExifContract.formatAperture(rawAperture),
+                shutterSpeed = PhotoExifContract.formatShutterSpeed(rawExposureTime),
+                iso = PhotoExifContract.formatIso(rawIso),
+                cameraModel = PhotoExifContract.sanitizeCameraModel(rawModel),
+                resolution = PhotoExifContract.formatResolution(width, height),
+                captureDateTime = PhotoExifContract.sanitizeCaptureDateTime(rawDateTime),
+            )
+            snapshot.takeIf { PhotoExifContract.hasDisplayableContent(it) }
+        }.getOrNull()
+    }
+
+    /**
      * 提取已导入本地照片的真实 EXIF 拍摄时间与 35mm 等效焦段，缺失时优雅回退至 fallbackTimestampMillis 与 35MM。
      */
     fun extractImportedMeta(file: File, fallbackTimestampMillis: Long = System.currentTimeMillis()): ImportedPhotoMeta {
