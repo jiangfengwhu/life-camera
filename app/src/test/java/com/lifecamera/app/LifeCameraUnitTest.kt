@@ -1771,8 +1771,8 @@ class LifeCameraUnitTest {
         val dissolveSrc = com.lifecamera.app.shaders.PhotoDissolveRebuildShader.SOURCE
         val lowerSrc = dissolveSrc.lowercase()
         assertTrue("应声明真实照片输入 uniform shader uContent;", dissolveSrc.contains("uniform shader uContent;"))
-        assertTrue("像素针必须从原图 uContent.eval 真实采样 RGB", dissolveSrc.contains("uContent.eval(") && dissolveSrc.contains("samplePhotoRgb"))
-        assertTrue("应包含双层高密度像素针瀑布结构", dissolveSrc.contains("needleSharpA") && dissolveSrc.contains("fineNeedleRgb"))
+        assertTrue("像素针必须从原图 uContent.eval 安全采样 RGB（越界归零）", dissolveSrc.contains("uContent.eval(") && dissolveSrc.contains("samplePhotoSafe"))
+        assertTrue("应包含 2D 离散光纤针束与三层视差瀑布结构", dissolveSrc.contains("evalFilamentStratum") && dissolveSrc.contains("farStratum") && dissolveSrc.contains("midStratum") && dissolveSrc.contains("nearStratum"))
         assertTrue("应严格在 p <= 0.001 || p >= 0.995 早退直出原图", dissolveSrc.contains("if (p <= 0.001 || p >= 0.995)"))
         assertTrue("应严格采用 Premultiplied Alpha 输出", dissolveSrc.contains("premulRgb"))
         assertTrue("应保留 0.018 TPDF OLED 暗部微抖动", dissolveSrc.contains("0.018"))
@@ -2670,9 +2670,9 @@ class LifeCameraUnitTest {
 
         // 2. AGSL 源码核心纯净像素针瀑布架构契约（100% 原图真实 RGB 采样）
         assertTrue("必须声明 uniform shader uContent;", src.contains("uniform shader uContent;"))
-        assertTrue("必须通过 uContent.eval 采样真实照片像素", src.contains("uContent.eval(") && src.contains("samplePhotoRgb"))
-        assertTrue("必须包含高密度双层纵向像素针列与拖尾衰减", src.contains("needleSharpA") && src.contains("fineNeedleRgb") && src.contains("trailLengthA"))
-        assertTrue("必须包含逐列错落相位与自然速度差", src.contains("colDelayA") && src.contains("colSpeedA") && src.contains("colSettleA"))
+        assertTrue("必须通过 uContent.eval 与 samplePhotoSafe 安全采样真实照片像素", src.contains("uContent.eval(") && src.contains("samplePhotoSafe"))
+        assertTrue("必须包含 2D 离散光纤针束、三层视差深度与非对称水滴尾迹衰减", src.contains("evalFilamentStratum") && src.contains("farStratum") && src.contains("midStratum") && src.contains("nearStratum") && src.contains("tailExp"))
+        assertTrue("必须包含原位结晶波与能量守恒融合", src.contains("revealWave") && src.contains("screenBlend") && src.contains("settleEaseOutCubic"))
 
         // 3. 严苛负向红线：彻底删除胶片带、齿孔、体积光束、散景光斑、彩虹/色散光晕与负片显影逻辑
         val forbiddenEffectKeywords = listOf(
@@ -4792,8 +4792,8 @@ class LifeCameraUnitTest {
 
         // 2. 纯净像素针瀑布核心语义：原图真实采样、极克制中心微收敛、0.018 TPDF 抖动、首尾早退与零偏导
         assertTrue("应包含真实照片像素采样 uContent.eval", src.contains("uniform shader uContent;") && src.contains("uContent.eval("))
-        assertTrue("应包含极克制中心微收敛张力 centerTension", src.contains("centerTension"))
-        assertTrue("应包含速度衰减拖尾 trailLengthA", src.contains("trailLengthA"))
+        assertTrue("应包含柔和微曲丝绸流场 silkCurveAmp", src.contains("silkCurveAmp"))
+        assertTrue("应包含 2D 离散针束与非对称指数尾迹衰减", src.contains("evalFilamentStratum") && src.contains("tailExp"))
         assertTrue("应包含 0.018 TPDF OLED 防色带抖动", src.contains("0.018"))
         assertTrue("应严格包含 uProgress 边界安全钳位与首尾早退", src.contains("clamp(uProgress, 0.0, 1.0)") && src.contains("if (p <= 0.001 || p >= 0.995)"))
         assertTrue("应严格采用 Premultiplied Alpha 输出", src.contains("premulRgb"))
