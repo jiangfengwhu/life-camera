@@ -94,6 +94,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -130,6 +131,8 @@ import com.lifecamera.app.ui.detail.EditorialColophonRow
 import com.lifecamera.app.ui.detail.EditorialMagazineLayoutContract
 import com.lifecamera.app.ui.detail.EditorialNoteTypographyContract
 import com.lifecamera.app.ui.detail.EditorialQuickStamp
+import com.lifecamera.app.ui.detail.EditorialShareCardContract
+import com.lifecamera.app.ui.detail.EditorialShareCardRenderer
 import com.lifecamera.app.ui.detail.EditorialSpreadMotionContract
 import com.lifecamera.app.ui.exhibit.ExhibitPagerAction
 import com.lifecamera.app.ui.exhibit.ExhibitPagerGestureContract
@@ -714,6 +717,50 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
+    fun handleShareEditorialCard() {
+        if (isPreparingShare) return
+        isPreparingShare = true
+        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.78f)
+        scope.launch {
+            val shareUri = try {
+                val renderedCard = EditorialShareCardRenderer.renderAndCacheShareCard(
+                    context = context,
+                    photoPath = record.photoPath,
+                    recordId = record.id,
+                    title = latestDraftTitle.ifBlank { record.title },
+                    timestampMillis = record.timestampMillis,
+                    frameStyle = latestMatTheme.frameStyle,
+                    exifSnapshot = exifSnapshot,
+                    photoDominantArgb = currentAuraAccentArgb,
+                )
+                if (renderedCard != null) {
+                    PhotoStorage.createShareableCardUri(
+                        context = context,
+                        cardFile = renderedCard,
+                    )
+                } else {
+                    null
+                }
+            } finally {
+                isPreparingShare = false
+            }
+            if (shareUri == null) {
+                tactile.haptic(HapticCue.TICK)
+                showSpringFeedbackToast("装裱画册卡片生成失败", isError = true)
+                return@launch
+            }
+            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.76f)
+            val chooserIntent = PhotoStorage.createPhotoShareChooserIntent(
+                shareUri = shareUri,
+                chooserTitle = EditorialShareCardContract.LONG_CLICK_SHARE_CARD_LABEL,
+            )
+            val launched = runCatching { context.startActivity(chooserIntent) }.isSuccess
+            if (!launched) {
+                showSpringFeedbackToast("暂时打不开分享面板", isError = true)
+            }
+        }
+    }
+
     fun handleDeleteExhibit() {
         val deleteCallback = onDeleteRecord ?: return
         editTarget = InlineEditTarget.NONE
@@ -1151,6 +1198,7 @@ fun MuseumExhibitDetailScreen(
                 onCommitEdit = { commitEdits() },
                 onSaveToGallery = { handleSaveToGallery() },
                 onSharePhoto = { handleSharePhoto() },
+                onShareEditorialCard = { handleShareEditorialCard() },
                 onDeleteExhibit = { handleDeleteExhibit() },
                 modifier = Modifier.graphicsLayer {
                     alpha = (1f - curatorialRetreat).coerceIn(0f, 1f)
@@ -1768,6 +1816,7 @@ private fun EditorialRunningHead(
     onCommitEdit: () -> Unit,
     onSaveToGallery: () -> Unit,
     onSharePhoto: () -> Unit,
+    onShareEditorialCard: () -> Unit,
     onDeleteExhibit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1926,11 +1975,13 @@ private fun EditorialRunningHead(
                     }
                 }
 
-                // 分享
+                // 分享（轻点分享高保真原图，长按分享出版级装裱画册卡片）
                 RunningHeadIconAction(
                     contentDesc = "分享",
                     enabled = !isPreparingShare,
                     onClick = onSharePhoto,
+                    onLongClick = onShareEditorialCard,
+                    onLongClickLabel = EditorialShareCardContract.LONG_CLICK_SHARE_CARD_LABEL,
                 ) { tint ->
                     Canvas(modifier = Modifier.size(17.dp)) {
                         val stroke = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -1995,8 +2046,12 @@ private fun RunningHeadIconAction(
     contentDesc: String,
     enabled: Boolean,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
     icon: @Composable (Color) -> Unit,
 ) {
+    val latestOnClick by rememberUpdatedState(onClick)
+    val latestOnLongClick by rememberUpdatedState(onLongClick)
     val tint = if (enabled) {
         ContrastTypographyContract.GalleryTextSecondary.copy(alpha = 0.88f)
     } else {
@@ -2010,14 +2065,29 @@ private fun RunningHeadIconAction(
                 role = Role.Button
                 contentDescription = contentDesc
                 onClick(label = contentDesc) {
-                    if (enabled) onClick()
+                    if (enabled) latestOnClick()
                     true
                 }
-            }
-            .pointerInput(enabled) {
-                detectTapGestures {
-                    if (enabled) onClick()
+                if (onLongClick != null) {
+                    onLongClick(label = onLongClickLabel ?: EditorialShareCardContract.LONG_CLICK_SHARE_CARD_LABEL) {
+                        if (enabled) latestOnLongClick?.invoke()
+                        true
+                    }
                 }
+            }
+            .pointerInput(enabled, onLongClick != null) {
+                detectTapGestures(
+                    onTap = {
+                        if (enabled) latestOnClick()
+                    },
+                    onLongPress = if (onLongClick != null) {
+                        {
+                            if (enabled) latestOnLongClick?.invoke()
+                        }
+                    } else {
+                        null
+                    },
+                )
             },
     ) {
         icon(tint)
