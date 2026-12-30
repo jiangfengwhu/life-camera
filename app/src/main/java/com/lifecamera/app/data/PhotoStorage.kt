@@ -226,13 +226,15 @@ object PhotoStorage {
         pendingPaths: Set<String> = emptySet(),
         nowMs: Long = System.currentTimeMillis(),
         minAgeMs: Long = ExhibitUndoDeleteContract.DEFAULT_ORPHAN_MIN_AGE_MS,
-    ): Int = sweepOrphanPhotoFiles(
-        photosDir = photosDir(context),
-        referencedPaths = referencedPaths,
-        pendingPaths = pendingPaths,
-        nowMs = nowMs,
-        minAgeMs = minAgeMs,
-    )
+    ): Int = withContext(Dispatchers.IO) {
+        sweepOrphanPhotoFiles(
+            photosDir = photosDir(context),
+            referencedPaths = referencedPaths,
+            pendingPaths = pendingPaths,
+            nowMs = nowMs,
+            minAgeMs = minAgeMs,
+        )
+    }
 
     /**
      * 直接针对指定照片目录执行孤立图片文件清扫（支持 JVM 单元测试与生产共用）。

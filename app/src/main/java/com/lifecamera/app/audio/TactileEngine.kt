@@ -603,17 +603,8 @@ class TactileEngine(context: Context) {
             .build()
     }.getOrNull()
 
-    private val soundIds: Map<MechanicalSound, Int> = soundPool?.let { pool ->
-        runCatching {
-            mapOf(
-                MechanicalSound.SHUTTER_CLACK to pool.load(appContext, R.raw.shutter_clack, 1),
-                MechanicalSound.DIAL_TICK to pool.load(appContext, R.raw.dial_tick, 1),
-                MechanicalSound.PAPER_FLIP to pool.load(appContext, R.raw.paper_flip, 1),
-                MechanicalSound.VELVET_LATCH to pool.load(appContext, R.raw.velvet_latch, 1),
-                MechanicalSound.BRASS_STAMP_THUD to pool.load(appContext, R.raw.brass_stamp_thud, 1),
-            )
-        }.getOrDefault(emptyMap())
-    } ?: emptyMap()
+    @Volatile
+    private var soundIds: Map<MechanicalSound, Int> = emptyMap()
 
     @Volatile
     var soundEnabled: Boolean = true
@@ -625,12 +616,29 @@ class TactileEngine(context: Context) {
     var activeRenderTier: CraftRenderTier = CraftRenderTier.ULTRA
 
     init {
-        // 后台预热系统音频环境快照与预合成 PCM 缓冲池，确保冷启动首帧零主线程 Binder IPC 与卡顿
+        // 全部启动期的 SoundPool 音频资源解码、系统音频环境跨进程查询与预合成 PCM 缓冲初始化
+        // 统一异步迁移至后台线程执行，彻底消除首屏启动主线程 I/O 与 Binder IPC 阻塞
         runCatching {
             if (!audioSynthExecutor.isShutdown) {
                 audioSynthExecutor.execute {
                     if (isReleased) return@execute
                     runCatching { refreshAudioEnvironment() }
+                    if (isReleased) return@execute
+                    soundPool?.let { pool ->
+                        val loaded = runCatching {
+                            mapOf(
+                                MechanicalSound.SHUTTER_CLACK to pool.load(appContext, R.raw.shutter_clack, 1),
+                                MechanicalSound.DIAL_TICK to pool.load(appContext, R.raw.dial_tick, 1),
+                                MechanicalSound.PAPER_FLIP to pool.load(appContext, R.raw.paper_flip, 1),
+                                MechanicalSound.VELVET_LATCH to pool.load(appContext, R.raw.velvet_latch, 1),
+                                MechanicalSound.BRASS_STAMP_THUD to pool.load(appContext, R.raw.brass_stamp_thud, 1),
+                            )
+                        }.getOrDefault(emptyMap())
+                        if (!isReleased) {
+                            soundIds = loaded
+                        }
+                    }
+                    if (isReleased) return@execute
                     runCatching { pcmBank }
                 }
             }
