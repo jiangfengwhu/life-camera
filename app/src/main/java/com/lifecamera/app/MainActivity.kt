@@ -354,6 +354,7 @@ fun LifeCameraRoot() {
     var rootUiState by remember { mutableStateOf(LifeCameraRootState()) }
     val inFrameDevelopAnim = remember { Animatable(1f) }
     var activeDevelopJob by remember { mutableStateOf<Job?>(null) }
+    var cameraTransitionJob by remember { mutableStateOf<Job?>(null) }
     var batchImportProgress by remember { mutableStateOf(BatchImportProgress()) }
     var activeBatchImportJob by remember { mutableStateOf<Job?>(null) }
     val exhibitNavDebounceGuard = remember { NavigationDebounceGuard() }
@@ -496,7 +497,8 @@ fun LifeCameraRoot() {
         }
         dispatchUiEvent(RootUiEvent.OpenPicoCamera)
         tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK, volume = 0.75f)
-        scope.launch {
+        cameraTransitionJob?.cancel()
+        cameraTransitionJob = scope.launch {
             picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
         }
     }
@@ -514,7 +516,8 @@ fun LifeCameraRoot() {
             it.copy(preferredCameraModeName = CameraPreferenceContract.CAMERA_MODE_PRO)
         }
         dispatchUiEvent(RootUiEvent.OpenProCamera)
-        scope.launch {
+        cameraTransitionJob?.cancel()
+        cameraTransitionJob = scope.launch {
             launch { picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
             launch { proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring) }
         }
@@ -525,14 +528,17 @@ fun LifeCameraRoot() {
             it.copy(preferredCameraModeName = CameraPreferenceContract.CAMERA_MODE_PICO)
         }
         dispatchUiEvent(RootUiEvent.OpenPicoCamera)
-        scope.launch {
+        cameraTransitionJob?.cancel()
+        cameraTransitionJob = scope.launch {
             proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
         }
     }
 
     fun closeAllCameraForms() {
+        galleryStage2PullDp = 0f
         dispatchUiEvent(RootUiEvent.CloseCamera)
-        scope.launch {
+        cameraTransitionJob?.cancel()
+        cameraTransitionJob = scope.launch {
             val proJob = launch { proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring) }
             val picoJob = launch { picoOpenAnim.animateTo(0f, CameraMotionTokens.PicoRetractSpring) }
             proJob.join()
@@ -634,9 +640,11 @@ fun LifeCameraRoot() {
         scope.launch {
             applyPersistedStore(repository.addMemoryAsync(newRecord))
         }
+        // 幂等兜底释放快门状态机并统一平滑收起 Pico / Pro / 双摄相机回首页星海画廊
+        cameraSession.finishCapture()
         closeAllCameraForms()
 
-        // 2. 在主页 3D 画框内直出 2200ms 两幕式 35mm 胶片齿孔体积光显影动效（零弹窗）
+        // 2. 自动聚焦最新展品（index 0）并在主页 3D 画框内直出 2200ms 两幕式 35mm 胶片齿孔体积光显影动效（零弹窗）
         triggerInFrameDevelop(recordId)
 
         // 3. 后台非阻塞静默运行端侧 decision 照片评级模型并无感回写

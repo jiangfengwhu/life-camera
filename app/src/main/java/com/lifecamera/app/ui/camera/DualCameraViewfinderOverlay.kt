@@ -114,13 +114,15 @@ internal fun DualViewfinderToggleButton(
     val pressAnim = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val btnSize = if (compact) 28.dp else 34.dp
+    val touchTargetSize = maxOf(btnSize, AccessibilitySemanticsContract.MIN_TOUCH_TARGET_DP.dp)
     val cornerDp = if (compact) 8.dp else 10.dp
     val dualStateText = if (enabled) "当前已开启" else "当前已关闭"
 
-    // 外层 48dp 隐形热区包裹精确视觉按键，保持取景器右上角视觉紧凑且易点
+    // 外层 >= 48dp 隐形热区包裹精确视觉按键，保持安全区视觉紧凑且零误触
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
+            .size(touchTargetSize)
             .minimumInteractiveComponentSize()
             .semantics(mergeDescendants = true) {
                 role = Role.Switch

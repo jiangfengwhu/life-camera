@@ -343,22 +343,37 @@ fun MuseumGalleryScreen(
         }
     }
 
-    fun animateToSlot(targetIndex: Int) {
+    fun animateToSlot(
+        targetIndex: Int,
+        springStiffness: Float? = null,
+        springDampingRatio: Float? = null,
+        triggerDetentHaptic: Boolean = true,
+    ) {
         if (memories.isEmpty()) return
         val clampedTarget = targetIndex.coerceIn(0, memories.lastIndex)
         val fromOverscroll = scrollPosition.value < 0f || scrollPosition.value > memories.lastIndex.toFloat()
         val changed = clampedTarget != safeIndex
         settlingTargetIndex = clampedTarget
         if (changed) {
-            tactile.playDeckCardDetent()
+            if (triggerDetentHaptic) {
+                tactile.playDeckCardDetent()
+            }
             onCurrentIndexChange(clampedTarget)
+        }
+        val targetSpring = when {
+            fromOverscroll -> PhotoDeckPhysics.BoundaryReturnSpring
+            springStiffness != null && springDampingRatio != null -> spring(
+                dampingRatio = springDampingRatio,
+                stiffness = springStiffness,
+            )
+            else -> PhotoDeckPhysics.SnapSpring
         }
         activeSnapJob?.cancel()
         activeSnapJob = scope.launch {
             try {
                 scrollPosition.animateTo(
                     targetValue = clampedTarget.toFloat(),
-                    animationSpec = if (fromOverscroll) PhotoDeckPhysics.BoundaryReturnSpring else PhotoDeckPhysics.SnapSpring,
+                    animationSpec = targetSpring,
                 )
             } finally {
                 if (settlingTargetIndex == clampedTarget) {
@@ -368,7 +383,14 @@ fun MuseumGalleryScreen(
         }
     }
 
-    val latestAnimateToSlot by rememberUpdatedState(::animateToSlot)
+    val latestAnimateToDeckDecision by rememberUpdatedState<(DeckFlingDecision) -> Unit> { decision ->
+        animateToSlot(
+            targetIndex = decision.targetIndex,
+            springStiffness = decision.springStiffness,
+            springDampingRatio = decision.springDampingRatio,
+            triggerDetentHaptic = decision.shouldTriggerDetentHaptic,
+        )
+    }
 
     val activeDevelopGlow = remember(developingRecordId, developProgress) {
         if (developingRecordId == null) {
@@ -491,13 +513,16 @@ fun MuseumGalleryScreen(
                                         }
                                     } else {
                                         val vx = if (pressedCount >= 2) 0f else velocityTracker.calculateVelocity().x
-                                        val targetIdx = PhotoDeckPhysics.resolveTargetIndex(
-                                            currentPos = scrollPosition.value,
+                                        val cardWidthPx = (stageWidthPx * PhotoDeckPhysics.FRAME_WIDTH_FRACTION)
+                                            .coerceAtLeast(1f)
+                                        val decision = GalleryDeckMomentumContract.resolveDeckFlingTarget(
+                                            startIndex = dragStartIndex,
+                                            totalCount = count,
+                                            dragOffsetPx = totalDx,
                                             velocityPxPerSec = vx,
-                                            itemCount = count,
-                                            dragStartIndex = dragStartIndex,
+                                            cardWidthPx = cardWidthPx,
                                         )
-                                        latestAnimateToSlot(targetIdx)
+                                        latestAnimateToDeckDecision(decision)
                                     }
                                 }
                                 GalleryGestureLock.PULL_DOWN_CAMERA -> {
