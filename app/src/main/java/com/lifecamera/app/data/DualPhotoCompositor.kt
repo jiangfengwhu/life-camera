@@ -19,6 +19,7 @@ import com.lifecamera.app.camera.ViewfinderCropRect
 import com.lifecamera.app.ui.camera.DualCameraContract
 import com.lifecamera.app.ui.camera.DualLayoutShape
 import com.lifecamera.app.ui.camera.DualPipPhysicsContract
+import com.lifecamera.app.ui.camera.DualSplitScreenCraftContract
 import com.lifecamera.app.ui.camera.DualViewportRect
 import com.lifecamera.app.ui.camera.FilmColorScienceContract
 import com.lifecamera.app.ui.camera.FilmStyle
@@ -151,6 +152,7 @@ object DualCompositeGeometryContract {
         targetAspectRatio: Float? = null,
         maxLongEdge: Int = DualPhotoCompositorContract.MAX_OUTPUT_LONG_EDGE,
         pipCorner: PipCorner = PipCorner.fromPipAnchor(anchor),
+        primaryIsBack: Boolean = true,
     ): DualCompositeLayout {
         val safeW = primaryWidth.coerceAtLeast(1)
         val safeH = primaryHeight.coerceAtLeast(1)
@@ -173,6 +175,7 @@ object DualCompositeGeometryContract {
             shape = shape,
             anchor = pipCorner.toPipAnchor(),
             pipCorner = pipCorner,
+            primaryIsBack = primaryIsBack,
         )
     }
 
@@ -185,6 +188,7 @@ object DualCompositeGeometryContract {
         shape: DualLayoutShape,
         anchor: PipAnchor,
         pipCorner: PipCorner = PipCorner.fromPipAnchor(anchor),
+        primaryIsBack: Boolean = true,
     ): DualCompositeLayout {
         val safeW = outputWidth.coerceAtLeast(1)
         val safeH = outputHeight.coerceAtLeast(1)
@@ -196,6 +200,7 @@ object DualCompositeGeometryContract {
             shape = shape,
             anchor = pipCorner.toPipAnchor(),
             pipCorner = pipCorner,
+            primaryIsBack = primaryIsBack,
         )
     }
 
@@ -227,6 +232,7 @@ object DualCompositeGeometryContract {
         shape: DualLayoutShape,
         anchor: PipAnchor,
         pipCorner: PipCorner = PipCorner.fromPipAnchor(anchor),
+        primaryIsBack: Boolean = true,
     ): DualCompositeLayout {
         val optical = computeOpticalFrameMetrics(outputWidth, outputHeight)
         val outWf = outputWidth.toFloat()
@@ -234,25 +240,33 @@ object DualCompositeGeometryContract {
         val normalizedCorner = DualPipPhysicsContract.computeNormalizedCorner(pipCorner)
 
         return if (shape.isSplit) {
-            val (firstRect, secondRect) = DualCameraContract.computeSplitRects(
-                shape = shape,
-                containerWidth = outWf,
-                containerHeight = outHf,
-                dividerPx = optical.splitDividerTotalPx,
+            val shortEdgePx = min(outputWidth, outputHeight)
+            val seamWidthPx = DualSplitScreenCraftContract.computeCompositeSeamWidthPx(shortEdgePx)
+            val isVerticalSplit = shape == DualLayoutShape.SPLIT_VERTICAL
+            val splitAxisPx = if (isVerticalSplit) outHf else outWf
+            val seamNormalized = seamWidthPx.toFloat() / splitAxisPx.coerceAtLeast(1f)
+            val (backPaneNorm, frontPaneNorm) = DualSplitScreenCraftContract.resolveSplitPanesNormalized(
+                isVerticalSplit = isVerticalSplit,
+                primaryIsBack = primaryIsBack,
+                seamNormalizedThickness = seamNormalized,
             )
-            val dividerRect = if (shape == DualLayoutShape.SPLIT_HORIZONTAL) {
-                DualViewportRect(
-                    left = firstRect.right,
-                    top = 0f,
-                    width = (secondRect.left - firstRect.right).coerceAtLeast(0f),
-                    height = outHf,
-                )
-            } else {
+            val primaryPaneNorm = if (primaryIsBack) backPaneNorm else frontPaneNorm
+            val secondaryPaneNorm = if (primaryIsBack) frontPaneNorm else backPaneNorm
+            val firstRect = primaryPaneNorm.toViewportRect(outWf, outHf)
+            val secondRect = secondaryPaneNorm.toViewportRect(outWf, outHf)
+            val dividerRect = if (isVerticalSplit) {
                 DualViewportRect(
                     left = 0f,
                     top = firstRect.bottom,
                     width = outWf,
-                    height = (secondRect.top - firstRect.bottom).coerceAtLeast(0f),
+                    height = (secondRect.top - firstRect.bottom).coerceAtLeast(1f),
+                )
+            } else {
+                DualViewportRect(
+                    left = firstRect.right,
+                    top = 0f,
+                    width = (secondRect.left - firstRect.right).coerceAtLeast(1f),
+                    height = outHf,
                 )
             }
             DualCompositeLayout(
@@ -469,6 +483,7 @@ object DualPhotoCompositor {
                 targetAspectRatio = targetAspectRatio,
                 filmStyle = filmStyle,
                 pipCorner = pipCorner,
+                primaryIsBack = !primaryIsFront,
             )
         } catch (_: Throwable) {
             composed?.let { if (!it.isRecycled) it.recycle() }
@@ -523,6 +538,7 @@ object DualPhotoCompositor {
         targetAspectRatio: Float? = null,
         filmStyle: FilmStyle? = null,
         pipCorner: PipCorner = PipCorner.fromPipAnchor(anchor),
+        primaryIsBack: Boolean = !mirrorPrimary,
     ): Bitmap {
         val layout = DualCompositeGeometryContract.computeLayout(
             primaryWidth = primary.width,
@@ -531,6 +547,7 @@ object DualPhotoCompositor {
             anchor = pipCorner.toPipAnchor(),
             targetAspectRatio = targetAspectRatio,
             pipCorner = pipCorner,
+            primaryIsBack = primaryIsBack,
         )
         val outW = layout.outputWidth
         val outH = layout.outputHeight
@@ -845,7 +862,9 @@ object DualPhotoCompositor {
     }
 
     /**
-     * 渲染 50/50 分屏精密阳极氧化暗金/黑曜石隔断条（与实时取景器 `DualFormCameraHost` 材质同源）。
+     * 渲染 50/50 分屏精密隔断条（与实时取景器 `DualFormCameraHost` 及 `DualSplitScreenCraftContract` 材质同源）：
+     * - 深黑 `#08080A` 精密隔断槽底 + 极克制阳极氧化金属微光芯；
+     * - 顶部（上下分屏）或左侧（左右分屏）1px `rgba(255,255,255,0.16)` 极细高光微倒角边，彻底消除两图拼接硬切锯齿感。
      */
     private fun drawAnodizedSplitDivider(
         canvas: Canvas,
@@ -853,27 +872,27 @@ object DualPhotoCompositor {
         dividerRect: RectF,
         optical: DualOpticalFrameMetrics,
     ) {
-        // 1. 黑曜石深暗精密装配槽底
+        // 1. 深黑 `#08080A` 精密隔断底槽
         val seamBackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.parseColor("#0A0A0D")
+            color = Color.parseColor("#08080A")
         }
         canvas.drawRect(dividerRect, seamBackPaint)
 
-        // 2. 居中 1.0dp 等比阳极氧化暗金/黑曜石金属隔断条
-        val barThickness = optical.splitOpticalBarPx.coerceAtMost(
-            if (shape == DualLayoutShape.SPLIT_HORIZONTAL) dividerRect.width() else dividerRect.height(),
-        )
+        // 2. 居中极克制阳极氧化金属微光芯
+        val isHorizontalSplit = shape == DualLayoutShape.SPLIT_HORIZONTAL
+        val seamSpan = if (isHorizontalSplit) dividerRect.width() else dividerRect.height()
+        val barThickness = (optical.splitOpticalBarPx * 0.55f).coerceIn(1f, seamSpan.coerceAtLeast(1f))
         val anodizedColors = intArrayOf(
-            Color.parseColor("#141316"),
-            Color.argb(199, 107, 90, 62),
-            Color.argb(220, 194, 166, 117),
-            Color.argb(199, 107, 90, 62),
-            Color.parseColor("#141316"),
+            Color.argb(0, 20, 19, 22),
+            Color.argb(128, 107, 90, 62),
+            Color.argb(168, 194, 166, 117),
+            Color.argb(128, 107, 90, 62),
+            Color.argb(0, 20, 19, 22),
         )
         val anodizedStops = floatArrayOf(0f, 0.24f, 0.50f, 0.76f, 1f)
 
-        val barRect = if (shape == DualLayoutShape.SPLIT_HORIZONTAL) {
+        val barRect = if (isHorizontalSplit) {
             val cx = dividerRect.centerX()
             RectF(cx - barThickness * 0.5f, dividerRect.top, cx + barThickness * 0.5f, dividerRect.bottom)
         } else {
@@ -882,7 +901,7 @@ object DualPhotoCompositor {
         }
         val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            shader = if (shape == DualLayoutShape.SPLIT_HORIZONTAL) {
+            shader = if (isHorizontalSplit) {
                 LinearGradient(
                     barRect.left,
                     barRect.top,
@@ -905,6 +924,50 @@ object DualPhotoCompositor {
             }
         }
         canvas.drawRect(barRect, barPaint)
+
+        // 3. 1px 高光微倒角边（rgba(255,255,255,0.16) 捕光线）与对侧微暗装配边
+        val highlightAlpha = (DualSplitScreenCraftContract.SEAM_HIGHLIGHT_ALPHA * 255f).roundToInt().coerceIn(1, 255)
+        val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(highlightAlpha, 255, 255, 255)
+        }
+        val shadowEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(96, 0, 0, 0)
+        }
+        if (isHorizontalSplit) {
+            // 左右分屏：左侧 1px 捕光倒角，右侧 1px 微暗阴线
+            canvas.drawRect(
+                dividerRect.left,
+                dividerRect.top,
+                (dividerRect.left + 1f).coerceAtMost(dividerRect.right),
+                dividerRect.bottom,
+                highlightPaint,
+            )
+            canvas.drawRect(
+                (dividerRect.right - 1f).coerceAtLeast(dividerRect.left),
+                dividerRect.top,
+                dividerRect.right,
+                dividerRect.bottom,
+                shadowEdgePaint,
+            )
+        } else {
+            // 上下分屏：顶部 1px 捕光倒角，底部 1px 微暗阴线
+            canvas.drawRect(
+                dividerRect.left,
+                dividerRect.top,
+                dividerRect.right,
+                (dividerRect.top + 1f).coerceAtMost(dividerRect.bottom),
+                highlightPaint,
+            )
+            canvas.drawRect(
+                dividerRect.left,
+                (dividerRect.bottom - 1f).coerceAtLeast(dividerRect.top),
+                dividerRect.right,
+                dividerRect.bottom,
+                shadowEdgePaint,
+            )
+        }
     }
 
     private fun decodeNormalizedBitmap(file: File, maxLongEdge: Int): Bitmap? {
