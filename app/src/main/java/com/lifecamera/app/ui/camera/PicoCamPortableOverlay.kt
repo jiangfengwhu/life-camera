@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -27,6 +28,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.pointerInput
@@ -41,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.shaders.PicoAnodizedChassisShader
+import com.lifecamera.app.shaders.PicoSapphireOpticsShader
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.motion.LifeCameraMotion
 import kotlinx.coroutines.delay
@@ -693,6 +696,188 @@ internal fun PicoBottomPullBar(
             cap = StrokeCap.Round,
         )
     }
+}
+
+/**
+ * Pico 1:1 蓝宝石光学取景窗微工艺覆层（120fps 零每帧分配，严守 Pico 常规拍摄零可见文字红线）：
+ * - 使用 `drawWithCache` 一次性预缓存 AGSL `RuntimeShader`/`ShaderBrush`（API 33+）与回退 `Brush`/`Stroke`，
+ *   `onDrawBehind` 热路径零 `Path`/`Brush`/`RuntimeShader` 堆分配；
+ * - 1) 极克制光学四角暗角：中心 70% 完全通透零偏色，仅作用于极边缘；
+ * - 2) 陀螺仪联动 `0.75dp` 蓝宝石倒角镀膜微反光（冷蓝 ↔ 琥珀微镀膜光泽）与内槽 `2dp` 接触压影；
+ * - 3) 快门按下瞬间微光学压感回弹反馈（零 `fadeIn`/`fadeOut`/`Crossfade`），与 2.5dp 快门压感、320ms 闪光充能共振。
+ */
+@Composable
+internal fun PicoSapphireViewfinderOverlay(
+    visibilityProvider: () -> Float,
+    glassWidthPxProvider: () -> Float,
+    glassHeightPxProvider: () -> Float,
+    cornerRadiusPxProvider: () -> Float,
+    tiltXProvider: () -> Float,
+    tiltYProvider: () -> Float,
+    shutterPressProvider: () -> Float,
+    flashChargePulseProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val sapphireShader = remember { PicoSapphireOpticsShader.createRuntimeShaderOrNull() }
+    val sapphireBrush = remember(sapphireShader) { sapphireShader?.let(::ShaderBrush) }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val vis = visibilityProvider().coerceIn(0f, 1f)
+                val opticalScale = if (vis > 0.005f) {
+                    PicoSapphireOpticsContract.computeShutterOpticalScale(shutterPressProvider())
+                } else {
+                    1f
+                }
+                scaleX = opticalScale
+                scaleY = opticalScale
+            }
+            .drawWithCache {
+                val bevelStrokePx = PicoSapphireOpticsContract.SAPPHIRE_BEVEL_STROKE_DP.dp.toPx()
+                val innerShadowPx = PicoSapphireOpticsContract.INNER_BEVEL_SHADOW_DP.dp.toPx()
+                val bevelStroke = Stroke(width = bevelStrokePx)
+                val innerShadowStroke = Stroke(width = innerShadowPx)
+                val maxDim = size.maxDimension.coerceAtLeast(1f)
+                val minDim = size.minDimension.coerceAtLeast(1f)
+                val fallbackCenter = Offset(size.width * 0.5f, size.height * 0.5f)
+                val fallbackVignetteBrush = Brush.radialGradient(
+                    0.00f to Color.Transparent,
+                    PicoSapphireOpticsContract.VIGNETTE_CLEAR_CENTER_RATIO to Color.Transparent,
+                    0.90f to Color(0xFF040508).copy(alpha = 0.52f),
+                    1.00f to Color(0xFF040508),
+                    center = fallbackCenter,
+                    radius = (maxDim * 0.72f).coerceAtLeast(1f),
+                )
+                val fallbackInnerShadowBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF020306),
+                        Color(0xFF040508).copy(alpha = 0.62f),
+                        Color(0xFF040508).copy(alpha = 0.45f),
+                    ),
+                    startY = 0f,
+                    endY = size.height.coerceAtLeast(1f),
+                )
+                val fallbackCoolBevelBrush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFC8E4FF),
+                        Color(0xFF8CC4FF).copy(alpha = 0.28f),
+                        Color.Transparent,
+                        Color(0xFFBBD8FF).copy(alpha = 0.45f),
+                    ),
+                    start = Offset.Zero,
+                    end = Offset(minDim, minDim),
+                )
+                val fallbackWarmBevelBrush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFFFE5B8),
+                        Color(0xFFFFD094).copy(alpha = 0.28f),
+                        Color.Transparent,
+                        Color(0xFFFFDCA8).copy(alpha = 0.45f),
+                    ),
+                    start = Offset.Zero,
+                    end = Offset(minDim, minDim),
+                )
+
+                onDrawBehind {
+                    val vis = visibilityProvider().coerceIn(0f, 1f)
+                    if (vis <= 0.005f) return@onDrawBehind
+
+                    val glassW = glassWidthPxProvider().coerceAtLeast(1f)
+                    val glassH = glassHeightPxProvider().coerceAtLeast(1f)
+                    val glassCorner = cornerRadiusPxProvider().coerceAtLeast(1f)
+                    val gLeft = (size.width - glassW) * 0.5f
+                    val gTop = (size.height - glassH) * 0.5f
+                    val pressProgress = shutterPressProvider().coerceIn(0f, 1f)
+                    val optics = PicoSapphireOpticsContract.computeSapphireOptics(
+                        tiltX = tiltXProvider(),
+                        tiltY = tiltYProvider(),
+                        isShutterPressed = pressProgress > 0.15f,
+                        flashChargePulse = flashChargePulseProvider(),
+                    )
+
+                    if (sapphireShader != null && sapphireBrush != null) {
+                        sapphireShader.setFloatUniform("uResolution", glassW, glassH)
+                        sapphireShader.setFloatUniform("uCornerRadius", glassCorner)
+                        sapphireShader.setFloatUniform("uBevelStrokePx", bevelStrokePx)
+                        sapphireShader.setFloatUniform("uInnerShadowPx", innerShadowPx)
+                        sapphireShader.setFloatUniform("uGlintOriginX", optics.glintOriginX)
+                        sapphireShader.setFloatUniform("uGlintOriginY", optics.glintOriginY)
+                        sapphireShader.setFloatUniform("uGlintAlpha", optics.glintAlpha)
+                        sapphireShader.setFloatUniform("uVignetteEdgeAlpha", optics.vignetteEdgeAlpha)
+                        sapphireShader.setFloatUniform("uInnerBevelShadowAlpha", optics.innerBevelShadowAlpha)
+                        sapphireShader.setFloatUniform("uCoatingTintPhase", optics.coatingTintPhase)
+                        sapphireShader.setFloatUniform("uVisibility", vis)
+                        translate(left = gLeft, top = gTop) {
+                            drawRect(
+                                brush = sapphireBrush,
+                                size = Size(glassW, glassH),
+                            )
+                        }
+                    } else {
+                        // API < 33 零分配 Canvas 安全回退（全部 Brush/Stroke 已在 drawWithCache 预缓存）
+                        val glassSize = Size(glassW, glassH)
+                        val glassTopLeft = Offset(gLeft, gTop)
+                        val glassCornerRadius = CornerRadius(glassCorner, glassCorner)
+                        drawRoundRect(
+                            brush = fallbackVignetteBrush,
+                            topLeft = glassTopLeft,
+                            size = glassSize,
+                            cornerRadius = glassCornerRadius,
+                            alpha = (optics.vignetteEdgeAlpha * vis).coerceIn(0f, 1f),
+                        )
+                        val shadowInset = innerShadowPx * 0.5f
+                        drawRoundRect(
+                            brush = fallbackInnerShadowBrush,
+                            topLeft = Offset(gLeft + shadowInset, gTop + shadowInset),
+                            size = Size(
+                                (glassW - innerShadowPx).coerceAtLeast(1f),
+                                (glassH - innerShadowPx).coerceAtLeast(1f),
+                            ),
+                            cornerRadius = CornerRadius(
+                                (glassCorner - shadowInset).coerceAtLeast(1f),
+                                (glassCorner - shadowInset).coerceAtLeast(1f),
+                            ),
+                            alpha = (optics.innerBevelShadowAlpha * vis).coerceIn(0f, 1f),
+                            style = innerShadowStroke,
+                        )
+                        val strokeInset = bevelStrokePx * 0.5f
+                        val bevelTopLeft = Offset(gLeft + strokeInset, gTop + strokeInset)
+                        val bevelSize = Size(
+                            (glassW - bevelStrokePx).coerceAtLeast(1f),
+                            (glassH - bevelStrokePx).coerceAtLeast(1f),
+                        )
+                        val bevelCorner = CornerRadius(
+                            (glassCorner - strokeInset).coerceAtLeast(1f),
+                            (glassCorner - strokeInset).coerceAtLeast(1f),
+                        )
+                        val coolAlpha = (optics.glintAlpha * (1f - optics.coatingTintPhase) * vis).coerceIn(0f, 1f)
+                        val warmAlpha = (optics.glintAlpha * optics.coatingTintPhase * vis).coerceIn(0f, 1f)
+                        if (coolAlpha > 0.003f) {
+                            drawRoundRect(
+                                brush = fallbackCoolBevelBrush,
+                                topLeft = bevelTopLeft,
+                                size = bevelSize,
+                                cornerRadius = bevelCorner,
+                                alpha = coolAlpha,
+                                style = bevelStroke,
+                            )
+                        }
+                        if (warmAlpha > 0.003f) {
+                            drawRoundRect(
+                                brush = fallbackWarmBevelBrush,
+                                topLeft = bevelTopLeft,
+                                size = bevelSize,
+                                cornerRadius = bevelCorner,
+                                alpha = warmAlpha,
+                                style = bevelStroke,
+                            )
+                        }
+                    }
+                }
+            },
+    )
 }
 
 internal suspend fun playPicoShutterPulse(

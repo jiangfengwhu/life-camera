@@ -2046,6 +2046,7 @@ fun DualFormCameraHost(
         val picoOuterBezelHPx = with(LocalDensity.current) { picoOuterBezelHeightDp.toPx() }
         val picoInnerGlassWPx = with(LocalDensity.current) { picoInnerGlassWidthDp.toPx() }
         val picoInnerGlassHPx = with(LocalDensity.current) { picoInnerGlassHeightDp.toPx() }
+        val picoInnerGlassCornerDp = PicoSapphireOpticsContract.computeSapphireCornerRadiusDp(picoInnerGlassWidthDp.value)
         val proVfW = with(LocalDensity.current) { proViewfinderActualWidthDp.toPx() }
         val proVfH = with(LocalDensity.current) { proViewfinderHeightDp.toPx() }
         val capsuleW = with(LocalDensity.current) { 122.dp.toPx() }
@@ -2053,7 +2054,7 @@ fun DualFormCameraHost(
 
         // 动态圆角裁剪 Shape：仅在 graphicsLayer / Draw 阶段读取 Animatable.value，零 Composition 重组
         // 取景窗连续平滑放大与定位严格按 0.15f -> 0.85f 阶段推进，全程零黑屏、零跳帧
-        val morphViewfinderClipShape = remember(picoInnerGlassWPx, picoInnerGlassHPx, proVfW, proVfH) {
+        val morphViewfinderClipShape = remember(picoInnerGlassWPx, picoInnerGlassHPx, picoInnerGlassCornerDp, proVfW, proVfH) {
             object : Shape {
                 override fun createOutline(
                     size: Size,
@@ -2066,7 +2067,7 @@ fun DualFormCameraHost(
                     val targetW = CameraMotionTokens.lerp(picoInnerGlassWPx, proVfW, vfP)
                     val targetH = CameraMotionTokens.lerp(picoInnerGlassHPx, proVfH, vfP)
 
-                    val cornerDp = CameraMotionTokens.lerp(16f, 9f, vfP)
+                    val cornerDp = CameraMotionTokens.lerp(picoInnerGlassCornerDp, 9f, vfP)
                     val cr = with(density) { cornerDp.dp.toPx() }
                     val left = (size.width - targetW) * 0.5f
                     val top = (size.height - targetH) * 0.5f
@@ -2505,55 +2506,37 @@ fun DualFormCameraHost(
                     )
                 }
 
-                // 左上角对角光学玻璃反光（alpha = 0.045f）+ 精确 1px 物理像素 3×3 九宫格构图线（alpha = 0.26f）+ 自动对焦准星
+                // Pico 1:1 蓝宝石光学取景窗微工艺层（drawWithCache 零每帧分配 + 陀螺仪 0.75dp 镀膜扫光 + 2dp 内槽接触压影 + 极克制四角暗角，零文字红线）
+                PicoSapphireViewfinderOverlay(
+                    visibilityProvider = {
+                        (1f - DualFormMorphChoreography.chassisColorBlendProgress(proExpandAnim.value.coerceIn(0f, 1f)))
+                            .coerceIn(0f, 1f)
+                    },
+                    glassWidthPxProvider = {
+                        val vfP = DualFormMorphChoreography.viewfinderMorphProgress(proExpandAnim.value.coerceIn(0f, 1f))
+                        CameraMotionTokens.lerp(picoInnerGlassWPx, proVfW, vfP)
+                    },
+                    glassHeightPxProvider = {
+                        val vfP = DualFormMorphChoreography.viewfinderMorphProgress(proExpandAnim.value.coerceIn(0f, 1f))
+                        CameraMotionTokens.lerp(picoInnerGlassHPx, proVfH, vfP)
+                    },
+                    cornerRadiusPxProvider = {
+                        val vfP = DualFormMorphChoreography.viewfinderMorphProgress(proExpandAnim.value.coerceIn(0f, 1f))
+                        CameraMotionTokens.lerp(picoInnerGlassCornerDp, 9f, vfP) * density
+                    },
+                    tiltXProvider = { tiltX },
+                    tiltYProvider = { tiltY },
+                    shutterPressProvider = { shutterPressAnim.value },
+                    flashChargePulseProvider = {
+                        PicoCameraPhysicsContract.computeFlashChargePulse(oliveFlashChargeElapsedMs.value)
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                // Pro 3:4 光学取景玻璃极微弱对角天光反光（alpha = 0.045f）+ 快门曝光脉冲微光
                 // 注：胶片色彩科学矩阵已通过预缓存 RenderEffect 直挂于 Pro 实时取景器，Pico 1:1 保持纯粹零污染
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val morphP = proExpandAnim.value.coerceIn(0f, 1f)
-                    val curtainAlpha = shutterCurtainAlpha.value
-
-                    // Pico 1:1 内玻璃 0.5.dp 蓝宝石镀膜掠射反光（严格保持 1:1 视野通透不发灰）
-                    val picoGlassAlpha = (1f - DualFormMorphChoreography.chassisColorBlendProgress(morphP)).coerceIn(0f, 1f)
-                    if (picoGlassAlpha > 0.01f) {
-                        val vfP = DualFormMorphChoreography.viewfinderMorphProgress(morphP)
-                        val glassW = CameraMotionTokens.lerp(picoInnerGlassWPx, proVfW, vfP)
-                        val glassH = CameraMotionTokens.lerp(picoInnerGlassHPx, proVfH, vfP)
-                        val glassCorner = CameraMotionTokens.lerp(16f, 9f, vfP).dp.toPx()
-                        val gLeft = (size.width - glassW) * 0.5f
-                        val gTop = (size.height - glassH) * 0.5f
-                        // 左上极克制蓝宝石镀膜对角掠射微光
-                        drawRoundRect(
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    Color(0xFFD2E8FF).copy(alpha = 0.055f * picoGlassAlpha),
-                                    Color(0xFFEAF4FF).copy(alpha = 0.018f * picoGlassAlpha),
-                                    Color.Transparent,
-                                ),
-                                start = Offset(gLeft, gTop),
-                                end = Offset(gLeft + glassW * 0.52f, gTop + glassH * 0.44f),
-                            ),
-                            topLeft = Offset(gLeft, gTop),
-                            size = Size(glassW, glassH),
-                            cornerRadius = CornerRadius(glassCorner, glassCorner),
-                        )
-                        // 内玻璃边缘 0.5.dp 光学镀膜掠射反光描边
-                        val strokeHalf = 0.5.dp.toPx()
-                        drawRoundRect(
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    Color(0xFFCCE6FF).copy(alpha = 0.34f * picoGlassAlpha),
-                                    Color(0xFF8CC4FF).copy(alpha = 0.08f * picoGlassAlpha),
-                                    Color.Transparent,
-                                    Color(0xFFBBD8FF).copy(alpha = 0.16f * picoGlassAlpha),
-                                ),
-                                start = Offset(gLeft, gTop),
-                                end = Offset(gLeft + glassW, gTop + glassH),
-                            ),
-                            topLeft = Offset(gLeft + strokeHalf, gTop + strokeHalf),
-                            size = Size((glassW - strokeHalf * 2f).coerceAtLeast(1f), (glassH - strokeHalf * 2f).coerceAtLeast(1f)),
-                            cornerRadius = CornerRadius((glassCorner - strokeHalf).coerceAtLeast(1f), (glassCorner - strokeHalf).coerceAtLeast(1f)),
-                            style = Stroke(width = 0.5.dp.toPx()),
-                        )
-                    }
 
                     // Pro 3:4 光学取景玻璃极微弱对角天光反光（alpha = 0.045f）+ 0.5.dp 内沿玻璃微高光描边
                     if (morphP > 0.35f) {
