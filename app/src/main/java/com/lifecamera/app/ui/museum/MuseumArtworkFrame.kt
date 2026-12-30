@@ -42,11 +42,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -295,11 +294,10 @@ fun MuseumArtworkFrame(
         framePbrShader?.let { ShaderBrush(it) }
     }
 
-    // 轻量 AGSL 无酸棉纸纤维着色器 + 两幕式消融再重建着色器（统一 API 33 安全回退与零每帧分配缓存）
+    // 轻量 AGSL 无酸棉纸纤维着色器 + 纯净像素针瀑布入框显影着色器（统一 API 33 安全回退与零每帧重编译缓存）
     val matPaperShader = remember { PaperFiberShader.createRuntimeShaderOrNull() }
     val matPaperBrush = remember(matPaperShader) { matPaperShader?.let(::ShaderBrush) }
     val dissolveRebuildShader = remember { PhotoDissolveRebuildShader.createRuntimeShaderOrNull() }
-    val dissolveRebuildBrush = remember(dissolveRebuildShader) { dissolveRebuildShader?.let(::ShaderBrush) }
     val ambientShadowStops = remember { ArtworkFrameShadowSpec.buildAmbientColorStops() }
     val rightThicknessPath = remember { Path() }
     val bottomThicknessPath = remember { Path() }
@@ -311,12 +309,7 @@ fun MuseumArtworkFrame(
     val glassGlareMainPath = remember { Path() }
     val glassGlareThinPath = remember { Path() }
     val clampedDevelop = PhotoDissolveRebuildShader.clampProgress(developProgress)
-    val isDevelopActive = !PhotoDissolveRebuildShader.isCompleteAndZeroed(clampedDevelop)
-    val developHaloStrength = PhotoDissolveRebuildShader.computeOuterAuraHaloIntensity(clampedDevelop)
-    val singularityCoreStrength = PhotoDissolveRebuildShader.computeEnergyCoreIntensity(clampedDevelop)
-    val rebuildSheenStrength = PhotoDissolveRebuildShader.computeAct2RebuildIntensity(clampedDevelop)
-    val developPinchScale = PhotoDissolveRebuildShader.computeFramePinchScale(clampedDevelop)
-    val developWashReveal = PhotoDissolveRebuildShader.computeDevelopWashReveal(clampedDevelop)
+    val isDevelopActive = !PhotoDissolveRebuildShader.shouldSkipEffect(clampedDevelop)
 
     // 柔和光色插值：切换相框材质/氛围色与后台评分落定时平滑过渡（零突变、零弹窗）
     val frameColorSpec = remember { tween<Color>(durationMillis = 420, easing = FastOutSlowInEasing) }
@@ -536,34 +529,12 @@ fun MuseumArtworkFrame(
                         cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
                     )
                 }
-
-                // 两幕式「RGB 像素针奇点 → 35mm 琥珀胶片显影」画框外缘暖金能量柔光呼应（p = 0.44 奇点峰值外溢，p >= 0.999 严格归零）
-                if (developHaloStrength > 0.01f) {
-                    val glowPad = (16f + singularityCoreStrength * 8f).dp.toPx()
-                    drawRoundRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color(0xFFFFE4B0).copy(alpha = (0.28f + 0.14f * singularityCoreStrength) * developHaloStrength),
-                                Color(0xFFF79B34).copy(alpha = (0.14f + 0.12f * rebuildSheenStrength) * developHaloStrength),
-                                Color.Transparent,
-                            ),
-                            center = Offset(w * 0.5f, h * (0.58f + 0.18f * singularityCoreStrength)),
-                            radius = maxOf(w, h) * (0.72f + 0.08f * singularityCoreStrength),
-                        ),
-                        topLeft = Offset(-glowPad, -glowPad),
-                        size = Size(w + glowPad * 2f, h + glowPad * 2f),
-                        cornerRadius = CornerRadius(18.dp.toPx(), 18.dp.toPx()),
-                    )
-                }
             }
             .graphicsLayer {
-                // 克制的陀螺仪 3D 微倾 + 第一幕引力漏斗微弱 3D 捏缩呼吸，与墙面投影和玻璃斜光形成物理闭环
+                // 克制的陀螺仪 3D 微倾，与墙面投影和玻璃斜光形成物理闭环（显影期间保持画框稳重零多余形变）
                 clip = false
                 cameraDistance = 16f * density
-                scaleX = developPinchScale
-                scaleY = developPinchScale
-                val pinchBreathTilt = (1f - developPinchScale) * 90f
-                rotationX = (-tiltY * 1.8f + pinchBreathTilt).coerceIn(-3.5f, 3.5f)
+                rotationX = (-tiltY * 1.8f).coerceIn(-3.5f, 3.5f)
                 rotationY = (tiltX * 2.2f).coerceIn(-3.0f, 3.0f)
             }
             .then(frameClickModifier),
@@ -916,25 +887,6 @@ fun MuseumArtworkFrame(
                 .background(Color(0xFF121110)),
         ) {
             if (record != null) {
-                // 第二幕 35mm 琥珀胶片显影期间：照片由暗琥珀暗房负片态随显影光波平滑浮现为全彩高清正片，完成后零滤镜开销
-                val developColorFilter = if (isDevelopActive && developWashReveal < 0.995f) {
-                    val rGain = 0.74f + 0.26f * developWashReveal
-                    val gGain = 0.44f + 0.56f * developWashReveal
-                    val bGain = 0.22f + 0.78f * developWashReveal
-                    val warmLift = (1f - developWashReveal) * 14f
-                    ColorFilter.colorMatrix(
-                        ColorMatrix(
-                            floatArrayOf(
-                                rGain, 0f, 0f, 0f, warmLift,
-                                0f, gGain, 0f, 0f, warmLift * 0.45f,
-                                0f, 0f, bGain, 0f, 0f,
-                                0f, 0f, 0f, 1f, 0f,
-                            ),
-                        ),
-                    )
-                } else {
-                    null
-                }
                 val frameContext = LocalContext.current
                 val decodePx = LifeCameraApplication.activeCacheBudget.maxDisplayDecodePx
                 val artworkRequest = remember(record.photoPath, decodePx) {
@@ -945,26 +897,27 @@ fun MuseumArtworkFrame(
                         .crossfade(false)
                         .build()
                 }
+                // 首页 3D 画框内直接对真实照片挂接 AGSL 纯净像素针瀑布 RenderEffect（100% 原图像素采样，首尾静止态 renderEffect = null 零开销直出）
                 AsyncImage(
                     model = artworkRequest,
                     contentDescription = "相框照片",
                     contentScale = ContentScale.Crop,
-                    colorFilter = developColorFilter,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            renderEffect = if (isDevelopActive) {
+                                PhotoDissolveRebuildShader.createRenderEffectOrNull(
+                                    shader = dissolveRebuildShader,
+                                    width = size.width,
+                                    height = size.height,
+                                    timeSeconds = developTimeSeconds,
+                                    progress = clampedDevelop,
+                                )?.asComposeRenderEffect()
+                            } else {
+                                null
+                            }
+                        },
                 )
-                // 首页 3D 画框内直接播放 AGSL 两幕式「RGB 像素针漏斗奇点 → 3D 倾斜 35mm 琥珀胶片齿孔体积光显影」动效（progress >= 0.999 严格归零无残留）
-                if (isDevelopActive && dissolveRebuildShader != null && dissolveRebuildBrush != null) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        dissolveRebuildShader.setFloatUniform(
-                            "uResolution",
-                            size.width.coerceAtLeast(1f),
-                            size.height.coerceAtLeast(1f),
-                        )
-                        dissolveRebuildShader.setFloatUniform("uTime", developTimeSeconds)
-                        dissolveRebuildShader.setFloatUniform("uProgress", clampedDevelop)
-                        drawRect(brush = dissolveRebuildBrush)
-                    }
-                }
             } else {
                 // 空展厅态（严格零内置样片）：深邃黑曜绒画布肌理与引导
                 EmptyLinenCanvas(modifier = Modifier.fillMaxSize())
@@ -1086,21 +1039,6 @@ fun MuseumArtworkFrame(
                     ),
                     style = Stroke(width = innerLipStrokePx),
                 )
-
-                // 第二幕暖金重建期间玻璃微弱琥珀高光呼应，progress >= 0.999 时严格归零
-                if (rebuildSheenStrength > 0.005f) {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color(0xFFFFF0D0).copy(alpha = 0.11f * rebuildSheenStrength),
-                                Color(0xFFFFB860).copy(alpha = 0.05f * rebuildSheenStrength),
-                                Color.Transparent,
-                            ),
-                            center = Offset(size.width * 0.52f, size.height * 0.42f),
-                            radius = maxOf(size.width, size.height) * 0.68f,
-                        ),
-                    )
-                }
             }
         }
     }

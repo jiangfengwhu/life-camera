@@ -5,8 +5,8 @@ import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 
 /**
  * 拍立得日光显影自动挂墙契约（零多余点击，支持 JVM 单元测试校验）：
- * - 旧版全屏暗房浮层 UI 已彻底由首页 3D 画框内 2200ms 两幕式 35mm 琥珀胶片显影着色器取代；
- * - 本文件保留轻量化自动挂墙契约常量与纯函数，并与 [PhotoDissolveRebuildShader] 边界零残留契约保持对齐。
+ * - 旧版全屏暗房浮层 UI 已彻底由首页 3D 画框内 1350ms 纯净像素针瀑布显影着色器取代；
+ * - 本文件保留轻量化自动挂墙契约常量与纯函数，并与 [PhotoDissolveRebuildShader] 首尾零残留契约保持对齐。
  */
 internal object DarkroomAutoMountContract {
     const val DEVELOP_WAVE_DURATION_MS: Int = DarkroomDevelopShader.SILVER_HALIDE_DEVELOP_DURATION_MS
@@ -25,7 +25,7 @@ internal object DarkroomAutoMountContract {
             DarkroomDevelopShader.clampProgress(developProgress) >= 0.999f &&
             elapsedAfterDevelopMs >= POST_DEVELOP_SHOWCASE_DELAY_MS
 
-    /** 校验画框直出两幕式 35mm 胶片显影是否已无缝零残留落定至清晰成片。 */
+    /** 校验画框直出纯净像素针瀑布显影是否已无缝零残留落定至清晰成片。 */
     fun isInFrameDevelopSettled(developProgress: Float): Boolean =
         PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)
 }

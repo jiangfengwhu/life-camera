@@ -1746,30 +1746,31 @@ class LifeCameraUnitTest {
     fun inFrameDevelopContractAndRepositoryAttachBadgeSupportZeroPopupDevelop() {
         val contract = com.lifecamera.app.InFrameDevelopContract
         assertFalse("拍完瞬间直回星空首页，禁止再弹出独立暗房弹窗", contract.shouldShowLegacyDarkroomOverlay)
-        assertEquals(2200, contract.DEVELOP_DURATION_MS)
+        assertEquals(1350, contract.DEVELOP_DURATION_MS)
         assertEquals(80L, contract.DEVELOP_START_DELAY_MS)
         assertEquals(0f, contract.computeDevelopGlow(0f), 0.001f)
-        assertTrue("两幕交界能量核处外围呼应光晕应显著亮起", contract.computeDevelopGlow(0.44f) > 0.70f)
-        assertEquals(0f, contract.computeDevelopGlow(0.999f), 0.001f)
+        assertEquals("纯净像素针瀑布模式不得附加外围光晕", 0f, contract.computeDevelopGlow(0.45f), 0.001f)
+        assertEquals(0f, contract.computeDevelopGlow(0.995f), 0.001f)
         assertEquals(0f, contract.computeDevelopGlow(1f), 0.001f)
-        assertTrue(contract.isComplete(0.999f))
+        assertTrue(contract.isComplete(0.995f))
         assertFalse(contract.isComplete(0.95f))
 
-        // 校验 AGSL 两幕式「消融粒子流 → 光束散景再重建」着色器红线：零 dFdx/dFdy 且严格 Premultiplied Alpha
+        // 校验 AGSL 纯净像素针瀑布显影着色器红线：真实原图采样、首尾早退、零多余特效、零 dFdx/dFdy 且严格 Premultiplied Alpha
         val dissolveSrc = com.lifecamera.app.shaders.PhotoDissolveRebuildShader.SOURCE
-        assertTrue(
-            "应包含四色 RGB 棱镜色散粒子流计算",
-            dissolveSrc.contains("prismCrimson") &&
-                dissolveSrc.contains("prismAmber") &&
-                dissolveSrc.contains("prismCyan") &&
-                dissolveSrc.contains("prismElectricBlue"),
-        )
-        assertTrue("应包含暖白/琥珀金能量光核计算", dissolveSrc.contains("coreBright") && dissolveSrc.contains("coreAmber"))
-        assertTrue("应包含暖金斜向体积光束与漂浮散景光斑", dissolveSrc.contains("sweepVolumetric") && dissolveSrc.contains("bokehDisc"))
-        assertTrue("应严格在 p >= 0.999 早退归零", dissolveSrc.contains("if (p >= 0.999)"))
+        val lowerSrc = dissolveSrc.lowercase()
+        assertTrue("应声明真实照片输入 uniform shader uContent;", dissolveSrc.contains("uniform shader uContent;"))
+        assertTrue("像素针必须从原图 uContent.eval 真实采样 RGB", dissolveSrc.contains("uContent.eval(") && dissolveSrc.contains("samplePhotoRgb"))
+        assertTrue("应包含双层高密度像素针瀑布结构", dissolveSrc.contains("needleSharpA") && dissolveSrc.contains("fineNeedleRgb"))
+        assertTrue("应严格在 p <= 0.001 || p >= 0.995 早退直出原图", dissolveSrc.contains("if (p <= 0.001 || p >= 0.995)"))
         assertTrue("应严格采用 Premultiplied Alpha 输出", dissolveSrc.contains("premulRgb"))
+        assertTrue("应保留 0.018 TPDF OLED 暗部微抖动", dissolveSrc.contains("0.018"))
         assertFalse("AGSL 严禁 dFdx", dissolveSrc.contains("dFdx"))
         assertFalse("AGSL 严禁 dFdy", dissolveSrc.contains("dFdy"))
+        assertFalse("不得包含胶片齿孔 sprocket", lowerSrc.contains("sprocket"))
+        assertFalse("不得包含胶片带 filmstrip", lowerSrc.contains("filmstrip"))
+        assertFalse("不得包含体积光束 godray/volumetric", lowerSrc.contains("godray") || lowerSrc.contains("volumetric"))
+        assertFalse("不得包含散景光斑 bokeh", lowerSrc.contains("bokeh"))
+        assertFalse("不得包含彩虹/色散光晕 chromatic/rainbow", lowerSrc.contains("chromatic") || lowerSrc.contains("rainbow"))
 
         val tempDir = File(System.getProperty("java.io.tmpdir"), "life_camera_update_rating_${System.nanoTime()}")
         tempDir.mkdirs()
@@ -2003,28 +2004,30 @@ class LifeCameraUnitTest {
     fun photoDissolveRebuildTwoActProgressAndZeroResidueContractsPass() {
         val shader = com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 
-        // 1. 总时长 2200ms、两幕分界 0.44f（Act 1 ~968ms 漏斗像素针 / Act 2 ~1232ms 35mm 琥珀胶片齿孔体积光显影）
-        assertEquals(2200, shader.TOTAL_DURATION_MS)
-        assertEquals(0.44f, shader.ACT1_END_PROGRESS, 0.0001f)
-        assertEquals(0f, shader.computeAct1Progress(0f), 0.0001f)
-        assertEquals(1f, shader.computeAct1Progress(0.44f), 0.0001f)
-        assertEquals(0f, shader.computeAct2Progress(0.44f), 0.0001f)
-        assertEquals(1f, shader.computeAct2Progress(1f), 0.0001f)
+        // 1. 纯净像素针瀑布总时长 1350ms、三段自然物理节奏分界 0.22f / 0.78f
+        assertEquals(1350, shader.TOTAL_DURATION_MS)
+        assertEquals(0.22f, shader.STAGE1_END_PROGRESS, 0.0001f)
+        assertEquals(0.78f, shader.STAGE2_END_PROGRESS, 0.0001f)
+        assertEquals(0f, shader.computeEmergeProgress(0f), 0.0001f)
+        assertEquals(1f, shader.computeEmergeProgress(0.22f), 0.0001f)
+        assertEquals(0f, shader.computeCascadeProgress(0.22f), 0.0001f)
+        assertEquals(1f, shader.computeCascadeProgress(0.78f), 0.0001f)
+        assertEquals(0f, shader.computeSettleProgress(0.78f), 0.0001f)
+        assertEquals(1f, shader.computeSettleProgress(1f), 0.0001f)
 
-        // 2. 第一幕漏斗像素针在 [0.032, 0.39] 活跃，第二幕 35mm 胶片显影在 [0.48, 0.90] 活跃，能量奇点在 0.44 达峰
-        assertTrue(shader.computeAct1Intensity(0.22f) > 0.90f)
-        assertEquals(0f, shader.computeAct1Intensity(0.60f), 0.001f)
-        assertEquals(1.0f, shader.computeEnergyCoreIntensity(0.44f), 0.001f)
-        assertTrue(shader.computeAct2RebuildIntensity(0.68f) > 0.90f)
-        assertEquals(0f, shader.computeAct2RebuildIntensity(0.20f), 0.001f)
+        // 2. 像素针瀑布中段活跃，首尾严格归零且零外围光晕叠加
+        assertTrue(shader.computeNeedleCascadeIntensity(0.45f) > 0.95f)
+        assertEquals(0f, shader.computeNeedleCascadeIntensity(0.001f), 0.0001f)
+        assertEquals(0f, shader.computeOuterAuraHaloIntensity(0.45f), 0.0001f)
 
-        // 3. p >= 0.999f 严格 100% 归零退出，零视觉残留
-        for (endP in listOf(0.999f, 1.0f, 1.25f)) {
+        // 3. p <= 0.001f 与 p >= 0.995f 严格 100% 早退直出原图，零视觉残留
+        for (idleP in listOf(-0.1f, 0f, 0.001f, 0.995f, 1.0f, 1.25f)) {
+            assertTrue(shader.shouldSkipEffect(idleP))
+            assertEquals(0f, shader.computeNeedleCascadeIntensity(idleP), 0.0001f)
+            assertEquals(0f, shader.computeOuterAuraHaloIntensity(idleP), 0.0001f)
+        }
+        for (endP in listOf(0.995f, 1.0f, 1.25f)) {
             assertTrue(shader.isCompleteAndZeroed(endP))
-            assertEquals(0f, shader.computeAct1Intensity(endP), 0.0001f)
-            assertEquals(0f, shader.computeEnergyCoreIntensity(endP), 0.0001f)
-            assertEquals(0f, shader.computeAct2RebuildIntensity(endP), 0.0001f)
-            assertEquals(0f, shader.computeOuterAuraHaloIntensity(endP), 0.0001f)
         }
 
         // 4. 变焦滑块扩宽触摸热区与实时悬浮变焦胶囊（倍率 · 连续等效焦距）契约持续有效
@@ -2276,11 +2279,11 @@ class LifeCameraUnitTest {
             )
         }
 
-        // 2. PhotoDissolveRebuildShader 升级六边形球差散景（sdHexagon）与 0.018 暗部抖动
+        // 2. PhotoDissolveRebuildShader 严格纯净像素针瀑布红线：彻底清除六边形/圆形散景，保留 0.018 OLED 暗部抖动
         val dissolveSrc = com.lifecamera.app.shaders.PhotoDissolveRebuildShader.SOURCE
-        assertTrue("应包含 IQ 2D 正六边形 SDF sdHexagon", dissolveSrc.contains("sdHexagon"))
-        assertTrue("应包含物理大光圈六边形球差散景光斑", dissolveSrc.contains("bokehHexOrb") && dissolveSrc.contains("sphericalRing"))
-        assertTrue("应包含 0.018 OLED 暗部抖动系数", dissolveSrc.contains("0.018"))
+        assertFalse("纯净像素针瀑布严禁包含六边形散景 sdHexagon", dissolveSrc.contains("sdHexagon"))
+        assertFalse("纯净像素针瀑布严禁包含散景光斑 bokeh", dissolveSrc.lowercase().contains("bokeh"))
+        assertTrue("应保留 0.018 OLED 暗部抖动系数", dissolveSrc.contains("0.018"))
         assertFalse(dissolveSrc.contains("dFdx"))
         assertFalse(dissolveSrc.contains("dFdy"))
 
@@ -2364,15 +2367,17 @@ class LifeCameraUnitTest {
                 ContactSheetDrawerPhysics.computeHandleToTitleGapDp(0.58f),
         )
 
-        // 4. PhotoDissolveRebuildShader 两幕式 35mm 胶片显影时长校验（2200ms、0.44f 分界，Act 1 ~968ms / Act 2 ~1232ms）
+        // 4. PhotoDissolveRebuildShader 纯净像素针瀑布三段物理节奏校验（总时长 1350ms，0.22 / 0.78 分界）
         val shader = com.lifecamera.app.shaders.PhotoDissolveRebuildShader
-        val act1DurationMs = shader.TOTAL_DURATION_MS * shader.ACT1_END_PROGRESS
-        val act2DurationMs = shader.TOTAL_DURATION_MS * (1f - shader.ACT1_END_PROGRESS)
-        assertTrue("第一幕时长应在 940..1000ms 左右，实际=$act1DurationMs", act1DurationMs in 940f..1000f)
-        assertTrue("第二幕时长应在 1200..1260ms 左右，实际=$act2DurationMs", act2DurationMs in 1200f..1260f)
+        val stage1Ms = shader.TOTAL_DURATION_MS * shader.STAGE1_END_PROGRESS
+        val stage2Ms = shader.TOTAL_DURATION_MS * (shader.STAGE2_END_PROGRESS - shader.STAGE1_END_PROGRESS)
+        val stage3Ms = shader.TOTAL_DURATION_MS * (1f - shader.STAGE2_END_PROGRESS)
+        assertTrue("启幕涌现时长应在 280..320ms 左右，实际=$stage1Ms", stage1Ms in 280f..320f)
+        assertTrue("像素针瀑布倾泻沉降时长应在 730..790ms 左右，实际=$stage2Ms", stage2Ms in 730f..790f)
+        assertTrue("精密定格成片时长应在 280..320ms 左右，实际=$stage3Ms", stage3Ms in 280f..320f)
         val src = shader.SOURCE
-        assertTrue("第一幕应包含径向引力汇聚色散拖尾 radialTrail", src.contains("radialTrailColor") && src.contains("radialPulse"))
-        assertTrue("应严格包含 p >= 0.999 零残留早退", src.contains("if (p >= 0.999)"))
+        assertTrue("必须从真实照片 uContent 采样像素针色彩", src.contains("uniform shader uContent;") && src.contains("uContent.eval("))
+        assertTrue("应严格包含首尾零开销早退直出原图", src.contains("if (p <= 0.001 || p >= 0.995)"))
         assertTrue("应严格采用 Premultiplied Alpha 输出", src.contains("premulRgb"))
         assertFalse(src.contains("dFdx"))
         assertFalse(src.contains("dFdy"))
@@ -2641,73 +2646,89 @@ class LifeCameraUnitTest {
     fun photoDissolveRebuildShaderMatchesReferenceVideoTwoActFilmstripArchitecture() {
         val shader = com.lifecamera.app.shaders.PhotoDissolveRebuildShader
         val src = shader.SOURCE
+        val lowerSrc = src.lowercase()
 
-        // 1. 时长与两幕分界契约：2200ms，Act 1 = 0.44f (~968ms)，Act 2 = 0.56f (~1232ms)
-        assertEquals(2200, shader.TOTAL_DURATION_MS)
-        assertEquals(0.44f, shader.ACT1_END_PROGRESS, 0.0001f)
-        assertEquals(2200, com.lifecamera.app.InFrameDevelopContract.DEVELOP_DURATION_MS)
+        // 1. 纯净像素针瀑布时长与三段物理节奏契约：1350ms，0.00->0.22 启幕涌现，0.22->0.78 瀑布倾泻沉降，0.78->1.00 精密定格
+        assertEquals(1350, shader.TOTAL_DURATION_MS)
+        assertEquals(0.22f, shader.STAGE1_END_PROGRESS, 0.0001f)
+        assertEquals(0.78f, shader.STAGE2_END_PROGRESS, 0.0001f)
+        assertEquals(0.001f, shader.IDLE_START_THRESHOLD, 0.0001f)
+        assertEquals(0.995f, shader.COMPLETION_ZERO_THRESHOLD, 0.0001f)
+        assertEquals(1350, com.lifecamera.app.InFrameDevelopContract.DEVELOP_DURATION_MS)
 
-        // 2. AGSL 源码核心两幕视觉架构契约（逐帧对应 docs/照片动画.mp4）
-        assertTrue("第一幕应包含漏斗收束映射 funnelPinch", src.contains("funnelPinch"))
-        assertTrue("第一幕应包含高锐度垂直 RGB 像素针 pixelNeedle", src.contains("pixelNeedle"))
-        assertTrue("第二幕应包含 35mm 电影胶片局部坐标系 filmUV 与琥珀基底 amberFilmColor", src.contains("filmUV") && src.contains("amberFilmColor"))
-        assertTrue("第二幕应使用 Inigo Quilez sdRoundedBox 雕刻 35mm 上下双排齿孔 sprocket", src.contains("sdRoundedBox") && src.contains("sprocket"))
-        assertTrue("第二幕应包含屏幕空间齿孔体积丁达尔光束 sprocketGodRays", src.contains("sprocketGodRays"))
-        assertTrue("第二幕应包含前景/背景失焦模糊副胶片带 bgFilmstrip / fgFilmstrip", src.contains("bgFilmstrip") && src.contains("fgFilmstrip"))
-        assertTrue("第二幕应包含浅景深圆形散景光斑 circularBokeh", src.contains("circularBokeh"))
-        assertTrue("第二幕应包含暖白显影光波 developWash", src.contains("developWash"))
+        // 2. AGSL 源码核心纯净像素针瀑布架构契约（100% 原图真实 RGB 采样）
+        assertTrue("必须声明 uniform shader uContent;", src.contains("uniform shader uContent;"))
+        assertTrue("必须通过 uContent.eval 采样真实照片像素", src.contains("uContent.eval(") && src.contains("samplePhotoRgb"))
+        assertTrue("必须包含高密度双层纵向像素针列与拖尾衰减", src.contains("needleSharpA") && src.contains("fineNeedleRgb") && src.contains("trailLengthA"))
+        assertTrue("必须包含逐列错落相位与自然速度差", src.contains("colDelayA") && src.contains("colSpeedA") && src.contains("colSettleA"))
 
-        // 3. Android 13+ AGSL 生产红线：零 dFdx/dFdy、p >= 0.999 零残留早退、严格 Premultiplied Alpha、0.018 暗部抖动
+        // 3. 严苛负向红线：彻底删除胶片带、齿孔、体积光束、散景光斑、彩虹/色散光晕与负片显影逻辑
+        val forbiddenEffectKeywords = listOf(
+            "sprocket",
+            "filmstrip",
+            "godray",
+            "volumetric",
+            "bokeh",
+            "sdhexagon",
+            "sdroundedbox",
+            "chromatic",
+            "rainbow",
+            "amberfilmcolor",
+            "developwash",
+            "halidegrain",
+            "amberignition",
+            "corebright",
+            "prismcrimson",
+            "prismamber",
+        )
+        for (keyword in forbiddenEffectKeywords) {
+            assertFalse("纯净像素针瀑布着色器严禁残留非瀑布特效关键词: $keyword", lowerSrc.contains(keyword))
+        }
+
+        // 4. Android 13+ AGSL 生产红线：零 dFdx/dFdy、首尾早退直出原图、严格 Premultiplied Alpha、0.018 暗部抖动
         assertFalse("AGSL 严禁 dFdx", src.contains("dFdx"))
         assertFalse("AGSL 严禁 dFdy", src.contains("dFdy"))
-        assertTrue("必须包含 p >= 0.999 早退归零", src.contains("if (p >= 0.999)"))
+        assertTrue("必须包含 p <= 0.001 || p >= 0.995 早退直出原图", src.contains("if (p <= 0.001 || p >= 0.995)"))
         assertTrue("必须严格输出 Premultiplied Alpha", src.contains("premulRgb"))
         assertTrue("必须保留 0.018 OLED 暗部抖动防色带", src.contains("0.018"))
 
-        // 4. Kotlin 侧各阶段进度、强度与画框协同函数单调性与边界值 100% 验证
-        val act1Samples = listOf(0.0f, 0.11f, 0.22f, 0.33f, 0.44f).map { shader.computeAct1Progress(it) }
-        for (i in 0 until act1Samples.lastIndex) {
-            assertTrue("Act1 进度必须单调递增: $act1Samples", act1Samples[i] < act1Samples[i + 1])
+        // 5. Kotlin 侧三段进度单调性与首尾零开销边界验证
+        val stage1Samples = listOf(0.0f, 0.06f, 0.12f, 0.18f, 0.22f).map { shader.computeEmergeProgress(it) }
+        for (i in 0 until stage1Samples.lastIndex) {
+            assertTrue("启幕涌现进度必须单调递增: $stage1Samples", stage1Samples[i] < stage1Samples[i + 1])
         }
-        assertEquals(0f, act1Samples.first(), 0.0001f)
-        assertEquals(1f, act1Samples.last(), 0.0001f)
+        assertEquals(0f, stage1Samples.first(), 0.0001f)
+        assertEquals(1f, stage1Samples.last(), 0.0001f)
 
-        val act2Samples = listOf(0.44f, 0.58f, 0.72f, 0.86f, 1.0f).map { shader.computeAct2Progress(it) }
-        for (i in 0 until act2Samples.lastIndex) {
-            assertTrue("Act2 进度必须单调递增: $act2Samples", act2Samples[i] < act2Samples[i + 1])
+        val stage2Samples = listOf(0.22f, 0.36f, 0.50f, 0.64f, 0.78f).map { shader.computeCascadeProgress(it) }
+        for (i in 0 until stage2Samples.lastIndex) {
+            assertTrue("瀑布倾泻沉降进度必须单调递增: $stage2Samples", stage2Samples[i] < stage2Samples[i + 1])
         }
-        assertEquals(0f, act2Samples.first(), 0.0001f)
-        assertEquals(1f, act2Samples.last(), 0.0001f)
+        assertEquals(0f, stage2Samples.first(), 0.0001f)
+        assertEquals(1f, stage2Samples.last(), 0.0001f)
 
-        // 35mm 胶片倾角从 -26° 单调归正至 0°
-        val tiltStart = shader.computeFilmstripTiltDeg(0.44f)
-        val tiltMid = shader.computeFilmstripTiltDeg(0.75f)
-        val tiltEnd = shader.computeFilmstripTiltDeg(1.0f)
-        assertEquals(-26f, tiltStart, 0.01f)
-        assertTrue("第二幕中段倾角应向 0° 收敛: $tiltMid", tiltMid in -16f..-1f)
-        assertEquals(0f, tiltEnd, 0.01f)
-
-        // 第一幕画框微弱 3D 捏缩，首尾严格复原 1.0f
-        assertEquals(1f, shader.computeFramePinchScale(0f), 0.0001f)
-        assertTrue("第一幕中段画框应有克制 3D 微捏缩", shader.computeFramePinchScale(0.28f) in 0.97f..0.99f)
-        assertEquals(1f, shader.computeFramePinchScale(0.999f), 0.0001f)
-        assertEquals(1f, shader.computeFramePinchScale(1f), 0.0001f)
-
-        // 显影光波照片清晰度单调递增，在 p >= 0.999 严格为 1.0f
-        val revealSamples = listOf(0.44f, 0.76f, 0.84f, 0.92f, 0.999f).map { shader.computeDevelopWashReveal(it) }
-        for (i in 0 until revealSamples.lastIndex) {
-            assertTrue("显影清晰度必须单调不减: $revealSamples", revealSamples[i] <= revealSamples[i + 1])
+        val stage3Samples = listOf(0.78f, 0.84f, 0.90f, 0.96f, 1.0f).map { shader.computeSettleProgress(it) }
+        for (i in 0 until stage3Samples.lastIndex) {
+            assertTrue("精密定格进度必须单调递增: $stage3Samples", stage3Samples[i] < stage3Samples[i + 1])
         }
-        assertEquals(0f, revealSamples.first(), 0.0001f)
-        assertTrue("显影波中段应显著显影", shader.computeDevelopWashReveal(0.86f) in 0.25f..0.90f)
-        assertEquals(1f, shader.computeDevelopWashReveal(0.999f), 0.0001f)
+        assertEquals(0f, stage3Samples.first(), 0.0001f)
+        assertEquals(1f, stage3Samples.last(), 0.0001f)
 
-        // 边界零残留检查
-        assertEquals(0f, shader.computeAct1Intensity(0.999f), 0.0001f)
-        assertEquals(0f, shader.computeEnergyCoreIntensity(0.999f), 0.0001f)
-        assertEquals(0f, shader.computeAct2RebuildIntensity(0.999f), 0.0001f)
-        assertEquals(0f, shader.computeOuterAuraHaloIntensity(0.999f), 0.0001f)
-        assertTrue(shader.isCompleteAndZeroed(0.999f))
+        // 6. 首尾零开销跳过与调用方纯净渲染校验
+        assertTrue(shader.shouldSkipEffect(0f))
+        assertTrue(shader.shouldSkipEffect(0.001f))
+        assertFalse(shader.shouldSkipEffect(0.50f))
+        assertTrue(shader.shouldSkipEffect(0.995f))
+        assertTrue(shader.isCompleteAndZeroed(0.995f))
+        assertEquals(0f, shader.computeNeedleCascadeIntensity(0.001f), 0.0001f)
+        assertEquals(0f, shader.computeNeedleCascadeIntensity(0.995f), 0.0001f)
+        assertEquals(0f, shader.computeOuterAuraHaloIntensity(0.50f), 0.0001f)
+
+        val frameSource = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
+        assertTrue("MuseumArtworkFrame 应通过 RenderEffect 直接对真实照片执行像素针瀑布显影", frameSource.contains("PhotoDissolveRebuildShader.createRenderEffectOrNull("))
+        assertFalse("MuseumArtworkFrame 不得残留暗琥珀负片 ColorFilter", frameSource.contains("developColorFilter"))
+        assertFalse("MuseumArtworkFrame 不得残留画框外围琥珀光晕", frameSource.contains("developHaloStrength"))
+        assertFalse("MuseumArtworkFrame 不得残留玻璃琥珀高光", frameSource.contains("rebuildSheenStrength"))
     }
 
     @Test
@@ -3865,7 +3886,7 @@ class LifeCameraUnitTest {
         assertFalse("DarkroomContactSheetDrawer 严禁调用 Crossfade(", drawerSrc.contains("Crossfade("))
 
         assertTrue("LocalAlbumRepository 必须在 Dispatchers.IO 中执行查询并严格 use {} 释放 Cursor", repoSrc.contains("withContext(Dispatchers.IO)") && repoSrc.contains(")?.use { cursor ->"))
-        assertTrue("MainActivity 本地导入链路必须衔接方向/EXIF 规范化与 2200ms 入框显影", mainSrc.contains("normalizeImportedPhotoOrientationAndExif(") && mainSrc.contains("triggerInFrameDevelop(recordId)"))
+        assertTrue("MainActivity 本地导入链路必须衔接方向/EXIF 规范化与 1350ms 纯净像素针瀑布入框显影", mainSrc.contains("normalizeImportedPhotoOrientationAndExif(") && mainSrc.contains("triggerInFrameDevelop(recordId)"))
     }
 
     @Test
@@ -4749,37 +4770,37 @@ class LifeCameraUnitTest {
         val shader = com.lifecamera.app.shaders.PhotoDissolveRebuildShader
         val src = shader.SOURCE
 
-        // 1. 两幕分界与交接桥常量契约
-        assertEquals(2200, shader.TOTAL_DURATION_MS)
-        assertEquals(0.44f, shader.ACT1_END_PROGRESS, 0.0001f)
-        assertEquals(0.40f, shader.ACT_TRANSITION_BRIDGE_START, 0.0001f)
-        assertEquals(0.48f, shader.ACT_TRANSITION_BRIDGE_END, 0.0001f)
-        assertEquals(0.999f, shader.COMPLETION_ZERO_THRESHOLD, 0.0001f)
+        // 1. 纯净像素针瀑布时长与三段分界常量契约
+        assertEquals(1350, shader.TOTAL_DURATION_MS)
+        assertEquals(0.22f, shader.STAGE1_END_PROGRESS, 0.0001f)
+        assertEquals(0.78f, shader.STAGE2_END_PROGRESS, 0.0001f)
+        assertEquals(0.001f, shader.IDLE_START_THRESHOLD, 0.0001f)
+        assertEquals(0.995f, shader.COMPLETION_ZERO_THRESHOLD, 0.0001f)
+        assertEquals(0.018f, shader.OLED_TPDF_DITHER_AMPLITUDE, 0.0001f)
 
-        // 2. 第 20 轮着色器微精修核心语义：两幕交接引燃桥、胶片药膜精细银盐颗粒、齿孔微倒角高光、0.018 TPDF 抖动与零偏导
-        assertTrue("应包含两幕交接能量守恒引燃桥 actBridgeEnv 与 amberIgnition", src.contains("actBridgeEnv") && src.contains("amberIgnition"))
-        assertTrue("应包含胶片药膜精细银盐颗粒 halideGrain", src.contains("halideGrain"))
-        assertTrue("应包含齿孔边缘微倒角高光 sprocketBevel", src.contains("sprocketBevel"))
+        // 2. 纯净像素针瀑布核心语义：原图真实采样、极克制中心微收敛、0.018 TPDF 抖动、首尾早退与零偏导
+        assertTrue("应包含真实照片像素采样 uContent.eval", src.contains("uniform shader uContent;") && src.contains("uContent.eval("))
+        assertTrue("应包含极克制中心微收敛张力 centerTension", src.contains("centerTension"))
+        assertTrue("应包含速度衰减拖尾 trailLengthA", src.contains("trailLengthA"))
         assertTrue("应包含 0.018 TPDF OLED 防色带抖动", src.contains("0.018"))
-        assertTrue("应严格包含 uProgress 边界安全钳位与 p >= 0.999 零残留早退", src.contains("clamp(uProgress, 0.0, 1.0)") && src.contains("if (p >= 0.999)"))
+        assertTrue("应严格包含 uProgress 边界安全钳位与首尾早退", src.contains("clamp(uProgress, 0.0, 1.0)") && src.contains("if (p <= 0.001 || p >= 0.995)"))
         assertTrue("应严格采用 Premultiplied Alpha 输出", src.contains("premulRgb"))
         assertFalse("AGSL 源码严禁包含 dFdx", src.contains("dFdx"))
         assertFalse("AGSL 源码严禁包含 dFdy", src.contains("dFdy"))
 
-        // 3. Kotlin 侧两幕交接能量桥函数边界与峰值校验
-        assertEquals(0f, shader.computeActTransitionBridgeIntensity(0.39f), 0.0001f)
-        assertEquals(0f, shader.computeActTransitionBridgeIntensity(0.40f), 0.0001f)
-        assertEquals(1f, shader.computeActTransitionBridgeIntensity(0.44f), 0.0001f)
-        assertTrue("交接桥在 0.42f 应平滑抬升", shader.computeActTransitionBridgeIntensity(0.42f) in 0.4f..0.6f)
-        assertTrue("交接桥在 0.46f 应平滑回落", shader.computeActTransitionBridgeIntensity(0.46f) in 0.4f..0.6f)
-        assertEquals(0f, shader.computeActTransitionBridgeIntensity(0.48f), 0.0001f)
-        assertEquals(0f, shader.computeActTransitionBridgeIntensity(0.999f), 0.0001f)
+        // 3. Kotlin 侧像素针瀑布活跃强度边界与中段峰值校验
+        assertEquals(0f, shader.computeNeedleCascadeIntensity(0f), 0.0001f)
+        assertEquals(0f, shader.computeNeedleCascadeIntensity(0.001f), 0.0001f)
+        assertTrue("中段瀑布倾泻期活跃强度应饱满", shader.computeNeedleCascadeIntensity(0.45f) > 0.95f)
+        assertTrue("第三段定格期活跃强度应平滑回落", shader.computeNeedleCascadeIntensity(0.90f) in 0.1f..0.7f)
+        assertEquals(0f, shader.computeNeedleCascadeIntensity(0.995f), 0.0001f)
+        assertEquals(0f, shader.computeNeedleCascadeIntensity(1f), 0.0001f)
 
         // 4. DarkroomAutoMountContract 对齐校验
         val autoMount = com.lifecamera.app.ui.darkroom.DarkroomAutoMountContract
         assertEquals(shader.TOTAL_DURATION_MS, autoMount.IN_FRAME_DISSOLVE_DURATION_MS)
         assertFalse(autoMount.isInFrameDevelopSettled(0.85f))
-        assertTrue(autoMount.isInFrameDevelopSettled(0.999f))
+        assertTrue(autoMount.isInFrameDevelopSettled(0.995f))
         assertTrue(autoMount.isInFrameDevelopSettled(1.0f))
     }
 
