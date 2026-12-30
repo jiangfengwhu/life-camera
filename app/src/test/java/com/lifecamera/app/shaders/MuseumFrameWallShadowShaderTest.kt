@@ -99,6 +99,9 @@ class MuseumFrameWallShadowShaderTest {
         assertTrue("MuseumArtworkFrame 必须通过 remember 缓存 MuseumFrameWallShadowShader", frameSrc.contains("MuseumFrameWallShadowShader.createRuntimeShaderOrNull()"))
         assertTrue("MuseumArtworkFrame 必须调用 MuseumFramePhysicalShadowContract.computePhysicalWallShadowSpec", frameSrc.contains("MuseumFramePhysicalShadowContract.computePhysicalWallShadowSpec("))
         assertTrue("MuseumArtworkFrame 必须调用 MuseumFramePhysicalShadowContract.computeMatRabbetShadowSpec", frameSrc.contains("MuseumFramePhysicalShadowContract.computeMatRabbetShadowSpec("))
-        assertTrue("MuseumArtworkFrame 必须通过 drawWithCache 绘制照片内窗压合阴影与防眩玻璃", frameSrc.contains("latestMatRabbetShadowSpec") && frameSrc.contains("cachedTopBrush"))
+        assertTrue(
+            "MuseumArtworkFrame 必须通过 drawWithCache 绘制照片内窗压合阴影与防眩玻璃",
+            frameSrc.contains(".drawWithCache {") && frameSrc.contains("computeMatRabbetShadowSpec("),
+        )
     }
 }

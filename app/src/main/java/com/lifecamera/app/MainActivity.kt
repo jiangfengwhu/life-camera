@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -353,10 +354,13 @@ fun LifeCameraRoot() {
         tactile.hapticsEnabled = true
     }
 
-    val gyroTilt by rememberGyroTilt(
+    // 严禁在顶层解构读取高频陀螺仪 State.value，统一通过 lambda provider 下沉至绘制阶段，根除全树每帧重组
+    val gyroTiltState = rememberGyroTilt(
         enabled = craftRenderBudget.enableGyroParallax,
         minSampleIntervalMs = craftRenderBudget.gyroMinIntervalMs,
     )
+    val tiltXProvider = remember(gyroTiltState) { { gyroTiltState.value.x } }
+    val tiltYProvider = remember(gyroTiltState) { { gyroTiltState.value.y } }
 
     // 三段连续物理弹簧状态机：CLOSED ↔ PICO_PORTABLE ↔ PRO_FULLSCREEN
     val picoOpenAnim = remember { Animatable(0f) }
@@ -395,9 +399,9 @@ fun LifeCameraRoot() {
     val selectedExhibitId = rootUiState.selectedExhibitId
     val galleryIndex = rootUiState.activeDeckIndex
 
-    val isPullingDown = picoOpenAnim.value > 0.02f
-    val isAlbumDrawerOpen = albumDrawerAnim.value > 0.02f
-    val museumDimAmount = (picoOpenAnim.value.coerceIn(0f, 1f) * 0.24f)
+    val isPullingDown by remember { derivedStateOf { picoOpenAnim.value > 0.02f } }
+    val isAlbumDrawerOpen by remember { derivedStateOf { albumDrawerAnim.value > 0.02f } }
+    val dimAmountProvider = remember { { picoOpenAnim.value.coerceIn(0f, 1f) * 0.24f } }
 
     // Android 15/16 Edge-to-Edge 全局深邃星空暗主题：始终锁定浅色系统栏图标并禁用三键导航栏对比度遮罩
     val hostView = LocalView.current
@@ -1030,11 +1034,15 @@ fun LifeCameraRoot() {
         )
         (screenHeightPx * picoRatio).coerceAtLeast(240f)
     }
-    val galleryPullDownOffsetYPx = DualFormCollapsedContract.computeGalleryFollowOffsetYPx(
-        revealProgress = picoOpenAnim.value,
-        proExpandProgress = proExpandAnim.value,
-        picoBodyHeightPx = pullRangePx,
-    )
+    val galleryPullDownOffsetYPxProvider = remember(pullRangePx) {
+        {
+            DualFormCollapsedContract.computeGalleryFollowOffsetYPx(
+                revealProgress = picoOpenAnim.value,
+                proExpandProgress = proExpandAnim.value,
+                picoBodyHeightPx = pullRangePx,
+            )
+        }
+    }
     val importedSourceUris = remember(store.memories) {
         store.memories.mapNotNull { it.sourceMediaUri }.toSet()
     }
@@ -1064,10 +1072,12 @@ fun LifeCameraRoot() {
                         memories = store.memories,
                         currentIndex = galleryIndex,
                         onCurrentIndexChange = { dispatchUiEvent(RootUiEvent.SelectDeckIndex(it)) },
-                        dimAmount = museumDimAmount,
+                        dimAmount = 0f,
                         tactile = tactile,
-                        tiltX = gyroTilt.x,
-                        tiltY = gyroTilt.y,
+                        tiltXProvider = tiltXProvider,
+                        tiltYProvider = tiltYProvider,
+                        dimAmountProvider = dimAmountProvider,
+                        pullDownOffsetYPxProvider = galleryPullDownOffsetYPxProvider,
                         onSelectExhibit = { record ->
                             enterExhibitDetail(record)
                         },
@@ -1194,7 +1204,7 @@ fun LifeCameraRoot() {
                         animatedVisibilityScope = this@AnimatedContent,
                         developingRecordId = developingRecordId,
                         developProgress = inFrameDevelopAnim.value,
-                        pullDownOffsetYPx = galleryPullDownOffsetYPx,
+                        pullDownOffsetYPx = 0f,
                         cameraRevealProgress = maxOf(picoOpenAnim.value, proExpandAnim.value),
                         albumDrawerFraction = albumDrawerAnim.value,
                         pendingDeletion = pendingDeletion,
@@ -1218,8 +1228,8 @@ fun LifeCameraRoot() {
                         totalExhibitCount = store.memories.size,
                         frameStyle = frameStyle,
                         tactile = tactile,
-                        tiltX = gyroTilt.x,
-                        tiltY = gyroTilt.y,
+                        tiltXProvider = tiltXProvider,
+                        tiltYProvider = tiltYProvider,
                         sharedTransitionScope = this@SharedTransitionLayout,
                         animatedVisibilityScope = this@AnimatedContent,
                         onSaveRecord = { updated ->
@@ -1254,11 +1264,15 @@ fun LifeCameraRoot() {
         }
 
         // 2. 顶部下拉半屏朱红 Pico Cam ↔ 全屏专业机身统一宿主（严格遵循 0.002f 收起零探头契约）
-        val showCameraHost = !DualFormCollapsedContract.shouldHideCollapsedHost(
-            revealProgress = picoOpenAnim.value,
-            proExpandProgress = proExpandAnim.value,
-            isPullingDown = cameraMode != CameraFormMode.CLOSED || galleryStage2PullDp > 0.5f,
-        )
+        val showCameraHost by remember(cameraMode) {
+            derivedStateOf {
+                !DualFormCollapsedContract.shouldHideCollapsedHost(
+                    revealProgress = picoOpenAnim.value,
+                    proExpandProgress = proExpandAnim.value,
+                    isPullingDown = cameraMode != CameraFormMode.CLOSED || galleryStage2PullDp > 0.5f,
+                )
+            }
+        }
         if (showCameraHost) {
             DualFormCameraHost(
                 cameraMode = cameraMode,
@@ -1267,8 +1281,8 @@ fun LifeCameraRoot() {
                 session = cameraSession,
                 memories = store.memories,
                 tactile = tactile,
-                tiltX = gyroTilt.x,
-                tiltY = gyroTilt.y,
+                tiltXProvider = tiltXProvider,
+                tiltYProvider = tiltYProvider,
                 renderTier = craftRenderBudget.tier,
                 onClose = { closeAllCameraForms() },
                 onExpandToPro = { expandToProCamera() },
@@ -1284,7 +1298,8 @@ fun LifeCameraRoot() {
         }
 
         // 3. 底部上滑暗房接触印相抽屉（Darkroom Contact Sheet Drawer）本地相册单张/多选批量导入
-        if (albumDrawerAnim.value > 0.005f) {
+        val showAlbumDrawer by remember { derivedStateOf { albumDrawerAnim.value > 0.005f } }
+        if (showAlbumDrawer) {
             DarkroomContactSheetDrawer(
                 sheetFractionAnim = albumDrawerAnim,
                 importedSourceUris = importedSourceUris,

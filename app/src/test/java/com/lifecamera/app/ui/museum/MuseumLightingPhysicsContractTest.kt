@@ -282,7 +282,10 @@ class MuseumLightingPhysicsContractTest {
         assertTrue("MuseumGalleryScreen 必须透传 enableDynamicLight", gallerySource.contains("enableDynamicLight ="))
 
         val detailSource = File(mainSourceRoot, "com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
-        assertTrue("MuseumExhibitDetailScreen 必须透传陀螺仪倾角至微水泥底墙", detailSource.contains("gyroTiltX = tiltX") && detailSource.contains("gyroTiltY = tiltY"))
+        assertTrue(
+            "MuseumExhibitDetailScreen 必须通过 lambda provider 透传陀螺仪倾角至微水泥底墙",
+            detailSource.contains("gyroTiltXProvider =") && detailSource.contains("gyroTiltYProvider ="),
+        )
     }
 
     private fun resolveAppMainJavaRoot(): File {
