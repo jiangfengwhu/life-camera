@@ -37,6 +37,8 @@ import com.lifecamera.app.ui.camera.HorizonLevelState
 import com.lifecamera.app.ui.camera.ProHorizonLevelContract
 import com.lifecamera.app.ui.camera.ProOpticalDialAndHapticsContract
 import com.lifecamera.app.ui.camera.ShutterPressStage
+import com.lifecamera.app.ui.journal.PaperTactileCue
+import com.lifecamera.app.ui.journal.PaperTactileCueSpec
 import com.lifecamera.app.ui.motion.GyroTiltFilterContract
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.perf.ThermalAndBatteryCraftContract
@@ -46,6 +48,7 @@ import com.lifecamera.app.ui.tactile.SystemRingerMode
 import com.lifecamera.app.ui.tactile.TactileDispatchPolicy
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicLongArray
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.abs
@@ -578,6 +581,7 @@ class TactileEngine(context: Context) {
     private val activeMechanicalTrack = AtomicReference<AudioTrack?>(null)
     private val activeChimeTrack = AtomicReference<AudioTrack?>(null)
     private val lastWheelTickMs = AtomicLong(0L)
+    private val lastPaperCueTimestampsMs = AtomicLongArray(PaperTactileCue.entries.size)
     private val cachedAudioEnvironment = AtomicReference(AudioEnvironmentSnapshot())
     private val lastEnvRefreshMs = AtomicLong(0L)
     private val releaseGuard = IdempotentResourceGuard()
@@ -1042,6 +1046,100 @@ class TactileEngine(context: Context) {
             val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.64f, policy.soundGainMultiplier)
             if (effectiveVolume > 0f) {
                 playCachedPcmAsync(trackSlot = activeChimeTrack, volume = effectiveVolume) { pcmBank.developCompleteChime }
+            }
+        }
+    }
+
+    /**
+     * 8. iOS Paper 手账实体画具触觉与轻柔声景分发：
+     *    - 严格经 [PaperTactileCueSpec.resolveDispatchPlan] 联合 [AudioModeRespectContract] 静音/震动礼貌规范、
+     *      [CraftRenderTier] 热/省电降载与防抖节流仲裁；
+     *    - 分别映射画具切换弹起、墨水轻触、贴纸柔韧落纸、Rewind 机械棘轮步进与托盘磁吸阻尼。
+     */
+    fun playPaperJournalCue(
+        cue: PaperTactileCue,
+        renderTier: CraftRenderTier = activeRenderTier,
+    ) {
+        if ((!soundEnabled && !hapticsEnabled) || !lifecycleController.isActive || isReleased) return
+        val nowMs = System.nanoTime() / 1_000_000L
+        val slotIndex = cue.ordinal
+        val lastMs = lastPaperCueTimestampsMs.get(slotIndex)
+        val policy = currentTactilePolicy()
+        val plan = PaperTactileCueSpec.resolveDispatchPlan(
+            cue = cue,
+            dispatchPolicy = policy,
+            renderTier = renderTier,
+            nowMs = nowMs,
+            lastTriggeredMs = lastMs,
+            hapticsEnabled = hapticsEnabled,
+            soundEnabled = soundEnabled,
+        )
+        if (plan.isThrottled) return
+        if (!lastPaperCueTimestampsMs.compareAndSet(slotIndex, lastMs, nowMs)) return
+
+        if (plan.shouldPlayHaptic) {
+            val intensity = plan.hapticIntensity
+            val primitives = when (cue) {
+                PaperTactileCue.TOOL_SWITCH -> listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, (intensity * 0.72f).coerceIn(0.15f, 1f), 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_TICK, intensity, plan.secondaryDelayMs),
+                )
+                PaperTactileCue.INK_SELECT -> listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, intensity, 0),
+                )
+                PaperTactileCue.STICKER_PLACE -> listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, (intensity * 0.76f).coerceIn(0.15f, 1f), 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, (intensity * 0.55f).coerceIn(0.12f, 1f), plan.secondaryDelayMs),
+                )
+                PaperTactileCue.REWIND_STEP -> listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_TICK, intensity, 0),
+                )
+                PaperTactileCue.TRAY_TOGGLE -> listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, (intensity * 0.78f).coerceIn(0.15f, 1f), 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, (intensity * 0.58f).coerceIn(0.12f, 1f), plan.secondaryDelayMs),
+                )
+            }
+            val fallbackTimings = if (plan.secondaryDelayMs > 0 && plan.secondaryAmplitude > 0) {
+                longArrayOf(0L, plan.primaryDurationMs, plan.secondaryDelayMs.toLong(), 8L)
+            } else {
+                longArrayOf(0L, plan.primaryDurationMs)
+            }
+            val fallbackAmplitudes = if (plan.secondaryDelayMs > 0 && plan.secondaryAmplitude > 0) {
+                intArrayOf(0, plan.primaryAmplitude, 0, plan.secondaryAmplitude)
+            } else {
+                intArrayOf(0, plan.primaryAmplitude)
+            }
+            vibrateCompositionWithFallback(
+                primitives = primitives,
+                fallbackTimings = fallbackTimings,
+                fallbackAmplitudes = fallbackAmplitudes,
+                fallbackCue = HapticCue.TICK,
+            )
+        }
+
+        if (plan.shouldPlaySound && plan.soundGain > 0f) {
+            when (cue) {
+                PaperTactileCue.TOOL_SWITCH -> {
+                    playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = plan.soundGain) {
+                        pcmBank.wheelTickBuckets[5.coerceAtMost(pcmBank.wheelTickBuckets.lastIndex)]
+                    }
+                }
+                PaperTactileCue.INK_SELECT -> {
+                    playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = plan.soundGain) {
+                        pcmBank.wheelTickBuckets[2.coerceAtMost(pcmBank.wheelTickBuckets.lastIndex)]
+                    }
+                }
+                PaperTactileCue.STICKER_PLACE -> {
+                    play(MechanicalSound.PAPER_FLIP, volume = plan.soundGain, rate = plan.soundRate)
+                }
+                PaperTactileCue.REWIND_STEP -> {
+                    playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = plan.soundGain) {
+                        pcmBank.wheelTickBuckets[4.coerceAtMost(pcmBank.wheelTickBuckets.lastIndex)]
+                    }
+                }
+                PaperTactileCue.TRAY_TOGGLE -> {
+                    play(MechanicalSound.VELVET_LATCH, volume = plan.soundGain, rate = plan.soundRate)
+                }
             }
         }
     }

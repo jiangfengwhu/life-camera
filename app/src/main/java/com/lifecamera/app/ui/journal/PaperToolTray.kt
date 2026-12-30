@@ -136,7 +136,7 @@ fun PaperToolTray(
                     contentDesc = "撤销上一步",
                     enabled = canUndo,
                     onClick = {
-                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.72f)
+                        tactile.playPaperJournalCue(PaperTactileCue.REWIND_STEP)
                         onUndo()
                     },
                 ) { tint ->
@@ -147,7 +147,7 @@ fun PaperToolTray(
                     contentDesc = "重做",
                     enabled = canRedo,
                     onClick = {
-                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.72f)
+                        tactile.playPaperJournalCue(PaperTactileCue.REWIND_STEP)
                         onRedo()
                     },
                 ) { tint ->
@@ -195,7 +195,7 @@ fun PaperToolTray(
                     contentDesc = "收起手账工具托盘，满屏欣赏照片",
                     enabled = true,
                     onClick = {
-                        tactile.playDarkroomDrawerLatch(expanded = false)
+                        tactile.playPaperJournalCue(PaperTactileCue.TRAY_TOGGLE)
                         onCollapseTray()
                     },
                 ) { tint ->
@@ -223,7 +223,7 @@ fun PaperToolTray(
                     StickerPickerChip(
                         kind = kind,
                         onClick = {
-                            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.72f)
+                            tactile.playPaperJournalCue(PaperTactileCue.STICKER_PLACE)
                             onPickSticker(kind)
                         },
                     )
@@ -246,7 +246,7 @@ fun PaperToolTray(
                     swatch = swatch,
                     isSelected = isSelected,
                     onClick = {
-                        tactile.playKnurledWheelTick(velocityNormalized = 0.35f)
+                        tactile.playPaperJournalCue(PaperTactileCue.INK_SELECT)
                         onSelectInk(index)
                     },
                 )
@@ -271,7 +271,7 @@ fun PaperToolTray(
                     isSelected = isSelected,
                     targetElevationDp = uiState.toolElevationDp(tool),
                     onClick = {
-                        tactile.playKnurledWheelTick(velocityNormalized = 0.65f)
+                        tactile.playPaperJournalCue(PaperTactileCue.TOOL_SWITCH)
                         onSelectTool(tool)
                     },
                 )
