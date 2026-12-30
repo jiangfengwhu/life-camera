@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -189,6 +190,7 @@ fun DualFormCameraHost(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
+    val latestOnPhotoCaptured by rememberUpdatedState(onPhotoCaptured)
 
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     var secondaryPreviewViewRef by remember { mutableStateOf<PreviewView?>(null) }
@@ -310,6 +312,21 @@ fun DualFormCameraHost(
         cameraPermissionCheckNonce++
     }
 
+    // 统一成片收起与显影闭环：无论 Pico 单摄、Pro 单摄、并发双摄、分时双拍（DUAL_STAGE_SMART_CAPTURE）还是相册兜底，
+    // 只要成片成功落盘，均释放快门状态机并触发上层平滑收起相机 → 回首页星海画廊 → 聚焦最新展品播放两幕式显影仪式。
+    fun completeCapturedPhoto(outFile: File, pulseJob: Job? = null) {
+        scope.launch {
+            try {
+                runCatching { pulseJob?.join() }
+                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.85f)
+                session.finishCapture()
+                latestOnPhotoCaptured(outFile)
+            } finally {
+                session.finishCapture()
+            }
+        }
+    }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
@@ -324,11 +341,10 @@ fun DualFormCameraHost(
                         tactile.playPicoShutter()
                         playPicoShutterPulse(shutterCurtainAlpha, viewfinderPulseAlpha)
                     }
-                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.85f)
-                    onPhotoCaptured(copied)
-                    delay(120L)
+                    completeCapturedPhoto(copied)
+                } else {
+                    session.finishCapture()
                 }
-                session.finishCapture()
             }
         }
     }
@@ -894,13 +910,7 @@ fun DualFormCameraHost(
                     secondaryPreviewView = secondaryPreviewViewRef,
                     scope = scope,
                     onSaved = { outFile ->
-                        scope.launch {
-                            pulseJob.join()
-                            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.85f)
-                            onPhotoCaptured(outFile)
-                            delay(120L)
-                            session.finishCapture()
-                        }
+                        completeCapturedPhoto(outFile = outFile, pulseJob = pulseJob)
                     },
                     onError = {
                         session.finishCapture()
@@ -918,13 +928,7 @@ fun DualFormCameraHost(
                     context = context,
                     scope = scope,
                     onSaved = { outFile ->
-                        scope.launch {
-                            pulseJob.join()
-                            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.85f)
-                            onPhotoCaptured(outFile)
-                            delay(120L)
-                            session.finishCapture()
-                        }
+                        completeCapturedPhoto(outFile = outFile, pulseJob = pulseJob)
                     },
                     onError = {
                         session.finishCapture()
@@ -990,14 +994,16 @@ fun DualFormCameraHost(
         val screenH = maxHeight
         val localDensity = LocalDensity.current
         val layoutDirection = LocalLayoutDirection.current
+        val rawStatusBarTopDp = with(localDensity) { WindowInsets.statusBars.getTop(this).toDp() }
         val safeArea = EdgeToEdgeInsetsContract.computeSafeAreaInsetsDp(
-            statusBarTopDp = with(localDensity) { WindowInsets.statusBars.getTop(this).toDp().value },
+            statusBarTopDp = rawStatusBarTopDp.value,
             displayCutoutTopDp = with(localDensity) { WindowInsets.displayCutout.getTop(this).toDp().value },
             navigationBarBottomDp = with(localDensity) { WindowInsets.navigationBars.getBottom(this).toDp().value },
             cutoutStartDp = with(localDensity) { WindowInsets.displayCutout.getLeft(this, layoutDirection).toDp().value },
             cutoutEndDp = with(localDensity) { WindowInsets.displayCutout.getRight(this, layoutDirection).toDp().value },
         )
         val statusBarTopDp = safeArea.topDp.dp
+        val picoCutoutExtraTopDp = (statusBarTopDp - rawStatusBarTopDp).coerceAtLeast(0.dp)
         val navBarBottomDp = safeArea.bottomDp.dp
 
         // ================= 精确几何坐标计算（紧凑大屏半屏朱红 Pico 54% H 与全屏 Pro 3:4 连续插值基准） =================
@@ -1435,6 +1441,32 @@ fun DualFormCameraHost(
                             )
                         }
                     }
+                }
+
+                // Pico 随身模式顶部安全区双摄切换按钮：严格位于 statusBarsPadding() 安全区下方，
+                // 与 PICO · 35MM 铭牌同一顶部安全基线、右侧对齐机身安全内边距，拥有完整 >= 48.dp 隐形触控热区，
+                // 零状态栏裁切、零侵入 1:1 蓝宝石取景框内部。
+                if (session.hasCameraPermission && session.cameraAvailable && isPicoInteractive) {
+                    DualViewfinderToggleButton(
+                        enabled = session.dualCameraEnabled,
+                        compact = true,
+                        interactive = isPicoInteractive,
+                        tactile = tactile,
+                        onToggle = { session.toggleDualCamera() },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(top = picoCutoutExtraTopDp, end = 8.dp)
+                            .graphicsLayer {
+                                val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+                                val exitP = DualFormMorphChoreography.picoControlsExitProgress(morphP)
+                                val s = DualFormMorphChoreography.picoControlsScale(morphP)
+                                scaleX = s
+                                scaleY = s
+                                translationY = -exitP * 10.dp.toPx()
+                                alpha = DualFormMorphChoreography.picoControlsAlpha(morphP)
+                            },
+                    )
                 }
 
                 // 下半区精密机械铣削凹槽甲板（外层长条凹槽 + 三个独立同轴圆形下沉按键基坑，强内阴影 AO 与细锐边缘反光）
@@ -2123,8 +2155,10 @@ fun DualFormCameraHost(
                                 },
                                 onDragCancel = {
                                     totalSwipeUpY = 0f
-                                    scope.launch {
-                                        proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring)
+                                    if (isProInteractive) {
+                                        scope.launch {
+                                            proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring)
+                                        }
                                     }
                                 },
                             )
@@ -2997,20 +3031,17 @@ fun DualFormCameraHost(
                     }
                 }
 
-                // 取景器右上角机械双矩形叠窗开关按键（Pro 全屏机身与迷你 Pico Cam 均一键直达，Pico 零提示文字）
-                if (session.hasCameraPermission && session.cameraAvailable && (isProInteractive || isPicoInteractive)) {
+                // Pro 专业模式取景器右上角机械双矩形叠窗开关按键（Pico 模式已迁至顶部状态栏安全区，杜绝裁切）
+                if (session.hasCameraPermission && session.cameraAvailable && isProInteractive) {
                     DualViewfinderToggleButton(
                         enabled = session.dualCameraEnabled,
-                        compact = !isProInteractive,
-                        interactive = isProInteractive || isPicoInteractive,
+                        compact = false,
+                        interactive = isProInteractive,
                         tactile = tactile,
                         onToggle = { session.toggleDualCamera() },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(
-                                top = if (isProInteractive) 10.dp else 7.dp,
-                                end = if (isProInteractive) 10.dp else 7.dp,
-                            ),
+                            .padding(top = 10.dp, end = 10.dp),
                     )
                 }
 

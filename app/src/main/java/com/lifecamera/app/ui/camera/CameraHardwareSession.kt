@@ -1714,7 +1714,7 @@ class CameraHardwareSession(
                             pipCorner = capturedPipCorner,
                         )
                     }
-                    if (composed != null) {
+                    if (composed != null && composed.exists() && composed.length() > 0L) {
                         onSaved(composed)
                     } else {
                         resetCaptureOnError()
@@ -1770,20 +1770,6 @@ class CameraHardwareSession(
 
                     isCapturingDualStageTwo = false
 
-                    // 仅在世代未过期且宿主仍活跃时恢复原主镜头取景，避免污染新会话
-                    if (bindingGuard.isCurrent(captureGeneration) &&
-                        primaryPreviewView != null &&
-                        activeSurfaceOwner != CameraSurfaceOwner.NONE
-                    ) {
-                        bindSurface(
-                            owner = activeSurfaceOwner,
-                            context = context,
-                            lifecycleOwner = lifecycleOwner,
-                            previewView = primaryPreviewView,
-                            secondaryPreviewView = secondaryPreviewView,
-                        )
-                    }
-
                     markCaptureProcessing()
                     val composed = withContext(Dispatchers.Default) {
                         DualPhotoCompositor.composeAndSave(
@@ -1800,9 +1786,24 @@ class CameraHardwareSession(
                             pipCorner = capturedPipCorner,
                         )
                     }
-                    if (composed != null) {
+                    if (composed != null && composed.exists() && composed.length() > 0L) {
+                        // 分时双拍成片落盘成功：直接回调上层统一触发收起相机与首页显影仪式，
+                        // 不再提前重复 bindSurface 导致硬件重建与收起解绑竞态。
                         onSaved(composed)
                     } else {
+                        // 合成失败停留在取景器时，仅在世代未过期且宿主仍活跃时恢复原主镜头取景
+                        if (bindingGuard.isCurrent(captureGeneration) &&
+                            primaryPreviewView != null &&
+                            activeSurfaceOwner != CameraSurfaceOwner.NONE
+                        ) {
+                            bindSurface(
+                                owner = activeSurfaceOwner,
+                                context = context,
+                                lifecycleOwner = lifecycleOwner,
+                                previewView = primaryPreviewView,
+                                secondaryPreviewView = secondaryPreviewView,
+                            )
+                        }
                         resetCaptureOnError()
                         onError()
                     }
