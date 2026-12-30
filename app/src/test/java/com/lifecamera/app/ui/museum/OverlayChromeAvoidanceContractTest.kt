@@ -171,8 +171,10 @@ class OverlayChromeAvoidanceContractTest {
         assertTrue("AGSL 必须保留 0.018 TPDF 微抖动", shaderSrc.contains("0.018"))
 
         val frameSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
+        assertTrue("内窗容器必须启用硬件级 .clipToBounds()", frameSrc.contains(".clipToBounds()"))
         assertTrue("内窗容器必须使用 RoundedCornerShape 裁切", frameSrc.contains(".clip(innerApertureShape)"))
         assertTrue("像素针瀑布 AsyncImage graphicsLayer 必须开启 clip = true", frameSrc.contains("clip = true"))
+        assertTrue("像素针瀑布 AsyncImage graphicsLayer 必须显式设置 shape = RectangleShape", frameSrc.contains("shape = RectangleShape"))
 
         val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
         assertTrue("MuseumGalleryScreen 必须接入 OverlayChromeAvoidanceContract", gallerySrc.contains("OverlayChromeAvoidanceContract.computeTopChromeAvoidance("))

@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -43,6 +44,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -931,8 +933,9 @@ fun MuseumArtworkFrame(
                     top = innerInsetTop,
                     bottom = innerInsetBottom,
                 )
+                .clipToBounds()
                 .clip(innerApertureShape)
-                .background(Color(0xFF121110)),
+                .background(Color(0xFF010102)),
         ) {
             if (record != null) {
                 val frameContext = LocalContext.current
@@ -945,17 +948,17 @@ fun MuseumArtworkFrame(
                         .crossfade(false)
                         .build()
                 }
-                // 首页 3D 画框内直接对真实照片挂接 AGSL 纯净像素针瀑布 RenderEffect（100% 原图像素采样，clip = true 严锁内窗孔径，首尾静止态 renderEffect = null 零开销直出）
+                // 首页 3D 画框内直接对真实照片挂接 AGSL 纯净像素针瀑布 RenderEffect（100% 原图像素采样，clipToBounds + clip = true + RectangleShape 硬件锁死内窗矩形，首尾静止态 renderEffect = null 零开销直出）
                 AsyncImage(
                     model = artworkRequest,
                     contentDescription = "相框照片",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(innerApertureShape)
+                        .clipToBounds()
                         .graphicsLayer {
                             clip = true
-                            shape = innerApertureShape
+                            shape = RectangleShape
                             renderEffect = if (isDevelopActive) {
                                 PhotoDissolveRebuildShader.createRenderEffectOrNull(
                                     shader = dissolveRebuildShader,
