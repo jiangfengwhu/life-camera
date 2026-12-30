@@ -1269,6 +1269,7 @@ fun LifeCameraRoot() {
                 tactile = tactile,
                 tiltX = gyroTilt.x,
                 tiltY = gyroTilt.y,
+                renderTier = craftRenderBudget.tier,
                 onClose = { closeAllCameraForms() },
                 onExpandToPro = { expandToProCamera() },
                 onCollapseToPico = { collapseToPicoCamera() },

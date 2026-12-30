@@ -457,6 +457,7 @@ internal fun ProAmberVerticalExposureWheel(
     val wheelAngleAnim = remember { Animatable(0f) }
     val activeGlowAnim = remember { Animatable(0.36f) }
     var lastDetentIndex by remember { mutableIntStateOf(0) }
+    val hapticEvaluator = remember { DialDetentHapticEvaluator() }
 
     val shader = remember { KnurledCylinderWheelShader.createRuntimeShaderOrNull() }
     val shaderBrush = remember(shader) { shader?.let(::ShaderBrush) }
@@ -474,11 +475,22 @@ internal fun ProAmberVerticalExposureWheel(
             val prevExposureIdx = currentExposureIndexProvider()
             if (onStepExposure(step)) {
                 val nextExposureIdx = currentExposureIndexProvider()
-                if (ExposureCompensationContract.didHitZeroDetent(prevExposureIdx, nextExposureIdx)) {
-                    // 跨过 0.0 EV 中心机械磁吸零点：额外清脆机械定位微震，便于盲操精准回零
-                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.86f)
-                } else {
-                    tactile.playKnurledWheelTick(velocityNormalized)
+                val nextEv = nextExposureIdx * ExposureCompensationContract.DEFAULT_HARDWARE_RANGE.stepEv
+                val evSnap = ProOpticalDialAndHapticsContract.computeEvMagneticSnap(rawEv = nextEv)
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                val decision = hapticEvaluator.evaluate(
+                    snap = evSnap,
+                    nowMs = nowMs,
+                    velocityNormalized = velocityNormalized,
+                    isMajorDetent = nextExposureIdx % 3 == 0,
+                )
+                if (decision.kind == DialDetentHapticKind.ZERO_CENTER_DOUBLE_CLICK ||
+                    ExposureCompensationContract.didHitZeroDetent(prevExposureIdx, nextExposureIdx)
+                ) {
+                    // 跨过 0.0 EV 中心机械磁吸零点：清脆双击微触觉确认，便于盲操精准回零
+                    tactile.playDialZeroCenterConfirm()
+                } else if (decision.shouldTrigger) {
+                    tactile.playKnurledWheelTick(decision.velocityNormalized)
                 }
             }
         }
@@ -932,6 +944,7 @@ internal fun ProVerticalZoomSlider(
 
     val slideAnim = remember { Animatable(targetSlot) }
     var isDragging by remember { mutableStateOf(false) }
+    val hapticEvaluator = remember { DialDetentHapticEvaluator() }
 
     val latestZoomRatio by rememberUpdatedState(zoomRatio)
     val latestZoomRange by rememberUpdatedState(zoomRange)
@@ -992,6 +1005,13 @@ internal fun ProVerticalZoomSlider(
                         maxZoom = range.endInclusive,
                     )
                     var lastAppliedRatio = latestZoomRatio
+                    hapticEvaluator.reset(
+                        ProOpticalDialAndHapticsContract.computeZoomMagneticSnap(
+                            rawZoom = latestZoomRatio,
+                            minZoom = range.start,
+                            maxZoom = range.endInclusive,
+                        ),
+                    )
 
                     while (true) {
                         val event = awaitPointerEvent()
@@ -1026,13 +1046,19 @@ internal fun ProVerticalZoomSlider(
                         if (lockedDrag) {
                             change.consume()
                             val activeRange = latestZoomRange
-                            val nextRatio = ProZoomSliderContract.applyVerticalDrag(
+                            val rawRatio = ProZoomSliderContract.applyVerticalDrag(
                                 startProgress = startProgress,
                                 totalDeltaYPx = totalDy,
                                 travelPx = travelPx,
                                 minZoom = activeRange.start,
                                 maxZoom = activeRange.endInclusive,
                             )
+                            val zoomSnap = ProOpticalDialAndHapticsContract.computeZoomMagneticSnap(
+                                rawZoom = rawRatio,
+                                minZoom = activeRange.start,
+                                maxZoom = activeRange.endInclusive,
+                            )
+                            val nextRatio = zoomSnap.snappedValue
                             val nextProgress = ProZoomSliderContract.progressFromRatio(
                                 ratio = nextRatio,
                                 minZoom = activeRange.start,
@@ -1043,10 +1069,18 @@ internal fun ProVerticalZoomSlider(
                                 velocityMagnitude = delta.y * 60f,
                                 referenceMax = 1400f,
                             )
-                            if (ProZoomSliderContract.didCrossKeyDetent(lastAppliedRatio, nextRatio)) {
-                                tactile.playKnurledWheelTick((zoomVelNorm + 0.35f).coerceIn(0.45f, 1f))
-                            } else if (ProZoomSliderContract.didCrossTactileTick(lastAppliedRatio, nextRatio)) {
-                                tactile.playKnurledWheelTick(zoomVelNorm)
+                            val decision = hapticEvaluator.evaluate(
+                                snap = zoomSnap,
+                                nowMs = android.os.SystemClock.elapsedRealtime(),
+                                velocityNormalized = zoomVelNorm,
+                                isMajorDetent = ProZoomSliderContract.didCrossKeyDetent(lastAppliedRatio, nextRatio),
+                            )
+                            when (decision.kind) {
+                                DialDetentHapticKind.ZERO_CENTER_DOUBLE_CLICK -> tactile.playDialZeroCenterConfirm()
+                                DialDetentHapticKind.MAJOR_DETENT,
+                                DialDetentHapticKind.FINE_TICK,
+                                -> tactile.playKnurledWheelTick(decision.velocityNormalized)
+                                DialDetentHapticKind.NONE -> Unit
                             }
                             lastAppliedRatio = nextRatio
                             latestOnZoomChange(nextRatio)
@@ -1496,20 +1530,27 @@ internal fun ProVerticalEvRulerHud(
             val normPos = ((exposureIndex - exposureRange.first).toFloat() / span.toFloat()).coerceIn(0f, 1f)
             val active = ((1f - normPos) * (total - 1)).roundToInt().coerceIn(0, total - 1)
             val stepY = size.height / (total - 1)
+            val halfSpan = ((total - 1) * 0.5f).coerceAtLeast(1f)
             for (i in 0 until total) {
                 val y = i * stepY
-                val isCenter = i == 6
-                val isActive = i == active
-                val w = when {
-                    isActive -> size.width
-                    isCenter -> size.width * 0.72f
-                    else -> size.width * 0.42f
+                val tickKind = when {
+                    i == 0 || i == 6 || i == total - 1 -> DialTickKind.MAJOR
+                    i % 3 == 0 -> DialTickKind.HALF
+                    else -> DialTickKind.FINE
                 }
+                val isActive = i == active
+                val normDist = (i - active).toFloat() / halfSpan
+                val emphasis = ProOpticalDialAndHapticsContract.computeTickEmphasis(
+                    normalizedDistanceFromCenter = normDist,
+                    tickKind = tickKind,
+                    isActiveTick = isActive,
+                )
+                val w = size.width * emphasis.heightFraction
                 drawLine(
-                    color = if (isActive) ProPalette.AmberGoldHud else Color.White.copy(alpha = 0.42f),
+                    color = if (isActive) ProPalette.AmberGoldHud else Color.White.copy(alpha = emphasis.alpha),
                     start = Offset(size.width - w, y),
                     end = Offset(size.width, y),
-                    strokeWidth = if (isActive) 2.dp.toPx() else 1.dp.toPx(),
+                    strokeWidth = (1.1.dp.toPx() * emphasis.strokeScale),
                     cap = StrokeCap.Round,
                 )
             }
@@ -1537,7 +1578,7 @@ internal fun ProFloatingEvCapsuleHud(
     progressProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
-    val evText = ExposureCompensationContract.formatEvLabel(exposureEv)
+    val evText = ProOpticalDialAndHapticsContract.formatEvReadout(exposureEv)
     val isZeroDetent = evText == "0.0 EV"
     val accentColor = if (isZeroDetent) Color(0xFFEAF0FA) else ProPalette.AmberGoldHud
 
@@ -1804,27 +1845,34 @@ internal fun ProVerticalZoomRulerHud(
             val total = 13
             val activeIdx = ((1f - activeFrac) * (total - 1)).roundToInt().coerceIn(0, total - 1)
             val stepY = size.height / (total - 1)
+            val halfSpan = ((total - 1) * 0.5f).coerceAtLeast(1f)
             for (i in 0 until total) {
                 val y = i * stepY
-                val isMajor = i == 0 || i == total - 1 || i == total / 2
-                val isActive = i == activeIdx
-                val w = when {
-                    isActive -> size.width
-                    isMajor -> size.width * 0.72f
-                    else -> size.width * 0.42f
+                val tickKind = when {
+                    i == 0 || i == total - 1 || i == total / 2 -> DialTickKind.MAJOR
+                    i % 3 == 0 -> DialTickKind.HALF
+                    else -> DialTickKind.FINE
                 }
+                val isActive = i == activeIdx
+                val normDist = (i - activeIdx).toFloat() / halfSpan
+                val emphasis = ProOpticalDialAndHapticsContract.computeTickEmphasis(
+                    normalizedDistanceFromCenter = normDist,
+                    tickKind = tickKind,
+                    isActiveTick = isActive,
+                )
+                val w = size.width * emphasis.heightFraction
                 drawLine(
-                    color = if (isActive) ProPalette.AmberGoldHud else Color.White.copy(alpha = 0.42f),
+                    color = if (isActive) ProPalette.AmberGoldHud else Color.White.copy(alpha = emphasis.alpha),
                     start = Offset(0f, y),
                     end = Offset(w, y),
-                    strokeWidth = if (isActive) 2.dp.toPx() else 1.dp.toPx(),
+                    strokeWidth = (1.1.dp.toPx() * emphasis.strokeScale),
                     cap = StrokeCap.Round,
                 )
             }
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = zoomLabel,
+            text = ProOpticalDialAndHapticsContract.formatZoomReadout(zoomRatio),
             color = ProPalette.AmberGoldHud,
             fontFamily = LifeFonts.TechMono,
             fontWeight = FontWeight.SemiBold,
@@ -1846,7 +1894,8 @@ internal fun ProFloatingZoomCapsuleHud(
     progressProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
-    val capsuleText = ProZoomSliderContract.formatFloatingZoomCapsule(zoomRatio, zoomLabel)
+    val stableZoomLabel = ProOpticalDialAndHapticsContract.formatZoomReadout(zoomRatio).ifBlank { zoomLabel }
+    val capsuleText = ProZoomSliderContract.formatFloatingZoomCapsule(zoomRatio, stableZoomLabel)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),

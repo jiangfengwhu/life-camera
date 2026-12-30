@@ -30,6 +30,8 @@ import com.lifecamera.app.data.IdempotentResourceGuard
 import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.ResourceLifecycleController
 import com.lifecamera.app.data.ResourceLifecyclePhase
+import com.lifecamera.app.ui.camera.ProOpticalDialAndHapticsContract
+import com.lifecamera.app.ui.camera.ShutterPressStage
 import com.lifecamera.app.ui.motion.GyroTiltFilterContract
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.perf.ThermalAndBatteryCraftContract
@@ -614,6 +616,9 @@ class TactileEngine(context: Context) {
     @Volatile
     var hapticsEnabled: Boolean = true
 
+    @Volatile
+    var activeRenderTier: CraftRenderTier = CraftRenderTier.ULTRA
+
     init {
         runCatching { refreshAudioEnvironment() }
         // 后台预热预合成 PCM 缓冲池，确保主线程零卡顿与低延迟响应
@@ -793,30 +798,100 @@ class TactileEngine(context: Context) {
     }
 
     /**
-     * 2. (Not Boring) Camera 专业镜间叶片快门：两段式金属撞击与回弹 + PRIMITIVE_THUD + 28ms 延迟 PRIMITIVE_CLICK。
+     * 2A. Pro 机械快门半按预压微触觉：轻柔阻尼预张力脉冲（严格零快门音，受热降级与系统触觉开关约束）。
      */
-    fun playProLeafShutter() {
+    fun playProShutterHalfPress(renderTier: CraftRenderTier = activeRenderTier) {
+        if (!lifecycleController.isActive || isReleased) return
+        val policy = currentTactilePolicy()
+        val profile = ProOpticalDialAndHapticsContract.resolveShutterTactileProfile(
+            stage = ShutterPressStage.HALF_PRESS_PRELOAD,
+            dispatchPolicy = policy,
+            renderTier = renderTier,
+            isProMode = true,
+        )
+        if (hapticsEnabled && profile.enableHaptics && profile.hapticScale > 0f) {
+            val amp = (profile.hapticScale * 180f).roundToInt().coerceIn(36, 180)
+            vibrateCompositionWithFallback(
+                primitives = listOf(
+                    HapticPrimitiveStep(
+                        VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
+                        profile.hapticScale,
+                        0,
+                    ),
+                ),
+                fallbackTimings = longArrayOf(0L, 7L),
+                fallbackAmplitudes = intArrayOf(0, amp),
+                fallbackCue = HapticCue.TICK,
+            )
+        }
+    }
+
+    /**
+     * 2B. (Not Boring) Camera 专业镜间叶片快门：两段式金属撞击与回弹 + 静音/热降级耦合包络。
+     */
+    fun playProLeafShutter(renderTier: CraftRenderTier = activeRenderTier) {
+        if (!lifecycleController.isActive || isReleased) return
+        val policy = currentTactilePolicy()
+        val profile = ProOpticalDialAndHapticsContract.resolveShutterTactileProfile(
+            stage = ShutterPressStage.FULL_PRESS_RELEASE,
+            dispatchPolicy = policy,
+            renderTier = renderTier,
+            isProMode = true,
+        )
+        if (hapticsEnabled && profile.enableHaptics) {
+            val primaryAmp = (profile.hapticScale * 255f).roundToInt().coerceIn(64, 240)
+            val reboundAmp = (profile.reboundHapticScale * 240f).roundToInt().coerceIn(48, 200)
+            vibrateCompositionWithFallback(
+                primitives = listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, profile.hapticScale, 0),
+                    HapticPrimitiveStep(
+                        VibrationEffect.Composition.PRIMITIVE_CLICK,
+                        profile.reboundHapticScale,
+                        profile.reboundDelayMs,
+                    ),
+                ),
+                fallbackTimings = longArrayOf(0L, 18L, profile.reboundDelayMs.toLong().coerceAtLeast(16L), 12L),
+                fallbackAmplitudes = intArrayOf(0, primaryAmp, 0, reboundAmp),
+                fallbackCue = HapticCue.HEAVY_THUD,
+            )
+        }
+        if (soundEnabled && profile.enableAudio && profile.audioGain > 0f) {
+            playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = profile.audioGain) { pcmBank.proLeafShutter }
+        }
+    }
+
+    /**
+     * 2C. 光学刻度滚轮磁吸归零中心清脆双击确认（如 `0.0 EV` 或 `1.0×` 基准锚点）：
+     * - 独特双段清脆微脉冲（`PRIMITIVE_CLICK` + 22ms `PRIMITIVE_TICK`）区分普通棘轮细刻度；
+     * - 声学严格遵守 `AudioModeRespectContract`，静音模式下零外放噪音。
+     */
+    fun playDialZeroCenterConfirm() {
         if (!lifecycleController.isActive || isReleased) return
         val policy = currentTactilePolicy()
         if (hapticsEnabled && policy.playHaptics) {
             vibrateCompositionWithFallback(
                 primitives = listOf(
-                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, 0.86f, 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.72f, 0),
                     HapticPrimitiveStep(
-                        VibrationEffect.Composition.PRIMITIVE_CLICK,
-                        0.74f,
-                        TactileAcousticContract.PRO_SHUTTER_REBOUND_DELAY_MS,
+                        VibrationEffect.Composition.PRIMITIVE_TICK,
+                        0.48f,
+                        ProOpticalDialAndHapticsContract.ZERO_CENTER_DOUBLE_CLICK_DELAY_MS,
                     ),
                 ),
-                fallbackTimings = longArrayOf(0L, 18L, 26L, 12L),
-                fallbackAmplitudes = intArrayOf(0, 224, 0, 178),
-                fallbackCue = HapticCue.HEAVY_THUD,
+                fallbackTimings = longArrayOf(
+                    0L,
+                    10L,
+                    ProOpticalDialAndHapticsContract.ZERO_CENTER_DOUBLE_CLICK_DELAY_MS.toLong(),
+                    8L,
+                ),
+                fallbackAmplitudes = intArrayOf(0, 186, 0, 128),
+                fallbackCue = HapticCue.CLICK,
             )
         }
         if (soundEnabled && policy.playMechanicalSound) {
-            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.88f, policy.soundGainMultiplier)
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.76f, policy.soundGainMultiplier)
             if (effectiveVolume > 0f) {
-                playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) { pcmBank.proLeafShutter }
+                play(MechanicalSound.VELVET_LATCH, volume = effectiveVolume, rate = 1.08f)
             }
         }
     }
