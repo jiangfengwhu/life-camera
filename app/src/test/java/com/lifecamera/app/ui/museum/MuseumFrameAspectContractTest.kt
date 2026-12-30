@@ -258,15 +258,10 @@ class MuseumFrameAspectContractTest {
             gallerySrc.contains("rememberPhotoNaturalDimensions") && gallerySrc.contains("PhotoStorage.probePhotoDimensions"),
         )
 
-        // 2. 展品详情页已接入 MuseumFrameAspectContract 与光学铭牌画幅标签
+        // 2. 展品详情页已接入 MuseumFrameAspectContract 解析原图真实比例以精准贴合全屏手账画布
         assertTrue(
-            "MuseumExhibitDetailScreen 必须接入 MuseumFrameAspectContract.computeFittedFrameGeometry",
-            detailSrc.contains("MuseumFrameAspectContract.computeFittedFrameGeometry"),
-        )
-        assertTrue(
-            "MuseumExhibitDetailScreen 必须在光学铭牌或无障碍描述中接入画幅标签契约",
-            detailSrc.contains("MuseumFrameAspectContract.formatAspectBadgeLabel") &&
-                detailSrc.contains("MuseumFrameAspectContract.formatAspectTalkBackLabel"),
+            "MuseumExhibitDetailScreen 必须接入 MuseumFrameAspectContract.resolveSafeAspectRatio",
+            detailSrc.contains("MuseumFrameAspectContract.resolveSafeAspectRatio("),
         )
 
         // 3. MuseumArtworkFrame 与 PhotoStorage 零解码异步探测接线

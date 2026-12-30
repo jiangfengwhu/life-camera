@@ -300,22 +300,18 @@ class ExhibitEditorialMicroCraftContractTest {
         val detailSrc = detailFile.readText()
         val gallerySrc = galleryFile.readText()
 
-        // 1. 接线审计
+        // 1. 接线审计（第 80 轮起详情页切换为全屏整图 iOS Paper 手账创作页）
         assertTrue(
-            "MuseumExhibitDetailScreen 必须接入 computeEditorialLoupeOpticsSpec",
-            detailSrc.contains("ExhibitEditorialMicroCraftContract.computeEditorialLoupeOpticsSpec("),
+            "MuseumExhibitDetailScreen 必须接入 PaperJournalCanvasOverlay",
+            detailSrc.contains("PaperJournalCanvasOverlay("),
         )
         assertTrue(
-            "MuseumExhibitDetailScreen 必须接入 computeFrameSwatchSelectionSpec",
-            detailSrc.contains("ExhibitEditorialMicroCraftContract.computeFrameSwatchSelectionSpec("),
+            "MuseumExhibitDetailScreen 必须接入 PaperToolTray",
+            detailSrc.contains("PaperToolTray("),
         )
         assertTrue(
-            "MuseumExhibitDetailScreen 必须接入 formatEditorialColophonRow",
-            detailSrc.contains("ExhibitEditorialMicroCraftContract.formatEditorialColophonRow("),
-        )
-        assertTrue(
-            "MuseumExhibitDetailScreen 必须使用 drawWithCache 零每帧分配绘制微渐晕与色票双环",
-            detailSrc.contains(".drawWithCache {"),
+            "MuseumExhibitDetailScreen 必须保留 switchMatTheme 3 材质画框色票切换",
+            detailSrc.contains("fun switchMatTheme("),
         )
 
         // 2. 零 fadeIn / fadeOut / Crossfade 红线审计

@@ -12,7 +12,7 @@ import com.lifecamera.app.data.CacheTrimAction
 import com.lifecamera.app.data.ImageCacheBudget
 import com.lifecamera.app.data.ImageCacheBudgetContract
 import com.lifecamera.app.data.PhotoAmbientColorExtractor
-import com.lifecamera.app.shaders.MicroCementWallTextureCache
+import com.lifecamera.app.ui.museum.MicroCementWallTextureCache
 
 /**
  * 「无印相机」全局自定义 `Application` 入口：

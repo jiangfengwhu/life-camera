@@ -142,8 +142,8 @@ fun MuseumGalleryScreen(
     onCurrentIndexChange: (Int) -> Unit,
     dimAmount: Float,
     tactile: TactileEngine,
-    tiltX: Float,
-    tiltY: Float,
+    tiltX: Float = 0f,
+    tiltY: Float = 0f,
     onSelectExhibit: (MemoryRecord) -> Unit,
     onTriggerPullDownCamera: () -> Unit,
     onPullDownDragDelta: (deltaPx: Float) -> Unit,
@@ -164,39 +164,35 @@ fun MuseumGalleryScreen(
     storageGuardNotice: String? = null,
     onDismissStorageGuardNotice: (() -> Unit)? = null,
     craftRenderBudget: CraftRenderBudget = ThermalAndBatteryCraftContract.budgetFor(CraftRenderTier.ULTRA),
-    tiltXProvider: (() -> Float)? = null,
-    tiltYProvider: (() -> Float)? = null,
+    tiltXProvider: () -> Float = { tiltX },
+    tiltYProvider: () -> Float = { tiltY },
+    dimAmountProvider: () -> Float = { dimAmount },
+    pullDownOffsetYPxProvider: () -> Float = { pullDownOffsetYPx },
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val density = LocalDensity.current
-    val resolvedTiltXProvider = tiltXProvider ?: remember(tiltX) { { tiltX } }
-    val resolvedTiltYProvider = tiltYProvider ?: remember(tiltY) { { tiltY } }
     val zeroFloatProvider = remember { { 0f } }
 
-    // 连续时间轴延迟读取（严禁在 Composable 体直接读 .value 触发 60Hz 全树重组）：
-    // 仅在显影动画活跃、空展墙呼吸或存在待评/传说/神话流光微点时开启帧循环，静态浏览照片时零空转开销。
+    // 连续时间轴按需驱动像素针显影、空态克制呼吸引导与稀有度微光点：
+    // 1. 仅使用 mutableFloatStateOf + lambda provider，在绘制阶段读取，绝不在顶层触发整棵画廊树重组；
+    // 2. 静止非空态（无显影、无待评分、无流光稀有度）自动暂停 withFrameNanos 循环，零空转 CPU/GPU 唤醒。
     val timeSecondsState = remember { mutableFloatStateOf(0f) }
-    val timeSecondsProvider = remember(timeSecondsState) { { timeSecondsState.floatValue } }
-    val isActivelyDevelopingClock = developingRecordId != null &&
-        !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)
+    val timeSecondsProvider = remember { { timeSecondsState.floatValue } }
     val safeIndex = if (memories.isEmpty()) 0 else currentIndex.coerceIn(0, memories.lastIndex)
-    val needsAmbientClock = memories.isEmpty() ||
-        isActivelyDevelopingClock ||
-        memories.getOrNull(safeIndex)?.let { rec ->
-            val rarity = rec.rating?.resolvedRarity()
-            rarity == null || rarity.sweepCycleSeconds > 0f
-        } == true
+    val isDevelopRunning = developingRecordId != null && !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)
+    val activeRecordNeedsClock = remember(memories, safeIndex) {
+        val rec = memories.getOrNull(safeIndex)
+        rec != null && (rec.rating == null || (rec.rating.resolvedRarity().sweepCycleSeconds > 0f))
+    }
+    val needsFrameClock = memories.isEmpty() || isDevelopRunning || activeRecordNeedsClock
     LaunchedEffect(
-        needsAmbientClock,
+        needsFrameClock,
         craftRenderBudget.tier,
         craftRenderBudget.starlightTargetFps,
         craftRenderBudget.starlightTimeScale,
     ) {
-        if (!needsAmbientClock ||
-            craftRenderBudget.starlightTargetFps <= 0 ||
-            craftRenderBudget.starlightTimeScale <= 0f
-        ) {
+        if (!needsFrameClock || craftRenderBudget.starlightTargetFps <= 0 || craftRenderBudget.starlightTimeScale <= 0f) {
             return@LaunchedEffect
         }
         var lastFrameNanos = withFrameNanos { it }
@@ -519,20 +515,18 @@ fun MuseumGalleryScreen(
             .onGloballyPositioned { coords ->
                 rootTopYInRoot = coords.positionInRoot().y
             }
-            // 当代摄影美术馆深炭灰微水泥展墙 + 顶部 3600K 轨道射灯 + 多画幅黄金照度焦心 + 照片主色 <= 12% 自然漫反射（已彻底移除星空顶）
+            // 当代摄影美术馆深炭灰微水泥展墙（预烘焙静态纹理缓存 + 3600K 顶光掠射 + OKLab 照片主色 <= 12% 漫反射）
             .museumMicroCementWallBackground(
-                gyroTiltX = 0f,
-                gyroTiltY = 0f,
                 swipeOffset = smoothWallSwipeOffset,
                 photoBounceTint = wallPhotoBounceTint,
-                dimAmount = dimAmount,
                 spotlightIntensity = if (memories.isEmpty()) 1.06f else 1.0f,
                 isThermalGuard = isWallThermalGuard,
                 focusCenterY = animatedFocusCenterY,
                 focusSpreadScale = animatedFocusSpreadScale,
                 materialSpec = wallMaterialSpec,
-                gyroTiltXProvider = resolvedTiltXProvider,
-                gyroTiltYProvider = resolvedTiltYProvider,
+                gyroTiltXProvider = tiltXProvider,
+                gyroTiltYProvider = tiltYProvider,
+                dimAmountProvider = dimAmountProvider,
             )
             // 三向手势物理方向仲裁（Initial 通道，带死区与夹角滞回，锁轴后同周期绝不串台）：
             // - 位移未超过 touchSlop 或尚处滞回灰区绝不消费事件，确保中央画框/铭牌/拉手 100% 灵敏点击；
@@ -736,29 +730,17 @@ fun MuseumGalleryScreen(
             maxRetreatShiftPx = with(density) { 12.dp.toPx() },
         )
 
-        // 顶部极边缘极简建筑射灯轨道与 3600K 出光口微光斑（drawWithCache 零每帧分配，陀螺仪倾角延迟至 onDrawBehind 读取）
-        val baseTrackLampApertureSpec = remember(
-            topSafeInsetDp,
-            viewportWidthDp,
-            smoothWallSwipeOffset,
-            isWallThermalGuard,
-        ) {
-            MuseumArchitectureCraftContract.computeTrackLampApertureSpec(
-                topSafeInsetDp = topSafeInsetDp,
-                canvasWidthDp = viewportWidthDp,
-                swipeOffset = smoothWallSwipeOffset,
-                gyroTiltX = 0f,
-                enableDynamicLight = !isWallThermalGuard,
-            )
-        }
-        MuseumTopTrackLampApertureOverlay(
-            spec = baseTrackLampApertureSpec,
-            visibilityAlpha = (topChromeAvoidance.alpha * (1f - dimAmount * 0.65f)).coerceIn(0f, 1f),
+        // 顶部极边缘极简建筑射灯轨道与 3600K 出光口微光斑（drawWithCache 零每帧分配，严守不遮挡状态栏时钟与眉标红线）
+        val trackLampApertureSpec = MuseumArchitectureCraftContract.computeTrackLampApertureSpec(
             topSafeInsetDp = topSafeInsetDp,
             canvasWidthDp = viewportWidthDp,
             swipeOffset = smoothWallSwipeOffset,
+            gyroTiltX = tiltX,
             enableDynamicLight = !isWallThermalGuard,
-            gyroTiltXProvider = resolvedTiltXProvider,
+        )
+        MuseumTopTrackLampApertureOverlay(
+            spec = trackLampApertureSpec,
+            visibilityAlpha = (topChromeAvoidance.alpha * (1f - dimAmount * 0.65f)).coerceIn(0f, 1f),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth(),
@@ -876,7 +858,7 @@ fun MuseumGalleryScreen(
                     .graphicsLayer {
                         scaleX = stageYieldScale
                         scaleY = stageYieldScale
-                        translationY = stageYieldShiftUpDp.dp.toPx() + pullDownOffsetYPx
+                        translationY = stageYieldShiftUpDp.dp.toPx() + pullDownOffsetYPxProvider()
                     }
                     .onGloballyPositioned { coords ->
                         stageWidthPx = coords.size.width.toFloat().coerceAtLeast(1f)
@@ -889,8 +871,8 @@ fun MuseumGalleryScreen(
                     // 空展厅：当代摄影美术馆微水泥展墙极简空挂画位（零假图，顶部柔和轨道射灯照亮，0.5dp 精密金属边线 + 贴墙微影）
                     MuseumEmptyGalleryWallStage(
                         timeSecondsProvider = timeSecondsProvider,
-                        tiltXProvider = resolvedTiltXProvider,
-                        tiltYProvider = resolvedTiltYProvider,
+                        tiltXProvider = tiltXProvider,
+                        tiltYProvider = tiltYProvider,
                         overscrollX = singleOverscrollX.value,
                         onOpenCamera = onTriggerPullDownCamera,
                         frameWidthDp = baseResponsiveLayout.frameWidthDp.dp,
@@ -1111,8 +1093,6 @@ fun MuseumGalleryScreen(
                                     MuseumArtworkFrame(
                                         record = record,
                                         frameStyle = matTheme.frameStyle,
-                                        tiltX = 0f,
-                                        tiltY = 0f,
                                         onEmptyFrameClick = onTriggerPullDownCamera,
                                         widthFraction = slotLayout.frameWidthFraction,
                                         explicitWidthDp = animatedSlotFrameWidthDp,
@@ -1120,7 +1100,6 @@ fun MuseumGalleryScreen(
                                         matTintColor = matTheme.matTint,
                                         matWarmth = matTheme.matWarmth,
                                         developProgress = if (isDeveloping) developProgress else 1f,
-                                        developTimeSeconds = 0f,
                                         onArtworkClick = { clicked ->
                                             if (isCenterSlot) {
                                                 onSelectExhibit(clicked)
@@ -1135,9 +1114,10 @@ fun MuseumGalleryScreen(
                                         enableDynamicLight = craftRenderBudget.enableGyroParallax,
                                         photoAmbientArgb = slotAmbientArgb,
                                         deckSlotOffset = delta,
-                                        tiltXProvider = if (isCenterSlot) resolvedTiltXProvider else zeroFloatProvider,
-                                        tiltYProvider = if (isCenterSlot) resolvedTiltYProvider else zeroFloatProvider,
-                                        developTimeSecondsProvider = timeSecondsProvider,
+                                        tiltXProvider = if (isCenterSlot) tiltXProvider else zeroFloatProvider,
+                                        tiltYProvider = if (isCenterSlot) tiltYProvider else zeroFloatProvider,
+                                        developTimeSecondsProvider = if (isCenterSlot) timeSecondsProvider else zeroFloatProvider,
+                                        isCenterSlot = isCenterSlot,
                                     )
                                 }
 
@@ -1145,8 +1125,7 @@ fun MuseumGalleryScreen(
                                 Spacer(modifier = Modifier.height(PhotoRarity.FRAME_BOTTOM_DOT_OFFSET_DP.dp))
                                 PhotoRarityMicroDot(
                                     rating = record.rating,
-                                    timeSeconds = 0f,
-                                    timeSecondsProvider = timeSecondsProvider,
+                                    timeSecondsProvider = if (isCenterSlot) timeSecondsProvider else zeroFloatProvider,
                                     modifier = Modifier.graphicsLayer { alpha = rarityDotAlpha },
                                 )
                             }
@@ -1206,7 +1185,7 @@ fun MuseumGalleryScreen(
                     .fillMaxWidth()
                     .graphicsLayer {
                         alpha = bottomChromeAvoidance.alpha
-                        translationY = bottomChromeAvoidance.translationYPx + pullDownOffsetYPx
+                        translationY = bottomChromeAvoidance.translationYPx + pullDownOffsetYPxProvider()
                     },
             ) {
                 if (memories.size > 1) {
@@ -1238,12 +1217,11 @@ fun MuseumGalleryScreen(
                 ) {
                     DarkroomFilmRailHandleVisual(
                         modifier = Modifier.graphicsLayer {
-                            val breathOffsetDp = if (memories.isEmpty()) {
-                                GalleryEmptyStateContract.computeBottomGuideOffsetDp(timeSecondsProvider())
+                            translationY = if (memories.isEmpty()) {
+                                GalleryEmptyStateContract.computeBottomGuideOffsetDp(timeSecondsProvider()).dp.toPx()
                             } else {
                                 0f
                             }
-                            translationY = breathOffsetDp.dp.toPx()
                         },
                     )
                 }
@@ -1292,20 +1270,10 @@ fun MuseumGalleryScreen(
 private fun MuseumTopTrackLampApertureOverlay(
     spec: TrackLampApertureSpec,
     visibilityAlpha: Float,
-    topSafeInsetDp: Float,
-    canvasWidthDp: Float,
-    swipeOffset: Float,
-    enableDynamicLight: Boolean,
-    gyroTiltXProvider: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val latestSpec by rememberUpdatedState(spec)
     val latestVisibilityAlpha by rememberUpdatedState(visibilityAlpha.coerceIn(0f, 1f))
-    val latestTopSafeInsetDp by rememberUpdatedState(topSafeInsetDp)
-    val latestCanvasWidthDp by rememberUpdatedState(canvasWidthDp)
-    val latestSwipeOffset by rememberUpdatedState(swipeOffset)
-    val latestEnableDynamicLight by rememberUpdatedState(enableDynamicLight)
-    val latestGyroTiltXProvider by rememberUpdatedState(gyroTiltXProvider)
     val railColor = remember { Color(MuseumArchitectureCraftContract.TRACK_RAIL_ANODIZED_ARGB) }
     val railSheenColor = remember { Color(MuseumArchitectureCraftContract.TRACK_RAIL_EDGE_SHEEN_ARGB) }
     val lampCoreColor = remember { Color(MuseumArchitectureCraftContract.TRACK_LAMP_3600K_CORE_ARGB) }
@@ -1343,13 +1311,7 @@ private fun MuseumTopTrackLampApertureOverlay(
                     val vis = latestVisibilityAlpha
                     if (vis <= 0.01f) return@onDrawBehind
 
-                    val active = MuseumArchitectureCraftContract.computeTrackLampApertureSpec(
-                        topSafeInsetDp = latestTopSafeInsetDp,
-                        canvasWidthDp = latestCanvasWidthDp,
-                        swipeOffset = latestSwipeOffset,
-                        gyroTiltX = latestGyroTiltXProvider(),
-                        enableDynamicLight = latestEnableDynamicLight,
-                    )
+                    val active = latestSpec
                     val railY = active.railTopYDp.dp.toPx()
                     val railStartX = active.railStartXDp.dp.toPx()
                     val railEndX = active.railEndXDp.dp.toPx()
@@ -1805,10 +1767,6 @@ private fun MuseumEmptyGalleryWallStage(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val latestTimeProvider by rememberUpdatedState(timeSecondsProvider)
-    val latestTiltXProvider by rememberUpdatedState(tiltXProvider)
-    val latestTiltYProvider by rememberUpdatedState(tiltYProvider)
-    val latestEnableDynamicLight by rememberUpdatedState(enableDynamicLight)
     val emptyWidthModifier = if (frameWidthDp != null) {
         Modifier.width(frameWidthDp)
     } else {
@@ -1821,8 +1779,8 @@ private fun MuseumEmptyGalleryWallStage(
             .then(emptyWidthModifier)
             .aspectRatio(GalleryEmptyStateContract.FRAME_ASPECT_RATIO)
             .graphicsLayer {
-                val clampedTiltX = if (latestEnableDynamicLight) latestTiltXProvider().coerceIn(-1f, 1f) else 0f
-                val clampedTiltY = if (latestEnableDynamicLight) latestTiltYProvider().coerceIn(-1f, 1f) else 0f
+                val clampedTiltX = if (enableDynamicLight) tiltXProvider().coerceIn(-1f, 1f) else 0f
+                val clampedTiltY = if (enableDynamicLight) tiltYProvider().coerceIn(-1f, 1f) else 0f
                 cameraDistance = 14f * density.density
                 translationX = overscrollX
                 rotationY = clampedTiltX * 2.0f
@@ -1844,14 +1802,14 @@ private fun MuseumEmptyGalleryWallStage(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val breathPulse = GalleryEmptyStateContract.computeBreathingPulse(latestTimeProvider())
-            val clampedTiltX = if (latestEnableDynamicLight) latestTiltXProvider().coerceIn(-1f, 1f) else 0f
-            val clampedTiltY = if (latestEnableDynamicLight) latestTiltYProvider().coerceIn(-1f, 1f) else 0f
+            val breathPulse = GalleryEmptyStateContract.computeBreathingPulse(timeSecondsProvider())
+            val clampedTiltX = if (enableDynamicLight) tiltXProvider().coerceIn(-1f, 1f) else 0f
+            val clampedTiltY = if (enableDynamicLight) tiltYProvider().coerceIn(-1f, 1f) else 0f
             val emptyShadowSpec = MuseumWallLightingContract.computeFrameWallShadowSpec(
                 gyroTiltX = clampedTiltX,
                 gyroTiltY = clampedTiltY,
                 cardRotationYDeg = 0f,
-                enableDynamicLight = latestEnableDynamicLight,
+                enableDynamicLight = enableDynamicLight,
             )
             val cornerR = CornerRadius(6.dp.toPx(), 6.dp.toPx())
             val hairlinePx = GalleryEmptyStateContract.FRAME_HAIRLINE_DP.dp.toPx()
@@ -1971,7 +1929,7 @@ private fun MuseumEmptyGalleryWallStage(
 
         // 中央极简微距十字准星几何图形（彻底零字符，纯粹建筑与光学克制美学）
         Canvas(modifier = Modifier.size(30.dp)) {
-            val breathPulse = GalleryEmptyStateContract.computeBreathingPulse(latestTimeProvider())
+            val breathPulse = GalleryEmptyStateContract.computeBreathingPulse(timeSecondsProvider())
             val cx = size.width * 0.5f
             val cy = size.height * 0.5f
             val ringR = size.minDimension * 0.36f
@@ -2008,7 +1966,6 @@ private fun MuseumTopPullHandle(
     timeSecondsProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier,
 ) {
-    val latestTimeProvider by rememberUpdatedState(timeSecondsProvider)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -2027,21 +1984,20 @@ private fun MuseumTopPullHandle(
             }
             .padding(horizontal = 24.dp, vertical = 10.dp),
     ) {
-        // 纯几何哑光星银下拉微横杠（零文字、零装饰图标，绘制阶段延迟读取呼吸时间轴）
+        // 纯几何哑光星银下拉微横杠（零文字、零装饰图标，呼吸偏移仅在绘制阶段读取）
         Canvas(
             modifier = Modifier
                 .size(width = 34.dp, height = 3.5.dp)
                 .graphicsLayer {
-                    val breathOffsetDp = if (isEmptyGallery) {
-                        GalleryEmptyStateContract.computeTopGuideOffsetDp(latestTimeProvider())
+                    translationY = if (isEmptyGallery) {
+                        GalleryEmptyStateContract.computeTopGuideOffsetDp(timeSecondsProvider()).dp.toPx()
                     } else {
                         0f
                     }
-                    translationY = breathOffsetDp.dp.toPx()
                 },
         ) {
             val breathPulse = if (isEmptyGallery) {
-                GalleryEmptyStateContract.computeBreathingPulse(latestTimeProvider())
+                GalleryEmptyStateContract.computeBreathingPulse(timeSecondsProvider())
             } else {
                 0.5f
             }

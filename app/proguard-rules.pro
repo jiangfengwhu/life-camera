@@ -74,6 +74,20 @@
 -keep class com.lifecamera.app.data.PersistedStore { *; }
 -keep class com.lifecamera.app.data.PhotoRating { *; }
 -keep class com.lifecamera.app.data.PhotoRatingDimensions { *; }
+-keep,includedescriptorclasses class com.lifecamera.app.ui.journal.**$$serializer { *; }
+-keepclassmembers class com.lifecamera.app.ui.journal.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.lifecamera.app.ui.journal.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep class com.lifecamera.app.ui.journal.PaperJournalDocument { *; }
+-keep class com.lifecamera.app.ui.journal.JournalStroke { *; }
+-keep class com.lifecamera.app.ui.journal.JournalStrokePoint { *; }
+-keep class com.lifecamera.app.ui.journal.JournalStickerItem { *; }
+-keep class com.lifecamera.app.ui.journal.JournalStickerKind { *; }
+-keep class com.lifecamera.app.ui.journal.JournalTextNoteItem { *; }
+-keep class com.lifecamera.app.ui.journal.JournalTextFontStyle { *; }
 -keepclassmembers enum com.lifecamera.app.** {
     public static **[] values();
     public static ** valueOf(java.lang.String);

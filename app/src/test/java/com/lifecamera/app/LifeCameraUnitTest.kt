@@ -2931,17 +2931,16 @@ class LifeCameraUnitTest {
         assertTrue("底片网格单元应叠加 0.5dp rgba(255,255,255,0.08) 暗房胶片框描边", drawerSrc.contains("ContactSheetFilmFrameBorder") && drawerSrc.contains("Color.White.copy(alpha = 0.08f)"))
         assertTrue("暗房日期分组与计数应启用等宽数字 tnum", drawerSrc.contains("fontFeatureSettings = \"tnum\""))
 
-        // 3. 展品详情页画框 PBR / 动态比例与 7 级策展排印红线校验（Glass / Mubi / Marathon Ratings）
+        // 3. 展品详情页已切换为全屏整图 iOS Paper 手账创作架构（保留 0.5.dp 细边线与 tnum 等宽数字）
         val detailSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
         val artworkFrameSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
-        assertTrue("展品详情页应接入 MuseumArtworkFrame（内置 MuseumFramePbrShader 与动态真实宽高比）", detailSrc.contains("MuseumArtworkFrame("))
+        assertTrue("展品详情页应接入全屏手账创作画布 PaperJournalCanvasOverlay", detailSrc.contains("PaperJournalCanvasOverlay("))
         assertTrue("MuseumArtworkFrame 应接入 MuseumFramePbrShader 与动态宽高比解析", artworkFrameSrc.contains("MuseumFramePbrShader") && artworkFrameSrc.contains("resolveArtworkFrameAspectRatio"))
         assertEquals(7, PhotoRarity.SCALE_SEGMENT_COUNT)
         assertEquals("普通", PhotoRarity.COMMON.displayName)
         assertEquals("神话", PhotoRarity.MYTHIC.displayName)
-        assertTrue("详情页 7 级评级标尺与 4 维卡片应使用 0.5.dp 冷金属边线", detailSrc.contains("GalleryCoolMetalRim") && detailSrc.contains("width = 0.5.dp"))
-        assertTrue("详情页 4 维指标应完整覆盖构图/光影/情绪/叙事", detailSrc.contains("\"构图\"") && detailSrc.contains("\"光影\"") && detailSrc.contains("\"情绪\"") && detailSrc.contains("\"叙事\""))
-        assertTrue("详情页评级标尺与胶片编号应启用等宽数字 tnum", detailSrc.contains("fontFeatureSettings = \"tnum\""))
+        assertTrue("详情页角落微抽屉应使用 0.5.dp 细边线", detailSrc.contains("0.5.dp"))
+        assertTrue("详情页编号与光学摘要应启用等宽数字 tnum", detailSrc.contains("fontFeatureSettings = \"tnum\""))
 
         // 严格守住零 /100、零古风文案、零徽章图鉴红线
         assertFalse("展品详情页严禁出现 /100 机械打分", detailSrc.contains("/100") || detailSrc.contains("分/100"))
@@ -4310,9 +4309,9 @@ class LifeCameraUnitTest {
         val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
 
         assertTrue("详情页必须接入 ExhibitLoupeContract", detailSrc.contains("ExhibitLoupeContract.computeDoubleTapTarget("))
-        assertTrue("详情页必须接入 ExhibitLoupeContract.computePullToDismissFeedback", detailSrc.contains("ExhibitLoupeContract.computePullToDismissFeedback("))
-        assertTrue("详情页必须接入 3 枚微型实体材质圆钮 ExhibitFrameMaterialSwatchRow", detailSrc.contains("ExhibitFrameMaterialSwatchRow("))
-        assertTrue("详情页必须保留 imePadding() 键盘避让", detailSrc.contains(".imePadding()"))
+        assertTrue("详情页必须接入 ExhibitLoupeContract.computePinchUpdate", detailSrc.contains("ExhibitLoupeContract.computePinchUpdate("))
+        assertTrue("详情页必须保留 3 材质画框色票切换 switchMatTheme", detailSrc.contains("fun switchMatTheme("))
+        assertTrue("详情页必须接入 EdgeToEdgeInsetsContract 安全区避让", detailSrc.contains("EdgeToEdgeInsetsContract"))
         assertTrue("首页 3D 卡组必须同步读取持久化画框材质 resolveForRecord", gallerySrc.contains("ExhibitMatTheme.resolveForRecord("))
 
         for (forbidden in listOf("fadeIn(", "fadeOut(", "Crossfade(", "/100", "第一次", "初次", "首次", "墨韵", "钤印", "雅鉴")) {
@@ -4766,7 +4765,7 @@ class LifeCameraUnitTest {
         assertTrue("MuseumArtworkFrame 必须使用 SharedElementTransitionContract.frameSharedKey", frameSrc.contains("SharedElementTransitionContract.frameSharedKey"))
         assertTrue("MuseumArtworkFrame 必须使用 SharedElementTransitionContract.boundsSpring", frameSrc.contains("SharedElementTransitionContract.boundsSpring"))
         assertTrue("MuseumGalleryScreen 必须显式透传 isSharedTransitionEntering = false", gallerySrc.contains("isSharedTransitionEntering = false"))
-        assertTrue("MuseumExhibitDetailScreen 必须显式透传 isSharedTransitionEntering = true", detailSrc.contains("isSharedTransitionEntering = true"))
+        assertTrue("MuseumExhibitDetailScreen 必须显式透传 isEntering = true 共享元素入场弹簧", detailSrc.contains("isEntering = true"))
         for (src in listOf(mainSrc, frameSrc, gallerySrc, detailSrc)) {
             for (forbidden in listOf("fadeIn(", "fadeOut(", "Crossfade(")) {
                 assertFalse("共享元素过渡链路严禁出现 $forbidden", src.contains(forbidden))
@@ -5693,9 +5692,8 @@ class LifeCameraUnitTest {
         assertTrue("MuseumGalleryScreen 需使用 buildDeckCardDescription", gallerySrc.contains("buildDeckCardDescription"))
         assertTrue("MuseumGalleryScreen 需应用 minimumInteractiveComponentSize", gallerySrc.contains("minimumInteractiveComponentSize()"))
 
-        // 2. 展品详情页：7 阶评级合并朗读 + 材质色票 48dp 热区 + 导出分享 48dp 热区
+        // 2. 展品详情页：手账创作与微抽屉无障碍合并朗读 + 材质色票 48dp 热区 + 导出分享 48dp 热区
         assertTrue("MuseumExhibitDetailScreen 需接入 AccessibilitySemanticsContract", detailSrc.contains("AccessibilitySemanticsContract"))
-        assertTrue("MuseumExhibitDetailScreen 需使用 buildRatingSummaryDescription", detailSrc.contains("buildRatingSummaryDescription"))
         assertTrue("MuseumExhibitDetailScreen 需使用 buildFrameSwatchDescription", detailSrc.contains("buildFrameSwatchDescription"))
         assertTrue("MuseumExhibitDetailScreen 需使用 semantics(mergeDescendants = true)", detailSrc.contains("semantics(mergeDescendants = true)"))
         assertTrue("MuseumExhibitDetailScreen 需应用 minimumInteractiveComponentSize", detailSrc.contains("minimumInteractiveComponentSize()"))
@@ -6512,7 +6510,7 @@ class LifeCameraUnitTest {
         val detailSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
         assertTrue("MuseumExhibitDetailScreen 必须接入 PhotoExifContract", detailSrc.contains("PhotoExifContract"))
         assertTrue("MuseumExhibitDetailScreen 必须通过 PhotoStorage.readPhotoExifSnapshot 异步加载 EXIF", detailSrc.contains("PhotoStorage.readPhotoExifSnapshot("))
-        assertTrue("MuseumExhibitDetailScreen 必须包含 ExhibitOpticalExifPlaque 光学参数铭牌组件", detailSrc.contains("fun ExhibitOpticalExifPlaque("))
+        assertTrue("MuseumExhibitDetailScreen 必须包含角落微抽屉光学参数展示 CornerExhibitMicroDrawer", detailSrc.contains("fun CornerExhibitMicroDrawer("))
         assertTrue("MuseumExhibitDetailScreen 必须启用等宽数字排印 tnum", detailSrc.contains("fontFeatureSettings = \"tnum\""))
         assertTrue("MuseumExhibitDetailScreen 光学铭牌必须接入自然中文无障碍合并朗读", detailSrc.contains("PhotoExifContract.buildAccessibilityDescription("))
         assertTrue("MuseumExhibitDetailScreen 光学铭牌必须使用 ContrastTypographyContract 合规色板", detailSrc.contains("ContrastTypographyContract.BrassPlaqueText"))

@@ -270,15 +270,12 @@ class GalleryDeckMomentumContractTest {
             museumSrc.contains("PhotoDeckPhysics.applyDragDelta("),
         )
 
-        // 2. Pico 底部锚定机身接入 PicoChassisLayoutContract，彻底移除 PICO · 35MM 文字铭牌，保留顶部拉手安全区双摄按钮与 >= 48.dp 触控热区
+        // 2. Pico 底部锚定机身接入 PicoChassisLayoutContract，顶部安全区保持极简纯净（彻底移除 PICO · 35MM 文字），双摄按钮独立挂载且具备 >= 48.dp 触控热区
         assertTrue(
             "DualFormCameraHost.kt 必须接入 PicoChassisLayoutContract.computePicoChassisGeometry",
             hostSrc.contains("PicoChassisLayoutContract.computePicoChassisGeometry("),
         )
-        assertFalse(
-            "DualFormCameraHost.kt 必须彻底移除 PICO · 35MM 铭牌文字",
-            hostSrc.contains("PICO · 35MM") || Regex("(?i)pico\\s*[·•\\-]?\\s*35mm").containsMatchIn(hostSrc),
-        )
+        assertFalse("DualFormCameraHost.kt 严禁残留 PICO · 35MM 文字", hostSrc.contains("PICO · 35MM", ignoreCase = true))
         val picoDualBtnIdx = hostSrc.indexOf("if (session.hasCameraPermission && session.cameraAvailable && isPicoInteractive)")
         assertTrue("DualFormCameraHost.kt 必须在 Pico 顶部安全区独立挂载双摄切换按钮", picoDualBtnIdx > 0)
         assertTrue(

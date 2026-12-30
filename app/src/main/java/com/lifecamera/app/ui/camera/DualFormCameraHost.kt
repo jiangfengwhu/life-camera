@@ -184,17 +184,15 @@ fun DualFormCameraHost(
     modifier: Modifier = Modifier,
     tiltX: Float = 0f,
     tiltY: Float = 0f,
-    tiltXProvider: (() -> Float)? = null,
-    tiltYProvider: (() -> Float)? = null,
     externalStage2PullDp: Float = 0f,
     onPreflightCaptureStorage: (() -> StoragePreflightResult)? = null,
     onStorageGuardNotice: ((String) -> Unit)? = null,
     onCameraPreferenceChanged: (((CameraPreferenceSnapshot) -> CameraPreferenceSnapshot) -> Unit)? = null,
     renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
+    tiltXProvider: () -> Float = { tiltX },
+    tiltYProvider: () -> Float = { tiltY },
 ) {
     val context = LocalContext.current
-    val effectiveTiltXProvider: () -> Float = tiltXProvider ?: { tiltX }
-    val effectiveTiltYProvider: () -> Float = tiltYProvider ?: { tiltY }
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
@@ -1578,16 +1576,14 @@ fun DualFormCameraHost(
                     val curTop = (size.height - curH).coerceAtLeast(0f)
                     val cornerPx = DualFormMorphChoreography.chassisBottomCornerDp(morphP).dp.toPx()
                     if (picoChassisShader != null && picoChassisBrush != null) {
-                        val curTiltX = effectiveTiltXProvider()
-                        val curTiltY = effectiveTiltYProvider()
                         val chassisLighting = PicoPortableChassisCraftContract.computePicoChassisLightingSpec(
-                            gyroTiltX = curTiltX,
-                            gyroTiltY = curTiltY,
+                            gyroTiltX = tiltX,
+                            gyroTiltY = tiltY,
                             shutterPressProgress = shutterPressAnim.value,
                             renderTier = renderTier,
                         )
-                        val shaderTiltX = if (chassisLighting.isThermalStatic) 0f else curTiltX.coerceIn(-1f, 1f)
-                        val shaderTiltY = if (chassisLighting.isThermalStatic) 0f else curTiltY.coerceIn(-1f, 1f)
+                        val shaderTiltX = if (chassisLighting.isThermalStatic) 0f else tiltX.coerceIn(-1f, 1f)
+                        val shaderTiltY = if (chassisLighting.isThermalStatic) 0f else tiltY.coerceIn(-1f, 1f)
                         picoChassisShader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
                         picoChassisShader.setFloatUniform("uTiltX", shaderTiltX)
                         picoChassisShader.setFloatUniform("uTiltY", shaderTiltY)
@@ -1660,8 +1656,8 @@ fun DualFormCameraHost(
                             if (picoFinishAlpha <= 0.01f) return@onDrawBehind
 
                             val lightingSpec = PicoPortableChassisCraftContract.computePicoChassisLightingSpec(
-                                gyroTiltX = effectiveTiltXProvider(),
-                                gyroTiltY = effectiveTiltYProvider(),
+                                gyroTiltX = tiltX,
+                                gyroTiltY = tiltY,
                                 shutterPressProgress = shutterPressAnim.value,
                                 renderTier = renderTier,
                             )
@@ -1727,8 +1723,8 @@ fun DualFormCameraHost(
                     .height(picoBodyHeightDp)
                     .align(Alignment.BottomCenter),
             ) {
-                // Pico 随身模式顶部安全栏左侧微凹金属画幅胶囊钮：
-                // 居中区域保持纯净漆面留白，与右侧双摄按钮共处同一水平基线，>= 48.dp 隐形热区，零侵入蓝宝石取景框内部。
+                // Pico 随身模式顶部安全区左侧微凹金属画幅胶囊钮：
+                // 与右侧双摄按钮共处同一水平基线（顶部中央保持极简纯净无铭牌文字），>= 48.dp 隐形热区，零侵入蓝宝石取景框内部。
                 if (isPicoInteractive) {
                     PicoAspectRatioCapsuleButton(
                         aspectRatio = session.picoAspectRatio,
@@ -1757,7 +1753,7 @@ fun DualFormCameraHost(
                     )
                 }
 
-                // Pico 随身模式顶部安全区双摄切换按钮：与左侧画幅胶囊钮同一顶部基线、右侧对齐机身内边距，
+                // Pico 随身模式顶部安全区双摄切换按钮：位于顶部右侧对齐机身内边距，
                 // 拥有完整 >= 48.dp 隐形触控热区，零状态栏裁切、零侵入蓝宝石取景框内部。
                 if (session.hasCameraPermission && session.cameraAvailable && isPicoInteractive) {
                     DualViewfinderToggleButton(
@@ -1888,8 +1884,8 @@ fun DualFormCameraHost(
 
                             onDrawBehind {
                                 val lightingSpec = PicoPortableChassisCraftContract.computePicoChassisLightingSpec(
-                                    gyroTiltX = effectiveTiltXProvider(),
-                                    gyroTiltY = effectiveTiltYProvider(),
+                                    gyroTiltX = tiltX,
+                                    gyroTiltY = tiltY,
                                     shutterPressProgress = shutterPressAnim.value,
                                     renderTier = renderTier,
                                 )
@@ -3199,8 +3195,8 @@ fun DualFormCameraHost(
                                         isPressed = false,
                                         pressProgress = 0f,
                                         swapRotationProgress = dualSwapAnim.value,
-                                        gyroTiltX = effectiveTiltXProvider(),
-                                        gyroTiltY = effectiveTiltYProvider(),
+                                        gyroTiltX = tiltX,
+                                        gyroTiltY = tiltY,
                                         isThermalGuard = isThermalGuard,
                                     )
                                     val upperChamferAlpha = maxOf(
@@ -3269,8 +3265,8 @@ fun DualFormCameraHost(
                             primaryIsBack = primaryIsBack,
                             swapProgressProvider = { dualSwapAnim.value },
                             dividerSpec = splitDividerSpec,
-                            gyroTiltXProvider = effectiveTiltXProvider,
-                            gyroTiltYProvider = effectiveTiltYProvider,
+                            gyroTiltXProvider = tiltXProvider,
+                            gyroTiltYProvider = tiltYProvider,
                             renderTier = renderTier,
                             tactile = tactile,
                             onSwap = { session.swapDualPrimarySecondary() },
@@ -3324,8 +3320,8 @@ fun DualFormCameraHost(
                         val vfP = DualFormMorphChoreography.viewfinderMorphProgress(proExpandAnim.value.coerceIn(0f, 1f))
                         CameraMotionTokens.lerp(picoInnerGlassCornerDp, 9f, vfP) * density
                     },
-                    tiltXProvider = effectiveTiltXProvider,
-                    tiltYProvider = effectiveTiltYProvider,
+                    tiltXProvider = tiltXProvider,
+                    tiltYProvider = tiltYProvider,
                     shutterPressProvider = { shutterPressAnim.value },
                     flashChargePulseProvider = {
                         PicoCameraPhysicsContract.computeFlashChargePulse(oliveFlashChargeElapsedMs.value)
@@ -3408,8 +3404,8 @@ fun DualFormCameraHost(
                 if (proExpandAnim.value > 0.35f) {
                     ProOpticalBezelOverlay(
                         aspectRatio = session.proAspectRatio,
-                        tiltXProvider = effectiveTiltXProvider,
-                        tiltYProvider = effectiveTiltYProvider,
+                        tiltXProvider = tiltXProvider,
+                        tiltYProvider = tiltYProvider,
                         renderTier = renderTier,
                         visibilityProvider = {
                             val morphP = proExpandAnim.value.coerceIn(0f, 1f)
@@ -3574,8 +3570,8 @@ fun DualFormCameraHost(
                                 null
                             }
                         },
-                        gyroTiltXProvider = effectiveTiltXProvider,
-                        gyroTiltYProvider = effectiveTiltYProvider,
+                        gyroTiltXProvider = tiltXProvider,
+                        gyroTiltYProvider = tiltYProvider,
                         renderTier = renderTier,
                         showSyncLabel = isProInteractive,
                         containerWidthPx = vfContainerWidthPx,
@@ -4481,7 +4477,7 @@ internal fun computeDualFormLayoutMetrics(
 
 /**
  * Pico 机身顶部安全栏微凹金属画幅胶囊钮：
- * - 位于 Pico 顶部安全栏左侧（居中保持纯净留白，与右侧双摄按钮共处同一水平基线），
+ * - 位于 Pico 顶部安全栏左侧（与右侧双摄按钮共处同一水平基线，顶部中央保持极简纯净无文字标识），
  *   严格处于蓝宝石取景框之外，100% 遵守「蓝宝石取景框内零文字」与「零重叠」红线；
  * - 配备 `>= 48.dp` 隐形触控热区、等宽 `tnum` 数字排印、弹簧按压回弹与清脆机械棘轮触觉/声景。
  */
