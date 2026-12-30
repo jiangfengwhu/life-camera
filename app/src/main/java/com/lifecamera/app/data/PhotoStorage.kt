@@ -21,6 +21,7 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.lifecamera.app.camera.ViewfinderAspectContract
+import com.lifecamera.app.ui.camera.CameraAspectRatio
 import com.lifecamera.app.ui.camera.FilmColorProfile
 import com.lifecamera.app.ui.camera.FilmColorScienceContract
 import com.lifecamera.app.ui.camera.FilmStyle
@@ -618,6 +619,19 @@ object PhotoStorage {
             focalLengthMm = focalMm,
         )
     }
+
+    /**
+     * 按选中的 [CameraAspectRatio]（`1:1` / `3:4` / `4:3` / `16:9`）执行 100% WYSIWYG 中心裁剪与胶片色彩管线回写。
+     */
+    fun cropCapturedPhotoToAspectRatio(
+        file: File,
+        targetAspectRatio: CameraAspectRatio,
+        filmStyle: FilmStyle? = null,
+    ): Boolean = cropCapturedPhotoToAspectRatio(
+        file = file,
+        targetAspectRatio = targetAspectRatio.ratioFloat,
+        filmStyle = filmStyle,
+    )
 
     /**
      * 将拍摄落盘的原图按 EXIF 旋转角旋正并精确中心裁剪至 [targetAspectRatio]（与 `PreviewView.ScaleType.FILL_CENTER` 几何 100% 一致），

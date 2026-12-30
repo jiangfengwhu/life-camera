@@ -1,5 +1,6 @@
 package com.lifecamera.app.data
 
+import com.lifecamera.app.ui.camera.CameraAspectRatioContract
 import kotlinx.serialization.Serializable
 import java.util.Locale
 
@@ -17,11 +18,13 @@ data class CameraPreferenceSnapshot(
     val dualCameraLayoutName: String = CameraPreferenceContract.DEFAULT_DUAL_CAMERA_LAYOUT_NAME,
     val dualPipCornerName: String = CameraPreferenceContract.DEFAULT_DUAL_PIP_CORNER_NAME,
     val preferredFrameMaterialName: String = CameraPreferenceContract.DEFAULT_FRAME_MATERIAL_NAME,
+    val picoAspectRatioId: String = CameraPreferenceContract.DEFAULT_PICO_ASPECT_RATIO_ID,
+    val proAspectRatioId: String = CameraPreferenceContract.DEFAULT_PRO_ASPECT_RATIO_ID,
 )
 
 /**
  * 相机冷启动与新会话安全恢复初始状态：
- * - 恢复用户上次选定的胶片预设、构图参考线开关、双摄形态/停靠角与默认画框材质；
+ * - 恢复用户上次选定的胶片预设、构图参考线开关、双摄形态/停靠角、默认画框材质与 Pico/Pro 画幅比例；
  * - 强制将瞬时曝光补偿 EV 归零（`0.0 EV`）并将手动对焦回归自动对焦（`AF`），防止上次临时调参导致下次随手拍过曝或失焦。
  */
 data class CameraSessionInitialState(
@@ -31,6 +34,8 @@ data class CameraSessionInitialState(
     val dualCameraLayoutName: String = CameraPreferenceContract.DEFAULT_DUAL_CAMERA_LAYOUT_NAME,
     val dualPipCornerName: String = CameraPreferenceContract.DEFAULT_DUAL_PIP_CORNER_NAME,
     val preferredFrameMaterialName: String = CameraPreferenceContract.DEFAULT_FRAME_MATERIAL_NAME,
+    val picoAspectRatioId: String = CameraPreferenceContract.DEFAULT_PICO_ASPECT_RATIO_ID,
+    val proAspectRatioId: String = CameraPreferenceContract.DEFAULT_PRO_ASPECT_RATIO_ID,
     val initialExposureEv: Float = CameraPreferenceContract.DEFAULT_INITIAL_EXPOSURE_EV,
     val initialExposureIndex: Int = CameraPreferenceContract.DEFAULT_INITIAL_EXPOSURE_INDEX,
     val initialManualFocusEnabled: Boolean = CameraPreferenceContract.DEFAULT_INITIAL_MANUAL_FOCUS_ENABLED,
@@ -54,6 +59,8 @@ object CameraPreferenceContract {
     const val DEFAULT_DUAL_CAMERA_LAYOUT_NAME: String = "SQUIRCLE"
     const val DEFAULT_DUAL_PIP_CORNER_NAME: String = "TOP_END"
     const val DEFAULT_FRAME_MATERIAL_NAME: String = MemoryRecord.FRAME_STYLE_WALNUT
+    const val DEFAULT_PICO_ASPECT_RATIO_ID: String = "1:1"
+    const val DEFAULT_PRO_ASPECT_RATIO_ID: String = "3:4"
 
     /** 冷启动/新会话安全复位常量：曝光归 0.0 EV、对焦回归 AF。 */
     const val DEFAULT_INITIAL_EXPOSURE_EV: Float = 0.0f
@@ -138,6 +145,14 @@ object CameraPreferenceContract {
             validValues = validFrameNames,
             fallback = DEFAULT_FRAME_MATERIAL_NAME,
         )
+        val safePicoAspectRatio = CameraAspectRatioContract.fromIdOrDefault(
+            raw = raw.picoAspectRatioId,
+            default = CameraAspectRatioContract.DEFAULT_PICO_RATIO,
+        ).id
+        val safeProAspectRatio = CameraAspectRatioContract.fromIdOrDefault(
+            raw = raw.proAspectRatioId,
+            default = CameraAspectRatioContract.DEFAULT_PRO_RATIO,
+        ).id
         return CameraPreferenceSnapshot(
             preferredCameraModeName = safeMode,
             proFilmStockId = safeFilmId,
@@ -145,6 +160,8 @@ object CameraPreferenceContract {
             dualCameraLayoutName = safeLayout,
             dualPipCornerName = safeCorner,
             preferredFrameMaterialName = safeFrame,
+            picoAspectRatioId = safePicoAspectRatio,
+            proAspectRatioId = safeProAspectRatio,
         )
     }
 
@@ -204,6 +221,8 @@ object CameraPreferenceContract {
             dualCameraLayoutName = clean.dualCameraLayoutName,
             dualPipCornerName = clean.dualPipCornerName,
             preferredFrameMaterialName = clean.preferredFrameMaterialName,
+            picoAspectRatioId = clean.picoAspectRatioId,
+            proAspectRatioId = clean.proAspectRatioId,
             initialExposureEv = DEFAULT_INITIAL_EXPOSURE_EV,
             initialExposureIndex = DEFAULT_INITIAL_EXPOSURE_INDEX,
             initialManualFocusEnabled = DEFAULT_INITIAL_MANUAL_FOCUS_ENABLED,

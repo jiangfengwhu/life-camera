@@ -320,6 +320,14 @@ class CameraHardwareSession(
     var viewfinderGridMode by mutableStateOf(ViewfinderGridMode.OFF)
         private set
 
+    /** Pico 随身相机当前选中的画幅比例（默认 1:1，支持 1:1 / 3:4 / 4:3 / 16:9 自由切换并静默持久化）。 */
+    var picoAspectRatio by mutableStateOf(CameraAspectRatioContract.DEFAULT_PICO_RATIO)
+        private set
+
+    /** Pro 专业相机当前选中的画幅比例（默认 3:4，支持 1:1 / 3:4 / 4:3 / 16:9 自由切换并静默持久化）。 */
+    var proAspectRatio by mutableStateOf(CameraAspectRatioContract.DEFAULT_PRO_RATIO)
+        private set
+
     var flashEnabled by mutableStateOf(false)
         private set
 
@@ -526,8 +534,32 @@ class CameraHardwareSession(
         viewfinderGridMode = mode
     }
 
+    /** 返回当前形态（Pro 或 Pico）生效的目标画幅比例。 */
+    fun activeAspectRatio(inProMode: Boolean): CameraAspectRatio =
+        if (inProMode) proAspectRatio else picoAspectRatio
+
+    /** 循环切换 Pico 随身相机画幅比例（1:1 → 3:4 → 4:3 → 16:9 → 1:1）。 */
+    fun cyclePicoAspectRatio(): CameraAspectRatio {
+        picoAspectRatio = CameraAspectRatioContract.nextRatio(picoAspectRatio)
+        return picoAspectRatio
+    }
+
+    /** 循环切换 Pro 专业相机画幅比例（3:4 → 4:3 → 16:9 → 1:1 → 3:4）。 */
+    fun cycleProAspectRatio(): CameraAspectRatio {
+        proAspectRatio = CameraAspectRatioContract.nextRatio(proAspectRatio)
+        return proAspectRatio
+    }
+
+    fun updatePicoAspectRatio(ratio: CameraAspectRatio) {
+        picoAspectRatio = ratio
+    }
+
+    fun updateProAspectRatio(ratio: CameraAspectRatio) {
+        proAspectRatio = ratio
+    }
+
     /**
-     * 冷启动静默恢复持久化的拨盘偏好（Pro 胶片、构图参考线开关、双摄形态与 PiP 停靠角），
+     * 冷启动静默恢复持久化的拨盘偏好（Pro 胶片、构图参考线开关、双摄形态/PiP 停靠角与 Pico/Pro 画幅比例），
      * 并强制将瞬时曝光补偿 EV 归零、手动对焦回归 AF，符合 Leica / Halide 专业开机习惯。
      */
     fun applyInitialPreferenceState(initialState: CameraSessionInitialState) {
@@ -546,6 +578,14 @@ class CameraHardwareSession(
         dualPipAnchor = PipAnchor.entries.firstOrNull {
             it.name.equals(initialState.dualPipCornerName, ignoreCase = true)
         } ?: PipAnchor.TOP_END
+        picoAspectRatio = CameraAspectRatioContract.fromIdOrDefault(
+            raw = initialState.picoAspectRatioId,
+            default = CameraAspectRatioContract.DEFAULT_PICO_RATIO,
+        )
+        proAspectRatio = CameraAspectRatioContract.fromIdOrDefault(
+            raw = initialState.proAspectRatioId,
+            default = CameraAspectRatioContract.DEFAULT_PRO_RATIO,
+        )
         resetTransientSessionControls()
     }
 
