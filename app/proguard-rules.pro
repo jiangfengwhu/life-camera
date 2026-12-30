@@ -84,6 +84,10 @@
 -keep class com.lifecamera.app.ui.journal.PaperJournalDocument { *; }
 -keep class com.lifecamera.app.ui.journal.JournalStroke { *; }
 -keep class com.lifecamera.app.ui.journal.JournalStrokePoint { *; }
+-keep class com.lifecamera.app.ui.journal.JournalStickerItem { *; }
+-keep class com.lifecamera.app.ui.journal.JournalStickerKind { *; }
+-keep class com.lifecamera.app.ui.journal.JournalTextNoteItem { *; }
+-keep class com.lifecamera.app.ui.journal.JournalTextFontStyle { *; }
 -keepclassmembers enum com.lifecamera.app.** {
     public static **[] values();
     public static ** valueOf(java.lang.String);

@@ -82,12 +82,12 @@ object PaperJournalStorage {
 
     /**
      * 同步原子写入指定照片的手账文档（`.tmp` + `fsync` + `rename`）。
-     * 若文档笔迹为空则清理旧文件，避免残留空 JSON 垃圾。
+     * 若文档内笔迹、贴纸与文字便签全部为空则清理旧文件，避免残留空 JSON 垃圾。
      */
     fun saveDocumentSync(baseDir: File, document: PaperJournalDocument): Boolean {
         val sanitizedDoc = document.sanitized()
         val targetFile = resolveDocumentFile(baseDir, sanitizedDoc.photoId)
-        if (sanitizedDoc.strokes.isEmpty()) {
+        if (!sanitizedDoc.hasJournalContent) {
             return if (targetFile.exists()) {
                 runCatching { targetFile.delete() }.getOrDefault(false)
             } else {

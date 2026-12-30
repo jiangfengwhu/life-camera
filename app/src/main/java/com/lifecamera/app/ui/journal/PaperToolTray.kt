@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,7 +45,10 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
@@ -52,6 +56,7 @@ import com.lifecamera.app.audio.TactileEngine
 private val TraySurfaceColor = Color(0xEB121318)
 private val TrayBorderColor = Color(0x38DCE4F2)
 private val TrayControlActiveColor = Color(0xFFF4F1EA)
+private val TrayControlHighlightColor = Color(0xFFE7C582)
 private val TrayControlDisabledColor = Color(0x558E97A8)
 
 /**
@@ -60,8 +65,8 @@ private val TrayControlDisabledColor = Color(0x558E97A8)
  * 工艺细节：
  * - 5 支精工矢量实体画具（钢笔尖 / 斜头马克笔 / 木质铅笔 / 水彩毛笔 / 橡皮擦）；
  * - 选中笔具通过高回弹物理弹簧向上浮起 `10.dp`，并伴随清脆棘轮触觉反馈；
- * - 上方集成 9 枚高级手账墨水调色圆点条、撤销/重做钮与一键收起托盘钮；
- * - 收起时整座托盘以物理弹簧顺滑滑出屏幕，全程零 `fadeIn`/`fadeOut`/`Crossfade`；
+ * - 顶部操作行集成撤销/重做/清空、克制「贴纸/胶带」与「文字便签」入口及一键收起托盘钮；
+ * - 点击「贴纸/胶带」以物理弹簧展开 6 枚无印极简实体贴纸微选择条；
  * - 全部交互控件均满足 `>= 48.dp` 触控热区与自然中文 TalkBack 无障碍朗读。
  */
 @Composable
@@ -78,11 +83,20 @@ fun PaperToolTray(
     onClearAll: () -> Unit,
     onCollapseTray: () -> Unit,
     modifier: Modifier = Modifier,
+    onToggleStickerPicker: () -> Unit = {},
+    onAddTextNote: () -> Unit = {},
+    onPickSticker: (JournalStickerKind) -> Unit = {},
 ) {
     val trayExpandProgress by animateFloatAsState(
         targetValue = if (uiState.isTrayExpanded) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.80f, stiffness = 380f),
         label = "paper_tool_tray_expand",
+    )
+
+    val stickerStripProgress by animateFloatAsState(
+        targetValue = if (uiState.isTrayExpanded && uiState.isStickerPickerOpen) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "paper_sticker_strip_expand",
     )
 
     // 托盘完全收起时不占位拦截触摸
@@ -109,17 +123,17 @@ fun PaperToolTray(
             .padding(top = 10.dp, bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // 1. 顶部操作行：撤销 / 重做 / 清空 + 墨水色盘 + 一键收起托盘
+        // 1. 顶部操作行：撤销 / 重做 / 清空 + 贴纸/胶带 & 文字便签 + 一键收起托盘
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TrayActionIconButton(
-                    contentDesc = "撤销上一笔",
+                    contentDesc = "撤销上一步",
                     enabled = canUndo,
                     onClick = {
                         tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.72f)
@@ -130,7 +144,7 @@ fun PaperToolTray(
                 }
 
                 TrayActionIconButton(
-                    contentDesc = "重做笔迹",
+                    contentDesc = "重做",
                     enabled = canRedo,
                     onClick = {
                         tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.72f)
@@ -141,7 +155,7 @@ fun PaperToolTray(
                 }
 
                 TrayActionIconButton(
-                    contentDesc = "清空全部手账笔迹",
+                    contentDesc = "清空全部手账创作",
                     enabled = hasStrokes,
                     onClick = {
                         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.70f)
@@ -152,15 +166,68 @@ fun PaperToolTray(
                 }
             }
 
-            TrayActionIconButton(
-                contentDesc = "收起手账工具托盘，满屏欣赏照片",
-                enabled = true,
-                onClick = {
-                    tactile.playDarkroomDrawerLatch(expanded = false)
-                    onCollapseTray()
-                },
-            ) { tint ->
-                CollapseChevronIcon(tint = tint)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TrayActionIconButton(
+                    contentDesc = if (uiState.isStickerPickerOpen) "收起贴纸与和纸胶带选择条" else "展开贴纸与和纸胶带",
+                    enabled = true,
+                    highlighted = uiState.isStickerPickerOpen,
+                    onClick = {
+                        tactile.playKnurledWheelTick(velocityNormalized = 0.45f)
+                        onToggleStickerPicker()
+                    },
+                ) { tint ->
+                    StickerTrayIcon(tint = tint)
+                }
+
+                TrayActionIconButton(
+                    contentDesc = "新增可拖拽手账文字便签",
+                    enabled = true,
+                    highlighted = uiState.editingTextNoteId != null,
+                    onClick = {
+                        tactile.playKnurledWheelTick(velocityNormalized = 0.55f)
+                        onAddTextNote()
+                    },
+                ) { tint ->
+                    TextNoteTrayIcon(tint = tint)
+                }
+
+                TrayActionIconButton(
+                    contentDesc = "收起手账工具托盘，满屏欣赏照片",
+                    enabled = true,
+                    onClick = {
+                        tactile.playDarkroomDrawerLatch(expanded = false)
+                        onCollapseTray()
+                    },
+                ) { tint ->
+                    CollapseChevronIcon(tint = tint)
+                }
+            }
+        }
+
+        // 1.5 物理弹簧展开：6 枚无印极简实体贴纸与和纸胶带微选择条
+        if (stickerStripProgress > 0.02f || uiState.isStickerPickerOpen) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val p = stickerStripProgress.coerceIn(0f, 1f)
+                        scaleY = (0.76f + 0.24f * p)
+                        translationY = (1f - p) * 14.dp.toPx()
+                    }
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (kind in JournalStickerKind.entries) {
+                    StickerPickerChip(
+                        kind = kind,
+                        onClick = {
+                            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.72f)
+                            onPickSticker(kind)
+                        },
+                    )
+                }
             }
         }
 
@@ -616,9 +683,14 @@ private fun TrayActionIconButton(
     contentDesc: String,
     enabled: Boolean,
     onClick: () -> Unit,
+    highlighted: Boolean = false,
     icon: @Composable (Color) -> Unit,
 ) {
-    val tint = if (enabled) TrayControlActiveColor else TrayControlDisabledColor
+    val tint = when {
+        !enabled -> TrayControlDisabledColor
+        highlighted -> TrayControlHighlightColor
+        else -> TrayControlActiveColor
+    }
     val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
@@ -637,6 +709,154 @@ private fun TrayActionIconButton(
         contentAlignment = Alignment.Center,
     ) {
         icon(tint)
+    }
+}
+
+@Composable
+private fun StickerPickerChip(
+    kind: JournalStickerKind,
+    onClick: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val chipShape = RoundedCornerShape(14.dp)
+    Row(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .height(48.dp)
+            .clip(chipShape)
+            .background(Color(0xFF1D1F28))
+            .border(width = 0.5.dp, color = TrayBorderColor, shape = chipShape)
+            .semantics {
+                role = Role.Button
+                contentDescription = "贴上${kind.accessibilityDescription}"
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Canvas(modifier = Modifier.size(22.dp)) {
+            val accent = Color(kind.defaultColorArgb)
+            when (kind) {
+                JournalStickerKind.WASHI_TAPE_WARM -> {
+                    drawRoundRect(
+                        color = accent.copy(alpha = 0.85f),
+                        topLeft = Offset(size.width * 0.06f, size.height * 0.28f),
+                        size = Size(size.width * 0.88f, size.height * 0.44f),
+                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                    )
+                }
+                JournalStickerKind.DATE_STAMP -> {
+                    val stroke = Stroke(width = 1.4.dp.toPx())
+                    drawRoundRect(
+                        color = accent,
+                        topLeft = Offset(size.width * 0.08f, size.height * 0.22f),
+                        size = Size(size.width * 0.84f, size.height * 0.56f),
+                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                        style = stroke,
+                    )
+                    drawLine(
+                        color = accent,
+                        start = Offset(size.width * 0.24f, size.height * 0.50f),
+                        end = Offset(size.width * 0.76f, size.height * 0.50f),
+                        strokeWidth = 1.3.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+                JournalStickerKind.WAX_SEAL -> {
+                    drawCircle(color = accent, radius = size.minDimension * 0.42f)
+                    drawCircle(
+                        color = Color(0x88FFFFFF),
+                        radius = size.minDimension * 0.26f,
+                        style = Stroke(width = 1.2.dp.toPx()),
+                    )
+                }
+                JournalStickerKind.POLAROID_CORNER -> {
+                    val corner = Path().apply {
+                        moveTo(size.width * 0.16f, size.height * 0.16f)
+                        lineTo(size.width * 0.84f, size.height * 0.16f)
+                        lineTo(size.width * 0.16f, size.height * 0.84f)
+                        close()
+                    }
+                    drawPath(path = corner, color = accent)
+                }
+                JournalStickerKind.STAR_MARK -> {
+                    val cx = size.width * 0.5f
+                    val cy = size.height * 0.5f
+                    val r = size.minDimension * 0.40f
+                    val star = Path().apply {
+                        moveTo(cx, cy - r)
+                        quadraticTo(cx + r * 0.14f, cy - r * 0.14f, cx + r, cy)
+                        quadraticTo(cx + r * 0.14f, cy + r * 0.14f, cx, cy + r)
+                        quadraticTo(cx - r * 0.14f, cy + r * 0.14f, cx - r, cy)
+                        quadraticTo(cx - r * 0.14f, cy - r * 0.14f, cx, cy - r)
+                        close()
+                    }
+                    drawPath(path = star, color = accent, style = Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round))
+                }
+                JournalStickerKind.ARROW_DOODLE -> {
+                    val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val shaft = Path().apply {
+                        moveTo(size.width * 0.14f, size.height * 0.72f)
+                        quadraticTo(size.width * 0.44f, size.height * 0.24f, size.width * 0.84f, size.height * 0.46f)
+                    }
+                    drawPath(path = shaft, color = accent, style = stroke)
+                    val head = Path().apply {
+                        moveTo(size.width * 0.64f, size.height * 0.26f)
+                        lineTo(size.width * 0.86f, size.height * 0.46f)
+                        lineTo(size.width * 0.62f, size.height * 0.64f)
+                    }
+                    drawPath(path = head, color = accent, style = stroke)
+                }
+            }
+        }
+        Text(
+            text = kind.displayName,
+            color = TrayControlActiveColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun StickerTrayIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(20.dp)) {
+        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val path = Path().apply {
+            moveTo(size.width * 0.18f, size.height * 0.20f)
+            lineTo(size.width * 0.82f, size.height * 0.20f)
+            lineTo(size.width * 0.82f, size.height * 0.56f)
+            lineTo(size.width * 0.56f, size.height * 0.82f)
+            lineTo(size.width * 0.18f, size.height * 0.82f)
+            close()
+            moveTo(size.width * 0.56f, size.height * 0.82f)
+            lineTo(size.width * 0.56f, size.height * 0.56f)
+            lineTo(size.width * 0.82f, size.height * 0.56f)
+        }
+        drawPath(path = path, color = tint, style = stroke)
+    }
+}
+
+@Composable
+private fun TextNoteTrayIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(20.dp)) {
+        val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val path = Path().apply {
+            moveTo(size.width * 0.22f, size.height * 0.24f)
+            lineTo(size.width * 0.78f, size.height * 0.24f)
+            moveTo(size.width * 0.50f, size.height * 0.24f)
+            lineTo(size.width * 0.50f, size.height * 0.78f)
+            moveTo(size.width * 0.36f, size.height * 0.78f)
+            lineTo(size.width * 0.64f, size.height * 0.78f)
+        }
+        drawPath(path = path, color = tint, style = stroke)
     }
 }
 
