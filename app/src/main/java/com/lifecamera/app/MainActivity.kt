@@ -1303,6 +1303,7 @@ fun LifeCameraRoot() {
                 onCancelBatchImport = {
                     cancelBatchImport()
                 },
+                renderTier = craftRenderBudget.tier,
             )
         }
 
