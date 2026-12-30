@@ -10,25 +10,25 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
+import com.lifecamera.app.ui.museum.MicroCementWallMaterialSpec
 import com.lifecamera.app.ui.museum.MuseumWallLightingContract
 import com.lifecamera.app.ui.museum.WallPhotoBounceTint
 import org.intellij.lang.annotations.Language
 
 /**
- * 当代摄影美术馆深炭灰微水泥展墙 + 顶部轨道射灯 AGSL PBR 着色器（Android 13+，`minSdk = 33`）：
- * - 对标东京/首尔当代摄影美术馆（21_21 DESIGN SIGHT / 东京都写真美术馆 / Piknic Seoul）真实物理微水泥墙面：
- *   1. **深炭灰微水泥 / 细矿砂展墙（PBR 解析梯度法线 + 哑光漫反射）**：
- *      - 参考 Poly Haven / Shadertoy 微水泥与手工石灰抹灰算法，以多层低频抹灰云纹（`trowelPlasterFbm`）
- *        叠合高频极细矿砂颗粒（`fineMineralGrit`），全部采用解析链式偏导构造切线空间法线（严格零 `dFdx`/`dFdy`/`fwidth`）；
- *      - 基底色调精准锁定高级哑光深炭灰（`#141517` ~ `#1B1C1F` 区间），绝不发灰脏乱、绝不廉价纯黑虚空；
- *   2. **顶部博物馆轨道射灯（3600K 暖白高显色洗墙光锥）**：
- *      - 从画廊顶部中央向下打出一束柔和自然的椭圆洗墙光锥，中心聚焦中央 3D 画框区域，边缘平滑渐隐至深炭灰墙角，
- *        自带极轻微的空气柔和漫射与 PBR 微水泥法线受光起伏；
- *      - 耦合 `uGyroTilt`（陀螺仪微倾角微调光锥高光与墙面漫反射法线）与 `uSwipeOffset`（左右滑动卡组时的克制物理视差微移）；
- *   3. **照片主色墙面自然漫反射（`uPhotoTintColor`，比例严格 `<= 12%`）**：
- *      - 将当前焦点照片经 OKLab 低饱和度物理衰减后的主色柔和浸润在画框四周受光微水泥墙面上，替代虚幻霓虹光晕；
- * - 严守 AGSL 生产红线：`minSdk = 33`、零 `dFdx`/`dFdy`/`fwidth`、严格 Premultiplied Alpha 输出、
- *   `0.018` TPDF（三角形概率密度分布）OLED 防色带抖动、`THERMAL_GUARD` 热降级自动冻结陀螺仪动态刷新保持静态展墙零额外功耗。
+ * 当代摄影美术馆深炭灰微水泥展墙 + 3600K 轨道射灯大角度掠射光 AGSL PBR 着色器（Android 13+，`minSdk = 33`）：
+ * - 对标 Poly Haven / ambientCG 真实微水泥与手工石灰抹灰 PBR 材质：
+ *   1. **三频真实物理高度场 `cementHeight(posPx)`（彻底消除光滑数字渐变感）**：
+ *      - **宏观批刀抹灰层（Macro Trowel / Spatula Swipes）**：低频域扭曲旋转 fBm（`trowelPlasterFbm`）模拟手工批刀斜向涂抹留下的柔和厚薄起伏与深浅矿灰哑光色斑，零机械网格伪影；
+ *      - **中频矿泥气孔与骨料层（Meso Aggregate & Micro-Pores）**：中频蜂窝/噪点模拟真实水泥干燥后的微小凹坑（Pits）、浅色石英微骨料点与局部凹腔吸光（Cavity AO）；
+ *      - **高频粗粝矿砂颗粒层（Micro Mineral Sand Grit）**：以真实屏幕像素坐标（`posPx`）采样的锐利细砂凹凸颗粒（`fineMineralGrit`），在 1080p/2K 屏幕上清晰可见触手可及的粗粝矿砂颗粒，绝不糊成一片；
+ *   2. **中心差分程序化三维法线 + 3600K 轨道射灯大角度掠射光（Grazing Light）+ Oren-Nayar 粗糙漫反射**：
+ *      - 全程通过中心差分与解析梯度计算表面扰动法线 `N = normalize(float3(-dhdx * bumpScale, -dhdy * bumpScale, 1.0))`，严格零屏幕空间偏导函数；
+ *      - 顶部 3600K 轨道射灯位于墙面正上方略偏前 `zLight`（可由 `uSpotlightZOffset` 调控并随陀螺仪/焦点微偏移），大角度掠射光真正咬住批刀横纹与矿砂颗粒：向光顶面捕获微暖光、背光底面形成极微颗粒自阴影；
+ *      - 空间变化物理粗糙度（Roughness `0.76..0.95`）：批刀抹平高点极克制干性矿石微光，凹腔与砂槽强吸光（Cavity AO）；暗部自然沉入深炭灰哑光微水泥（`#141517`–`#222428`）；
+ *   3. **照片主色墙面自然漫反射（`uPhotoTintColor`，比例严格 `<= 12%`）与 `THERMAL_GUARD` 热降级简化路径**：
+ *      - 保留 OKLab 低饱和度环境反光染色；在 `THERMAL_GUARD` 下冻结动态偏移并切入轻量差分路径，仍保持肉眼可见粗粝矿砂质感；
+ * - 严守 AGSL 生产红线：`minSdk = 33`、严格 Premultiplied Alpha 输出、`0.018` TPDF（三角形概率密度分布）OLED 防色带抖动、`remember` + `drawWithCache` 零每帧分配。
  */
 object MuseumMicroCementWallShader {
 
@@ -47,11 +47,11 @@ object MuseumMicroCementWallShader {
     /** API 33 以下或异常回退时的深炭灰微水泥墙角基色（#141517）。 */
     val FALLBACK_WALL_CORNER_COLOR: Color = Color(0xFF141517)
 
-    /** API 33 以下或异常回退时的深炭灰微水泥中调基色（#16171A）。 */
-    val FALLBACK_WALL_MID_COLOR: Color = Color(0xFF16171A)
+    /** API 33 以下或异常回退时的深炭灰微水泥中调基色（#181A1D）。 */
+    val FALLBACK_WALL_MID_COLOR: Color = Color(0xFF181A1D)
 
-    /** API 33 以下或异常回退时的顶部射灯受光区炭灰基色（#1B1C1F）。 */
-    val FALLBACK_WALL_LIT_COLOR: Color = Color(0xFF1B1C1F)
+    /** API 33 以下或异常回退时的顶部射灯受光区炭灰基色（#222428）。 */
+    val FALLBACK_WALL_LIT_COLOR: Color = Color(0xFF222428)
 
     @Language("AGSL")
     const val SOURCE: String = """
@@ -64,6 +64,10 @@ object MuseumMicroCementWallShader {
         uniform float uSpotlightIntensity;
         uniform float uFocusCenterY;
         uniform float uFocusSpreadScale;
+        uniform float uSurfaceRoughnessGain;
+        uniform float uTrowelScale;
+        uniform float uSpotlightZOffset;
+        uniform float uThermalGuard;
 
         // 无周期二维哈希（零网格周期伪影）
         float hash21(float2 p) {
@@ -72,7 +76,13 @@ object MuseumMicroCementWallShader {
             return fract((p3.x + p3.y) * p3.z);
         }
 
-        // 解析梯度 Value Noise：返回 float3(噪声值, dN/dx, dN/dy)，严格零屏幕空间偏导
+        float2 hash22(float2 p) {
+            float3 p3 = fract(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973));
+            p3 += dot(p3, p3.yzx + 33.33);
+            return fract((p3.xx + p3.yz) * p3.zy);
+        }
+
+        // 解析梯度 Value Noise：返回 float3(噪声值, dN/dx, dN/dy)
         float3 valueNoiseWithDeriv(float2 p) {
             float2 i = floor(p);
             float2 f = fract(p);
@@ -96,33 +106,46 @@ object MuseumMicroCementWallShader {
             return float3(val, grad.x, grad.y);
         }
 
-        // Poly Haven / Shadertoy 手工微水泥抹灰低频云纹（3 层旋转域 fBm + 解析链式梯度）
+        // 轻量 Value Noise（用于高度场高频采样，降低 ALU 开销）
+        float valueNoise(float2 p) {
+            float2 i = floor(p);
+            float2 f = fract(p);
+            float2 u = f * f * (3.0 - 2.0 * f);
+            float a = hash21(i);
+            float b = hash21(i + float2(1.0, 0.0));
+            float c = hash21(i + float2(0.0, 1.0));
+            float d = hash21(i + float2(1.0, 1.0));
+            return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+        }
+
+        // 1. 宏观批刀抹灰层（Macro Trowel / Spatula Swipes）：域扭曲旋转 fBm 模拟手工批刀斜向涂抹厚薄起伏
         float3 trowelPlasterFbm(float2 p) {
             float val = 0.0;
             float2 grad = float2(0.0, 0.0);
             float amp = 0.54;
             float freq = 1.0;
 
-            // 无理角旋转矩阵（cos ~ 0.80, sin ~ 0.60），消除轴向条纹
-            float2 q = p;
+            // 斜向批刀轻微各向异性拉伸（模拟工匠 22 度角左右弧形批抹，非机械水平条纹）
+            float2 q = float2(
+                0.927 * p.x - 0.375 * p.y,
+                0.375 * p.x + 0.927 * p.y
+            ) * float2(0.84, 1.24);
             float2 row0 = float2(1.0, 0.0);
             float2 row1 = float2(0.0, 1.0);
 
             for (int i = 0; i < 3; i++) {
                 float3 n = valueNoiseWithDeriv(q);
                 val += amp * n.x;
-                // 链式法则将旋转/缩放空间导数映射回原墙面坐标
                 float2 dWorld = float2(
                     n.y * row0.x + n.z * row1.x,
                     n.y * row0.y + n.z * row1.y
                 );
                 grad += amp * freq * dWorld;
 
-                // 下一层轻微拉伸模拟抹刀弧形刮痕
                 float2 nextQ = float2(
                     0.80 * q.x - 0.60 * q.y,
                     0.60 * q.x + 0.80 * q.y
-                ) * 1.94 + float2(17.3, 29.1);
+                ) * 1.96 + float2(17.3, 29.1);
                 q = nextQ;
 
                 float2 nRow0 = float2(
@@ -135,105 +158,273 @@ object MuseumMicroCementWallShader {
                 );
                 row0 = nRow0;
                 row1 = nRow1;
-                freq *= 1.94;
+                freq *= 1.96;
                 amp *= 0.48;
             }
             return float3(val, grad.x, grad.y);
         }
 
-        // 高频极细矿砂颗粒层（解析梯度 + 细微矿物微粗糙度）
+        // 2. 中频矿泥气孔与微骨料层（Meso Aggregate & Micro-Pores）：返回 float3(高度贡献, 气孔凹腔深度, 石英微骨料点)
+        float3 mesoAggregateAndPores(float2 posPx) {
+            // 域扭曲打破一切周期网格感，构造稀疏自然的水泥干燥微气孔（pinholes）
+            float wX = valueNoise(posPx * 0.015 + float2(7.1, 19.3)) - 0.5;
+            float wY = valueNoise(posPx * 0.015 + float2(31.7, 5.9)) - 0.5;
+            float2 cellSpace = posPx * 0.036 + float2(wX, wY) * 1.35;
+            float2 cellId = floor(cellSpace);
+            float2 cellLocal = fract(cellSpace);
+
+            float minDist = 1.6;
+            float pitSeed = 0.0;
+            for (int y = -1; y <= 1; y++) {
+                for (int x = -1; x <= 1; x++) {
+                    float2 neighbor = float2(float(x), float(y));
+                    float2 rnd = hash22(cellId + neighbor);
+                    float2 diff = neighbor + rnd * 0.84 + 0.08 - cellLocal;
+                    float dist = length(diff);
+                    if (dist < minDist) {
+                        minDist = dist;
+                        pitSeed = rnd.x;
+                    }
+                }
+            }
+
+            // 仅极少数随机气泡点在水泥干燥后形成细小自然凹坑（绝无规则点阵感）
+            float hasPit = step(0.84, pitSeed);
+            float pitRadius = mix(0.06, 0.16, fract(pitSeed * 17.3));
+            float pitProfile = (1.0 - smoothstep(0.0, pitRadius, minDist)) * hasPit;
+
+            // 中频骨料起伏（6~14px 尺度矿泥颗粒团簇）
+            float clumpA = valueNoise(posPx * 0.088 + float2(11.3, 4.7));
+            float clumpB = valueNoise(posPx * 0.165 + float2(27.9, 19.4));
+            float mesoBump = (clumpA * 0.58 + clumpB * 0.42) - 0.5;
+
+            // 稀疏浅色石英微骨料点（肉眼细看时呈现真实矿物斑点）
+            float quartzNoise = hash21(floor(posPx * 0.36) + float2(41.2, 83.6));
+            float quartzSpeck = smoothstep(0.968, 0.996, quartzNoise);
+
+            float heightContrib = mesoBump * 0.34 - pitProfile * 0.36 + quartzSpeck * 0.12;
+            return float3(heightContrib, pitProfile, quartzSpeck);
+        }
+
+        // 3. 高频粗粝矿砂颗粒层（Micro Mineral Sand Grit）：严格以真实屏幕像素坐标采样，确保 1080p/2K 清晰触感
         float3 fineMineralGrit(float2 wallPx) {
-            float3 gritA = valueNoiseWithDeriv(wallPx * 0.19 + float2(5.7, 13.1));
-            float3 gritB = valueNoiseWithDeriv(wallPx * 0.43 + float2(31.4, 7.9));
-            float val = gritA.x * 0.62 + gritB.x * 0.38;
-            float2 grad = gritA.yz * 0.55 + gritB.yz * 0.45;
+            // 双尺度锐利像素级矿砂颗粒（~1.5px 与 ~3.1px 细砂混合，带轻微棱角锐化）
+            float3 gritCoarse = valueNoiseWithDeriv(wallPx * 0.34 + float2(5.7, 13.1));
+            float3 gritFine = valueNoiseWithDeriv(wallPx * 0.72 + float2(31.4, 7.9));
+            // 像素级微砂尖峰（模拟真实微水泥 0.2mm 硅砂颗粒的细微锐利粗糙度）
+            float microGrain = hash21(floor(wallPx * 0.92) + float2(17.3, 53.9));
+
+            // 轻度棱角对比塑形，消除软糊高斯噪声感
+            float sharpenedCoarse = smoothstep(0.14, 0.86, gritCoarse.x);
+            float sharpenedFine = smoothstep(0.12, 0.88, gritFine.x);
+            float val = sharpenedCoarse * 0.44 + sharpenedFine * 0.38 + microGrain * 0.18;
+            float2 grad = gritCoarse.yz * 0.46 + gritFine.yz * 0.54;
             return float3(val, grad.x, grad.y);
+        }
+
+        // 三频真实物理微水泥高度场 cementHeight(posPx)：融合宏观批刀起伏 + 中频矿泥气孔骨料 + 高频像素级矿砂颗粒
+        float cementHeight(float2 posPx) {
+            float2 res = max(uResolution, float2(1.0, 1.0));
+            float minDim = max(min(res.x, res.y), 1.0);
+            float trowelScale = clamp(uTrowelScale, 0.65, 1.55);
+
+            // 物理世界归一化比例（跨 1080p / 2K 屏幕保持一致的批刀幅度，而高频砂砾保持像素锐度）
+            float2 macroCoord = (posPx / minDim) * (2.65 * trowelScale);
+
+            // 域扭曲（Domain Warping）模拟工匠批刀来回抹压的柔和弧形厚度起伏
+            float warpA = valueNoise(macroCoord * 1.15 + float2(3.7, 8.2));
+            float warpB = valueNoise(macroCoord * 1.15 + float2(19.4, 14.1));
+            float2 warpedMacro = macroCoord + float2(warpA - 0.5, warpB - 0.5) * 0.58;
+
+            // 宏观批刀横纹脊线与缓慢厚薄坡度
+            float macroBase = valueNoise(warpedMacro * float2(0.85, 1.35)) * 0.58
+                + valueNoise(warpedMacro * float2(1.92, 2.75) + float2(11.2, 5.4)) * 0.28
+                + valueNoise(warpedMacro * float2(3.85, 4.90) + float2(23.1, 17.8)) * 0.14;
+            float trowelRidge = 1.0 - abs(macroBase * 2.0 - 1.0);
+            float macroHeight = macroBase * 0.44 + trowelRidge * 0.18;
+
+            // 中频矿泥气孔与骨料起伏
+            float mesoClump = valueNoise(posPx * 0.088 + float2(11.3, 4.7)) * 0.60
+                + valueNoise(posPx * 0.165 + float2(27.9, 19.4)) * 0.40;
+            // 轻量中频小凹坑调制（用于法线边缘捕捉掠射光）
+            float pitMask = smoothstep(0.76, 0.94, valueNoise(posPx * 0.115 + float2(61.4, 29.8)));
+            float mesoHeight = (mesoClump - 0.5) * 0.24 - pitMask * 0.16;
+
+            // 高频像素级粗粝矿砂颗粒
+            float gritA = valueNoise(posPx * 0.34 + float2(5.7, 13.1));
+            float gritB = valueNoise(posPx * 0.72 + float2(31.4, 7.9));
+            float microHeight = ((gritA * 0.52 + gritB * 0.48) - 0.5) * 0.30;
+
+            return macroHeight + mesoHeight + microHeight;
         }
 
         half4 main(float2 fragCoord) {
             float2 res = max(uResolution, float2(1.0, 1.0));
             float2 uv = fragCoord / res;
             float aspect = res.x / res.y;
+            float minDim = max(min(res.x, res.y), 1.0);
 
-            float2 tilt = clamp(uGyroTilt, float2(-1.0, -1.0), float2(1.0, 1.0));
-            float swipe = clamp(uSwipeOffset, -1.0, 1.0);
+            float thermal = step(0.5, uThermalGuard);
+            float2 tilt = clamp(uGyroTilt, float2(-1.0, -1.0), float2(1.0, 1.0)) * (1.0 - thermal);
+            float swipe = clamp(uSwipeOffset, -1.0, 1.0) * (1.0 - thermal);
             float spotGain = clamp(uSpotlightIntensity, 0.0, 1.35);
+            float roughnessGain = clamp(uSurfaceRoughnessGain, 0.55, 1.45);
+            float trowelScale = clamp(uTrowelScale, 0.65, 1.55);
+            float zLight = clamp(uSpotlightZOffset, 0.18, 0.55);
 
             // 克制的展墙物理视差微移（左右滑卡与设备微倾角产生真实空间纵深）
             float2 parallaxUv = float2(swipe * 0.018, 0.0) + tilt * float2(0.007, 0.005);
             float2 wallUv = uv + parallaxUv;
-            float2 wallMetric = float2(wallUv.x * aspect, wallUv.y);
             float2 wallPx = fragCoord + parallaxUv * res;
+            float2 macroCoord = (wallPx / minDim) * (2.65 * trowelScale);
 
-            // 1. 多层低频抹灰云纹 + 高频细矿砂颗粒 -> 解析切线空间 PBR 法线
-            float3 plaster = trowelPlasterFbm(wallMetric * float2(3.15, 2.75));
-            float3 trowelSweep = valueNoiseWithDeriv(wallMetric * float2(1.35, 2.15) + float2(plaster.x * 0.42, -plaster.x * 0.28));
+            // 1. 三频高度场采样 + 中心差分程序化三维法线（THERMAL_GUARD 下切入轻量前向差分）
+            float eps = 1.15;
+            float hC = cementHeight(wallPx);
+            float hR = cementHeight(wallPx + float2(eps, 0.0));
+            float hU = cementHeight(wallPx + float2(0.0, eps));
+            float dhdx = 0.0;
+            float dhdy = 0.0;
+            float laplacian = 0.0;
+
+            if (thermal < 0.5) {
+                float hL = cementHeight(wallPx - float2(eps, 0.0));
+                float hD = cementHeight(wallPx - float2(0.0, eps));
+                dhdx = (hR - hL) / (2.0 * eps);
+                dhdy = (hU - hD) / (2.0 * eps);
+                // 局部拉普拉斯曲率：凹槽/砂沟为负，颗粒顶峰/批刀脊为正
+                laplacian = hC - 0.25 * (hR + hL + hU + hD);
+            } else {
+                dhdx = (hR - hC) / eps;
+                dhdy = (hU - hC) / eps;
+                laplacian = hC - 0.5 * (hR + hU);
+            }
+
+            // 宏观批刀云纹 + 中频矿泥气孔与骨料 + 高频像素级矿砂颗粒辅助特征
+            float3 plaster = trowelPlasterFbm(macroCoord);
+            float3 meso = mesoAggregateAndPores(wallPx);
             float3 mineral = fineMineralGrit(wallPx);
 
-            float2 surfaceGrad = plaster.yz * 0.075 + trowelSweep.yz * 0.045 + mineral.yz * 0.032;
-            float3 N = normalize(float3(-surfaceGrad.x, -surfaceGrad.y, 1.0));
+            // 强物理凹凸法线（确保掠射光真正咬住矿砂颗粒与批刀横纹，告别光滑塑料平面）
+            float bumpScale = 3.45 * roughnessGain;
+            float2 extraGritGrad = mineral.yz * (0.28 * roughnessGain) + plaster.yz * (0.14 * roughnessGain);
+            float3 N = normalize(float3(
+                -dhdx * bumpScale - extraGritGrad.x,
+                -dhdy * bumpScale - extraGritGrad.y,
+                1.0
+            ));
 
-            // 2. 深炭灰微水泥哑光基底色（严格落于 #141517 ~ #1B1C1F 区间，绝不发灰脏乱或廉价纯黑）
+            // 局部凹腔遮蔽（Cavity AO）：气孔凹坑 + 砂槽凹度共同形成真实暗部吸光
+            float pitDepth = meso.y;
+            float quartzSpeck = meso.z;
+            float grooveConcavity = clamp(-laplacian * 11.5, 0.0, 1.0);
+            float cavityAo = clamp(
+                1.0 - pitDepth * 0.28 - grooveConcavity * 0.30 - (1.0 - mineral.x) * 0.14,
+                0.46,
+                1.0
+            );
+
+            // 空间变化粗糙度（Roughness 0.76..0.95）：批刀抹平高点极克制干性矿石微光，凹腔与砂槽强吸光
+            float burnishedHigh = smoothstep(0.48, 0.84, plaster.x) * (1.0 - pitDepth) * smoothstep(0.35, 0.80, mineral.x);
+            float roughness = clamp(
+                mix(0.95, 0.76, burnishedHigh * 0.80) + pitDepth * 0.06 + grooveConcavity * 0.06,
+                0.76,
+                0.95
+            );
+
+            // 2. 深炭灰微水泥哑光基底色（自然沉入 #141517 ~ #222428 真实矿灰区间，含批刀色斑与微骨料）
             float3 charcoalCorner = float3(0.0784, 0.0824, 0.0902); // #141517
-            float3 charcoalMid    = float3(0.0902, 0.0941, 0.1059); // #17181B
-            float3 charcoalLit    = float3(0.1059, 0.1098, 0.1216); // #1B1C1F
+            float3 charcoalMid    = float3(0.0960, 0.1008, 0.1110); // #181A1C
+            float3 charcoalLit    = float3(0.1333, 0.1412, 0.1569); // #222428
 
-            float plasterTone = clamp(plaster.x * 0.68 + trowelSweep.x * 0.32, 0.0, 1.0);
-            float mineralSpeck = (mineral.x - 0.5) * 0.016;
-            float3 wallAlbedo = mix(charcoalCorner, charcoalLit, smoothstep(0.18, 0.84, plasterTone));
-            wallAlbedo = mix(wallAlbedo, charcoalMid, 0.22) + float3(mineralSpeck);
+            // 手工批刀深浅矿灰云斑（非均匀自然哑光色差）
+            float plasterMottle = clamp(plaster.x * 0.76 + (hC - 0.18) * 0.46, 0.0, 1.0);
+            float3 wallAlbedo = mix(charcoalCorner, charcoalLit, smoothstep(0.18, 0.84, plasterMottle));
+            wallAlbedo = mix(wallAlbedo, charcoalMid, 0.14);
 
-            // 3. 顶部博物馆轨道射灯（3600K 暖白高显色椭圆洗墙光锥）
-            // 光源位于展墙顶部中央偏前，随陀螺仪与滑动微幅摆动光轴
-            float2 lampUv = float2(0.50 + tilt.x * 0.036 - swipe * 0.020, -0.05 + tilt.y * 0.012);
+            // 矿砂颗粒明暗反差 + 稀疏浅色石英微骨料点 + 气孔微暗斑
+            float gritAlbedoContrast = (mineral.x - 0.5) * (0.044 * roughnessGain);
+            float3 quartzColor = float3(0.188, 0.194, 0.208);
+            wallAlbedo += float3(gritAlbedoContrast);
+            wallAlbedo = mix(wallAlbedo, quartzColor, quartzSpeck * 0.30);
+            wallAlbedo *= mix(1.0, 0.85, pitDepth);
+
+            // 3. 顶部 3600K 轨道射灯大角度掠射光（Grazing Light）+ Oren-Nayar 粗糙漫反射
+            float2 lampUv = float2(0.50 + tilt.x * 0.042 - swipe * 0.024, -0.06 + tilt.y * 0.014);
             float dy = max(uv.y - lampUv.y, 0.02);
-            float beamAxisX = lampUv.x + tilt.x * dy * 0.048;
+            float beamAxisX = lampUv.x + tilt.x * dy * 0.052;
             float dx = abs(uv.x - beamAxisX);
 
             // 椭圆洗墙光锥：中心聚焦中央 3D 画框区域，边缘自然平滑渐隐至深炭灰墙角
             float focusSpread = clamp(uFocusSpreadScale, 0.88, 1.22);
             float focusY = clamp(uFocusCenterY, 0.40, 0.54);
-            float coneHalfWidth = (0.20 + dy * 0.44) * focusSpread;
-            float widePenumbraWidth = (0.34 + dy * 0.68) * focusSpread;
+            float coneHalfWidth = (0.21 + dy * 0.43) * focusSpread;
+            float widePenumbraWidth = (0.35 + dy * 0.66) * focusSpread;
             float innerWash = exp(-pow(dx / max(coneHalfWidth, 0.05), 2.05));
-            float outerWash = exp(-pow(dx / max(widePenumbraWidth, 0.08), 1.75)) * 0.48;
-            float verticalFalloff = smoothstep(-0.04, 0.16, uv.y) * (1.0 - smoothstep(0.56, 1.04, uv.y) * 0.78);
-            float trackCone = clamp((innerWash * 0.74 + outerWash * 0.44) * verticalFalloff, 0.0, 1.0);
+            float outerWash = exp(-pow(dx / max(widePenumbraWidth, 0.08), 1.75)) * 0.46;
+            float verticalFalloff = smoothstep(-0.04, 0.14, uv.y) * (1.0 - smoothstep(0.54, 1.04, uv.y) * 0.80);
+            float trackCone = clamp((innerWash * 0.76 + outerWash * 0.42) * verticalFalloff, 0.0, 1.0);
 
-            // 画框正后方椭圆聚焦洗墙光池（随焦点照片画幅自动对准黄金照度焦心，凸显 3D 装裱画框与贴墙投影层次）
+            // 画框正后方椭圆聚焦洗墙光池
             float2 focusCenter = float2(0.50 + tilt.x * 0.024 - swipe * 0.028, focusY + tilt.y * 0.016);
             float2 focusVec = (uv - focusCenter) * float2(1.0 / (0.42 * focusSpread), 1.0 / 0.36);
             float focusPool = exp(-dot(focusVec, focusVec) * 1.48);
 
-            // 极轻微的顶部空气柔和漫射（避免顶部天花交界生硬截断）
-            float2 airVec = (uv - float2(0.50 + tilt.x * 0.028, 0.10)) * float2(1.22, 1.55);
-            float topAirDiffusion = exp(-dot(airVec, airVec) * 2.35) * 0.16;
+            // 极轻微顶部空气柔和漫射
+            float2 airVec = (uv - float2(0.50 + tilt.x * 0.028, 0.09)) * float2(1.22, 1.55);
+            float topAirDiffusion = exp(-dot(airVec, airVec) * 2.35) * 0.14;
 
-            // PBR 哑光微水泥漫反射（Oren-Nayar 风格柔和粗糙表面 + 陀螺仪法线耦合）
+            // 构建从顶部轨道射灯（位于墙面正上方略偏前 zLight 处）斜射而下的真实 3D 入射光向量 L
             float3 lightPos3D = float3(
-                (lampUv.x - 0.5) * aspect + tilt.x * 0.22,
-                lampUv.y - 0.38 + tilt.y * 0.14,
-                0.78
+                (lampUv.x - 0.5) * aspect + tilt.x * 0.24,
+                lampUv.y - 0.14 + tilt.y * 0.12,
+                zLight
             );
             float3 fragPos3D = float3((uv.x - 0.5) * aspect, uv.y, 0.0);
             float3 L = normalize(lightPos3D - fragPos3D);
             float3 V = normalize(float3(tilt.x * 0.14, tilt.y * 0.10, 1.0));
             float3 H = normalize(L + V);
 
+            // Oren-Nayar 粗糙漫反射（能量守恒、真实矿物哑光回落）
+            float sigma2 = roughness * roughness;
+            float onA = 1.0 - 0.5 * (sigma2 / (sigma2 + 0.33));
+            float onB = 0.45 * (sigma2 / (sigma2 + 0.09));
             float NdotL = clamp(dot(N, L), 0.0, 1.0);
+            float NdotV = clamp(dot(N, V), 0.0, 1.0);
             float NdotH = clamp(dot(N, H), 0.0, 1.0);
-            // 微水泥哑光高粗糙度（roughness ~ 0.90）：柔润漫反射 + 极克制矿砂微掠射
-            float matteDiffuse = 0.56 + 0.44 * NdotL;
-            float mineralSheen = pow(NdotH, 10.0) * (0.018 + 0.014 * mineral.x);
+            float flatNdotL = clamp(L.z, 0.05, 1.0);
 
-            // 3600K 暖白博物馆显色光（CRI 97+）
-            float3 warmTrack3600K = float3(1.000, 0.945, 0.865);
-            float spotlightEnergy = clamp((trackCone * 0.68 + focusPool * 0.46 + topAirDiffusion) * spotGain, 0.0, 1.15);
+            float onS = dot(L, V) - NdotL * NdotV;
+            float onT = mix(1.0, max(NdotL, NdotV), step(0.0, onS));
+            float orenNayar = NdotL * (onA + onB * onS / max(onT, 0.001));
 
-            // 展墙基础暗部环境光 + 顶部轨道射灯 PBR 哑光漫反射
-            float cornerVignette = 1.0 - smoothstep(0.46, 1.18, length((uv - float2(0.50, 0.46)) * float2(1.12, 1.04))) * 0.28;
-            float3 litWall = wallAlbedo * (0.86 * cornerVignette + spotlightEnergy * matteDiffuse * 0.72);
-            litWall += warmTrack3600K * (spotlightEnergy * (0.036 * matteDiffuse + mineralSheen));
+            // 掠射光颗粒立体咬合（Grazing Relief）：
+            // 向光颗粒顶面（NdotL > flatNdotL）捕获 3600K 微暖光；背光底面（NdotL < flatNdotL）形成极微颗粒自阴影
+            float grazingDelta = (NdotL - flatNdotL) / max(flatNdotL, 0.18);
+            float microLitCrest = clamp(grazingDelta, 0.0, 1.25);
+            float microSelfShadow = clamp(-grazingDelta, 0.0, 1.0);
+            float grainShadowFactor = 1.0 - microSelfShadow * (0.42 * roughnessGain);
+
+            // 批刀抹平高点的极克制干性矿石微光（受粗糙度严格调制，绝不出现塑料高光）
+            float specExp = mix(7.0, 18.0, (0.95 - roughness) / 0.19);
+            float dryMineralSheen = pow(max(NdotH, 0.0001), specExp)
+                * (0.014 + 0.022 * burnishedHigh)
+                * (1.0 - pitDepth * 0.75)
+                * (0.65 + 0.35 * mineral.x);
+
+            // 3600K 暖白博物馆高显色轨道射灯（CRI 97+）
+            float3 warmTrack3600K = float3(1.000, 0.942, 0.858);
+            float spotlightEnergy = clamp((trackCone * 0.72 + focusPool * 0.44 + topAirDiffusion) * spotGain, 0.0, 1.18);
+
+            // 暗部自然沉入深炭灰哑光微水泥 + 顶部 3600K 掠射光洗墙立体层次
+            float cornerVignette = 1.0 - smoothstep(0.44, 1.18, length((uv - float2(0.50, 0.46)) * float2(1.12, 1.04))) * 0.32;
+            float ambientTerm = 0.72 * cornerVignette * cavityAo;
+            float directDiffuse = spotlightEnergy * (0.28 + 1.05 * orenNayar) * cavityAo * grainShadowFactor;
+
+            float3 litWall = wallAlbedo * (ambientTerm + directDiffuse * 0.78);
+            // 3600K 掠射光咬住批刀横纹与矿砂向光顶面，赋予触手可及的真实微颗粒立体感
+            float grazingHighlight = spotlightEnergy * (0.024 * orenNayar + 0.056 * microLitCrest * (0.55 + 0.45 * mineral.x) + dryMineralSheen) * cavityAo;
+            litWall += warmTrack3600K * grazingHighlight;
 
             // 4. 照片主色墙面自然漫反射（严格 <= 12%，仅柔和浸润画框四周受光微水泥区域）
             float bounceStrength = clamp(uPhotoBounceStrength, 0.0, 0.12);
@@ -241,10 +432,9 @@ object MuseumMicroCementWallShader {
                 float2 bounceCenter = float2(0.50 - swipe * 0.036 + tilt.x * 0.018, focusY + 0.03 + tilt.y * 0.014);
                 float2 bounceVec = (uv - bounceCenter) * float2(1.0 / (0.44 * focusSpread), 1.0 / 0.34);
                 float bounceEnvelope = exp(-dot(bounceVec, bounceVec) * 1.55);
-                // 与轨道射灯受光区域耦合，像真实画作反光浸润哑光墙面
-                float wallBounceMask = bounceEnvelope * (0.45 + 0.55 * clamp(focusPool + trackCone * 0.5, 0.0, 1.0));
+                float wallBounceMask = bounceEnvelope * (0.45 + 0.55 * clamp(focusPool + trackCone * 0.5, 0.0, 1.0)) * cavityAo;
                 float3 safePhotoTint = clamp(uPhotoTintColor, 0.0, 1.0);
-                litWall = mix(litWall, litWall + safePhotoTint * (0.28 + 0.24 * matteDiffuse), bounceStrength * wallBounceMask);
+                litWall = mix(litWall, litWall + safePhotoTint * (0.26 + 0.24 * orenNayar), bounceStrength * wallBounceMask);
             }
 
             // 5. 下拉暗房 / 上滑相机时的自然压暗
@@ -276,10 +466,12 @@ object MuseumMicroCementWallShader {
 }
 
 /**
- * 美术馆深炭灰微水泥展墙 + 顶部轨道射灯背景修饰符：
+ * 美术馆深炭灰微水泥展墙 + 3600K 轨道射灯掠射光背景修饰符：
  * - 使用 `remember` 缓存 `RuntimeShader` 与 `ShaderBrush`，配合 `drawWithCache` 零每帧分配；
- * - [isThermalGuard] 为 `true`（热降级档位）时自动冻结陀螺仪与滑动动态刷新，保持静谧静态展墙零额外功耗；
- * - API 33 以下安全回退至深炭灰 `#1B1C1F -> #141517` 椭圆轨道射灯渐变。
+ * - [materialSpec] 由 [MuseumWallLightingContract.computeMicroCementWallMaterialSpec] 驱动，透传表面粗糙度增益、
+ *   批刀起伏尺度与 3D 掠射光离墙高度 `zLight`；
+ * - [isThermalGuard] 为 `true`（热降级档位）时冻结陀螺仪与滑动动态刷新并切入简化差分路径，保持可见粗粝砂感且零额外动态功耗；
+ * - API 33 以下安全回退至深炭灰 `#222428 -> #141517` 椭圆轨道射灯渐变。
  */
 fun Modifier.museumMicroCementWallBackground(
     gyroTiltX: Float = 0f,
@@ -291,13 +483,17 @@ fun Modifier.museumMicroCementWallBackground(
     isThermalGuard: Boolean = false,
     focusCenterY: Float = 0.46f,
     focusSpreadScale: Float = 1.0f,
+    materialSpec: MicroCementWallMaterialSpec = MuseumWallLightingContract.computeMicroCementWallMaterialSpec(
+        isThermalGuard = isThermalGuard,
+    ),
 ): Modifier = composed {
     val shader = remember { MuseumMicroCementWallShader.createRuntimeShaderOrNull() }
     val brush = remember(shader) { shader?.let { ShaderBrush(it) } }
 
-    val safeTiltX = if (isThermalGuard || !gyroTiltX.isFinite()) 0f else gyroTiltX.coerceIn(-1f, 1f)
-    val safeTiltY = if (isThermalGuard || !gyroTiltY.isFinite()) 0f else gyroTiltY.coerceIn(-1f, 1f)
-    val safeSwipe = if (isThermalGuard || !swipeOffset.isFinite()) {
+    val effectiveThermalGuard = isThermalGuard || materialSpec.isThermalGuard
+    val safeTiltX = if (effectiveThermalGuard || !gyroTiltX.isFinite()) 0f else gyroTiltX.coerceIn(-1f, 1f)
+    val safeTiltY = if (effectiveThermalGuard || !gyroTiltY.isFinite()) 0f else gyroTiltY.coerceIn(-1f, 1f)
+    val safeSwipe = if (effectiveThermalGuard || !swipeOffset.isFinite()) {
         0f
     } else {
         swipeOffset.coerceIn(
@@ -313,6 +509,30 @@ fun Modifier.museumMicroCementWallBackground(
         photoBounceTint.bounceRatio.coerceIn(0f, MuseumMicroCementWallShader.MAX_PHOTO_BOUNCE_RATIO)
     } else {
         0f
+    }
+    val safeRoughnessGain = if (materialSpec.surfaceRoughnessGain.isFinite()) {
+        materialSpec.surfaceRoughnessGain.coerceIn(
+            MuseumWallLightingContract.MIN_SURFACE_ROUGHNESS_GAIN,
+            MuseumWallLightingContract.MAX_SURFACE_ROUGHNESS_GAIN,
+        )
+    } else {
+        MuseumWallLightingContract.DEFAULT_SURFACE_ROUGHNESS_GAIN
+    }
+    val safeTrowelScale = if (materialSpec.trowelScale.isFinite()) {
+        materialSpec.trowelScale.coerceIn(
+            MuseumWallLightingContract.MIN_TROWEL_SCALE,
+            MuseumWallLightingContract.MAX_TROWEL_SCALE,
+        )
+    } else {
+        MuseumWallLightingContract.DEFAULT_TROWEL_SCALE
+    }
+    val safeSpotlightZ = if (materialSpec.spotlightZOffset.isFinite()) {
+        materialSpec.spotlightZOffset.coerceIn(
+            MuseumWallLightingContract.MIN_SPOTLIGHT_Z_OFFSET,
+            MuseumWallLightingContract.MAX_SPOTLIGHT_Z_OFFSET,
+        )
+    } else {
+        MuseumWallLightingContract.DEFAULT_SPOTLIGHT_Z_OFFSET
     }
 
     drawWithCache {
@@ -349,6 +569,10 @@ fun Modifier.museumMicroCementWallBackground(
                 shader.setFloatUniform("uSpotlightIntensity", safeSpotlight)
                 shader.setFloatUniform("uFocusCenterY", safeFocusCenterY)
                 shader.setFloatUniform("uFocusSpreadScale", safeFocusSpreadScale)
+                shader.setFloatUniform("uSurfaceRoughnessGain", safeRoughnessGain)
+                shader.setFloatUniform("uTrowelScale", safeTrowelScale)
+                shader.setFloatUniform("uSpotlightZOffset", safeSpotlightZ)
+                shader.setFloatUniform("uThermalGuard", if (effectiveThermalGuard) 1f else 0f)
                 drawRect(brush = brush)
             } else if (fallbackBrush != null) {
                 drawRect(brush = fallbackBrush)

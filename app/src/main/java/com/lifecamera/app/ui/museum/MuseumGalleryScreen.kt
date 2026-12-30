@@ -453,6 +453,11 @@ fun MuseumGalleryScreen(
         )
     }
     val isWallThermalGuard = !craftRenderBudget.enableGyroParallax
+    val wallMaterialSpec = remember(isWallThermalGuard) {
+        MuseumWallLightingContract.computeMicroCementWallMaterialSpec(
+            isThermalGuard = isWallThermalGuard,
+        )
+    }
 
     // 多画幅挂画光学焦心自适应：依据当前焦点照片自然画幅比例平滑对准 3600K 轨道射灯黄金照度焦心
     val focusedPhotoDimensions = rememberPhotoNaturalDimensions(focusedRecord?.photoPath)
@@ -508,6 +513,7 @@ fun MuseumGalleryScreen(
                 isThermalGuard = isWallThermalGuard,
                 focusCenterY = animatedFocusCenterY,
                 focusSpreadScale = animatedFocusSpreadScale,
+                materialSpec = wallMaterialSpec,
             )
             // 三向手势物理方向仲裁（Initial 通道，带死区与夹角滞回，锁轴后同周期绝不串台）：
             // - 位移未超过 touchSlop 或尚处滞回灰区绝不消费事件，确保中央画框/铭牌/拉手 100% 灵敏点击；
