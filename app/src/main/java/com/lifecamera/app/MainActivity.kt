@@ -1195,6 +1195,7 @@ fun LifeCameraRoot() {
                         developingRecordId = developingRecordId,
                         developProgress = inFrameDevelopAnim.value,
                         pullDownOffsetYPx = galleryPullDownOffsetYPx,
+                        cameraRevealProgress = maxOf(picoOpenAnim.value, proExpandAnim.value),
                         albumDrawerFraction = albumDrawerAnim.value,
                         pendingDeletion = pendingDeletion,
                         onUndoPendingDeletion = { undoPendingExhibitDeletion() },

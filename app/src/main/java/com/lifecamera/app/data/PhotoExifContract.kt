@@ -33,6 +33,12 @@ object PhotoExifContract {
     /** 有效焦段上限（毫米） */
     const val MAX_FOCAL_LENGTH_MM: Int = 2000
 
+    /** Colophon 版权页认可的最小合理等效焦段（毫米，过滤 `< 8mm` 的未校准原生传感器物理焦段如模拟器 `1mm`）。 */
+    const val MIN_REALISTIC_EQUIVALENT_FOCAL_MM: Double = 8.0
+
+    /** 原始物理焦段最小有效下限（毫米，过滤模拟器等异常 `1mm` 占位值，保留真实手机镜头如 `4.2mm`）。 */
+    const val MIN_REALISTIC_PHYSICAL_FOCAL_MM: Double = 2.0
+
     /** 有效光圈上限（f 值） */
     const val MAX_APERTURE_F_NUMBER: Double = 128.0
 
@@ -57,22 +63,24 @@ object PhotoExifContract {
         "undefined",
     )
 
+    private val FOCAL_MM_VALUE_REGEX = Regex("""^(\d+(?:\.\d+)?)\s*mm$""", RegexOption.IGNORE_CASE)
+
     /**
      * 格式化焦段标签（如 `"28mm"`、`"4.2mm"`）：
-     * - 优先使用 35mm 等效焦段 [rawFocalLength35mm]（合法范围 `1..2000`）；
-     * - 若 35mm 等效焦段缺失或非法，则回退物理焦段 [rawFocalLengthMm]（合理整数或 1 位小数）；
+     * - 优先使用 35mm 等效焦段 [rawFocalLength35mm]（合法合理范围 `8..2000`）；
+     * - 若 35mm 等效焦段缺失或非法，则回退物理焦段 [rawFocalLengthMm]（过滤 `< 2.0mm` 的模拟器异常值，保留真实物理焦段如 `4.2mm`）；
      * - 对 `<= 0`、`NaN`、无穷大或 `> 2000` 严格返回 `null`。
      */
     fun formatFocalLength(
         rawFocalLength35mm: Int?,
         rawFocalLengthMm: Double?,
     ): String? {
-        if (rawFocalLength35mm != null && rawFocalLength35mm in 1..MAX_FOCAL_LENGTH_MM) {
+        if (rawFocalLength35mm != null && rawFocalLength35mm in MIN_REALISTIC_EQUIVALENT_FOCAL_MM.toInt()..MAX_FOCAL_LENGTH_MM) {
             return "${rawFocalLength35mm}mm"
         }
         if (rawFocalLengthMm == null ||
             !rawFocalLengthMm.isFinite() ||
-            rawFocalLengthMm <= 0.0 ||
+            rawFocalLengthMm < MIN_REALISTIC_PHYSICAL_FOCAL_MM ||
             rawFocalLengthMm > MAX_FOCAL_LENGTH_MM.toDouble()
         ) {
             return null
@@ -84,6 +92,22 @@ object PhotoExifContract {
         } else {
             String.format(Locale.US, "%.1fmm", tenths / 10.0)
         }
+    }
+
+    /**
+     * 面向高级杂志版权页（Colophon）的光学焦段净化：
+     * - 过滤明显未校准的微小物理焦段（如 `< 8mm` 的 `"1mm"`、`"1.2mm"`、`"4.2mm"` 等缺失 35mm 等效换算的传感器原生焦段），
+     *   优雅降级返回 `null` 不展示荒谬焦段；
+     * - 合法等效焦段（`8mm..2000mm`）返回清洗后的规范文本。
+     */
+    fun sanitizeColophonFocalLength(rawFocalLabel: String?): String? {
+        val trimmed = rawFocalLabel?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val match = FOCAL_MM_VALUE_REGEX.matchEntire(trimmed) ?: return null
+        val mm = match.groupValues[1].toDoubleOrNull() ?: return null
+        if (!mm.isFinite() || mm < MIN_REALISTIC_EQUIVALENT_FOCAL_MM || mm > MAX_FOCAL_LENGTH_MM.toDouble()) {
+            return null
+        }
+        return trimmed
     }
 
     /**

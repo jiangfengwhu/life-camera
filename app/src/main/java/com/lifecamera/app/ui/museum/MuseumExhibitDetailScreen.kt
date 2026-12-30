@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -91,6 +92,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
@@ -836,7 +838,7 @@ fun MuseumExhibitDetailScreen(
                 .windowInsetsPadding(safeBarAndCutoutInsets)
                 .imePadding(),
         ) {
-            // 1. 顶部杂志眉标栏（Running Head：左极简无底块返回 · 中 NO. 01 / 03 · 右单行轻盈操作图标）
+            // 1. 顶部杂志眉标栏（Running Head：左极简无底块返回 · 中严格光学居中 NO. 01 / 03 · 右单行轻盈操作图标）
             EditorialRunningHead(
                 isEditing = isEditing,
                 currentIndex = currentExhibitIndex,
@@ -844,6 +846,7 @@ fun MuseumExhibitDetailScreen(
                 hasDeleteAction = onDeleteRecord != null,
                 isSavingToGallery = isExportingToGallery,
                 isPreparingShare = isPreparingShare,
+                viewportWidthDp = detailViewportWidthDp,
                 horizontalMarginDp = spreadGrid.horizontalMarginDp,
                 onBack = {
                     when {
@@ -1400,6 +1403,7 @@ private fun EditorialRunningHead(
     hasDeleteAction: Boolean,
     isSavingToGallery: Boolean,
     isPreparingShare: Boolean,
+    viewportWidthDp: Float,
     horizontalMarginDp: Float,
     onBack: () -> Unit,
     onCommitEdit: () -> Unit,
@@ -1420,11 +1424,20 @@ private fun EditorialRunningHead(
             totalCount = totalExhibitCount,
         )
     }
+    val runningHeadHorizontalPaddingDp = (horizontalMarginDp - 16f).coerceAtLeast(4f)
+    val rightActionCount = if (isEditing) 1 else if (hasDeleteAction) 3 else 2
+    val centerMaxWidthDp = remember(viewportWidthDp, rightActionCount, runningHeadHorizontalPaddingDp) {
+        EditorialMagazineLayoutContract.computeRunningHeadCenterMaxWidthDp(
+            viewportWidthDp = viewportWidthDp,
+            rightActionCount = rightActionCount,
+            horizontalPaddingDp = runningHeadHorizontalPaddingDp,
+        )
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = (horizontalMarginDp - 12f).coerceAtLeast(8f).dp, vertical = 4.dp),
+            .padding(horizontal = runningHeadHorizontalPaddingDp.dp, vertical = 4.dp),
     ) {
         // 左侧：极简返回图标（无灰底块）或编辑态「取消」
         Box(
@@ -1470,7 +1483,7 @@ private fun EditorialRunningHead(
             }
         }
 
-        // 中央：等宽 tnum 杂志期号（NO. 01 / 03）
+        // 中央：严格光学居中（Alignment.Center）的等宽 tnum 杂志期号（NO. 01 / 03），与左右按钮保持安全间距不碰撞
         Text(
             text = issueLabel,
             color = ContrastTypographyContract.GalleryTextSecondary,
@@ -1478,12 +1491,16 @@ private fun EditorialRunningHead(
                 fontFamily = LifeFonts.TechMono,
                 fontWeight = FontWeight.Medium,
                 fontSize = 11.sp,
-                letterSpacing = 1.6.sp,
+                letterSpacing = 1.2.sp,
                 fontFeatureSettings = "tnum",
             ),
+            textAlign = TextAlign.Center,
             maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .align(Alignment.Center)
+                .widthIn(max = centerMaxWidthDp.dp)
                 .semantics {
                     contentDescription = positionDesc
                 },
@@ -2184,19 +2201,25 @@ private fun ColophonGridCell(
                 )
             }
         }
-        Text(
-            text = row.value,
-            color = ContrastTypographyContract.GalleryTextBody,
-            style = TextStyle(
-                fontFamily = LifeFonts.TechMono,
-                fontWeight = FontWeight.Normal,
-                fontSize = 11.5.sp,
-                lineHeight = 17.sp,
-                letterSpacing = 0.35.sp,
-                fontFeatureSettings = "tnum",
-            ),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        val lines = row.displayLines.ifEmpty { listOf(row.value) }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            lines.forEach { line ->
+                Text(
+                    text = line,
+                    color = ContrastTypographyContract.GalleryTextBody,
+                    style = TextStyle(
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        letterSpacing = 0.35.sp,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }

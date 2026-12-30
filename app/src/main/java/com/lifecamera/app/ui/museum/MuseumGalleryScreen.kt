@@ -162,6 +162,7 @@ fun MuseumGalleryScreen(
     developingRecordId: String? = null,
     developProgress: Float = 1f,
     pullDownOffsetYPx: Float = 0f,
+    cameraRevealProgress: Float = 0f,
     albumDrawerFraction: Float = 0f,
     pendingDeletion: PendingExhibitDeletion? = null,
     onUndoPendingDeletion: (() -> Unit)? = null,
@@ -692,14 +693,24 @@ fun MuseumGalleryScreen(
             )
         }
 
-        // 内部展厅内容随迷你 Pico Cam 底缘 1:1 同步下移（零割裂空隙、背景星空不动零抖动）
+        // 顶栏与底栏通过 OverlayChromeAvoidanceContract 独立应用纯 graphicsLayer 避让变换（严禁 fadeIn/fadeOut/Crossfade）：
+        // - 顶栏严格受限于 statusBarsPadding 之下（绝不进入系统状态栏与时钟重叠），随相机上滑在 0.08..0.42 区间丝滑收隐；
+        // - 底栏（页码点与「^ 上滑拍一张～」提示条）在暗房抽屉下拉 > 0.08 或相机上滑时平滑隐退，杜绝暗房底缘双横杠叠影。
+        val topChromeAvoidance = OverlayChromeAvoidanceContract.computeTopChromeAvoidance(
+            cameraRevealProgress = cameraRevealProgress,
+            requestedUpwardOffsetYPx = pullDownOffsetYPx,
+            safeTopClearancePx = with(density) { 4.dp.toPx() },
+        )
+        val bottomChromeAvoidance = OverlayChromeAvoidanceContract.computeBottomChromeAvoidance(
+            darkroomProgress = albumDrawerFraction,
+            cameraRevealProgress = cameraRevealProgress,
+            maxRetreatShiftPx = with(density) { 12.dp.toPx() },
+        )
+
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    translationY = pullDownOffsetYPx
-                }
                 .padding(
                     top = safeArea.topDp.dp,
                     bottom = safeArea.bottomDp.dp,
@@ -707,69 +718,78 @@ fun MuseumGalleryScreen(
                     end = safeArea.endDp.dp,
                 ),
         ) {
-            // 1. 顶部居中暗房底片库「下拉拉手（Pull Handle）」与克制轻柔呼吸引导
-            MuseumTopPullHandle(
-                onClick = onTriggerPullUpAlbum,
-                isEmptyGallery = memories.isEmpty(),
-                timeSeconds = timeSeconds,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-
-            Spacer(modifier = Modifier.height(baseResponsiveLayout.topStarlightBreathDp.dp))
-
-            // 2. 极度纯净星空展厅顶栏（仅聚焦「人生相机」极简标题与作品本身，零冗余按钮）
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Start,
+            // 1 & 2. 顶部居中暗房拉手 + 极度纯净星空展厅顶栏（严格避让系统状态栏，随相机上滑丝滑收隐）
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 22.dp, vertical = baseResponsiveLayout.headerVerticalPaddingDp.dp),
-            ) {
-                Column(
-                    modifier = Modifier.drawBehind {
-                        val haloR = maxOf(size.width * 0.78f, size.height * 1.35f)
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color(0xFF010102).copy(alpha = 0.76f),
-                                    Color(0xFF010102).copy(alpha = 0.36f),
-                                    Color.Transparent,
-                                ),
-                                center = Offset(size.width * 0.44f, size.height * 0.50f),
-                                radius = haloR,
-                            ),
-                            radius = haloR,
-                            center = Offset(size.width * 0.44f, size.height * 0.50f),
-                        )
+                    .graphicsLayer {
+                        alpha = topChromeAvoidance.alpha
+                        translationY = topChromeAvoidance.translationYPx
                     },
+            ) {
+                MuseumTopPullHandle(
+                    onClick = onTriggerPullUpAlbum,
+                    isEmptyGallery = memories.isEmpty(),
+                    timeSeconds = timeSeconds,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+
+                Spacer(modifier = Modifier.height(baseResponsiveLayout.topStarlightBreathDp.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Start,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp, vertical = baseResponsiveLayout.headerVerticalPaddingDp.dp),
                 ) {
-                    Text(
-                        text = "人生相机",
-                        color = ContrastTypographyContract.GalleryTextPrimary,
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 22.sp,
-                        letterSpacing = 0.8.sp,
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    val gallerySubLabel = GalleryHeaderContract.formatHeaderSubLabel(
-                        activeIndex = focusedDeckIndex,
-                        record = focusedRecord,
-                        isEmpty = memories.isEmpty(),
-                    )
-                    Text(
-                        text = gallerySubLabel,
-                        color = ContrastTypographyContract.GalleryTextSecondary,
-                        fontFamily = if (memories.isEmpty()) FontFamily.SansSerif else LifeFonts.TechMono,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = if (memories.isEmpty()) 11.sp else 10.sp,
-                        letterSpacing = if (memories.isEmpty()) 0.35.sp else 0.9.sp,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                    )
+                    Column(
+                        modifier = Modifier.drawBehind {
+                            val haloR = maxOf(size.width * 0.78f, size.height * 1.35f)
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color(0xFF010102).copy(alpha = 0.76f),
+                                        Color(0xFF010102).copy(alpha = 0.36f),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(size.width * 0.44f, size.height * 0.50f),
+                                    radius = haloR,
+                                ),
+                                radius = haloR,
+                                center = Offset(size.width * 0.44f, size.height * 0.50f),
+                            )
+                        },
+                    ) {
+                        Text(
+                            text = "人生相机",
+                            color = ContrastTypographyContract.GalleryTextPrimary,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 22.sp,
+                            letterSpacing = 0.8.sp,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        val gallerySubLabel = GalleryHeaderContract.formatHeaderSubLabel(
+                            activeIndex = focusedDeckIndex,
+                            record = focusedRecord,
+                            isEmpty = memories.isEmpty(),
+                        )
+                        Text(
+                            text = gallerySubLabel,
+                            color = ContrastTypographyContract.GalleryTextSecondary,
+                            fontFamily = if (memories.isEmpty()) FontFamily.SansSerif else LifeFonts.TechMono,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = if (memories.isEmpty()) 11.sp else 10.sp,
+                            letterSpacing = if (memories.isEmpty()) 0.35.sp else 0.9.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
                 }
             }
 
-            // 3. 展厅中央 3D 立体叠放扇形照片卡组（暗房抽屉升起时柔和微缩退让 scale 1.0 -> 0.94）
+            // 3. 展厅中央 3D 立体叠放扇形照片卡组（暗房抽屉下拉时柔和微缩退让，Pico 相机上滑时平滑随动上抬）
             val stageYieldScale = ContactSheetDrawerPhysics.computeGalleryYieldScale(albumDrawerFraction)
             val stageYieldShiftUpDp = ContactSheetDrawerPhysics.computeGalleryYieldShiftUpDp(albumDrawerFraction)
             Box(
@@ -781,7 +801,7 @@ fun MuseumGalleryScreen(
                     .graphicsLayer {
                         scaleX = stageYieldScale
                         scaleY = stageYieldScale
-                        translationY = stageYieldShiftUpDp.dp.toPx()
+                        translationY = stageYieldShiftUpDp.dp.toPx() + pullDownOffsetYPx
                     }
                     .onGloballyPositioned { coords ->
                         stageWidthPx = coords.size.width.toFloat().coerceAtLeast(1f)
@@ -1116,77 +1136,87 @@ fun MuseumGalleryScreen(
                 }
             }
 
-            // 4. 底部星空玻璃胶片序号胶囊（仅多张照片时显现）+ 相机上滑引导把手（上滑或点击呼出底部锚定 Pico Cam）
-            if (memories.size > 1) {
-                val activeDotIndex = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
-                MuseumBrassDotPagination(
-                    totalCount = memories.size,
-                    currentIndex = activeDotIndex,
-                    modifier = Modifier.padding(bottom = baseResponsiveLayout.paginationToRailGapDp.dp),
-                )
-            }
-
+            // 4. 底部星空玻璃胶片序号胶囊（仅多张照片时显现）+ 相机上滑引导把手（暗房下拉或相机上滑时平滑隐退，杜绝双横杠叠影）
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(16.dp))
-                    .semantics(mergeDescendants = true) {
-                        role = Role.Button
-                        contentDescription = "开启相机，上滑或点击拍照"
-                        onClick(label = "开启相机") {
-                            onTriggerPullDownCamera()
-                            true
-                        }
-                    }
-                    .pointerInput(Unit) {
-                        detectTapGestures { onTriggerPullDownCamera() }
-                    }
-                    .padding(horizontal = 28.dp, vertical = 10.dp),
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        alpha = bottomChromeAvoidance.alpha
+                        translationY = bottomChromeAvoidance.translationYPx + pullDownOffsetYPx
+                    },
             ) {
-                val bottomBreathOffsetDp = if (memories.isEmpty()) {
-                    GalleryEmptyStateContract.computeBottomGuideOffsetDp(timeSeconds)
-                } else {
-                    0f
-                }
-                val breathPulse = if (memories.isEmpty()) {
-                    GalleryEmptyStateContract.computeBreathingPulse(timeSeconds)
-                } else {
-                    0.5f
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .graphicsLayer {
-                            translationY = bottomBreathOffsetDp.dp.toPx()
-                        }
-                        .padding(bottom = 7.dp),
-                ) {
-                    Canvas(modifier = Modifier.size(width = 6.5.dp, height = 4.dp)) {
-                        val p = Path().apply {
-                            moveTo(0.8.dp.toPx(), size.height - 0.8.dp.toPx())
-                            lineTo(size.width * 0.5f, 0.8.dp.toPx())
-                            lineTo(size.width - 0.8.dp.toPx(), size.height - 0.8.dp.toPx())
-                        }
-                        drawPath(
-                            path = p,
-                            color = Color(0xFFFF6B3D).copy(alpha = if (memories.isEmpty()) 0.62f + 0.30f * breathPulse else 0.82f),
-                            style = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                        )
-                    }
-                    Text(
-                        text = if (memories.isEmpty()) GalleryEmptyStateContract.BOTTOM_GUIDE_TEXT else "上滑拍一张～",
-                        color = ContrastTypographyContract.GalleryTextSecondary.copy(
-                            alpha = if (memories.isEmpty()) ContrastTypographyContract.computeOledBreathAlpha(breathPulse) else 0.90f,
-                        ),
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 10.sp,
-                        letterSpacing = 0.65.sp,
+                if (memories.size > 1) {
+                    val activeDotIndex = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
+                    MuseumBrassDotPagination(
+                        totalCount = memories.size,
+                        currentIndex = activeDotIndex,
+                        modifier = Modifier.padding(bottom = baseResponsiveLayout.paginationToRailGapDp.dp),
                     )
                 }
-                DarkroomFilmRailHandleVisual()
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(16.dp))
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            contentDescription = "开启相机，上滑或点击拍照"
+                            onClick(label = "开启相机") {
+                                onTriggerPullDownCamera()
+                                true
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectTapGestures { onTriggerPullDownCamera() }
+                        }
+                        .padding(horizontal = 28.dp, vertical = 10.dp),
+                ) {
+                    val bottomBreathOffsetDp = if (memories.isEmpty()) {
+                        GalleryEmptyStateContract.computeBottomGuideOffsetDp(timeSeconds)
+                    } else {
+                        0f
+                    }
+                    val breathPulse = if (memories.isEmpty()) {
+                        GalleryEmptyStateContract.computeBreathingPulse(timeSeconds)
+                    } else {
+                        0.5f
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .graphicsLayer {
+                                translationY = bottomBreathOffsetDp.dp.toPx()
+                            }
+                            .padding(bottom = 7.dp),
+                    ) {
+                        Canvas(modifier = Modifier.size(width = 6.5.dp, height = 4.dp)) {
+                            val p = Path().apply {
+                                moveTo(0.8.dp.toPx(), size.height - 0.8.dp.toPx())
+                                lineTo(size.width * 0.5f, 0.8.dp.toPx())
+                                lineTo(size.width - 0.8.dp.toPx(), size.height - 0.8.dp.toPx())
+                            }
+                            drawPath(
+                                path = p,
+                                color = Color(0xFFFF6B3D).copy(alpha = if (memories.isEmpty()) 0.62f + 0.30f * breathPulse else 0.82f),
+                                style = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                            )
+                        }
+                        Text(
+                            text = if (memories.isEmpty()) GalleryEmptyStateContract.BOTTOM_GUIDE_TEXT else "上滑拍一张～",
+                            color = ContrastTypographyContract.GalleryTextSecondary.copy(
+                                alpha = if (memories.isEmpty()) ContrastTypographyContract.computeOledBreathAlpha(breathPulse) else 0.90f,
+                            ),
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.65.sp,
+                        )
+                    }
+                    DarkroomFilmRailHandleVisual()
+                }
             }
         }
 
