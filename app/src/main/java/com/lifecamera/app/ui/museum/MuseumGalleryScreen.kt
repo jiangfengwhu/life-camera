@@ -1018,6 +1018,9 @@ fun MuseumGalleryScreen(
                                             }
                                         },
                                 ) {
+                                    val slotAmbientArgb = PhotoAmbientColorExtractor.getCached(record.id)?.let { palette ->
+                                        AmbientAuraInterpolationContract.fromPhotoAmbientPalette(palette).primaryArgb
+                                    }
                                     MuseumArtworkFrame(
                                         record = record,
                                         frameStyle = matTheme.frameStyle,
@@ -1043,6 +1046,7 @@ fun MuseumGalleryScreen(
                                         isSharedTransitionEntering = false,
                                         cardRotationYDeg = rotY,
                                         enableDynamicLight = craftRenderBudget.enableGyroParallax,
+                                        photoAmbientArgb = slotAmbientArgb,
                                     )
                                 }
 

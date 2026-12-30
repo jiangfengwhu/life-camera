@@ -69,6 +69,7 @@ import coil.size.Precision
 import com.lifecamera.app.LifeCameraApplication
 import com.lifecamera.app.camera.ViewfinderAspectContract
 import com.lifecamera.app.data.MemoryRecord
+import com.lifecamera.app.data.PhotoAmbientColorExtractor
 import com.lifecamera.app.data.PhotoNaturalDimensions
 import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.PhotoRating
@@ -309,6 +310,7 @@ fun MuseumArtworkFrame(
     isSharedTransitionEntering: Boolean = false,
     cardRotationYDeg: Float = 0f,
     enableDynamicLight: Boolean = true,
+    photoAmbientArgb: Int? = null,
 ) {
     val outerFrameDp = ArtworkFrameProportions.OUTER_FRAME_DP.dp
     val brassFilletDp = ArtworkFrameProportions.BRASS_FILLET_DP.dp
@@ -457,6 +459,34 @@ fun MuseumArtworkFrame(
     val latestMatBevelLighting by rememberUpdatedState(matBevelLighting)
     val effectiveLightX = coupledLight.lightX
     val effectiveLightY = coupledLight.lightY
+
+    // 无酸卡纸微色温自适应（OKLab 色度衰减 < 4%，保留典藏暖象牙通透底色与 45° 斜切纸芯微光呼吸感）
+    val resolvedAmbientArgb = photoAmbientArgb
+        ?: record?.let { rec ->
+            PhotoAmbientColorExtractor.getCached(rec.id)?.let { palette ->
+                AmbientAuraInterpolationContract.fromPhotoAmbientPalette(palette).primaryArgb
+            }
+        }
+    val archivalMatTint = remember(resolvedAmbientArgb) {
+        ExhibitFrameHarmonyContract.computeArchivalMatTint(resolvedAmbientArgb)
+    }
+    val animatedArchivalMatSurface by animateColorAsState(
+        targetValue = Color(archivalMatTint.matSurfaceArgb),
+        animationSpec = frameColorSpec,
+        label = "archival_mat_surface_color",
+    )
+    val animatedBevelCoreHighlight by animateColorAsState(
+        targetValue = Color(archivalMatTint.bevelCoreHighlightArgb),
+        animationSpec = frameColorSpec,
+        label = "archival_bevel_core_highlight",
+    )
+    val animatedBevelCoreShadow by animateColorAsState(
+        targetValue = Color(archivalMatTint.bevelCoreShadowArgb),
+        animationSpec = frameColorSpec,
+        label = "archival_bevel_core_shadow",
+    )
+    val latestBevelCoreHighlight by rememberUpdatedState(animatedBevelCoreHighlight)
+    val latestBevelCoreShadow by rememberUpdatedState(animatedBevelCoreShadow)
 
     val resolvedWidthDp = explicitWidthDp ?: fittedGeometry?.widthDp?.takeIf { it > 0f }?.dp
     val widthModifier = if (resolvedWidthDp != null) {
@@ -644,9 +674,11 @@ fun MuseumArtworkFrame(
             val matW = (filletW - filletPx * 2f).coerceAtLeast(1f)
             val matH = (filletH - filletPx * 2f).coerceAtLeast(1f)
             if (matPaperShader != null && matPaperBrush != null) {
+                val effectiveMatWarmth = (matWarmth + archivalMatTint.recommendedPaperWarmth * 0.35f)
+                    .coerceIn(0f, 1f)
                 matPaperShader.setFloatUniform("uResolution", matW, matH)
                 matPaperShader.setFloatUniform("uTilt", effectiveLightX, effectiveLightY)
-                matPaperShader.setFloatUniform("uWarmth", matWarmth)
+                matPaperShader.setFloatUniform("uWarmth", effectiveMatWarmth)
                 matPaperShader.setFloatUniform("uDeboss", 0.0f)
                 translate(left = matLeft, top = matTop) {
                     drawRect(
@@ -654,9 +686,15 @@ fun MuseumArtworkFrame(
                         size = Size(matW, matH),
                     )
                 }
+                // 极克制无酸卡纸微色温柔纱，保留 AGSL 棉纸纤维同时呼应照片氛围冷暖
+                drawRect(
+                    color = animatedArchivalMatSurface.copy(alpha = 0.22f),
+                    topLeft = Offset(matLeft, matTop),
+                    size = Size(matW, matH),
+                )
             } else {
                 drawRect(
-                    color = Color(0xFFF7F4EE),
+                    color = animatedArchivalMatSurface,
                     topLeft = Offset(matLeft, matTop),
                     size = Size(matW, matH),
                 )
@@ -988,26 +1026,25 @@ fun MuseumArtworkFrame(
                         lineTo(innerR, innerT)
                         close()
                     }
-                    val warmIvoryCore = Color(0xFFF9F4EA)
-                    val recessedCoreShadow = Color(0xFF1A1714)
-
                     onDrawBehind {
                         val bevelLight = latestMatBevelLighting
+                        val adaptiveCoreHighlight = latestBevelCoreHighlight
+                        val adaptiveCoreShadow = latestBevelCoreShadow
                         drawPath(
                             path = topCorePath,
-                            color = warmIvoryCore.copy(alpha = bevelLight.topHighlightAlpha),
+                            color = adaptiveCoreHighlight.copy(alpha = bevelLight.topHighlightAlpha),
                         )
                         drawPath(
                             path = leftCorePath,
-                            color = warmIvoryCore.copy(alpha = bevelLight.leftHighlightAlpha),
+                            color = adaptiveCoreHighlight.copy(alpha = bevelLight.leftHighlightAlpha),
                         )
                         drawPath(
                             path = bottomCorePath,
-                            color = recessedCoreShadow.copy(alpha = bevelLight.bottomShadowAlpha),
+                            color = adaptiveCoreShadow.copy(alpha = bevelLight.bottomShadowAlpha),
                         )
                         drawPath(
                             path = rightCorePath,
-                            color = recessedCoreShadow.copy(alpha = bevelLight.rightShadowAlpha),
+                            color = adaptiveCoreShadow.copy(alpha = bevelLight.rightShadowAlpha),
                         )
                     }
                 },
