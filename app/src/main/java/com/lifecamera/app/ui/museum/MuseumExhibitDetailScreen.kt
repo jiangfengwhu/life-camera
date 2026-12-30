@@ -27,9 +27,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
@@ -47,12 +49,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -61,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -79,6 +84,7 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -113,6 +119,8 @@ import com.lifecamera.app.shaders.starlightHeadlinerBackground
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.detail.EditorialColophonRow
 import com.lifecamera.app.ui.detail.EditorialMagazineLayoutContract
+import com.lifecamera.app.ui.detail.EditorialNoteTypographyContract
+import com.lifecamera.app.ui.detail.EditorialQuickStamp
 import com.lifecamera.app.ui.exhibit.ExhibitPagerAction
 import com.lifecamera.app.ui.exhibit.ExhibitPagerGestureContract
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
@@ -348,6 +356,7 @@ fun MuseumExhibitDetailScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
     val layoutDirection = LocalLayoutDirection.current
     val scrollState = rememberScrollState()
 
@@ -376,15 +385,30 @@ fun MuseumExhibitDetailScreen(
         },
     )
 
-    // 无框原地沉浸编辑状态
+    // 无框原地沉浸编辑状态（350ms 防抖静默落盘 + 失焦/返回/切展品即时冲刷保存）
     var editTarget by remember(record.id) { mutableStateOf(InlineEditTarget.NONE) }
     val isEditing = editTarget != InlineEditTarget.NONE
     var draftTitle by remember(record.id) { mutableStateOf(record.title) }
     var draftNote by remember(record.id) { mutableStateOf(record.note) }
+    var lastSavedTitle by remember(record.id) { mutableStateOf(record.title) }
+    var lastSavedNote by remember(record.id) { mutableStateOf(record.note) }
+    var preEditTitle by remember(record.id) { mutableStateOf(record.title) }
+    var preEditNote by remember(record.id) { mutableStateOf(record.note) }
     var currentMatTheme by remember(record.id, frameStyle) {
         mutableStateOf(ExhibitMatTheme.resolveForRecord(record, frameStyle))
     }
+    var preEditMatTheme by remember(record.id, frameStyle) {
+        mutableStateOf(ExhibitMatTheme.resolveForRecord(record, frameStyle))
+    }
     var showRatingMetrics by remember(record.id) { mutableStateOf(false) }
+
+    val latestRecord by rememberUpdatedState(record)
+    val latestOnSaveRecord by rememberUpdatedState(onSaveRecord)
+    val latestDraftTitle by rememberUpdatedState(draftTitle)
+    val latestDraftNote by rememberUpdatedState(draftNote)
+    val latestLastSavedTitle by rememberUpdatedState(lastSavedTitle)
+    val latestLastSavedNote by rememberUpdatedState(lastSavedNote)
+    val latestMatTheme by rememberUpdatedState(currentMatTheme)
 
     val titleFocusRequester = remember(record.id) { FocusRequester() }
     val noteFocusRequester = remember(record.id) { FocusRequester() }
@@ -428,10 +452,49 @@ fun MuseumExhibitDetailScreen(
         pullDismissDragPx.snapTo(0f)
     }
 
+    fun flushEditorialEdits(
+        normalizeAndSyncDraft: Boolean,
+        forcePersist: Boolean = false,
+    ): Boolean {
+        val normalizedTitle = EditorialNoteTypographyContract.normalizeCommittedTitle(draftTitle)
+        val normalizedNote = EditorialNoteTypographyContract.normalizeCommittedNote(draftNote)
+        if (normalizeAndSyncDraft) {
+            draftTitle = normalizedTitle
+            draftNote = normalizedNote
+        }
+        val hasTextChanges = EditorialNoteTypographyContract.hasUnsavedEditorialChanges(
+            savedTitle = lastSavedTitle,
+            savedNote = lastSavedNote,
+            draftTitle = normalizedTitle,
+            draftNote = normalizedNote,
+        )
+        val hasFrameChanges = record.matTheme != currentMatTheme.key ||
+            record.frameStyle != currentMatTheme.frameStyle.name
+        if (!hasTextChanges && !hasFrameChanges && !forcePersist) {
+            return false
+        }
+        lastSavedTitle = normalizedTitle
+        lastSavedNote = normalizedNote
+        onSaveRecord(
+            record.copy(
+                title = normalizedTitle,
+                note = normalizedNote,
+                matTheme = currentMatTheme.key,
+                frameStyle = currentMatTheme.frameStyle.name,
+            ),
+        )
+        return true
+    }
+
     fun navigateToAdjacentExhibit(targetIndex: Int, entryDirectionSign: Float) {
         val navigate = onNavigateExhibit ?: return
         val clampedTarget = targetIndex.coerceIn(0, safeTotalExhibitCount - 1)
         if (clampedTarget == currentExhibitIndex) return
+        flushEditorialEdits(normalizeAndSyncDraft = true)
+        if (isEditing) {
+            focusManager.clearFocus()
+            editTarget = InlineEditTarget.NONE
+        }
         tactile.playDeckCardDetent()
         navigate(clampedTarget)
         pagerSettleJob?.cancel()
@@ -570,28 +633,101 @@ fun MuseumExhibitDetailScreen(
         if (!isEditing) {
             draftTitle = record.title
             draftNote = record.note
+            lastSavedTitle = record.title
+            lastSavedNote = record.note
             currentMatTheme = ExhibitMatTheme.resolveForRecord(record, frameStyle)
         }
     }
 
+    // 350ms 防抖静默自动落盘：仅将清洗后的内容静默持久化，绝不回写草稿以免干扰中文输入法组合态
+    LaunchedEffect(record.id, isEditing, draftTitle, draftNote) {
+        if (!isEditing) return@LaunchedEffect
+        if (!EditorialNoteTypographyContract.hasUnsavedEditorialChanges(
+                savedTitle = lastSavedTitle,
+                savedNote = lastSavedNote,
+                draftTitle = draftTitle,
+                draftNote = draftNote,
+            )
+        ) {
+            return@LaunchedEffect
+        }
+        delay(EditorialNoteTypographyContract.AUTO_SAVE_DEBOUNCE_MS)
+        flushEditorialEdits(normalizeAndSyncDraft = false)
+    }
+
+    // 切换展品或离场销毁时即时冲刷未保存草稿，彻底杜绝创作丢失
+    DisposableEffect(record.id) {
+        onDispose {
+            val normalizedTitle = EditorialNoteTypographyContract.normalizeCommittedTitle(latestDraftTitle)
+            val normalizedNote = EditorialNoteTypographyContract.normalizeCommittedNote(latestDraftNote)
+            if (EditorialNoteTypographyContract.hasUnsavedEditorialChanges(
+                    savedTitle = latestLastSavedTitle,
+                    savedNote = latestLastSavedNote,
+                    draftTitle = normalizedTitle,
+                    draftNote = normalizedNote,
+                )
+            ) {
+                latestOnSaveRecord(
+                    latestRecord.copy(
+                        title = normalizedTitle,
+                        note = normalizedNote,
+                        matTheme = latestMatTheme.key,
+                        frameStyle = latestMatTheme.frameStyle.name,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun beginInlineEdit(target: InlineEditTarget) {
+        if (!isEditing) {
+            preEditTitle = lastSavedTitle
+            preEditNote = lastSavedNote
+            preEditMatTheme = currentMatTheme
+        }
+        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.62f)
+        editTarget = target
+    }
+
     fun commitEdits() {
-        val updated = record.copy(
-            title = draftTitle.trim(),
-            note = draftNote.trim(),
-            matTheme = currentMatTheme.key,
-            frameStyle = currentMatTheme.frameStyle.name,
-        )
-        onSaveRecord(updated)
+        flushEditorialEdits(normalizeAndSyncDraft = true)
+        focusManager.clearFocus()
         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.82f)
         editTarget = InlineEditTarget.NONE
         showSpringFeedbackToast("已收进画册", isError = false)
     }
 
+    fun finishEditingQuietly() {
+        flushEditorialEdits(normalizeAndSyncDraft = true)
+        focusManager.clearFocus()
+        tactile.haptic(HapticCue.TICK)
+        editTarget = InlineEditTarget.NONE
+    }
+
     fun cancelEdits() {
         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK, volume = 0.65f)
-        draftTitle = record.title
-        draftNote = record.note
-        currentMatTheme = ExhibitMatTheme.resolveForRecord(record, frameStyle)
+        draftTitle = preEditTitle
+        draftNote = preEditNote
+        currentMatTheme = preEditMatTheme
+        val needsRevertPersist = EditorialNoteTypographyContract.hasUnsavedEditorialChanges(
+            savedTitle = lastSavedTitle,
+            savedNote = lastSavedNote,
+            draftTitle = preEditTitle,
+            draftNote = preEditNote,
+        )
+        if (needsRevertPersist) {
+            lastSavedTitle = preEditTitle
+            lastSavedNote = preEditNote
+            onSaveRecord(
+                record.copy(
+                    title = preEditTitle,
+                    note = preEditNote,
+                    matTheme = preEditMatTheme.key,
+                    frameStyle = preEditMatTheme.frameStyle.name,
+                ),
+            )
+        }
+        focusManager.clearFocus()
         editTarget = InlineEditTarget.NONE
     }
 
@@ -611,7 +747,7 @@ fun MuseumExhibitDetailScreen(
 
     BackHandler(enabled = isEditing || isLoupeZoomed) {
         when {
-            isEditing -> cancelEdits()
+            isEditing -> finishEditingQuietly()
             isLoupeZoomed -> {
                 tactile.haptic(HapticCue.TICK)
                 resetLoupe()
@@ -664,6 +800,7 @@ fun MuseumExhibitDetailScreen(
                 )
                 val fastDownFlick = available.y > 900f && currentDrag > dismissThresholdPx * 0.45f
                 if (feedback.shouldDismiss || fastDownFlick) {
+                    flushEditorialEdits(normalizeAndSyncDraft = true)
                     onBack()
                 } else {
                     pullDismissDragPx.animateTo(
@@ -786,6 +923,17 @@ fun MuseumExhibitDetailScreen(
                 naturalHeightPx = detailPhotoDimensions?.heightPx ?: 0,
             )
         }
+        val editorialQuickStamps = remember(
+            record.timestampMillis,
+            exifSnapshot?.focalLengthMm,
+            detailFittedGeometry.aspectClass,
+        ) {
+            EditorialNoteTypographyContract.buildEditorialQuickStamps(
+                capturedAtMillis = record.timestampMillis,
+                focalLengthMm = exifSnapshot?.focalLengthMm,
+                aspectRatioLabel = MuseumFrameAspectContract.formatAspectBadgeLabel(detailFittedGeometry.aspectClass),
+            )
+        }
 
         Column(
             modifier = Modifier
@@ -855,7 +1003,10 @@ fun MuseumExhibitDetailScreen(
                             tactile.haptic(HapticCue.TICK)
                             resetLoupe()
                         }
-                        else -> onBack()
+                        else -> {
+                            flushEditorialEdits(normalizeAndSyncDraft = true)
+                            onBack()
+                        }
                     }
                 },
                 onCommitEdit = { commitEdits() },
@@ -1243,20 +1394,41 @@ fun MuseumExhibitDetailScreen(
                             note = if (isEditing) draftNote else record.note,
                             rating = record.rating,
                             timeSeconds = timeSeconds,
-                            isEditing = isEditing,
+                            editTarget = editTarget,
+                            quickStamps = editorialQuickStamps,
                             showRatingMetrics = showRatingMetrics,
                             titleFocusRequester = titleFocusRequester,
                             noteFocusRequester = noteFocusRequester,
                             onTitleChange = { draftTitle = it },
                             onNoteChange = { draftNote = it },
+                            onFocusTargetChange = { nextTarget ->
+                                if (editTarget != nextTarget) {
+                                    flushEditorialEdits(normalizeAndSyncDraft = false)
+                                    editTarget = nextTarget
+                                }
+                            },
+                            onFieldBlurFlush = {
+                                flushEditorialEdits(normalizeAndSyncDraft = false)
+                            },
                             onRequestEditTitle = {
-                                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.62f)
-                                editTarget = InlineEditTarget.TITLE
+                                beginInlineEdit(InlineEditTarget.TITLE)
                             },
                             onRequestEditNote = {
-                                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.62f)
-                                editTarget = InlineEditTarget.NOTE
+                                beginInlineEdit(InlineEditTarget.NOTE)
                             },
+                            onInsertQuickStamp = { stamp ->
+                                val updatedNote = EditorialNoteTypographyContract.appendEditorialStamp(
+                                    currentNote = draftNote,
+                                    stamp = stamp.stampText,
+                                )
+                                if (updatedNote != draftNote) {
+                                    draftNote = updatedNote
+                                    tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.68f)
+                                } else {
+                                    tactile.haptic(HapticCue.TICK)
+                                }
+                            },
+                            onCommitEdit = { commitEdits() },
                             onToggleRatingMetrics = {
                                 tactile.haptic(HapticCue.TICK)
                                 showRatingMetrics = !showRatingMetrics
@@ -1777,17 +1949,41 @@ private fun AsymmetricEditorialSpreadSection(
     note: String,
     rating: PhotoRating?,
     timeSeconds: Float,
-    isEditing: Boolean,
+    editTarget: InlineEditTarget,
+    quickStamps: List<EditorialQuickStamp>,
     showRatingMetrics: Boolean,
     titleFocusRequester: FocusRequester,
     noteFocusRequester: FocusRequester,
     onTitleChange: (String) -> Unit,
     onNoteChange: (String) -> Unit,
+    onFocusTargetChange: (InlineEditTarget) -> Unit,
+    onFieldBlurFlush: () -> Unit,
     onRequestEditTitle: () -> Unit,
     onRequestEditNote: () -> Unit,
+    onInsertQuickStamp: (EditorialQuickStamp) -> Unit,
+    onCommitEdit: () -> Unit,
     onToggleRatingMetrics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isEditing = editTarget != InlineEditTarget.NONE
+    val isTitleFocused = editTarget == InlineEditTarget.TITLE
+    val isNoteFocused = editTarget == InlineEditTarget.NOTE
+    val focusGuideColor = remember { Color(EditorialNoteTypographyContract.FOCUS_GUIDE_LINE_COLOR_ARGB) }
+    val titleGuideProgress by animateFloatAsState(
+        targetValue = if (isTitleFocused) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 380f),
+        label = "editorial_title_focus_guide",
+    )
+    val noteGuideProgress by animateFloatAsState(
+        targetValue = if (isNoteFocused) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 380f),
+        label = "editorial_note_focus_guide",
+    )
+    val noteAssistProgress by animateFloatAsState(
+        targetValue = if (isNoteFocused) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 380f),
+        label = "editorial_note_quick_stamps",
+    )
     val rarity = rating?.resolvedRarity() ?: PhotoRarity.COMMON
     val rarityComment = rating?.comment?.trim().orEmpty()
     val ratingSummaryDesc = remember(rarity.displayName, rarityComment) {
@@ -1879,7 +2075,7 @@ private fun AsymmetricEditorialSpreadSection(
             horizontalAlignment = Alignment.Start,
             modifier = Modifier.weight(1f),
         ) {
-            // 1. 衬线大标题（28.sp, FontFamily.Serif, #F5F3EE, 无框原地编辑）
+            // 1. 衬线大标题（28.sp, FontFamily.Serif, #F5F3EE, 无框原地编辑 + 聚焦态 0.5.dp 暖象牙左导引线）
             val headlineTextStyle = TextStyle(
                 fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Normal,
@@ -1888,8 +2084,33 @@ private fun AsymmetricEditorialSpreadSection(
                 letterSpacing = 0.4.sp,
                 color = EditorialHeadlineColor,
             )
+            val titleAccessibilityDesc = remember(title, isTitleFocused) {
+                EditorialNoteTypographyContract.buildTitleFieldAccessibilityDescription(
+                    title = title,
+                    isFocused = isTitleFocused,
+                )
+            }
             if (isEditing) {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (titleGuideProgress > 0.01f) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize(),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .width(EditorialNoteTypographyContract.FOCUS_GUIDE_LINE_WIDTH_DP.dp)
+                                    .fillMaxHeight()
+                                    .graphicsLayer {
+                                        alpha = titleGuideProgress * EditorialNoteTypographyContract.FOCUS_GUIDE_LINE_ALPHA
+                                        scaleY = 0.25f + 0.75f * titleGuideProgress
+                                        translationX = (-8).dp.toPx()
+                                    }
+                                    .background(focusGuideColor),
+                            )
+                        }
+                    }
                     BasicTextField(
                         value = title,
                         onValueChange = onTitleChange,
@@ -1897,7 +2118,17 @@ private fun AsymmetricEditorialSpreadSection(
                         cursorBrush = SolidColor(ContrastTypographyContract.BrassPlaqueText),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .focusRequester(titleFocusRequester),
+                            .focusRequester(titleFocusRequester)
+                            .onFocusChanged { focusState ->
+                                if (focusState.isFocused) {
+                                    onFocusTargetChange(InlineEditTarget.TITLE)
+                                } else if (isTitleFocused) {
+                                    onFieldBlurFlush()
+                                }
+                            }
+                            .semantics {
+                                contentDescription = titleAccessibilityDesc
+                            },
                         decorationBox = { innerTextField ->
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 if (title.isEmpty()) {
@@ -1912,8 +2143,6 @@ private fun AsymmetricEditorialSpreadSection(
                             }
                         },
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    EditorialHairlineRule(color = ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.36f))
                 }
             } else {
                 val hasTitle = title.isNotBlank()
@@ -1926,7 +2155,7 @@ private fun AsymmetricEditorialSpreadSection(
                         .fillMaxWidth()
                         .semantics {
                             role = Role.Button
-                            contentDescription = if (hasTitle) "标题：$title，轻点编辑" else "轻点添加标题"
+                            contentDescription = titleAccessibilityDesc
                             onClick(label = "编辑标题") {
                                 onRequestEditTitle()
                                 true
@@ -2000,55 +2229,102 @@ private fun AsymmetricEditorialSpreadSection(
                 }
             }
 
-            // 3. 个人随记正文（15.sp，行高 25.sp，#E8E4DC，轻点无框原地编辑）
+            // 3. 个人随记正文（15.sp / 26.sp 黄金行高，#E8E4DC，纯阅读态零多余 UI，聚焦态左侧 0.5.dp 暖象牙导引线 + 单行微印章条）
             Spacer(modifier = Modifier.height(18.dp))
             val bodyTextStyle = TextStyle(
                 fontFamily = LifeFonts.ModernSans,
                 fontWeight = FontWeight.Normal,
-                fontSize = EditorialMagazineLayoutContract.DEFAULT_BODY_SIZE_SP.sp,
-                lineHeight = EditorialMagazineLayoutContract.DEFAULT_BODY_LINE_HEIGHT_SP.sp,
+                fontSize = EditorialNoteTypographyContract.NOTE_BODY_FONT_SIZE_SP.sp,
+                lineHeight = EditorialNoteTypographyContract.NOTE_BODY_LINE_HEIGHT_SP.sp,
                 letterSpacing = 0.25.sp,
                 color = EditorialBodyColor,
             )
+            val noteAccessibilityDesc = remember(note, isNoteFocused) {
+                EditorialNoteTypographyContract.buildNoteFieldAccessibilityDescription(
+                    note = note,
+                    isFocused = isNoteFocused,
+                )
+            }
             if (isEditing) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    BasicTextField(
-                        value = note,
-                        onValueChange = onNoteChange,
-                        textStyle = bodyTextStyle,
-                        cursorBrush = SolidColor(ContrastTypographyContract.BrassPlaqueText),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(noteFocusRequester),
-                        decorationBox = { innerTextField ->
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                if (note.isEmpty()) {
-                                    Text(
-                                        text = EditorialMagazineLayoutContract.EMPTY_NOTE_HINT,
-                                        style = bodyTextStyle.copy(
-                                            color = ContrastTypographyContract.GalleryTextMuted,
-                                        ),
-                                    )
-                                }
-                                innerTextField()
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        if (noteGuideProgress > 0.01f) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize(),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .width(EditorialNoteTypographyContract.FOCUS_GUIDE_LINE_WIDTH_DP.dp)
+                                        .fillMaxHeight()
+                                        .graphicsLayer {
+                                            alpha = noteGuideProgress * EditorialNoteTypographyContract.FOCUS_GUIDE_LINE_ALPHA
+                                            scaleY = 0.25f + 0.75f * noteGuideProgress
+                                            translationX = (-8).dp.toPx()
+                                        }
+                                        .background(focusGuideColor),
+                                )
                             }
-                        },
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    EditorialHairlineRule(color = ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.28f))
+                        }
+                        BasicTextField(
+                            value = note,
+                            onValueChange = onNoteChange,
+                            textStyle = bodyTextStyle,
+                            cursorBrush = SolidColor(ContrastTypographyContract.BrassPlaqueText),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(noteFocusRequester)
+                                .onFocusChanged { focusState ->
+                                    if (focusState.isFocused) {
+                                        onFocusTargetChange(InlineEditTarget.NOTE)
+                                    } else if (isNoteFocused) {
+                                        onFieldBlurFlush()
+                                    }
+                                }
+                                .semantics {
+                                    contentDescription = noteAccessibilityDesc
+                                },
+                            decorationBox = { innerTextField ->
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (note.isEmpty()) {
+                                        Text(
+                                            text = EditorialMagazineLayoutContract.EMPTY_NOTE_HINT,
+                                            style = bodyTextStyle.copy(
+                                                color = ContrastTypographyContract.GalleryTextMuted,
+                                            ),
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            },
+                        )
+                    }
+
+                    // 随记聚焦态极克制单行微印章条（插入时刻 · 插入画幅 · 完成，纯 graphicsLayer 弹簧显隐）
+                    if (noteAssistProgress > 0.01f) {
+                        EditorialNoteQuickStampBar(
+                            quickStamps = quickStamps,
+                            progress = noteAssistProgress,
+                            onInsertStamp = onInsertQuickStamp,
+                            onCommitEdit = onCommitEdit,
+                        )
+                    }
                 }
             } else {
-                val hasNote = note.isNotBlank()
-                Text(
-                    text = if (hasNote) note else EditorialMagazineLayoutContract.EMPTY_NOTE_HINT,
-                    style = bodyTextStyle.copy(
-                        color = if (hasNote) EditorialBodyColor else ContrastTypographyContract.GalleryTextMuted,
+                val paragraphs = remember(note) {
+                    EditorialNoteTypographyContract.splitReadingParagraphs(note)
+                }
+                val hasNote = paragraphs.isNotEmpty()
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(
+                        EditorialNoteTypographyContract.NOTE_PARAGRAPH_SPACING_DP.dp,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .semantics {
+                        .semantics(mergeDescendants = true) {
                             role = Role.Button
-                            contentDescription = if (hasNote) "随记：$note，轻点编辑" else "轻点写下这一刻的注脚"
+                            contentDescription = noteAccessibilityDesc
                             onClick(label = "编辑随记") {
                                 onRequestEditNote()
                                 true
@@ -2057,8 +2333,131 @@ private fun AsymmetricEditorialSpreadSection(
                         .pointerInput(Unit) {
                             detectTapGestures { onRequestEditNote() }
                         },
+                ) {
+                    if (hasNote) {
+                        paragraphs.forEach { paragraph ->
+                            Text(
+                                text = paragraph,
+                                style = bodyTextStyle,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = EditorialMagazineLayoutContract.EMPTY_NOTE_HINT,
+                            style = bodyTextStyle.copy(
+                                color = ContrastTypographyContract.GalleryTextMuted,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 随记聚焦编辑态单行出版级微印章辅助条（无阴影、`0.5.dp` 极细单色描边、`>= 48.dp` 隐形热区、WCAG AAA、`tnum`）：
+ * 仅在随记聚焦时弹簧浮现，失焦顺滑收隐，提供「插入时刻」、「插入画幅」与「完成」三枚克制微钮。
+ */
+@Composable
+private fun EditorialNoteQuickStampBar(
+    quickStamps: List<EditorialQuickStamp>,
+    progress: Float,
+    onInsertStamp: (EditorialQuickStamp) -> Unit,
+    onCommitEdit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val chipShape = remember { RoundedCornerShape(2.dp) }
+    val chipTextStyle = remember {
+        TextStyle(
+            fontFamily = LifeFonts.ModernSans,
+            fontWeight = FontWeight.Normal,
+            fontSize = 11.sp,
+            letterSpacing = 0.5.sp,
+            fontFeatureSettings = ContrastTypographyContract.TabularNumFeature,
+        )
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .graphicsLayer {
+                alpha = progress.coerceIn(0f, 1f)
+                translationY = (1f - progress) * 6.dp.toPx()
+            },
+    ) {
+        quickStamps.forEach { stamp ->
+            val stampTalkBack = remember(stamp) {
+                EditorialNoteTypographyContract.buildQuickStampAccessibilityDescription(stamp)
+            }
+            Box(
+                contentAlignment = Alignment.CenterStart,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 48.dp)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = stampTalkBack
+                        onClick(label = stamp.actionLabel) {
+                            onInsertStamp(stamp)
+                            true
+                        }
+                    }
+                    .pointerInput(stamp) {
+                        detectTapGestures { onInsertStamp(stamp) }
+                    },
+            ) {
+                Text(
+                    text = stamp.actionLabel,
+                    color = ContrastTypographyContract.GalleryTextBody,
+                    style = chipTextStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .border(
+                            width = 0.5.dp,
+                            color = GalleryCoolMetalRim.copy(alpha = 0.24f),
+                            shape = chipShape,
+                        )
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
                 )
             }
+        }
+
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .heightIn(min = 48.dp)
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = EditorialNoteTypographyContract.CONTENT_DESC_DONE_EDITING
+                    onClick(label = EditorialNoteTypographyContract.ACTION_DONE_EDITING) {
+                        onCommitEdit()
+                        true
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures { onCommitEdit() }
+                },
+        ) {
+            Text(
+                text = EditorialNoteTypographyContract.ACTION_DONE_EDITING,
+                color = ContrastTypographyContract.BrassPlaqueText,
+                style = chipTextStyle.copy(fontWeight = FontWeight.Medium),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .border(
+                        width = 0.5.dp,
+                        color = ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.42f),
+                        shape = chipShape,
+                    )
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            )
         }
     }
 }
