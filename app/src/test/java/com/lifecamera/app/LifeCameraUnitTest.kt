@@ -2997,12 +2997,10 @@ class LifeCameraUnitTest {
         assertEquals(1f, aura.computeClampedSwipeVelocity(40f), 0.0001f)
         assertEquals(-1f, aura.computeClampedSwipeVelocity(-40f), 0.0001f)
 
-        // 3. 画廊主页联调与零分配缓存契约校验（MuseumGalleryScreen）
+        // 3. 画廊主页联调与零分配缓存契约校验（第 69 轮已全面升级为深炭灰微水泥展墙 + 顶部轨道射灯，彻底停用星空顶）
         val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
-        val starlightIdx = gallerySrc.indexOf(".starlightHeadlinerBackground(")
-        val auraIdx = gallerySrc.indexOf(".photoAmbientAuraOverlay(")
-        assertTrue("星空顶必须叠放于光色氛围层之下（先绘制星空顶再叠加氛围层）", starlightIdx > 0 && auraIdx > starlightIdx)
-        assertTrue("画廊主页应将平滑视差位移与速度传递给 photoAmbientAuraOverlay", gallerySrc.contains("parallaxOffset = smoothAuraParallaxOffset") && gallerySrc.contains("swipeVelocity = smoothAuraSwipeVelocity"))
+        assertFalse("第 69 轮后画廊主页严禁再渲染 starlightHeadlinerBackground", gallerySrc.contains(".starlightHeadlinerBackground("))
+        assertTrue("第 69 轮画廊主页应接入 museumMicroCementWallBackground 并传递滑动视差", gallerySrc.contains(".museumMicroCementWallBackground(") && gallerySrc.contains("swipeOffset = smoothWallSwipeOffset"))
 
         val starlightFileSrc = File("src/main/java/com/lifecamera/app/shaders/StarlightHeadlinerShader.kt").readText()
         val auraFileSrc = File("src/main/java/com/lifecamera/app/shaders/PhotoAmbientAuraShader.kt").readText()
@@ -3757,10 +3755,10 @@ class LifeCameraUnitTest {
             assertTrue("底部引导应轻柔向上位移: $botOff", botOff in -emptyContract.MAX_BREATH_OFFSET_DP..0f)
         }
 
-        // 7. MuseumGalleryScreen.kt 源码接入校验：体积聚光灯 + 空画框剪影 + 零 fadeIn/fadeOut/Crossfade
+        // 7. MuseumGalleryScreen.kt 源码接入校验：深炭灰微水泥展墙顶部轨道射灯 + 当代美术馆空挂画位 + 零 fadeIn/fadeOut/Crossfade
         val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
-        assertTrue("空态必须接入 museumSpotlightBackground 体积聚光灯", gallerySrc.contains(".museumSpotlightBackground("))
-        assertTrue("空态必须接入 MuseumEmptyStarlightStage 空画框微光学剪影", gallerySrc.contains("MuseumEmptyStarlightStage("))
+        assertTrue("空态必须接入 museumMicroCementWallBackground 顶部轨道射灯展墙", gallerySrc.contains(".museumMicroCementWallBackground("))
+        assertTrue("空态必须接入 MuseumEmptyGalleryWallStage 当代美术馆空挂画位", gallerySrc.contains("MuseumEmptyGalleryWallStage("))
         assertFalse("MuseumGalleryScreen 严禁调用 fadeIn(", gallerySrc.contains("fadeIn("))
         assertFalse("MuseumGalleryScreen 严禁调用 fadeOut(", gallerySrc.contains("fadeOut("))
         assertFalse("MuseumGalleryScreen 严禁调用 Crossfade(", gallerySrc.contains("Crossfade("))

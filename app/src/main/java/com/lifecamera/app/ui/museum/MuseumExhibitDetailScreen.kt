@@ -125,7 +125,7 @@ import com.lifecamera.app.data.PhotoExportOutcome
 import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.PhotoRating
 import com.lifecamera.app.data.PhotoStorage
-import com.lifecamera.app.shaders.starlightHeadlinerBackground
+import com.lifecamera.app.shaders.museumMicroCementWallBackground
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.detail.EditorialColophonRow
 import com.lifecamera.app.ui.detail.EditorialMagazineLayoutContract
@@ -1029,16 +1029,28 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
+    val detailWallBounceTint = remember(editorialAccentHarmony.ambientGlowArgb, curatorialRetreat) {
+        MuseumWallLightingContract.computeWallPhotoBounceTint(
+            photoDominantArgb = editorialAccentHarmony.ambientGlowArgb,
+            hasPhoto = curatorialRetreat < 0.88f,
+            maxBounceRatio = (0.085f * (1f - curatorialRetreat).coerceIn(0f, 1f))
+                .coerceIn(0f, MuseumWallLightingContract.MAX_WALL_BOUNCE_RATIO),
+        )
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(EditorialPaperBlack)
-            .starlightHeadlinerBackground(
-                timeSeconds = timeSeconds,
-                tiltX = tiltX,
-                tiltY = tiltY,
-                dimAmount = (0.36f + curatorialRetreat * 0.42f + pullDismissFeedback.progress * 0.14f)
-                    .coerceIn(0f, 0.86f),
+            .museumMicroCementWallBackground(
+                gyroTiltX = tiltX,
+                gyroTiltY = tiltY,
+                swipeOffset = spreadParallax.artworkTranslationFraction.coerceIn(-1f, 1f),
+                photoBounceTint = detailWallBounceTint,
+                dimAmount = (0.28f + curatorialRetreat * 0.32f + pullDismissFeedback.progress * 0.12f)
+                    .coerceIn(0f, 0.65f),
+                spotlightIntensity = (0.92f - curatorialRetreat * 0.35f).coerceIn(0.45f, 1.0f),
+                isThermalGuard = !craftRenderBudget.enableGyroParallax,
             )
             .drawBehind {
                 if (curatorialRetreat < 0.88f) {

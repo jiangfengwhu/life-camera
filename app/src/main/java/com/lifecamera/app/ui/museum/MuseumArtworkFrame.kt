@@ -456,7 +456,14 @@ fun MuseumArtworkFrame(
     val matBevelLighting = MuseumLightingPhysicsContract.computeMatBevelLighting(
         lightVector = coupledLight,
     )
+    val wallShadowSpec = MuseumWallLightingContract.computeFrameWallShadowSpec(
+        gyroTiltX = tiltX,
+        gyroTiltY = tiltY,
+        cardRotationYDeg = cardRotationYDeg,
+        enableDynamicLight = enableDynamicLight,
+    )
     val latestMatBevelLighting by rememberUpdatedState(matBevelLighting)
+    val latestWallShadowSpec by rememberUpdatedState(wallShadowSpec)
     val effectiveLightX = coupledLight.lightX
     val effectiveLightY = coupledLight.lightY
 
@@ -500,132 +507,158 @@ fun MuseumArtworkFrame(
             .then(frameSharedModifier)
             .then(widthModifier)
             .aspectRatio(frameAspectRatio)
-            // 层 1 & 层 2A：置于外层无裁切画布的暗墙定向投射软影 + 实体 3D 外框厚度立面
-            .drawBehind {
+            // 层 1 & 层 2A：置于外层无裁切画布的微水泥展墙双层物理投影（drawWithCache 零每帧分配）+ 实体 3D 外框厚度立面
+            .drawWithCache {
                 val w = size.width
                 val h = size.height
-                val shadowShiftX = (2.5f - effectiveLightX * 9.0f).dp.toPx()
-                val shadowShiftY = (16f + effectiveLightY * 5.0f).dp.toPx()
+                val ambientRx = (w * 0.68f).coerceAtLeast(1f)
+                val ambientRy = (h * 0.66f).coerceAtLeast(1f)
+                val ambientScaleY = ambientRy / ambientRx
+                // 缓存大范围椭圆环境柔影画刷，避免每帧重复构造 Gradient 着色器
+                val cachedAmbientBrush = Brush.radialGradient(
+                    colorStops = ambientShadowStops,
+                    center = Offset.Zero,
+                    radius = ambientRx,
+                )
+                val cachedCastBaseColor = Color(0xFF060709)
+                val cachedAoColor = Color(0xFF020204)
+                val cachedExtrudeEdgeColor = Color.Black.copy(alpha = 0.64f)
+                val cachedExtrudeEdgeStroke = 0.9.dp.toPx()
+                val cachedRarityGlowPad = 24.dp.toPx()
+                val cachedRarityGlowCorner = CornerRadius(24.dp.toPx(), 24.dp.toPx())
 
-                // 1A. 暗墙底部与侧向大范围椭圆径向高斯羽化环境软影（0.94f 处完全归零透明）
-                val ambientCx = w * 0.5f + shadowShiftX * 0.72f
-                val ambientCy = h * 0.57f + shadowShiftY * 0.86f
-                val ambientRx = (w * 0.70f).coerceAtLeast(1f)
-                val ambientRy = (h * 0.68f).coerceAtLeast(1f)
-                withTransform({
-                    translate(left = ambientCx, top = ambientCy)
-                    scale(scaleX = 1f, scaleY = ambientRy / ambientRx, pivot = Offset.Zero)
-                }) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colorStops = ambientShadowStops,
-                            center = Offset.Zero,
+                onDrawBehind {
+                    val shadowSpec = latestWallShadowSpec
+                    val castShiftX = shadowSpec.castOffsetXDp.dp.toPx()
+                    val castShiftY = shadowSpec.castOffsetYDp.dp.toPx()
+                    val castSpreadX = shadowSpec.castSpreadXDp.dp.toPx()
+                    val castSpreadY = shadowSpec.castSpreadYDp.dp.toPx()
+                    val aoShiftX = shadowSpec.aoOffsetXDp.dp.toPx()
+                    val aoShiftY = shadowSpec.aoOffsetYDp.dp.toPx()
+                    val aoSpread = shadowSpec.aoSpreadDp.dp.toPx()
+                    val aoCornerPx = shadowSpec.aoCornerRadiusDp.dp.toPx()
+                    val castCornerBasePx = shadowSpec.castCornerRadiusDp.dp.toPx()
+
+                    // 1A. 随顶部轨道射灯与陀螺仪倾角偏移的大范围椭圆柔焦投射影（0.94f 处完全透明）
+                    val ambientCx = w * 0.5f + castShiftX * 0.78f
+                    val ambientCy = h * 0.55f + castShiftY * 0.92f
+                    withTransform({
+                        translate(left = ambientCx, top = ambientCy)
+                        scale(scaleX = 1f, scaleY = ambientScaleY, pivot = Offset.Zero)
+                    }) {
+                        drawCircle(
+                            brush = cachedAmbientBrush,
                             radius = ambientRx,
-                        ),
-                        radius = ambientRx,
-                        center = Offset.Zero,
-                    )
-                }
-
-                // 1B. 多层次二次平滑衰减的定向漫反射墙面投影（营造实体画框离墙悬浮厚度感）
-                val softLayers = 7
-                for (layer in softLayers downTo 1) {
-                    val t = layer / softLayers.toFloat()
-                    val spreadX = t * 20.dp.toPx()
-                    val spreadY = t * 24.dp.toPx()
-                    val falloff = (1f - t) * (1f - t)
-                    val alpha = (0.015f + falloff * 0.11f).coerceIn(0f, 0.135f)
-                    val corner = (4f + t * 16f).dp.toPx()
-                    drawRoundRect(
-                        color = Color(0xFF010103).copy(alpha = alpha),
-                        topLeft = Offset(
-                            x = shadowShiftX * t - spreadX * 0.40f,
-                            y = shadowShiftY * t - spreadY * 0.14f,
-                        ),
-                        size = Size(w + spreadX * 0.82f, h + spreadY * 0.62f),
-                        cornerRadius = CornerRadius(corner, corner),
-                    )
-                }
-
-                // 1C. 紧贴画框四周背缘的纯黑环境光遮蔽接触影（AO）
-                drawRoundRect(
-                    color = Color(0xFF000000).copy(alpha = 0.78f),
-                    topLeft = Offset(-1.5.dp.toPx(), 4.5.dp.toPx()),
-                    size = Size(w + 5.5.dp.toPx(), h + 6.5.dp.toPx()),
-                    cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
-                )
-
-                // 2A. 实体 3D 外框厚度立面（右侧与底侧物理厚边挤压，随耦合主光与陀螺仪微调透视露边，复用 Path 零每帧分配）
-                val extrudeRight = (3.6f - effectiveLightX * 1.1f).coerceIn(2.0f, 5.2f).dp.toPx()
-                val extrudeBottom = (4.4f + effectiveLightY * 1.0f).coerceIn(2.8f, 6.0f).dp.toPx()
-                rightThicknessPath.reset()
-                rightThicknessPath.moveTo(w, 0f)
-                rightThicknessPath.lineTo(w + extrudeRight, extrudeBottom * 0.72f)
-                rightThicknessPath.lineTo(w + extrudeRight, h + extrudeBottom)
-                rightThicknessPath.lineTo(w, h)
-                rightThicknessPath.close()
-                drawPath(
-                    path = rightThicknessPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            animatedShadeFace,
-                            animatedSideWall,
-                            Color(0xFF050507),
-                        ),
-                        startY = 0f,
-                        endY = h + extrudeBottom,
-                    ),
-                )
-                bottomThicknessPath.reset()
-                bottomThicknessPath.moveTo(0f, h)
-                bottomThicknessPath.lineTo(w, h)
-                bottomThicknessPath.lineTo(w + extrudeRight, h + extrudeBottom)
-                bottomThicknessPath.lineTo(extrudeRight * 0.72f, h + extrudeBottom)
-                bottomThicknessPath.close()
-                drawPath(
-                    path = bottomThicknessPath,
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            animatedSideWall,
-                            Color(0xFF070709),
-                            Color(0xFF030305),
-                        ),
-                        startX = 0f,
-                        endX = w + extrudeRight,
-                    ),
-                )
-                // 外框右下厚边折角微棱线
-                drawLine(
-                    color = Color.Black.copy(alpha = 0.62f),
-                    start = Offset(w, h),
-                    end = Offset(w + extrudeRight, h + extrudeBottom),
-                    strokeWidth = 0.9.dp.toPx(),
-                )
-
-                // 7 级稀有度画框背后极弱环境漫反射（神器 <= 0.12 / 史诗 <= 0.15 / 传说与神话 <= 0.17，零喧宾夺主）
-                if (animatedRarityGlowAlpha > 0.005f) {
-                    val rarityGlowPad = 24.dp.toPx()
-                    val cycleSec = resolvedRarity?.sweepCycleSeconds ?: 0f
-                    val breath = if (cycleSec > 0f) {
-                        0.84f + 0.16f * sin((developTimeSeconds / cycleSec) * (2.0 * PI)).toFloat()
-                    } else {
-                        1f
+                            center = Offset.Zero,
+                        )
                     }
-                    val effectiveGlow = (animatedRarityGlowAlpha * breath).coerceAtMost(0.17f)
-                    drawRoundRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                animatedRarityPrimary.copy(alpha = effectiveGlow),
-                                animatedRaritySecondary.copy(alpha = effectiveGlow * 0.45f),
-                                Color.Transparent,
+
+                    // 1B. 多层次二次平滑衰减的顶部射灯向下柔焦投射影（呈现真实美术馆挂画墙面投影）
+                    val softLayers = shadowSpec.castSoftLayers.coerceAtLeast(1)
+                    val layerAlphaScale = (shadowSpec.castAlpha / 0.34f).coerceIn(0.65f, 1.35f)
+                    for (layer in softLayers downTo 1) {
+                        val t = layer / softLayers.toFloat()
+                        val spreadX = t * castSpreadX
+                        val spreadY = t * castSpreadY
+                        val falloff = (1f - t) * (1f - t)
+                        val alpha = ((0.014f + falloff * 0.115f) * layerAlphaScale).coerceIn(0f, 0.16f)
+                        val corner = castCornerBasePx * (0.5f + t * 1.35f)
+                        drawRoundRect(
+                            color = cachedCastBaseColor.copy(alpha = alpha),
+                            topLeft = Offset(
+                                x = castShiftX * t - spreadX * 0.42f,
+                                y = castShiftY * t - spreadY * 0.12f,
                             ),
-                            center = Offset(w * 0.5f, h * 0.52f),
-                            radius = maxOf(w, h) * 0.72f,
+                            size = Size(w + spreadX * 0.84f, h + spreadY * 0.60f),
+                            cornerRadius = CornerRadius(corner, corner),
+                        )
+                    }
+
+                    // 1C. 紧贴画框四边与底缘的深邃短距贴墙 AO 接触影（消除任何“悬空感”）
+                    drawRoundRect(
+                        color = cachedAoColor.copy(alpha = shadowSpec.aoAlpha),
+                        topLeft = Offset(
+                            x = aoShiftX - aoSpread * 0.46f,
+                            y = aoShiftY - aoSpread * 0.22f,
                         ),
-                        topLeft = Offset(-rarityGlowPad, -rarityGlowPad),
-                        size = Size(w + rarityGlowPad * 2f, h + rarityGlowPad * 2f),
-                        cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
+                        size = Size(
+                            width = w + aoSpread * 0.96f,
+                            height = h + aoSpread * 0.92f,
+                        ),
+                        cornerRadius = CornerRadius(aoCornerPx, aoCornerPx),
                     )
+
+                    // 2A. 实体 3D 外框厚度立面（右侧与底侧物理厚边挤压，随耦合主光与陀螺仪微调透视露边，复用 Path 零每帧分配）
+                    val extrudeRight = (3.6f - effectiveLightX * 1.1f).coerceIn(2.0f, 5.2f).dp.toPx()
+                    val extrudeBottom = (4.4f + effectiveLightY * 1.0f).coerceIn(2.8f, 6.0f).dp.toPx()
+                    rightThicknessPath.reset()
+                    rightThicknessPath.moveTo(w, 0f)
+                    rightThicknessPath.lineTo(w + extrudeRight, extrudeBottom * 0.72f)
+                    rightThicknessPath.lineTo(w + extrudeRight, h + extrudeBottom)
+                    rightThicknessPath.lineTo(w, h)
+                    rightThicknessPath.close()
+                    drawPath(
+                        path = rightThicknessPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                animatedShadeFace,
+                                animatedSideWall,
+                                Color(0xFF050507),
+                            ),
+                            startY = 0f,
+                            endY = h + extrudeBottom,
+                        ),
+                    )
+                    bottomThicknessPath.reset()
+                    bottomThicknessPath.moveTo(0f, h)
+                    bottomThicknessPath.lineTo(w, h)
+                    bottomThicknessPath.lineTo(w + extrudeRight, h + extrudeBottom)
+                    bottomThicknessPath.lineTo(extrudeRight * 0.72f, h + extrudeBottom)
+                    bottomThicknessPath.close()
+                    drawPath(
+                        path = bottomThicknessPath,
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                animatedSideWall,
+                                Color(0xFF070709),
+                                Color(0xFF030305),
+                            ),
+                            startX = 0f,
+                            endX = w + extrudeRight,
+                        ),
+                    )
+                    // 外框右下厚边折角微棱线
+                    drawLine(
+                        color = cachedExtrudeEdgeColor,
+                        start = Offset(w, h),
+                        end = Offset(w + extrudeRight, h + extrudeBottom),
+                        strokeWidth = cachedExtrudeEdgeStroke,
+                    )
+
+                    // 7 级稀有度画框背后极弱环境漫反射（神器 <= 0.12 / 史诗 <= 0.15 / 传说与神话 <= 0.17，零喧宾夺主）
+                    if (animatedRarityGlowAlpha > 0.005f) {
+                        val cycleSec = resolvedRarity?.sweepCycleSeconds ?: 0f
+                        val breath = if (cycleSec > 0f) {
+                            0.84f + 0.16f * sin((developTimeSeconds / cycleSec) * (2.0 * PI)).toFloat()
+                        } else {
+                            1f
+                        }
+                        val effectiveGlow = (animatedRarityGlowAlpha * breath).coerceAtMost(0.17f)
+                        drawRoundRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    animatedRarityPrimary.copy(alpha = effectiveGlow),
+                                    animatedRaritySecondary.copy(alpha = effectiveGlow * 0.45f),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(w * 0.5f, h * 0.52f),
+                                radius = maxOf(w, h) * 0.72f,
+                            ),
+                            topLeft = Offset(-cachedRarityGlowPad, -cachedRarityGlowPad),
+                            size = Size(w + cachedRarityGlowPad * 2f, h + cachedRarityGlowPad * 2f),
+                            cornerRadius = cachedRarityGlowCorner,
+                        )
+                    }
                 }
             }
             .graphicsLayer {

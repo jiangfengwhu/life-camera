@@ -246,10 +246,10 @@ class AmbientAuraInterpolationContractTest {
             gallerySrc.contains("AmbientAuraInterpolationContract.blendDeckAura("),
         )
         assertTrue(
-            "MuseumGalleryScreen 必须将三点 OKLab 插值色传入 photoAmbientAuraOverlay",
-            gallerySrc.contains("primaryColor = blendedAuraFrame.palette.primaryColor") &&
-                gallerySrc.contains("secondaryColor = blendedAuraFrame.palette.secondaryColor") &&
-                gallerySrc.contains("accentColor = blendedAuraFrame.palette.accentColor"),
+            "MuseumGalleryScreen 必须将 OKLab 插值主色传入 MuseumWallLightingContract.computeWallPhotoBounceTint 与 museumMicroCementWallBackground",
+            gallerySrc.contains("blendedAuraFrame.palette.primaryArgb") &&
+                gallerySrc.contains("MuseumWallLightingContract.computeWallPhotoBounceTint(") &&
+                gallerySrc.contains(".museumMicroCementWallBackground("),
         )
         assertFalse("严禁使用 fadeIn(", gallerySrc.contains("fadeIn("))
         assertFalse("严禁使用 fadeOut(", gallerySrc.contains("fadeOut("))
