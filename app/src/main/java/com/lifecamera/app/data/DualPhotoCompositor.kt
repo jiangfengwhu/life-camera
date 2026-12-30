@@ -18,10 +18,13 @@ import com.lifecamera.app.camera.ViewfinderAspectContract
 import com.lifecamera.app.camera.ViewfinderCropRect
 import com.lifecamera.app.ui.camera.DualCameraContract
 import com.lifecamera.app.ui.camera.DualLayoutShape
+import com.lifecamera.app.ui.camera.DualPipPhysicsContract
 import com.lifecamera.app.ui.camera.DualViewportRect
 import com.lifecamera.app.ui.camera.FilmColorScienceContract
 import com.lifecamera.app.ui.camera.FilmStyle
 import com.lifecamera.app.ui.camera.PipAnchor
+import com.lifecamera.app.ui.camera.PipCorner
+import com.lifecamera.app.ui.camera.PipNormalizedCorner
 import java.io.File
 import kotlin.math.max
 import kotlin.math.min
@@ -75,6 +78,8 @@ data class DualCompositeLayout(
     val splitSecondaryRect: DualViewportRect?,
     val splitDividerRect: DualViewportRect?,
     val opticalMetrics: DualOpticalFrameMetrics,
+    val pipCorner: PipCorner = PipCorner.fromPipAnchor(anchor),
+    val normalizedPipCorner: PipNormalizedCorner = DualPipPhysicsContract.computeNormalizedCorner(pipCorner),
 )
 
 /**
@@ -145,6 +150,7 @@ object DualCompositeGeometryContract {
         anchor: PipAnchor,
         targetAspectRatio: Float? = null,
         maxLongEdge: Int = DualPhotoCompositorContract.MAX_OUTPUT_LONG_EDGE,
+        pipCorner: PipCorner = PipCorner.fromPipAnchor(anchor),
     ): DualCompositeLayout {
         val safeW = primaryWidth.coerceAtLeast(1)
         val safeH = primaryHeight.coerceAtLeast(1)
@@ -165,7 +171,8 @@ object DualCompositeGeometryContract {
             outputHeight = outH,
             primaryCropRect = primaryCrop,
             shape = shape,
-            anchor = anchor,
+            anchor = pipCorner.toPipAnchor(),
+            pipCorner = pipCorner,
         )
     }
 
@@ -177,6 +184,7 @@ object DualCompositeGeometryContract {
         outputHeight: Int,
         shape: DualLayoutShape,
         anchor: PipAnchor,
+        pipCorner: PipCorner = PipCorner.fromPipAnchor(anchor),
     ): DualCompositeLayout {
         val safeW = outputWidth.coerceAtLeast(1)
         val safeH = outputHeight.coerceAtLeast(1)
@@ -186,7 +194,8 @@ object DualCompositeGeometryContract {
             outputHeight = safeH,
             primaryCropRect = crop,
             shape = shape,
-            anchor = anchor,
+            anchor = pipCorner.toPipAnchor(),
+            pipCorner = pipCorner,
         )
     }
 
@@ -217,10 +226,12 @@ object DualCompositeGeometryContract {
         primaryCropRect: ViewfinderCropRect,
         shape: DualLayoutShape,
         anchor: PipAnchor,
+        pipCorner: PipCorner = PipCorner.fromPipAnchor(anchor),
     ): DualCompositeLayout {
         val optical = computeOpticalFrameMetrics(outputWidth, outputHeight)
         val outWf = outputWidth.toFloat()
         val outHf = outputHeight.toFloat()
+        val normalizedCorner = DualPipPhysicsContract.computeNormalizedCorner(pipCorner)
 
         return if (shape.isSplit) {
             val (firstRect, secondRect) = DualCameraContract.computeSplitRects(
@@ -256,21 +267,45 @@ object DualCompositeGeometryContract {
                 splitSecondaryRect = secondRect,
                 splitDividerRect = dividerRect,
                 opticalMetrics = optical,
+                pipCorner = pipCorner,
+                normalizedPipCorner = normalizedCorner,
             )
         } else {
             val safeSide = outWf * DualPhotoCompositorContract.PIP_SAFE_SIDE_RATIO
             val safeTop = outHf * DualPhotoCompositorContract.PIP_SAFE_TOP_RATIO
             val safeBottom = outHf * DualPhotoCompositorContract.PIP_SAFE_BOTTOM_RATIO
-            val pipRect = DualCameraContract.computePipRect(
+            val targetGeometry = DualPipPhysicsContract.resolveShapeGeometry(
                 shape = shape,
-                anchor = anchor,
-                containerWidth = outWf,
-                containerHeight = outHf,
-                safeTop = safeTop,
-                safeBottom = safeBottom,
-                safeSide = safeSide,
+                containerAspectRatio = outWf / outHf.coerceAtLeast(1f),
             )
-            val cornerRadius = min(pipRect.width, pipRect.height) * shape.pipCornerRatio
+            val usableW = (outWf - safeSide * 2f).coerceAtLeast(24f)
+            val usableH = (outHf - safeTop - safeBottom).coerceAtLeast(24f)
+            var pipW = (outWf * targetGeometry.widthFraction).coerceAtMost(usableW * DualPipPhysicsContract.MAX_PIP_AXIS_FRACTION)
+            var pipH = pipW / shape.pipAspectRatio.coerceAtLeast(0.1f)
+            val maxPipH = usableH * DualPipPhysicsContract.MAX_PIP_AXIS_FRACTION
+            if (pipH > maxPipH) {
+                pipH = maxPipH
+                pipW = pipH * shape.pipAspectRatio
+            }
+            pipW = pipW.coerceAtLeast(20f)
+            pipH = pipH.coerceAtLeast(20f)
+
+            val pipBounds = DualPipPhysicsContract.computePipBounds(
+                containerWidthPx = outWf,
+                containerHeightPx = outHf,
+                pipWidthPx = pipW,
+                pipHeightPx = pipH,
+                safeStartPx = safeSide,
+                safeEndPx = safeSide,
+                safeTopPx = safeTop,
+                safeBottomPx = safeBottom,
+            )
+            val (pipLeft, pipTop) = DualPipPhysicsContract.computeCornerPosition(
+                corner = pipCorner,
+                bounds = pipBounds,
+            )
+            val pipRect = DualViewportRect(left = pipLeft, top = pipTop, width = pipW, height = pipH)
+            val cornerRadius = min(pipRect.width, pipRect.height) * targetGeometry.cornerRadiusFraction
             DualCompositeLayout(
                 outputWidth = outputWidth,
                 outputHeight = outputHeight,
@@ -283,6 +318,8 @@ object DualCompositeGeometryContract {
                 splitSecondaryRect = null,
                 splitDividerRect = null,
                 opticalMetrics = optical,
+                pipCorner = pipCorner,
+                normalizedPipCorner = normalizedCorner,
             )
         }
     }
@@ -394,6 +431,7 @@ object DualPhotoCompositor {
         timestampMillis: Long = System.currentTimeMillis(),
         targetAspectRatio: Float? = null,
         filmStyle: FilmStyle? = null,
+        pipCorner: PipCorner = PipCorner.fromPipAnchor(anchor),
     ): File? {
         // 先提取主图完整 EXIF（包含焦距/光圈/ISO/快门/机身/镜头/时间/GPS）
         val sourceExifAttributes = PhotoStorage.readPreservedExifAttributes(primaryFile)
@@ -425,11 +463,12 @@ object DualPhotoCompositor {
                 primary = primaryBitmap,
                 secondary = secondaryBitmap,
                 shape = shape,
-                anchor = anchor,
+                anchor = pipCorner.toPipAnchor(),
                 mirrorPrimary = DualPhotoCompositorContract.shouldMirrorHorizontally(primaryIsFront),
                 mirrorSecondary = effectiveSecondaryMirror,
                 targetAspectRatio = targetAspectRatio,
                 filmStyle = filmStyle,
+                pipCorner = pipCorner,
             )
         } catch (_: Throwable) {
             composed?.let { if (!it.isRecycled) it.recycle() }
@@ -483,13 +522,15 @@ object DualPhotoCompositor {
         mirrorSecondary: Boolean,
         targetAspectRatio: Float? = null,
         filmStyle: FilmStyle? = null,
+        pipCorner: PipCorner = PipCorner.fromPipAnchor(anchor),
     ): Bitmap {
         val layout = DualCompositeGeometryContract.computeLayout(
             primaryWidth = primary.width,
             primaryHeight = primary.height,
             shape = shape,
-            anchor = anchor,
+            anchor = pipCorner.toPipAnchor(),
             targetAspectRatio = targetAspectRatio,
+            pipCorner = pipCorner,
         )
         val outW = layout.outputWidth
         val outH = layout.outputHeight
