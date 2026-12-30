@@ -33,10 +33,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -44,6 +46,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -57,6 +60,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,6 +85,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -96,6 +101,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -127,7 +133,10 @@ import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.ui.theme.MuseumTypographyTokens
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * 暗房接触印相抽屉（Darkroom Contact Sheet Drawer）物理弹簧与两段展开契约（支持 JVM 单测校验）：
@@ -359,6 +368,11 @@ private val BatchFloatingCapsuleBg = Color(0xFF12141B).copy(alpha = 0.96f)
 private val BatchFloatingCapsuleRim = ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.44f)
 private val BatchProgressTrackBg = Color(0xFF232632)
 private val BatchSelectionSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 460f)
+private val DateScrubberSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 480f)
+private val DateScrubberThumbIdleColor = Color(0xFFD2D8E6).copy(alpha = 0.72f)
+private val DateScrubberThumbActiveColor = ContrastTypographyContract.BrassPlaqueText
+private val DateScrubberCapsuleBg = Color(DarkroomDateScrubberContract.CAPSULE_SURFACE_ARGB).copy(alpha = 0.96f)
+private val DateScrubberCapsuleRim = ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.48f)
 
 private fun selectionIdOf(photo: LocalAlbumPhoto): String =
     if (photo.mediaId > 0L) photo.mediaId.toString() else photo.contentUri
@@ -600,6 +614,20 @@ fun DarkroomContactSheetDrawer(
         DarkroomBucketContract.filterPhotosByBucket(photos, activeBucketId)
     }
     val dateGroups = remember(filteredPhotos) { ContactSheetContract.groupByDate(filteredPhotos) }
+    val gridItemTimestampsEpochSec = remember(dateGroups) {
+        val list = ArrayList<Long>(filteredPhotos.size + dateGroups.size)
+        for (group in dateGroups) {
+            val headerEpochSec = (group.photos.firstOrNull()?.dateTakenMillis ?: 0L) / 1000L
+            list.add(headerEpochSec)
+            for (photo in group.photos) {
+                list.add(photo.dateTakenMillis / 1000L)
+            }
+        }
+        list
+    }
+    val dateAnchors = remember(gridItemTimestampsEpochSec) {
+        DarkroomDateScrubberContract.buildDateAnchors(gridItemTimestampsEpochSec)
+    }
     val thumbnailDecodeSize = remember(configuration.screenWidthDp, density.density, columnCount) {
         DarkroomBucketContract.computeThumbnailDecodeSize(
             screenWidthDp = configuration.screenWidthDp.toFloat(),
@@ -1048,6 +1076,22 @@ fun DarkroomContactSheetDrawer(
                                     start = gridStartDp.dp,
                                     end = gridEndDp.dp,
                                     bottom = floatingCapsuleBottomDp.dp,
+                                ),
+                        )
+
+                        // 大库右侧极简物理日期快速滑条与深黑磨砂月份胶囊（小库完全隐藏，静止 1200ms 自动收隐）
+                        DarkroomDateScrubberOverlay(
+                            gridState = gridState,
+                            totalPhotosCount = filteredPhotos.size,
+                            totalGridItems = gridItemTimestampsEpochSec.size,
+                            dateAnchors = dateAnchors,
+                            tactile = tactile,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .fillMaxHeight()
+                                .padding(
+                                    top = 8.dp,
+                                    bottom = if (showFloatingBatchBar) 92.dp else 20.dp,
                                 ),
                         )
                     }
@@ -2027,6 +2071,264 @@ private fun DarkroomBatchActionCapsule(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * 暗房底片库右侧极简物理日期快速滑条与悬浮深黑磨砂月份胶囊：
+ * - 仅在 [DarkroomDateScrubberContract.shouldShowDateScrubber] 为真且发生网格滚动或拖拽时弹簧滑入；
+ * - 静止 1200ms 后平滑收隐至右缘，小库彻底不占位；
+ * - `>= 48.dp` 隐形触控热区仅随 `3.dp × 36.dp` 金属微滑块纵向定位，绝不遮挡底片缩略图与右上角多选序号圆标；
+ * - 拖拽时严格消费纵向手势，不与 [DarkroomNestedScrollContract] 抽屉上推收起冲突；
+ * - 跨月瞬间通过 [DarkroomDateScrubberContract.hasMonthBoundaryCrossed] 精准触发一次机械棘轮微震。
+ */
+@Composable
+private fun DarkroomDateScrubberOverlay(
+    gridState: LazyGridState,
+    totalPhotosCount: Int,
+    totalGridItems: Int,
+    dateAnchors: List<DarkroomDateAnchor>,
+    tactile: TactileEngine,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+
+    val visiblePhotoCount by remember(gridState) {
+        derivedStateOf {
+            gridState.layoutInfo.visibleItemsInfo.count {
+                it.contentType == ContactSheetItemContentType.PHOTO_TILE
+            }
+        }
+    }
+    val visibleGridItemCount by remember(gridState) {
+        derivedStateOf { gridState.layoutInfo.visibleItemsInfo.size }
+    }
+    val isEligible = remember(totalPhotosCount, visiblePhotoCount, dateAnchors) {
+        dateAnchors.isNotEmpty() &&
+            DarkroomDateScrubberContract.shouldShowDateScrubber(
+                totalItems = totalPhotosCount,
+                visibleItemCount = visiblePhotoCount,
+            )
+    }
+
+    var isDraggingScrubber by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
+    var scrubberVisible by remember { mutableStateOf(false) }
+    var trackHeightPx by remember { mutableFloatStateOf(0f) }
+
+    val isGridScrolling by remember(gridState) {
+        derivedStateOf { gridState.isScrollInProgress }
+    }
+
+    LaunchedEffect(isEligible, isGridScrolling, isDraggingScrubber) {
+        if (!isEligible) {
+            isDraggingScrubber = false
+            scrubberVisible = false
+            return@LaunchedEffect
+        }
+        if (isGridScrolling || isDraggingScrubber) {
+            scrubberVisible = true
+        } else if (scrubberVisible) {
+            delay(DarkroomDateScrubberContract.AUTO_HIDE_DELAY_MS)
+            scrubberVisible = false
+        }
+    }
+
+    val syncedFraction by remember(gridState, totalGridItems) {
+        derivedStateOf {
+            DarkroomDateScrubberContract.computeThumbFraction(
+                firstVisibleIndex = gridState.firstVisibleItemIndex,
+                totalItems = totalGridItems,
+                visibleItemCount = visibleGridItemCount,
+            )
+        }
+    }
+    val activeFraction = if (isDraggingScrubber) dragFraction else syncedFraction
+    val activeItemIndex = if (isDraggingScrubber) {
+        DarkroomDateScrubberContract.resolveTargetIndexFromFraction(dragFraction, totalGridItems)
+    } else {
+        gridState.firstVisibleItemIndex
+    }
+    val activeDateLabel = remember(activeItemIndex, dateAnchors) {
+        DarkroomDateScrubberContract.resolveDateLabelForIndex(activeItemIndex, dateAnchors)
+    }
+
+    val scrubberReveal by animateFloatAsState(
+        targetValue = if (isEligible && (scrubberVisible || isDraggingScrubber)) 1f else 0f,
+        animationSpec = DateScrubberSpring,
+        label = "darkroom_date_scrubber_reveal",
+    )
+    val capsuleReveal by animateFloatAsState(
+        targetValue = if (isEligible && isDraggingScrubber && activeDateLabel.isNotEmpty()) 1f else 0f,
+        animationSpec = DateScrubberSpring,
+        label = "darkroom_date_capsule_reveal",
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = if (isDraggingScrubber) DateScrubberThumbActiveColor else DateScrubberThumbIdleColor,
+        animationSpec = BucketColorSpring,
+        label = "darkroom_date_scrubber_thumb_color",
+    )
+
+    if (!isEligible && scrubberReveal <= 0.01f) return
+
+    val touchHotzoneWidthDp = DarkroomDateScrubberContract.TOUCH_TARGET_MIN_DP.dp
+    val touchHotzoneHeightDp = 56.dp
+    val touchHotzoneHeightPx = with(density) { touchHotzoneHeightDp.toPx() }
+    val capsuleEstimatedHeightPx = with(density) { 34.dp.toPx() }
+    val maxThumbTravelPx = (trackHeightPx - touchHotzoneHeightPx).coerceAtLeast(1f)
+    val thumbTopPx = (activeFraction.coerceIn(0f, 1f) * maxThumbTravelPx).roundToInt()
+    val maxCapsuleTopPx = (trackHeightPx - capsuleEstimatedHeightPx).coerceAtLeast(0f)
+    val capsuleTopPx = (thumbTopPx + (touchHotzoneHeightPx - capsuleEstimatedHeightPx) * 0.5f)
+        .coerceIn(0f, maxCapsuleTopPx)
+        .roundToInt()
+
+    val latestTotalGridItems by rememberUpdatedState(totalGridItems)
+    val latestDateAnchors by rememberUpdatedState(dateAnchors)
+    val latestMaxThumbTravelPx by rememberUpdatedState(maxThumbTravelPx)
+    val latestSyncedFraction by rememberUpdatedState(syncedFraction)
+    val latestActiveDateLabel by rememberUpdatedState(activeDateLabel)
+
+    val scrubberAccessibilityDesc = remember(activeDateLabel) {
+        DarkroomDateScrubberContract.formatAccessibilityDescription(activeDateLabel)
+    }
+
+    Box(
+        modifier = modifier
+            .onSizeChanged { trackHeightPx = it.height.toFloat() },
+    ) {
+        // 滑块左侧深黑磨砂月份胶囊（等宽 tnum 2026.12 + 0.5dp 暖金微描边 + WCAG AAA 对比度）
+        if (capsuleReveal > 0.01f && activeDateLabel.isNotEmpty()) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 20.dp)
+                    .offset { IntOffset(0, capsuleTopPx) }
+                    .graphicsLayer {
+                        val p = capsuleReveal.coerceIn(0f, 1f)
+                        alpha = p
+                        val s = 0.88f + 0.12f * p
+                        scaleX = s
+                        scaleY = s
+                        translationX = (1f - p) * 14.dp.toPx()
+                    }
+                    .clip(PillShape)
+                    .background(DateScrubberCapsuleBg)
+                    .border(0.5.dp, DateScrubberCapsuleRim, PillShape)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = activeDateLabel,
+                    color = ContrastTypographyContract.GalleryTextPrimary,
+                    style = TextStyle(
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.5.sp,
+                        letterSpacing = 0.9.sp,
+                        fontFeatureSettings = ContrastTypographyContract.TabularNumFeature,
+                    ),
+                )
+            }
+        }
+
+        // 右缘极简金属微滑块（>= 48.dp 隐形触控热区，静止收隐时不拦截右侧底片点击）
+        val isInteractive = isEligible && (scrubberVisible || isDraggingScrubber)
+        val thumbGestureModifier = if (isInteractive) {
+            Modifier.pointerInput(Unit) {
+                var currentDragY = 0f
+                var lastHapticMonthLabel: String? = null
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        isDraggingScrubber = true
+                        scrubberVisible = true
+                        val startFraction = latestSyncedFraction.coerceIn(0f, 1f)
+                        dragFraction = startFraction
+                        currentDragY = startFraction * latestMaxThumbTravelPx
+                        lastHapticMonthLabel = latestActiveDateLabel.ifEmpty { null }
+                    },
+                    onDragEnd = {
+                        isDraggingScrubber = false
+                        lastHapticMonthLabel = null
+                    },
+                    onDragCancel = {
+                        isDraggingScrubber = false
+                        lastHapticMonthLabel = null
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        val travel = latestMaxThumbTravelPx.coerceAtLeast(1f)
+                        currentDragY = (currentDragY + dragAmount).coerceIn(0f, travel)
+                        val nextFraction = (currentDragY / travel).coerceIn(0f, 1f)
+                        dragFraction = nextFraction
+
+                        val targetIndex = DarkroomDateScrubberContract.resolveTargetIndexFromFraction(
+                            fraction = nextFraction,
+                            totalItems = latestTotalGridItems,
+                        )
+                        scope.launch {
+                            gridState.scrollToItem(targetIndex)
+                        }
+
+                        val newLabel = DarkroomDateScrubberContract.resolveDateLabelForIndex(
+                            index = targetIndex,
+                            anchors = latestDateAnchors,
+                        )
+                        if (DarkroomDateScrubberContract.hasMonthBoundaryCrossed(lastHapticMonthLabel, newLabel)) {
+                            lastHapticMonthLabel = newLabel
+                            val normalizedVel = (abs(dragAmount) / 36f).coerceIn(0.18f, 0.85f)
+                            tactile.playKnurledWheelTick(normalizedVel)
+                        } else if (lastHapticMonthLabel == null && newLabel.isNotEmpty()) {
+                            lastHapticMonthLabel = newLabel
+                        }
+                    },
+                )
+            }
+        } else {
+            Modifier
+        }
+
+        Box(
+            contentAlignment = Alignment.CenterEnd,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset { IntOffset(0, thumbTopPx) }
+                .size(width = touchHotzoneWidthDp, height = touchHotzoneHeightDp)
+                .then(
+                    if (isInteractive) {
+                        Modifier.semantics(mergeDescendants = true) {
+                            contentDescription = scrubberAccessibilityDesc
+                            if (activeDateLabel.isNotEmpty()) {
+                                stateDescription = activeDateLabel
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .then(thumbGestureModifier)
+                .graphicsLayer {
+                    val p = scrubberReveal.coerceIn(0f, 1f)
+                    translationX = (1f - p) * 10.dp.toPx()
+                    alpha = p
+                },
+        ) {
+            // 3.dp × 36.dp 拉丝金属微滑块，紧贴右侧 12.dp 留白内缘，零遮挡照片内容
+            Box(
+                modifier = Modifier
+                    .padding(end = 3.dp)
+                    .size(
+                        width = DarkroomDateScrubberContract.THUMB_WIDTH_DP.dp,
+                        height = DarkroomDateScrubberContract.THUMB_HEIGHT_DP.dp,
+                    )
+                    .graphicsLayer {
+                        val activeScaleX = if (isDraggingScrubber) 1.32f else 1f
+                        scaleX = activeScaleX
+                    }
+                    .clip(PillShape)
+                    .background(thumbColor),
+            )
         }
     }
 }
