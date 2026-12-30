@@ -1877,12 +1877,159 @@ internal fun ProFloatingZoomCapsuleHud(
 }
 
 /**
+ * 转动珊瑚红手动对焦齿环时在取景器顶部浮现的 900ms 物理弹簧对焦距离微浮标（视觉与 EV / 焦段胶囊统一）：
+ * - 深黑磨砂底 + 珊瑚红/超焦距高对比描边 + `tnum` 等宽数字（`MF · 0.42m` / `MF · ∞`）；
+ * - 内置极细 `1.5dp` 光学景深区段线，实时反映微距窄景深与远景宽景深；
+ * - 停止转动后柔和驻留 900ms，全程采用 `graphicsLayer` 纯缩放与位移物理弹簧进出场（严禁 `fadeIn`/`fadeOut`/`Crossfade`）。
+ */
+@Composable
+internal fun ProFloatingManualFocusCapsuleHud(
+    telemetry: FocusTelemetry,
+    progressProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val capsuleText = ManualFocusOpticsContract.formatCapsuleLabel(telemetry)
+    val (dofStart, dofEnd) = ManualFocusOpticsContract.computeDepthOfFieldBand(telemetry.normalizedPosition)
+    val accentColor = when {
+        telemetry.hyperfocalPulse -> Color(0xFFEAF0FA)
+        telemetry.zone == FocusZone.MACRO -> ProPalette.CoralFocusRing
+        else -> ProPalette.AmberGoldHud
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier
+            .graphicsLayer {
+                val p = progressProvider().coerceIn(0f, 1.08f)
+                val clamped = p.coerceIn(0f, 1f)
+                // 纯缩放/位移物理过渡：尾段自然收束至 0 比例彻底隐匿，严禁透明度渐隐
+                val tailCollapse = (clamped / 0.16f).coerceIn(0f, 1f)
+                val s = (0.74f + 0.26f * p) * tailCollapse
+                scaleX = s
+                scaleY = s
+                translationY = (1f - clamped) * -14.dp.toPx()
+            }
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color(0xFF06070A).copy(alpha = 0.94f))
+            .border(
+                width = 0.95.dp,
+                color = accentColor.copy(alpha = if (telemetry.hyperfocalPulse) 0.78f else 0.88f),
+                shape = RoundedCornerShape(999.dp),
+            )
+            .padding(horizontal = 13.dp, vertical = 6.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = telemetry.accessibilityLabel
+                stateDescription = telemetry.displayLabel
+            },
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(accentColor),
+            )
+            Text(
+                text = capsuleText,
+                color = ContrastTypographyContract.GalleryTextPrimary,
+                style = MuseumTypographyTokens.cameraCapsuleNumberStyle.copy(
+                    fontFeatureSettings = "tnum",
+                ),
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        Canvas(
+            modifier = Modifier
+                .size(width = 72.dp, height = ManualFocusOpticsContract.DOF_RULER_STROKE_DP.dp),
+        ) {
+            val h = size.height
+            val w = size.width.coerceAtLeast(1f)
+            val radius = h * 0.5f
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.20f),
+                cornerRadius = CornerRadius(radius, radius),
+            )
+            val bandLeft = (dofStart * w).coerceIn(0f, w)
+            val bandWidth = ((dofEnd - dofStart) * w).coerceAtLeast(h)
+            drawRoundRect(
+                color = accentColor,
+                topLeft = Offset(bandLeft, 0f),
+                size = Size(bandWidth.coerceAtMost(w - bandLeft), h),
+                cornerRadius = CornerRadius(radius, radius),
+            )
+        }
+    }
+}
+
+/**
+ * Pro 取景框底部极细 `1.5dp` 光学景深微标尺（对标 Halide Mark II 合焦景深标尺）：
+ * - 仅在 Pro 手动对焦活跃与 900ms 驻留期呈现，Pico 模式零侵入；
+ * - 全程 `graphicsLayer` 纯缩放位移驱动，零 `fadeIn`/`fadeOut`/`Crossfade`。
+ */
+@Composable
+internal fun ProManualFocusDofRulerBar(
+    telemetry: FocusTelemetry,
+    progressProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val (dofStart, dofEnd) = ManualFocusOpticsContract.computeDepthOfFieldBand(telemetry.normalizedPosition)
+    val accentColor = when {
+        telemetry.hyperfocalPulse -> Color(0xFFEAF0FA)
+        telemetry.zone == FocusZone.MACRO -> ProPalette.CoralFocusRing
+        else -> ProPalette.AmberGoldHud
+    }
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(ManualFocusOpticsContract.DOF_RULER_STROKE_DP.dp)
+            .graphicsLayer {
+                val p = progressProvider().coerceIn(0f, 1f)
+                val tailCollapse = (p / 0.16f).coerceIn(0f, 1f)
+                scaleX = (0.82f + 0.18f * p) * tailCollapse
+                scaleY = tailCollapse
+            },
+    ) {
+        val w = size.width.coerceAtLeast(1f)
+        val h = size.height
+        val radius = h * 0.5f
+        // 暗底轨道确保亮场景下依然清晰可辨
+        drawRoundRect(
+            color = Color(0xFF06070A).copy(alpha = 0.58f),
+            cornerRadius = CornerRadius(radius, radius),
+        )
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.22f),
+            cornerRadius = CornerRadius(radius, radius),
+        )
+        val bandLeft = (dofStart * w).coerceIn(0f, w)
+        val bandWidth = ((dofEnd - dofStart) * w).coerceAtLeast(h * 1.5f)
+        drawRoundRect(
+            color = accentColor.copy(alpha = 0.92f),
+            topLeft = Offset(bandLeft, 0f),
+            size = Size(bandWidth.coerceAtMost(w - bandLeft), h),
+            cornerRadius = CornerRadius(radius, radius),
+        )
+        val focusX = (telemetry.normalizedPosition * w).coerceIn(radius, (w - radius).coerceAtLeast(radius))
+        drawCircle(
+            color = Color.White,
+            radius = h * 0.9f,
+            center = Offset(focusX, h * 0.5f),
+        )
+    }
+}
+
+/**
  * 3D 珊瑚红手动对焦环（M 模式下点击取景器对焦区呼出，AGSL FocusGearRingShader 驱动）：
  * - 两段式 167ms 实体弹出：
- *   1. 0–67ms：顶弧刻度 `1.4m — ∞` 显现
+ *   1. 0–67ms：顶弧刻度 `0.15m — ∞` 显现
  *   2. 67–100ms：珊瑚红 `#F86E75` 圆环外扩至 0.96×（uToothExtrusion = 0.15f）
  *   3. 100–133ms：外沿 24 颗 3D 齿轮径向挤出（0.15f → 1.0f，FocusRingToothExtrudeSpring）并微过冲 1.02× 定格
- * - 支持环形拖拽旋转并联动 CameraX 对焦
+ * - 接入 `ManualFocusOpticsContract` 非线性屈光度遥测、微距/超焦距机械限位微震与对焦呼吸回调
  */
 @Composable
 internal fun ProManualFocusGearOverlay(
@@ -1894,6 +2041,8 @@ internal fun ProManualFocusGearOverlay(
     modifier: Modifier = Modifier,
     tiltX: Float = 0f,
     tiltY: Float = 0f,
+    minFocusDiopters: Float = ManualFocusOpticsContract.DEFAULT_MIN_FOCUS_DIOPTERS,
+    onFocusDragStateChanged: (isDragging: Boolean, normalizedDelta: Float) -> Unit = { _, _ -> },
 ) {
     val scope = rememberCoroutineScope()
     val scaleLabelAnim = remember { Animatable(0f) }
@@ -1901,9 +2050,22 @@ internal fun ProManualFocusGearOverlay(
     val toothExtrudeAnim = remember { Animatable(0f) }
     val ringAngleAnim = remember { Animatable(initialFocusNormalized * (4.0 * PI / 3.0).toFloat()) }
     var lastToothIndex by remember { mutableIntStateOf(0) }
-    var distanceLabel by remember {
-        mutableStateOf(FocusOpticalScaleContract.formatDistanceLabel(initialFocusNormalized))
+    var currentTelemetry by remember(minFocusDiopters) {
+        mutableStateOf(
+            ManualFocusOpticsContract.resolveFocusTelemetry(
+                normalized = initialFocusNormalized,
+                minFocusDiopters = minFocusDiopters,
+            ),
+        )
     }
+    var distanceLabel by remember(minFocusDiopters) {
+        mutableStateOf(
+            currentTelemetry.displayLabel.ifBlank {
+                FocusOpticalScaleContract.formatDistanceLabel(initialFocusNormalized)
+            },
+        )
+    }
+    val latestOnFocusDragStateChanged by rememberUpdatedState(onFocusDragStateChanged)
 
     // 零每帧分配缓存复用 RuntimeShader 与 ShaderBrush，API < 33 安全回退至原生 Canvas 绘制
     val shader = remember { FocusGearRingShader.createRuntimeShaderOrNull() }
@@ -1915,7 +2077,7 @@ internal fun ProManualFocusGearOverlay(
             ringScaleAnim.snapTo(0.2f)
             toothExtrudeAnim.snapTo(0.15f)
 
-            // 阶段 1（0–67ms）：顶弧刻度 1.4m — ∞ 显现
+            // 阶段 1（0–67ms）：顶弧刻度 0.15m — ∞ 显现
             scaleLabelAnim.animateTo(
                 1f,
                 tween(CameraMotionTokens.FOCUS_RING_SCALE_PHASE_MS.toInt(), easing = CameraMotionTokens.HudSnapInEasing),
@@ -1929,6 +2091,7 @@ internal fun ProManualFocusGearOverlay(
             ringScaleAnim.animateTo(1.02f, tween(CameraMotionTokens.FOCUS_RING_TOOTH_PHASE_MS.toInt(), easing = LinearEasing))
             ringScaleAnim.animateTo(1.0f, CameraMotionTokens.FocusRingScaleSpring)
         } else {
+            latestOnFocusDragStateChanged(false, 0f)
             launch { toothExtrudeAnim.animateTo(0f, tween(110)) }
             launch { scaleLabelAnim.animateTo(0f, tween(110)) }
             ringScaleAnim.animateTo(0f, tween(130, easing = CameraMotionTokens.HudFadeOutEasing))
@@ -1996,18 +2159,14 @@ internal fun ProManualFocusGearOverlay(
                 .size(132.dp)
                 .semantics(mergeDescendants = true) {
                     role = Role.Button
-                    contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
-                        controlName = "手动对焦环",
-                        stateLabel = "当前对焦距离",
-                        valueLabel = distanceLabel,
-                    )
+                    contentDescription = currentTelemetry.accessibilityLabel
                     stateDescription = distanceLabel
                     onClick(label = "收起手动对焦环") {
                         onDismiss()
                         true
                     }
                 }
-                .pointerInput(visible) {
+                .pointerInput(visible, minFocusDiopters) {
                     if (!visible) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -2015,36 +2174,59 @@ internal fun ProManualFocusGearOverlay(
                         val cy = size.height * 0.5f
                         var prevAngle = atan2(down.position.y - cy, down.position.x - cx)
                         var dragAngle = ringAngleAnim.value
+                        var prevNorm = CameraMotionTokens.focusAngleToDistanceNormalized(dragAngle)
+                        var prevTelemetry = currentTelemetry
                         var moved = false
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            val currAngle = atan2(change.position.y - cy, change.position.x - cx)
-                            var delta = currAngle - prevAngle
-                            if (delta > PI) delta -= (2.0 * PI).toFloat()
-                            if (delta < -PI) delta += (2.0 * PI).toFloat()
-                            if (abs(delta) > 0.004f) {
-                                moved = true
-                                change.consume()
-                                prevAngle = currAngle
-                                val maxSpan = (4.0 * PI / 3.0).toFloat()
-                                dragAngle = (dragAngle + delta).coerceIn(0f, maxSpan)
-                                val nextAngle = dragAngle
-                                scope.launch { ringAngleAnim.snapTo(nextAngle) }
-                                val norm = CameraMotionTokens.focusAngleToDistanceNormalized(nextAngle)
-                                distanceLabel = FocusOpticalScaleContract.formatDistanceLabel(norm)
-                                onFocusNormalizedChanged(norm)
-
-                                val toothIdx = (nextAngle / (2.0 * PI / 24.0)).roundToInt()
-                                if (toothIdx != lastToothIndex) {
-                                    lastToothIndex = toothIdx
-                                    val focusVelNorm = TactileAcousticContract.normalizeDragVelocity(
-                                        velocityMagnitude = delta * 60f,
-                                        referenceMax = 12f,
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                val currAngle = atan2(change.position.y - cy, change.position.x - cx)
+                                var delta = currAngle - prevAngle
+                                if (delta > PI) delta -= (2.0 * PI).toFloat()
+                                if (delta < -PI) delta += (2.0 * PI).toFloat()
+                                if (abs(delta) > 0.004f) {
+                                    moved = true
+                                    change.consume()
+                                    prevAngle = currAngle
+                                    val maxSpan = (4.0 * PI / 3.0).toFloat()
+                                    dragAngle = (dragAngle + delta).coerceIn(0f, maxSpan)
+                                    val nextAngle = dragAngle
+                                    scope.launch { ringAngleAnim.snapTo(nextAngle) }
+                                    val norm = CameraMotionTokens.focusAngleToDistanceNormalized(nextAngle)
+                                    val normDelta = norm - prevNorm
+                                    prevNorm = norm
+                                    val nextTelemetry = ManualFocusOpticsContract.resolveFocusTelemetry(
+                                        normalized = norm,
+                                        minFocusDiopters = minFocusDiopters,
                                     )
-                                    tactile.playKnurledWheelTick(focusVelNorm)
+                                    currentTelemetry = nextTelemetry
+                                    distanceLabel = nextTelemetry.displayLabel.ifBlank {
+                                        FocusOpticalScaleContract.formatDistanceLabel(norm)
+                                    }
+                                    onFocusNormalizedChanged(norm)
+                                    latestOnFocusDragStateChanged(true, normDelta)
+
+                                    if (ManualFocusOpticsContract.didCrossMechanicalDetent(prevTelemetry, nextTelemetry)) {
+                                        tactile.playMagneticCornerSnap()
+                                    } else {
+                                        val toothIdx = (nextAngle / (2.0 * PI / 24.0)).roundToInt()
+                                        if (toothIdx != lastToothIndex) {
+                                            lastToothIndex = toothIdx
+                                            val focusVelNorm = TactileAcousticContract.normalizeDragVelocity(
+                                                velocityMagnitude = delta * 60f,
+                                                referenceMax = 12f,
+                                            )
+                                            tactile.playKnurledWheelTick(focusVelNorm)
+                                        }
+                                    }
+                                    prevTelemetry = nextTelemetry
                                 }
+                            }
+                        } finally {
+                            if (moved) {
+                                latestOnFocusDragStateChanged(false, 0f)
                             }
                         }
                         if (!moved) {

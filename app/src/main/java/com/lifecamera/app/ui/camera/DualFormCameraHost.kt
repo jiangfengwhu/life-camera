@@ -189,21 +189,26 @@ fun DualFormCameraHost(
     var evAdjustGeneration by remember { mutableIntStateOf(0) }
     var manualFocusRingVisible by remember { mutableStateOf(false) }
 
-    // 瞬态 HUD 活跃状态（紫色风格滚轮 / 琥珀曝光滚轮 / 左侧变焦滑槽）
+    // 瞬态 HUD 活跃状态（紫色风格滚轮 / 琥珀曝光滚轮 / 左侧变焦滑槽 / 珊瑚红手动对焦环）
     var styleScrollActive by remember { mutableStateOf(false) }
     var exposureScrollActive by remember { mutableStateOf(false) }
     var zoomScrollActive by remember { mutableStateOf(false) }
+    var manualFocusDragActive by remember { mutableStateOf(false) }
     val styleHudAnim = remember { Animatable(0f) }
     val evHudAnim = remember { Animatable(0f) }
     val evCapsuleAnim = remember { Animatable(0f) }
     val zoomHudAnim = remember { Animatable(0f) }
     val zoomCapsuleAnim = remember { Animatable(0f) }
+    val manualFocusCapsuleAnim = remember { Animatable(0f) }
+    val focusBreathingScaleAnim = remember { Animatable(1f) }
     val gridDimAnim = remember { Animatable(1f) }
     var styleHideJob by remember { mutableStateOf<Job?>(null) }
     var evHideJob by remember { mutableStateOf<Job?>(null) }
     var evCapsuleHideJob by remember { mutableStateOf<Job?>(null) }
     var zoomHideJob by remember { mutableStateOf<Job?>(null) }
     var zoomCapsuleHideJob by remember { mutableStateOf<Job?>(null) }
+    var manualFocusCapsuleHideJob by remember { mutableStateOf<Job?>(null) }
+    var focusBreathingResetJob by remember { mutableStateOf<Job?>(null) }
 
     // 取景器机械黑幕、频闪、镜头光学微弹与橄榄闪光灯充能/放电状态
     val shutterCurtainAlpha = remember { Animatable(0f) }
@@ -391,6 +396,11 @@ fun DualFormCameraHost(
             }
         } else {
             manualFocusRingVisible = false
+            manualFocusDragActive = false
+            manualFocusCapsuleHideJob?.cancel()
+            focusBreathingResetJob?.cancel()
+            launch { manualFocusCapsuleAnim.animateTo(0f, tween(110)) }
+            launch { focusBreathingScaleAnim.animateTo(1f, tween(120)) }
             launch { seatBottomHudAnim.animateTo(0f, tween(140)) }
             launch { seatBottomSideAnim.animateTo(0f, tween(160)) }
             launch { seatAmberGlowAnim.animateTo(0f, tween(160)) }
@@ -592,7 +602,9 @@ fun DualFormCameraHost(
         evHideJob?.cancel()
         evCapsuleHideJob?.cancel()
         if (active) {
+            manualFocusCapsuleHideJob?.cancel()
             scope.launch {
+                launch { manualFocusCapsuleAnim.animateTo(0f, tween(90)) }
                 launch { evHudAnim.animateTo(1f, tween(50, easing = CameraMotionTokens.HudSnapInEasing)) }
                 launch { evCapsuleAnim.animateTo(1f, spring(dampingRatio = 0.74f, stiffness = 540f)) }
                 launch { amberChassisGlowAnim.animateTo(1.12f, tween(70, easing = CameraMotionTokens.HudSnapInEasing)) }
@@ -614,8 +626,10 @@ fun DualFormCameraHost(
     fun pulseEvCapsuleAfterStep() {
         evAdjustGeneration++
         if (!exposureScrollActive) {
+            manualFocusCapsuleHideJob?.cancel()
             evCapsuleHideJob?.cancel()
             evCapsuleHideJob = scope.launch {
+                launch { manualFocusCapsuleAnim.animateTo(0f, tween(90)) }
                 evCapsuleAnim.animateTo(1f, spring(dampingRatio = 0.74f, stiffness = 540f))
                 delay(ExposureCompensationContract.EV_CAPSULE_HOLD_AFTER_STOP_MS)
                 evCapsuleAnim.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
@@ -629,7 +643,9 @@ fun DualFormCameraHost(
         zoomHideJob?.cancel()
         zoomCapsuleHideJob?.cancel()
         if (active) {
+            manualFocusCapsuleHideJob?.cancel()
             scope.launch {
+                launch { manualFocusCapsuleAnim.animateTo(0f, tween(90)) }
                 launch { zoomHudAnim.animateTo(1f, tween(50, easing = CameraMotionTokens.HudSnapInEasing)) }
                 launch { zoomCapsuleAnim.animateTo(1f, tween(70, easing = CameraMotionTokens.HudSnapInEasing)) }
             }
@@ -654,8 +670,10 @@ fun DualFormCameraHost(
 
     // 点按切档时同步浮显焦段胶囊并柔和驻留 900ms，方便用户清晰确认当前焦段
     fun pulseZoomCapsuleAfterStep() {
+        manualFocusCapsuleHideJob?.cancel()
         zoomCapsuleHideJob?.cancel()
         zoomCapsuleHideJob = scope.launch {
+            launch { manualFocusCapsuleAnim.animateTo(0f, tween(90)) }
             zoomCapsuleAnim.animateTo(1f, tween(70, easing = CameraMotionTokens.HudSnapInEasing))
             delay(ProZoomSliderContract.ZOOM_CAPSULE_HOLD_AFTER_STOP_MS)
             zoomCapsuleAnim.animateTo(
@@ -665,6 +683,54 @@ fun DualFormCameraHost(
                     easing = CameraMotionTokens.HudFadeOutEasing,
                 ),
             )
+        }
+    }
+
+    // Pro 模式珊瑚红手动对焦齿环拖拽状态、极克制光学呼吸微缩放（1.0f..1.012f）与 900ms 对焦微浮标互斥联动
+    fun handleManualFocusDragStateChanged(isDragging: Boolean, normalizedDelta: Float) {
+        manualFocusDragActive = isDragging
+        manualFocusCapsuleHideJob?.cancel()
+        focusBreathingResetJob?.cancel()
+        if (isDragging) {
+            // 与 EV / 焦段浮标共享互斥防重叠
+            if (!exposureScrollActive) {
+                evCapsuleHideJob?.cancel()
+            }
+            if (!zoomScrollActive) {
+                zoomCapsuleHideJob?.cancel()
+            }
+            val targetBreathing = ManualFocusOpticsContract.computeFocusPullBreathingScale(
+                normalizedDelta = normalizedDelta,
+                isDragging = true,
+            )
+            scope.launch {
+                if (!exposureScrollActive) {
+                    launch { evCapsuleAnim.animateTo(0f, tween(90)) }
+                }
+                if (!zoomScrollActive) {
+                    launch { zoomCapsuleAnim.animateTo(0f, tween(90)) }
+                }
+                launch {
+                    focusBreathingScaleAnim.animateTo(
+                        targetBreathing,
+                        tween(60, easing = CameraMotionTokens.HudSnapInEasing),
+                    )
+                }
+                launch {
+                    manualFocusCapsuleAnim.animateTo(1f, spring(dampingRatio = 0.74f, stiffness = 540f))
+                }
+            }
+        } else {
+            focusBreathingResetJob = scope.launch {
+                focusBreathingScaleAnim.animateTo(
+                    ManualFocusOpticsContract.computeFocusPullBreathingScale(0f, isDragging = false),
+                    spring(dampingRatio = 0.84f, stiffness = 360f),
+                )
+            }
+            manualFocusCapsuleHideJob = scope.launch {
+                delay(ManualFocusOpticsContract.FOCUS_CAPSULE_HOLD_AFTER_STOP_MS)
+                manualFocusCapsuleAnim.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
+            }
         }
     }
 
@@ -1596,6 +1662,13 @@ fun DualFormCameraHost(
                                 session.toggleManualMode()
                                 if (!session.isManualMode) {
                                     manualFocusRingVisible = false
+                                    manualFocusDragActive = false
+                                    manualFocusCapsuleHideJob?.cancel()
+                                    focusBreathingResetJob?.cancel()
+                                    scope.launch {
+                                        launch { manualFocusCapsuleAnim.animateTo(0f, tween(100)) }
+                                        launch { focusBreathingScaleAnim.animateTo(1f, tween(120)) }
+                                    }
                                 }
                             },
                             modifier = Modifier.graphicsLayer {
@@ -2282,11 +2355,20 @@ fun DualFormCameraHost(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    // 仅 Pro 模式实时应用预缓存 4×5 胶片色彩矩阵（零每帧分配），Pico 1:1 保持纯粹原色直出
-                                    renderEffect = if (proExpandAnim.value >= 0.5f) {
+                                    // 仅 Pro 模式实时应用预缓存 4×5 胶片色彩矩阵与极克制对焦呼吸微缩放（零重组，Pico 1:1 保持纯粹零侵入）
+                                    val isProVisual = proExpandAnim.value >= 0.5f
+                                    renderEffect = if (isProVisual) {
                                         cachedFilmPreviewEffects[session.currentStyle]
                                     } else {
                                         null
+                                    }
+                                    val focusBreathing = if (isProVisual) {
+                                        focusBreathingScaleAnim.value.coerceIn(
+                                            1.0f,
+                                            ManualFocusOpticsContract.BREATHING_MAX_SCALE,
+                                        )
+                                    } else {
+                                        1.0f
                                     }
                                     // 保持单一活 PreviewView 零重绑的同时，在 Pico 1:1 窗口态按可见画幅等比缩放，
                                     // 确保 PreviewView.FILL_CENTER 实时取景视野与 1:1 / 3:4 中心裁剪成片 100% 几何一致
@@ -2298,8 +2380,11 @@ fun DualFormCameraHost(
                                             targetW / size.width.coerceAtLeast(1f),
                                             targetH / size.height.coerceAtLeast(1f),
                                         ).coerceIn(0.25f, 1.5f)
-                                        scaleX = previewScale
-                                        scaleY = previewScale
+                                        scaleX = previewScale * focusBreathing
+                                        scaleY = previewScale * focusBreathing
+                                    } else {
+                                        scaleX = focusBreathing
+                                        scaleY = focusBreathing
                                     }
                                 },
                         )
@@ -2579,6 +2664,17 @@ fun DualFormCameraHost(
                     )
                 }
 
+                // 顶部居中 900ms 物理弹簧手动对焦距离微浮标（MF · 0.42m / MF · ∞，与 EV/焦段浮标严格互斥，Pico 零侵入）
+                if (isProInteractive && session.isManualMode && (manualFocusDragActive || manualFocusCapsuleAnim.value > 0.01f)) {
+                    ProFloatingManualFocusCapsuleHud(
+                        telemetry = session.currentManualFocusTelemetry(),
+                        progressProvider = { manualFocusCapsuleAnim.value },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = if (styleScrollActive || styleHudAnim.value > 0.01f) 50.dp else 10.dp),
+                    )
+                }
+
                 // 左侧竖向瞬态变焦刻度尺（焦段滑槽拖拽时平滑浮现）
                 if (zoomScrollActive || zoomHudAnim.value > 0.01f) {
                     ProVerticalZoomRulerHud(
@@ -2728,7 +2824,7 @@ fun DualFormCameraHost(
                     )
                 }
 
-                // M 模式 3D 珊瑚红 24 齿手动对焦环（FocusGearRingShader 两段式 167ms 弹出）
+                // M 模式 3D 珊瑚红 24 齿手动对焦环（FocusGearRingShader 两段式 167ms 弹出 + ManualFocusOpticsContract 精密光学映射）
                 if (isProInteractive && session.isManualMode) {
                     ProManualFocusGearOverlay(
                         visible = manualFocusRingVisible,
@@ -2736,11 +2832,27 @@ fun DualFormCameraHost(
                         tactile = tactile,
                         tiltX = tiltX,
                         tiltY = tiltY,
+                        minFocusDiopters = session.manualFocusMinDiopters,
                         onFocusNormalizedChanged = { norm ->
                             session.updateManualFocus(norm, previewViewRef)
                         },
+                        onFocusDragStateChanged = { dragging, delta ->
+                            handleManualFocusDragStateChanged(dragging, delta)
+                        },
                         onDismiss = { manualFocusRingVisible = false },
                         modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+
+                // Pro 取景框底部极细 1.5dp 光学景深微标尺（手动对焦旋动与 900ms 驻留期呈现，Pico 零侵入）
+                if (isProInteractive && session.isManualMode && (manualFocusDragActive || manualFocusCapsuleAnim.value > 0.01f)) {
+                    ProManualFocusDofRulerBar(
+                        telemetry = session.currentManualFocusTelemetry(),
+                        progressProvider = { manualFocusCapsuleAnim.value },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 18.dp)
+                            .padding(bottom = 36.dp),
                     )
                 }
 
