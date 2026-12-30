@@ -22,7 +22,13 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
@@ -46,6 +53,7 @@ import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.audio.rememberGyroTilt
 import com.lifecamera.app.data.CaptureSceneMeta
 import com.lifecamera.app.data.ExhibitUndoDeleteContract
+import com.lifecamera.app.data.GalleryScalabilityContract
 import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MemoryRepository
@@ -53,6 +61,7 @@ import com.lifecamera.app.data.PendingExhibitDeletion
 import com.lifecamera.app.data.PersistedStore
 import com.lifecamera.app.data.PhotoRatingEngine
 import com.lifecamera.app.data.PhotoStorage
+import com.lifecamera.app.data.StorageHealthLevel
 import com.lifecamera.app.data.runSuspendCatching
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
@@ -73,6 +82,7 @@ import com.lifecamera.app.ui.museum.MuseumExhibitDetailScreen
 import com.lifecamera.app.ui.museum.MuseumFrameStyle
 import com.lifecamera.app.ui.museum.MuseumGalleryScreen
 import com.lifecamera.app.ui.museum.MuseumResponsiveLayoutContract
+import com.lifecamera.app.ui.museum.MuseumStorageGuardCapsuleHost
 import com.lifecamera.app.ui.state.LifeCameraRootState
 import com.lifecamera.app.ui.state.LifeCameraUiStateContract
 import com.lifecamera.app.ui.state.RootOverlayStage
@@ -152,6 +162,33 @@ fun LifeCameraRoot() {
     var pendingDeletedRecord by remember { mutableStateOf<MemoryRecord?>(null) }
     var activeUndoTimerJob by remember { mutableStateOf<Job?>(null) }
     val deletionCommitScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
+
+    // 低磁盘空间温和拦截与预警微胶囊状态
+    var storageGuardNotice by remember { mutableStateOf<String?>(null) }
+    var storageGuardAutoHideJob by remember { mutableStateOf<Job?>(null) }
+
+    fun dismissStorageGuardNotice() {
+        storageGuardAutoHideJob?.cancel()
+        storageGuardAutoHideJob = null
+        storageGuardNotice = null
+    }
+
+    fun showStorageGuardNotice(message: String) {
+        if (message.isBlank()) return
+        storageGuardAutoHideJob?.cancel()
+        storageGuardNotice = message
+        storageGuardAutoHideJob = scope.launch {
+            delay(3800L)
+            if (storageGuardNotice == message) {
+                storageGuardNotice = null
+            }
+        }
+    }
+
+    // 不可变 id -> index 映射，确保 500+ 大规模图库下的展品定位为 O(1) 恒定复杂度
+    val memoryIndexMap = remember(store.memories) {
+        GalleryScalabilityContract.buildRecordIdIndexMap(store.memories)
+    }
 
     fun applyPersistedStore(persisted: PersistedStore) {
         val activePendingId = pendingDeletion?.recordId
@@ -515,9 +552,22 @@ fun LifeCameraRoot() {
     }
 
     fun handleAlbumPhotoSelected(uri: Uri, dateTakenMillis: Long) {
-        tactile.playDarkroomDrawerLatch(expanded = false)
-        closeAlbumDrawer()
         scope.launch {
+            val preflight = withContext(Dispatchers.IO) {
+                PhotoStorage.checkStorageForBatchImport(context, photoCount = 1)
+            }
+            if (!preflight.canProceed) {
+                tactile.haptic(HapticCue.TICK)
+                showStorageGuardNotice(
+                    preflight.userMessage ?: GalleryScalabilityContract.CRITICAL_STORAGE_USER_MESSAGE,
+                )
+                return@launch
+            }
+            if (preflight.level == StorageHealthLevel.LOW_WARNING && !preflight.userMessage.isNullOrBlank()) {
+                showStorageGuardNotice(preflight.userMessage)
+            }
+            tactile.playDarkroomDrawerLatch(expanded = false)
+            closeAlbumDrawer()
             val copied = withContext(Dispatchers.IO) {
                 val file = PhotoStorage.copyFromUri(context, uri) ?: return@withContext null
                 PhotoStorage.normalizeImportedPhotoOrientationAndExif(
@@ -574,6 +624,23 @@ fun LifeCameraRoot() {
 
         var currentJob: Job? = null
         currentJob = scope.launch {
+            val preflight = withContext(Dispatchers.IO) {
+                PhotoStorage.checkStorageForBatchImport(context, photoCount = batchItems.size)
+            }
+            if (!preflight.canProceed) {
+                if (activeBatchImportJob === currentJob) {
+                    activeBatchImportJob = null
+                }
+                batchImportProgress = BatchImportProgress(isRunning = false)
+                tactile.haptic(HapticCue.TICK)
+                showStorageGuardNotice(
+                    preflight.userMessage ?: GalleryScalabilityContract.CRITICAL_BATCH_IMPORT_USER_MESSAGE,
+                )
+                return@launch
+            }
+            if (preflight.level == StorageHealthLevel.LOW_WARNING && !preflight.userMessage.isNullOrBlank()) {
+                showStorageGuardNotice(preflight.userMessage)
+            }
             var succeededCount = 0
             var failedCount = 0
             var lastImportedRecord: MemoryRecord? = null
@@ -686,7 +753,7 @@ fun LifeCameraRoot() {
     }
 
     fun scheduleUndoableExhibitDelete(target: MemoryRecord) {
-        val originalIndex = store.memories.indexOfFirst { it.id == target.id }.coerceAtLeast(0)
+        val originalIndex = GalleryScalabilityContract.resolveRecordIndexById(memoryIndexMap, target.id) ?: 0
         val nowMs = System.currentTimeMillis()
         val scheduled = ExhibitUndoDeleteContract.schedulePendingDeletion(
             recordId = target.id,
@@ -836,9 +903,8 @@ fun LifeCameraRoot() {
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. 博物馆展墙 ↔ 展品详情页 Shared Element Transition 共享元素物理飞跃
-        val activeExhibitRecord = selectedExhibitId?.let { id ->
-            store.memories.firstOrNull { it.id == id }
-        }
+        val activeExhibitIndex = GalleryScalabilityContract.resolveRecordIndexById(memoryIndexMap, selectedExhibitId)
+        val activeExhibitRecord = activeExhibitIndex?.let { store.memories.getOrNull(it) }
         var lastActiveExhibitRecord by remember { mutableStateOf<MemoryRecord?>(null) }
         if (activeExhibitRecord != null) {
             lastActiveExhibitRecord = activeExhibitRecord
@@ -974,9 +1040,15 @@ fun LifeCameraRoot() {
                         albumDrawerFraction = albumDrawerAnim.value,
                         pendingDeletion = pendingDeletion,
                         onUndoPendingDeletion = { undoPendingExhibitDeletion() },
+                        storageGuardNotice = if (cameraMode == CameraFormMode.CLOSED && !isAlbumDrawerOpen) {
+                            storageGuardNotice
+                        } else {
+                            null
+                        },
+                        onDismissStorageGuardNotice = { dismissStorageGuardNotice() },
                     )
                 } else {
-                    val exhibitIndex = store.memories.indexOfFirst { it.id == selectedRecord.id }.coerceAtLeast(0)
+                    val exhibitIndex = GalleryScalabilityContract.resolveRecordIndexById(memoryIndexMap, selectedRecord.id) ?: 0
                     val styles = MuseumFrameStyle.entries
                     val frameStyle = styles[exhibitIndex % styles.size]
                     MuseumExhibitDetailScreen(
@@ -1032,6 +1104,8 @@ fun LifeCameraRoot() {
                 onCollapseToPico = { collapseToPicoCamera() },
                 onPhotoCaptured = { photoFile -> handlePhotoCaptured(photoFile) },
                 externalStage2PullDp = galleryStage2PullDp,
+                onPreflightCaptureStorage = { PhotoStorage.checkStorageForCapture(context) },
+                onStorageGuardNotice = { msg -> showStorageGuardNotice(msg) },
             )
         }
 
@@ -1055,6 +1129,24 @@ fun LifeCameraRoot() {
                 onCancelBatchImport = {
                     cancelBatchImport()
                 },
+            )
+        }
+
+        // 4. 相机或暗房抽屉开启态下的顶层深黑磨砂低空间提示微胶囊（Edge-to-Edge 安全区避让）
+        if (cameraMode != CameraFormMode.CLOSED || isAlbumDrawerOpen) {
+            val rootDensity = LocalDensity.current
+            val navBarBottomDp = with(rootDensity) { WindowInsets.navigationBars.getBottom(this).toDp().value }
+            MuseumStorageGuardCapsuleHost(
+                message = storageGuardNotice,
+                onDismiss = { dismissStorageGuardNotice() },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(60f)
+                    .padding(
+                        start = 20.dp,
+                        end = 20.dp,
+                        bottom = (navBarBottomDp + 28f).dp,
+                    ),
             )
         }
     }

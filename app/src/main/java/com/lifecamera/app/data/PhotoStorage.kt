@@ -16,6 +16,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Shader
 import android.net.Uri
+import android.os.StatFs
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
@@ -67,6 +68,48 @@ object PhotoStorage {
         val dir = File(context.cacheDir, PhotoExportContract.SHARED_PHOTOS_CACHE_DIR)
         if (!dir.exists()) dir.mkdirs()
         return dir
+    }
+
+    /**
+     * 查询应用私有照片目录所在分区的真实可用磁盘空间字节数（基于 `StatFs`）。
+     * 异常或受限环境下安全降级返回 `Long.MAX_VALUE`，绝不崩溃或误锁快门。
+     */
+    fun queryAvailableStorageBytes(context: Context): Long {
+        return runCatching {
+            val dir = photosDir(context)
+            StatFs(dir.absolutePath).availableBytes.coerceAtLeast(0L)
+        }.getOrDefault(Long.MAX_VALUE)
+    }
+
+    /**
+     * 单次拍摄前的磁盘可用空间预检（最低预留 [GalleryScalabilityContract.MIN_CAPTURE_FREE_BYTES] = 24 MB）。
+     */
+    fun checkStorageForCapture(context: Context): StoragePreflightResult {
+        val availableBytes = queryAvailableStorageBytes(context)
+        return GalleryScalabilityContract.evaluateStoragePreflight(
+            availableBytes = availableBytes,
+            requiredBytes = GalleryScalabilityContract.MIN_CAPTURE_FREE_BYTES,
+        )
+    }
+
+    /**
+     * 单张或多选批量导入前的磁盘可用空间预检（每张保守 8 MB + 16 MB 安全缓冲）。
+     */
+    fun checkStorageForBatchImport(
+        context: Context,
+        photoCount: Int,
+    ): StoragePreflightResult {
+        val availableBytes = queryAvailableStorageBytes(context)
+        val requiredBytes = GalleryScalabilityContract.estimateBatchImportRequiredBytes(photoCount)
+        val result = GalleryScalabilityContract.evaluateStoragePreflight(
+            availableBytes = availableBytes,
+            requiredBytes = requiredBytes,
+        )
+        return if (!result.canProceed && photoCount > 1) {
+            result.copy(userMessage = GalleryScalabilityContract.CRITICAL_BATCH_IMPORT_USER_MESSAGE)
+        } else {
+            result
+        }
     }
 
     /**

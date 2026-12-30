@@ -70,9 +70,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -93,6 +95,7 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.ExhibitUndoDeleteContract
+import com.lifecamera.app.data.GalleryScalabilityContract
 import com.lifecamera.app.data.ImageCacheBudgetContract
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PendingExhibitDeletion
@@ -158,6 +161,8 @@ fun MuseumGalleryScreen(
     albumDrawerFraction: Float = 0f,
     pendingDeletion: PendingExhibitDeletion? = null,
     onUndoPendingDeletion: (() -> Unit)? = null,
+    storageGuardNotice: String? = null,
+    onDismissStorageGuardNotice: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -176,13 +181,18 @@ fun MuseumGalleryScreen(
 
     val safeIndex = if (memories.isEmpty()) 0 else currentIndex.coerceIn(0, memories.lastIndex)
 
-    // 3D 星海卡组邻近 ±2 展品静默预取：按距离优先顺序（+1, -1, +2, -2）预热至 Coil 内存缓存，
-    // 焦点切换时自动取消滑离视窗的未完成预取请求，确保左右翻阅零加载延迟且不浪费 IO 与内存。
+    // 3D 星海卡组邻近展品静默预取：通过 GalleryScalabilityContract.computeDeckWindow 锁定恒定预取窗口（±4），
+    // 并按距离优先顺序（+1, -1, +2, -2）预热至 Coil 内存缓存，滑离视窗自动取消未完成预取，500+ 藏品零内存峰值膨胀。
     LaunchedEffect(safeIndex, memories.size) {
-        val prefetchIndices = ImageCacheBudgetContract.computeDeckPrefetchIndices(
-            currentIndex = safeIndex,
+        val deckWindow = GalleryScalabilityContract.computeDeckWindow(
+            activeIndex = safeIndex,
             totalCount = memories.size,
         )
+        val prefetchIndices = ImageCacheBudgetContract.computeDeckPrefetchIndices(
+            currentIndex = deckWindow.centerIndex,
+            totalCount = deckWindow.totalCount,
+            radius = GalleryScalabilityContract.DEFAULT_PREFETCH_RADIUS,
+        ).filter { it in deckWindow.prefetchIndices }
         if (prefetchIndices.isEmpty()) return@LaunchedEffect
         val decodePx = LifeCameraApplication.activeCacheBudget.maxDisplayDecodePx
         val imageLoader = context.imageLoader
@@ -734,8 +744,12 @@ fun MuseumGalleryScreen(
                     )
                 } else {
                     val centerSlot = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
-                    val visibleSlots = ((centerSlot - 2)..(centerSlot + 2))
-                        .filter { it in memories.indices }
+                    // 通过 GalleryScalabilityContract.computeDeckWindow 恒定锁定 (centerSlot - 2)..(centerSlot + 2) 可见槽位（最多 5 张）
+                    val deckWindow = GalleryScalabilityContract.computeDeckWindow(
+                        activeIndex = centerSlot,
+                        totalCount = memories.size,
+                    )
+                    val visibleSlots = deckWindow.visibleIndices
                         .sortedByDescending { abs(it - scrollPosition.value) }
 
                     for (slotIndex in visibleSlots) {
@@ -1082,6 +1096,155 @@ fun MuseumGalleryScreen(
                     bottom = (safeArea.bottomDp + 54f).dp,
                 ),
         )
+
+        // 6. 深黑磨砂博物馆级低磁盘空间优雅拦截/预警微胶囊（与撤销胶囊互斥错位，零透明度渐变组件）
+        MuseumStorageGuardCapsuleHost(
+            message = if (pendingDeletion == null) storageGuardNotice else null,
+            onDismiss = onDismissStorageGuardNotice,
+            pullDownOffsetYPx = pullDownOffsetYPx,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .zIndex(42f)
+                .padding(
+                    start = (safeArea.startDp + 20f).dp,
+                    end = (safeArea.endDp + 20f).dp,
+                    bottom = (safeArea.bottomDp + 54f).dp,
+                ),
+        )
+    }
+}
+
+/**
+ * 深黑磨砂博物馆级低磁盘空间拦截与温和提醒微胶囊：
+ * - 复用 `Animatable` 弹簧位移出入场，保持深黑磨砂玻璃质感与 WCAG AA/AAA 高对比度；
+ * - 关闭按钮通过 `minimumInteractiveComponentSize()` 保证 `>= 48dp` 触控热区，支持中文 TalkBack 礼貌播报。
+ */
+@Composable
+fun MuseumStorageGuardCapsuleHost(
+    message: String?,
+    onDismiss: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    pullDownOffsetYPx: Float = 0f,
+) {
+    val capsuleProgress = remember { Animatable(0f) }
+    var displayedMessage by remember { mutableStateOf(message) }
+    if (!message.isNullOrBlank()) {
+        displayedMessage = message
+    }
+
+    LaunchedEffect(message) {
+        if (!message.isNullOrBlank()) {
+            capsuleProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.78f,
+                    stiffness = 430f,
+                ),
+            )
+        } else {
+            capsuleProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.88f,
+                    stiffness = 380f,
+                ),
+            )
+            if (capsuleProgress.value <= 0.005f) {
+                displayedMessage = null
+            }
+        }
+    }
+
+    val activeMessage = displayedMessage?.takeIf { it.isNotBlank() } ?: return
+    val progress = capsuleProgress.value
+    if (progress <= 0.005f) return
+
+    val capsuleShape = RoundedCornerShape(999.dp)
+    val warmGoldColor = ContrastTypographyContract.BrassPlaqueText
+    val canDismiss = !message.isNullOrBlank() && onDismiss != null
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier
+            .graphicsLayer {
+                translationY = pullDownOffsetYPx + (1f - progress) * 28.dp.toPx()
+                scaleX = 0.94f + 0.06f * progress
+                scaleY = 0.94f + 0.06f * progress
+                alpha = progress.coerceIn(0f, 1f)
+            }
+            .clip(capsuleShape)
+            .drawBehind {
+                val r = size.height * 0.5f
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF15171F).copy(alpha = 0.95f),
+                            Color(0xFF0A0B10).copy(alpha = 0.96f),
+                        ),
+                    ),
+                    cornerRadius = CornerRadius(r, r),
+                )
+                drawRoundRect(
+                    color = Color(0xFF2D313E).copy(alpha = 0.90f),
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(width = 0.9.dp.toPx()),
+                )
+            }
+            .semantics(mergeDescendants = false) {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = activeMessage
+            }
+            .padding(start = 18.dp, end = 6.dp),
+    ) {
+        Text(
+            text = activeMessage,
+            color = ContrastTypographyContract.GalleryTextPrimary,
+            fontFamily = LifeFonts.ModernSans,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
+            letterSpacing = 0.3.sp,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .padding(vertical = 12.dp),
+        )
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(999.dp))
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = "知道了，关闭空间提示"
+                    onClick(label = "知道了") {
+                        if (canDismiss) {
+                            onDismiss?.invoke()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                }
+                .pointerInput(activeMessage, canDismiss) {
+                    detectTapGestures {
+                        if (canDismiss) {
+                            onDismiss?.invoke()
+                        }
+                    }
+                }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = "知道了",
+                color = warmGoldColor,
+                fontFamily = LifeFonts.ModernSans,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                letterSpacing = 0.4.sp,
+            )
+        }
     }
 }
 
