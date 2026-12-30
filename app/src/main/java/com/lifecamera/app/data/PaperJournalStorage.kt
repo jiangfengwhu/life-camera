@@ -49,6 +49,7 @@ object PaperJournalStorage {
     private val cacheLock = Any()
     private val ioLock = Any()
     private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val dirtyDraftKeys = HashSet<String>()
 
     private val memoryLruCache = object : LinkedHashMap<String, PaperJournalDocument>(
         MAX_MEMORY_CACHE_ENTRIES + 2,
@@ -57,7 +58,13 @@ object PaperJournalStorage {
     ) {
         override fun removeEldestEntry(
             eldest: MutableMap.MutableEntry<String, PaperJournalDocument>?,
-        ): Boolean = PaperJournalMemoryCacheContract.shouldEvictEldest(size, MAX_MEMORY_CACHE_ENTRIES)
+        ): Boolean {
+            if (!PaperJournalMemoryCacheContract.shouldEvictEldest(size, MAX_MEMORY_CACHE_ENTRIES)) {
+                return false
+            }
+            val eldestKey = eldest?.key ?: return true
+            return !dirtyDraftKeys.contains(eldestKey)
+        }
     }
 
     private val _journalRevision = MutableStateFlow(0L)
@@ -69,6 +76,36 @@ object PaperJournalStorage {
     fun journalDirectory(context: Context): File = File(context.filesDir, JOURNAL_DIR_NAME)
 
     private fun normalizeCacheKey(photoId: String): String = sanitizePhotoIdForFilename(photoId)
+
+    /** 标记指定照片存在未落盘的手账脏草稿，低内存裁剪时严禁驱逐该条目。 */
+    fun markDraftDirty(photoId: String) {
+        if (photoId.isBlank()) return
+        val key = normalizeCacheKey(photoId)
+        synchronized(cacheLock) {
+            dirtyDraftKeys.add(key)
+        }
+    }
+
+    /** 标记指定照片的手账草稿已安全落盘，解除低内存保护锁。 */
+    fun markDraftClean(photoId: String) {
+        if (photoId.isBlank()) return
+        val key = normalizeCacheKey(photoId)
+        synchronized(cacheLock) {
+            dirtyDraftKeys.remove(key)
+        }
+    }
+
+    /** 当前是否存在尚未落盘的手账脏草稿。 */
+    fun hasDirtyDrafts(): Boolean = synchronized(cacheLock) {
+        dirtyDraftKeys.isNotEmpty()
+    }
+
+    /** 清空脏草稿保护标记（仅供单元测试重置状态）。 */
+    internal fun clearDirtyDraftMarkers() {
+        synchronized(cacheLock) {
+            dirtyDraftKeys.clear()
+        }
+    }
 
     /**
      * 非阻塞内存 LRU 快查（零磁盘 I/O，可安全在组合期初始化状态）。
@@ -97,11 +134,35 @@ object PaperJournalStorage {
         memoryLruCache.size
     }
 
-    /** 清空有界 LRU 内存缓存（接入 `LifeCameraApplication` 低内存与修剪回调）。 */
-    fun clearMemoryCache() {
-        synchronized(cacheLock) {
-            memoryLruCache.clear()
+    /**
+     * 按分级内存压力安全水位收缩手账 LRU 内存缓存：
+     * - 仅淘汰已落盘的干净条目（按最久未使用顺序），当 [preserveDirtyDrafts] 为 `true` 时绝不驱逐未落盘脏草稿；
+     * - 返回本次实际释放的干净条目数量。
+     */
+    fun trimMemoryCache(
+        targetMaxEntries: Int,
+        preserveDirtyDrafts: Boolean = true,
+    ): Int {
+        val safeTarget = targetMaxEntries.coerceAtLeast(0)
+        return synchronized(cacheLock) {
+            if (memoryLruCache.size <= safeTarget) return@synchronized 0
+            var removed = 0
+            val iterator = memoryLruCache.entries.iterator()
+            while (iterator.hasNext() && memoryLruCache.size > safeTarget) {
+                val entry = iterator.next()
+                if (preserveDirtyDrafts && dirtyDraftKeys.contains(entry.key)) {
+                    continue
+                }
+                iterator.remove()
+                removed++
+            }
+            removed
         }
+    }
+
+    /** 清空已落盘的手账 LRU 内存缓存（接入 `LifeCameraApplication` 低内存与修剪回调，严格保留未落盘脏草稿）。 */
+    fun clearMemoryCache() {
+        trimMemoryCache(targetMaxEntries = 0, preserveDirtyDrafts = true)
     }
 
     private fun updateCacheAndBumpRevision(photoId: String, document: PaperJournalDocument) {
@@ -110,6 +171,7 @@ object PaperJournalStorage {
         synchronized(cacheLock) {
             if (photoId.isNotBlank()) {
                 memoryLruCache[key] = cleanDoc
+                dirtyDraftKeys.remove(key)
             }
             _journalRevision.value = PaperJournalMemoryCacheContract.nextRevision(_journalRevision.value)
         }

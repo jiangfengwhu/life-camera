@@ -88,6 +88,18 @@ object PaperJournalExporter {
         }
 
         val appCtx = context.applicationContext
+        val storageHeadroom = PhotoStorage.checkStorageHeadroom(
+            context = appCtx,
+            operation = com.lifecamera.app.ui.perf.StorageOperationKind.JOURNAL_EXPORT,
+        )
+        if (!storageHeadroom.canProceed) {
+            return PhotoExportOutcome.Failed(
+                reason = "insufficient_storage_headroom",
+                userMessage = storageHeadroom.userMessage
+                    ?: com.lifecamera.app.ui.perf.AppColdStartAndMemoryPressureContract.JOURNAL_EXPORT_INSUFFICIENT_STORAGE_MESSAGE,
+            )
+        }
+
         val safeSpec = spec.sanitized()
         val composited = renderCompositedBitmap(
             context = appCtx,

@@ -184,6 +184,20 @@ object PhotoStorage {
     }
 
     /**
+     * 拍照或手账导出前的 20 MB 磁盘可用空间安全校验（委托 [com.lifecamera.app.ui.perf.AppColdStartAndMemoryPressureContract.evaluateStorageHeadroom]）。
+     */
+    fun checkStorageHeadroom(
+        context: Context,
+        operation: com.lifecamera.app.ui.perf.StorageOperationKind,
+    ): com.lifecamera.app.ui.perf.StorageHeadroomSpec {
+        val availableBytes = queryAvailableStorageBytes(context)
+        return com.lifecamera.app.ui.perf.AppColdStartAndMemoryPressureContract.evaluateStorageHeadroom(
+            availableBytes = availableBytes,
+            operation = operation,
+        )
+    }
+
+    /**
      * 单次拍摄前的磁盘可用空间预检（最低预留 [GalleryScalabilityContract.MIN_CAPTURE_FREE_BYTES] = 24 MB）。
      */
     fun checkStorageForCapture(context: Context): StoragePreflightResult {
