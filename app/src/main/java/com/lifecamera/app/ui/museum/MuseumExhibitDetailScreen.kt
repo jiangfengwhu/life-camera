@@ -53,6 +53,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,8 +75,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -105,10 +108,16 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import coil.imageLoader
+import coil.request.Disposable
+import coil.request.ImageRequest
+import coil.size.Precision
+import com.lifecamera.app.LifeCameraApplication
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
+import com.lifecamera.app.data.PhotoAmbientColorExtractor
 import com.lifecamera.app.data.PhotoExifContract
 import com.lifecamera.app.data.PhotoExifSnapshot
 import com.lifecamera.app.data.PhotoExportOutcome
@@ -121,6 +130,7 @@ import com.lifecamera.app.ui.detail.EditorialColophonRow
 import com.lifecamera.app.ui.detail.EditorialMagazineLayoutContract
 import com.lifecamera.app.ui.detail.EditorialNoteTypographyContract
 import com.lifecamera.app.ui.detail.EditorialQuickStamp
+import com.lifecamera.app.ui.detail.EditorialSpreadMotionContract
 import com.lifecamera.app.ui.exhibit.ExhibitPagerAction
 import com.lifecamera.app.ui.exhibit.ExhibitPagerGestureContract
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
@@ -131,8 +141,10 @@ import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.ui.theme.MuseumTypographyTokens
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -349,6 +361,7 @@ fun MuseumExhibitDetailScreen(
     onDeleteRecord: ((MemoryRecord) -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    records: List<MemoryRecord> = listOf(record),
     totalExhibitCount: Int = 1,
     onNavigateExhibit: ((Int) -> Unit)? = null,
     craftRenderBudget: CraftRenderBudget = ThermalAndBatteryCraftContract.budgetFor(CraftRenderTier.ULTRA),
@@ -514,6 +527,103 @@ fun MuseumExhibitDetailScreen(
         offsetPx = pagerOffsetPx.value,
         viewportWidthPx = pagerViewportWidthPx,
         isEdgeDamped = isPagerEdgeDamped,
+    )
+    val safePagerWidthPx = pagerViewportWidthPx.coerceAtLeast(1f)
+    val spreadDragFraction = (pagerSwipeFeedback.dampedOffsetPx / safePagerWidthPx).coerceIn(-1f, 1f)
+    val spreadParallax = EditorialSpreadMotionContract.computeSpreadParallaxTransform(
+        dragFraction = spreadDragFraction,
+        isAtStart = currentExhibitIndex == 0,
+        isAtEnd = currentExhibitIndex == safeTotalExhibitCount - 1,
+    )
+    val prevExhibitRecord = remember(records, currentExhibitIndex) {
+        records.getOrNull(currentExhibitIndex - 1)
+    }
+    val nextExhibitRecord = remember(records, currentExhibitIndex) {
+        records.getOrNull(currentExhibitIndex + 1)
+    }
+
+    // 静默预提取当前及 ±1 相邻展品的主氛围色板，确保左右切页首帧即可进行 OKLab 最短色相弧实时插值
+    var auraPaletteCacheRevision by remember { mutableIntStateOf(0) }
+    LaunchedEffect(
+        record.id,
+        record.photoPath,
+        prevExhibitRecord?.id,
+        prevExhibitRecord?.photoPath,
+        nextExhibitRecord?.id,
+        nextExhibitRecord?.photoPath,
+    ) {
+        val candidates = listOfNotNull(record, nextExhibitRecord, prevExhibitRecord)
+        for (candidate in candidates) {
+            if (PhotoAmbientColorExtractor.getCached(candidate.id) == null) {
+                PhotoAmbientColorExtractor.extractForMemory(
+                    memoryId = candidate.id,
+                    photoPath = candidate.photoPath,
+                )
+                auraPaletteCacheRevision++
+            }
+        }
+    }
+
+    // 相邻展品 ±1 静默 Coil 高清预取：按设备缓存预算 maxDisplayDecodePx 预热内存与尺寸缓存，翻页 0ms 无白闪
+    LaunchedEffect(record.id, records.size) {
+        val prefetchPaths = EditorialSpreadMotionContract.computeAdjacentPrefetchPaths(
+            records = records,
+            currentIndex = currentExhibitIndex,
+        )
+        if (prefetchPaths.isEmpty()) return@LaunchedEffect
+        val decodePx = LifeCameraApplication.activeCacheBudget.maxDisplayDecodePx
+        val imageLoader = context.imageLoader
+        val disposables = ArrayList<Disposable>(prefetchPaths.size)
+        try {
+            for (path in prefetchPaths) {
+                if (PhotoStorage.getCachedPhotoDimensions(path) == null) {
+                    launch { PhotoStorage.probePhotoDimensions(path) }
+                }
+                val request = ImageRequest.Builder(context)
+                    .data(File(path))
+                    .size(decodePx)
+                    .precision(Precision.INEXACT)
+                    .crossfade(false)
+                    .build()
+                disposables.add(imageLoader.enqueue(request))
+            }
+            awaitCancellation()
+        } finally {
+            for (disposable in disposables) {
+                disposable.dispose()
+            }
+        }
+    }
+
+    fun resolveExhibitAuraAccentArgb(target: MemoryRecord): Int {
+        val cached = PhotoAmbientColorExtractor.getCached(target.id)
+        if (cached != null) {
+            return AmbientAuraInterpolationContract.fromPhotoAmbientPalette(cached).primaryArgb
+        }
+        return (target.rating?.resolvedRarity() ?: PhotoRarity.COMMON).primaryColor.toArgb()
+    }
+    @Suppress("UNUSED_VARIABLE")
+    val auraRevisionTick = auraPaletteCacheRevision
+    val currentAuraAccentArgb = resolveExhibitAuraAccentArgb(record)
+    val prevAuraAccentArgb = prevExhibitRecord?.let(::resolveExhibitAuraAccentArgb)
+    val nextAuraAccentArgb = nextExhibitRecord?.let(::resolveExhibitAuraAccentArgb)
+    val resolvedSwipeAuraColor = Color(
+        EditorialSpreadMotionContract.resolveEditorialSwipeAuraColor(
+            currentAccentArgb = currentAuraAccentArgb,
+            prevAccentArgb = prevAuraAccentArgb,
+            nextAccentArgb = nextAuraAccentArgb,
+            dragFraction = spreadDragFraction,
+        ),
+    )
+
+    val issueProgressTarget = EditorialSpreadMotionContract.computeIssueProgressFraction(
+        currentIndex = currentExhibitIndex,
+        totalCount = safeTotalExhibitCount,
+    )
+    val animatedIssueProgress by animateFloatAsState(
+        targetValue = issueProgressTarget,
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+        label = "editorial_issue_progress",
     )
 
     // 轻量物理弹簧微反馈胶囊
@@ -870,7 +980,23 @@ fun MuseumExhibitDetailScreen(
                 tiltY = tiltY,
                 dimAmount = (0.36f + curatorialRetreat * 0.42f + pullDismissFeedback.progress * 0.14f)
                     .coerceIn(0f, 0.86f),
-            ),
+            )
+            .drawBehind {
+                if (curatorialRetreat < 0.88f) {
+                    val ambientAlpha = (0.14f * (1f - curatorialRetreat)).coerceIn(0f, 0.16f)
+                    val parallaxShiftX = spreadParallax.artworkTranslationFraction * size.width * 0.14f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                resolvedSwipeAuraColor.copy(alpha = ambientAlpha),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.5f + parallaxShiftX, size.height * 0.30f),
+                            radius = size.maxDimension * 0.56f,
+                        ),
+                    )
+                }
+            },
     ) {
         val detailViewportWidthDp = maxWidth.value
         val detailViewportHeightDp = maxHeight.value
@@ -1018,6 +1144,19 @@ fun MuseumExhibitDetailScreen(
                     translationY = -curatorialRetreat * 18.dp.toPx()
                 },
             )
+
+            // 1B. 出版级期号微进度线（仅当画廊展品数 > 1 时呈现，0.5.dp 暖象牙 #CFCAC0 32% 透明度，纯 graphicsLayer 宽度缩放）
+            if (safeTotalExhibitCount > 1 && issueProgressTarget > 0f) {
+                EditorialIssueProgressHairline(
+                    progress = animatedIssueProgress,
+                    modifier = Modifier
+                        .padding(horizontal = spreadGrid.horizontalMarginDp.dp)
+                        .graphicsLayer {
+                            alpha = (1f - curatorialRetreat).coerceIn(0f, 1f)
+                            translationY = -curatorialRetreat * 18.dp.toPx()
+                        },
+                )
+            }
 
             // 2. 杂志画册主体跨页（放大检视态锁定纵向滚动，非放大态支持左右滑切换相邻展品）
             Box(
@@ -1191,32 +1330,31 @@ fun MuseumExhibitDetailScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            translationX = pagerSwipeFeedback.dampedOffsetPx
-                            rotationY = pagerSwipeFeedback.rotationYDeg
-                            scaleX = pagerSwipeFeedback.scale
-                            scaleY = pagerSwipeFeedback.scale
-                            cameraDistance = 14f * density.density
-                        }
                         .verticalScroll(scrollState, enabled = !isLoupeZoomed && !isPagerDragging)
                         .padding(horizontal = spreadGrid.horizontalMarginDp.dp),
                 ) {
                     Spacer(modifier = Modifier.height(if (isEditing) 10.dp else 22.dp))
 
-                    // 2A. 画作主图版心（Hero Artwork Plate）+ 光学放大镜手势 + 极克制暗调微光
+                    // 2A. 画作主图版心（主视觉平面：双平面视差 + 3D 倾角 + 光学放大镜手势 + OKLab 实时氛围微光）
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
                             .zIndex(if (isLoupeZoomed) 12f else 1f)
+                            .graphicsLayer {
+                                translationX = spreadParallax.artworkTranslationFraction * safePagerWidthPx
+                                rotationY = spreadParallax.rotationYDeg
+                                scaleX = spreadParallax.scale
+                                scaleY = spreadParallax.scale
+                                cameraDistance = 14f * density.density
+                            }
                             .drawBehind {
                                 if (curatorialRetreat < 0.85f) {
                                     val auraAlpha = 0.09f * (1f - curatorialRetreat)
-                                    val rarity = record.rating?.resolvedRarity() ?: PhotoRarity.COMMON
                                     drawCircle(
                                         brush = Brush.radialGradient(
                                             colors = listOf(
-                                                rarity.primaryColor.copy(alpha = auraAlpha),
+                                                resolvedSwipeAuraColor.copy(alpha = auraAlpha),
                                                 Color.Transparent,
                                             ),
                                             center = Offset(size.width * 0.5f, size.height * 0.52f),
@@ -1361,13 +1499,14 @@ fun MuseumExhibitDetailScreen(
                         )
                     }
 
-                    // 下方杂志排印与版权区（放大检视态物理弹簧下移退让）
+                    // 下方杂志排印与版权区（副视觉平面：相对画作层 1.18× 视差先行 + 纯 graphicsLayer 柔和透明度 + 放大检视态退让）
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
-                                alpha = (1f - curatorialRetreat).coerceIn(0f, 1f)
+                                translationX = spreadParallax.editorialTranslationFraction * safePagerWidthPx
+                                alpha = ((1f - curatorialRetreat) * spreadParallax.editorialAlpha).coerceIn(0f, 1f)
                                 translationY = curatorialRetreat * 32.dp.toPx()
                             },
                     ) {
@@ -1542,6 +1681,36 @@ fun MuseumExhibitDetailScreen(
                 )
             }
         }
+    }
+}
+
+/**
+ * 出版级顶部期号微进度线（仅当画廊展品数 > 1 时呈现，0.5.dp 暖象牙 `#CFCAC0` 32% 透明度，纯 `graphicsLayer` 宽度缩放）。
+ */
+@Composable
+private fun EditorialIssueProgressHairline(
+    progress: Float,
+    modifier: Modifier = Modifier,
+) {
+    val hairlineColor = remember { Color(EditorialSpreadMotionContract.ISSUE_PROGRESS_LINE_COLOR_ARGB) }
+    val safeProgress = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(EditorialSpreadMotionContract.ISSUE_PROGRESS_LINE_HEIGHT_DP.dp)
+            .background(hairlineColor.copy(alpha = 0.08f)),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = safeProgress
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                }
+                .background(
+                    hairlineColor.copy(alpha = EditorialSpreadMotionContract.ISSUE_PROGRESS_LINE_ALPHA),
+                ),
+        )
     }
 }
 
