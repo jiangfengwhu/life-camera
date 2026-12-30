@@ -105,6 +105,7 @@ internal fun PicoOliveFlashButton(
     buttonSize: Dp = 35.dp,
     tiltX: Float = 0f,
     tiltY: Float = 0f,
+    renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -112,10 +113,13 @@ internal fun PicoOliveFlashButton(
     val scope = rememberCoroutineScope()
     val domeShader = remember { PicoAnodizedChassisShader.createDomeButtonRuntimeShader() }
     val domeBrush = remember(domeShader) { domeShader?.let(::ShaderBrush) }
-    val flashBoltPath = remember { Path() }
 
     val flashStateText = if (enabled) "当前已开启" else "当前已关闭"
-    val touchBoxSize = maxOf(buttonSize, AccessibilitySemanticsContract.MIN_TOUCH_TARGET_DP.dp)
+    val touchBoxSize = maxOf(
+        buttonSize,
+        AccessibilitySemanticsContract.MIN_TOUCH_TARGET_DP.dp,
+        PicoPortableChassisCraftContract.MIN_CONTROL_TOUCH_TARGET_DP.dp,
+    )
 
     // 外层 >=48dp 隐形热区包裹精确 buttonSize 视觉圆顶，严守 Pico 零可见提示文字红线
     Box(
@@ -153,156 +157,198 @@ internal fun PicoOliveFlashButton(
                 )
             },
     ) {
-        Canvas(
+        Box(
             modifier = Modifier
                 .size(buttonSize)
                 .graphicsLayer {
-                    val p = press.value.coerceIn(0f, 1f)
-                    val s = 1f - 0.07f * p
-                    scaleX = s
-                    scaleY = s
-                    translationY = p * 1.6.dp.toPx()
-                },
-        ) {
-            val r = size.minDimension * 0.5f
-            val center = Offset(size.width * 0.5f, size.height * 0.5f)
-            val discharge = dischargePhaseProvider().coerceIn(0f, 1f)
-            val chargePulse = chargePulseProvider().coerceIn(0f, 1f)
-            val pressValue = press.value.coerceIn(0f, 1f)
-
-            // 开启态、电容充能微脉冲或放电瞬态外圈暖琥珀柔光辉光（纯数学包络驱动）
-            if (enabled || chargePulse > 0.005f) {
-                val baseGlow = when {
-                    enabled && discharge > 0.35f -> ((discharge - 0.35f) / 0.65f * 0.58f).coerceIn(0.18f, 0.58f)
-                    enabled -> 0.22f
-                    else -> 0f
+                    val capSpec = PicoPortableChassisCraftContract.computePicoFlashCapacitorSpec(
+                        isEnabled = enabled,
+                        chargeProgress = chargePulseProvider(),
+                        dischargePulse = dischargePhaseProvider(),
+                        pressProgress = press.value,
+                        renderTier = renderTier,
+                    )
+                    scaleX = capSpec.pressScale
+                    scaleY = capSpec.pressScale
+                    translationY = capSpec.pressSinkDp.dp.toPx()
                 }
-                val glowAlpha = (baseGlow + chargePulse * 0.26f).coerceIn(0f, 0.64f)
-                if (glowAlpha > 0.005f) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                PicoPalette.FlashDischargeGold.copy(alpha = glowAlpha),
-                                Color.Transparent,
-                            ),
-                            center = center,
-                            radius = r * (1.55f + 0.15f * chargePulse),
+                .drawWithCache {
+                    val r = size.minDimension * 0.5f
+                    val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                    val glowRadius = r * 1.48f
+                    val rimStroke = Stroke(width = 1.25.dp.toPx())
+                    val tirRimStroke = Stroke(width = 0.85.dp.toPx())
+                    val fallbackShadowCenter = Offset(center.x, center.y + 3.dp.toPx())
+
+                    // 预缓存亚克力内部透光柔和微辉、全内反射微亮边与金属倒角环（onDrawBehind 零每帧分配）
+                    val internalGlowBrush = Brush.radialGradient(
+                        colorStops = arrayOf(
+                            0.00f to PicoPalette.FlashDischargeGold,
+                            0.46f to PicoPalette.OliveRimHighlight.copy(alpha = 0.58f),
+                            1.00f to Color.Transparent,
                         ),
-                        radius = r * (1.55f + 0.15f * chargePulse),
                         center = center,
+                        radius = glowRadius.coerceAtLeast(1f),
                     )
-                }
-            }
-
-            if (domeShader != null && domeBrush != null) {
-                // Android 13+ 物理 PBR 橄榄透光亚克力球冠（内部折射焦散 + 电容充能暖光微脉冲 + 开启态暖金灯丝辉光）
-                domeShader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-                domeShader.setFloatUniform("uButtonKind", PicoAnodizedChassisShader.BUTTON_KIND_FLASH)
-                domeShader.setFloatUniform("uPressed", pressValue)
-                domeShader.setFloatUniform("uActive", if (enabled) 1f else 0f)
-                domeShader.setFloatUniform("uPulse", discharge)
-                domeShader.setFloatUniform("uChargePulse", chargePulse)
-                domeShader.setFloatUniform("uSpecularShift", 0f, 0f)
-                domeShader.setFloatUniform("uTiltX", tiltX.coerceIn(-1f, 1f))
-                domeShader.setFloatUniform("uTiltY", tiltY.coerceIn(-1f, 1f))
-                drawRect(brush = domeBrush)
-            } else {
-                // API 33 以下安全 Canvas 回退
-                drawCircle(
-                    color = PicoPalette.DeepShadowRed.copy(alpha = 0.62f),
-                    radius = r,
-                    center = Offset(center.x, center.y + 3.dp.toPx()),
-                )
-                val baseCoreColor = when {
-                    enabled && discharge > 0.5f -> lerpColor(
-                        PicoPalette.FlashCooldownCrimson,
-                        PicoPalette.FlashDischargeGold,
-                        (discharge - 0.5f) * 2f,
-                    )
-                    enabled && discharge > 0.01f -> lerpColor(
-                        PicoPalette.OliveCore,
-                        PicoPalette.FlashCooldownCrimson,
-                        discharge * 2f,
-                    )
-                    enabled -> lerpColor(PicoPalette.OliveCore, PicoPalette.OliveRimHighlight, 0.22f)
-                    else -> PicoPalette.OliveCore
-                }
-                val coreColor = if (chargePulse > 0.005f) {
-                    lerpColor(baseCoreColor, PicoPalette.FlashDischargeGold, (chargePulse * 0.42f).coerceIn(0f, 0.42f))
-                } else {
-                    baseCoreColor
-                }
-                val innerHighlight = if (enabled && discharge > 0.5f) {
-                    Color.White.copy(alpha = 0.90f)
-                } else if (enabled || chargePulse > 0.05f) {
-                    lerpColor(
-                        PicoPalette.OliveRimHighlight,
-                        PicoPalette.FlashDischargeGold,
-                        (chargePulse * 0.55f).coerceIn(0f, 0.55f),
-                    ).copy(alpha = (0.80f + 0.12f * chargePulse).coerceIn(0f, 0.92f))
-                } else {
-                    PicoPalette.OliveRimOuter.copy(alpha = 0.62f)
-                }
-                drawCircle(
-                    brush = Brush.radialGradient(
+                    val tirRimBrush = Brush.verticalGradient(
                         colors = listOf(
-                            innerHighlight,
-                            coreColor,
+                            Color(0xFFFFF4CC),
+                            PicoPalette.FlashDischargeGold.copy(alpha = 0.52f),
+                            PicoPalette.OliveRimHighlight.copy(alpha = 0.78f),
+                        ),
+                    )
+                    val bevelRimActiveBrush = Brush.verticalGradient(
+                        colors = listOf(
+                            PicoPalette.FlashDischargeGold.copy(alpha = 0.84f),
+                            PicoPalette.OliveRimOuter,
+                        ),
+                    )
+                    val bevelRimIdleBrush = Brush.verticalGradient(
+                        colors = listOf(
+                            PicoPalette.OliveRimHighlight.copy(alpha = 0.78f),
+                            PicoPalette.OliveRimOuter.copy(alpha = 0.85f),
+                        ),
+                    )
+                    val fallbackIdleDomeBrush = Brush.radialGradient(
+                        colors = listOf(
+                            PicoPalette.OliveRimOuter.copy(alpha = 0.62f),
+                            PicoPalette.OliveCore,
                             PicoPalette.OliveEdge,
                         ),
                         center = Offset(center.x - r * 0.22f, center.y - r * 0.26f),
-                        radius = r * 1.18f,
-                    ),
-                    radius = r,
-                    center = center,
-                )
-            }
+                        radius = (r * 1.18f).coerceAtLeast(1f),
+                    )
+                    val fallbackEnabledDomeBrush = Brush.radialGradient(
+                        colors = listOf(
+                            PicoPalette.OliveRimHighlight.copy(alpha = 0.84f),
+                            lerpColor(PicoPalette.OliveCore, PicoPalette.OliveRimHighlight, 0.22f),
+                            PicoPalette.OliveEdge,
+                        ),
+                        center = Offset(center.x - r * 0.22f, center.y - r * 0.26f),
+                        radius = (r * 1.18f).coerceAtLeast(1f),
+                    )
+                    val fallbackDischargeBrush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.86f),
+                            PicoPalette.FlashDischargeGold.copy(alpha = 0.72f),
+                            PicoPalette.FlashCooldownCrimson.copy(alpha = 0.36f),
+                        ),
+                        center = center,
+                        radius = r.coerceAtLeast(1f),
+                    )
 
-            // 外圈精密金属倒角高光环（与亚克力球冠自然收边）
-            drawCircle(
-                brush = Brush.verticalGradient(
-                    colors = if (enabled || chargePulse > 0.15f) {
-                        listOf(
-                            PicoPalette.FlashDischargeGold.copy(alpha = (0.76f + 0.16f * chargePulse).coerceIn(0f, 0.92f)),
-                            PicoPalette.OliveRimOuter,
+                    val w = size.width
+                    val h = size.height
+                    val cachedBoltPath = Path().apply {
+                        moveTo(w * 0.55f, h * 0.23f)
+                        lineTo(w * 0.35f, h * 0.53f)
+                        lineTo(w * 0.50f, h * 0.53f)
+                        lineTo(w * 0.44f, h * 0.77f)
+                        lineTo(w * 0.66f, h * 0.47f)
+                        lineTo(w * 0.51f, h * 0.47f)
+                        close()
+                    }
+
+                    onDrawBehind {
+                        val discharge = dischargePhaseProvider().coerceIn(0f, 1f)
+                        val chargePulse = chargePulseProvider().coerceIn(0f, 1f)
+                        val pressValue = press.value.coerceIn(0f, 1f)
+                        val capSpec = PicoPortableChassisCraftContract.computePicoFlashCapacitorSpec(
+                            isEnabled = enabled,
+                            chargeProgress = chargePulse,
+                            dischargePulse = discharge,
+                            pressProgress = pressValue,
+                            renderTier = renderTier,
                         )
-                    } else {
-                        listOf(PicoPalette.OliveRimHighlight.copy(alpha = 0.78f), PicoPalette.OliveRimOuter.copy(alpha = 0.85f))
-                    },
-                ),
-                radius = r * 0.91f,
-                center = center,
-                style = Stroke(width = 1.25.dp.toPx()),
-            )
 
-            // 内部清晰闪电图标（默认深橄榄蚀刻；开启/充能脉冲时亮 #FFE082 暖金高光）
-            val boltColor = when {
-                enabled && discharge > 0.5f -> Color.White
-                enabled && chargePulse > 0.25f -> lerpColor(
-                    PicoPalette.FlashDischargeGold,
-                    Color.White,
-                    ((chargePulse - 0.25f) * 0.65f).coerceIn(0f, 0.45f),
-                )
-                enabled -> PicoPalette.FlashDischargeGold
-                chargePulse > 0.05f -> lerpColor(
-                    PicoPalette.OliveBoltEtch,
-                    PicoPalette.FlashDischargeGold,
-                    (chargePulse * 0.55f).coerceIn(0f, 0.55f),
-                )
-                else -> PicoPalette.OliveBoltEtch
-            }
-            val w = size.width
-            val h = size.height
-            flashBoltPath.reset()
-            flashBoltPath.moveTo(w * 0.55f, h * 0.23f)
-            flashBoltPath.lineTo(w * 0.35f, h * 0.53f)
-            flashBoltPath.lineTo(w * 0.50f, h * 0.53f)
-            flashBoltPath.lineTo(w * 0.44f, h * 0.77f)
-            flashBoltPath.lineTo(w * 0.66f, h * 0.47f)
-            flashBoltPath.lineTo(w * 0.51f, h * 0.47f)
-            flashBoltPath.close()
-            drawPath(path = flashBoltPath, color = boltColor)
-        }
+                        // 1. 橄榄亚克力内部柔和透光微辉（严格 <= 0.35f，零每帧分配，零 fadeIn/fadeOut）
+                        if (capSpec.internalGlowAlpha > 0.004f) {
+                            drawCircle(
+                                brush = internalGlowBrush,
+                                radius = glowRadius,
+                                center = center,
+                                alpha = capSpec.internalGlowAlpha,
+                            )
+                        }
+
+                        // 2. 橄榄亚克力圆顶本体（Android 13+ AGSL PBR 球冠 / API < 33 零分配 Canvas 安全回退）
+                        if (domeShader != null && domeBrush != null) {
+                            val effectiveTiltX = if (capSpec.isThermalStatic) 0f else tiltX.coerceIn(-1f, 1f)
+                            val effectiveTiltY = if (capSpec.isThermalStatic) 0f else tiltY.coerceIn(-1f, 1f)
+                            domeShader.setFloatUniform(
+                                "uResolution",
+                                size.width.coerceAtLeast(1f),
+                                size.height.coerceAtLeast(1f),
+                            )
+                            domeShader.setFloatUniform("uButtonKind", PicoAnodizedChassisShader.BUTTON_KIND_FLASH)
+                            domeShader.setFloatUniform("uPressed", pressValue)
+                            domeShader.setFloatUniform("uActive", if (enabled) 1f else 0f)
+                            domeShader.setFloatUniform("uPulse", if (capSpec.isThermalStatic) 0f else discharge)
+                            domeShader.setFloatUniform("uChargePulse", if (capSpec.isThermalStatic) 0f else chargePulse)
+                            domeShader.setFloatUniform("uSpecularShift", 0f, 0f)
+                            domeShader.setFloatUniform("uTiltX", effectiveTiltX)
+                            domeShader.setFloatUniform("uTiltY", effectiveTiltY)
+                            drawRect(brush = domeBrush)
+                        } else {
+                            drawCircle(
+                                color = PicoPalette.DeepShadowRed.copy(alpha = 0.62f),
+                                radius = r,
+                                center = fallbackShadowCenter,
+                            )
+                            drawCircle(
+                                brush = if (enabled) fallbackEnabledDomeBrush else fallbackIdleDomeBrush,
+                                radius = r,
+                                center = center,
+                            )
+                            if (capSpec.internalGlowAlpha > 0.01f && !capSpec.isThermalStatic) {
+                                drawCircle(
+                                    brush = fallbackDischargeBrush,
+                                    radius = r * 0.94f,
+                                    center = center,
+                                    alpha = capSpec.internalGlowAlpha,
+                                )
+                            }
+                        }
+
+                        // 3. 外圈精密金属倒角高光环
+                        drawCircle(
+                            brush = if (capSpec.isEnergized) bevelRimActiveBrush else bevelRimIdleBrush,
+                            radius = r * 0.91f,
+                            center = center,
+                            style = rimStroke,
+                        )
+
+                        // 4. 亚克力圆顶边缘全内反射微亮边（Total Internal Reflection Rim）
+                        if (capSpec.tirRimAlpha > 0.004f) {
+                            drawCircle(
+                                brush = tirRimBrush,
+                                radius = r * 0.84f,
+                                center = center,
+                                alpha = capSpec.tirRimAlpha,
+                                style = tirRimStroke,
+                            )
+                        }
+
+                        // 5. 内部清晰闪电图标（默认深橄榄蚀刻；开启/充能脉冲时亮 #FFE082 暖金高光）
+                        val boltColor = when {
+                            enabled && discharge > 0.5f && !capSpec.isThermalStatic -> Color.White
+                            enabled && chargePulse > 0.25f && !capSpec.isThermalStatic -> lerpColor(
+                                PicoPalette.FlashDischargeGold,
+                                Color.White,
+                                ((chargePulse - 0.25f) * 0.65f).coerceIn(0f, 0.45f),
+                            )
+                            enabled -> PicoPalette.FlashDischargeGold
+                            chargePulse > 0.05f && !capSpec.isThermalStatic -> lerpColor(
+                                PicoPalette.OliveBoltEtch,
+                                PicoPalette.FlashDischargeGold,
+                                (chargePulse * 0.55f).coerceIn(0f, 0.55f),
+                            )
+                            else -> PicoPalette.OliveBoltEtch
+                        }
+                        drawPath(path = cachedBoltPath, color = boltColor)
+                    }
+                },
+        )
     }
 }
 
