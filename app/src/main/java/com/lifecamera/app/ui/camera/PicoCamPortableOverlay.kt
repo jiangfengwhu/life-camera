@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -45,8 +46,7 @@ import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.shaders.PicoAnodizedChassisShader
 import com.lifecamera.app.shaders.PicoSapphireOpticsShader
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
-import com.lifecamera.app.ui.motion.LifeCameraMotion
-import kotlinx.coroutines.delay
+import com.lifecamera.app.ui.perf.CraftRenderTier
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -891,29 +891,47 @@ internal fun PicoSapphireViewfinderOverlay(
     )
 }
 
+/**
+ * Pico 便携机身镜间机械快门瞬暗与取景微压缩脉冲（由 [CameraShutterCeremonyContract.PICO_PROFILE] 驱动：
+ * 全程 110ms，0..30ms 轻巧干脆收合至 0.68f 深邃曜石黑暗度，30..110ms 丝滑回弹至 0f，严禁纯白屏闪光）。
+ */
 internal suspend fun playPicoShutterPulse(
     shutterCurtainAlpha: Animatable<Float, *>,
-    viewfinderPulseAlpha: Animatable<Float, *>,
+    viewfinderPulseAlpha: Animatable<Float, *>? = null,
+    renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
+    onCeremonyFrame: ((elapsedMs: Float, blackoutAlpha: Float, viewfinderScale: Float) -> Unit)? = null,
 ) {
+    val profile = CameraShutterCeremonyContract.PICO_PROFILE
+    val totalMs = profile.effectiveTotalDurationMs(renderTier)
+    viewfinderPulseAlpha?.snapTo(0f)
     shutterCurtainAlpha.snapTo(0f)
-    viewfinderPulseAlpha.snapTo(0f)
-    shutterCurtainAlpha.animateTo(
-        targetValue = 0.96f,
-        animationSpec = tween(
-            durationMillis = LifeCameraMotion.ShutterCurtainCloseMs,
-            easing = FastOutLinearInEasing,
-        ),
-    )
-    viewfinderPulseAlpha.snapTo(0.18f)
-    delay(LifeCameraMotion.ShutterCurtainHoldMs.toLong())
-    viewfinderPulseAlpha.snapTo(0f)
-    shutterCurtainAlpha.animateTo(
-        targetValue = 0f,
-        animationSpec = tween(
-            durationMillis = LifeCameraMotion.ShutterCurtainOpenMs,
-            easing = FastOutSlowInEasing,
-        ),
-    )
+    onCeremonyFrame?.invoke(0f, 0f, 1f)
+    var startFrameNs = -1L
+    try {
+        while (true) {
+            val elapsedMs = withFrameNanos { frameNs ->
+                if (startFrameNs < 0L) startFrameNs = frameNs
+                ((frameNs - startFrameNs) / 1_000_000f).coerceAtLeast(0f)
+            }
+            val blackoutAlpha = CameraShutterCeremonyContract.computeLeafShutterBlackoutAlpha(
+                elapsedMs = elapsedMs,
+                profile = profile,
+                renderTier = renderTier,
+            )
+            val compressionScale = CameraShutterCeremonyContract.computeViewfinderCompressionScale(
+                elapsedMs = elapsedMs,
+                profile = profile,
+                renderTier = renderTier,
+            )
+            shutterCurtainAlpha.snapTo(blackoutAlpha)
+            onCeremonyFrame?.invoke(elapsedMs, blackoutAlpha, compressionScale)
+            if (elapsedMs >= totalMs) break
+        }
+    } finally {
+        viewfinderPulseAlpha?.snapTo(0f)
+        shutterCurtainAlpha.snapTo(0f)
+        onCeremonyFrame?.invoke(totalMs, 0f, 1f)
+    }
 }
 
 /**

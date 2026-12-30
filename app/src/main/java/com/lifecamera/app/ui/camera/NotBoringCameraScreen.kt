@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -2387,30 +2388,80 @@ internal fun ProManualFocusGearOverlay(
 }
 
 /**
- * 专业机身机械黑幕快门脉冲（0–25ms 闭合 → 35ms 驻留 → 50ms 开启）。
+ * 专业机身镜间机械快门瞬暗与取景微压缩脉冲（由 [CameraShutterCeremonyContract.PRO_PROFILE] 驱动：
+ * 全程 135ms，0..36ms 极速收合至 0.82f 深邃曜石黑暗度，36..135ms 丝滑回弹至 0f，严禁纯白屏闪光）。
  */
 internal suspend fun playProShutterPulse(
     shutterCurtainAlpha: Animatable<Float, *>,
-    viewfinderPulseAlpha: Animatable<Float, *>,
+    viewfinderPulseAlpha: Animatable<Float, *>? = null,
+    renderTier: com.lifecamera.app.ui.perf.CraftRenderTier = com.lifecamera.app.ui.perf.CraftRenderTier.ULTRA,
+    onCeremonyFrame: ((elapsedMs: Float, blackoutAlpha: Float, viewfinderScale: Float) -> Unit)? = null,
 ) {
+    val profile = CameraShutterCeremonyContract.PRO_PROFILE
+    val totalMs = profile.effectiveTotalDurationMs(renderTier)
+    viewfinderPulseAlpha?.snapTo(0f)
     shutterCurtainAlpha.snapTo(0f)
-    viewfinderPulseAlpha.snapTo(0f)
-    shutterCurtainAlpha.animateTo(
-        targetValue = 0.98f,
-        animationSpec = tween(
-            durationMillis = CameraMotionTokens.PRO_SHUTTER_CURTAIN_CLOSE_MS,
-            easing = FastOutLinearInEasing,
-        ),
-    )
-    viewfinderPulseAlpha.snapTo(0.16f)
-    delay(CameraMotionTokens.PRO_SHUTTER_CURTAIN_HOLD_MS)
-    viewfinderPulseAlpha.snapTo(0f)
-    shutterCurtainAlpha.animateTo(
-        targetValue = 0f,
-        animationSpec = tween(
-            durationMillis = CameraMotionTokens.PRO_SHUTTER_CURTAIN_OPEN_MS,
-            easing = FastOutSlowInEasing,
-        ),
+    onCeremonyFrame?.invoke(0f, 0f, 1f)
+    var startFrameNs = -1L
+    try {
+        while (true) {
+            val elapsedMs = withFrameNanos { frameNs ->
+                if (startFrameNs < 0L) startFrameNs = frameNs
+                ((frameNs - startFrameNs) / 1_000_000f).coerceAtLeast(0f)
+            }
+            val blackoutAlpha = CameraShutterCeremonyContract.computeLeafShutterBlackoutAlpha(
+                elapsedMs = elapsedMs,
+                profile = profile,
+                renderTier = renderTier,
+            )
+            val compressionScale = CameraShutterCeremonyContract.computeViewfinderCompressionScale(
+                elapsedMs = elapsedMs,
+                profile = profile,
+                renderTier = renderTier,
+            )
+            shutterCurtainAlpha.snapTo(blackoutAlpha)
+            onCeremonyFrame?.invoke(elapsedMs, blackoutAlpha, compressionScale)
+            if (elapsedMs >= totalMs) break
+        }
+    } finally {
+        viewfinderPulseAlpha?.snapTo(0f)
+        shutterCurtainAlpha.snapTo(0f)
+        onCeremonyFrame?.invoke(totalMs, 0f, 1f)
+    }
+}
+
+/**
+ * 徕卡 / 哈苏风格曜石黑镜间机械快门瞬暗覆层（`drawWithCache` 零每帧堆分配，严禁纯白闪光与任何文字渲染）：
+ * - 静止态（`alpha <= 0.002f`）立即早退，零 GPU 绘制与零像素残留；
+ * - 使用 `#06070A` 深邃曜石黑叠加微弱中心径向衰减，模拟真实镜间机械叶片合拢时的光学微暗质感。
+ */
+@Composable
+internal fun LeafShutterBlackoutOverlay(
+    blackoutAlphaProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val obsidianBase = Color(CameraShutterCeremonyContract.OBSIDIAN_BLACKOUT_COLOR_HEX)
+                val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                val vignetteRadius = (size.maxDimension * 0.78f).coerceAtLeast(1f)
+                val bladeVignetteBrush = Brush.radialGradient(
+                    0.00f to obsidianBase.copy(alpha = 0.88f),
+                    0.62f to obsidianBase.copy(alpha = 0.96f),
+                    1.00f to obsidianBase,
+                    center = center,
+                    radius = vignetteRadius,
+                )
+                onDrawBehind {
+                    val alpha = blackoutAlphaProvider().coerceIn(0f, 1f)
+                    if (alpha <= CameraShutterCeremonyContract.ZERO_RESIDUE_ALPHA_THRESHOLD) {
+                        return@onDrawBehind
+                    }
+                    drawRect(brush = bladeVignetteBrush, alpha = alpha)
+                }
+            },
     )
 }
 
