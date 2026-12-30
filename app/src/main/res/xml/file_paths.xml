@@ -8,4 +8,8 @@
     <cache-path
         name="shared_photos"
         path="shared_photos/" />
+    <!-- 出版级画册明信片分享缓存目录（cacheDir/shared_cards） -->
+    <cache-path
+        name="shared_cards"
+        path="shared_cards/" />
 </paths>

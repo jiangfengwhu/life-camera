@@ -25,6 +25,7 @@ import com.lifecamera.app.ui.camera.CameraAspectRatio
 import com.lifecamera.app.ui.camera.FilmColorProfile
 import com.lifecamera.app.ui.camera.FilmColorScienceContract
 import com.lifecamera.app.ui.camera.FilmStyle
+import com.lifecamera.app.ui.detail.EditorialShareCardContract
 import com.lifecamera.app.ui.museum.MuseumFrameAspectContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -160,6 +161,13 @@ object PhotoStorage {
 
     fun sharedPhotosCacheDir(context: Context): File {
         val dir = File(context.cacheDir, PhotoExportContract.SHARED_PHOTOS_CACHE_DIR)
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    /** 出版级画册装裱明信片分享独立缓存目录（`cacheDir/shared_cards/`）。 */
+    fun sharedCardsCacheDir(context: Context): File {
+        val dir = File(context.cacheDir, EditorialShareCardContract.SHARED_CARDS_CACHE_DIR)
         if (!dir.exists()) dir.mkdirs()
         return dir
     }
@@ -363,10 +371,12 @@ object PhotoStorage {
             val canonicalSource = sourceFile.canonicalFile
             val canonicalPhotosDir = photosDir(appCtx).canonicalFile
             val canonicalShareDir = sharedPhotosCacheDir(appCtx).canonicalFile
+            val canonicalCardsDir = sharedCardsCacheDir(appCtx).canonicalFile
 
             val isInsideExposedDir =
                 isFileInsideDirectory(canonicalSource, canonicalPhotosDir) ||
-                    isFileInsideDirectory(canonicalSource, canonicalShareDir)
+                    isFileInsideDirectory(canonicalSource, canonicalShareDir) ||
+                    isFileInsideDirectory(canonicalSource, canonicalCardsDir)
 
             val shareTarget = if (isInsideExposedDir) {
                 canonicalSource
@@ -388,6 +398,28 @@ object PhotoStorage {
             }
 
             FileProvider.getUriForFile(appCtx, authority, shareTarget)
+        }.getOrNull()
+    }
+
+    /**
+     * 为落盘于 `cacheDir/shared_cards/` 的出版级画册装裱明信片生成带读权限的安全 `FileProvider` URI。
+     */
+    suspend fun createShareableCardUri(
+        context: Context,
+        cardFile: File,
+    ): Uri? = withContext(Dispatchers.IO) {
+        if (!PhotoPersistenceContract.isValidLocalImageFile(cardFile.absolutePath)) {
+            return@withContext null
+        }
+        val appCtx = context.applicationContext
+        val authority = "${appCtx.packageName}.fileprovider"
+        runSuspendCatching {
+            val canonicalCard = cardFile.canonicalFile
+            val canonicalCardsDir = sharedCardsCacheDir(appCtx).canonicalFile
+            if (!isFileInsideDirectory(canonicalCard, canonicalCardsDir)) {
+                return@runSuspendCatching null
+            }
+            FileProvider.getUriForFile(appCtx, authority, canonicalCard)
         }.getOrNull()
     }
 
