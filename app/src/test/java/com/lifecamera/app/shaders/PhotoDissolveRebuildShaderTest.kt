@@ -172,4 +172,67 @@ class PhotoDissolveRebuildShaderTest {
             assertFalse("严禁包含 $keyword", lowerSrc.contains(keyword))
         }
     }
+
+    @Test
+    fun midSectionRgbPrismJewelDispersionAndLowSaturationTensionMeetOpticalContract() {
+        val shader = PhotoDissolveRebuildShader
+        val src = shader.SOURCE
+
+        // 1. 中段与前景主丝横/纵向 RGB 棱镜色散分离度契约常量
+        assertTrue("中景主力彩针横向色散应较第 61 轮 (0.125) 显著增强", shader.MID_STRATUM_DISPERSION_STRENGTH >= 0.19f)
+        assertTrue("前景高亮主丝横向色散应较第 61 轮 (0.165) 显著增强", shader.NEAR_STRATUM_DISPERSION_STRENGTH >= 0.24f)
+        assertTrue("纵向切线色散系数应增强至 >= 0.07", shader.TANGENTIAL_DISPERSION_RATIO >= 0.07f)
+        assertEquals(0.45f, shader.MIN_PRISM_DISPERSION_TENSION, 0.0001f)
+        assertTrue("低饱和度场景棱镜张力应抬升至 >= 0.75", shader.LOW_SAT_PRISM_DISPERSION_TENSION >= 0.75f)
+
+        // 2. AGSL 源码包含精确宝石光谱色值（电光青 #38D9FF / 炽琥珀金 #FFB347 / 宝石橙红 #FF5A36）与单丝双侧色散翼
+        assertTrue("AGSL 必须包含电光青 #38D9FF (0.220, 0.851, 1.000)", src.contains("float3(0.220, 0.851, 1.000)"))
+        assertTrue("AGSL 必须包含炽琥珀金 #FFB347 (1.000, 0.702, 0.278)", src.contains("float3(1.000, 0.702, 0.278)"))
+        assertTrue("AGSL 必须包含宝石橙红 #FF5A36 (1.000, 0.353, 0.212)", src.contains("float3(1.000, 0.353, 0.212)"))
+        assertTrue(
+            "AGSL 必须包含单丝左右双侧棱镜色散翼与饱和度自适应张力",
+            src.contains("leftCyanWing") && src.contains("rightWarmWing") && src.contains("bilateralPrism") && src.contains("jewelTension"),
+        )
+        assertTrue("AGSL 中段/前景必须注入增强色散强度 0.195 / 0.245 与纵向系数 0.072", src.contains("0.195") && src.contains("0.245") && src.contains("0.072"))
+
+        // 3. 低饱和度场景保证 >= 45% 虹彩张力且高饱和场景平滑保留真实原图色彩呼应
+        val grayTension = shader.computePrismDispersionTension(photoSaturation = 0.0f)
+        val beigeIndoorTension = shader.computePrismDispersionTension(photoSaturation = 0.12f)
+        val midSatTension = shader.computePrismDispersionTension(photoSaturation = 0.40f)
+        val highSatTension = shader.computePrismDispersionTension(photoSaturation = 0.90f)
+
+        assertTrue("极低饱和度灰景张力应 >= 0.75，实际=$grayTension", grayTension >= 0.75f)
+        assertTrue("低饱和度米色室内景张力应显著高于高饱和景: $beigeIndoorTension > $midSatTension > $highSatTension", beigeIndoorTension > midSatTension && midSatTension > highSatTension)
+        for (sat in listOf(0.0f, 0.1f, 0.25f, 0.5f, 0.75f, 1.0f)) {
+            val tension = shader.computePrismDispersionTension(sat)
+            assertTrue("饱和度 $sat 下棱镜色散张力必须 >= 0.45，实际=$tension", tension >= 0.45f)
+        }
+    }
+
+    @Test
+    fun bottomLateralPrismHaloRestrictedToLowerInnerWindowAndCrystallizationFrontHasBipolarContrast() {
+        val shader = PhotoDissolveRebuildShader
+        val src = shader.SOURCE
+
+        // 1. 底部两侧冷青/暖琥珀棱镜微光晕严格限制在 y > 0.84 内窗区域，0.72..0.92 干净回落至 0.0
+        assertEquals(0.84f, shader.BOTTOM_PRISM_HALO_MIN_Y, 0.0001f)
+        assertTrue("AGSL 必须对底部两侧棱镜光晕施加 y > 0.84 门控 bottomPrismZone", src.contains("bottomPrismZone") && src.contains("smoothstep(0.84, 0.885, uv.y)"))
+
+        for (upperY in listOf(0.10f, 0.50f, 0.80f, 0.84f)) {
+            assertEquals("y=$upperY (<= 0.84) 区域绝不得出现底部两侧棱镜微光晕", 0f, shader.computeBottomPrismHaloMask(upperY, 0.45f), 0.0001f)
+        }
+        val activeBottomHalo = shader.computeBottomPrismHaloMask(uvY = 0.92f, progress = 0.45f)
+        val decayingBottomHalo = shader.computeBottomPrismHaloMask(uvY = 0.92f, progress = 0.82f)
+        val settledBottomHalo = shader.computeBottomPrismHaloMask(uvY = 0.92f, progress = 0.92f)
+        assertTrue("中段主流动期 y > 0.84 底部棱镜微光晕应柔和显现，实际=$activeBottomHalo", activeBottomHalo >= 0.95f)
+        assertTrue("进度 0.82 回落段底部棱镜微光晕应平滑衰减，实际=$decayingBottomHalo", decayingBottomHalo in 0.20f..0.80f)
+        assertEquals("进度 >= 0.92 成片定格前底部棱镜微光晕必须严格归零", 0f, settledBottomHalo, 0.0001f)
+        assertEquals("进度 1.0 成片绝无光晕残留", 0f, shader.computeBottomPrismHaloMask(0.95f, 1.0f), 0.0001f)
+
+        // 2. 结晶前沿强化电光青白与暖金微闪烁双极对比，且不污染已结晶 1:1 原图
+        assertTrue(
+            "AGSL 结晶前沿应包含电光青白与暖金双极微闪烁对比",
+            src.contains("frontCyanWhite") && src.contains("frontWarmGold") && src.contains("sparkleContrast"),
+        )
+    }
 }
