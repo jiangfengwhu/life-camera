@@ -228,10 +228,12 @@ fun DualFormCameraHost(
     var manualFocusCapsuleHideJob by remember { mutableStateOf<Job?>(null) }
     var focusBreathingResetJob by remember { mutableStateOf<Job?>(null) }
 
-    // 取景器机械黑幕、切镜光学快门帘、频闪、镜头光学微弹与橄榄闪光灯充能/放电状态
+    // 取景器镜间快门曜石黑瞬暗、取景窗 0.988× 微压回弹、切镜光学快门帘、频闪、镜头微弹与橄榄闪光灯充能/放电状态
     val shutterCurtainAlpha = remember { Animatable(0f) }
     val handoffCurtainAlpha = remember { Animatable(0f) }
     val viewfinderPulseAlpha = remember { Animatable(0f) }
+    var shutterCeremonyState by remember { mutableStateOf(ShutterCeremonyState.IDLE) }
+    var shutterCompressionScale by remember { mutableFloatStateOf(1f) }
     val lensBounceScale = remember { Animatable(1f) }
     val shutterPressAnim = remember { Animatable(0f) }
     val picoStrobeAnim = remember { Animatable(0f) }
@@ -326,18 +328,73 @@ fun DualFormCameraHost(
     }
 
     // 统一成片收起与显影闭环：无论 Pico 单摄、Pro 单摄、并发双摄、分时双拍（DUAL_STAGE_SMART_CAPTURE）还是相册兜底，
-    // 只要成片成功落盘，均释放快门状态机并触发上层平滑收起相机 → 回首页星海画廊 → 聚焦最新展品播放两幕式显影仪式。
+    // 只要成片成功落盘，均释放快门仪式状态机并触发上层平滑收起相机 → 回首页星海画廊 → 聚焦最新展品播放两幕式显影仪式。
     fun completeCapturedPhoto(outFile: File, pulseJob: Job? = null) {
         scope.launch {
             try {
                 runCatching { pulseJob?.join() }
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                if (shutterCeremonyState.isDualStageCapture && !shutterCeremonyState.dualStageSecondFrameCompleted) {
+                    shutterCeremonyState = CameraShutterCeremonyContract.reduceShutterCeremony(
+                        shutterCeremonyState,
+                        ShutterCeremonyEvent.DualStageSecondFrameCaptured(nowMs),
+                    )
+                }
+                shutterCeremonyState = CameraShutterCeremonyContract.reduceShutterCeremony(
+                    shutterCeremonyState,
+                    ShutterCeremonyEvent.CapturePersisted(nowMs),
+                )
+                shutterCompressionScale = 1f
+                shutterCurtainAlpha.snapTo(0f)
                 tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.85f)
                 session.finishCapture()
                 latestOnPhotoCaptured(outFile)
             } finally {
+                shutterCompressionScale = 1f
                 session.finishCapture()
             }
         }
+    }
+
+    // 8000ms 快门异常超时自愈看门狗：确保 CameraX 落盘异常或中断时快门帘 100% 自动复原，绝不黑屏卡死
+    LaunchedEffect(shutterCeremonyState.generation, shutterCeremonyState.phase) {
+        if (shutterCeremonyState.phase == ShutterCeremonyPhase.IDLE) return@LaunchedEffect
+        val startedAt = shutterCeremonyState.startedAtMs
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val remainingMs = (CameraShutterCeremonyContract.SELF_HEAL_TIMEOUT_MS - (nowMs - startedAt))
+            .coerceAtLeast(0L)
+        if (remainingMs > 0L) {
+            delay(remainingMs)
+        }
+        val healed = CameraShutterCeremonyContract.reduceShutterCeremony(
+            shutterCeremonyState,
+            ShutterCeremonyEvent.Tick(android.os.SystemClock.elapsedRealtime()),
+        )
+        if (healed.selfHealedByTimeout) {
+            shutterCeremonyState = healed
+            shutterCompressionScale = 1f
+            shutterCurtainAlpha.snapTo(0f)
+            session.resetCaptureOnError()
+        }
+    }
+
+    // 监听分时双摄两段式第二帧切换节拍，确保第二帧未完成前状态机严禁过早收起相机
+    var wasDualStageTwoActive by remember { mutableStateOf(false) }
+    LaunchedEffect(session.isCapturingDualStageTwo) {
+        val activeNow = session.isCapturingDualStageTwo
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (activeNow && !wasDualStageTwoActive) {
+            shutterCeremonyState = CameraShutterCeremonyContract.reduceShutterCeremony(
+                shutterCeremonyState,
+                ShutterCeremonyEvent.DualStageFirstFrameCaptured(nowMs),
+            )
+        } else if (!activeNow && wasDualStageTwoActive) {
+            shutterCeremonyState = CameraShutterCeremonyContract.reduceShutterCeremony(
+                shutterCeremonyState,
+                ShutterCeremonyEvent.DualStageSecondFrameCaptured(nowMs),
+            )
+        }
+        wasDualStageTwoActive = activeNow
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -347,15 +404,42 @@ fun DualFormCameraHost(
             scope.launch {
                 val copied = withContext(Dispatchers.IO) { PhotoStorage.copyFromUri(context, uri) }
                 if (copied != null) {
+                    val nowMs = android.os.SystemClock.elapsedRealtime()
+                    shutterCeremonyState = CameraShutterCeremonyContract.reduceShutterCeremony(
+                        shutterCeremonyState,
+                        ShutterCeremonyEvent.TriggerShutter(
+                            nowMs = nowMs,
+                            isProMode = isProInteractive,
+                            isDualStageCapture = false,
+                            renderTier = renderTier,
+                        ),
+                    )
                     if (isProInteractive) {
                         tactile.playProLeafShutter()
-                        playProShutterPulse(shutterCurtainAlpha, viewfinderPulseAlpha)
+                        playProShutterPulse(
+                            shutterCurtainAlpha = shutterCurtainAlpha,
+                            viewfinderPulseAlpha = viewfinderPulseAlpha,
+                            renderTier = renderTier,
+                        ) { _, _, scale ->
+                            shutterCompressionScale = scale
+                        }
                     } else {
                         tactile.playPicoShutter()
-                        playPicoShutterPulse(shutterCurtainAlpha, viewfinderPulseAlpha)
+                        playPicoShutterPulse(
+                            shutterCurtainAlpha = shutterCurtainAlpha,
+                            viewfinderPulseAlpha = viewfinderPulseAlpha,
+                            renderTier = renderTier,
+                        ) { _, _, scale ->
+                            shutterCompressionScale = scale
+                        }
                     }
                     completeCapturedPhoto(copied)
                 } else {
+                    shutterCeremonyState = CameraShutterCeremonyContract.reduceShutterCeremony(
+                        shutterCeremonyState,
+                        ShutterCeremonyEvent.CaptureFailedOrCancelled(android.os.SystemClock.elapsedRealtime()),
+                    )
+                    shutterCompressionScale = 1f
                     session.finishCapture()
                 }
             }
@@ -551,6 +635,15 @@ fun DualFormCameraHost(
                     session.unbindSurface(CameraSurfaceOwner.SHARED)
                     session.resetCaptureOnError()
                     session.cleanupDualTempBuffers(context.cacheDir)
+                    shutterCeremonyState = CameraShutterCeremonyContract.reduceShutterCeremony(
+                        shutterCeremonyState,
+                        ShutterCeremonyEvent.CaptureFailedOrCancelled(android.os.SystemClock.elapsedRealtime()),
+                    )
+                    shutterCompressionScale = 1f
+                    scope.launch {
+                        shutterCurtainAlpha.snapTo(0f)
+                        viewfinderPulseAlpha.snapTo(0f)
+                    }
                 }
                 Lifecycle.Event.ON_START -> {
                     if (session.boundOwner == CameraSurfaceOwner.NONE) {
@@ -923,6 +1016,24 @@ fun DualFormCameraHost(
         }
 
         if (session.hasActiveHardwareCapture()) {
+            val triggerNowMs = android.os.SystemClock.elapsedRealtime()
+            val isDualStageCapture = session.dualCameraEnabled &&
+                session.dualCaptureMode == DualCaptureMode.DUAL_STAGE_SMART_CAPTURE &&
+                session.dualCaptureCapability != DualCaptureCapability.SINGLE_FALLBACK
+            val nextCeremony = CameraShutterCeremonyContract.reduceShutterCeremony(
+                shutterCeremonyState,
+                ShutterCeremonyEvent.TriggerShutter(
+                    nowMs = triggerNowMs,
+                    isProMode = inPro,
+                    isDualStageCapture = isDualStageCapture,
+                    renderTier = renderTier,
+                ),
+            )
+            if (nextCeremony.generation == shutterCeremonyState.generation) {
+                session.finishCapture()
+                return
+            }
+            shutterCeremonyState = nextCeremony
             if (inPro) {
                 tactile.playProLeafShutter()
             } else {
@@ -930,9 +1041,29 @@ fun DualFormCameraHost(
             }
             val pulseJob = scope.launch {
                 if (inPro) {
-                    playProShutterPulse(shutterCurtainAlpha, viewfinderPulseAlpha)
+                    playProShutterPulse(
+                        shutterCurtainAlpha = shutterCurtainAlpha,
+                        viewfinderPulseAlpha = viewfinderPulseAlpha,
+                        renderTier = renderTier,
+                    ) { _, _, scale ->
+                        shutterCompressionScale = scale
+                        shutterCeremonyState = CameraShutterCeremonyContract.reduceShutterCeremony(
+                            shutterCeremonyState,
+                            ShutterCeremonyEvent.Tick(android.os.SystemClock.elapsedRealtime()),
+                        )
+                    }
                 } else {
-                    playPicoShutterPulse(shutterCurtainAlpha, viewfinderPulseAlpha)
+                    playPicoShutterPulse(
+                        shutterCurtainAlpha = shutterCurtainAlpha,
+                        viewfinderPulseAlpha = viewfinderPulseAlpha,
+                        renderTier = renderTier,
+                    ) { _, _, scale ->
+                        shutterCompressionScale = scale
+                        shutterCeremonyState = CameraShutterCeremonyContract.reduceShutterCeremony(
+                            shutterCeremonyState,
+                            ShutterCeremonyEvent.Tick(android.os.SystemClock.elapsedRealtime()),
+                        )
+                    }
                 }
             }
             if (session.dualCameraEnabled) {
@@ -947,6 +1078,11 @@ fun DualFormCameraHost(
                     },
                     onError = {
                         session.finishCapture()
+                        shutterCeremonyState = CameraShutterCeremonyContract.reduceShutterCeremony(
+                            shutterCeremonyState,
+                            ShutterCeremonyEvent.CaptureFailedOrCancelled(android.os.SystemClock.elapsedRealtime()),
+                        )
+                        shutterCompressionScale = 1f
                         scope.launch {
                             pulseJob.cancel()
                             shutterCurtainAlpha.snapTo(0f)
@@ -965,6 +1101,11 @@ fun DualFormCameraHost(
                     },
                     onError = {
                         session.finishCapture()
+                        shutterCeremonyState = CameraShutterCeremonyContract.reduceShutterCeremony(
+                            shutterCeremonyState,
+                            ShutterCeremonyEvent.CaptureFailedOrCancelled(android.os.SystemClock.elapsedRealtime()),
+                        )
+                        shutterCompressionScale = 1f
                         scope.launch {
                             pulseJob.cancel()
                             shutterCurtainAlpha.snapTo(0f)
@@ -2498,8 +2639,13 @@ fun DualFormCameraHost(
                         clip = true
                         shape = morphViewfinderClipShape
                         val bounce = lensBounceScale.value
-                        scaleX = bounce
-                        scaleY = bounce
+                        val ceremonyScale = shutterCompressionScale.coerceIn(
+                            CameraShutterCeremonyContract.VIEWFINDER_COMPRESSION_MIN_SCALE,
+                            1f,
+                        )
+                        val combinedScale = bounce * ceremonyScale
+                        scaleX = combinedScale
+                        scaleY = combinedScale
                         val openP = picoOpenAnim.value.coerceIn(0f, 1f)
                         val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                         val opticalProgress = CameraMotionTokens.computeTriStateOpticalTransitionProgress(
@@ -2989,13 +3135,15 @@ fun DualFormCameraHost(
                             style = Stroke(width = 0.5.dp.toPx()),
                         )
                     }
-
-                    // 轻微曝光脉冲微光（快门闭合瞬间的银盐快门反光，静止态完全跳过）
-                    val pulse = viewfinderPulseAlpha.value.coerceIn(0f, 0.25f)
-                    if (pulse > 0.005f) {
-                        drawRect(color = Color(0xFFFFF6E8).copy(alpha = pulse))
-                    }
                 }
+
+                // 镜间机械快门曜石黑瞬暗覆层（drawWithCache 零每帧分配、严禁纯白屏闪光、静止态零像素残留）
+                LeafShutterBlackoutOverlay(
+                    blackoutAlphaProvider = {
+                        maxOf(shutterCurtainAlpha.value, shutterCeremonyState.blackoutAlpha)
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
 
                 // 当前生效画幅内的覆层安全容器（保证构图参考线、PiP 悬浮窗、Pro 顶/底精密仪表栏精准贴合 1:1 / 3:4 / 4:3 / 16:9 边缘，绝不裁切或越界）
                 Box(
