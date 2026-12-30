@@ -58,6 +58,7 @@ object PhotoAmbientAuraShader {
         uniform float2 uTilt;
         uniform float3 uPrimaryColor;
         uniform float3 uSecondaryColor;
+        uniform float3 uAccentColor;
         uniform float uDimAmount;
         uniform float uDevelopGlow;
         uniform float uAuraIntensity;
@@ -124,10 +125,11 @@ object PhotoAmbientAuraShader {
             float radialVignette = 1.0 - smoothstep(0.42, 1.06, length((uv - float2(0.50, 0.56)) * float2(1.18, 1.06))) * 0.74;
             float spatialEnvelope = clamp(topStarlightGuard * bottomSoftGuard * radialVignette, 0.0, 1.0);
 
-            // 4. 低饱和高通透三色光场混合（主光色 + 辅助光色 + 暖暗微反光）
+            // 4. 低饱和高通透三色光场混合（OKLab 实时插值主光色 + 辅助光色 + 暖暗点缀反光）
             float3 cleanPrimary = refineAtmosphericTint(uPrimaryColor, 0.82);
             float3 cleanSecondary = refineAtmosphericTint(uSecondaryColor, 0.78);
-            float3 warmDarkBounce = mix(float3(0.42, 0.30, 0.22), cleanPrimary, 0.35);
+            float3 cleanAccent = refineAtmosphericTint(uAccentColor, 0.80);
+            float3 warmDarkBounce = mix(cleanAccent, cleanPrimary, 0.28);
 
             float devBoost = clamp(uDevelopGlow, 0.0, 1.0);
             float intensity = clamp(uAuraIntensity, 0.0, 1.2) * (1.0 + devBoost * 0.34);
@@ -186,6 +188,7 @@ fun Modifier.photoAmbientAuraOverlay(
     timeSeconds: Float,
     primaryColor: Color,
     secondaryColor: Color,
+    accentColor: Color = Color(0xFF5A452C),
     tiltX: Float = 0f,
     tiltY: Float = 0f,
     dimAmount: Float = 0f,
@@ -203,6 +206,7 @@ fun Modifier.photoAmbientAuraOverlay(
             shader.setFloatUniform("uTilt", tiltX.coerceIn(-1f, 1f), tiltY.coerceIn(-1f, 1f))
             shader.setFloatUniform("uPrimaryColor", primaryColor.red, primaryColor.green, primaryColor.blue)
             shader.setFloatUniform("uSecondaryColor", secondaryColor.red, secondaryColor.green, secondaryColor.blue)
+            shader.setFloatUniform("uAccentColor", accentColor.red, accentColor.green, accentColor.blue)
             shader.setFloatUniform("uDimAmount", dimAmount.coerceIn(0f, 0.65f))
             shader.setFloatUniform("uDevelopGlow", developGlow.coerceIn(0f, 1f))
             shader.setFloatUniform("uAuraIntensity", auraIntensity.coerceIn(0f, 1.2f))
