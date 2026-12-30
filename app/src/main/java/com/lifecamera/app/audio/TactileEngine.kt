@@ -37,6 +37,8 @@ import com.lifecamera.app.ui.camera.HorizonLevelState
 import com.lifecamera.app.ui.camera.ProHorizonLevelContract
 import com.lifecamera.app.ui.camera.ProOpticalDialAndHapticsContract
 import com.lifecamera.app.ui.camera.ShutterPressStage
+import com.lifecamera.app.ui.darkroom.DarkroomScrollPerformanceAndTactileContract
+import com.lifecamera.app.ui.darkroom.DarkroomTactileEvent
 import com.lifecamera.app.ui.journal.PaperTactileCue
 import com.lifecamera.app.ui.journal.PaperTactileCueSpec
 import com.lifecamera.app.ui.motion.GyroTiltFilterContract
@@ -47,6 +49,7 @@ import com.lifecamera.app.ui.tactile.AudioModeRespectContract
 import com.lifecamera.app.ui.tactile.SystemRingerMode
 import com.lifecamera.app.ui.tactile.TactileDispatchPolicy
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicLongArray
 import java.util.concurrent.atomic.AtomicReference
@@ -582,6 +585,9 @@ class TactileEngine(context: Context) {
     private val activeChimeTrack = AtomicReference<AudioTrack?>(null)
     private val lastWheelTickMs = AtomicLong(0L)
     private val lastPaperCueTimestampsMs = AtomicLongArray(PaperTactileCue.entries.size)
+    private val lastDarkroomCueTimestampsMs = AtomicLongArray(DarkroomTactileEvent.entries.size)
+    private val darkroomBurstWindowStartMs = AtomicLong(0L)
+    private val darkroomBurstPulseCount = AtomicInteger(0)
     private val cachedAudioEnvironment = AtomicReference(AudioEnvironmentSnapshot())
     private val lastEnvRefreshMs = AtomicLong(0L)
     private val releaseGuard = IdempotentResourceGuard()
@@ -1147,6 +1153,124 @@ class TactileEngine(context: Context) {
                 }
                 PaperTactileCue.TRAY_TOGGLE -> {
                     play(MechanicalSound.VELVET_LATCH, volume = plan.soundGain, rate = plan.soundRate)
+                }
+            }
+        }
+    }
+
+    /**
+     * 9. 暗房接触印相底片库统一触觉与声景防抖分发（第 90 轮）：
+     *    - 经 [DarkroomScrollPerformanceAndTactileContract.evaluateDarkroomTactilePulse] 统合
+     *      `>= 42ms` 最小防抖、滚动速度自适应延长、静音态零声响保留轻柔触觉及 `THERMAL_GUARD` 高频风暴抑制。
+     */
+    fun playDarkroomTactileEvent(
+        event: DarkroomTactileEvent,
+        renderTier: CraftRenderTier = activeRenderTier,
+        scrollVelocityPxPerSec: Float = 0f,
+    ) {
+        if ((!soundEnabled && !hapticsEnabled) || !lifecycleController.isActive || isReleased) return
+        val nowMs = System.nanoTime() / 1_000_000L
+        val slotIndex = event.ordinal
+        val lastMs = lastDarkroomCueTimestampsMs.get(slotIndex)
+        val policy = currentTactilePolicy()
+        val isSilentMode = !policy.playMechanicalSound
+
+        val windowStart = darkroomBurstWindowStartMs.get()
+        val recentPulses = if (windowStart > 0L && nowMs - windowStart in 0L..600L) {
+            darkroomBurstPulseCount.get()
+        } else {
+            0
+        }
+
+        val cadence = DarkroomScrollPerformanceAndTactileContract.evaluateDarkroomTactilePulse(
+            event = event,
+            nowMs = nowMs,
+            lastTriggeredMs = lastMs,
+            renderTier = renderTier,
+            isSilentMode = isSilentMode,
+            hapticsEnabled = hapticsEnabled && policy.playHaptics,
+            soundEnabled = soundEnabled && policy.playMechanicalSound,
+            scrollVelocityPxPerSec = scrollVelocityPxPerSec,
+            recentPulseCountInWindow = recentPulses,
+        )
+        if (cadence.suppressedByDebounce || cadence.suppressedByThermalStorm) return
+        if (!lastDarkroomCueTimestampsMs.compareAndSet(slotIndex, lastMs, nowMs)) return
+
+        if (windowStart <= 0L || nowMs - windowStart > 600L || nowMs < windowStart) {
+            darkroomBurstWindowStartMs.set(nowMs)
+            darkroomBurstPulseCount.set(1)
+        } else {
+            darkroomBurstPulseCount.incrementAndGet()
+        }
+
+        if (cadence.shouldEmitHaptic) {
+            val intensity = cadence.hapticIntensity
+            val amp = (intensity * 220f).roundToInt().coerceIn(36, 220)
+            val primitives = when (event) {
+                DarkroomTactileEvent.MULTI_SELECT_TOGGLE -> listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_TICK, intensity, 0),
+                )
+                DarkroomTactileEvent.SELECT_ALL_OR_CLEAR -> listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, intensity, 0),
+                )
+                DarkroomTactileEvent.LOUPE_PEEK_ACTIVATE -> listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_CLICK, intensity, 0),
+                )
+                DarkroomTactileEvent.DELETE_CONFIRM -> listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_THUD, intensity, 0),
+                )
+                DarkroomTactileEvent.BATCH_IMPORT_COMPLETE -> listOf(
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_CLICK, (intensity * 0.85f).coerceIn(0.2f, 1f), 0),
+                    HapticPrimitiveStep(VibrationEffect.Composition.PRIMITIVE_TICK, intensity, 26),
+                )
+            }
+            val fallbackTimings = if (event == DarkroomTactileEvent.BATCH_IMPORT_COMPLETE) {
+                longArrayOf(0L, 12L, 26L, 9L)
+            } else {
+                longArrayOf(0L, 9L)
+            }
+            val fallbackAmplitudes = if (event == DarkroomTactileEvent.BATCH_IMPORT_COMPLETE) {
+                intArrayOf(0, amp, 0, (amp * 0.72f).roundToInt().coerceIn(32, 180))
+            } else {
+                intArrayOf(0, amp)
+            }
+            val fallbackCue = when (event) {
+                DarkroomTactileEvent.DELETE_CONFIRM -> HapticCue.HEAVY_THUD
+                DarkroomTactileEvent.LOUPE_PEEK_ACTIVATE,
+                DarkroomTactileEvent.BATCH_IMPORT_COMPLETE,
+                -> HapticCue.CLICK
+                else -> HapticCue.TICK
+            }
+            vibrateCompositionWithFallback(
+                primitives = primitives,
+                fallbackTimings = fallbackTimings,
+                fallbackAmplitudes = fallbackAmplitudes,
+                fallbackCue = fallbackCue,
+            )
+        }
+
+        if (cadence.shouldEmitSound && cadence.soundVolume > 0f) {
+            val effectiveVol = AudioModeRespectContract.computeVelocityGainScale(
+                cadence.soundVolume,
+                policy.soundGainMultiplier,
+            )
+            if (effectiveVol > 0f) {
+                when (event) {
+                    DarkroomTactileEvent.MULTI_SELECT_TOGGLE -> {
+                        play(MechanicalSound.DIAL_TICK, volume = effectiveVol, rate = 1.04f)
+                    }
+                    DarkroomTactileEvent.SELECT_ALL_OR_CLEAR -> {
+                        play(MechanicalSound.DIAL_TICK, volume = effectiveVol, rate = 0.94f)
+                    }
+                    DarkroomTactileEvent.LOUPE_PEEK_ACTIVATE -> {
+                        play(MechanicalSound.DIAL_TICK, volume = effectiveVol, rate = 1.0f)
+                    }
+                    DarkroomTactileEvent.DELETE_CONFIRM -> {
+                        play(MechanicalSound.BRASS_STAMP_THUD, volume = effectiveVol, rate = 0.96f)
+                    }
+                    DarkroomTactileEvent.BATCH_IMPORT_COMPLETE -> {
+                        play(MechanicalSound.VELVET_LATCH, volume = effectiveVol, rate = 1.02f)
+                    }
                 }
             }
         }
