@@ -250,6 +250,68 @@ class GalleryNavigationRhythmContractTest {
         )
     }
 
+    @Test
+    fun round68HomeGalleryHasZeroTextBelowPhotoFrameAndPreservesAccessibilitySemantics() {
+        val projectRoot = locateProjectRoot()
+        val gallerySrc = File(
+            projectRoot,
+            "app/src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt",
+        ).readText()
+
+        // 1. 严禁在首页画廊渲染画框下方的铭牌文字、显影文字胶囊或底部上滑文案
+        assertFalse(
+            "MuseumGalleryScreen 严禁再渲染 MuseumBrassPlaque 铭牌文字",
+            gallerySrc.contains("MuseumBrassPlaque("),
+        )
+        assertFalse(
+            "MuseumGalleryScreen 严禁再渲染 DevelopingStarlightBadge 显影文字胶囊",
+            gallerySrc.contains("DevelopingStarlightBadge"),
+        )
+        assertFalse(
+            "MuseumGalleryScreen 严禁再出现「正在显影」画框下方文字提示",
+            gallerySrc.contains("正在显影"),
+        )
+        assertFalse(
+            "MuseumGalleryScreen 严禁再出现「上滑拍一张」底部文字提示",
+            gallerySrc.contains("上滑拍一张"),
+        )
+        assertFalse(
+            "MuseumGalleryScreen 严禁再保留视觉底部提示常量 BOTTOM_GUIDE_TEXT",
+            gallerySrc.contains("BOTTOM_GUIDE_TEXT"),
+        )
+
+        // 2. 验证底部手势区（MuseumBrassDotPagination 之后至 MuseumUndoDeleteCapsuleHost 之前）严格零 Text( 调用
+        val bottomAnchor = "MuseumBrassDotPagination("
+        val undoAnchor = "MuseumUndoDeleteCapsuleHost("
+        val bottomStart = gallerySrc.indexOf(bottomAnchor)
+        val bottomEnd = gallerySrc.indexOf(undoAnchor, startIndex = bottomStart.coerceAtLeast(0))
+        assertTrue("应能定位首页底部动态微点与手势区源码段", bottomStart > 0 && bottomEnd > bottomStart)
+        val bottomSectionSrc = gallerySrc.substring(bottomStart, bottomEnd)
+        assertFalse(
+            "首页底部微点与手势微横杠区域严禁渲染任何 Text(...) 文字组件",
+            bottomSectionSrc.contains("Text("),
+        )
+        assertTrue(
+            "首页底部必须保留纯几何手势微横杠 DarkroomFilmRailHandleVisual",
+            bottomSectionSrc.contains("DarkroomFilmRailHandleVisual("),
+        )
+        assertTrue(
+            "首页底部纯几何手势微横杠必须保留 TalkBack contentDescription 无障碍语义",
+            bottomSectionSrc.contains("contentDescription = GalleryEmptyStateContract.BOTTOM_GUIDE_A11Y_DESCRIPTION"),
+        )
+
+        // 3. 验证画框下方仅保留非文字极微小稀有度光点与无障碍语义
+        assertTrue(
+            "首页画框下方可保留非文字极微小光点 PhotoRarityMicroDot",
+            gallerySrc.contains("PhotoRarityMicroDot("),
+        )
+        assertTrue(
+            "首页底部 TalkBack 语义应清晰描述上滑开启相机",
+            GalleryEmptyStateContract.BOTTOM_GUIDE_A11Y_DESCRIPTION.contains("上滑") &&
+                GalleryEmptyStateContract.BOTTOM_GUIDE_A11Y_DESCRIPTION.contains("相机"),
+        )
+    }
+
     private fun assertMonotonicDecayFromActive(dots: List<DeckIndicatorDotSpec>, activePos: Int) {
         // 向左单调衰减
         var prevW = dots[activePos].widthDp
