@@ -105,6 +105,8 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
+import com.lifecamera.app.data.PhotoExifContract
+import com.lifecamera.app.data.PhotoExifSnapshot
 import com.lifecamera.app.data.PhotoExportOutcome
 import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.PhotoRating
@@ -425,6 +427,14 @@ fun MuseumExhibitDetailScreen(
     }
     var currentMatTheme by remember(record.id, frameStyle) {
         mutableStateOf(ExhibitMatTheme.resolveForRecord(record, frameStyle))
+    }
+
+    // 异步非阻塞加载真实光学 EXIF 参数快照（Dispatchers.IO + runSuspendCatching，零阻塞共享元素 120fps 入场）
+    var exifSnapshot by remember(record.id, record.photoPath) {
+        mutableStateOf<PhotoExifSnapshot?>(null)
+    }
+    LaunchedEffect(record.id, record.photoPath) {
+        exifSnapshot = PhotoStorage.readPhotoExifSnapshot(record.photoPath)
     }
 
     // 光学放大镜状态（双指捏合 1.0×~3.5× + 双击触点锚点 1.0×↔2.25× + 边界钳位平移）
@@ -1008,6 +1018,12 @@ fun MuseumExhibitDetailScreen(
                             onSaveToGallery = { handleSaveToGallery() },
                             onSharePhoto = { handleSharePhoto() },
                         )
+                        // 博物馆精工光学 EXIF 参数铭牌条（仅存在真实光学参数或分辨率时呈现，零占位垃圾）
+                        val validExifSnapshot = exifSnapshot
+                        if (validExifSnapshot != null && PhotoExifContract.hasDisplayableContent(validExifSnapshot)) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            ExhibitOpticalExifPlaque(snapshot = validExifSnapshot)
+                        }
                         Spacer(modifier = Modifier.height(14.dp))
                         // 照片下方干净优雅展示：7 格等宽极细评级刻度标尺 + 右侧极简等级名，轻触柔和展开 4 维微光条与简评
                         PhotoRatingScaleSection(
@@ -1375,6 +1391,100 @@ private fun SegmentedOptionChip(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 fontSize = 12.sp,
                 letterSpacing = 0.4.sp,
+            )
+        }
+    }
+}
+
+/**
+ * 博物馆精工光学 EXIF 参数铭牌卡（对标 Glass / Leica Fotos / Halide Mark II / Darkroom）：
+ * - 极简暗色磨砂层 + `0.5.dp` 暗金/冷金属细边框，零占位垃圾、零假造参数；
+ * - 主行采用等宽数字 `tnum` 与拉丝黄铜金/暖象牙白 WCAG AAA 合规色板呈现 `28mm · f/1.8 · 1/250s · ISO 100`；
+ * - 次行可选呈现机型与真实分辨率，并完整接入 `semantics(mergeDescendants = true)` 自然中文 TalkBack 合并朗读。
+ */
+@Composable
+private fun ExhibitOpticalExifPlaque(
+    snapshot: PhotoExifSnapshot,
+    modifier: Modifier = Modifier,
+) {
+    val summaryLine = remember(snapshot) {
+        PhotoExifContract.buildSummaryLine(snapshot)
+            ?: snapshot.cameraModel?.trim()?.takeIf { it.isNotEmpty() }
+    } ?: return
+    val secondaryLine = remember(snapshot) {
+        if (PhotoExifContract.buildSummaryLine(snapshot) != null) {
+            PhotoExifContract.buildSecondaryMetaLine(snapshot)
+        } else {
+            null
+        }
+    }
+    val accessibilityDesc = remember(snapshot) {
+        PhotoExifContract.buildAccessibilityDescription(snapshot)
+    }
+    val plaqueShape = RoundedCornerShape(12.dp)
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(plaqueShape)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        GalleryFrostedTop.copy(alpha = 0.84f),
+                        GalleryFrostedBottom.copy(alpha = 0.90f),
+                    ),
+                ),
+            )
+            .border(
+                width = 0.5.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.28f),
+                        GalleryCoolMetalRim.copy(alpha = 0.10f),
+                        GalleryHairline.copy(alpha = 0.72f),
+                    ),
+                ),
+                shape = plaqueShape,
+            )
+            .semantics(mergeDescendants = true) {
+                if (accessibilityDesc.isNotEmpty()) {
+                    contentDescription = accessibilityDesc
+                }
+            }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Canvas(modifier = Modifier.size(4.dp)) {
+                drawCircle(color = ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.86f))
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = summaryLine,
+                color = ContrastTypographyContract.BrassPlaqueText,
+                style = MuseumTypographyTokens.plaqueMonoStyle.copy(
+                    fontFeatureSettings = "tnum",
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
+        if (secondaryLine != null) {
+            Text(
+                text = secondaryLine,
+                color = ContrastTypographyContract.GalleryTextSecondary,
+                style = MuseumTypographyTokens.microMonoMetaStyle.copy(
+                    fontFeatureSettings = "tnum",
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }
