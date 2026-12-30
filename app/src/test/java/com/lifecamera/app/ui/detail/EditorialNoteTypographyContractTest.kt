@@ -290,13 +290,9 @@ class EditorialNoteTypographyContractTest {
             EditorialMagazineLayoutContract.auditNoCardAndNoFadeSource(detailSrc).isEmpty(),
         )
 
-        // 核心接入验证
-        assertTrue("详情页必须接入 EditorialNoteTypographyContract", detailSrc.contains("EditorialNoteTypographyContract"))
-        assertTrue("详情页必须接入 350ms 防抖静默落盘", detailSrc.contains("AUTO_SAVE_DEBOUNCE_MS"))
+        // 核心接入验证（第 80 轮起详情页切换为全屏手账创作架构，保留防抖落盘与离场即时冲刷）
+        assertTrue("详情页必须接入 PaperJournalContract 防抖落盘", detailSrc.contains("PaperJournalContract.AUTO_SAVE_DEBOUNCE_MS"))
         assertTrue("详情页必须接入离场即时冲刷 DisposableEffect", detailSrc.contains("DisposableEffect(record.id)"))
-        assertTrue("详情页必须接入 onFocusChanged 精准聚焦追踪", detailSrc.contains("onFocusChanged"))
-        assertTrue("详情页必须渲染左侧 0.5dp 暖象牙垂直导引线", detailSrc.contains("FOCUS_GUIDE_LINE_WIDTH_DP") && detailSrc.contains("FOCUS_GUIDE_LINE_ALPHA"))
-        assertTrue("详情页必须渲染随记聚焦单行微印章条", detailSrc.contains("EditorialNoteQuickStampBar("))
-        assertTrue("详情页随记必须使用 15sp/26sp 黄金行高", detailSrc.contains("NOTE_BODY_FONT_SIZE_SP") && detailSrc.contains("NOTE_BODY_LINE_HEIGHT_SP"))
+        assertTrue("详情页必须接入 PaperJournalStorage 原子保存", detailSrc.contains("PaperJournalStorage.saveDocument("))
     }
 }

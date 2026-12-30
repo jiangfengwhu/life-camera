@@ -263,8 +263,8 @@ class MuseumArchitectureCraftContractTest {
                 frameSrc.contains("deckSlotOffset"),
         )
         assertTrue(
-            "MuseumExhibitDetailScreen 必须接入展墙光影连贯性契约",
-            detailSrc.contains("MuseumArchitectureCraftContract.computeDetailWallContinuityAlpha("),
+            "MuseumExhibitDetailScreen 必须挂载微水泥展墙底布",
+            detailSrc.contains(".museumMicroCementWallBackground("),
         )
         assertTrue(
             "MuseumMicroCementWallShader 必须支持多画幅焦心与光锥展宽 uniform",

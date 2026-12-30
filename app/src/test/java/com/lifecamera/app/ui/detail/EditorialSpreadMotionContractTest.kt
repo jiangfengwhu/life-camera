@@ -349,27 +349,10 @@ class EditorialSpreadMotionContractTest {
             EditorialMagazineLayoutContract.auditNoCardAndNoFadeSource(detailSrc).isEmpty(),
         )
 
-        // 详情页核心接线审计
-        assertTrue("详情页必须接入 EditorialSpreadMotionContract", detailSrc.contains("EditorialSpreadMotionContract"))
-        assertTrue(
-            "详情页必须调用 computeSpreadParallaxTransform 驱动双平面视差",
-            detailSrc.contains("EditorialSpreadMotionContract.computeSpreadParallaxTransform("),
-        )
-        assertTrue(
-            "详情页必须调用 resolveEditorialSwipeAuraColor 联动 OKLab 氛围光",
-            detailSrc.contains("EditorialSpreadMotionContract.resolveEditorialSwipeAuraColor("),
-        )
-        assertTrue(
-            "详情页必须在 LaunchedEffect(record.id, records.size) 中通过 Coil 预取相邻展品",
-            detailSrc.contains("LaunchedEffect(record.id, records.size)") &&
-                detailSrc.contains("EditorialSpreadMotionContract.computeAdjacentPrefetchPaths(") &&
-                detailSrc.contains("LifeCameraApplication.activeCacheBudget.maxDisplayDecodePx"),
-        )
-        assertTrue(
-            "详情页必须接入出版级期号微进度线计算与渲染",
-            detailSrc.contains("EditorialSpreadMotionContract.computeIssueProgressFraction(") &&
-                detailSrc.contains("EditorialIssueProgressHairline("),
-        )
+        // 详情页核心接线审计（第 80 轮起切换为全屏整图手账创作页，保留左右切页与设备缓存预算解码）
+        assertTrue("详情页必须接入 ExhibitPagerGestureContract 左右滑切页", detailSrc.contains("ExhibitPagerGestureContract.computeTransitionMotion("))
+        assertTrue("详情页必须按设备缓存预算 maxDisplayDecodePx 加载原图", detailSrc.contains("LifeCameraApplication.activeCacheBudget.maxDisplayDecodePx"))
+        assertTrue("详情页必须接入 PaperToolTray 笔具托盘", detailSrc.contains("PaperToolTray("))
         assertTrue(
             "MainActivity 必须向 MuseumExhibitDetailScreen 传递完整展品列表 records",
             mainActivitySrc.contains("records = store.memories"),

@@ -246,19 +246,11 @@ class ExhibitFrameHarmonyContractTest {
             frameSrc.contains(".drawWithCache"),
         )
 
-        // 6. 验证 MuseumExhibitDetailScreen 接入 3.dp 暖金推荐微点与稀有度竖色标环境光协调，且不破坏材质持久化逻辑
+        // 6. 验证 MuseumExhibitDetailScreen 保留材质持久化逻辑且已切换为全屏手账创作架构
         val detailSrc = File(mainSrcDir, "com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
         assertTrue(
-            "MuseumExhibitDetailScreen 必须接入 recommendFrameMaterialForPhoto",
-            detailSrc.contains("ExhibitFrameHarmonyContract.recommendFrameMaterialForPhoto("),
-        )
-        assertTrue(
-            "MuseumExhibitDetailScreen 必须接入 computeEditorialAccentHarmony",
-            detailSrc.contains("ExhibitFrameHarmonyContract.computeEditorialAccentHarmony("),
-        )
-        assertTrue(
-            "MuseumExhibitDetailScreen 必须在无容器 3 色票旁呈现 3.dp 推荐微点",
-            detailSrc.contains(".size(3.dp)") && detailSrc.contains("RECOMMENDED_SWATCH_DOT_ARGB"),
+            "MuseumExhibitDetailScreen 必须接入 PaperJournalCanvasOverlay 手绘画布",
+            detailSrc.contains("PaperJournalCanvasOverlay("),
         )
         assertTrue(
             "MuseumExhibitDetailScreen 必须保留 switchMatTheme 持久化逻辑",

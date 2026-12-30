@@ -301,8 +301,8 @@ class ThermalAndBatteryCraftContractTest {
                 gallerySrc.contains("craftRenderBudget.enableAmbientAuraMotion"),
         )
         assertTrue(
-            "MuseumExhibitDetailScreen 必须接入 ThermalAndBatteryCraftContract.shouldThrottleStarlightFrame",
-            detailSrc.contains("ThermalAndBatteryCraftContract.shouldThrottleStarlightFrame"),
+            "MuseumExhibitDetailScreen 必须接入 craftRenderBudget 温控降档",
+            detailSrc.contains("craftRenderBudget.enableGyroParallax"),
         )
         assertTrue(
             "TactileEngine.rememberGyroTilt 必须接入 ThermalAndBatteryCraftContract.shouldAcceptGyroSample",

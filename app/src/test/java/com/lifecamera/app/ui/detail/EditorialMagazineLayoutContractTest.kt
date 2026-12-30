@@ -137,29 +137,26 @@ class EditorialMagazineLayoutContractTest {
         assertTrue("MuseumExhibitDetailScreen 不得包含任何红线违规: $violations", violations.isEmpty())
         assertTrue("EditorialMagazineLayoutContract 不得包含任何红线违规", EditorialMagazineLayoutContract.auditNoCardAndNoFadeSource(contractSrc).isEmpty())
 
-        // 2. 高级杂志风核心架构接入确认
-        assertTrue("必须接入 EditorialMagazineLayoutContract", detailSrc.contains("EditorialMagazineLayoutContract"))
-        assertTrue("主标题必须使用 FontFamily.Serif 衬线体", detailSrc.contains("FontFamily.Serif"))
-        assertTrue("必须采用纯黑 #010102 底纸", detailSrc.contains("0xFF010102"))
-        assertTrue("必须使用 0.5.dp 建筑级分割线", detailSrc.contains("EditorialHairlineRule"))
-        assertTrue("必须包含非对称杂志跨页区", detailSrc.contains("AsymmetricEditorialSpreadSection"))
-        assertTrue("必须包含顶部杂志眉标栏 Running Head", detailSrc.contains("EditorialRunningHead"))
-        assertTrue("必须使用无框 BasicTextField 原地编辑", detailSrc.contains("BasicTextField("))
+        // 2. 第 80 轮推倒重做确认：详情页已正式切换为全屏整图 iOS Paper 手账创作编辑页（彻底移除旧版杂志多栏与 Colophon）
+        assertTrue("必须接入 PaperJournalCanvasOverlay 手绘画布", detailSrc.contains("PaperJournalCanvasOverlay("))
+        assertTrue("必须接入 PaperToolTray 拟物笔具托盘", detailSrc.contains("PaperToolTray("))
+        assertTrue("必须接入 PaperJournalStorage 原子存储", detailSrc.contains("PaperJournalStorage."))
+        assertTrue("必须采用纯黑 #010102 底色", detailSrc.contains("0xFF010102"))
+        assertFalse("严禁残留旧版杂志眉标 EditorialRunningHead", detailSrc.contains("EditorialRunningHead("))
+        assertFalse("严禁残留旧版非对称杂志跨页 AsymmetricEditorialSpreadSection", detailSrc.contains("AsymmetricEditorialSpreadSection"))
         assertFalse("严禁使用 OutlinedTextField 方框", detailSrc.contains("OutlinedTextField("))
         assertFalse("必须彻底移除旧版横/竖版切换控件", detailSrc.contains("EditorialLayoutSegmentedToggle"))
         assertFalse("必须彻底移除旧版深灰堆叠卡片底色 GalleryCardSurface", detailSrc.contains("GalleryCardSurface"))
 
         // 3. 完整保留全部既有核心能力
-        assertTrue("必须保留共享元素入场", detailSrc.contains("isSharedTransitionEntering = true"))
+        assertTrue("必须保留共享元素入场", detailSrc.contains("SharedElementTransitionContract.frameSharedKey("))
         assertTrue("必须保留光学放大镜契约", detailSrc.contains("ExhibitLoupeContract.computeDoubleTapTarget(") && detailSrc.contains("ExhibitLoupeContract.computePinchUpdate("))
         assertTrue("必须保留左右滑切页契约", detailSrc.contains("ExhibitPagerGestureContract.canStartHorizontalSwipe(") && detailSrc.contains("ExhibitPagerGestureContract.decideSwipeAction("))
-        assertTrue("必须保留下拉弹性退回画廊", detailSrc.contains("ExhibitLoupeContract.computePullToDismissFeedback("))
-        assertTrue("必须保留 3 材质 3D 画框色票切换", detailSrc.contains("ExhibitFrameMaterialSwatchRow("))
+        assertTrue("必须保留 3 材质画框色票切换", detailSrc.contains("fun switchMatTheme("))
         assertTrue("必须保留 MediaStore 存入系统相册", detailSrc.contains("PhotoStorage.exportPhotoToSystemGallery("))
         assertTrue("必须保留 FileProvider 分享", detailSrc.contains("PhotoStorage.createShareablePhotoUri("))
         assertTrue("必须保留可撤销移出画廊回调", detailSrc.contains("onDeleteRecord"))
         assertTrue("必须保留 TalkBack 语义与 >= 48dp 热区", detailSrc.contains("minimumInteractiveComponentSize()") && detailSrc.contains("AccessibilitySemanticsContract"))
-        assertTrue("顶栏期号必须严格锚定 Alignment.Center 并受限于安全宽", detailSrc.contains("Alignment.CenterStart") && detailSrc.contains("Alignment.CenterEnd") && detailSrc.contains("computeRunningHeadCenterMaxWidthDp("))
     }
 
     @Test
