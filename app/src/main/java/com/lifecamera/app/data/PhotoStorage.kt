@@ -24,6 +24,7 @@ import com.lifecamera.app.camera.ViewfinderAspectContract
 import com.lifecamera.app.ui.camera.FilmColorProfile
 import com.lifecamera.app.ui.camera.FilmColorScienceContract
 import com.lifecamera.app.ui.camera.FilmStyle
+import com.lifecamera.app.ui.museum.MuseumFrameAspectContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -54,9 +55,101 @@ data class ImportedPhotoArtifact(
 )
 
 /**
+ * 单张照片经 EXIF 方向校正后的自然像素宽高（零位图解码轻量结果）。
+ */
+data class PhotoNaturalDimensions(
+    val widthPx: Int,
+    val heightPx: Int,
+) {
+    val isValid: Boolean
+        get() = widthPx > 0 && heightPx > 0
+}
+
+/**
  * Copies captured or picked photos into app-private storage so records remain valid offline.
  */
 object PhotoStorage {
+
+    /** 照片自然尺寸有界 LRU 缓存容量上限（杜绝 500+ 藏品下无限内存增长）。 */
+    const val MAX_DIMENSION_CACHE_ENTRIES: Int = 128
+
+    private val dimensionCacheLock = Any()
+
+    private val dimensionLruCache = object : LinkedHashMap<String, PhotoNaturalDimensions>(
+        MAX_DIMENSION_CACHE_ENTRIES + 2,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, PhotoNaturalDimensions>?,
+        ): Boolean = size > MAX_DIMENSION_CACHE_ENTRIES
+    }
+
+    /** O(1) 主线程安全读取已缓存的照片自然像素宽高（绝不做磁盘 IO）。 */
+    fun getCachedPhotoDimensions(photoPath: String?): PhotoNaturalDimensions? {
+        if (photoPath.isNullOrBlank()) return null
+        return synchronized(dimensionCacheLock) {
+            dimensionLruCache[photoPath]
+        }
+    }
+
+    /** 线程安全写入照片自然像素宽高至有界 LRU 缓存。 */
+    fun putCachedPhotoDimensions(photoPath: String, dimensions: PhotoNaturalDimensions) {
+        if (photoPath.isBlank() || !dimensions.isValid) return
+        synchronized(dimensionCacheLock) {
+            dimensionLruCache[photoPath] = dimensions
+        }
+    }
+
+    fun cachedPhotoDimensionCount(): Int = synchronized(dimensionCacheLock) {
+        dimensionLruCache.size
+    }
+
+    fun clearPhotoDimensionCache() {
+        synchronized(dimensionCacheLock) {
+            dimensionLruCache.clear()
+        }
+    }
+
+    /**
+     * 轻量零解码异步探测照片自然像素宽高（严格运行在 [Dispatchers.IO]）：
+     * - 仅使用 `BitmapFactory.Options().apply { inJustDecodeBounds = true }` 读取文件头边界，绝不分配像素位图；
+     * - 结合 `ExifInterface` 旋转角（90°/270°/转置时自动交换宽高）输出正向自然尺寸；
+     * - 探测结果写入上限 [MAX_DIMENSION_CACHE_ENTRIES]（128 条）的线程安全有界 LRU 缓存，绝不在主线程执行磁盘 IO。
+     */
+    suspend fun probePhotoDimensions(photoPath: String?): PhotoNaturalDimensions? {
+        if (photoPath.isNullOrBlank()) return null
+        getCachedPhotoDimensions(photoPath)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            coroutineContext.ensureActive()
+            val probed = runSuspendCatching {
+                val file = File(photoPath)
+                if (!file.exists() || !file.isFile || file.length() <= 0L) return@runSuspendCatching null
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, opts)
+                val rawW = opts.outWidth
+                val rawH = opts.outHeight
+                if (rawW <= 0 || rawH <= 0) return@runSuspendCatching null
+                val orientation = runCatching {
+                    ExifInterface(file.absolutePath).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL,
+                    )
+                }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+                val (uprightW, uprightH) = MuseumFrameAspectContract.applyExifOrientationDimensions(
+                    widthPx = rawW,
+                    heightPx = rawH,
+                    exifOrientation = orientation,
+                )
+                PhotoNaturalDimensions(widthPx = uprightW, heightPx = uprightH)
+                    .takeIf { it.isValid }
+            }.getOrNull()
+            if (probed != null) {
+                putCachedPhotoDimensions(photoPath, probed)
+            }
+            probed
+        }
+    }
 
     fun photosDir(context: Context): File {
         val dir = File(context.filesDir, "photos")
@@ -610,6 +703,8 @@ object PhotoStorage {
                 cropped
             }
 
+            val finalWidthPx = finalBitmap.width
+            val finalHeightPx = finalBitmap.height
             val tempFile = File(file.parentFile ?: file.absoluteFile.parentFile, "${file.name}.crop.tmp")
             val compressed = try {
                 tempFile.outputStream().use { out ->
@@ -633,7 +728,14 @@ object PhotoStorage {
                 tempFile.copyTo(file, overwrite = true)
                 runCatching { tempFile.delete() }
             }
-            file.exists() && file.length() > 0L
+            val saved = file.exists() && file.length() > 0L
+            if (saved && finalWidthPx > 0 && finalHeightPx > 0) {
+                putCachedPhotoDimensions(
+                    photoPath = file.absolutePath,
+                    dimensions = PhotoNaturalDimensions(widthPx = finalWidthPx, heightPx = finalHeightPx),
+                )
+            }
+            saved
         }.getOrDefault(false)
     }
 

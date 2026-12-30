@@ -101,6 +101,7 @@ import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PendingExhibitDeletion
 import com.lifecamera.app.data.PhotoAmbientColorExtractor
 import com.lifecamera.app.data.PhotoRarity
+import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.PhotoAmbientAuraShader
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import com.lifecamera.app.shaders.museumSpotlightBackground
@@ -198,8 +199,15 @@ fun MuseumGalleryScreen(
         val imageLoader = context.imageLoader
         val disposables = ArrayList<Disposable>(prefetchIndices.size)
         try {
+            val currentRecord = memories.getOrNull(deckWindow.centerIndex)
+            if (currentRecord != null && PhotoStorage.getCachedPhotoDimensions(currentRecord.photoPath) == null) {
+                launch { PhotoStorage.probePhotoDimensions(currentRecord.photoPath) }
+            }
             for (index in prefetchIndices) {
                 val record = memories.getOrNull(index) ?: continue
+                if (PhotoStorage.getCachedPhotoDimensions(record.photoPath) == null) {
+                    launch { PhotoStorage.probePhotoDimensions(record.photoPath) }
+                }
                 val request = ImageRequest.Builder(context)
                     .data(File(record.photoPath))
                     .size(decodePx)
@@ -761,8 +769,19 @@ fun MuseumGalleryScreen(
                             val styles = MuseumFrameStyle.entries
                             val defaultStyle = styles[slotIndex % styles.size]
                             val matTheme = ExhibitMatTheme.resolveForRecord(record, defaultStyle)
-                            val slotPhotoAspect = remember(record.photoPath) {
-                                resolveArtworkFrameAspectRatio(record.photoPath)
+                            val slotNaturalDimensions = rememberPhotoNaturalDimensions(record.photoPath)
+                            val slotFallbackAspect = remember(record.stampText, record.sourceMediaUri) {
+                                MuseumFrameAspectContract.inferDefaultAspectRatio(
+                                    stampText = record.stampText,
+                                    sourceMediaUri = record.sourceMediaUri,
+                                )
+                            }
+                            val slotPhotoAspect = remember(slotNaturalDimensions, slotFallbackAspect) {
+                                MuseumFrameAspectContract.resolveSafeAspectRatio(
+                                    widthPx = slotNaturalDimensions?.widthPx ?: 0,
+                                    heightPx = slotNaturalDimensions?.heightPx ?: 0,
+                                    fallbackAspect = slotFallbackAspect,
+                                )
                             }
                             val slotLayout = remember(
                                 viewportWidthDp,
@@ -779,6 +798,36 @@ fun MuseumGalleryScreen(
                                     photoAspectRatio = slotPhotoAspect,
                                 )
                             }
+                            val slotFittedGeometry = remember(
+                                viewportWidthDp,
+                                slotLayout,
+                                slotNaturalDimensions,
+                                slotFallbackAspect,
+                            ) {
+                                val belowFrameReserveDp = PhotoRarity.FRAME_BOTTOM_DOT_OFFSET_DP + 4f +
+                                    slotLayout.plaqueGapDp + 64f
+                                val maxStageFrameWidthDp = (
+                                    viewportWidthDp * when (slotLayout.sizeTier) {
+                                        ViewportSizeTier.COMPACT -> 0.80f
+                                        ViewportSizeTier.STANDARD -> 0.82f
+                                        ViewportSizeTier.TALL -> 0.83f
+                                    }
+                                ).coerceAtLeast(156f)
+                                val maxStageFrameHeightDp = (slotLayout.availableStageHeightDp - belowFrameReserveDp)
+                                    .coerceAtLeast(132f)
+                                MuseumFrameAspectContract.computeFittedFrameGeometry(
+                                    maxWidthDp = maxStageFrameWidthDp,
+                                    maxHeightDp = maxStageFrameHeightDp,
+                                    naturalWidthPx = slotNaturalDimensions?.widthPx ?: 0,
+                                    naturalHeightPx = slotNaturalDimensions?.heightPx ?: 0,
+                                    fallbackAspect = slotFallbackAspect,
+                                )
+                            }
+                            val animatedSlotFrameWidthDp by animateDpAsState(
+                                targetValue = slotFittedGeometry.widthDp.dp,
+                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 420f),
+                                label = "deck_slot_frame_width_dp",
+                            )
 
                             val tx = PhotoDeckPhysics.computeTranslationXPx(
                                 delta = delta,
@@ -801,19 +850,21 @@ fun MuseumGalleryScreen(
                                 record.rating?.resolvedRarity(),
                                 record.stampText,
                                 record.timestampMillis,
+                                slotFittedGeometry.aspectClass,
                             ) {
                                 val rarityLabel = record.rating?.resolvedRarity()?.displayName ?: "评定中"
                                 val dateLabel = record.stampText.ifBlank {
                                     java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
                                         .format(java.util.Date(record.timestampMillis))
                                 }
-                                AccessibilitySemanticsContract.buildDeckCardDescription(
+                                val baseDesc = AccessibilitySemanticsContract.buildDeckCardDescription(
                                     index = slotIndex,
                                     totalCount = memories.size,
                                     title = record.title,
                                     rarityLabel = rarityLabel,
                                     dateLabel = dateLabel,
                                 )
+                                "$baseDesc，${MuseumFrameAspectContract.formatAspectTalkBackLabel(slotFittedGeometry.aspectClass)}"
                             }
 
                             Column(
@@ -895,7 +946,8 @@ fun MuseumGalleryScreen(
                                         tiltY = if (isCenterSlot) tiltY else 0f,
                                         onEmptyFrameClick = onTriggerPullDownCamera,
                                         widthFraction = slotLayout.frameWidthFraction,
-                                        explicitWidthDp = slotLayout.frameWidthDp.dp,
+                                        explicitWidthDp = animatedSlotFrameWidthDp,
+                                        fittedGeometry = slotFittedGeometry,
                                         matTintColor = matTheme.matTint,
                                         matWarmth = matTheme.matWarmth,
                                         developProgress = if (isDeveloping) developProgress else 1f,

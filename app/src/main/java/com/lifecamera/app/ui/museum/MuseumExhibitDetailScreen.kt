@@ -24,6 +24,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -820,7 +821,7 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             // 劳斯莱斯星空顶丝绒暗幕 + 氛围色柔和洗色 + 放大检视时自动压暗进入纯黑暗房视野
@@ -836,6 +837,40 @@ fun MuseumExhibitDetailScreen(
                 drawRect(color = animatedPageTint.copy(alpha = pageTintAlpha))
             },
     ) {
+        val detailViewportWidthDp = maxWidth.value
+        val detailViewportHeightDp = maxHeight.value
+        val detailPhotoDimensions = rememberPhotoNaturalDimensions(record.photoPath)
+        val detailFallbackAspect = remember(record.stampText, record.sourceMediaUri) {
+            MuseumFrameAspectContract.inferDefaultAspectRatio(
+                stampText = record.stampText,
+                sourceMediaUri = record.sourceMediaUri,
+            )
+        }
+        val detailFittedGeometry = remember(
+            detailViewportWidthDp,
+            detailViewportHeightDp,
+            animatedFrameWidthFraction,
+            isEditing,
+            currentLayout,
+            detailPhotoDimensions,
+            detailFallbackAspect,
+        ) {
+            val contentMaxWidthDp = ((detailViewportWidthDp - 48f).coerceAtLeast(160f) * animatedFrameWidthFraction)
+                .coerceAtLeast(140f)
+            val heightBudgetRatio = when {
+                isEditing -> 0.36f
+                currentLayout == MemoryRecord.EDITORIAL_LAYOUT_VERTICAL -> 0.44f
+                else -> 0.56f
+            }
+            val contentMaxHeightDp = (detailViewportHeightDp * heightBudgetRatio).coerceAtLeast(180f)
+            MuseumFrameAspectContract.computeFittedFrameGeometry(
+                maxWidthDp = contentMaxWidthDp,
+                maxHeightDp = contentMaxHeightDp,
+                naturalWidthPx = detailPhotoDimensions?.widthPx ?: 0,
+                naturalHeightPx = detailPhotoDimensions?.heightPx ?: 0,
+                fallbackAspect = detailFallbackAspect,
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1239,7 +1274,7 @@ fun MuseumExhibitDetailScreen(
                             translationY = loupeOffsetY.value
                         },
                 ) {
-                    // Shared Element 承接的博物馆 3D 装裱画框（由 SharedElementTransitionContract 统一键与进入物理弹簧）
+                    // Shared Element 承接的博物馆 3D 装裱画框（由 SharedElementTransitionContract 统一键与进入物理弹簧，并与首页共享 MuseumFrameAspectContract 同源画幅比例）
                     MuseumArtworkFrame(
                         record = record,
                         frameStyle = currentMatTheme.frameStyle,
@@ -1247,6 +1282,8 @@ fun MuseumExhibitDetailScreen(
                         tiltY = if (isLoupeZoomed) 0f else tiltY,
                         onEmptyFrameClick = {},
                         widthFraction = animatedFrameWidthFraction,
+                        explicitWidthDp = detailFittedGeometry.widthDp.dp,
+                        fittedGeometry = detailFittedGeometry,
                         matTintColor = animatedMatTint,
                         matWarmth = animatedMatWarmth,
                         developTimeSeconds = timeSeconds,
@@ -1281,11 +1318,14 @@ fun MuseumExhibitDetailScreen(
                             onSaveToGallery = { handleSaveToGallery() },
                             onSharePhoto = { handleSharePhoto() },
                         )
-                        // 博物馆精工光学 EXIF 参数铭牌条（仅存在真实光学参数或分辨率时呈现，零占位垃圾）
+                        // 博物馆精工光学 EXIF 参数铭牌条（仅存在真实光学参数或分辨率时呈现，优雅融入画幅比例等宽标与 TalkBack 语义）
                         val validExifSnapshot = exifSnapshot
                         if (validExifSnapshot != null && PhotoExifContract.hasDisplayableContent(validExifSnapshot)) {
                             Spacer(modifier = Modifier.height(12.dp))
-                            ExhibitOpticalExifPlaque(snapshot = validExifSnapshot)
+                            ExhibitOpticalExifPlaque(
+                                snapshot = validExifSnapshot,
+                                aspectClass = detailFittedGeometry.aspectClass,
+                            )
                         }
                         Spacer(modifier = Modifier.height(14.dp))
                         // 照片下方干净优雅展示：7 格等宽极细评级刻度标尺 + 右侧极简等级名，轻触柔和展开 4 维微光条与简评
@@ -1703,21 +1743,36 @@ private fun SegmentedOptionChip(
 @Composable
 private fun ExhibitOpticalExifPlaque(
     snapshot: PhotoExifSnapshot,
+    aspectClass: CuratedAspectClass? = null,
     modifier: Modifier = Modifier,
 ) {
     val summaryLine = remember(snapshot) {
         PhotoExifContract.buildSummaryLine(snapshot)
             ?: snapshot.cameraModel?.trim()?.takeIf { it.isNotEmpty() }
     } ?: return
-    val secondaryLine = remember(snapshot) {
-        if (PhotoExifContract.buildSummaryLine(snapshot) != null) {
+    val secondaryLine = remember(snapshot, aspectClass) {
+        val baseSecondary = if (PhotoExifContract.buildSummaryLine(snapshot) != null) {
             PhotoExifContract.buildSecondaryMetaLine(snapshot)
         } else {
             null
         }
+        val aspectBadge = aspectClass?.let { MuseumFrameAspectContract.formatAspectBadgeLabel(it) }
+        when {
+            !baseSecondary.isNullOrBlank() && !aspectBadge.isNullOrBlank() -> "$baseSecondary · $aspectBadge"
+            !baseSecondary.isNullOrBlank() -> baseSecondary
+            !aspectBadge.isNullOrBlank() -> aspectBadge
+            else -> null
+        }
     }
-    val accessibilityDesc = remember(snapshot) {
-        PhotoExifContract.buildAccessibilityDescription(snapshot)
+    val accessibilityDesc = remember(snapshot, aspectClass) {
+        val baseDesc = PhotoExifContract.buildAccessibilityDescription(snapshot)
+        val aspectSpoken = aspectClass?.let { MuseumFrameAspectContract.formatAspectTalkBackLabel(it) }
+        when {
+            baseDesc.isNotEmpty() && !aspectSpoken.isNullOrEmpty() -> "$baseDesc，画幅$aspectSpoken"
+            baseDesc.isNotEmpty() -> baseDesc
+            !aspectSpoken.isNullOrEmpty() -> "画幅$aspectSpoken"
+            else -> ""
+        }
     }
     val plaqueShape = RoundedCornerShape(12.dp)
 
