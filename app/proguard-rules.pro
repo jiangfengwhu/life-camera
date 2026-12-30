@@ -70,6 +70,7 @@
 }
 -keep class com.lifecamera.app.data.MemoryRecord { *; }
 -keep class com.lifecamera.app.data.AppSettings { *; }
+-keep class com.lifecamera.app.data.CameraPreferenceSnapshot { *; }
 -keep class com.lifecamera.app.data.PersistedStore { *; }
 -keep class com.lifecamera.app.data.PhotoRating { *; }
 -keep class com.lifecamera.app.data.PhotoRatingDimensions { *; }

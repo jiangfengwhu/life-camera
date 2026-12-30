@@ -56,6 +56,8 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.audio.rememberGyroTilt
+import com.lifecamera.app.data.CameraPreferenceContract
+import com.lifecamera.app.data.CameraPreferenceSnapshot
 import com.lifecamera.app.data.CaptureSceneMeta
 import com.lifecamera.app.data.ExhibitUndoDeleteContract
 import com.lifecamera.app.data.GalleryScalabilityContract
@@ -84,6 +86,7 @@ import com.lifecamera.app.ui.darkroom.DarkroomBatchImportContract
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
 import com.lifecamera.app.ui.motion.NavigationDebounceGuard
 import com.lifecamera.app.ui.motion.SharedElementTransitionContract
+import com.lifecamera.app.ui.museum.ExhibitMatTheme
 import com.lifecamera.app.ui.museum.MuseumExhibitDetailScreen
 import com.lifecamera.app.ui.museum.MuseumFrameStyle
 import com.lifecamera.app.ui.museum.MuseumGalleryScreen
@@ -172,6 +175,11 @@ fun LifeCameraRoot() {
     var activeUndoTimerJob by remember { mutableStateOf<Job?>(null) }
     val deletionCommitScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
 
+    // 相机拨盘静默偏好记忆状态与异步防抖落盘管线（复用现有原子落盘链路，退后台/销毁立即刷盘零丢失）
+    var latestCameraPreferences by remember { mutableStateOf(CameraPreferenceSnapshot()) }
+    var pendingPreferencePersistJob by remember { mutableStateOf<Job?>(null) }
+    var hasDirtyCameraPreferences by remember { mutableStateOf(false) }
+
     // 低磁盘空间温和拦截与预警微胶囊状态
     var storageGuardNotice by remember { mutableStateOf<String?>(null) }
     var storageGuardAutoHideJob by remember { mutableStateOf<Job?>(null) }
@@ -240,6 +248,48 @@ fun LifeCameraRoot() {
         )
     }
 
+    fun flushPendingCameraPreferencesNow() {
+        if (!hasDirtyCameraPreferences) return
+        val snapshotToFlush = latestCameraPreferences
+        pendingPreferencePersistJob?.cancel()
+        pendingPreferencePersistJob = null
+        hasDirtyCameraPreferences = false
+        deletionCommitScope.launch {
+            runSuspendCatching {
+                repository.updateCameraPreferencesAsync { snapshotToFlush }
+            }
+        }
+    }
+
+    fun persistCameraPreferenceSilently(
+        transform: (CameraPreferenceSnapshot) -> CameraPreferenceSnapshot,
+    ) {
+        val previous = latestCameraPreferences
+        val next = CameraPreferenceContract.sanitizeCameraPreferences(transform(previous))
+        if (!CameraPreferenceContract.hasMeaningfulPreferenceChange(previous, next)) {
+            return
+        }
+        latestCameraPreferences = next
+        hasDirtyCameraPreferences = true
+        pendingPreferencePersistJob?.cancel()
+        pendingPreferencePersistJob = deletionCommitScope.launch {
+            delay(CameraPreferenceContract.PERSIST_DEBOUNCE_MS)
+            val persisted = runSuspendCatching {
+                repository.updateCameraPreferencesAsync { next }
+            }.getOrNull()
+            if (persisted != null) {
+                runSuspendCatching {
+                    withContext(Dispatchers.Main.immediate) {
+                        if (latestCameraPreferences == next) {
+                            hasDirtyCameraPreferences = false
+                        }
+                        applyPersistedStore(persisted)
+                    }
+                }
+            }
+        }
+    }
+
     DisposableEffect(tactile, lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -263,9 +313,11 @@ fun LifeCameraRoot() {
                     isAppForeground = false
                     tactile.onPause()
                     commitPendingDeletionNow()
+                    flushPendingCameraPreferencesNow()
                 }
                 Lifecycle.Event.ON_DESTROY -> {
                     commitPendingDeletionNow()
+                    flushPendingCameraPreferencesNow()
                     cameraSession.releaseCurrentBinding()
                     tactile.release()
                 }
@@ -276,6 +328,7 @@ fun LifeCameraRoot() {
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             commitPendingDeletionNow()
+            flushPendingCameraPreferencesNow()
             cameraSession.releaseCurrentBinding()
             tactile.release()
         }
@@ -371,6 +424,12 @@ fun LifeCameraRoot() {
     LaunchedEffect(repository) {
         val loaded = repository.loadAsync()
         store = loaded
+        val savedCameraPrefs = CameraPreferenceContract.sanitizeCameraPreferences(
+            raw = loaded.settings.toCameraPreferenceSnapshot(),
+        )
+        latestCameraPreferences = savedCameraPrefs
+        val initialCameraState = CameraPreferenceContract.resolveNextSessionInitialState(savedCameraPrefs)
+        cameraSession.applyInitialPreferenceState(initialCameraState)
         val loadedIds = loaded.memories.map { it.id }.toSet()
         val restoredBase = LifeCameraUiStateContract.restoreFromSnapshot(
             raw = savedUiSnapshot,
@@ -424,10 +483,17 @@ fun LifeCameraRoot() {
     }
 
     fun openPicoCamera() {
+        val enteringFromClosed = cameraMode == CameraFormMode.CLOSED
         if (isAlbumDrawerOpen || rootUiState.isDarkroomOpen) {
             scope.launch { albumDrawerAnim.animateTo(0f, ContactSheetDrawerPhysics.DrawerSpring) }
         }
         activeDevelopJob?.cancel()
+        if (enteringFromClosed) {
+            cameraSession.resetTransientSessionControls()
+        }
+        persistCameraPreferenceSilently {
+            it.copy(preferredCameraModeName = CameraPreferenceContract.CAMERA_MODE_PICO)
+        }
         dispatchUiEvent(RootUiEvent.OpenPicoCamera)
         tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK, volume = 0.75f)
         scope.launch {
@@ -436,10 +502,17 @@ fun LifeCameraRoot() {
     }
 
     fun expandToProCamera() {
+        val enteringFromClosed = cameraMode == CameraFormMode.CLOSED
         if (isAlbumDrawerOpen || rootUiState.isDarkroomOpen) {
             scope.launch { albumDrawerAnim.animateTo(0f, ContactSheetDrawerPhysics.DrawerSpring) }
         }
         activeDevelopJob?.cancel()
+        if (enteringFromClosed) {
+            cameraSession.resetTransientSessionControls()
+        }
+        persistCameraPreferenceSilently {
+            it.copy(preferredCameraModeName = CameraPreferenceContract.CAMERA_MODE_PRO)
+        }
         dispatchUiEvent(RootUiEvent.OpenProCamera)
         scope.launch {
             launch { picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
@@ -448,6 +521,9 @@ fun LifeCameraRoot() {
     }
 
     fun collapseToPicoCamera() {
+        persistCameraPreferenceSilently {
+            it.copy(preferredCameraModeName = CameraPreferenceContract.CAMERA_MODE_PICO)
+        }
         dispatchUiEvent(RootUiEvent.OpenPicoCamera)
         scope.launch {
             proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
@@ -542,6 +618,8 @@ fun LifeCameraRoot() {
         )
 
         // 1. 立即挂上首页 3D 照片卡组中心（index 0）并在 Dispatchers.IO 原子双备份落盘，瞬间收起相机回星空主页
+        val preferredFrameMaterial = latestCameraPreferences.preferredFrameMaterialName
+        val preferredMatThemeKey = ExhibitMatTheme.fromFrameStyleKey(preferredFrameMaterial)?.key.orEmpty()
         val newRecord = MemoryRecord(
             id = recordId,
             photoPath = photoFile.absolutePath,
@@ -549,6 +627,8 @@ fun LifeCameraRoot() {
             location = "",
             timestampMillis = nowMillis,
             stampText = stampText,
+            matTheme = preferredMatThemeKey,
+            frameStyle = preferredFrameMaterial,
         )
         store = store.copy(memories = listOf(newRecord) + store.memories.filterNot { it.id == newRecord.id })
         scope.launch {
@@ -1115,6 +1195,14 @@ fun LifeCameraRoot() {
                         sharedTransitionScope = this@SharedTransitionLayout,
                         animatedVisibilityScope = this@AnimatedContent,
                         onSaveRecord = { updated ->
+                            val previousRecord = GalleryScalabilityContract
+                                .resolveRecordIndexById(memoryIndexMap, updated.id)
+                                ?.let { store.memories.getOrNull(it) }
+                            if (updated.frameStyle.isNotBlank() && previousRecord?.frameStyle != updated.frameStyle) {
+                                persistCameraPreferenceSilently { prefs ->
+                                    prefs.copy(preferredFrameMaterialName = updated.frameStyle)
+                                }
+                            }
                             store = store.copy(
                                 memories = store.memories.map { if (it.id == updated.id) updated else it },
                             )
@@ -1159,6 +1247,9 @@ fun LifeCameraRoot() {
                 externalStage2PullDp = galleryStage2PullDp,
                 onPreflightCaptureStorage = { PhotoStorage.checkStorageForCapture(context) },
                 onStorageGuardNotice = { msg -> showStorageGuardNotice(msg) },
+                onCameraPreferenceChanged = { transform ->
+                    persistCameraPreferenceSilently(transform)
+                },
             )
         }
 

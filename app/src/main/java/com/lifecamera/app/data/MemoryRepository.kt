@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -51,7 +52,37 @@ data class AppSettings(
     val soundEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val gyroEnabled: Boolean = true,
-)
+    @SerialName("preferred_camera_mode")
+    val preferredCameraModeName: String = CameraPreferenceContract.DEFAULT_CAMERA_MODE_NAME,
+    @SerialName("pro_film_stock_id")
+    val proFilmStockId: String = CameraPreferenceContract.DEFAULT_PRO_FILM_STOCK_ID,
+    @SerialName("pro_composition_grid_enabled")
+    val proCompositionGridEnabled: Boolean = CameraPreferenceContract.DEFAULT_PRO_COMPOSITION_GRID_ENABLED,
+    @SerialName("dual_camera_layout")
+    val dualCameraLayoutName: String = CameraPreferenceContract.DEFAULT_DUAL_CAMERA_LAYOUT_NAME,
+    @SerialName("dual_pip_corner")
+    val dualPipCornerName: String = CameraPreferenceContract.DEFAULT_DUAL_PIP_CORNER_NAME,
+    @SerialName("preferred_frame_material")
+    val preferredFrameMaterialName: String = CameraPreferenceContract.DEFAULT_FRAME_MATERIAL_NAME,
+) {
+    fun toCameraPreferenceSnapshot(): CameraPreferenceSnapshot = CameraPreferenceSnapshot(
+        preferredCameraModeName = preferredCameraModeName,
+        proFilmStockId = proFilmStockId,
+        proCompositionGridEnabled = proCompositionGridEnabled,
+        dualCameraLayoutName = dualCameraLayoutName,
+        dualPipCornerName = dualPipCornerName,
+        preferredFrameMaterialName = preferredFrameMaterialName,
+    )
+
+    fun withCameraPreferences(snapshot: CameraPreferenceSnapshot): AppSettings = copy(
+        preferredCameraModeName = snapshot.preferredCameraModeName,
+        proFilmStockId = snapshot.proFilmStockId,
+        proCompositionGridEnabled = snapshot.proCompositionGridEnabled,
+        dualCameraLayoutName = snapshot.dualCameraLayoutName,
+        dualPipCornerName = snapshot.dualPipCornerName,
+        preferredFrameMaterialName = snapshot.preferredFrameMaterialName,
+    )
+}
 
 @Serializable
 data class PersistedStore(
@@ -105,9 +136,12 @@ class MemoryRepository(
         GalleryScalabilityContract.resolveRecordIndexById(_idIndexMapFlow.value, recordId)
 
     private fun publishSnapshotLocked(store: PersistedStore) {
+        val memoriesUnchanged = cachedStore != null && cachedStore?.memories === store.memories
         cachedStore = store
         _storeFlow.value = store
-        _idIndexMapFlow.value = GalleryScalabilityContract.buildRecordIdIndexMap(store.memories)
+        if (!memoriesUnchanged) {
+            _idIndexMapFlow.value = GalleryScalabilityContract.buildRecordIdIndexMap(store.memories)
+        }
     }
 
     private fun currentSnapshotLocked(): PersistedStore = cachedStore ?: load()
@@ -374,6 +408,40 @@ class MemoryRepository(
         next
     }
 
+    /**
+     * 读取经 [CameraPreferenceContract.sanitizeCameraPreferences] 清洗后的当前相机拨盘偏好快照。
+     */
+    fun getCameraPreferences(): CameraPreferenceSnapshot = synchronized(ioLock) {
+        val current = currentSnapshotLocked()
+        CameraPreferenceContract.sanitizeCameraPreferences(
+            raw = current.settings.toCameraPreferenceSnapshot(),
+        )
+    }
+
+    /**
+     * 静默更新相机拨盘持久化偏好：
+     * - 先经 [CameraPreferenceContract.sanitizeCameraPreferences] 清洗异常值；
+     * - 再经 [CameraPreferenceContract.hasMeaningfulPreferenceChange] 过滤无实质变更调用；
+     * - 仅在真正变化时复用现有 `.tmp + fd.sync() + .bak` 原子去重落盘管线，且不影响 `O(1)` 展品索引。
+     */
+    fun updateCameraPreferences(
+        transform: (CameraPreferenceSnapshot) -> CameraPreferenceSnapshot,
+    ): PersistedStore = synchronized(ioLock) {
+        val current = currentSnapshotLocked()
+        val previousSanitized = CameraPreferenceContract.sanitizeCameraPreferences(
+            raw = current.settings.toCameraPreferenceSnapshot(),
+        )
+        val transformed = transform(previousSanitized)
+        val nextSanitized = CameraPreferenceContract.sanitizeCameraPreferences(raw = transformed)
+        if (!CameraPreferenceContract.hasMeaningfulPreferenceChange(previousSanitized, nextSanitized)) {
+            return@synchronized current
+        }
+        val nextSettings = current.settings.withCameraPreferences(nextSanitized)
+        val nextStore = current.copy(settings = nextSettings)
+        saveInternal(nextStore)
+        nextStore
+    }
+
     fun clearAllRecords(): PersistedStore = synchronized(ioLock) {
         val current = currentSnapshotLocked()
         current.memories.forEach { record ->
@@ -451,6 +519,13 @@ class MemoryRepository(
             coroutineContext.ensureActive()
             updateSettings(settings)
         }
+
+    suspend fun updateCameraPreferencesAsync(
+        transform: (CameraPreferenceSnapshot) -> CameraPreferenceSnapshot,
+    ): PersistedStore = withContext(Dispatchers.IO) {
+        coroutineContext.ensureActive()
+        updateCameraPreferences(transform)
+    }
 
     suspend fun clearAllRecordsAsync(): PersistedStore =
         withContext(Dispatchers.IO) {

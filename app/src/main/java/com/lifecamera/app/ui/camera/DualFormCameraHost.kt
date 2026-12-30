@@ -122,6 +122,8 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.camera.ViewfinderAspectContract
+import com.lifecamera.app.data.CameraPreferenceContract
+import com.lifecamera.app.data.CameraPreferenceSnapshot
 import com.lifecamera.app.data.GalleryScalabilityContract
 import com.lifecamera.app.data.IdempotentResourceGuard
 import com.lifecamera.app.data.MemoryRecord
@@ -181,6 +183,7 @@ fun DualFormCameraHost(
     externalStage2PullDp: Float = 0f,
     onPreflightCaptureStorage: (() -> StoragePreflightResult)? = null,
     onStorageGuardNotice: ((String) -> Unit)? = null,
+    onCameraPreferenceChanged: (((CameraPreferenceSnapshot) -> CameraPreferenceSnapshot) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1787,7 +1790,15 @@ fun DualFormCameraHost(
                         },
                         seatSpinOffsetProvider = { seatPurpleSpinAnim.value },
                         tactile = tactile,
-                        onStepStyle = { delta -> session.stepStyle(delta) },
+                        onStepStyle = { delta ->
+                            session.stepStyle(delta)
+                            val activeFilmId = session.currentStyle.code
+                            onCameraPreferenceChanged?.invoke { prefs ->
+                                CameraPreferenceContract.sanitizeCameraPreferences(
+                                    prefs.copy(proFilmStockId = activeFilmId),
+                                )
+                            }
+                        },
                         onScrollActiveChanged = { active -> handleStyleScrollActive(active) },
                         tiltX = tiltX,
                         tiltY = tiltY,
@@ -2911,8 +2922,22 @@ fun DualFormCameraHost(
                         tactile = tactile,
                         onSecondaryPreviewReady = { secondaryPreviewViewRef = it },
                         onSwapPrimarySecondary = { session.swapDualPrimarySecondary() },
-                        onCycleLayoutShape = { session.cycleDualLayoutShape() },
-                        onAnchorCommitted = { session.updateDualPipAnchor(it) },
+                        onCycleLayoutShape = {
+                            val nextShape = session.cycleDualLayoutShape()
+                            onCameraPreferenceChanged?.invoke { prefs ->
+                                CameraPreferenceContract.sanitizeCameraPreferences(
+                                    prefs.copy(dualCameraLayoutName = nextShape.name),
+                                )
+                            }
+                        },
+                        onAnchorCommitted = { anchor ->
+                            session.updateDualPipAnchor(anchor)
+                            onCameraPreferenceChanged?.invoke { prefs ->
+                                CameraPreferenceContract.sanitizeCameraPreferences(
+                                    prefs.copy(dualPipCornerName = anchor.name),
+                                )
+                            }
+                        },
                         onPipBoundsInRootChanged = { pipBoundsInRoot = it },
                     )
                 } else if (pipBoundsInRoot != Rect.Zero) {
@@ -2959,7 +2984,15 @@ fun DualFormCameraHost(
                             mode = session.viewfinderGridMode,
                             interactive = isProInteractive,
                             tactile = tactile,
-                            onCycleMode = { session.cycleViewfinderGridMode() },
+                            onCycleMode = {
+                                val nextMode = session.cycleViewfinderGridMode()
+                                val gridEnabled = nextMode != ViewfinderGridMode.OFF
+                                onCameraPreferenceChanged?.invoke { prefs ->
+                                    CameraPreferenceContract.sanitizeCameraPreferences(
+                                        prefs.copy(proCompositionGridEnabled = gridEnabled),
+                                    )
+                                }
+                            },
                         )
                     }
                 }
@@ -2987,7 +3020,14 @@ fun DualFormCameraHost(
                         visible = session.dualCameraEnabled,
                         selectedShape = session.dualLayoutShape,
                         tactile = tactile,
-                        onSelectShape = { session.updateDualLayoutShape(it) },
+                        onSelectShape = { shape ->
+                            session.updateDualLayoutShape(shape)
+                            onCameraPreferenceChanged?.invoke { prefs ->
+                                CameraPreferenceContract.sanitizeCameraPreferences(
+                                    prefs.copy(dualCameraLayoutName = shape.name),
+                                )
+                            }
+                        },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 44.dp),
