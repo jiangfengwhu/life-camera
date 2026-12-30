@@ -11,6 +11,7 @@ import android.graphics.RuntimeShader
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,6 +48,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -59,6 +61,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,6 +109,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.lifecamera.app.audio.HapticCue
+import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.ContactSheetContract
 import com.lifecamera.app.data.DarkroomBucketContract
@@ -116,6 +120,9 @@ import com.lifecamera.app.data.ThumbnailDecodeSize
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.camera.DualCameraResilienceContract
 import com.lifecamera.app.ui.camera.PermissionUiState
+import com.lifecamera.app.ui.darkroom.BatchImportProgress
+import com.lifecamera.app.ui.darkroom.BatchSelectionState
+import com.lifecamera.app.ui.darkroom.DarkroomBatchImportContract
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
@@ -346,6 +353,15 @@ private val PillShape = RoundedCornerShape(999.dp)
 private val GlassCardShape = RoundedCornerShape(20.dp)
 private val BucketChipSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 460f)
 private val BucketColorSpring = spring<Color>(dampingRatio = 0.86f, stiffness = 440f)
+private val BatchSelectionGold = ContrastTypographyContract.BrassPlaqueText
+private val BatchSelectionBadgeInk = Color(ContrastTypographyContract.DARKROOM_SURFACE_ARGB)
+private val BatchFloatingCapsuleBg = Color(0xFF12141B).copy(alpha = 0.96f)
+private val BatchFloatingCapsuleRim = ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.44f)
+private val BatchProgressTrackBg = Color(0xFF232632)
+private val BatchSelectionSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 460f)
+
+private fun selectionIdOf(photo: LocalAlbumPhoto): String =
+    if (photo.mediaId > 0L) photo.mediaId.toString() else photo.contentUri
 
 /**
  * 暗房接触印相抽屉磨砂黑曜石玻璃着色器（AGSL）：
@@ -443,6 +459,9 @@ fun DarkroomContactSheetDrawer(
     onSelectPhoto: (uri: Uri, dateTakenMillis: Long) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    batchImportProgress: BatchImportProgress = BatchImportProgress(),
+    onBatchImportPhotos: (List<LocalAlbumPhoto>) -> Unit = {},
+    onCancelBatchImport: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -481,6 +500,18 @@ fun DarkroomContactSheetDrawer(
     var hasMore by remember { mutableStateOf(true) }
     var selectedBucketId by remember { mutableStateOf(DarkroomBucketContract.ALL_BUCKET_ID) }
     var columnCount by remember { mutableIntStateOf(3) }
+    var selectionState by remember { mutableStateOf(BatchSelectionState()) }
+    val isBatchImporting = batchImportProgress.isRunning
+
+    // 多选态或批导入进行中按返回键优先退出多选 / 取消批导入，绝不直接误关抽屉
+    BackHandler(enabled = selectionState.isMultiSelectMode || isBatchImporting) {
+        tactile.haptic(HapticCue.TICK)
+        if (isBatchImporting) {
+            onCancelBatchImport()
+        } else {
+            selectionState = DarkroomBatchImportContract.clearSelection()
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -725,8 +756,12 @@ fun DarkroomContactSheetDrawer(
                     val scrimAlpha = ContactSheetDrawerPhysics.computeScrimAlpha(currentFraction)
                     drawRect(Color(0xFF010102).copy(alpha = scrimAlpha))
                 }
-                .pointerInput(Unit) {
-                    detectTapGestures { onDismiss() }
+                .pointerInput(isBatchImporting) {
+                    detectTapGestures {
+                        if (!isBatchImporting) {
+                            onDismiss()
+                        }
+                    }
                 },
         )
 
@@ -789,6 +824,20 @@ fun DarkroomContactSheetDrawer(
                 totalPhotosEmpty = photos.isEmpty(),
                 filteredPhotoCount = filteredPhotos.size,
                 columnCount = columnCount,
+                isMultiSelectMode = selectionState.isMultiSelectMode,
+                selectedCount = selectionState.selectedCount,
+                isBatchImporting = isBatchImporting,
+                onToggleMultiSelect = {
+                    if (!isBatchImporting) {
+                        if (selectionState.isMultiSelectMode) {
+                            tactile.haptic(HapticCue.TICK)
+                            selectionState = DarkroomBatchImportContract.clearSelection()
+                        } else {
+                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.70f)
+                            selectionState = DarkroomBatchImportContract.enterMultiSelect()
+                        }
+                    }
+                },
                 onToggleColumns = {
                     tactile.haptic(HapticCue.TICK)
                     columnCount = if (columnCount == 3) 4 else 3
@@ -873,56 +922,134 @@ fun DarkroomContactSheetDrawer(
                         cutoutEndDp = safeArea.endDp,
                         basePaddingDp = 12f,
                     )
+                    val showFloatingBatchBar = selectionState.isMultiSelectMode || isBatchImporting
                     val gridBottomPaddingDp = EdgeToEdgeInsetsContract.computeSafeBottomInsetDp(
                         navigationBarBottomDp = safeArea.bottomDp,
-                        extraClearanceDp = 24f,
+                        extraClearanceDp = if (showFloatingBatchBar) 96f else 24f,
                     )
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Fixed(columnCount),
-                        contentPadding = PaddingValues(
-                            start = gridStartDp.dp,
-                            end = gridEndDp.dp,
-                            top = 4.dp,
-                            bottom = gridBottomPaddingDp.dp,
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    val floatingCapsuleBottomDp = EdgeToEdgeInsetsContract.computeSafeBottomInsetDp(
+                        navigationBarBottomDp = safeArea.bottomDp,
+                        extraClearanceDp = 14f,
+                    )
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
                     ) {
-                        dateGroups.forEach { group ->
-                            item(
-                                key = "header_${group.dateKey}",
-                                span = { GridItemSpan(maxLineSpan) },
-                                contentType = ContactSheetItemContentType.DATE_HEADER,
-                            ) {
-                                ContactSheetDateHeaderRow(
-                                    filmEdgeHeader = group.filmEdgeHeader,
-                                    framesLabel = group.framesLabel,
-                                )
-                            }
-                            items(
-                                items = group.photos,
-                                key = { it.mediaId },
-                                contentType = { ContactSheetItemContentType.PHOTO_TILE },
-                            ) { photo ->
-                                val imported = ContactSheetContract.isAlreadyImported(
-                                    contentUri = photo.contentUri,
-                                    importedSourceUris = importedSourceUris,
-                                )
-                                ContactSheetPhotoTile(
-                                    photo = photo,
-                                    decodeSize = thumbnailDecodeSize,
-                                    isImported = imported,
-                                    onClick = {
-                                        tactile.haptic(HapticCue.TICK)
-                                        onSelectPhoto(Uri.parse(photo.contentUri), photo.dateTakenMillis)
-                                    },
-                                )
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(columnCount),
+                            contentPadding = PaddingValues(
+                                start = gridStartDp.dp,
+                                end = gridEndDp.dp,
+                                top = 4.dp,
+                                bottom = gridBottomPaddingDp.dp,
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            dateGroups.forEach { group ->
+                                item(
+                                    key = "header_${group.dateKey}",
+                                    span = { GridItemSpan(maxLineSpan) },
+                                    contentType = ContactSheetItemContentType.DATE_HEADER,
+                                ) {
+                                    ContactSheetDateHeaderRow(
+                                        filmEdgeHeader = group.filmEdgeHeader,
+                                        framesLabel = group.framesLabel,
+                                    )
+                                }
+                                items(
+                                    items = group.photos,
+                                    key = { it.mediaId },
+                                    contentType = { ContactSheetItemContentType.PHOTO_TILE },
+                                ) { photo ->
+                                    val imported = ContactSheetContract.isAlreadyImported(
+                                        contentUri = photo.contentUri,
+                                        importedSourceUris = importedSourceUris,
+                                    )
+                                    val photoSelectionId = selectionIdOf(photo)
+                                    val ordinal = if (selectionState.isMultiSelectMode) {
+                                        DarkroomBatchImportContract.selectionOrdinal(selectionState, photoSelectionId)
+                                    } else {
+                                        null
+                                    }
+                                    ContactSheetPhotoTile(
+                                        photo = photo,
+                                        decodeSize = thumbnailDecodeSize,
+                                        isImported = imported,
+                                        isMultiSelectMode = selectionState.isMultiSelectMode,
+                                        selectionOrdinal = ordinal,
+                                        isBatchImporting = isBatchImporting,
+                                        onClick = {
+                                            if (isBatchImporting) return@ContactSheetPhotoTile
+                                            if (selectionState.isMultiSelectMode) {
+                                                val next = DarkroomBatchImportContract.toggleSelection(
+                                                    state = selectionState,
+                                                    mediaId = photoSelectionId,
+                                                )
+                                                if (next != selectionState) {
+                                                    selectionState = next
+                                                    tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.62f)
+                                                } else {
+                                                    // 已达 9 张上限：清脆阻尼提示触觉
+                                                    tactile.haptic(HapticCue.HEAVY_THUD)
+                                                }
+                                            } else {
+                                                tactile.haptic(HapticCue.TICK)
+                                                onSelectPhoto(Uri.parse(photo.contentUri), photo.dateTakenMillis)
+                                            }
+                                        },
+                                        onLongPress = {
+                                            if (isBatchImporting) return@ContactSheetPhotoTile
+                                            if (!selectionState.isMultiSelectMode) {
+                                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.75f)
+                                                selectionState = DarkroomBatchImportContract.enterMultiSelectWith(photoSelectionId)
+                                            } else {
+                                                val next = DarkroomBatchImportContract.toggleSelection(
+                                                    state = selectionState,
+                                                    mediaId = photoSelectionId,
+                                                )
+                                                if (next != selectionState) {
+                                                    selectionState = next
+                                                    tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.62f)
+                                                } else {
+                                                    tactile.haptic(HapticCue.HEAVY_THUD)
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
                             }
                         }
+
+                        // 底部浮现深黑磨砂「导入 N 张底片」行动胶囊 / 实时批导入进度胶囊（避让 Edge-to-Edge 安全区）
+                        DarkroomBatchActionCapsule(
+                            visible = showFloatingBatchBar,
+                            selectionState = selectionState,
+                            batchImportProgress = batchImportProgress,
+                            onTriggerBatchImport = {
+                                if (isBatchImporting || selectionState.isEmpty) return@DarkroomBatchActionCapsule
+                                val photoById = photos.associateBy { selectionIdOf(it) }
+                                val orderedPhotos = selectionState.selectedOrderIds.mapNotNull { photoById[it] }
+                                if (orderedPhotos.isNotEmpty()) {
+                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.76f)
+                                    onBatchImportPhotos(orderedPhotos)
+                                }
+                            },
+                            onCancelBatchImport = {
+                                tactile.haptic(HapticCue.TICK)
+                                onCancelBatchImport()
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(
+                                    start = gridStartDp.dp,
+                                    end = gridEndDp.dp,
+                                    bottom = floatingCapsuleBottomDp.dp,
+                                ),
+                        )
                     }
                 }
             }
@@ -939,6 +1066,10 @@ private fun DarkroomDrawerHeader(
     totalPhotosEmpty: Boolean,
     filteredPhotoCount: Int,
     columnCount: Int,
+    isMultiSelectMode: Boolean,
+    selectedCount: Int,
+    isBatchImporting: Boolean,
+    onToggleMultiSelect: () -> Unit,
     onToggleColumns: () -> Unit,
     onLaunchSystemPicker: () -> Unit,
     onDragDelta: (Float) -> Unit,
@@ -999,24 +1130,26 @@ private fun DarkroomDrawerHeader(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = if (canReadPhotos && !totalPhotosEmpty) {
-                        "CONTACT SHEET · ${ContactSheetContract.formatFramesLabel(filteredPhotoCount)}"
-                    } else {
-                        "CONTACT SHEET · 35MM"
+                    text = when {
+                        isMultiSelectMode ->
+                            "MULTI-SELECT · $selectedCount / ${DarkroomBatchImportContract.MAX_BATCH_SELECTION}"
+                        canReadPhotos && !totalPhotosEmpty ->
+                            "CONTACT SHEET · ${ContactSheetContract.formatFramesLabel(filteredPhotoCount)}"
+                        else -> "CONTACT SHEET · 35MM"
                     },
-                    color = SheetMutedInk,
+                    color = if (isMultiSelectMode) BatchSelectionGold else SheetMutedInk,
                     style = TextStyle(
                         fontFamily = LifeFonts.TechMono,
                         fontSize = 9.5.sp,
                         letterSpacing = 0.95.sp,
-                        fontFeatureSettings = "tnum",
+                        fontFeatureSettings = ContrastTypographyContract.TabularNumFeature,
                     ),
                 )
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 // 3 列 / 4 列网格密度切换极简按钮
                 if (canReadPhotos && !totalPhotosEmpty) {
@@ -1024,43 +1157,121 @@ private fun DarkroomDrawerHeader(
                         columnCount = columnCount,
                         onToggle = onToggleColumns,
                     )
+
+                    // 顶栏极简「多选 / 取消」胶囊按钮（满足 >= 48dp 隐形触控热区）
+                    MultiSelectToggleChip(
+                        isMultiSelectMode = isMultiSelectMode,
+                        isBatchImporting = isBatchImporting,
+                        onToggle = onToggleMultiSelect,
+                    )
                 }
 
-                // 零权限系统照片选择器快捷入口
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .semantics(mergeDescendants = true) {
-                            role = Role.Button
-                            contentDescription = "打开系统相册选择照片"
-                            onClick(label = DarkroomCopyContract.SYSTEM_PICKER_SHORT) {
-                                onLaunchSystemPicker()
-                                true
-                            }
-                        }
-                        .pointerInput(Unit) {
-                            detectTapGestures { onLaunchSystemPicker() }
-                        },
-                ) {
+                // 零权限系统照片选择器快捷入口（多选模式下收敛让位，避免窄屏拥挤）
+                if (!isMultiSelectMode) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .clip(PillShape)
-                            .background(SheetChipBg)
-                            .border(0.75.dp, SheetHairline, PillShape)
-                            .padding(horizontal = 13.dp, vertical = 7.dp),
+                            .minimumInteractiveComponentSize()
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Button
+                                contentDescription = "打开系统相册选择照片"
+                                onClick(label = DarkroomCopyContract.SYSTEM_PICKER_SHORT) {
+                                    onLaunchSystemPicker()
+                                    true
+                                }
+                            }
+                            .pointerInput(Unit) {
+                                detectTapGestures { onLaunchSystemPicker() }
+                            },
                     ) {
-                        Text(
-                            text = DarkroomCopyContract.SYSTEM_PICKER_SHORT,
-                            color = SheetTitleInk.copy(alpha = 0.88f),
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.sp,
-                            letterSpacing = 0.3.sp,
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(PillShape)
+                                .background(SheetChipBg)
+                                .border(0.75.dp, SheetHairline, PillShape)
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = DarkroomCopyContract.SYSTEM_PICKER_SHORT,
+                                color = SheetTitleInk.copy(alpha = 0.88f),
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.sp,
+                                letterSpacing = 0.3.sp,
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MultiSelectToggleChip(
+    isMultiSelectMode: Boolean,
+    isBatchImporting: Boolean,
+    onToggle: () -> Unit,
+) {
+    val label = if (isMultiSelectMode) {
+        DarkroomBatchImportContract.MULTI_SELECT_EXIT_LABEL
+    } else {
+        DarkroomBatchImportContract.MULTI_SELECT_ENTER_LABEL
+    }
+    val desc = AccessibilitySemanticsContract.buildCameraControlDescription(
+        controlName = "暗房多选批量导入",
+        stateLabel = if (isMultiSelectMode) "当前已开启多选模式，点击退出" else "点击进入多选模式",
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (isMultiSelectMode) SheetChipActiveBg else SheetChipBg,
+        animationSpec = BucketColorSpring,
+        label = "multi_select_chip_bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isMultiSelectMode) BatchSelectionGold.copy(alpha = 0.56f) else SheetHairline,
+        animationSpec = BucketColorSpring,
+        label = "multi_select_chip_border",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (isMultiSelectMode) BatchSelectionGold else SheetTitleInk.copy(alpha = 0.88f),
+        animationSpec = BucketColorSpring,
+        label = "multi_select_chip_text",
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = desc
+                stateDescription = if (isMultiSelectMode) "多选模式已开启" else "单选模式"
+                onClick(label = label) {
+                    if (!isBatchImporting) onToggle()
+                    true
+                }
+            }
+            .pointerInput(isMultiSelectMode, isBatchImporting) {
+                detectTapGestures {
+                    if (!isBatchImporting) onToggle()
+                }
+            },
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .clip(PillShape)
+                .background(bgColor)
+                .border(0.75.dp, borderColor, PillShape)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+        ) {
+            Text(
+                text = label,
+                color = textColor,
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.sp,
+                letterSpacing = 0.3.sp,
+            )
         }
     }
 }
@@ -1375,11 +1586,32 @@ private fun ContactSheetPhotoTile(
     photo: LocalAlbumPhoto,
     decodeSize: ThumbnailDecodeSize,
     isImported: Boolean,
+    isMultiSelectMode: Boolean,
+    selectionOrdinal: Int?,
+    isBatchImporting: Boolean,
     onClick: () -> Unit,
+    onLongPress: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val pressScale = remember(photo.mediaId) { Animatable(1f) }
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
+    val currentIsBatchImporting by rememberUpdatedState(isBatchImporting)
+
+    val isSelected = selectionOrdinal != null
+    val selectedScale by animateFloatAsState(
+        targetValue = if (isSelected) 0.965f else 1f,
+        animationSpec = BatchSelectionSpring,
+        label = "tile_selected_scale_${photo.mediaId}",
+    )
+    val tileBorderColor by animateColorAsState(
+        targetValue = if (isSelected) BatchSelectionGold.copy(alpha = 0.92f) else ContactSheetFilmFrameBorder,
+        animationSpec = BucketColorSpring,
+        label = "tile_border_color_${photo.mediaId}",
+    )
+    val tileBorderWidthDp = if (isSelected) 1.5.dp else DarkroomSurfaceDitherShader.FILM_TILE_BORDER_DP.dp
+
     val request = remember(photo.contentUri, decodeSize.widthPx, decodeSize.heightPx) {
         ImageRequest.Builder(context)
             .data(photo.contentUri)
@@ -1391,19 +1623,32 @@ private fun ContactSheetPhotoTile(
             .crossfade(false)
             .build()
     }
-    val tileAccessibilityDesc = remember(photo.dateTakenMillis, photo.bucketName, isImported) {
+    val baseAccessibilityDesc = remember(photo.dateTakenMillis, photo.bucketName, isImported, isMultiSelectMode) {
         val dateText = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
             .format(java.util.Date(photo.dateTakenMillis))
         val bucketPart = photo.bucketName.takeIf { it.isNotBlank() }?.let { "，$it" }.orEmpty()
-        val importStatus = if (isImported) "已加入画廊" else "点击导入画廊"
-        "相册底片，$dateText$bucketPart，$importStatus"
+        if (isMultiSelectMode) {
+            val importTag = if (isImported) "，已加入画廊" else ""
+            "相册底片，$dateText$bucketPart$importTag"
+        } else {
+            val importStatus = if (isImported) "已加入画廊" else "点击导入画廊"
+            "相册底片，$dateText$bucketPart，$importStatus"
+        }
     }
+    val tileAccessibilityDesc = remember(baseAccessibilityDesc, selectionOrdinal, isMultiSelectMode) {
+        DarkroomBatchImportContract.buildSelectionAccessibilityLabel(
+            baseLabel = baseAccessibilityDesc,
+            ordinal = selectionOrdinal,
+            isMultiSelectMode = isMultiSelectMode,
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(3f / 4f)
             .graphicsLayer {
-                val s = pressScale.value
+                val s = pressScale.value * selectedScale
                 scaleX = s
                 scaleY = s
             }
@@ -1412,22 +1657,40 @@ private fun ContactSheetPhotoTile(
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = tileAccessibilityDesc
-                onClick(label = if (isImported) "重新导入底片" else "导入画廊") {
-                    onClick()
+                if (isMultiSelectMode) {
+                    selected = isSelected
+                    stateDescription = if (selectionOrdinal != null) "已选第 $selectionOrdinal 张" else "未选中"
+                }
+                onClick(
+                    label = when {
+                        isMultiSelectMode && isSelected -> "取消选中"
+                        isMultiSelectMode -> "选中加入批量导入"
+                        isImported -> "重新导入底片"
+                        else -> "导入画廊"
+                    },
+                ) {
+                    currentOnClick()
                     true
                 }
             }
             .pointerInput(photo.mediaId) {
                 detectTapGestures(
                     onPress = {
-                        scope.launch {
-                            pressScale.animateTo(0.965f, spring(dampingRatio = 0.78f, stiffness = 900f))
+                        if (!currentIsBatchImporting) {
+                            scope.launch {
+                                pressScale.animateTo(0.965f, spring(dampingRatio = 0.78f, stiffness = 900f))
+                            }
+                            tryAwaitRelease()
+                            scope.launch {
+                                pressScale.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 560f))
+                            }
                         }
-                        val released = tryAwaitRelease()
-                        scope.launch {
-                            pressScale.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 560f))
-                        }
-                        if (released) onClick()
+                    },
+                    onTap = {
+                        currentOnClick()
+                    },
+                    onLongPress = {
+                        currentOnLongPress()
                     },
                 )
             },
@@ -1438,21 +1701,29 @@ private fun ContactSheetPhotoTile(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        // 每张 3:4 底片四周叠加极细微暗房胶片框描边（0.5.dp rgba(255,255,255,0.08)）
+        // 已选底片叠加极轻暗房压暗层，凸显暖金微边框与右上角序号圆标
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0B0B0F).copy(alpha = 0.16f)),
+            )
+        }
+        // 每张 3:4 底片四周胶片框描边（已选时切换为极克制暖金微边框）
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .border(
-                    width = DarkroomSurfaceDitherShader.FILM_TILE_BORDER_DP.dp,
-                    color = ContactSheetFilmFrameBorder,
+                    width = tileBorderWidthDp,
+                    color = tileBorderColor,
                     shape = ContactSheetTileShape,
                 ),
         )
-        // 已导入画廊的本地照片：右上角极克制暗房光点角标（drawWithCache 缓存径向画刷零每帧分配）
+        // 已导入画廊的本地照片：普通态右上角、多选态避让至左上角，避免与序号圆标重叠
         if (isImported) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
+                    .align(if (isMultiSelectMode) Alignment.TopStart else Alignment.TopEnd)
                     .padding(5.dp)
                     .size(9.dp)
                     .drawWithCache {
@@ -1478,6 +1749,259 @@ private fun ContactSheetPhotoTile(
                         }
                     },
             )
+        }
+        // 多选模式右上角：已选展示等宽 tnum 暖金序号圆标，未选展示极克制空心圆环
+        if (isMultiSelectMode) {
+            if (selectionOrdinal != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .size(21.dp)
+                        .clip(CircleShape)
+                        .background(BatchSelectionGold)
+                        .border(0.75.dp, BatchSelectionBadgeInk.copy(alpha = 0.85f), CircleShape),
+                ) {
+                    Text(
+                        text = selectionOrdinal.toString(),
+                        color = BatchSelectionBadgeInk,
+                        style = TextStyle(
+                            fontFamily = LifeFonts.TechMono,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.5.sp,
+                            letterSpacing = 0.sp,
+                            fontFeatureSettings = ContrastTypographyContract.TabularNumFeature,
+                        ),
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(19.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF0B0B0F).copy(alpha = 0.44f))
+                        .border(1.dp, SheetTitleInk.copy(alpha = 0.56f), CircleShape),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 暗房底部深黑磨砂多选行动 / 批量导入实时进度胶囊（零 fadeIn/fadeOut/Crossfade，纯物理弹簧滑入）：
+ * - 多选待导入态：展示「导入 N 张底片」主按钮，满 9 张时呈现克制暖金上限轻提示；
+ * - 批导入进行态：实时转为「正在显影导入 X / Y」进度条胶囊并支持随时取消。
+ */
+@Composable
+private fun DarkroomBatchActionCapsule(
+    visible: Boolean,
+    selectionState: BatchSelectionState,
+    batchImportProgress: BatchImportProgress,
+    onTriggerBatchImport: () -> Unit,
+    onCancelBatchImport: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val revealProgress by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = BatchSelectionSpring,
+        label = "batch_capsule_reveal",
+    )
+    if (!visible && revealProgress <= 0.01f) return
+
+    val density = LocalDensity.current
+    val slideOffsetPx = with(density) { 44.dp.toPx() }
+    val isRunning = batchImportProgress.isRunning
+    val canImport = !isRunning && selectionState.selectedCount > 0
+    val isAtLimit = !isRunning && DarkroomBatchImportContract.isSelectionLimitReached(selectionState)
+    val animatedFillFraction by animateFloatAsState(
+        targetValue = batchImportProgress.progressFraction,
+        animationSpec = BatchSelectionSpring,
+        label = "batch_import_progress_fraction",
+    )
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                val p = revealProgress.coerceIn(0f, 1f)
+                translationY = (1f - p) * slideOffsetPx
+                alpha = p
+                val s = 0.94f + 0.06f * p
+                scaleX = s
+                scaleY = s
+            },
+    ) {
+        if (isAtLimit) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(PillShape)
+                    .background(Color(0xFF15161D).copy(alpha = 0.94f))
+                    .border(0.5.dp, BatchSelectionGold.copy(alpha = 0.36f), PillShape)
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = DarkroomBatchImportContract.LIMIT_REACHED_HINT,
+                    color = BatchSelectionGold,
+                    style = TextStyle(
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.4.sp,
+                        fontFeatureSettings = ContrastTypographyContract.TabularNumFeature,
+                    ),
+                )
+            }
+        }
+
+        if (isRunning) {
+            val progressText = DarkroomBatchImportContract.formatProgressLabel(batchImportProgress)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(PillShape)
+                    .background(BatchFloatingCapsuleBg)
+                    .border(0.75.dp, BatchFloatingCapsuleRim, PillShape)
+                    .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = progressText,
+                        color = SheetTitleInk,
+                        style = TextStyle(
+                            fontFamily = LifeFonts.ModernSans,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            letterSpacing = 0.3.sp,
+                            fontFeatureSettings = ContrastTypographyContract.TabularNumFeature,
+                        ),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(PillShape)
+                            .background(BatchProgressTrackBg),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(animatedFillFraction.coerceIn(0.06f, 1f))
+                                .height(3.dp)
+                                .clip(PillShape)
+                                .background(BatchSelectionGold),
+                        )
+                    }
+                }
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .semantics(mergeDescendants = true) {
+                            role = Role.Button
+                            contentDescription = "取消批量导入"
+                            onClick(label = DarkroomBatchImportContract.CANCEL_IMPORT_LABEL) {
+                                onCancelBatchImport()
+                                true
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectTapGestures { onCancelBatchImport() }
+                        },
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(PillShape)
+                            .background(SheetChipActiveBg)
+                            .border(0.5.dp, SheetTopRimHighlight.copy(alpha = 0.22f), PillShape)
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = DarkroomBatchImportContract.CANCEL_IMPORT_LABEL,
+                            color = SheetTitleInk,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+        } else {
+            val actionLabel = DarkroomBatchImportContract.formatImportActionLabel(selectionState.selectedCount)
+            val actionBorder = if (canImport) BatchFloatingCapsuleRim else SheetHairline
+            val actionTextColor = if (canImport) SheetTitleInk else SheetMutedInk
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(PillShape)
+                    .background(BatchFloatingCapsuleBg)
+                    .border(0.75.dp, actionBorder, PillShape)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription = actionLabel
+                        stateDescription = if (canImport) "已选 ${selectionState.selectedCount} 张" else "尚未选择底片"
+                        onClick(label = actionLabel) {
+                            if (canImport) onTriggerBatchImport()
+                            canImport
+                        }
+                    }
+                    .pointerInput(canImport) {
+                        detectTapGestures {
+                            if (canImport) onTriggerBatchImport()
+                        }
+                    }
+                    .padding(horizontal = 20.dp, vertical = 13.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (canImport) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(BatchSelectionGold),
+                        ) {
+                            Text(
+                                text = selectionState.selectedCount.toString(),
+                                color = BatchSelectionBadgeInk,
+                                style = TextStyle(
+                                    fontFamily = LifeFonts.TechMono,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.5.sp,
+                                    fontFeatureSettings = ContrastTypographyContract.TabularNumFeature,
+                                ),
+                            )
+                        }
+                    }
+                    Text(
+                        text = actionLabel,
+                        color = actionTextColor,
+                        style = TextStyle(
+                            fontFamily = LifeFonts.ModernSans,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.5.sp,
+                            letterSpacing = 0.35.sp,
+                            fontFeatureSettings = ContrastTypographyContract.TabularNumFeature,
+                        ),
+                    )
+                }
+            }
         }
     }
 }

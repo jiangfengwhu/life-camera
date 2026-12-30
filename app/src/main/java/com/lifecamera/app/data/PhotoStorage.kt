@@ -24,6 +24,7 @@ import com.lifecamera.app.ui.camera.FilmColorProfile
 import com.lifecamera.app.ui.camera.FilmColorScienceContract
 import com.lifecamera.app.ui.camera.FilmStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
@@ -40,6 +41,15 @@ data class ImportedPhotoMeta(
     val timestampMillis: Long,
     val stampText: String,
     val focalLengthMm: Int,
+)
+
+/**
+ * 单张本地相册底片经复制、EXIF 方向规范化与元数据提取后的落盘产物。
+ */
+data class ImportedPhotoArtifact(
+    val file: File,
+    val meta: ImportedPhotoMeta,
+    val sourceUri: String,
 )
 
 /**
@@ -224,6 +234,53 @@ object PhotoStorage {
             } ?: return null
             if (target.length() > 0L) target else null
         }.getOrNull()
+    }
+
+    /**
+     * 取消安全的单张本地相册照片完整导入管线（供单点导入与多选串行批量导入共用）：
+     * - 严格运行于 `Dispatchers.IO`，各阶段前执行 `coroutineContext.ensureActive()`；
+     * - 使用 [runSuspendCatching] 捕获 IO/解码异常并放行 `CancellationException`；
+     * - 依次完成私有目录流式拷贝、EXIF 旋转方向规范化与拍摄时间/焦段元数据提取，取消或失败时自动清理半成品文件。
+     */
+    suspend fun importPhotoFromUri(
+        context: Context,
+        uri: Uri,
+        fallbackTimestampMillis: Long = System.currentTimeMillis(),
+    ): ImportedPhotoArtifact? = withContext(Dispatchers.IO) {
+        coroutineContext.ensureActive()
+        var copiedFile: File? = null
+        try {
+            val artifact = runSuspendCatching {
+                val file = copyFromUri(context, uri) ?: return@runSuspendCatching null
+                copiedFile = file
+                coroutineContext.ensureActive()
+                normalizeImportedPhotoOrientationAndExif(
+                    file = file,
+                    fallbackTimestampMillis = fallbackTimestampMillis,
+                )
+                coroutineContext.ensureActive()
+                if (!PhotoPersistenceContract.isValidLocalImageFile(file.absolutePath)) {
+                    return@runSuspendCatching null
+                }
+                val meta = extractImportedMeta(
+                    file = file,
+                    fallbackTimestampMillis = fallbackTimestampMillis,
+                )
+                ImportedPhotoArtifact(
+                    file = file,
+                    meta = meta,
+                    sourceUri = uri.toString(),
+                )
+            }.getOrNull()
+            if (artifact == null) {
+                copiedFile?.let { stale -> runCatching { if (stale.exists()) stale.delete() } }
+            }
+            artifact
+        } catch (t: Throwable) {
+            copiedFile?.let { stale -> runCatching { if (stale.exists()) stale.delete() } }
+            StructuredConcurrencyContract.rethrowIfCancellation(t)
+            null
+        }
     }
 
     /**
