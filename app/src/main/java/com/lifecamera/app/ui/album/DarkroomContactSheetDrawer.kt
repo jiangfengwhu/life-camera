@@ -134,7 +134,9 @@ import com.lifecamera.app.ui.camera.PermissionUiState
 import com.lifecamera.app.ui.darkroom.BatchImportProgress
 import com.lifecamera.app.ui.darkroom.BatchSelectionState
 import com.lifecamera.app.ui.darkroom.DarkroomBatchImportContract
+import com.lifecamera.app.ui.darkroom.DarkroomLightboxCraftContract
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
+import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.ui.theme.MuseumTypographyTokens
@@ -490,6 +492,7 @@ fun DarkroomContactSheetDrawer(
     batchImportProgress: BatchImportProgress = BatchImportProgress(),
     onBatchImportPhotos: (List<LocalAlbumPhoto>) -> Unit = {},
     onCancelBatchImport: () -> Unit = {},
+    renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -666,6 +669,30 @@ fun DarkroomContactSheetDrawer(
     }
 
     val gridState = rememberLazyGridState()
+    val isThermalGuard = renderTier == CraftRenderTier.THERMAL_GUARD
+    val gridScrollOffsetPx by remember(gridState) {
+        derivedStateOf {
+            if (gridState.firstVisibleItemIndex > 0) {
+                DarkroomLightboxCraftContract.SCROLL_DEPTH_SATURATION_PX
+            } else {
+                gridState.firstVisibleItemScrollOffset.toFloat().coerceAtLeast(0f)
+            }
+        }
+    }
+    val loupeBackdropProgress by animateFloatAsState(
+        targetValue = if (loupePeekState.isActive) 1f else 0f,
+        animationSpec = LoupePeekSpring,
+        label = "darkroom_loupe_backdrop_dim",
+    )
+    val safelightRimSpec = remember(gridScrollOffsetPx, isThermalGuard) {
+        DarkroomLightboxCraftContract.computeDarkroomSafelightRimSpec(
+            expandProgress = ContactSheetDrawerPhysics.computeFullExpandProgress(
+                sheetFractionAnim.value.coerceIn(0f, 1f),
+            ).coerceAtLeast(0.55f),
+            scrollOffsetPx = gridScrollOffsetPx,
+            isThermalGuard = isThermalGuard,
+        )
+    }
     LaunchedEffect(activeBucketId) {
         if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
             gridState.scrollToItem(0)
@@ -854,11 +881,56 @@ fun DarkroomContactSheetDrawer(
                         startY = 0f,
                         endY = h,
                     )
+                    // 暗房顶部哑光黑曜石金属导轨与 2400K 暗房琥珀安全灯边缘微辉（严格 <= 0.085f，零每帧分配）
+                    val safelightColor = Color(safelightRimSpec.safelightColorArgb)
+                    val railColor = Color(safelightRimSpec.railHighlightColorArgb)
+                    val safelightHeightPx = safelightRimSpec.rimGlowHeightDp.dp.toPx().coerceAtLeast(1f)
+                    val safelightGlowAlpha = safelightRimSpec.rimGlowAlpha
+                    val safelightBrush = if (safelightGlowAlpha > 0.001f) {
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.00f to safelightColor.copy(alpha = safelightGlowAlpha),
+                                0.42f to safelightColor.copy(alpha = safelightGlowAlpha * 0.42f),
+                                1.00f to Color.Transparent,
+                            ),
+                            startY = 0f,
+                            endY = safelightHeightPx,
+                        )
+                    } else {
+                        null
+                    }
+                    val topRailStrokePx = safelightRimSpec.topRailLineWidthDp.dp.toPx().coerceAtLeast(0.5f)
+                    val topRailBrush = Brush.horizontalGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color.Transparent,
+                            0.18f to railColor.copy(alpha = safelightRimSpec.topRailLineAlpha * 0.55f),
+                            0.50f to railColor.copy(alpha = safelightRimSpec.topRailLineAlpha),
+                            0.82f to railColor.copy(alpha = safelightRimSpec.topRailLineAlpha * 0.55f),
+                            1.00f to Color.Transparent,
+                        ),
+                        startX = 0f,
+                        endX = w,
+                    )
                     onDrawBehind {
                         if (ditherBrush != null) {
                             drawRect(brush = ditherBrush)
                         } else {
                             drawRect(color = SheetSurfaceBg)
+                        }
+                        if (safelightBrush != null) {
+                            drawRect(
+                                brush = safelightBrush,
+                                topLeft = Offset.Zero,
+                                size = Size(w, safelightHeightPx),
+                            )
+                        }
+                        if (safelightRimSpec.topRailLineAlpha > 0.001f) {
+                            drawLine(
+                                brush = topRailBrush,
+                                start = Offset(0f, topRailStrokePx * 0.5f),
+                                end = Offset(w, topRailStrokePx * 0.5f),
+                                strokeWidth = topRailStrokePx,
+                            )
                         }
                         // 0.5.dp 冷白高光底沿（顶部下拉抽屉底部圆角掠射高光）
                         drawRoundRect(
@@ -991,10 +1063,44 @@ fun DarkroomContactSheetDrawer(
                         navigationBarBottomDp = safeArea.bottomDp,
                         extraClearanceDp = 14f,
                     )
+                    val loupeBackdropDimAlpha = DarkroomLightboxCraftContract.computeDarkroomLoupeBackdropDim(
+                        loupeProgress = loupeBackdropProgress,
+                        isThermalGuard = isThermalGuard,
+                    )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(1f)
+                            .drawWithCache {
+                                val shadowHeightPx = 14.dp.toPx()
+                                val scrollShadowAlpha = safelightRimSpec.scrollDepthShadowAlpha
+                                val topScrollShadowBrush = if (scrollShadowAlpha > 0.001f) {
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color(0xFF040508).copy(alpha = scrollShadowAlpha),
+                                            Color.Transparent,
+                                        ),
+                                        startY = 0f,
+                                        endY = shadowHeightPx,
+                                    )
+                                } else {
+                                    null
+                                }
+                                val dimColor = Color(0xFF050609).copy(alpha = loupeBackdropDimAlpha)
+                                onDrawWithContent {
+                                    drawContent()
+                                    if (topScrollShadowBrush != null) {
+                                        drawRect(
+                                            brush = topScrollShadowBrush,
+                                            topLeft = Offset.Zero,
+                                            size = Size(size.width, shadowHeightPx),
+                                        )
+                                    }
+                                    if (loupeBackdropDimAlpha > 0.001f) {
+                                        drawRect(color = dimColor)
+                                    }
+                                }
+                            },
                     ) {
                         LazyVerticalGrid(
                             state = gridState,
@@ -1035,12 +1141,16 @@ fun DarkroomContactSheetDrawer(
                                     } else {
                                         null
                                     }
+                                    val isLoupeTarget = loupePeekState.isActive && loupePeekState.photoId == photo.mediaId
+                                    val isLoupeBackdropDimmed = loupePeekState.isActive && !isLoupeTarget
                                     ContactSheetPhotoTile(
                                         photo = photo,
                                         decodeSize = thumbnailDecodeSize,
                                         isImported = imported,
                                         isMultiSelectMode = selectionState.isMultiSelectMode,
                                         selectionOrdinal = ordinal,
+                                        isLoupeTarget = isLoupeTarget,
+                                        isLoupeBackdropDimmed = isLoupeBackdropDimmed,
                                         isBatchImporting = isBatchImporting,
                                         onClick = {
                                             if (isBatchImporting) return@ContactSheetPhotoTile
@@ -1063,7 +1173,12 @@ fun DarkroomContactSheetDrawer(
                                         },
                                         onLongPress = {
                                             if (isBatchImporting) return@ContactSheetPhotoTile
-                                            if (DarkroomLoupePeekContract.canActivatePeek(
+                                            if (DarkroomLightboxCraftContract.canEnterLoupePeek(
+                                                    isMultiSelectMode = selectionState.isMultiSelectMode,
+                                                    isBatchImporting = isBatchImporting,
+                                                    isScrubbingDate = isScrubbingDate,
+                                                ) &&
+                                                DarkroomLoupePeekContract.canActivatePeek(
                                                     isMultiSelectMode = selectionState.isMultiSelectMode,
                                                     isScrubbingDate = isScrubbingDate,
                                                 )
@@ -1731,6 +1846,8 @@ private fun ContactSheetPhotoTile(
     isImported: Boolean,
     isMultiSelectMode: Boolean,
     selectionOrdinal: Int?,
+    isLoupeTarget: Boolean,
+    isLoupeBackdropDimmed: Boolean,
     isBatchImporting: Boolean,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
@@ -1743,17 +1860,29 @@ private fun ContactSheetPhotoTile(
     val currentIsBatchImporting by rememberUpdatedState(isBatchImporting)
 
     val isSelected = selectionOrdinal != null
+    val cellSpec = remember(isSelected, selectionOrdinal, isLoupeTarget, isLoupeBackdropDimmed) {
+        DarkroomLightboxCraftContract.computeContactSheetCellSpec(
+            isSelected = isSelected,
+            selectionOrdinal = selectionOrdinal,
+            isLoupeTarget = isLoupeTarget,
+            isLoupeBackdropDimmed = isLoupeBackdropDimmed,
+        )
+    }
     val selectedScale by animateFloatAsState(
-        targetValue = if (isSelected) 0.965f else 1f,
+        targetValue = cellSpec.tileScale,
         animationSpec = BatchSelectionSpring,
         label = "tile_selected_scale_${photo.mediaId}",
     )
     val tileBorderColor by animateColorAsState(
-        targetValue = if (isSelected) BatchSelectionGold.copy(alpha = 0.92f) else ContactSheetFilmFrameBorder,
+        targetValue = if (isSelected || isLoupeTarget) {
+            BatchSelectionGold.copy(alpha = cellSpec.borderHighlightAlpha)
+        } else {
+            ContactSheetFilmFrameBorder.copy(alpha = cellSpec.borderHighlightAlpha)
+        },
         animationSpec = BucketColorSpring,
         label = "tile_border_color_${photo.mediaId}",
     )
-    val tileBorderWidthDp = if (isSelected) 1.5.dp else DarkroomSurfaceDitherShader.FILM_TILE_BORDER_DP.dp
+    val tileBorderWidthDp = cellSpec.borderWidthDp.dp
 
     val request = remember(photo.contentUri, decodeSize.widthPx, decodeSize.heightPx) {
         ImageRequest.Builder(context)
@@ -1844,23 +1973,93 @@ private fun ContactSheetPhotoTile(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        // 已选底片叠加极轻暗房压暗层，凸显暖金微边框与右上角序号圆标
-        if (isSelected) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF0B0B0F).copy(alpha = 0.16f)),
-            )
-        }
-        // 每张 3:4 底片四周胶片框描边（已选时切换为极克制暖金微边框）
+        // 接触印相底片格物理微凹槽位接触 AO 压影、极细 0.5dp 哑光金属边框与暖金精密四角短角标（drawWithCache 零每帧分配）
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .border(
-                    width = tileBorderWidthDp,
-                    color = tileBorderColor,
-                    shape = ContactSheetTileShape,
-                ),
+                .drawWithCache {
+                    val w = size.width.coerceAtLeast(1f)
+                    val h = size.height.coerceAtLeast(1f)
+                    val aoInsetPx = cellSpec.recessAoInsetDp.dp.toPx().coerceAtMost(size.minDimension * 0.25f)
+                    val aoColor = Color(0xFF040507).copy(alpha = cellSpec.recessAoDepthAlpha)
+                    val topAoBrush = Brush.verticalGradient(
+                        colors = listOf(aoColor, Color.Transparent),
+                        startY = 0f,
+                        endY = aoInsetPx,
+                    )
+                    val bottomAoBrush = Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, aoColor.copy(alpha = cellSpec.recessAoDepthAlpha * 0.72f)),
+                        startY = (h - aoInsetPx).coerceAtLeast(0f),
+                        endY = h,
+                    )
+                    val leftAoBrush = Brush.horizontalGradient(
+                        colors = listOf(aoColor.copy(alpha = cellSpec.recessAoDepthAlpha * 0.78f), Color.Transparent),
+                        startX = 0f,
+                        endX = aoInsetPx,
+                    )
+                    val rightAoBrush = Brush.horizontalGradient(
+                        colors = listOf(Color.Transparent, aoColor.copy(alpha = cellSpec.recessAoDepthAlpha * 0.78f)),
+                        startX = (w - aoInsetPx).coerceAtLeast(0f),
+                        endX = w,
+                    )
+                    val selectedScrimColor = Color(0xFF0B0B0F).copy(alpha = cellSpec.selectedScrimAlpha)
+                    val borderStrokePx = tileBorderWidthDp.toPx().coerceAtLeast(0.5f)
+                    val cornerRadiusPx = 4.dp.toPx()
+                    val borderStroke = Stroke(width = borderStrokePx)
+                    val bracketAlpha = cellSpec.goldCornerBracketAlpha
+                    val bracketColor = BatchSelectionGold.copy(alpha = bracketAlpha)
+                    val bracketLenPx = cellSpec.goldCornerBracketLengthDp.dp.toPx()
+                    val bracketStrokePx = cellSpec.goldCornerBracketStrokeDp.dp.toPx()
+                    val bracketInsetPx = 1.25.dp.toPx()
+                    onDrawBehind {
+                        if (cellSpec.selectedScrimAlpha > 0.001f) {
+                            drawRect(color = selectedScrimColor)
+                        }
+                        // 四边物理微凹槽位接触 AO 压影
+                        drawRect(brush = topAoBrush, topLeft = Offset.Zero, size = Size(w, aoInsetPx))
+                        drawRect(
+                            brush = bottomAoBrush,
+                            topLeft = Offset(0f, (h - aoInsetPx).coerceAtLeast(0f)),
+                            size = Size(w, aoInsetPx),
+                        )
+                        drawRect(brush = leftAoBrush, topLeft = Offset.Zero, size = Size(aoInsetPx, h))
+                        drawRect(
+                            brush = rightAoBrush,
+                            topLeft = Offset((w - aoInsetPx).coerceAtLeast(0f), 0f),
+                            size = Size(aoInsetPx, h),
+                        )
+                        // 极细 0.5dp 哑光金属边框高光
+                        drawRoundRect(
+                            color = tileBorderColor,
+                            topLeft = Offset(borderStrokePx * 0.5f, borderStrokePx * 0.5f),
+                            size = Size(
+                                (w - borderStrokePx).coerceAtLeast(0f),
+                                (h - borderStrokePx).coerceAtLeast(0f),
+                            ),
+                            cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                            style = borderStroke,
+                        )
+                        // 选中态或放大镜聚焦态四角精密暖金短角标
+                        if (bracketAlpha > 0.01f) {
+                            val l = bracketInsetPx
+                            val t = bracketInsetPx
+                            val rEdge = w - bracketInsetPx
+                            val bEdge = h - bracketInsetPx
+                            // 左上角
+                            drawLine(bracketColor, Offset(l, t), Offset(l + bracketLenPx, t), bracketStrokePx)
+                            drawLine(bracketColor, Offset(l, t), Offset(l, t + bracketLenPx), bracketStrokePx)
+                            // 右上角
+                            drawLine(bracketColor, Offset(rEdge, t), Offset(rEdge - bracketLenPx, t), bracketStrokePx)
+                            drawLine(bracketColor, Offset(rEdge, t), Offset(rEdge, t + bracketLenPx), bracketStrokePx)
+                            // 左下角
+                            drawLine(bracketColor, Offset(l, bEdge), Offset(l + bracketLenPx, bEdge), bracketStrokePx)
+                            drawLine(bracketColor, Offset(l, bEdge), Offset(l, bEdge - bracketLenPx), bracketStrokePx)
+                            // 右下角
+                            drawLine(bracketColor, Offset(rEdge, bEdge), Offset(rEdge - bracketLenPx, bEdge), bracketStrokePx)
+                            drawLine(bracketColor, Offset(rEdge, bEdge), Offset(rEdge, bEdge - bracketLenPx), bracketStrokePx)
+                        }
+                    }
+                },
         )
         // 已导入画廊的本地照片：普通态右上角、多选态避让至左上角，避免与序号圆标重叠
         if (isImported) {
@@ -1902,6 +2101,10 @@ private fun ContactSheetPhotoTile(
                         .align(Alignment.TopEnd)
                         .padding(5.dp)
                         .size(21.dp)
+                        .graphicsLayer {
+                            scaleX = cellSpec.ordinalBadgeScale
+                            scaleY = cellSpec.ordinalBadgeScale
+                        }
                         .clip(CircleShape)
                         .background(BatchSelectionGold)
                         .border(0.75.dp, BatchSelectionBadgeInk.copy(alpha = 0.85f), CircleShape),
