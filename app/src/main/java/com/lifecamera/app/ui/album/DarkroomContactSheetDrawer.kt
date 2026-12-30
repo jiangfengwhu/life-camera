@@ -117,7 +117,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.CachePolicy
+import coil.request.Disposable
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.lifecamera.app.audio.HapticCue
@@ -137,6 +139,9 @@ import com.lifecamera.app.ui.darkroom.BatchImportProgress
 import com.lifecamera.app.ui.darkroom.BatchSelectionState
 import com.lifecamera.app.ui.darkroom.DarkroomBatchImportContract
 import com.lifecamera.app.ui.darkroom.DarkroomLightboxCraftContract
+import com.lifecamera.app.ui.darkroom.DarkroomScrollDirection
+import com.lifecamera.app.ui.darkroom.DarkroomScrollPerformanceAndTactileContract
+import com.lifecamera.app.ui.darkroom.DarkroomTactileEvent
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
 import com.lifecamera.app.ui.museum.DarkroomJournalInkDotSpec
 import com.lifecamera.app.ui.museum.GalleryAndDarkroomFlowCohesionContract
@@ -144,6 +149,7 @@ import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.ui.theme.MuseumTypographyTokens
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -551,12 +557,28 @@ fun DarkroomContactSheetDrawer(
 
     // 多选态或批导入进行中按返回键优先退出多选 / 取消批导入，绝不直接误关抽屉
     BackHandler(enabled = selectionState.isMultiSelectMode || isBatchImporting) {
-        tactile.haptic(HapticCue.TICK)
         if (isBatchImporting) {
+            tactile.haptic(HapticCue.TICK)
             onCancelBatchImport()
         } else {
+            tactile.playDarkroomTactileEvent(
+                event = DarkroomTactileEvent.SELECT_ALL_OR_CLEAR,
+                renderTier = renderTier,
+            )
             selectionState = DarkroomBatchImportContract.clearSelection()
         }
+    }
+
+    // 批量导入从运行态转为完成态时触发统一防抖礼成触觉声景
+    var wasBatchImporting by remember { mutableStateOf(false) }
+    LaunchedEffect(batchImportProgress.isRunning, batchImportProgress.succeededCount) {
+        if (wasBatchImporting && !batchImportProgress.isRunning && batchImportProgress.succeededCount > 0) {
+            tactile.playDarkroomTactileEvent(
+                event = DarkroomTactileEvent.BATCH_IMPORT_COMPLETE,
+                renderTier = renderTier,
+            )
+        }
+        wasBatchImporting = batchImportProgress.isRunning
     }
 
     // 暗房光学放大镜检片浮层激活时，系统返回键优先丝滑收回检片浮层
@@ -652,29 +674,125 @@ fun DarkroomContactSheetDrawer(
         DarkroomBucketContract.filterPhotosByBucket(photos, activeBucketId)
     }
     val dateGroups = remember(filteredPhotos) { ContactSheetContract.groupByDate(filteredPhotos) }
-    val gridItemTimestampsEpochSec = remember(dateGroups) {
-        val list = ArrayList<Long>(filteredPhotos.size + dateGroups.size)
+    val (gridItemTimestampsEpochSec, orderedGridPhotos, gridIndexToPhotoIndex) = remember(dateGroups) {
+        val totalGridCount = filteredPhotos.size + dateGroups.size
+        val timestamps = ArrayList<Long>(totalGridCount)
+        val ordered = ArrayList<LocalAlbumPhoto>(filteredPhotos.size)
+        val indexMap = IntArray(totalGridCount) { -1 }
+        var gridIdx = 0
         for (group in dateGroups) {
             val headerEpochSec = (group.photos.firstOrNull()?.dateTakenMillis ?: 0L) / 1000L
-            list.add(headerEpochSec)
+            timestamps.add(headerEpochSec)
+            indexMap[gridIdx] = -1
+            gridIdx++
             for (photo in group.photos) {
-                list.add(photo.dateTakenMillis / 1000L)
+                timestamps.add(photo.dateTakenMillis / 1000L)
+                indexMap[gridIdx] = ordered.size
+                ordered.add(photo)
+                gridIdx++
             }
         }
-        list
+        Triple(timestamps, ordered, indexMap)
     }
     val dateAnchors = remember(gridItemTimestampsEpochSec) {
         DarkroomDateScrubberContract.buildDateAnchors(gridItemTimestampsEpochSec)
     }
-    val thumbnailDecodeSize = remember(configuration.screenWidthDp, density.density, columnCount) {
-        DarkroomBucketContract.computeThumbnailDecodeSize(
+    val thumbnailDecodeSize = remember(configuration.screenWidthDp, density.density, columnCount, renderTier) {
+        val baseSize = DarkroomBucketContract.computeThumbnailDecodeSize(
             screenWidthDp = configuration.screenWidthDp.toFloat(),
             density = density.density,
             columnCount = columnCount,
         )
+        val budgetedDims = DarkroomScrollPerformanceAndTactileContract.computeThumbnailDecodeDimensions(
+            screenWidthDp = configuration.screenWidthDp.toFloat(),
+            density = density.density,
+            columnCount = columnCount,
+            renderTier = renderTier,
+        )
+        ThumbnailDecodeSize(
+            widthPx = minOf(baseSize.widthPx, budgetedDims.widthPx).coerceAtLeast(1),
+            heightPx = minOf(baseSize.heightPx, budgetedDims.heightPx).coerceAtLeast(1),
+        )
     }
 
     val gridState = rememberLazyGridState()
+    var lastObservedFirstVisibleIndex by remember(activeBucketId) { mutableIntStateOf(0) }
+    var activeScrollDirection by remember(activeBucketId) { mutableStateOf(DarkroomScrollDirection.IDLE) }
+    val visiblePhotoWindow by remember(gridState, gridIndexToPhotoIndex) {
+        derivedStateOf {
+            val visibleItems = gridState.layoutInfo.visibleItemsInfo
+            var minPhotoIdx = Int.MAX_VALUE
+            var maxPhotoIdx = -1
+            for (item in visibleItems) {
+                val idx = item.index
+                if (idx in gridIndexToPhotoIndex.indices) {
+                    val photoIdx = gridIndexToPhotoIndex[idx]
+                    if (photoIdx >= 0) {
+                        if (photoIdx < minPhotoIdx) minPhotoIdx = photoIdx
+                        if (photoIdx > maxPhotoIdx) maxPhotoIdx = photoIdx
+                    }
+                }
+            }
+            if (maxPhotoIdx >= 0) minPhotoIdx to maxPhotoIdx else -1 to -1
+        }
+    }
+
+    // 暗房大库可见窗热感知缩略图预取：ULTRA 向前 6 / 向后 3，THERMAL_GUARD 收缩至向前 2 / 向后 1，滑离自动取消
+    LaunchedEffect(
+        visiblePhotoWindow,
+        orderedGridPhotos.size,
+        activeBucketId,
+        renderTier,
+        thumbnailDecodeSize.widthPx,
+        thumbnailDecodeSize.heightPx,
+    ) {
+        val (firstVisiblePhoto, lastVisiblePhoto) = visiblePhotoWindow
+        if (firstVisiblePhoto < 0 || lastVisiblePhoto < 0 || orderedGridPhotos.isEmpty()) {
+            return@LaunchedEffect
+        }
+        val direction = when {
+            firstVisiblePhoto > lastObservedFirstVisibleIndex -> DarkroomScrollDirection.FORWARD
+            firstVisiblePhoto < lastObservedFirstVisibleIndex -> DarkroomScrollDirection.BACKWARD
+            else -> activeScrollDirection
+        }
+        lastObservedFirstVisibleIndex = firstVisiblePhoto
+        activeScrollDirection = direction
+
+        val prefetchSpec = DarkroomScrollPerformanceAndTactileContract.computeDarkroomPrefetchWindow(
+            firstVisibleIndex = firstVisiblePhoto,
+            lastVisibleIndex = lastVisiblePhoto,
+            totalCount = orderedGridPhotos.size,
+            scrollDirection = direction,
+            renderTier = renderTier,
+            screenWidthDp = configuration.screenWidthDp.toFloat(),
+            density = density.density,
+            columnCount = columnCount,
+        )
+        if (!prefetchSpec.hasPrefetchWork) return@LaunchedEffect
+
+        val imageLoader = context.imageLoader
+        val disposables = ArrayList<Disposable>(prefetchSpec.prefetchIndices.size)
+        try {
+            for (photoIndex in prefetchSpec.prefetchIndices) {
+                val targetPhoto = orderedGridPhotos.getOrNull(photoIndex) ?: continue
+                val prefetchRequest = ImageRequest.Builder(context)
+                    .data(targetPhoto.contentUri)
+                    .size(prefetchSpec.targetDecodeWidthPx, prefetchSpec.targetDecodeHeightPx)
+                    .precision(Precision.INEXACT)
+                    .bitmapConfig(Bitmap.Config.RGB_565)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.DISABLED)
+                    .crossfade(false)
+                    .build()
+                disposables.add(imageLoader.enqueue(prefetchRequest))
+            }
+            awaitCancellation()
+        } finally {
+            for (disposable in disposables) {
+                disposable.dispose()
+            }
+        }
+    }
     val isThermalGuard = renderTier == CraftRenderTier.THERMAL_GUARD
     val gridScrollOffsetPx by remember(gridState) {
         derivedStateOf {
@@ -968,10 +1086,16 @@ fun DarkroomContactSheetDrawer(
                             loupePeekState = DarkroomLoupePeekContract.dismissPeek()
                         }
                         if (selectionState.isMultiSelectMode) {
-                            tactile.haptic(HapticCue.TICK)
+                            tactile.playDarkroomTactileEvent(
+                                event = DarkroomTactileEvent.SELECT_ALL_OR_CLEAR,
+                                renderTier = renderTier,
+                            )
                             selectionState = DarkroomBatchImportContract.clearSelection()
                         } else {
-                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.70f)
+                            tactile.playDarkroomTactileEvent(
+                                event = DarkroomTactileEvent.MULTI_SELECT_TOGGLE,
+                                renderTier = renderTier,
+                            )
                             selectionState = DarkroomBatchImportContract.enterMultiSelect()
                         }
                     }
@@ -1183,7 +1307,10 @@ fun DarkroomContactSheetDrawer(
                                                 )
                                                 if (next != selectionState) {
                                                     selectionState = next
-                                                    tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.62f)
+                                                    tactile.playDarkroomTactileEvent(
+                                                        event = DarkroomTactileEvent.MULTI_SELECT_TOGGLE,
+                                                        renderTier = renderTier,
+                                                    )
                                                 } else {
                                                     // 已达 9 张上限：清脆阻尼提示触觉
                                                     tactile.haptic(HapticCue.HEAVY_THUD)
@@ -1205,7 +1332,10 @@ fun DarkroomContactSheetDrawer(
                                                     isScrubbingDate = isScrubbingDate,
                                                 )
                                             ) {
-                                                tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.68f)
+                                                tactile.playDarkroomTactileEvent(
+                                                    event = DarkroomTactileEvent.LOUPE_PEEK_ACTIVATE,
+                                                    renderTier = renderTier,
+                                                )
                                                 loupePeekState = DarkroomLoupePeekContract.activatePeek(
                                                     photoId = photo.mediaId,
                                                     uriString = photo.contentUri,
@@ -1220,7 +1350,10 @@ fun DarkroomContactSheetDrawer(
                                                 )
                                                 if (next != selectionState) {
                                                     selectionState = next
-                                                    tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.62f)
+                                                    tactile.playDarkroomTactileEvent(
+                                                        event = DarkroomTactileEvent.MULTI_SELECT_TOGGLE,
+                                                        renderTier = renderTier,
+                                                    )
                                                 } else {
                                                     tactile.haptic(HapticCue.HEAVY_THUD)
                                                 }
