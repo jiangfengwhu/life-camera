@@ -82,6 +82,8 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keep class com.lifecamera.app.ui.journal.PaperJournalDocument { *; }
+-keep class com.lifecamera.app.ui.journal.PaperBrushTool { *; }
+-keep class com.lifecamera.app.ui.journal.PaperStrokeWeightPreset { *; }
 -keep class com.lifecamera.app.ui.journal.JournalStroke { *; }
 -keep class com.lifecamera.app.ui.journal.JournalStrokePoint { *; }
 -keep class com.lifecamera.app.ui.journal.JournalStickerItem { *; }

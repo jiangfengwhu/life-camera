@@ -118,6 +118,9 @@ data class JournalStrokePoint(
 
 /**
  * 单条非破坏性矢量手账笔迹。
+ *
+ * 向后兼容说明：
+ * - `weightMultiplier` 默认 `1.0f`（中档），旧版已落盘 JSON 无此字段时自动安全反序列化为 `1.0f`。
  */
 @Serializable
 data class JournalStroke(
@@ -127,6 +130,7 @@ data class JournalStroke(
     val baseWidthNormalized: Float,
     val opacity: Float,
     val points: List<JournalStrokePoint>,
+    val weightMultiplier: Float = PaperStrokeWeightPreset.MEDIUM.multiplier,
 ) {
     /** 返回清洗后的安全笔迹，过滤非法数值并钳制所有坐标与物理参数。 */
     fun sanitized(): JournalStroke = JournalStroke(
@@ -141,8 +145,12 @@ data class JournalStroke(
         points = points
             .take(PaperJournalContract.MAX_POINTS_PER_STROKE)
             .map { it.sanitized() },
+        weightMultiplier = PaperStrokeWeightPreset.sanitizeWeightMultiplier(weightMultiplier),
     )
 }
+
+/** 契约语义别名，等价于 [JournalStroke]。 */
+typealias PaperStroke = JournalStroke
 
 /**
  * 单张照片对应的非破坏性手账矢量图层文档。
@@ -425,9 +433,21 @@ data class PaperJournalUiState(
     val isStickerPickerOpen: Boolean = false,
     val selectedLayerId: String? = null,
     val editingTextNoteId: String? = null,
+    val strokeWeightPreset: PaperStrokeWeightPreset = PaperStrokeWeightPreset.MEDIUM,
+    val photoAdaptiveColors: List<Long> = emptyList(),
 ) {
+    /** 当前可用墨水色票全集：若已提取照片自适应 OKLab 3 色则前置融合进 9 色经典盘（共 12 色）。 */
+    val allInkSwatches: List<PaperInkSwatch>
+        get() = PaperPhotoAdaptivePaletteSpec.mergeWithClassicPalette(
+            adaptiveColors = photoAdaptiveColors,
+            classicPalette = PAPER_INK_PALETTE,
+        )
+
     val activeInk: PaperInkSwatch
-        get() = PAPER_INK_PALETTE[selectedInkIndex.coerceIn(0, PAPER_INK_PALETTE.lastIndex)]
+        get() {
+            val palette = allInkSwatches
+            return palette[selectedInkIndex.coerceIn(0, palette.lastIndex)]
+        }
 
     /** 计算指定笔具的物理上浮高度（dp）：选中态上浮 10dp，未选中态 0dp。 */
     fun toolElevationDp(tool: PaperBrushTool): Float =
@@ -443,9 +463,39 @@ data class PaperJournalUiState(
         editingTextNoteId = null,
     )
 
+    /** 切换三档笔触粗细预设（细 / 中 / 粗）。 */
+    fun selectStrokeWeight(preset: PaperStrokeWeightPreset): PaperJournalUiState = copy(
+        strokeWeightPreset = preset,
+        isInfoDrawerOpen = false,
+    )
+
+    /**
+     * 注入异步提取的当前照片 OKLab 自适应 3 色墨水：
+     * - 平滑保持当前已选经典色票不跳变（按前置自适应色票数量增量平移索引）。
+     */
+    fun withPhotoAdaptiveColors(colors: List<Long>): PaperJournalUiState {
+        val normalized = colors
+            .take(PaperPhotoAdaptivePaletteSpec.ADAPTIVE_SWATCH_COUNT)
+            .map { (it and 0x00FFFFFFL) or 0xFF000000L }
+        if (normalized == photoAdaptiveColors) return this
+        val oldPrefix = photoAdaptiveColors.size.coerceAtMost(PaperPhotoAdaptivePaletteSpec.ADAPTIVE_SWATCH_COUNT)
+        val newPrefix = normalized.size
+        val nextIndex = if (selectedInkIndex >= oldPrefix) {
+            selectedInkIndex - oldPrefix + newPrefix
+        } else {
+            selectedInkIndex.coerceIn(0, (newPrefix + PAPER_INK_PALETTE.size - 1).coerceAtLeast(0))
+        }
+        val maxIndex = (newPrefix + PAPER_INK_PALETTE.size - 1).coerceAtLeast(0)
+        return copy(
+            photoAdaptiveColors = normalized,
+            selectedInkIndex = nextIndex.coerceIn(0, maxIndex),
+        )
+    }
+
     /** 选择墨水色票；若当前处于橡皮擦模式则自动切回钢笔以便立即可书写。 */
     fun selectInk(index: Int): PaperJournalUiState {
-        val clamped = index.coerceIn(0, PAPER_INK_PALETTE.lastIndex)
+        val palette = allInkSwatches
+        val clamped = index.coerceIn(0, palette.lastIndex)
         val nextTool = if (activeTool.isEraser) PaperBrushTool.FOUNTAIN_PEN else activeTool
         return copy(
             activeTool = nextTool,

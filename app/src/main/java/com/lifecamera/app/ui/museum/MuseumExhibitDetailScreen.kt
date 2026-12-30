@@ -94,6 +94,7 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PaperJournalStorage
+import com.lifecamera.app.data.PhotoAmbientColorExtractor
 import com.lifecamera.app.data.PhotoExifContract
 import com.lifecamera.app.data.PhotoExifSnapshot
 import com.lifecamera.app.data.PhotoExportOutcome
@@ -119,6 +120,7 @@ import com.lifecamera.app.ui.journal.PaperJournalExporter
 import com.lifecamera.app.ui.journal.PaperJournalStickerAndExportContract
 import com.lifecamera.app.ui.journal.PaperJournalUiState
 import com.lifecamera.app.ui.journal.PaperJournalUndoStack
+import com.lifecamera.app.ui.journal.PaperPhotoAdaptivePaletteSpec
 import com.lifecamera.app.ui.journal.PaperTactileCue
 import com.lifecamera.app.ui.journal.PaperToolTray
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
@@ -132,6 +134,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -399,6 +402,18 @@ fun MuseumExhibitDetailScreen(
     val latestCommittedTextNotes by rememberUpdatedState(committedTextNotes)
     val latestDirtyRevision by rememberUpdatedState(dirtyRevision)
     val latestLastSavedRevision by rememberUpdatedState(lastSavedRevision)
+
+    // 异步非阻塞提取当前照片的 3 枚 OKLab 自适应手账墨水色票（绝不阻塞主线程）
+    LaunchedEffect(record.id, record.photoPath) {
+        val adaptiveColors = withContext(Dispatchers.Default) {
+            val ambientPalette = PhotoAmbientColorExtractor.extractForMemory(
+                memoryId = record.id,
+                photoPath = record.photoPath,
+            )
+            PaperPhotoAdaptivePaletteSpec.extractAdaptiveInkColorsFromPalette(ambientPalette)
+        }
+        journalUiState = journalUiState.withPhotoAdaptiveColors(adaptiveColors)
+    }
 
     // 异步加载该照片对应的非破坏性手账矢量文档（100% 兼容第 80 轮旧版 JSON）
     LaunchedEffect(record.id) {
@@ -1088,6 +1103,7 @@ fun MuseumExhibitDetailScreen(
                     onRewindActiveChanged = { active ->
                         isRewindActive = active
                     },
+                    strokeWeightPreset = journalUiState.strokeWeightPreset,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -1259,6 +1275,9 @@ fun MuseumExhibitDetailScreen(
                 tactile = tactile,
                 onSelectTool = { tool ->
                     journalUiState = journalUiState.selectTool(tool)
+                },
+                onSelectStrokeWeight = { preset ->
+                    journalUiState = journalUiState.selectStrokeWeight(preset)
                 },
                 onSelectInk = { inkIndex ->
                     val nextUi = journalUiState.selectInk(inkIndex)
