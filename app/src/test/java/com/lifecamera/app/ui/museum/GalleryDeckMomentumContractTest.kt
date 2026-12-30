@@ -270,15 +270,17 @@ class GalleryDeckMomentumContractTest {
             museumSrc.contains("PhotoDeckPhysics.applyDragDelta("),
         )
 
-        // 2. Pico 底部锚定机身接入 PicoChassisLayoutContract，双摄按钮与 PICO · 35MM 铭牌同处顶部拉手安全区且具备 >= 48.dp 触控热区
+        // 2. Pico 底部锚定机身接入 PicoChassisLayoutContract，彻底移除 PICO · 35MM 文字铭牌，保留顶部拉手安全区双摄按钮与 >= 48.dp 触控热区
         assertTrue(
             "DualFormCameraHost.kt 必须接入 PicoChassisLayoutContract.computePicoChassisGeometry",
             hostSrc.contains("PicoChassisLayoutContract.computePicoChassisGeometry("),
         )
-        val picoNameplateIdx = hostSrc.indexOf("PICO · 35MM")
+        assertFalse(
+            "DualFormCameraHost.kt 必须彻底移除 PICO · 35MM 铭牌文字",
+            hostSrc.contains("PICO · 35MM") || Regex("(?i)pico\\s*[·•\\-]?\\s*35mm").containsMatchIn(hostSrc),
+        )
         val picoDualBtnIdx = hostSrc.indexOf("if (session.hasCameraPermission && session.cameraAvailable && isPicoInteractive)")
-        assertTrue("DualFormCameraHost.kt 必须存在 PICO · 35MM 铭牌", picoNameplateIdx > 0)
-        assertTrue("DualFormCameraHost.kt 必须在 Pico 顶部安全区独立挂载双摄切换按钮", picoDualBtnIdx > picoNameplateIdx)
+        assertTrue("DualFormCameraHost.kt 必须在 Pico 顶部安全区独立挂载双摄切换按钮", picoDualBtnIdx > 0)
         assertTrue(
             "DualFormCameraHost.kt 取景器内双摄按钮应仅限 Pro 专业模式，避免在 Pico 负 Y 越界裁切",
             hostSrc.contains("if (session.hasCameraPermission && session.cameraAvailable && isProInteractive)"),

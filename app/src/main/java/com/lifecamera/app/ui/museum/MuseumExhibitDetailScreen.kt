@@ -358,8 +358,10 @@ fun MuseumExhibitDetailScreen(
     exhibitNumber: Int,
     frameStyle: MuseumFrameStyle,
     tactile: TactileEngine,
-    tiltX: Float,
-    tiltY: Float,
+    tiltX: Float = 0f,
+    tiltY: Float = 0f,
+    tiltXProvider: (() -> Float)? = null,
+    tiltYProvider: (() -> Float)? = null,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onSaveRecord: (MemoryRecord) -> Unit,
@@ -1107,6 +1109,8 @@ fun MuseumExhibitDetailScreen(
             .museumMicroCementWallBackground(
                 gyroTiltX = tiltX,
                 gyroTiltY = tiltY,
+                gyroTiltXProvider = tiltXProvider,
+                gyroTiltYProvider = tiltYProvider,
                 swipeOffset = spreadParallax.artworkTranslationFraction.coerceIn(-1f, 1f),
                 photoBounceTint = detailWallBounceTint,
                 dimAmount = detailWallDimAmount,
@@ -1669,6 +1673,16 @@ fun MuseumExhibitDetailScreen(
                             frameStyle = currentMatTheme.frameStyle,
                             tiltX = if (isLoupeZoomed) 0f else tiltX,
                             tiltY = if (isLoupeZoomed) 0f else tiltY,
+                            tiltXProvider = if (tiltXProvider != null) {
+                                { if (isLoupeZoomed) 0f else tiltXProvider() }
+                            } else {
+                                null
+                            },
+                            tiltYProvider = if (tiltYProvider != null) {
+                                { if (isLoupeZoomed) 0f else tiltYProvider() }
+                            } else {
+                                null
+                            },
                             onEmptyFrameClick = {},
                             widthFraction = animatedFrameWidthFraction,
                             explicitWidthDp = detailFittedGeometry.widthDp.dp,

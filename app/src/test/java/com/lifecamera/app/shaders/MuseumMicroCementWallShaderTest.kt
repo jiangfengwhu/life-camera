@@ -70,15 +70,45 @@ class MuseumMicroCementWallShaderTest {
     }
 
     @Test
-    fun modifierWiresAllMaterialUniformsWithZeroPerFrameAllocation() {
-        val ktSrc = File("src/main/java/com/lifecamera/app/shaders/MuseumMicroCementWallShader.kt").readText()
+    fun compositeShaderIsUltraLightweightAndModifierUsesPrebakedTextureCacheWithDeferredGyro() {
+        val compositeSrc = MuseumMicroCementWallShader.COMPOSITE_SOURCE
 
+        // 轻量合成着色器严禁包含 dFdx/dFdy/fwidth 与重型每帧 fBM / Voronoi / 中心差分计算
+        assertFalse("COMPOSITE_SOURCE 严禁包含 dFdx", compositeSrc.contains("dFdx"))
+        assertFalse("COMPOSITE_SOURCE 严禁包含 dFdy", compositeSrc.contains("dFdy"))
+        assertFalse("COMPOSITE_SOURCE 严禁包含 fwidth", compositeSrc.contains("fwidth"))
+        assertFalse("COMPOSITE_SOURCE 严禁每帧运行重型 cementHeight", compositeSrc.contains("cementHeight"))
+        assertFalse("COMPOSITE_SOURCE 严禁每帧运行重型 trowelPlasterFbm", compositeSrc.contains("trowelPlasterFbm"))
+        assertFalse("COMPOSITE_SOURCE 严禁每帧运行重型 mesoAggregateAndPores", compositeSrc.contains("mesoAggregateAndPores"))
+
+        // 轻量合成着色器必须采样预烘焙纹理并守住 <= 12% 照片漫反射、0.018 TPDF 抖动与 Premultiplied Alpha 红线
+        assertTrue("COMPOSITE_SOURCE 必须采样预烘焙纹理 uBakedWall", compositeSrc.contains("uniform shader uBakedWall;") && compositeSrc.contains("uBakedWall.eval("))
+        assertTrue("COMPOSITE_SOURCE 必须将照片漫反射比例钳位至 <= 0.12", compositeSrc.contains("clamp(uPhotoBounceStrength, 0.0, 0.12)"))
+        assertTrue("COMPOSITE_SOURCE 必须包含 0.018 TPDF 防色带抖动", compositeSrc.contains("0.018") && compositeSrc.contains("tpdfA - tpdfB"))
+        assertTrue("COMPOSITE_SOURCE 必须严格 Premultiplied Alpha 输出", compositeSrc.contains("premulRgb"))
+
+        // 校验离线烘焙器尺寸计算与像素生成（纯 Kotlin JVM 确定性输出深炭灰像素）
+        val (bakeW, bakeH) = MuseumMicroCementWallBaker.computeBakedDimensions(1080f, 2400f)
+        assertTrue("烘焙宽度应为半分辨率量化值且 <= MAX_BAKED_WIDTH_PX", bakeW in 128..MuseumMicroCementWallBaker.MAX_BAKED_WIDTH_PX)
+        assertTrue("烘焙高度应为半分辨率量化值且 <= MAX_BAKED_HEIGHT_PX", bakeH in 128..MuseumMicroCementWallBaker.MAX_BAKED_HEIGHT_PX)
+        val samplePixels = MuseumMicroCementWallBaker.bakeStaticWallPixels(
+            width = 32,
+            height = 48,
+        )
+        assertEquals(32 * 48, samplePixels.size)
+        val centerArgb = samplePixels[24 * 32 + 16]
+        val centerAlpha = (centerArgb ushr 24) and 0xFF
+        val centerR = (centerArgb ushr 16) and 0xFF
+        assertEquals("烘焙像素 Alpha 必须为不透明 255", 255, centerAlpha)
+        assertTrue("烘焙像素应为深炭灰微水泥色调（R ∈ 10..80）", centerR in 10..80)
+
+        val ktSrc = File("src/main/java/com/lifecamera/app/shaders/MuseumMicroCementWallShader.kt").readText()
         assertTrue("必须通过 remember 缓存 RuntimeShader", ktSrc.contains("val shader = remember"))
         assertTrue("必须通过 remember(shader) 缓存 ShaderBrush", ktSrc.contains("val brush = remember(shader)"))
         assertTrue("必须使用 drawWithCache", ktSrc.contains("drawWithCache"))
-        assertTrue("必须透传 uSurfaceRoughnessGain", ktSrc.contains("\"uSurfaceRoughnessGain\""))
-        assertTrue("必须透传 uTrowelScale", ktSrc.contains("\"uTrowelScale\""))
-        assertTrue("必须透传 uSpotlightZOffset", ktSrc.contains("\"uSpotlightZOffset\""))
-        assertTrue("必须透传 uThermalGuard", ktSrc.contains("\"uThermalGuard\""))
+        assertTrue("必须接入 MicroCementWallTextureCache 预烘焙纹理缓存", ktSrc.contains("MicroCementWallTextureCache"))
+        assertTrue("必须在 Dispatchers.Default 后台线程执行离线纹理烘焙", ktSrc.contains("Dispatchers.Default"))
+        assertTrue("必须通过 uBakedWall 绑定 BitmapShader", ktSrc.contains("\"uBakedWall\""))
+        assertTrue("必须支持延迟读取陀螺仪 gyroTiltXProvider 避免 Composable 重组", ktSrc.contains("gyroTiltXProvider"))
     }
 }

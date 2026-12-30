@@ -12,6 +12,7 @@ import com.lifecamera.app.data.CacheTrimAction
 import com.lifecamera.app.data.ImageCacheBudget
 import com.lifecamera.app.data.ImageCacheBudgetContract
 import com.lifecamera.app.data.PhotoAmbientColorExtractor
+import com.lifecamera.app.shaders.MicroCementWallTextureCache
 
 /**
  * 「无印相机」全局自定义 `Application` 入口：
@@ -70,6 +71,7 @@ class LifeCameraApplication : Application(), ImageLoaderFactory {
             CacheTrimAction.CLEAR_MEMORY_CACHE -> {
                 managedImageLoader?.memoryCache?.clear()
                 PhotoAmbientColorExtractor.clearCache()
+                MicroCementWallTextureCache.clear()
             }
         }
     }
@@ -78,6 +80,7 @@ class LifeCameraApplication : Application(), ImageLoaderFactory {
         super.onLowMemory()
         managedImageLoader?.memoryCache?.clear()
         PhotoAmbientColorExtractor.clearCache()
+        MicroCementWallTextureCache.clear()
     }
 
     private fun resolveDeviceCacheBudget(): ImageCacheBudget {

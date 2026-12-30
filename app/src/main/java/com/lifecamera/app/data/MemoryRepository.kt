@@ -556,7 +556,7 @@ class MemoryRepository(
             val backupFile = File(storeDir, BACKUP_INDEX_FILE)
             return MemoryRepository(
                 prefs = prefs,
-                photosDir = PhotoStorage.photosDir(appCtx),
+                photosDir = File(appCtx.filesDir, "photos"),
                 storeFile = primaryFile,
                 backupFile = backupFile,
                 pruneInvalidRecordsOnLoad = true,

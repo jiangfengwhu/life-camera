@@ -353,10 +353,13 @@ fun LifeCameraRoot() {
         tactile.hapticsEnabled = true
     }
 
-    val gyroTilt by rememberGyroTilt(
+    val gyroTiltState = rememberGyroTilt(
         enabled = craftRenderBudget.enableGyroParallax,
         minSampleIntervalMs = craftRenderBudget.gyroMinIntervalMs,
     )
+    // 稳定 lambda 延迟读取陀螺仪倾角：严禁在根 Composable 直接解构 .value，彻底杜绝全树高频重组
+    val gyroTiltXProvider = remember(gyroTiltState) { { gyroTiltState.value.x } }
+    val gyroTiltYProvider = remember(gyroTiltState) { { gyroTiltState.value.y } }
 
     // 三段连续物理弹簧状态机：CLOSED ↔ PICO_PORTABLE ↔ PRO_FULLSCREEN
     val picoOpenAnim = remember { Animatable(0f) }
@@ -1066,8 +1069,10 @@ fun LifeCameraRoot() {
                         onCurrentIndexChange = { dispatchUiEvent(RootUiEvent.SelectDeckIndex(it)) },
                         dimAmount = museumDimAmount,
                         tactile = tactile,
-                        tiltX = gyroTilt.x,
-                        tiltY = gyroTilt.y,
+                        tiltX = 0f,
+                        tiltY = 0f,
+                        tiltXProvider = gyroTiltXProvider,
+                        tiltYProvider = gyroTiltYProvider,
                         onSelectExhibit = { record ->
                             enterExhibitDetail(record)
                         },
@@ -1218,8 +1223,10 @@ fun LifeCameraRoot() {
                         totalExhibitCount = store.memories.size,
                         frameStyle = frameStyle,
                         tactile = tactile,
-                        tiltX = gyroTilt.x,
-                        tiltY = gyroTilt.y,
+                        tiltX = 0f,
+                        tiltY = 0f,
+                        tiltXProvider = gyroTiltXProvider,
+                        tiltYProvider = gyroTiltYProvider,
                         sharedTransitionScope = this@SharedTransitionLayout,
                         animatedVisibilityScope = this@AnimatedContent,
                         onSaveRecord = { updated ->
@@ -1267,8 +1274,10 @@ fun LifeCameraRoot() {
                 session = cameraSession,
                 memories = store.memories,
                 tactile = tactile,
-                tiltX = gyroTilt.x,
-                tiltY = gyroTilt.y,
+                tiltX = 0f,
+                tiltY = 0f,
+                tiltXProvider = gyroTiltXProvider,
+                tiltYProvider = gyroTiltYProvider,
                 renderTier = craftRenderBudget.tier,
                 onClose = { closeAllCameraForms() },
                 onExpandToPro = { expandToProCamera() },
