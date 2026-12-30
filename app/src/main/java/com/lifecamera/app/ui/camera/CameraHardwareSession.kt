@@ -45,6 +45,7 @@ import com.lifecamera.app.data.StructuredConcurrencyContract
 import com.lifecamera.app.data.runSuspendCatching
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -421,11 +422,30 @@ class CameraHardwareSession(
     var isPreviewStreaming by mutableStateOf(false)
         private set
 
+    /** 最近一次画幅比例切换单调时间戳（毫秒），供 `CameraShutterMorphGuardSpec` 保护快门零错画幅。 */
+    @Volatile
+    var lastAspectRatioChangedAtMs: Long = 0L
+        private set
+
+    /** 当前排队中的 CameraX 延迟释放护盾快照（仅在 `DEFER_WITH_GRACE_WINDOW` 缓冲窗内非空）。 */
+    var pendingReleaseSpec by mutableStateOf<CameraReleaseGraceWindowSpec?>(null)
+        private set
+
+    /** 当前是否正处于可取消的 CameraX 退场延迟释放缓冲窗内。 */
+    val hasPendingDeferredRelease: Boolean
+        get() = pendingReleaseJob?.isActive == true &&
+            pendingReleaseSpec?.strategy == CameraReleaseStrategy.DEFER_WITH_GRACE_WINDOW
+
     private var boundCamera: Camera? = null
     private var boundSecondaryCamera: Camera? = null
     private var imageCapture: ImageCapture? = null
     private var secondaryImageCapture: ImageCapture? = null
     private var boundProvider: ProcessCameraProvider? = null
+    private var boundPreviewViewRef: PreviewView? = null
+    private var boundSecondaryPreviewViewRef: PreviewView? = null
+    private var boundUseFrontCamera: Boolean = false
+    private var boundDualCameraEnabled: Boolean = false
+    private var pendingReleaseJob: Job? = null
     private val bindingGuard = CameraBindingGenerationGuard()
     private var captureStartedAtMs: Long = 0L
     private var lastDispatchedHwZoom: Float = Float.NaN
@@ -552,6 +572,7 @@ class CameraHardwareSession(
     /** 循环切换 Pico 随身相机画幅比例（1:1 → 3:4 → 4:3 → 16:9 → 1:1）。 */
     fun cyclePicoAspectRatio(): CameraAspectRatio {
         picoAspectRatio = CameraAspectRatioContract.nextRatio(picoAspectRatio)
+        lastAspectRatioChangedAtMs = monotonicNowMs()
         if (CameraOpticalFramingCraftContract.shouldAutoUnlockOnLensOrModeChange(
                 state = opticalAeAfLockState,
                 aspectChanged = true,
@@ -565,6 +586,7 @@ class CameraHardwareSession(
     /** 循环切换 Pro 专业相机画幅比例（3:4 → 4:3 → 16:9 → 1:1 → 3:4）。 */
     fun cycleProAspectRatio(): CameraAspectRatio {
         proAspectRatio = CameraAspectRatioContract.nextRatio(proAspectRatio)
+        lastAspectRatioChangedAtMs = monotonicNowMs()
         if (CameraOpticalFramingCraftContract.shouldAutoUnlockOnLensOrModeChange(
                 state = opticalAeAfLockState,
                 aspectChanged = true,
@@ -578,6 +600,7 @@ class CameraHardwareSession(
     fun updatePicoAspectRatio(ratio: CameraAspectRatio) {
         if (picoAspectRatio == ratio) return
         picoAspectRatio = ratio
+        lastAspectRatioChangedAtMs = monotonicNowMs()
         if (CameraOpticalFramingCraftContract.shouldAutoUnlockOnLensOrModeChange(
                 state = opticalAeAfLockState,
                 aspectChanged = true,
@@ -590,6 +613,7 @@ class CameraHardwareSession(
     fun updateProAspectRatio(ratio: CameraAspectRatio) {
         if (proAspectRatio == ratio) return
         proAspectRatio = ratio
+        lastAspectRatioChangedAtMs = monotonicNowMs()
         if (CameraOpticalFramingCraftContract.shouldAutoUnlockOnLensOrModeChange(
                 state = opticalAeAfLockState,
                 aspectChanged = true,
@@ -647,14 +671,117 @@ class CameraHardwareSession(
     }
 
     /**
-     * 更新当前允许持有 CameraX Surface 的唯一活跃形态。
+     * 更新当前允许持有 CameraX Surface 的唯一活跃形态：
+     * - 切回活跃形态时立即取消缓冲窗内待释放任务并零延迟复用已绑定会话；
+     * - 切至 `NONE` 且提供 `releaseScope` 时经 [CameraLifecycleAndDismissPhysicsContract.resolveReleaseGraceWindow]
+     *   按 `320ms` 延迟释放护盾或后台/热降级/低内存 `FORCE_IMMEDIATE` 瞬时释放。
      */
-    fun updateActiveOwner(owner: CameraSurfaceOwner) {
+    fun updateActiveOwner(
+        owner: CameraSurfaceOwner,
+        releaseScope: CoroutineScope? = null,
+        isAppForeground: Boolean = true,
+        isThermalGuard: Boolean = false,
+        isLowMemory: Boolean = false,
+    ) {
+        if (owner != CameraSurfaceOwner.NONE) {
+            cancelPendingRelease()
+        }
         if (activeSurfaceOwner == owner) return
         activeSurfaceOwner = owner
         if (owner == CameraSurfaceOwner.NONE && boundOwner != CameraSurfaceOwner.NONE) {
-            releaseCurrentBinding()
+            if (releaseScope != null) {
+                requestGracefulRelease(
+                    owner = boundOwner,
+                    scope = releaseScope,
+                    trigger = CameraReleaseTrigger.DISMISS_TO_GALLERY,
+                    isAppForeground = isAppForeground,
+                    isThermalGuard = isThermalGuard,
+                    isLowMemory = isLowMemory,
+                )
+            } else {
+                forceImmediateRelease(CameraReleaseTrigger.DISMISS_TO_GALLERY)
+            }
         }
+    }
+
+    /**
+     * 取消排队中的 CameraX 延迟释放任务并返回缓冲窗重入复用决策。
+     */
+    fun cancelPendingRelease(nowMs: Long = monotonicNowMs()): CameraReleaseGraceWindowSpec {
+        val reentrySpec = CameraLifecycleAndDismissPhysicsContract.resolveReentryDuringGraceWindow(
+            pendingSpec = pendingReleaseSpec,
+            hasBoundSession = boundOwner != CameraSurfaceOwner.NONE && boundCamera != null,
+            nowMs = nowMs,
+        )
+        pendingReleaseJob?.cancel()
+        pendingReleaseJob = null
+        pendingReleaseSpec = null
+        return reentrySpec
+    }
+
+    /**
+     * 经 [CameraLifecycleAndDismissPhysicsContract.resolveReleaseGraceWindow] 仲裁 CameraX 释放策略：
+     * - 前台健康退场启用 `320ms` 延迟释放缓冲窗，避免退场动画首帧同步 `unbindAll()` 掉帧；
+     * - 退后台、低内存或热降级立即 `FORCE_IMMEDIATE` 旁路缓冲窗瞬时释放。
+     */
+    fun requestGracefulRelease(
+        owner: CameraSurfaceOwner,
+        scope: CoroutineScope,
+        trigger: CameraReleaseTrigger = CameraReleaseTrigger.DISMISS_TO_GALLERY,
+        isAppForeground: Boolean = true,
+        isThermalGuard: Boolean = false,
+        isLowMemory: Boolean = false,
+        nowMs: Long = monotonicNowMs(),
+    ): CameraReleaseGraceWindowSpec {
+        val spec = CameraLifecycleAndDismissPhysicsContract.resolveReleaseGraceWindow(
+            trigger = trigger,
+            isAppForeground = isAppForeground,
+            isLowMemory = isLowMemory,
+            isThermalGuard = isThermalGuard,
+            nowMs = nowMs,
+        )
+        pendingReleaseJob?.cancel()
+        pendingReleaseJob = null
+        if (spec.shouldUnbindImmediately) {
+            pendingReleaseSpec = null
+            if (trigger == CameraReleaseTrigger.DISMISS_TO_GALLERY) {
+                unbindSurface(owner)
+            } else {
+                releaseCurrentBinding()
+            }
+            return spec
+        }
+        pendingReleaseSpec = spec
+        pendingReleaseJob = scope.launch {
+            delay(spec.graceWindowMs)
+            if (activeSurfaceOwner == CameraSurfaceOwner.NONE && pendingReleaseSpec === spec) {
+                pendingReleaseSpec = null
+                pendingReleaseJob = null
+                unbindSurface(owner)
+            }
+        }
+        return spec
+    }
+
+    /**
+     * 后台态（`ON_PAUSE`/`ON_STOP`/`ON_DESTROY`）、低内存或热降级强制瞬时释放入口：
+     * 旁路延迟缓冲窗，立即取消待释放任务并同步释放全部 CameraX 硬件资源。
+     */
+    fun forceImmediateRelease(
+        trigger: CameraReleaseTrigger = CameraReleaseTrigger.LIFECYCLE_ON_STOP,
+    ): CameraReleaseGraceWindowSpec {
+        val spec = CameraLifecycleAndDismissPhysicsContract.resolveReleaseGraceWindow(
+            trigger = trigger,
+            isAppForeground = false,
+            isLowMemory = trigger == CameraReleaseTrigger.LOW_MEMORY,
+            isThermalGuard = trigger == CameraReleaseTrigger.THERMAL_GUARD,
+            nowMs = monotonicNowMs(),
+        )
+        pendingReleaseJob?.cancel()
+        pendingReleaseJob = null
+        pendingReleaseSpec = null
+        releaseCurrentBinding()
+        return spec
     }
 
     private fun monotonicNowMs(): Long =
@@ -1376,6 +1503,21 @@ class CameraHardwareSession(
     ) {
         if (!hasCameraPermission || activeSurfaceOwner != owner) return
 
+        // 若用户在 320ms 延迟释放缓冲窗内快速重新唤出相机，立即取消待释放任务并零延迟复用已绑定会话
+        val reentrySpec = cancelPendingRelease()
+        val effectiveSecondaryView = if (dualCameraEnabled) secondaryPreviewView else null
+        if (reentrySpec.canReuseBoundSession &&
+            boundOwner == owner &&
+            boundCamera != null &&
+            boundPreviewViewRef === previewView &&
+            boundSecondaryPreviewViewRef === effectiveSecondaryView &&
+            boundUseFrontCamera == useFrontCamera &&
+            boundDualCameraEnabled == dualCameraEnabled
+        ) {
+            cameraAvailable = true
+            return
+        }
+
         lastKnownCacheDir = context.cacheDir
         val token = bindingGuard.nextGeneration()
 
@@ -1541,6 +1683,10 @@ class CameraHardwareSession(
                             boundProvider = provider
                             boundCamera = pCam
                             boundSecondaryCamera = sCam
+                            boundPreviewViewRef = previewView
+                            boundSecondaryPreviewViewRef = secondaryPreviewView
+                            boundUseFrontCamera = useFrontCamera
+                            boundDualCameraEnabled = true
                             imageCapture = primaryCap
                             secondaryImageCapture = secondaryCap
                             boundOwner = owner
@@ -1592,6 +1738,10 @@ class CameraHardwareSession(
             val cam = provider.bindToLifecycle(lifecycleOwner, primarySelector, preview, capture)
             boundProvider = provider
             boundCamera = cam
+            boundPreviewViewRef = previewView
+            boundSecondaryPreviewViewRef = null
+            boundUseFrontCamera = useFrontCamera
+            boundDualCameraEnabled = dualCameraEnabled
             imageCapture = capture
             boundOwner = owner
             cameraAvailable = true
@@ -1695,11 +1845,16 @@ class CameraHardwareSession(
     }
 
     fun releaseCurrentBinding() {
+        pendingReleaseJob?.cancel()
+        pendingReleaseJob = null
+        pendingReleaseSpec = null
         bindingGuard.invalidate()
         val providerToUnbind = boundProvider
         boundProvider = null
         boundCamera = null
         boundSecondaryCamera = null
+        boundPreviewViewRef = null
+        boundSecondaryPreviewViewRef = null
         imageCapture = null
         secondaryImageCapture = null
         boundOwner = CameraSurfaceOwner.NONE

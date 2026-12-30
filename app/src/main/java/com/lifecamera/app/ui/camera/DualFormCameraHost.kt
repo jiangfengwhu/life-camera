@@ -286,6 +286,19 @@ fun DualFormCameraHost(
     val activeStage2PullDp = maxOf(localStage2PullDp, externalStage2PullDp)
     val isStage2Pulling = activeStage2PullDp > 1f
 
+    // 双形态无缝下拉退场物理微缩阻尼缩放（1.0f -> 0.94f）与顶部回弹保护偏移
+    val interactiveDismissScaleAnim = remember { Animatable(1f) }
+    val interactiveTopBounceAnim = remember { Animatable(0f) }
+    var isInteractiveDismissDragging by remember { mutableStateOf(false) }
+
+    LaunchedEffect(cameraMode) {
+        if (cameraMode != CameraFormMode.CLOSED) {
+            isInteractiveDismissDragging = false
+            launch { interactiveDismissScaleAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
+            launch { interactiveTopBounceAnim.animateTo(0f, CameraMotionTokens.PicoEntrySpring) }
+        }
+    }
+
     val isProInteractive = cameraMode == CameraFormMode.PRO_FULLSCREEN
     val isPicoInteractive = cameraMode == CameraFormMode.PICO_PORTABLE
 
@@ -653,15 +666,28 @@ fun DualFormCameraHost(
                     secondaryPreviewView = if (session.dualCameraEnabled) secondaryPreviewViewRef else null,
                 )
             } else if (session.activeSurfaceOwner == CameraSurfaceOwner.NONE) {
-                session.unbindSurface(CameraSurfaceOwner.SHARED)
+                if (!session.hasPendingDeferredRelease) {
+                    session.requestGracefulRelease(
+                        owner = CameraSurfaceOwner.SHARED,
+                        scope = scope,
+                        trigger = CameraReleaseTrigger.DISMISS_TO_GALLERY,
+                        isAppForeground = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),
+                        isThermalGuard = renderTier == CraftRenderTier.THERMAL_GUARD,
+                    )
+                }
             }
         }
         bindIfReady()
 
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> {
-                    session.unbindSurface(CameraSurfaceOwner.SHARED)
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    val trigger = if (event == Lifecycle.Event.ON_PAUSE) {
+                        CameraReleaseTrigger.LIFECYCLE_ON_PAUSE
+                    } else {
+                        CameraReleaseTrigger.LIFECYCLE_ON_STOP
+                    }
+                    session.forceImmediateRelease(trigger)
                     session.resetCaptureOnError()
                     session.cleanupDualTempBuffers(context.cacheDir)
                     shutterCeremonyState = CameraShutterCeremonyContract.reduceShutterCeremony(
@@ -688,7 +714,12 @@ fun DualFormCameraHost(
         onDispose {
             cameraDisposeGuard.releaseOnce {
                 lifecycleOwner.lifecycle.removeObserver(observer)
-                session.unbindSurface(CameraSurfaceOwner.SHARED)
+                val keepGraceWindow = session.hasPendingDeferredRelease &&
+                    lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                    renderTier != CraftRenderTier.THERMAL_GUARD
+                if (!keepGraceWindow) {
+                    session.forceImmediateRelease(CameraReleaseTrigger.LIFECYCLE_ON_STOP)
+                }
                 session.cleanupDualTempBuffers(context.cacheDir)
             }
         }
@@ -1016,8 +1047,21 @@ fun DualFormCameraHost(
         }
     }
 
+    // 变形态快门防误触安全门控：变形动画中、画幅切换稳定窗内或下拉退场拖拽期自动抑制半变形态误触
+    fun evaluateCurrentShutterMorphGuard(): CameraShutterMorphGuardSpec =
+        CameraLifecycleAndDismissPhysicsContract.evaluateShutterMorphGuard(
+            cameraMode = cameraMode,
+            picoOpenProgress = picoOpenAnim.value,
+            proExpandProgress = proExpandAnim.value,
+            isCapturing = session.isCapturing,
+            isInteractiveDismissDragging = isInteractiveDismissDragging,
+            lastAspectChangeAtMs = session.lastAspectRatioChangedAtMs,
+            nowMs = android.os.SystemClock.elapsedRealtime(),
+        )
+
     // 触发拍照（分别执行 Pico 暖白频闪/橄榄闪光灯放电 或 Pro 机械黑幕脉冲）
     fun triggerCapture() {
+        if (!evaluateCurrentShutterMorphGuard().canFireShutter) return
         if (!session.tryBeginCapture()) return
         val preflight = onPreflightCaptureStorage?.invoke()
             ?: PhotoStorage.checkStorageForCapture(context)
@@ -1383,31 +1427,39 @@ fun DualFormCameraHost(
                                             }
                                         }
                                         picoOpenAnim.value < 0.99f -> {
-                                            when (
-                                                PicoCameraPhysicsContract.evaluateFullAreaSwipeDownDismiss(
-                                                    dragDownPx = totalDy.coerceAtLeast(0f),
-                                                    velocityDownPxPerSec = vy,
-                                                    containerHeightPx = picoBodyHeightPx,
-                                                    touchSlopPx = touchSlop,
-                                                )
-                                            ) {
-                                                PicoDismissGestureDecision.DISMISS_FLICK,
-                                                PicoDismissGestureDecision.DISMISS_DRAG,
-                                                -> {
-                                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                                    latestOnClose()
-                                                }
-                                                PicoDismissGestureDecision.SNAP_BACK,
-                                                PicoDismissGestureDecision.TAP_PASSTHROUGH,
-                                                -> {
-                                                    scope.launch {
-                                                        picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
-                                                    }
+                                            val picoDismissDecision = PicoCameraPhysicsContract.evaluateFullAreaSwipeDownDismiss(
+                                                dragDownPx = totalDy.coerceAtLeast(0f),
+                                                velocityDownPxPerSec = vy,
+                                                containerHeightPx = picoBodyHeightPx,
+                                                touchSlopPx = touchSlop,
+                                            )
+                                            val picoDismissSpec = CameraLifecycleAndDismissPhysicsContract.computeInteractiveDismissSpec(
+                                                dragDownPx = totalDy,
+                                                velocityDownPxPerSec = vy,
+                                                containerHeightPx = picoBodyHeightPx,
+                                                isProMode = false,
+                                                touchSlopPx = touchSlop,
+                                            )
+                                            val shouldCloseToGallery = (
+                                                picoDismissSpec.shouldDismiss &&
+                                                    picoDismissSpec.target == CameraDismissTarget.CLOSE_TO_GALLERY
+                                                ) ||
+                                                picoDismissDecision == PicoDismissGestureDecision.DISMISS_FLICK ||
+                                                picoDismissDecision == PicoDismissGestureDecision.DISMISS_DRAG
+                                            if (shouldCloseToGallery) {
+                                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                                latestOnClose()
+                                            } else {
+                                                scope.launch {
+                                                    launch { picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
+                                                    launch { interactiveDismissScaleAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
+                                                    launch { interactiveTopBounceAnim.animateTo(0f, CameraMotionTokens.PicoEntrySpring) }
                                                 }
                                             }
                                         }
                                     }
                                 }
+                                isInteractiveDismissDragging = false
                                 localStage2PullDp = 0f
                                 break
                             }
@@ -1456,14 +1508,25 @@ fun DualFormCameraHost(
                                     } else {
                                         prevPullPx = 0f
                                         localStage2PullDp = 0f
+                                        isInteractiveDismissDragging = true
                                         val rubberBandProgress = PicoCameraPhysicsContract.computeSwipeDownRubberBandProgress(
                                             dragDownPx = totalDy.coerceAtLeast(0f),
                                             containerHeightPx = picoBodyHeightPx,
                                         )
-                                        val desiredPico = (startPicoOpen - rubberBandProgress).coerceIn(0f, 1f)
+                                        val picoDismissSpec = CameraLifecycleAndDismissPhysicsContract.computeInteractiveDismissSpec(
+                                            dragDownPx = totalDy,
+                                            velocityDownPxPerSec = 0f,
+                                            containerHeightPx = picoBodyHeightPx,
+                                            isProMode = false,
+                                            touchSlopPx = touchSlop,
+                                        )
+                                        val desiredPico = (startPicoOpen - maxOf(rubberBandProgress, picoDismissSpec.dampedProgress))
+                                            .coerceIn(0f, 1f)
                                         scope.launch {
                                             if (proExpandAnim.value > 0f) proExpandAnim.snapTo(0f)
                                             picoOpenAnim.snapTo(desiredPico)
+                                            interactiveDismissScaleAnim.snapTo(picoDismissSpec.dampedScale)
+                                            interactiveTopBounceAnim.snapTo(picoDismissSpec.topBounceOffsetPx)
                                         }
                                     }
                                 }
@@ -1475,6 +1538,12 @@ fun DualFormCameraHost(
                     cameraDistance = 16f * density
                     val openP = picoOpenAnim.value.coerceIn(0f, 1.04f)
                     val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+                    val dismissScale = interactiveDismissScaleAnim.value.coerceIn(
+                        CameraLifecycleAndDismissPhysicsContract.MIN_DISMISS_DAMPED_SCALE,
+                        1.0f,
+                    )
+                    scaleX = dismissScale
+                    scaleY = dismissScale
                     // 收起态正向位移彻底隐藏于屏幕底缘之下（覆盖完整机身 + 导航栏 + 48dp 安全余量，绝无红边探头）
                     translationY = DualFormCollapsedContract.computeCollapsedSafeTranslationYPx(
                         revealProgress = openP,
@@ -1482,7 +1551,7 @@ fun DualFormCameraHost(
                         picoBodyHeightPx = picoBodyHeightPx,
                         statusBarHeightPx = navBarBottomPx,
                         safetyMarginPx = collapsedSafetyMarginPx,
-                    )
+                    ) + interactiveTopBounceAnim.value
                     alpha = if (DualFormCollapsedContract.shouldHideCollapsedHost(openP, morphP, isStage2Pulling || cameraMode != CameraFormMode.CLOSED)) 0f else 1f
                 },
         ) {
@@ -2402,29 +2471,30 @@ fun DualFormCameraHost(
                                             }
                                         } else {
                                             val vy = velocityTracker.calculateVelocity().y
-                                            when (
-                                                ProReturnGestureContract.resolveTopPullReturnAction(
-                                                    totalPullDownYPx = totalDy,
-                                                    velocityYPxPerSec = vy,
-                                                    currentProProgress = proExpandAnim.value,
-                                                    screenHeightPx = screenHPx,
-                                                )
+                                            isInteractiveDismissDragging = false
+                                            val proDismissSpec = CameraLifecycleAndDismissPhysicsContract.computeInteractiveDismissSpec(
+                                                dragDownPx = totalDy,
+                                                velocityDownPxPerSec = vy,
+                                                containerHeightPx = screenHPx,
+                                                isProMode = true,
+                                                touchSlopPx = touchSlop,
+                                            )
+                                            if (proDismissSpec.shouldDismiss &&
+                                                proDismissSpec.target == CameraDismissTarget.CLOSE_TO_GALLERY
                                             ) {
-                                                ProReturnAction.CLOSE_TO_GALLERY,
-                                                ProReturnAction.COLLAPSE_TO_PICO,
-                                                -> {
-                                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                                    onClose()
-                                                }
-                                                ProReturnAction.STAY_PRO -> {
-                                                    scope.launch {
-                                                        launch { picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
-                                                        launch { proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring) }
-                                                    }
+                                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                                onClose()
+                                            } else {
+                                                scope.launch {
+                                                    launch { picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
+                                                    launch { proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring) }
+                                                    launch { interactiveDismissScaleAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
+                                                    launch { interactiveTopBounceAnim.animateTo(0f, CameraMotionTokens.PicoEntrySpring) }
                                                 }
                                             }
                                         }
                                     }
+                                    isInteractiveDismissDragging = false
                                     break
                                 }
 
@@ -2434,7 +2504,7 @@ fun DualFormCameraHost(
                                 velocityTracker.addPosition(change.uptimeMillis, change.position)
 
                                 if (!verticalLocked) {
-                                    if (totalDy > touchSlop && abs(totalDy) > abs(totalDx)) {
+                                    if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx)) {
                                         verticalLocked = true
                                         change.consume()
                                     } else if (abs(totalDx) > touchSlop && abs(totalDx) >= abs(totalDy)) {
@@ -2445,15 +2515,22 @@ fun DualFormCameraHost(
 
                                 if (verticalLocked) {
                                     change.consume()
-                                    if (!session.isCapturing && totalDy > 0f) {
-                                        val closeRangePx = (screenHPx * ProReturnGestureContract.PRO_COLLAPSE_DRAG_RATIO)
-                                            .coerceAtLeast(1f)
-                                        val dragFraction = (totalDy / closeRangePx).coerceIn(0f, 1f)
-                                        val nextPro = (startPro * (1f - dragFraction)).coerceIn(0f, 1f)
-                                        val nextPico = (startPico * (1f - dragFraction * 0.62f)).coerceIn(0.28f, 1f)
+                                    if (!session.isCapturing) {
+                                        val proDismissSpec = CameraLifecycleAndDismissPhysicsContract.computeInteractiveDismissSpec(
+                                            dragDownPx = totalDy,
+                                            velocityDownPxPerSec = 0f,
+                                            containerHeightPx = screenHPx,
+                                            isProMode = true,
+                                            touchSlopPx = touchSlop,
+                                        )
+                                        isInteractiveDismissDragging = totalDy > 0f
+                                        val nextPro = (startPro * (1f - proDismissSpec.dampedProgress)).coerceIn(0f, 1f)
+                                        val nextPico = (startPico * (1f - proDismissSpec.dampedProgress * 0.62f)).coerceIn(0.28f, 1f)
                                         scope.launch {
                                             proExpandAnim.snapTo(nextPro)
                                             picoOpenAnim.snapTo(nextPico)
+                                            interactiveDismissScaleAnim.snapTo(proDismissSpec.dampedScale)
+                                            interactiveTopBounceAnim.snapTo(proDismissSpec.topBounceOffsetPx)
                                         }
                                     }
                                 }
@@ -2997,28 +3074,29 @@ fun DualFormCameraHost(
                                             if (change == null || !change.pressed) {
                                                 if (pullDownLocked && !session.isCapturing) {
                                                     val vy = velocityTracker.calculateVelocity().y
-                                                    when (
-                                                        ProReturnGestureContract.resolveTopPullReturnAction(
-                                                            totalPullDownYPx = totalDy,
-                                                            velocityYPxPerSec = vy,
-                                                            currentProProgress = proExpandAnim.value,
-                                                            screenHeightPx = screenHPx,
-                                                        )
+                                                    isInteractiveDismissDragging = false
+                                                    val proDismissSpec = CameraLifecycleAndDismissPhysicsContract.computeInteractiveDismissSpec(
+                                                        dragDownPx = totalDy,
+                                                        velocityDownPxPerSec = vy,
+                                                        containerHeightPx = screenHPx,
+                                                        isProMode = true,
+                                                        touchSlopPx = touchSlop,
+                                                    )
+                                                    if (proDismissSpec.shouldDismiss &&
+                                                        proDismissSpec.target == CameraDismissTarget.CLOSE_TO_GALLERY
                                                     ) {
-                                                        ProReturnAction.CLOSE_TO_GALLERY,
-                                                        ProReturnAction.COLLAPSE_TO_PICO,
-                                                        -> {
-                                                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                                            onClose()
-                                                        }
-                                                        ProReturnAction.STAY_PRO -> {
-                                                            scope.launch {
-                                                                launch { picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
-                                                                launch { proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring) }
-                                                            }
+                                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                                        onClose()
+                                                    } else {
+                                                        scope.launch {
+                                                            launch { picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
+                                                            launch { proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring) }
+                                                            launch { interactiveDismissScaleAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
+                                                            launch { interactiveTopBounceAnim.animateTo(0f, CameraMotionTokens.PicoEntrySpring) }
                                                         }
                                                     }
                                                 }
+                                                isInteractiveDismissDragging = false
                                                 break
                                             }
                                             val delta = change.position - change.previousPosition
@@ -3037,15 +3115,22 @@ fun DualFormCameraHost(
 
                                             if (pullDownLocked) {
                                                 change.consume()
-                                                if (!session.isCapturing && totalDy > 0f) {
-                                                    val closeRangePx = (screenHPx * ProReturnGestureContract.PRO_COLLAPSE_DRAG_RATIO)
-                                                        .coerceAtLeast(1f)
-                                                    val dragFraction = (totalDy / closeRangePx).coerceIn(0f, 1f)
-                                                    val nextPro = (startPro * (1f - dragFraction)).coerceIn(0f, 1f)
-                                                    val nextPico = (startPico * (1f - dragFraction * 0.62f)).coerceIn(0.28f, 1f)
+                                                if (!session.isCapturing) {
+                                                    val proDismissSpec = CameraLifecycleAndDismissPhysicsContract.computeInteractiveDismissSpec(
+                                                        dragDownPx = totalDy,
+                                                        velocityDownPxPerSec = 0f,
+                                                        containerHeightPx = screenHPx,
+                                                        isProMode = true,
+                                                        touchSlopPx = touchSlop,
+                                                    )
+                                                    isInteractiveDismissDragging = totalDy > 0f
+                                                    val nextPro = (startPro * (1f - proDismissSpec.dampedProgress)).coerceIn(0f, 1f)
+                                                    val nextPico = (startPico * (1f - proDismissSpec.dampedProgress * 0.62f)).coerceIn(0.28f, 1f)
                                                     scope.launch {
                                                         proExpandAnim.snapTo(nextPro)
                                                         picoOpenAnim.snapTo(nextPico)
+                                                        interactiveDismissScaleAnim.snapTo(proDismissSpec.dampedScale)
+                                                        interactiveTopBounceAnim.snapTo(proDismissSpec.topBounceOffsetPx)
                                                     }
                                                 }
                                             }
@@ -3844,8 +3929,8 @@ fun DualFormCameraHost(
                     stateDescription = shutterState
                     if (isProInteractive || isPicoInteractive) {
                         onClick(label = "拍照") {
-                            val canFire = isProInteractive || picoOpenAnim.value >= 0.92f
-                            if (canFire && session.canAcceptShutterTap()) {
+                            val morphGuard = evaluateCurrentShutterMorphGuard()
+                            if (morphGuard.canFireShutter && session.canAcceptShutterTap()) {
                                 triggerCapture()
                                 true
                             } else {
@@ -3864,7 +3949,11 @@ fun DualFormCameraHost(
                                 isCapturing = session.isCapturing,
                                 isThermalGuard = renderTier == CraftRenderTier.THERMAL_GUARD,
                             )
-                            if (proPressLockSpec.isCaptureLocked || !session.canAcceptShutterTap()) {
+                            val pressMorphGuard = evaluateCurrentShutterMorphGuard()
+                            if (proPressLockSpec.isCaptureLocked ||
+                                !pressMorphGuard.canFireShutter ||
+                                !session.canAcceptShutterTap()
+                            ) {
                                 tryAwaitRelease()
                                 return@detectTapGestures
                             }
@@ -3889,8 +3978,10 @@ fun DualFormCameraHost(
                             scope.launch { shutterPressAnim.animateTo(1f, pressSpring) }
                             val released = tryAwaitRelease()
                             scope.launch { shutterPressAnim.animateTo(0f, reboundSpring) }
-                            val canFire = isProInteractive || picoOpenAnim.value >= 0.92f
-                            if (released && canFire && session.canAcceptShutterTap()) triggerCapture()
+                            val releaseMorphGuard = evaluateCurrentShutterMorphGuard()
+                            if (released && releaseMorphGuard.canFireShutter && session.canAcceptShutterTap()) {
+                                triggerCapture()
+                            }
                         },
                     )
                 },
