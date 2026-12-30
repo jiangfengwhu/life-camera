@@ -122,6 +122,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
+import com.lifecamera.app.audio.rememberProHorizonLevelState
 import com.lifecamera.app.camera.ViewfinderAspectContract
 import com.lifecamera.app.data.CameraPreferenceContract
 import com.lifecamera.app.data.CameraPreferenceSnapshot
@@ -280,6 +281,13 @@ fun DualFormCameraHost(
 
     val isProInteractive = cameraMode == CameraFormMode.PRO_FULLSCREEN
     val isPicoInteractive = cameraMode == CameraFormMode.PICO_PORTABLE
+
+    // 仅在 Pro 形态活跃且非拍照/非热降级态下监听低功耗重力水平仪，水平对齐边沿触发单次 HapticCue.TICK 轻触觉
+    val proHorizonLevelState by rememberProHorizonLevelState(
+        enabled = isProInteractive && session.activeSurfaceOwner == CameraSurfaceOwner.SHARED && !session.isCapturing,
+        renderTier = renderTier,
+        onLevelAlignedHaptic = { tactile.haptic(HapticCue.TICK) },
+    )
 
     var hasRequestedCameraPermissionOnce by remember { mutableStateOf(false) }
     var hasAutoRequestedCameraPermission by remember { mutableStateOf(false) }
@@ -3004,6 +3012,20 @@ fun DualFormCameraHost(
                             val curtainAlpha = shutterCurtainAlpha.value
                             CameraMotionTokens.segmentProgress(morphP, 0.55f, 1f) *
                                 gridDimAnim.value *
+                                (if (curtainAlpha > 0.15f) 0f else 1f)
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                // Pro 专属 0.75.dp 隐形重力水平仪（仅 Pro 形态可见，超过 ±14° 或平放完全隐身，±1.2° 合二为一转暖金微光，Pico 模式零侵入）
+                if (proExpandAnim.value > 0.55f) {
+                    ProHorizonLevelOverlay(
+                        stateProvider = { proHorizonLevelState },
+                        visibilityProvider = {
+                            val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+                            val curtainAlpha = shutterCurtainAlpha.value
+                            CameraMotionTokens.segmentProgress(morphP, 0.55f, 1f) *
                                 (if (curtainAlpha > 0.15f) 0f else 1f)
                         },
                         modifier = Modifier.fillMaxSize(),

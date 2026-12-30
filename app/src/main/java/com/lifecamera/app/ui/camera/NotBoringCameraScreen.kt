@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1698,6 +1699,75 @@ internal fun ProOpticalGridOverlay(
                             drawLine(etchedLine, topStart, topEnd, hairlinePx, cap = StrokeCap.Round)
                             drawLine(etchedLine, bottomStart, bottomEnd, hairlinePx, cap = StrokeCap.Round)
                             drawCircle(color = etchedLine, radius = dotRadius, center = centerPt)
+                        }
+                    }
+                }
+            },
+    )
+}
+
+/**
+ * Pro 取景器隐形重力水平仪覆层（对标 Halide Mark II / Leica LUX / Apple Camera）：
+ * - 热路径严格使用 `drawWithCache` 零每帧堆分配，线宽 `0.75.dp`；
+ * - 严格零文字、零数值标签、零禁用淡入淡出原语；
+ * - 超过 `±14°` 或平放时完全隐身，进入 `±14°` 平滑浮现为极克制暖银左右基准翼 + 中央旋转微线；
+ * - 进入 `±1.2°` 水平对齐区时合二为一转为暖金微光一线，仅在 Pro 形态生效，Pico 取景框 100% 零侵入。
+ */
+@Composable
+internal fun ProHorizonLevelOverlay(
+    stateProvider: () -> HorizonLevelState,
+    visibilityProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val strokePx = ProHorizonLevelContract.STROKE_WIDTH_DP.dp.toPx()
+                val shadowPx = strokePx + 1.0.dp.toPx()
+                val glowPx = strokePx + 2.6.dp.toPx()
+                val cx = size.width * 0.5f
+                val cy = size.height * 0.5f
+                val halfSpan = (minOf(size.width, size.height) * 0.22f)
+                    .coerceIn(48.dp.toPx(), 92.dp.toPx())
+                val centerHalf = halfSpan * 0.54f
+                val wingGap = 4.dp.toPx()
+
+                val centerPt = Offset(cx, cy)
+                val mergedStart = Offset(cx - halfSpan, cy)
+                val mergedEnd = Offset(cx + halfSpan, cy)
+                val leftWingStart = Offset(cx - halfSpan, cy)
+                val leftWingEnd = Offset(cx - centerHalf - wingGap, cy)
+                val rightWingStart = Offset(cx + centerHalf + wingGap, cy)
+                val rightWingEnd = Offset(cx + halfSpan, cy)
+                val centerBarStart = Offset(cx - centerHalf, cy)
+                val centerBarEnd = Offset(cx + centerHalf, cy)
+
+                onDrawBehind {
+                    val state = stateProvider()
+                    if (!state.isVisible || state.isFlat) return@onDrawBehind
+                    val vis = (visibilityProvider().coerceIn(0f, 1f) * state.alpha).coerceIn(0f, 1f)
+                    if (vis <= 0.005f) return@onDrawBehind
+
+                    val darkEdge = Color(0xFF040508).copy(alpha = 0.24f * vis)
+                    if (state.isAligned) {
+                        val goldGlow = ProPalette.AmberGoldHud.copy(alpha = 0.26f * vis)
+                        val goldLine = Color(0xFFFAD267).copy(alpha = 0.94f * vis)
+                        drawLine(darkEdge, mergedStart, mergedEnd, shadowPx, cap = StrokeCap.Round)
+                        drawLine(goldGlow, mergedStart, mergedEnd, glowPx, cap = StrokeCap.Round)
+                        drawLine(goldLine, mergedStart, mergedEnd, strokePx, cap = StrokeCap.Round)
+                    } else {
+                        val warmSilverWing = Color(0xFFE7E2D8).copy(alpha = 0.54f * vis)
+                        val warmSilverBar = Color(0xFFF4EFE6).copy(alpha = 0.80f * vis)
+
+                        drawLine(darkEdge, leftWingStart, leftWingEnd, shadowPx, cap = StrokeCap.Round)
+                        drawLine(darkEdge, rightWingStart, rightWingEnd, shadowPx, cap = StrokeCap.Round)
+                        drawLine(warmSilverWing, leftWingStart, leftWingEnd, strokePx, cap = StrokeCap.Round)
+                        drawLine(warmSilverWing, rightWingStart, rightWingEnd, strokePx, cap = StrokeCap.Round)
+
+                        rotate(degrees = state.rollOffsetDeg, pivot = centerPt) {
+                            drawLine(darkEdge, centerBarStart, centerBarEnd, shadowPx, cap = StrokeCap.Round)
+                            drawLine(warmSilverBar, centerBarStart, centerBarEnd, strokePx, cap = StrokeCap.Round)
                         }
                     }
                 }
