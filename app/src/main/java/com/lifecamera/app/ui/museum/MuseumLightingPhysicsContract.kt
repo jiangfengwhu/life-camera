@@ -91,11 +91,11 @@ object MuseumLightingPhysicsContract {
     /** 卡片 3D 水平旋转角物理钳位上限（±45°，保证 `sin(2θ)` 严格单调递增）。 */
     const val MAX_CARD_ROTATION_Y_DEG: Float = 45f
 
-    /** 博物馆抗眩光光学玻璃掠射高光硬上限（严格 `<= 0.085f`，绝不遮挡或发白照片本色）。 */
-    const val MAX_GLASS_GLINT_ALPHA: Float = 0.085f
+    /** 博物馆抗眩光光学玻璃掠射高光硬上限（严格 `<= 0.065f`，中心完全通透无雾感，绝不遮挡或发白照片本色）。 */
+    const val MAX_GLASS_GLINT_ALPHA: Float = 0.065f
 
     /** 抗眩光玻璃基础微弱掠射透明度下限。 */
-    const val MIN_GLASS_GLINT_ALPHA: Float = 0.024f
+    const val MIN_GLASS_GLINT_ALPHA: Float = 0.018f
 
     /** 抗眩光博物馆光学玻璃垂直入射菲涅尔基准折射系数（F0 = 0.04）。 */
     const val GLASS_FRESNEL_F0: Float = 0.04f
