@@ -1070,6 +1070,13 @@ fun MuseumExhibitDetailScreen(
         )
     }
 
+    val isDetailWallThermalGuard = !craftRenderBudget.enableGyroParallax
+    val detailWallMaterialSpec = remember(isDetailWallThermalGuard) {
+        MuseumWallLightingContract.computeMicroCementWallMaterialSpec(
+            isThermalGuard = isDetailWallThermalGuard,
+        )
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -1081,9 +1088,10 @@ fun MuseumExhibitDetailScreen(
                 photoBounceTint = detailWallBounceTint,
                 dimAmount = detailWallDimAmount,
                 spotlightIntensity = detailSpotlightIntensity,
-                isThermalGuard = !craftRenderBudget.enableGyroParallax,
+                isThermalGuard = isDetailWallThermalGuard,
                 focusCenterY = detailSpotlightFocus.focusCenterYNormalized,
                 focusSpreadScale = detailSpotlightFocus.focusConeSpreadScale,
+                materialSpec = detailWallMaterialSpec,
             )
             .drawBehind {
                 if (curatorialRetreat < 0.88f) {

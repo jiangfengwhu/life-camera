@@ -56,6 +56,23 @@ data class WallPhotoBounceTint(
 )
 
 /**
+ * 深炭灰微水泥展墙真实物理 PBR 材质与 3600K 掠射光参数规格（纯 Kotlin 不可变值模型）：
+ * - [surfaceRoughnessGain]：三频高度场法线凹凸与矿砂粗糙度增益，钳位在 `[0.55f, 1.45f]`；
+ * - [trowelScale]：宏观手工批刀抹灰纹理空间尺度，钳位在 `[0.65f, 1.55f]`；
+ * - [spotlightZOffset]：顶部 3600K 轨道射灯离墙垂直高度 `zLight`（越小掠射角越锐利、矿砂与批刀横纹立体感越强），钳位在 `[0.18f, 0.55f]`；
+ * - [minRoughness] / [maxRoughness]：空间变化物理粗糙度区间，严格锁定在 `[0.76f, 0.95f]`；
+ * - [isThermalGuard]：`true` 表示热降级简化采样路径（保持肉眼可见矿砂粗粝感，同时降低动态重绘与采样开销）。
+ */
+data class MicroCementWallMaterialSpec(
+    val surfaceRoughnessGain: Float,
+    val trowelScale: Float,
+    val spotlightZOffset: Float,
+    val minRoughness: Float,
+    val maxRoughness: Float,
+    val isThermalGuard: Boolean,
+)
+
+/**
  * 美术馆深炭灰微水泥展墙 × 顶部轨道射灯物理光影耦合契约（第 69 轮）：
  * - 纯 Kotlin 零 Android / Compose 运行时依赖，100% 支持 JVM 独立单元测试；
  * - 统一驱动：
@@ -115,6 +132,47 @@ object MuseumWallLightingContract {
 
     /** 无照片或中性画廊空墙默认暖炭灰回退色（#1C1D20）。 */
     const val NEUTRAL_WALL_BOUNCE_ARGB: Int = 0xFF1C1D20.toInt()
+
+    /** 微水泥展墙表面粗糙度增益安全范围与默认值（正常态 / THERMAL_GUARD 热降级态）。 */
+    const val MIN_SURFACE_ROUGHNESS_GAIN: Float = 0.55f
+    const val MAX_SURFACE_ROUGHNESS_GAIN: Float = 1.45f
+    const val DEFAULT_SURFACE_ROUGHNESS_GAIN: Float = 1.08f
+    const val THERMAL_GUARD_SURFACE_ROUGHNESS_GAIN: Float = 0.92f
+
+    /** 宏观批刀抹灰起伏尺度安全范围与默认值。 */
+    const val MIN_TROWEL_SCALE: Float = 0.65f
+    const val MAX_TROWEL_SCALE: Float = 1.55f
+    const val DEFAULT_TROWEL_SCALE: Float = 1.00f
+
+    /** 顶部 3600K 轨道射灯离墙垂直距离 zLight 安全范围与默认值（大角度掠射光）。 */
+    const val MIN_SPOTLIGHT_Z_OFFSET: Float = 0.18f
+    const val MAX_SPOTLIGHT_Z_OFFSET: Float = 0.55f
+    const val DEFAULT_SPOTLIGHT_Z_OFFSET: Float = 0.30f
+    const val THERMAL_GUARD_SPOTLIGHT_Z_OFFSET: Float = 0.34f
+
+    /** 空间变化物理粗糙度硬区间（批刀高点 0.76 极克制干性矿石微光，凹腔与砂槽 0.95 强吸光）。 */
+    const val MIN_WALL_ROUGHNESS: Float = 0.76f
+    const val MAX_WALL_ROUGHNESS: Float = 0.95f
+
+    /** 预计算正常渲染态微水泥 PBR 材质默认规格（零分配复用）。 */
+    val DEFAULT_WALL_MATERIAL_SPEC: MicroCementWallMaterialSpec = MicroCementWallMaterialSpec(
+        surfaceRoughnessGain = DEFAULT_SURFACE_ROUGHNESS_GAIN,
+        trowelScale = DEFAULT_TROWEL_SCALE,
+        spotlightZOffset = DEFAULT_SPOTLIGHT_Z_OFFSET,
+        minRoughness = MIN_WALL_ROUGHNESS,
+        maxRoughness = MAX_WALL_ROUGHNESS,
+        isThermalGuard = false,
+    )
+
+    /** 预计算 `THERMAL_GUARD` 热降级态微水泥 PBR 材质规格（保持可见粗粝砂感，降低动态重绘与采样开销）。 */
+    val THERMAL_GUARD_WALL_MATERIAL_SPEC: MicroCementWallMaterialSpec = MicroCementWallMaterialSpec(
+        surfaceRoughnessGain = THERMAL_GUARD_SURFACE_ROUGHNESS_GAIN,
+        trowelScale = DEFAULT_TROWEL_SCALE,
+        spotlightZOffset = THERMAL_GUARD_SPOTLIGHT_Z_OFFSET,
+        minRoughness = MIN_WALL_ROUGHNESS,
+        maxRoughness = MAX_WALL_ROUGHNESS,
+        isThermalGuard = true,
+    )
 
     /** 预计算无照片/零漫反射静谧回退实例（零分配复用）。 */
     val ZERO_PHOTO_BOUNCE_TINT: WallPhotoBounceTint = WallPhotoBounceTint(
@@ -277,6 +335,74 @@ object MuseumWallLightingContract {
             blue = blue,
             bounceRatio = finalBounceRatio,
             attenuatedChroma = sqrt(attenuatedA * attenuatedA + attenuatedB * attenuatedB),
+        )
+    }
+
+    /**
+     * 计算深炭灰微水泥展墙真实物理 PBR 材质与 3600K 轨道射灯掠射光参数规格：
+     * - 当 [isThermalGuard] 为 `true` 时，锁定至确定性热降级简化参数（保留清晰可见的粗粝矿砂质感，
+     *   同时收敛法线扰动幅度与离墙高度以减少动态重绘开销）；
+     * - 全面防御 `NaN` / `Infinity` 与超界参数，确保传给 AGSL 着色器的所有 uniform 严格有限且落于物理合法区间。
+     */
+    fun computeMicroCementWallMaterialSpec(
+        surfaceRoughnessGain: Float = DEFAULT_SURFACE_ROUGHNESS_GAIN,
+        trowelScale: Float = DEFAULT_TROWEL_SCALE,
+        spotlightZOffset: Float = DEFAULT_SPOTLIGHT_Z_OFFSET,
+        isThermalGuard: Boolean = false,
+    ): MicroCementWallMaterialSpec {
+        if (isThermalGuard) {
+            val safeTrowel = sanitizeRange(
+                value = trowelScale,
+                min = MIN_TROWEL_SCALE,
+                max = MAX_TROWEL_SCALE,
+                fallback = DEFAULT_TROWEL_SCALE,
+            )
+            if (safeTrowel == DEFAULT_TROWEL_SCALE) {
+                return THERMAL_GUARD_WALL_MATERIAL_SPEC
+            }
+            return MicroCementWallMaterialSpec(
+                surfaceRoughnessGain = THERMAL_GUARD_SURFACE_ROUGHNESS_GAIN,
+                trowelScale = safeTrowel,
+                spotlightZOffset = THERMAL_GUARD_SPOTLIGHT_Z_OFFSET,
+                minRoughness = MIN_WALL_ROUGHNESS,
+                maxRoughness = MAX_WALL_ROUGHNESS,
+                isThermalGuard = true,
+            )
+        }
+
+        val safeRoughnessGain = sanitizeRange(
+            value = surfaceRoughnessGain,
+            min = MIN_SURFACE_ROUGHNESS_GAIN,
+            max = MAX_SURFACE_ROUGHNESS_GAIN,
+            fallback = DEFAULT_SURFACE_ROUGHNESS_GAIN,
+        )
+        val safeTrowelScale = sanitizeRange(
+            value = trowelScale,
+            min = MIN_TROWEL_SCALE,
+            max = MAX_TROWEL_SCALE,
+            fallback = DEFAULT_TROWEL_SCALE,
+        )
+        val safeSpotlightZ = sanitizeRange(
+            value = spotlightZOffset,
+            min = MIN_SPOTLIGHT_Z_OFFSET,
+            max = MAX_SPOTLIGHT_Z_OFFSET,
+            fallback = DEFAULT_SPOTLIGHT_Z_OFFSET,
+        )
+
+        if (safeRoughnessGain == DEFAULT_SURFACE_ROUGHNESS_GAIN &&
+            safeTrowelScale == DEFAULT_TROWEL_SCALE &&
+            safeSpotlightZ == DEFAULT_SPOTLIGHT_Z_OFFSET
+        ) {
+            return DEFAULT_WALL_MATERIAL_SPEC
+        }
+
+        return MicroCementWallMaterialSpec(
+            surfaceRoughnessGain = safeRoughnessGain,
+            trowelScale = safeTrowelScale,
+            spotlightZOffset = safeSpotlightZ,
+            minRoughness = MIN_WALL_ROUGHNESS,
+            maxRoughness = MAX_WALL_ROUGHNESS,
+            isThermalGuard = false,
         )
     }
 

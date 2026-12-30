@@ -285,9 +285,106 @@ class MuseumWallLightingContractTest {
             frameSrc.contains(".drawWithCache {") && frameSrc.contains("latestWallShadowSpec"),
         )
 
+        assertTrue(
+            "MuseumGalleryScreen 必须通过 MuseumWallLightingContract.computeMicroCementWallMaterialSpec 计算微水泥材质规格",
+            gallerySrc.contains("MuseumWallLightingContract.computeMicroCementWallMaterialSpec("),
+        )
+        assertTrue(
+            "MuseumExhibitDetailScreen 必须通过 MuseumWallLightingContract.computeMicroCementWallMaterialSpec 计算微水泥材质规格",
+            detailSrc.contains("MuseumWallLightingContract.computeMicroCementWallMaterialSpec("),
+        )
+
         // 4. 严禁 fadeIn/fadeOut/Crossfade 红线保持洁净
         assertFalse(gallerySrc.contains("fadeIn(") || gallerySrc.contains("fadeOut(") || gallerySrc.contains("Crossfade("))
         assertFalse(detailSrc.contains("fadeIn(") || detailSrc.contains("fadeOut(") || detailSrc.contains("Crossfade("))
+    }
+
+    @Test
+    fun microCementWallMaterialSpecIsDeterministicAndSafeAcrossNormalThermalGuardAndNonFiniteBounds() {
+        // 1. 正常渲染态默认参数与区间校验
+        val normalDefault = contract.computeMicroCementWallMaterialSpec()
+        assertEquals(contract.DEFAULT_WALL_MATERIAL_SPEC, normalDefault)
+        assertFalse(normalDefault.isThermalGuard)
+        assertEquals(0.76f, normalDefault.minRoughness, 1e-6f)
+        assertEquals(0.95f, normalDefault.maxRoughness, 1e-6f)
+        assertMaterialSpecInValidRange(normalDefault)
+
+        // 2. THERMAL_GUARD 热降级态确定性简化参数校验（仍保持清晰可见粗糙度增益）
+        val thermalA = contract.computeMicroCementWallMaterialSpec(
+            surfaceRoughnessGain = 1.40f,
+            trowelScale = contract.DEFAULT_TROWEL_SCALE,
+            spotlightZOffset = 0.20f,
+            isThermalGuard = true,
+        )
+        val thermalB = contract.computeMicroCementWallMaterialSpec(
+            surfaceRoughnessGain = 0.60f,
+            trowelScale = contract.DEFAULT_TROWEL_SCALE,
+            spotlightZOffset = 0.50f,
+            isThermalGuard = true,
+        )
+        assertTrue(thermalA.isThermalGuard && thermalB.isThermalGuard)
+        assertEquals(contract.THERMAL_GUARD_WALL_MATERIAL_SPEC, thermalA)
+        assertEquals(thermalA, thermalB)
+        assertTrue("热降级态粗糙度增益应保持可见砂感 (> 0.8f)", thermalA.surfaceRoughnessGain > 0.8f)
+        assertMaterialSpecInValidRange(thermalA)
+
+        // 3. NaN / +Infinity / -Infinity / 极端越界输入安全钳位与确定性校验
+        val nonFiniteNormal = contract.computeMicroCementWallMaterialSpec(
+            surfaceRoughnessGain = Float.NaN,
+            trowelScale = Float.POSITIVE_INFINITY,
+            spotlightZOffset = Float.NEGATIVE_INFINITY,
+            isThermalGuard = false,
+        )
+        assertEquals(contract.DEFAULT_WALL_MATERIAL_SPEC, nonFiniteNormal)
+        assertMaterialSpecInValidRange(nonFiniteNormal)
+
+        val nonFiniteThermal = contract.computeMicroCementWallMaterialSpec(
+            surfaceRoughnessGain = Float.NaN,
+            trowelScale = Float.NaN,
+            spotlightZOffset = Float.POSITIVE_INFINITY,
+            isThermalGuard = true,
+        )
+        assertEquals(contract.THERMAL_GUARD_WALL_MATERIAL_SPEC, nonFiniteThermal)
+        assertMaterialSpecInValidRange(nonFiniteThermal)
+
+        val extremeLow = contract.computeMicroCementWallMaterialSpec(
+            surfaceRoughnessGain = -100f,
+            trowelScale = -50f,
+            spotlightZOffset = -10f,
+            isThermalGuard = false,
+        )
+        assertEquals(contract.MIN_SURFACE_ROUGHNESS_GAIN, extremeLow.surfaceRoughnessGain, 1e-6f)
+        assertEquals(contract.MIN_TROWEL_SCALE, extremeLow.trowelScale, 1e-6f)
+        assertEquals(contract.MIN_SPOTLIGHT_Z_OFFSET, extremeLow.spotlightZOffset, 1e-6f)
+        assertMaterialSpecInValidRange(extremeLow)
+
+        val extremeHigh = contract.computeMicroCementWallMaterialSpec(
+            surfaceRoughnessGain = 999f,
+            trowelScale = 999f,
+            spotlightZOffset = 999f,
+            isThermalGuard = false,
+        )
+        assertEquals(contract.MAX_SURFACE_ROUGHNESS_GAIN, extremeHigh.surfaceRoughnessGain, 1e-6f)
+        assertEquals(contract.MAX_TROWEL_SCALE, extremeHigh.trowelScale, 1e-6f)
+        assertEquals(contract.MAX_SPOTLIGHT_Z_OFFSET, extremeHigh.spotlightZOffset, 1e-6f)
+        assertMaterialSpecInValidRange(extremeHigh)
+    }
+
+    private fun assertMaterialSpecInValidRange(spec: MicroCementWallMaterialSpec) {
+        assertTrue(
+            spec.surfaceRoughnessGain.isFinite() &&
+                spec.surfaceRoughnessGain in contract.MIN_SURFACE_ROUGHNESS_GAIN..contract.MAX_SURFACE_ROUGHNESS_GAIN,
+        )
+        assertTrue(
+            spec.trowelScale.isFinite() &&
+                spec.trowelScale in contract.MIN_TROWEL_SCALE..contract.MAX_TROWEL_SCALE,
+        )
+        assertTrue(
+            spec.spotlightZOffset.isFinite() &&
+                spec.spotlightZOffset in contract.MIN_SPOTLIGHT_Z_OFFSET..contract.MAX_SPOTLIGHT_Z_OFFSET,
+        )
+        assertTrue(spec.minRoughness in 0.70f..0.85f && spec.maxRoughness in 0.90f..1.0f)
+        assertTrue(spec.minRoughness < spec.maxRoughness)
     }
 
     private fun assertShadowSpecInValidRange(spec: FrameWallShadowSpec) {
