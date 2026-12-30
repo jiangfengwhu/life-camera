@@ -24,6 +24,7 @@ import com.lifecamera.app.ui.museum.MicroCementWallMaterialSpec
 import com.lifecamera.app.ui.museum.MicroCementWallTextureCache
 import com.lifecamera.app.ui.museum.MicroCementWallTextureCacheContract
 import com.lifecamera.app.ui.museum.MuseumWallLightingContract
+import com.lifecamera.app.ui.museum.PixelNeedleDevelopChoreographyContract
 import com.lifecamera.app.ui.museum.WallPhotoBounceTint
 import org.intellij.lang.annotations.Language
 import kotlin.math.abs
@@ -508,6 +509,7 @@ fun Modifier.museumMicroCementWallBackground(
     swipeOffsetProvider: (() -> Float)? = null,
     dimAmountProvider: (() -> Float)? = null,
     wallTintBlendProvider: (() -> GalleryWallTintBlendSpec)? = null,
+    spotlightBreathGainProvider: (() -> Float)? = null,
 ): Modifier = composed {
     val effectiveThermalGuard = isThermalGuard || materialSpec.isThermalGuard
     val safeSpotlight = if (spotlightIntensity.isFinite()) spotlightIntensity.coerceIn(0f, 1.35f) else 1.0f
@@ -593,6 +595,15 @@ fun Modifier.museumMicroCementWallBackground(
             )
             val bounceCenter = Offset(size.width * 0.50f, size.height * (safeFocusCenterY + 0.03f))
             val bounceRadius = (size.maxDimension * 0.56f * safeFocusSpreadScale).coerceAtLeast(1f)
+            val cachedSpotlightBreathBrush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.00f to Color(0xFFFFF1DC),
+                    0.46f to Color(0xFFFFE9C7).copy(alpha = 0.42f),
+                    1.00f to Color.Transparent,
+                ),
+                center = Offset(size.width * 0.50f, size.height * (safeFocusCenterY * 0.72f)),
+                radius = (size.maxDimension * 0.68f * safeFocusSpreadScale).coerceAtLeast(1f),
+            )
             val bounceOverlayBrush = if (wallTintBlendProvider == null && safeBounceStrength > 0.0005f) {
                 Brush.radialGradient(
                     colorStops = arrayOf(
@@ -698,6 +709,22 @@ fun Modifier.museumMicroCementWallBackground(
                 }
                 if (activeBounceBrush != null) {
                     drawRect(brush = activeBounceBrush)
+                }
+
+                // 显影同步 3600K 轨道射灯微呼吸增益（严格 <= 0.06f，零每帧堆分配，THERMAL_GUARD 自动静默跳过）
+                if (!effectiveThermalGuard && spotlightBreathGainProvider != null) {
+                    val rawBreath = spotlightBreathGainProvider()
+                    val clampedBreath = if (rawBreath.isFinite()) {
+                        rawBreath.coerceIn(0f, PixelNeedleDevelopChoreographyContract.MAX_WALL_SPOTLIGHT_BREATH_GAIN)
+                    } else {
+                        0f
+                    }
+                    if (clampedBreath > 0.0005f) {
+                        drawRect(
+                            brush = cachedSpotlightBreathBrush,
+                            alpha = clampedBreath,
+                        )
+                    }
                 }
 
                 // 暗房/相机展开压暗

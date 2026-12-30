@@ -127,6 +127,8 @@ object PhotoDissolveRebuildShader {
         uniform float2 uResolution;
         uniform float uTime;
         uniform float uProgress;
+        uniform float uDensityScale;
+        uniform float uDitherEnabled;
 
         float hash11(float p) {
             p = fract(p * 0.1031);
@@ -446,17 +448,18 @@ object PhotoDissolveRebuildShader {
                 + float3(microNeedleR, microNeedleG, microNeedleB) * mix(originalRgb + float3(0.22), frontSparklePalette, 0.68)
                 * (smoothstep(0.32, 0.84, cellNoise2) * 1.35 * frontWaveDamp);
 
-            // 三层交织视差 RGB 棱镜丝绸光纤针束（远景 180 列 / 中景 95 列 / 前景 42 列）
+            // 三层交织视差 RGB 棱镜丝绸光纤针束（远景 180 列 / 中景 95 列 / 前景 42 列，按热降级预算平滑收缩密度保 120fps）
+            float densityScale = clamp(uDensityScale, 0.45, 1.0);
             float4 farStratum = evalPrismaticFunnelStratum(
-                uv, anchor, res, frontY, 180.0, 11.5, 2.10, 44.0, 0.16,
+                uv, anchor, res, frontY, 180.0 * densityScale, 11.5, 2.10, 44.0, 0.16,
                 0.115, 0.4, 0.58, 1.55, 1.3, p, uTime, settleEaseOutCubic
             );
             float4 midStratum = evalPrismaticFunnelStratum(
-                uv, anchor, res, frontY, 95.0, 7.2, 3.25, 34.0, 0.22,
+                uv, anchor, res, frontY, 95.0 * densityScale, 7.2, 3.25, 34.0, 0.22,
                 0.195, 2.3, 0.98, 1.95, 3.7, p, uTime, settleEaseOutCubic
             );
             float4 nearStratum = evalPrismaticFunnelStratum(
-                uv, anchor, res, frontY, 42.0, 4.4, 4.65, 40.0, 0.36,
+                uv, anchor, res, frontY, 42.0 * densityScale, 4.4, 4.65, 40.0, 0.36,
                 0.245, 4.6, 1.08, 2.25, 7.9, p, uTime, settleEaseOutCubic
             );
 
@@ -481,10 +484,11 @@ object PhotoDissolveRebuildShader {
             float3 stageRgb = mix(fusedRgb, originalRgb, settleEaseOutCubic);
             float3 outRgb = mix(originalRgb, stageRgb, activeEnvelope);
 
-            // 保留 0.018 TPDF 三角概率密度微抖动，防止 OLED 暗部色带（尾段自然衰减归零）
+            // 保留 0.018 TPDF 三角概率密度微抖动，防止 OLED 暗部色带（受热降级色彩抖动开关保护，尾段自然衰减归零）
+            float ditherGate = step(0.5, uDitherEnabled);
             float n1 = hash21(floor(fragCoord) + float2(7.0, 23.0));
             float n2 = hash21(floor(fragCoord) + float2(59.0, 17.0));
-            float dither = (n1 - n2) * (0.018 * 0.25) * activeEnvelope * (1.0 - settleEaseOutCubic);
+            float dither = (n1 - n2) * (0.018 * 0.25) * activeEnvelope * (1.0 - settleEaseOutCubic) * ditherGate;
             outRgb = clamp(outRgb + float3(dither), 0.0, 1.0);
 
             // 严格 Premultiplied Alpha 输出
@@ -493,8 +497,13 @@ object PhotoDissolveRebuildShader {
         }
     """
 
-    /** 将外部传入的动画进度安全钳位在 [0f, 1f]。 */
-    fun clampProgress(progress: Float): Float = progress.coerceIn(0f, 1f)
+    /** 将外部传入的动画进度安全钳位在 [0f, 1f]（全量防御 NaN / Infinity）。 */
+    fun clampProgress(progress: Float): Float = when {
+        progress.isNaN() -> 1f
+        progress == Float.NEGATIVE_INFINITY -> 0f
+        progress == Float.POSITIVE_INFINITY -> 1f
+        else -> progress.coerceIn(0f, 1f)
+    }
 
     /** 校验是否处于首尾零开销直出静止态（`progress <= 0.001f || progress >= 0.995f`）。 */
     fun shouldSkipEffect(progress: Float): Boolean {
@@ -639,10 +648,16 @@ object PhotoDissolveRebuildShader {
         height: Float,
         timeSeconds: Float,
         progress: Float,
+        densityScale: Float = 1.0f,
+        enableColorDitherGuard: Boolean = true,
     ): RenderEffect {
+        val safeDensity = if (densityScale.isFinite()) densityScale.coerceIn(0.45f, 1.0f) else 1.0f
+        val safeTime = if (timeSeconds.isFinite()) timeSeconds else 0f
         shader.setFloatUniform("uResolution", width.coerceAtLeast(1f), height.coerceAtLeast(1f))
-        shader.setFloatUniform("uTime", timeSeconds)
+        shader.setFloatUniform("uTime", safeTime)
         shader.setFloatUniform("uProgress", clampProgress(progress))
+        shader.setFloatUniform("uDensityScale", safeDensity)
+        shader.setFloatUniform("uDitherEnabled", if (enableColorDitherGuard) 1.0f else 0.0f)
         return RenderEffect.createRuntimeShaderEffect(shader, "uContent")
     }
 
@@ -658,11 +673,21 @@ object PhotoDissolveRebuildShader {
         timeSeconds: Float,
         progress: Float,
         sdkInt: Int = Build.VERSION.SDK_INT,
+        densityScale: Float = 1.0f,
+        enableColorDitherGuard: Boolean = true,
     ): RenderEffect? {
         if (shader == null || !isAgslSupported(sdkInt) || shouldSkipEffect(progress)) return null
-        if (width <= 1f || height <= 1f) return null
+        if (!width.isFinite() || !height.isFinite() || width <= 1f || height <= 1f) return null
         return runCatching {
-            createRenderEffect(shader, width, height, timeSeconds, progress)
+            createRenderEffect(
+                shader = shader,
+                width = width,
+                height = height,
+                timeSeconds = timeSeconds,
+                progress = progress,
+                densityScale = densityScale,
+                enableColorDitherGuard = enableColorDitherGuard,
+            )
         }.getOrNull()
     }
 }

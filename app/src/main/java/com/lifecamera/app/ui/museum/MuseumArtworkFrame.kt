@@ -324,6 +324,7 @@ fun MuseumArtworkFrame(
     showJournalOverlay: Boolean = false,
     renderTier: CraftRenderTier = if (enableDynamicLight) CraftRenderTier.ULTRA else CraftRenderTier.THERMAL_GUARD,
     deckSlotOffsetProvider: () -> Float = { deckSlotOffset },
+    developProgressProvider: () -> Float = { developProgress },
 ) {
     val outerFrameDp = ArtworkFrameProportions.OUTER_FRAME_DP.dp
     val brassFilletDp = ArtworkFrameProportions.BRASS_FILLET_DP.dp
@@ -499,6 +500,7 @@ fun MuseumArtworkFrame(
     val latestBevelCoreShadow by rememberUpdatedState(animatedBevelCoreShadow)
     val latestFrameStyle by rememberUpdatedState(frameStyle)
     val latestRenderTier by rememberUpdatedState(renderTier)
+    val latestDevelopProgressProvider by rememberUpdatedState(developProgressProvider)
 
     val resolvedWidthDp = explicitWidthDp ?: fittedGeometry?.widthDp?.takeIf { it > 0f }?.dp
     val widthModifier = if (resolvedWidthDp != null) {
@@ -1289,13 +1291,19 @@ fun MuseumArtworkFrame(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            val currentChoreography = PixelNeedleDevelopChoreographyContract.computeDevelopChoreographyFrame(
+                                progress = latestDevelopProgressProvider(),
+                                density = density,
+                                apertureWidthPx = size.width,
+                                apertureHeightPx = size.height,
+                            )
                             val parallaxSpec = GalleryAndDarkroomFlowCohesionContract.computeFrameInnerDepthParallax(
                                 deckSlotOffset = deckSlotOffsetProvider(),
                                 gyroTiltX = tiltXProvider(),
                                 gyroTiltY = tiltYProvider(),
                                 isCenterSlot = isCenterSlot,
-                                isDeveloping = isDevelopActive,
-                                renderTier = renderTier,
+                                isDeveloping = isDevelopActive || currentChoreography.isEffectActive,
+                                renderTier = latestRenderTier,
                             )
                             scaleX = parallaxSpec.overscanScale
                             scaleY = parallaxSpec.overscanScale
@@ -1303,7 +1311,7 @@ fun MuseumArtworkFrame(
                             translationY = parallaxSpec.offsetYDp.dp.toPx()
                         },
                 ) {
-                    // 首页 3D 画框内直接对真实照片挂接 AGSL 纯净像素针瀑布 RenderEffect（100% 原图像素采样，clipToBounds + clip = true + RectangleShape 硬件锁死内窗矩形，首尾静止态 renderEffect = null 零开销直出）
+                    // 首页 3D 画框内直接对真实照片挂接 AGSL 纯净像素针瀑布 RenderEffect（100% 原图像素采样，clipToBounds + clip = true + RectangleShape 硬件锁死内窗矩形，绘制期延迟读取进度与热降级预算，首尾静止态 renderEffect = null 零开销直出）
                     AsyncImage(
                         model = artworkRequest,
                         contentDescription = "相框照片",
@@ -1312,15 +1320,28 @@ fun MuseumArtworkFrame(
                             .fillMaxSize()
                             .clipToBounds()
                             .graphicsLayer {
+                                val choreography = PixelNeedleDevelopChoreographyContract.computeDevelopChoreographyFrame(
+                                    progress = latestDevelopProgressProvider(),
+                                    density = density,
+                                    apertureWidthPx = size.width,
+                                    apertureHeightPx = size.height,
+                                )
+                                val needleBudget = PixelNeedleDevelopChoreographyContract.resolvePixelNeedleRenderBudget(
+                                    tier = latestRenderTier,
+                                )
+                                val safeInsetGuard = size.width > choreography.innerApertureSafeInsetPx * 2f &&
+                                    size.height > choreography.innerApertureSafeInsetPx * 2f
                                 clip = true
                                 shape = RectangleShape
-                                renderEffect = if (isDevelopActive) {
+                                renderEffect = if (choreography.isEffectActive && safeInsetGuard) {
                                     PhotoDissolveRebuildShader.createRenderEffectOrNull(
                                         shader = dissolveRebuildShader,
                                         width = size.width,
                                         height = size.height,
                                         timeSeconds = developTimeSecondsProvider(),
-                                        progress = clampedDevelop,
+                                        progress = choreography.progress,
+                                        densityScale = needleBudget.densityScale,
+                                        enableColorDitherGuard = needleBudget.enableColorDitherGuard,
                                     )?.asComposeRenderEffect()
                                 } else {
                                     null
