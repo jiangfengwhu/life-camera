@@ -1214,6 +1214,7 @@ fun LifeCameraRoot() {
                     MuseumExhibitDetailScreen(
                         record = selectedRecord,
                         exhibitNumber = exhibitIndex + 1,
+                        records = store.memories,
                         totalExhibitCount = store.memories.size,
                         frameStyle = frameStyle,
                         tactile = tactile,
