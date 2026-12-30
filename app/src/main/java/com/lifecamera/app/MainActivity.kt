@@ -94,9 +94,12 @@ import com.lifecamera.app.ui.motion.NavigationDebounceGuard
 import com.lifecamera.app.ui.motion.SharedElementTransitionContract
 import com.lifecamera.app.ui.museum.ExhibitMatTheme
 import com.lifecamera.app.ui.museum.GalleryAndDarkroomFlowCohesionContract
+import com.lifecamera.app.ui.museum.DevelopInterruptionAction
+import com.lifecamera.app.ui.museum.DevelopInterruptionTrigger
 import com.lifecamera.app.ui.museum.MuseumExhibitDetailScreen
 import com.lifecamera.app.ui.museum.MuseumFrameStyle
 import com.lifecamera.app.ui.museum.MuseumGalleryScreen
+import com.lifecamera.app.ui.museum.PixelNeedleDevelopChoreographyContract
 import com.lifecamera.app.ui.museum.MuseumResponsiveLayoutContract
 import com.lifecamera.app.ui.museum.MuseumStorageGuardCapsuleHost
 import com.lifecamera.app.ui.perf.CraftRenderTier
@@ -543,11 +546,30 @@ fun LifeCameraRoot() {
         }
     }
 
+    fun interruptInFrameDevelop(trigger: DevelopInterruptionTrigger) {
+        val resolution = PixelNeedleDevelopChoreographyContract.resolveDevelopInterruption(
+            isDeveloping = rootUiState.isDeveloping || activeDevelopJob?.isActive == true,
+            progress = inFrameDevelopAnim.value,
+            trigger = trigger,
+        )
+        if (resolution.action == DevelopInterruptionAction.FAST_SETTLE_AND_CLEAR) {
+            activeDevelopJob?.cancel()
+            activeDevelopJob = null
+            scope.launch {
+                inFrameDevelopAnim.snapTo(resolution.settledProgress)
+            }
+            if (resolution.shouldClearDevelopingId && rootUiState.isDeveloping) {
+                dispatchUiEvent(RootUiEvent.FinishDeveloping)
+            }
+        }
+    }
+
     fun openPicoCamera() {
         val enteringFromClosed = cameraMode == CameraFormMode.CLOSED
         if (isAlbumDrawerOpen || rootUiState.isDarkroomOpen) {
             scope.launch { albumDrawerAnim.animateTo(0f, ContactSheetDrawerPhysics.DrawerSpring) }
         }
+        interruptInFrameDevelop(DevelopInterruptionTrigger.OPEN_CAMERA)
         activeDevelopJob?.cancel()
         if (enteringFromClosed) {
             cameraSession.resetTransientSessionControls()
@@ -568,6 +590,7 @@ fun LifeCameraRoot() {
         if (isAlbumDrawerOpen || rootUiState.isDarkroomOpen) {
             scope.launch { albumDrawerAnim.animateTo(0f, ContactSheetDrawerPhysics.DrawerSpring) }
         }
+        interruptInFrameDevelop(DevelopInterruptionTrigger.OPEN_CAMERA)
         activeDevelopJob?.cancel()
         if (enteringFromClosed) {
             cameraSession.resetTransientSessionControls()
@@ -1264,7 +1287,11 @@ fun LifeCameraRoot() {
                         sharedTransitionScope = this@SharedTransitionLayout,
                         animatedVisibilityScope = this@AnimatedContent,
                         developingRecordId = developingRecordId,
-                        developProgress = inFrameDevelopAnim.value,
+                        developProgress = if (developingRecordId != null) 0.5f else 1f,
+                        developProgressProvider = { inFrameDevelopAnim.value },
+                        onInterruptDevelop = {
+                            interruptInFrameDevelop(DevelopInterruptionTrigger.HORIZONTAL_DECK_SWIPE)
+                        },
                         pullDownOffsetYPx = 0f,
                         cameraRevealProgress = maxOf(picoOpenAnim.value, proExpandAnim.value),
                         albumDrawerFraction = albumDrawerAnim.value,

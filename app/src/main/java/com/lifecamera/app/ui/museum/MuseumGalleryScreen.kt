@@ -170,11 +170,14 @@ fun MuseumGalleryScreen(
     tiltYProvider: () -> Float = { tiltY },
     dimAmountProvider: () -> Float = { dimAmount },
     pullDownOffsetYPxProvider: () -> Float = { pullDownOffsetYPx },
+    developProgressProvider: () -> Float = { developProgress },
+    onInterruptDevelop: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val density = LocalDensity.current
     val zeroFloatProvider = remember { { 0f } }
+    val oneFloatProvider = remember { { 1f } }
     val journalRevision by PaperJournalStorage.journalRevision.collectAsState()
 
     // 连续时间轴按需驱动像素针显影、空态克制呼吸引导与稀有度微光点：
@@ -306,6 +309,25 @@ fun MuseumGalleryScreen(
     // 供绘制期延迟读取的墙面 OKLab 漫反射插值数据源（零组合期高频重组）
     val latestMemories by rememberUpdatedState(memories)
     val latestRenderTier by rememberUpdatedState(craftRenderBudget.tier)
+    val latestDevelopingRecordId by rememberUpdatedState(developingRecordId)
+    val latestDevelopProgressProvider by rememberUpdatedState(developProgressProvider)
+    val latestOnInterruptDevelop by rememberUpdatedState(onInterruptDevelop)
+    val developSpotlightBreathProvider = remember {
+        {
+            if (latestDevelopingRecordId == null) {
+                0f
+            } else {
+                val budget = PixelNeedleDevelopChoreographyContract.resolvePixelNeedleRenderBudget(latestRenderTier)
+                if (!budget.enableWallSpotlightBreath) {
+                    0f
+                } else {
+                    PixelNeedleDevelopChoreographyContract
+                        .computeDevelopChoreographyFrame(progress = latestDevelopProgressProvider())
+                        .wallSpotlightBreathGain
+                }
+            }
+        }
+    }
     val activeDevelopGlow = remember(developingRecordId, developProgress) {
         if (developingRecordId == null) {
             0f
@@ -566,6 +588,7 @@ fun MuseumGalleryScreen(
                 swipeOffsetProvider = wallSwipeOffsetProvider,
                 dimAmountProvider = dimAmountProvider,
                 wallTintBlendProvider = wallTintBlendProvider,
+                spotlightBreathGainProvider = developSpotlightBreathProvider,
             )
             // 三向手势物理方向仲裁（Initial 通道，带死区与夹角滞回，锁轴后同周期绝不串台）：
             // - 位移未超过 touchSlop 或尚处滞回灰区绝不消费事件，确保中央画框/铭牌/拉手 100% 灵敏点击；
@@ -658,6 +681,16 @@ fun MuseumGalleryScreen(
                                     isHorizontalDragging = true
                                     activeSnapJob?.cancel()
                                     settlingTargetIndex = null
+                                    if (latestMemoriesSize > 1 && latestDevelopingRecordId != null) {
+                                        val interruptResolution = PixelNeedleDevelopChoreographyContract.resolveDevelopInterruption(
+                                            isDeveloping = true,
+                                            progress = latestDevelopProgressProvider(),
+                                            trigger = DevelopInterruptionTrigger.HORIZONTAL_DECK_SWIPE,
+                                        )
+                                        if (interruptResolution.action == DevelopInterruptionAction.FAST_SETTLE_AND_CLEAR) {
+                                            latestOnInterruptDevelop?.invoke()
+                                        }
+                                    }
                                     dragPos = scrollPosition.value
                                     dragStartIndex = dragPos.roundToInt()
                                         .coerceIn(0, (latestMemoriesSize - 1).coerceAtLeast(0))
@@ -1189,6 +1222,7 @@ fun MuseumGalleryScreen(
                                         showJournalOverlay = showJournalOverlay,
                                         renderTier = craftRenderBudget.tier,
                                         deckSlotOffsetProvider = if (isCenterSlot) slotParallaxOffsetProvider else zeroFloatProvider,
+                                        developProgressProvider = if (isDeveloping) developProgressProvider else oneFloatProvider,
                                     )
                                 }
 
