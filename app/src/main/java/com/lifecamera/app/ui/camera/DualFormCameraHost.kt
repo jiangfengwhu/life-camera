@@ -140,6 +140,7 @@ import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.camera.motion.CameraMotionTokens
 import com.lifecamera.app.ui.components.IrisShutterOverlay
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
+import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -185,12 +186,16 @@ fun DualFormCameraHost(
     onPreflightCaptureStorage: (() -> StoragePreflightResult)? = null,
     onStorageGuardNotice: ((String) -> Unit)? = null,
     onCameraPreferenceChanged: (((CameraPreferenceSnapshot) -> CameraPreferenceSnapshot) -> Unit)? = null,
+    renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
     val latestOnPhotoCaptured by rememberUpdatedState(onPhotoCaptured)
+    LaunchedEffect(tactile, renderTier) {
+        tactile.activeRenderTier = renderTier
+    }
 
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     var secondaryPreviewViewRef by remember { mutableStateOf<PreviewView?>(null) }
@@ -3392,7 +3397,10 @@ fun DualFormCameraHost(
                             } else {
                                 CameraMotionTokens.PicoShutterReboundSpring
                             }
-                            if (!inProNow) {
+                            if (inProNow) {
+                                // Pro 机械快门半按预压轻柔微触觉（严格零快门音，受热降级档位约束）
+                                tactile.playProShutterHalfPress(renderTier)
+                            } else {
                                 // Pico 实体快门前段轻按微触觉（松手释放再触发完整快门声景与多段触觉）
                                 tactile.haptic(HapticCue.TICK)
                             }
