@@ -28,10 +28,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -68,6 +68,10 @@ import com.lifecamera.app.ui.museum.MuseumExhibitDetailScreen
 import com.lifecamera.app.ui.museum.MuseumFrameStyle
 import com.lifecamera.app.ui.museum.MuseumGalleryScreen
 import com.lifecamera.app.ui.museum.MuseumResponsiveLayoutContract
+import com.lifecamera.app.ui.state.LifeCameraRootState
+import com.lifecamera.app.ui.state.LifeCameraUiStateContract
+import com.lifecamera.app.ui.state.RootOverlayStage
+import com.lifecamera.app.ui.state.RootUiEvent
 import com.lifecamera.app.ui.theme.LifeCameraTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -171,15 +175,33 @@ fun LifeCameraRoot() {
     // 底部暗房接触印相抽屉连续展开占比：0f（关闭）↔ 0.58f（半屏快选）↔ 0.92f（全屏灯箱）
     val albumDrawerAnim = remember { Animatable(0f) }
 
-    var cameraMode by remember { mutableStateOf(CameraFormMode.CLOSED) }
-    var developingRecordId by remember { mutableStateOf<String?>(null) }
+    // 单向数据流根界面互斥状态机 + rememberSaveable 进程重建/配置变更安全快照
+    var savedUiSnapshot by rememberSaveable { mutableStateOf("") }
+    var hasRestoredUiSnapshot by remember { mutableStateOf(false) }
+    var rootUiState by remember { mutableStateOf(LifeCameraRootState()) }
     val inFrameDevelopAnim = remember { Animatable(1f) }
     var activeDevelopJob by remember { mutableStateOf<Job?>(null) }
-    var selectedExhibitId by remember { mutableStateOf<String?>(null) }
-    var galleryIndex by remember { mutableIntStateOf(0) }
     val exhibitNavDebounceGuard = remember { NavigationDebounceGuard() }
     // 从主照片墙一口气两段式深拉时的第二段溢出距离（dp）
     var galleryStage2PullDp by remember { mutableFloatStateOf(0f) }
+
+    fun dispatchUiEvent(event: RootUiEvent): LifeCameraRootState {
+        val next = LifeCameraUiStateContract.reduce(rootUiState, event)
+        rootUiState = next
+        if (hasRestoredUiSnapshot) {
+            savedUiSnapshot = LifeCameraUiStateContract.serializeRestoreSnapshot(next)
+        }
+        return next
+    }
+
+    val cameraMode = when (rootUiState.stage) {
+        RootOverlayStage.CAMERA_PICO -> CameraFormMode.PICO_PORTABLE
+        RootOverlayStage.CAMERA_PRO -> CameraFormMode.PRO_FULLSCREEN
+        else -> CameraFormMode.CLOSED
+    }
+    val developingRecordId = rootUiState.developingPhotoId
+    val selectedExhibitId = rootUiState.selectedExhibitId
+    val galleryIndex = rootUiState.activeDeckIndex
 
     val isPullingDown = picoOpenAnim.value > 0.02f
     val isAlbumDrawerOpen = albumDrawerAnim.value > 0.02f
@@ -214,6 +236,24 @@ fun LifeCameraRoot() {
     LaunchedEffect(repository) {
         val loaded = repository.loadAsync()
         store = loaded
+        val loadedIds = loaded.memories.map { it.id }.toSet()
+        val restoredBase = LifeCameraUiStateContract.restoreFromSnapshot(
+            raw = savedUiSnapshot,
+            availableRecordIds = loadedIds,
+        )
+        val alignedIndex = if (restoredBase.selectedExhibitId != null) {
+            SharedElementTransitionContract.resolveReturnDeckIndex(
+                records = loaded.memories,
+                returningRecordId = restoredBase.selectedExhibitId,
+                fallbackIndex = restoredBase.activeDeckIndex,
+            )
+        } else {
+            restoredBase.activeDeckIndex
+        }
+        val restored = restoredBase.copy(activeDeckIndex = alignedIndex)
+        rootUiState = restored
+        hasRestoredUiSnapshot = true
+        savedUiSnapshot = LifeCameraUiStateContract.serializeRestoreSnapshot(restored)
         val unrated = loaded.memories.filter { it.rating == null }
         if (unrated.isNotEmpty()) {
             launch(Dispatchers.Default) {
@@ -238,18 +278,23 @@ fun LifeCameraRoot() {
     }
 
     fun openPicoCamera() {
-        if (isAlbumDrawerOpen) {
+        if (isAlbumDrawerOpen || rootUiState.isDarkroomOpen) {
             scope.launch { albumDrawerAnim.animateTo(0f, ContactSheetDrawerPhysics.DrawerSpring) }
         }
+        activeDevelopJob?.cancel()
+        dispatchUiEvent(RootUiEvent.OpenPicoCamera)
         tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK, volume = 0.75f)
-        cameraMode = CameraFormMode.PICO_PORTABLE
         scope.launch {
             picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
         }
     }
 
     fun expandToProCamera() {
-        cameraMode = CameraFormMode.PRO_FULLSCREEN
+        if (isAlbumDrawerOpen || rootUiState.isDarkroomOpen) {
+            scope.launch { albumDrawerAnim.animateTo(0f, ContactSheetDrawerPhysics.DrawerSpring) }
+        }
+        activeDevelopJob?.cancel()
+        dispatchUiEvent(RootUiEvent.OpenProCamera)
         scope.launch {
             launch { picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
             launch { proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring) }
@@ -257,20 +302,20 @@ fun LifeCameraRoot() {
     }
 
     fun collapseToPicoCamera() {
-        cameraMode = CameraFormMode.PICO_PORTABLE
+        dispatchUiEvent(RootUiEvent.OpenPicoCamera)
         scope.launch {
             proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
         }
     }
 
     fun closeAllCameraForms() {
-        cameraMode = CameraFormMode.CLOSED
+        dispatchUiEvent(RootUiEvent.CloseCamera)
         scope.launch {
             val proJob = launch { proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring) }
             val picoJob = launch { picoOpenAnim.animateTo(0f, CameraMotionTokens.PicoRetractSpring) }
             proJob.join()
             picoJob.join()
-            if (cameraMode == CameraFormMode.CLOSED) {
+            if (!rootUiState.isCameraOpen) {
                 proExpandAnim.snapTo(0f)
                 picoOpenAnim.snapTo(0f)
             }
@@ -278,7 +323,9 @@ fun LifeCameraRoot() {
     }
 
     fun openAlbumDrawer() {
-        if (cameraMode != CameraFormMode.CLOSED || isPullingDown) return
+        if (isPullingDown) return
+        val next = dispatchUiEvent(RootUiEvent.OpenDarkroom)
+        if (next.stage != RootOverlayStage.DARKROOM_DRAWER) return
         tactile.haptic(HapticCue.TICK)
         scope.launch {
             albumDrawerAnim.animateTo(
@@ -289,6 +336,7 @@ fun LifeCameraRoot() {
     }
 
     fun closeAlbumDrawer() {
+        dispatchUiEvent(RootUiEvent.CloseDarkroom)
         scope.launch {
             albumDrawerAnim.animateTo(
                 targetValue = ContactSheetDrawerPhysics.CLOSED_FRACTION,
@@ -310,7 +358,10 @@ fun LifeCameraRoot() {
     }
 
     fun triggerInFrameDevelop(recordId: String) {
-        developingRecordId = recordId
+        if (isAlbumDrawerOpen || rootUiState.isDarkroomOpen) {
+            scope.launch { albumDrawerAnim.animateTo(0f, ContactSheetDrawerPhysics.DrawerSpring) }
+        }
+        dispatchUiEvent(RootUiEvent.StartDeveloping(recordId))
         activeDevelopJob?.cancel()
         activeDevelopJob = scope.launch {
             inFrameDevelopAnim.snapTo(0f)
@@ -323,8 +374,8 @@ fun LifeCameraRoot() {
                 ),
             )
             tactile.playDevelopCompleteChime()
-            if (developingRecordId == recordId) {
-                developingRecordId = null
+            if (rootUiState.developingPhotoId == recordId) {
+                dispatchUiEvent(RootUiEvent.FinishDeveloping)
             }
         }
     }
@@ -357,8 +408,6 @@ fun LifeCameraRoot() {
         scope.launch {
             store = repository.addMemoryAsync(newRecord)
         }
-        galleryIndex = 0
-        selectedExhibitId = null
         closeAllCameraForms()
 
         // 2. 在主页 3D 画框内直出 2200ms 两幕式 35mm 胶片齿孔体积光显影动效（零弹窗）
@@ -394,8 +443,6 @@ fun LifeCameraRoot() {
                 sourceMediaUri = uri.toString(),
             )
             store = repository.addMemoryAsync(newRecord)
-            galleryIndex = 0
-            selectedExhibitId = null
 
             // 同享主页 3D 画框内 2200ms 两幕式 35mm 胶片显影入框动效
             triggerInFrameDevelop(recordId)
@@ -415,17 +462,20 @@ fun LifeCameraRoot() {
     }
 
     fun enterExhibitDetail(record: MemoryRecord) {
-        if (cameraMode != CameraFormMode.CLOSED || isAlbumDrawerOpen) return
-        if (selectedExhibitId != null) return
+        if (isAlbumDrawerOpen || isPullingDown) return
+        if (rootUiState.stage != RootOverlayStage.GALLERY) return
         val nowMs = System.nanoTime() / 1_000_000L
         if (!exhibitNavDebounceGuard.tryAcquire(nowMs)) return
-        galleryIndex = SharedElementTransitionContract.resolveReturnDeckIndex(
+        val targetIndex = SharedElementTransitionContract.resolveReturnDeckIndex(
             records = store.memories,
             returningRecordId = record.id,
             fallbackIndex = galleryIndex,
         )
-        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.72f)
-        selectedExhibitId = record.id
+        dispatchUiEvent(RootUiEvent.SelectDeckIndex(targetIndex))
+        val next = dispatchUiEvent(RootUiEvent.OpenExhibit(record.id))
+        if (next.stage == RootOverlayStage.EXHIBIT_DETAIL) {
+            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.72f)
+        }
     }
 
     fun returnFromExhibitDetail(
@@ -435,13 +485,14 @@ fun LifeCameraRoot() {
         if (selectedExhibitId == null) return
         val nowMs = System.nanoTime() / 1_000_000L
         if (!bypassDebounce && !exhibitNavDebounceGuard.tryAcquire(nowMs)) return
-        galleryIndex = SharedElementTransitionContract.resolveReturnDeckIndex(
+        val targetIndex = SharedElementTransitionContract.resolveReturnDeckIndex(
             records = store.memories,
             returningRecordId = returningRecordId,
             fallbackIndex = galleryIndex,
         )
+        dispatchUiEvent(RootUiEvent.SelectDeckIndex(targetIndex))
+        dispatchUiEvent(RootUiEvent.CloseExhibit)
         tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
-        selectedExhibitId = null
     }
 
     // 系统返回键逐级回退：暗房印样抽屉 → PRO_FULLSCREEN → PICO_PORTABLE → 展品详情页飞回展墙
@@ -507,7 +558,7 @@ fun LifeCameraRoot() {
                     MuseumGalleryScreen(
                         memories = store.memories,
                         currentIndex = galleryIndex,
-                        onCurrentIndexChange = { galleryIndex = it },
+                        onCurrentIndexChange = { dispatchUiEvent(RootUiEvent.SelectDeckIndex(it)) },
                         dimAmount = museumDimAmount,
                         tactile = tactile,
                         tiltX = gyroTilt.x,
@@ -587,21 +638,24 @@ fun LifeCameraRoot() {
                         },
                         onTriggerPullUpAlbum = { openAlbumDrawer() },
                         onPullUpDragDelta = { deltaPx ->
-                            if (cameraMode == CameraFormMode.CLOSED && !isPullingDown) {
+                            if (cameraMode == CameraFormMode.CLOSED && !isPullingDown && !rootUiState.isDeveloping) {
                                 val next = (albumDrawerAnim.value - deltaPx / screenHeightPx)
                                     .coerceIn(0f, ContactSheetDrawerPhysics.FULL_SHEET_FRACTION)
                                 scope.launch { albumDrawerAnim.snapTo(next) }
                             }
                         },
                         onPullUpDragEnd = { velocityY ->
-                            if (cameraMode == CameraFormMode.CLOSED && !isPullingDown) {
+                            if (cameraMode == CameraFormMode.CLOSED && !isPullingDown && !rootUiState.isDeveloping) {
                                 val target = ContactSheetDrawerPhysics.resolveSnapFraction(
                                     currentFraction = albumDrawerAnim.value,
                                     velocityYPxPerSec = velocityY,
                                 )
                                 if (target > 0f) {
+                                    dispatchUiEvent(RootUiEvent.OpenDarkroom)
                                     val isExpandedLatch = target >= ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - 0.05f
                                     tactile.playDarkroomDrawerLatch(expanded = isExpandedLatch)
+                                } else {
+                                    dispatchUiEvent(RootUiEvent.CloseDarkroom)
                                 }
                                 scope.launch {
                                     albumDrawerAnim.animateTo(
@@ -642,15 +696,28 @@ fun LifeCameraRoot() {
                         onDeleteRecord = { target ->
                             val remaining = store.memories.filterNot { it.id == target.id }
                             store = store.copy(memories = remaining)
-                            galleryIndex = SharedElementTransitionContract.resolveReturnDeckIndex(
+                            val nextIndex = SharedElementTransitionContract.resolveReturnDeckIndex(
                                 records = remaining,
                                 returningRecordId = target.id,
                                 fallbackIndex = galleryIndex,
                             )
+                            dispatchUiEvent(RootUiEvent.SelectDeckIndex(nextIndex))
+                            dispatchUiEvent(
+                                RootUiEvent.SyncMemoriesCount(
+                                    count = remaining.size,
+                                    existingIds = remaining.map { it.id }.toSet(),
+                                ),
+                            )
                             exhibitNavDebounceGuard.reset()
-                            selectedExhibitId = null
                             scope.launch {
-                                store = repository.deleteMemoryAsync(target.id)
+                                val persisted = repository.deleteMemoryAsync(target.id)
+                                store = persisted
+                                dispatchUiEvent(
+                                    RootUiEvent.SyncMemoriesCount(
+                                        count = persisted.memories.size,
+                                        existingIds = persisted.memories.map { it.id }.toSet(),
+                                    ),
+                                )
                             }
                         },
                         onBack = {
