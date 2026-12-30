@@ -37,6 +37,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.lifecamera.app.data.CameraPreferenceContract
+import com.lifecamera.app.data.CameraSessionInitialState
 import com.lifecamera.app.data.DualPhotoCompositor
 import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.data.StructuredConcurrencyContract
@@ -522,6 +524,44 @@ class CameraHardwareSession(
 
     fun updateViewfinderGridMode(mode: ViewfinderGridMode) {
         viewfinderGridMode = mode
+    }
+
+    /**
+     * 冷启动静默恢复持久化的拨盘偏好（Pro 胶片、构图参考线开关、双摄形态与 PiP 停靠角），
+     * 并强制将瞬时曝光补偿 EV 归零、手动对焦回归 AF，符合 Leica / Halide 专业开机习惯。
+     */
+    fun applyInitialPreferenceState(initialState: CameraSessionInitialState) {
+        val filmIdx = FilmStyle.entries.indexOfFirst {
+            it.code.equals(initialState.proFilmStockId, ignoreCase = true)
+        }
+        styleIndex = if (filmIdx >= 0) filmIdx else 0
+        viewfinderGridMode = if (initialState.proCompositionGridEnabled) {
+            ViewfinderGridMode.RULE_OF_THIRDS
+        } else {
+            ViewfinderGridMode.OFF
+        }
+        dualLayoutShape = DualLayoutShape.entries.firstOrNull {
+            it.name.equals(initialState.dualCameraLayoutName, ignoreCase = true)
+        } ?: DualLayoutShape.SQUIRCLE
+        dualPipAnchor = PipAnchor.entries.firstOrNull {
+            it.name.equals(initialState.dualPipCornerName, ignoreCase = true)
+        } ?: PipAnchor.TOP_END
+        resetTransientSessionControls()
+    }
+
+    /**
+     * 每次重新进入相机时安全复位瞬时参数：曝光补偿归 `0.0 EV`、手动对焦回归自动对焦 `AF`，
+     * 防止上次临时调参导致下次随手拍过曝或失焦。
+     */
+    fun resetTransientSessionControls() {
+        updateExposure(CameraPreferenceContract.DEFAULT_INITIAL_EXPOSURE_INDEX)
+        isManualMode = CameraPreferenceContract.DEFAULT_INITIAL_MANUAL_FOCUS_ENABLED
+        manualFocusNormalized = CameraPreferenceContract.DEFAULT_INITIAL_MANUAL_FOCUS_NORMALIZED
+        manualFocusDiopters = ManualFocusOpticsContract.mapNormalizedToDiopters(
+            normalized = manualFocusNormalized,
+            minFocusDiopters = manualFocusMinDiopters,
+        )
+        clearHardwareManualFocusOverride()
     }
 
     /**
