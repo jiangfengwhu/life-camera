@@ -16,14 +16,14 @@ import kotlin.math.tanh
  * 首页画廊三向手势物理方向锁枚举（对标 `(Not Boring) Vibes` / `Cosmos` / `Retro`）：
  * - `UNDECIDED`：手指移动未越过死区或尚处于夹角滞回灰区，不抢占点击与子控件交互；
  * - `HORIZONTAL_DECK`：水平主导锁定，严格独占 3D 扇形照片卡组切换；
- * - `PULL_DOWN_CAMERA`：向下主导锁定，平滑驱动顶部下拉半屏 Pico / 全屏 Pro 相机；
- * - `PULL_UP_DARKROOM`：向上主导锁定，平滑驱动底部上滑暗房底片库。
+ * - `PULL_DOWN_DARKROOM`：向下主导锁定，平滑驱动顶部下拉暗房底片库；
+ * - `PULL_UP_CAMERA`：向上主导锁定，平滑驱动底部上滑半屏 Pico / 全屏 Pro 相机。
  */
 internal enum class GalleryGestureLock {
     UNDECIDED,
     HORIZONTAL_DECK,
-    PULL_DOWN_CAMERA,
-    PULL_UP_DARKROOM,
+    PULL_DOWN_DARKROOM,
+    PULL_UP_CAMERA,
 }
 
 /**
@@ -31,8 +31,8 @@ internal enum class GalleryGestureLock {
  * - 死区保护：总位移未超过 `touchSlopPx` 时保持 `UNDECIDED`，确保中央画框与底部铜牌短按 100% 灵敏穿透；
  * - 夹角滞回（Angle Hysteresis）：
  *   - 水平主导：`|dx| >= |dy| * 1.18f`（且位于 3D 卡组交互区 `allowHorizontal = true`）锁定 `HORIZONTAL_DECK`；
- *   - 向下主导：`dy > 0` 且 `|dy| > |dx| * 1.25f` 锁定 `PULL_DOWN_CAMERA`；
- *   - 向上主导：`dy < 0` 且 `|dy| > |dx| * 1.25f` 锁定 `PULL_UP_DARKROOM`；
+ *   - 向下主导：`dy > 0` 且 `|dy| > |dx| * 1.25f` 锁定 `PULL_DOWN_DARKROOM`；
+ *   - 向上主导：`dy < 0` 且 `|dy| > |dx| * 1.25f` 锁定 `PULL_UP_CAMERA`；
  * - 锁定不可逆：一旦 `currentLock != UNDECIDED`，同一次手势周期内恒定返回 `currentLock`，绝不中途斜滑串台。
  */
 internal object GalleryGestureArbitrationContract {
@@ -63,10 +63,10 @@ internal object GalleryGestureArbitrationContract {
                 if (allowHorizontal) GalleryGestureLock.HORIZONTAL_DECK else GalleryGestureLock.UNDECIDED
             }
             dy > slop && absDy > absDx * VERTICAL_DOMINANCE_RATIO -> {
-                GalleryGestureLock.PULL_DOWN_CAMERA
+                GalleryGestureLock.PULL_DOWN_DARKROOM
             }
             dy < -slop && absDy > absDx * VERTICAL_DOMINANCE_RATIO -> {
-                GalleryGestureLock.PULL_UP_DARKROOM
+                GalleryGestureLock.PULL_UP_CAMERA
             }
             else -> GalleryGestureLock.UNDECIDED
         }

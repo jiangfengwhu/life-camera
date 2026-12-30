@@ -57,7 +57,7 @@ object CameraWarmupAndHandoffContract {
     /** 预热失败后的默认退避冷却时长（毫秒） */
     const val DEFAULT_PREWARM_BACKOFF_MS: Long = 5_000L
 
-    /** 首页顶部下拉手势意图预触发默认进度阈值（8%） */
+    /** 首页底部上滑开启相机手势意图预触发默认进度阈值（8%） */
     const val DEFAULT_GESTURE_PREWARM_THRESHOLD: Float = 0.08f
 
     /** 切镜光学帘最小稳定保护窗时长（毫秒），过滤半帧拉伸与绿色缓冲闪烁 */
