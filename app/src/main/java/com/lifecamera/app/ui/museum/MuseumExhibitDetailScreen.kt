@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -64,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -982,10 +984,32 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
+    val isDetailWallThermalGuard = !craftRenderBudget.enableGyroParallax
+    val (loupeClampedX, loupeClampedY) = ExhibitLoupeContract.clampOffset(
+        offsetX = loupeOffsetX.value,
+        offsetY = loupeOffsetY.value,
+        scale = loupeScale.value,
+        contentWidth = artworkSizePx.width.toFloat(),
+        contentHeight = artworkSizePx.height.toFloat(),
+    )
+    val loupeOverscrollDistancePx = hypot(
+        loupeOffsetX.value - loupeClampedX,
+        loupeOffsetY.value - loupeClampedY,
+    )
+    val loupeOpticsSpec = ExhibitEditorialMicroCraftContract.computeEditorialLoupeOpticsSpec(
+        zoomScale = loupeScale.value,
+        overscrollDistancePx = loupeOverscrollDistancePx,
+        isThermalGuard = isDetailWallThermalGuard,
+    )
     val curatorialRetreat by animateFloatAsState(
-        targetValue = ExhibitLoupeContract.computeCuratorialChromeRetreat(loupeScale.value),
+        targetValue = loupeOpticsSpec.chromeRetreatProgress,
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
         label = "detail_loupe_curatorial_retreat",
+    )
+    val animatedLoupeVignetteAlpha by animateFloatAsState(
+        targetValue = loupeOpticsSpec.loupeEdgeVignetteAlpha,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 320f),
+        label = "detail_loupe_edge_vignette_alpha",
     )
 
     val matColorSpec = remember { tween<Color>(durationMillis = 420, easing = FastOutSlowInEasing) }
@@ -1070,7 +1094,6 @@ fun MuseumExhibitDetailScreen(
         )
     }
 
-    val isDetailWallThermalGuard = !craftRenderBudget.enableGyroParallax
     val detailWallMaterialSpec = remember(isDetailWallThermalGuard) {
         MuseumWallLightingContract.computeMicroCementWallMaterialSpec(
             isThermalGuard = isDetailWallThermalGuard,
@@ -1145,8 +1168,9 @@ fun MuseumExhibitDetailScreen(
             record.timestampMillis,
             currentMatTheme.frameStyle,
             detailPhotoDimensions,
+            currentExhibitIndex,
         ) {
-            EditorialMagazineLayoutContract.buildEditorialColophonRows(
+            val rawRows = EditorialMagazineLayoutContract.buildEditorialColophonRows(
                 exifSnapshot = exifSnapshot,
                 aspectBadgeLabel = MuseumFrameAspectContract.formatAspectBadgeLabel(detailFittedGeometry.aspectClass),
                 timestampMillis = record.timestampMillis,
@@ -1154,6 +1178,26 @@ fun MuseumExhibitDetailScreen(
                 naturalWidthPx = detailPhotoDimensions?.widthPx ?: 0,
                 naturalHeightPx = detailPhotoDimensions?.heightPx ?: 0,
             )
+            rawRows.map { row ->
+                val formatted = ExhibitEditorialMicroCraftContract.formatEditorialColophonRow(
+                    label = row.label,
+                    technicalTag = row.technicalTag,
+                    rawSegments = listOf(row.value),
+                    exhibitIndexZeroBased = currentExhibitIndex,
+                    fallbackValue = if (row.technicalTag == "OPTICS") {
+                        EditorialMagazineLayoutContract.FALLBACK_OPTICS_VALUE
+                    } else {
+                        row.value
+                    },
+                    maxSegmentsPerLine = if (row.technicalTag == "OPTICS") 2 else 3,
+                )
+                EditorialColophonRow(
+                    label = formatted.label,
+                    value = formatted.value,
+                    technicalTag = formatted.technicalTag,
+                    displayLines = formatted.displayLines,
+                )
+            }
         }
         val editorialQuickStamps = remember(
             record.timestampMillis,
@@ -1248,7 +1292,8 @@ fun MuseumExhibitDetailScreen(
                 onDeleteExhibit = { handleDeleteExhibit() },
                 modifier = Modifier.graphicsLayer {
                     alpha = (1f - curatorialRetreat).coerceIn(0f, 1f)
-                    translationY = -curatorialRetreat * 18.dp.toPx()
+                    translationY = -curatorialRetreat *
+                        ExhibitEditorialMicroCraftContract.MAX_RUNNING_HEAD_RETREAT_DP.dp.toPx()
                 },
             )
 
@@ -1260,7 +1305,8 @@ fun MuseumExhibitDetailScreen(
                         .padding(horizontal = spreadGrid.horizontalMarginDp.dp)
                         .graphicsLayer {
                             alpha = (1f - curatorialRetreat).coerceIn(0f, 1f)
-                            translationY = -curatorialRetreat * 18.dp.toPx()
+                            translationY = -curatorialRetreat *
+                                ExhibitEditorialMicroCraftContract.MAX_RUNNING_HEAD_RETREAT_DP.dp.toPx()
                         },
                 )
             }
@@ -1540,9 +1586,24 @@ fun MuseumExhibitDetailScreen(
                                                 contentWidth = w,
                                                 contentHeight = h,
                                             )
+                                            val (hardX, hardY) = ExhibitLoupeContract.clampOffset(
+                                                offsetX = updated.offsetX,
+                                                offsetY = updated.offsetY,
+                                                scale = updated.scale,
+                                                contentWidth = w,
+                                                contentHeight = h,
+                                            )
+                                            val dampedOverX = ExhibitEditorialMicroCraftContract.computeDampedOverscrollAxis(
+                                                rawOverscrollPx = updated.offsetX - hardX,
+                                                isThermalGuard = isDetailWallThermalGuard,
+                                            )
+                                            val dampedOverY = ExhibitEditorialMicroCraftContract.computeDampedOverscrollAxis(
+                                                rawOverscrollPx = updated.offsetY - hardY,
+                                                isThermalGuard = isDetailWallThermalGuard,
+                                            )
                                             currentS = updated.scale
-                                            currentX = updated.offsetX
-                                            currentY = updated.offsetY
+                                            currentX = hardX + dampedOverX
+                                            currentY = hardY + dampedOverY
                                             event.changes.forEach { it.consume() }
                                             scope.launch {
                                                 loupeScale.snapTo(currentS)
@@ -1569,8 +1630,23 @@ fun MuseumExhibitDetailScreen(
                                                     contentWidth = w,
                                                     contentHeight = h,
                                                 )
-                                                currentX = updated.offsetX
-                                                currentY = updated.offsetY
+                                                val (hardX, hardY) = ExhibitLoupeContract.clampOffset(
+                                                    offsetX = updated.offsetX,
+                                                    offsetY = updated.offsetY,
+                                                    scale = currentS,
+                                                    contentWidth = w,
+                                                    contentHeight = h,
+                                                )
+                                                val dampedOverX = ExhibitEditorialMicroCraftContract.computeDampedOverscrollAxis(
+                                                    rawOverscrollPx = updated.offsetX - hardX,
+                                                    isThermalGuard = isDetailWallThermalGuard,
+                                                )
+                                                val dampedOverY = ExhibitEditorialMicroCraftContract.computeDampedOverscrollAxis(
+                                                    rawOverscrollPx = updated.offsetY - hardY,
+                                                    isThermalGuard = isDetailWallThermalGuard,
+                                                )
+                                                currentX = hardX + dampedOverX
+                                                currentY = hardY + dampedOverY
                                                 event.changes.forEach { it.consume() }
                                                 scope.launch {
                                                     loupeOffsetX.snapTo(currentX)
@@ -1617,7 +1693,8 @@ fun MuseumExhibitDetailScreen(
                             .graphicsLayer {
                                 translationX = spreadParallax.editorialTranslationFraction * safePagerWidthPx
                                 alpha = ((1f - curatorialRetreat) * spreadParallax.editorialAlpha).coerceIn(0f, 1f)
-                                translationY = curatorialRetreat * 32.dp.toPx()
+                                translationY = curatorialRetreat *
+                                    ExhibitEditorialMicroCraftContract.MAX_EDITORIAL_AREA_RETREAT_DP.dp.toPx()
                             },
                     ) {
                         Spacer(modifier = Modifier.height(16.dp))
@@ -1626,6 +1703,7 @@ fun MuseumExhibitDetailScreen(
                         ExhibitFrameMaterialSwatchRow(
                             selectedTheme = currentMatTheme,
                             recommendedTheme = frameMaterialRecommendation.recommendedTheme,
+                            isThermalGuard = isDetailWallThermalGuard,
                             onSelectTheme = { switchMatTheme(it) },
                         )
 
@@ -1637,7 +1715,7 @@ fun MuseumExhibitDetailScreen(
                         Spacer(modifier = Modifier.height(24.dp))
 
                         AsymmetricEditorialSpreadSection(
-                            plateLabel = EditorialMagazineLayoutContract.formatPlateNumber(currentExhibitIndex),
+                            plateLabel = ExhibitEditorialMicroCraftContract.formatPlateLabel(currentExhibitIndex),
                             leftRailWidthDp = spreadGrid.leftRailWidthDp,
                             columnGapDp = spreadGrid.columnGapDp,
                             title = if (isEditing) draftTitle else record.title,
@@ -1703,6 +1781,39 @@ fun MuseumExhibitDetailScreen(
                     }
                 }
             }
+        }
+
+        // 光学放大镜边缘极克制微渐晕（<= 0.14f，drawWithCache 零每帧分配）
+        if (animatedLoupeVignetteAlpha > 0.002f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(16f)
+                    .drawWithCache {
+                        val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                        val radius = (size.maxDimension * 0.68f).coerceAtLeast(1f)
+                        val innerStop = ExhibitEditorialMicroCraftContract.LOUPE_VIGNETTE_INNER_RADIUS_FRACTION
+                        val vignetteBrush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0f to Color.Transparent,
+                                innerStop to Color.Transparent,
+                                1f to EditorialPaperBlack,
+                            ),
+                            center = center,
+                            radius = radius,
+                        )
+                        onDrawBehind {
+                            val clampedVignetteAlpha = animatedLoupeVignetteAlpha.coerceIn(
+                                0f,
+                                ExhibitEditorialMicroCraftContract.MAX_LOUPE_VIGNETTE_ALPHA,
+                            )
+                            drawRect(
+                                brush = vignetteBrush,
+                                alpha = clampedVignetteAlpha,
+                            )
+                        }
+                    },
+            )
         }
 
         // 光学放大镜倍率微标（仅放大检视态物理弹簧浮现，轻点复位 1.0×，等宽数字 tnum）
@@ -2151,6 +2262,7 @@ private fun ExhibitFrameMaterialSwatchRow(
     onSelectTheme: (ExhibitMatTheme) -> Unit,
     modifier: Modifier = Modifier,
     recommendedTheme: ExhibitMatTheme? = null,
+    isThermalGuard: Boolean = false,
 ) {
     val selectedMaterialName = remember(selectedTheme.frameStyle) {
         EditorialMagazineLayoutContract.formatFrameMaterialLabel(selectedTheme.frameStyle.name)
@@ -2170,15 +2282,37 @@ private fun ExhibitFrameMaterialSwatchRow(
                 materialName = materialLabel,
                 isSelected = isSelected,
             )
+            var isPressed by remember(theme.key) { mutableStateOf(false) }
+            val pressProgress by animateFloatAsState(
+                targetValue = if (isPressed) 1f else 0f,
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+                label = "swatch_press_progress_${theme.key}",
+            )
+            val swatchSpec = ExhibitEditorialMicroCraftContract.computeFrameSwatchSelectionSpec(
+                frameStyle = theme.frameStyle,
+                isSelected = isSelected,
+                pressProgress = pressProgress,
+                isRecommended = isRecommended,
+                isThermalGuard = isThermalGuard,
+            )
             val ringAlpha by animateFloatAsState(
-                targetValue = if (isSelected) 0.92f else 0.0f,
+                targetValue = swatchSpec.outerRingAlpha,
                 animationSpec = spring(dampingRatio = 0.82f, stiffness = 400f),
                 label = "swatch_ring_alpha_${theme.key}",
+            )
+            val swatchFillAlpha by animateFloatAsState(
+                targetValue = swatchSpec.swatchFillAlpha,
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+                label = "swatch_fill_alpha_${theme.key}",
             )
 
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .sizeIn(
+                        minWidth = swatchSpec.touchTargetMinDp.dp,
+                        minHeight = swatchSpec.touchTargetMinDp.dp,
+                    )
                     .minimumInteractiveComponentSize()
                     .semantics(mergeDescendants = true) {
                         role = Role.RadioButton
@@ -2191,27 +2325,79 @@ private fun ExhibitFrameMaterialSwatchRow(
                         }
                     }
                     .pointerInput(theme) {
-                        detectTapGestures { onSelectTheme(theme) }
+                        detectTapGestures(
+                            onPress = {
+                                isPressed = true
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    isPressed = false
+                                }
+                            },
+                            onTap = { onSelectTheme(theme) },
+                        )
                     },
             ) {
                 Box(
-                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(22.dp)
-                        .border(
-                            width = 0.5.dp,
-                            color = GalleryCoolMetalRim.copy(alpha = ringAlpha),
-                            shape = CircleShape,
-                        )
-                        .padding(3.dp)
-                        .clip(CircleShape)
-                        .background(theme.swatchColor)
-                        .border(
-                            width = 0.5.dp,
-                            color = Color.White.copy(alpha = if (theme == ExhibitMatTheme.PURE_MINIMAL) 0.24f else 0.16f),
-                            shape = CircleShape,
-                        ),
-                ) {}
+                        .size(swatchSpec.outerDiameterDp.dp)
+                        .graphicsLayer {
+                            scaleX = swatchSpec.pressScale
+                            scaleY = swatchSpec.pressScale
+                        }
+                        .drawWithCache {
+                            val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                            val outerStrokePx = swatchSpec.outerRingStrokeDp.dp.toPx()
+                            val innerStrokePx = swatchSpec.innerHairlineStrokeDp.dp.toPx()
+                            val outerRadius = (size.minDimension * 0.5f - outerStrokePx * 0.5f).coerceAtLeast(1f)
+                            val coreRadius = (swatchSpec.innerCoreDiameterDp.dp.toPx() * 0.5f).coerceAtLeast(1f)
+                            val outerRingColor = Color(swatchSpec.ringAccentArgb)
+                            val outerRingStroke = Stroke(width = outerStrokePx)
+                            val innerHairlineStroke = Stroke(width = innerStrokePx)
+                            val sheenBrush = if (swatchSpec.specularSheenAlpha > 0.001f) {
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = swatchSpec.specularSheenAlpha),
+                                        Color.Transparent,
+                                        outerRingColor.copy(alpha = swatchSpec.specularSheenAlpha * 0.65f),
+                                    ),
+                                    start = Offset.Zero,
+                                    end = Offset(size.width, size.height),
+                                )
+                            } else {
+                                null
+                            }
+                            onDrawBehind {
+                                if (ringAlpha > 0.01f) {
+                                    drawCircle(
+                                        color = outerRingColor.copy(alpha = ringAlpha),
+                                        radius = outerRadius,
+                                        center = center,
+                                        style = outerRingStroke,
+                                    )
+                                    if (sheenBrush != null) {
+                                        drawCircle(
+                                            brush = sheenBrush,
+                                            radius = outerRadius - outerStrokePx * 0.5f,
+                                            center = center,
+                                            style = innerHairlineStroke,
+                                        )
+                                    }
+                                }
+                                drawCircle(
+                                    color = theme.swatchColor.copy(alpha = swatchFillAlpha),
+                                    radius = coreRadius,
+                                    center = center,
+                                )
+                                drawCircle(
+                                    color = Color.White.copy(alpha = swatchSpec.innerHairlineAlpha),
+                                    radius = coreRadius,
+                                    center = center,
+                                    style = innerHairlineStroke,
+                                )
+                            }
+                        },
+                )
                 if (isRecommended) {
                     Box(
                         modifier = Modifier
@@ -2219,7 +2405,7 @@ private fun ExhibitFrameMaterialSwatchRow(
                             .padding(bottom = 5.dp)
                             .size(3.dp)
                             .clip(CircleShape)
-                            .background(recommendedDotColor.copy(alpha = 0.86f)),
+                            .background(recommendedDotColor.copy(alpha = swatchSpec.recommendedDotAlpha)),
                     )
                 }
             }
@@ -2630,7 +2816,8 @@ private fun AsymmetricEditorialSpreadSection(
                 }
             } else {
                 val paragraphs = remember(note) {
-                    EditorialNoteTypographyContract.splitReadingParagraphs(note)
+                    val guardedNote = ExhibitEditorialMicroCraftContract.clampEditorialNoteForSpread(note)
+                    EditorialNoteTypographyContract.splitReadingParagraphs(guardedNote)
                 }
                 val hasNote = paragraphs.isNotEmpty()
                 Column(
