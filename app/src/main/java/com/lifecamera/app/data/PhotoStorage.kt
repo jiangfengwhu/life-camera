@@ -314,57 +314,75 @@ object PhotoStorage {
             )
         }
         val sourceFile = File(sourcePath)
-        val displayName = PhotoExportContract.buildExportDisplayName(
+        val descriptor = MediaStoreExifAndMigrationIntegrityContract.buildExportDescriptor(
             recordId = recordId,
             capturedAtMillis = capturedAtMillis,
+            spec = MediaStoreExportSpec(
+                relativePath = PhotoExportContract.ExportRelativePath,
+                format = MediaStoreExportFormat.JPEG,
+            ),
+            collisionSalt = sourceFile.length().toString(),
         )
         val resolver = context.applicationContext.contentResolver
         val nowSeconds = System.currentTimeMillis() / 1000L
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-            put(MediaStore.Images.Media.MIME_TYPE, PhotoExportContract.ExportMimeType)
-            put(MediaStore.Images.Media.RELATIVE_PATH, PhotoExportContract.ExportRelativePath)
-            put(MediaStore.Images.Media.DATE_ADDED, nowSeconds)
-            put(MediaStore.Images.Media.DATE_MODIFIED, nowSeconds)
-            if (capturedAtMillis > 0L) {
-                put(MediaStore.Images.Media.DATE_TAKEN, capturedAtMillis)
-            }
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
 
-        val insertedUri = runSuspendCatching {
-            resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-        }.getOrNull() ?: return@withContext PhotoExportOutcome.Failed(
-            reason = "mediastore_insert_failed",
-            userMessage = "暂时存不进相册",
+        val publishResult = MediaStoreExifAndMigrationIntegrityContract.executeAtomicPublish(
+            descriptor = descriptor,
+            insertPending = { exportDesc ->
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, exportDesc.displayName)
+                    put(MediaStore.Images.Media.MIME_TYPE, exportDesc.mimeType)
+                    put(MediaStore.Images.Media.RELATIVE_PATH, exportDesc.relativePath)
+                    put(MediaStore.Images.Media.DATE_ADDED, nowSeconds)
+                    put(MediaStore.Images.Media.DATE_MODIFIED, nowSeconds)
+                    exportDesc.dateTakenMillis?.let { takenMs ->
+                        put(MediaStore.Images.Media.DATE_TAKEN, takenMs)
+                    }
+                    put(MediaStore.Images.Media.IS_PENDING, exportDesc.initialPendingFlag)
+                }
+                runSuspendCatching {
+                    resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                }.getOrNull()
+            },
+            writePayloadAndReturnByteCount = { insertedUri ->
+                val outStream = resolver.openOutputStream(insertedUri)
+                    ?: error("无法打开 MediaStore 输出流")
+                outStream.use { output ->
+                    sourceFile.inputStream().use { input ->
+                        val copiedBytes = input.copyTo(output)
+                        output.flush()
+                        copiedBytes
+                    }
+                }
+            },
+            commitClearPending = { insertedUri, committedPendingFlag ->
+                val commitValues = ContentValues().apply {
+                    put(MediaStore.Images.Media.IS_PENDING, committedPendingFlag)
+                }
+                resolver.update(insertedUri, commitValues, null, null)
+            },
+            deletePartialUri = { insertedUri ->
+                runCatching { resolver.delete(insertedUri, null, null) }
+            },
         )
 
-        return@withContext try {
-            val outStream = resolver.openOutputStream(insertedUri)
-                ?: error("无法打开 MediaStore 输出流")
-            outStream.use { output ->
-                sourceFile.inputStream().use { input ->
-                    val copiedBytes = input.copyTo(output)
-                    output.flush()
-                    require(copiedBytes > 0L) { "写入字节数为 0" }
+        return@withContext when (publishResult) {
+            is MediaStoreAtomicPublishResult.Committed -> PhotoExportOutcome.SavedToGallery(
+                displayName = publishResult.descriptor.displayName,
+                relativePath = publishResult.descriptor.relativePath,
+                mediaUri = publishResult.uri.toString(),
+            )
+            is MediaStoreAtomicPublishResult.RolledBack -> {
+                val userMessage = if (publishResult.reason == "mediastore_insert_failed") {
+                    "暂时存不进相册"
+                } else {
+                    "存进相册失败了"
                 }
+                PhotoExportOutcome.Failed(
+                    reason = publishResult.reason,
+                    userMessage = userMessage,
+                )
             }
-            val commitValues = ContentValues().apply {
-                put(MediaStore.Images.Media.IS_PENDING, 0)
-            }
-            resolver.update(insertedUri, commitValues, null, null)
-            PhotoExportOutcome.SavedToGallery(
-                displayName = displayName,
-                relativePath = PhotoExportContract.ExportRelativePath,
-                mediaUri = insertedUri.toString(),
-            )
-        } catch (t: Throwable) {
-            runCatching { resolver.delete(insertedUri, null, null) }
-            StructuredConcurrencyContract.rethrowIfCancellation(t)
-            PhotoExportOutcome.Failed(
-                reason = t.message ?: t.javaClass.simpleName,
-                userMessage = "存进相册失败了",
-            )
         }
     }
 
@@ -549,8 +567,9 @@ object PhotoStorage {
                 ExifInterface.TAG_ORIENTATION,
                 ExifInterface.ORIENTATION_NORMAL,
             ) ?: ExifInterface.ORIENTATION_NORMAL
-            val needsRotationFix = orientation != ExifInterface.ORIENTATION_NORMAL &&
-                orientation != ExifInterface.ORIENTATION_UNDEFINED
+            val needsRotationFix = MediaStoreExifAndMigrationIntegrityContract
+                .resolveExifOrientationTransform(orientation)
+                .needsTransform
             if (!needsRotationFix) return true
 
             val preservedAttributes = readPreservedExifAttributes(file)
@@ -636,19 +655,25 @@ object PhotoStorage {
                 }
             }
 
-            val snapshot = PhotoExifSnapshot(
-                focalLengthMm = PhotoExifContract.formatFocalLength(
-                    rawFocalLength35mm = rawFocal35,
-                    rawFocalLengthMm = rawFocalMm,
-                ),
-                aperture = PhotoExifContract.formatAperture(rawAperture),
-                shutterSpeed = PhotoExifContract.formatShutterSpeed(rawExposureTime),
-                iso = PhotoExifContract.formatIso(rawIso),
-                cameraModel = PhotoExifContract.sanitizeCameraModel(rawModel),
-                resolution = PhotoExifContract.formatResolution(width, height),
-                captureDateTime = PhotoExifContract.sanitizeCaptureDateTime(rawDateTime),
+            val sanitized = MediaStoreExifAndMigrationIntegrityContract.sanitizeOpticalExif(
+                rawFocalLength35mm = rawFocal35,
+                rawFocalLengthMm = rawFocalMm,
+                rawApertureFNumber = rawAperture,
+                rawExposureTimeSeconds = rawExposureTime,
+                rawIso = rawIso,
+                rawCameraModel = rawModel,
+                rawWidthPx = width,
+                rawHeightPx = height,
+                rawCaptureDateTime = rawDateTime,
             )
-            snapshot.takeIf { PhotoExifContract.hasDisplayableContent(it) }
+            val snapshot = sanitized.snapshot.copy(
+                focalLengthMm = sanitized.snapshot.focalLengthMm ?: PhotoExifContract.formatFocalLength(
+                    rawFocalLength35mm = rawFocal35?.takeIf { it >= PhotoExifContract.MIN_REALISTIC_EQUIVALENT_FOCAL_MM.toInt() },
+                    rawFocalLengthMm = rawFocalMm?.takeIf { it >= PhotoExifContract.MIN_REALISTIC_PHYSICAL_FOCAL_MM },
+                ),
+                shutterSpeed = sanitized.snapshot.shutterSpeed ?: PhotoExifContract.formatShutterSpeed(rawExposureTime),
+            )
+            snapshot.takeIf { sanitized.hasDisplayableData && PhotoExifContract.hasDisplayableContent(it) }
         }.getOrNull()
     }
 
@@ -720,8 +745,9 @@ object PhotoStorage {
 
             val currentRatio = upright.width.toFloat() / upright.height.coerceAtLeast(1).toFloat()
             val needsCrop = abs(currentRatio - safeRatio) > 0.002f
-            val needsRotationFix = orientation != ExifInterface.ORIENTATION_NORMAL &&
-                orientation != ExifInterface.ORIENTATION_UNDEFINED
+            val needsRotationFix = MediaStoreExifAndMigrationIntegrityContract
+                .resolveExifOrientationTransform(orientation)
+                .needsTransform
 
             if (!needsCrop && !needsRotationFix && !needsFilmGrade) {
                 if (!upright.isRecycled) upright.recycle()
@@ -1006,21 +1032,14 @@ object PhotoStorage {
     }
 
     private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val transform = MediaStoreExifAndMigrationIntegrityContract.resolveExifOrientationTransform(orientation)
+        if (!transform.needsTransform) return bitmap
         val matrix = Matrix()
-        when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
-            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
-            ExifInterface.ORIENTATION_TRANSPOSE -> {
-                matrix.postRotate(90f)
-                matrix.postScale(-1f, 1f)
-            }
-            ExifInterface.ORIENTATION_TRANSVERSE -> {
-                matrix.postRotate(270f)
-                matrix.postScale(-1f, 1f)
-            }
+        if (transform.rotationDegrees != 0) {
+            matrix.postRotate(transform.rotationDegrees.toFloat())
+        }
+        if (transform.flipHorizontal) {
+            matrix.postScale(-1f, 1f)
         }
         if (matrix.isIdentity) return bitmap
         return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
@@ -1079,11 +1098,12 @@ object PhotoStorage {
 
     private fun parseExifFocalLengthMm(exif: ExifInterface): Int? {
         val eq35 = exif.getAttributeInt(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, 0)
-        if (eq35 in 10..600) return eq35
+            .takeIf { it > 0 }
         val rawFocal = exif.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, -1.0)
-        if (rawFocal > 1.0 && rawFocal <= 600.0) {
-            return rawFocal.roundToInt().coerceIn(12, 600)
-        }
-        return null
+            .takeIf { it.isFinite() && it > 0.0 }
+        return MediaStoreExifAndMigrationIntegrityContract.sanitizeImportedFocalLengthMm(
+            rawFocalLength35mm = eq35,
+            rawFocalLengthMm = rawFocal,
+        )
     }
 }

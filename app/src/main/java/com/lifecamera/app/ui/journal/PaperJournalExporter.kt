@@ -24,6 +24,10 @@ import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import androidx.exifinterface.media.ExifInterface
 import com.lifecamera.app.R
+import com.lifecamera.app.data.MediaStoreAtomicPublishResult
+import com.lifecamera.app.data.MediaStoreExifAndMigrationIntegrityContract
+import com.lifecamera.app.data.MediaStoreExportFormat
+import com.lifecamera.app.data.MediaStoreExportSpec
 import com.lifecamera.app.data.PhotoExportContract
 import com.lifecamera.app.data.PhotoExportOutcome
 import com.lifecamera.app.data.PhotoPersistenceContract
@@ -331,55 +335,86 @@ object PaperJournalExporter {
         jpegQuality: Int,
     ): PhotoExportOutcome = withContext(Dispatchers.IO) {
         coroutineContext.ensureActive()
-        val displayName = PhotoExportContract.buildExportDisplayName(
+        val descriptor = MediaStoreExifAndMigrationIntegrityContract.buildExportDescriptor(
             recordId = "journal_$recordId",
             capturedAtMillis = capturedAtMillis,
+            spec = MediaStoreExportSpec(
+                relativePath = PhotoExportContract.ExportRelativePath,
+                format = MediaStoreExportFormat.JPEG,
+            ),
+            collisionSalt = "${bitmap.width}x${bitmap.height}",
         )
         val resolver = context.contentResolver
         val nowSeconds = System.currentTimeMillis() / 1000L
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-            put(MediaStore.Images.Media.MIME_TYPE, PhotoExportContract.ExportMimeType)
-            put(MediaStore.Images.Media.RELATIVE_PATH, PhotoExportContract.ExportRelativePath)
-            put(MediaStore.Images.Media.DATE_ADDED, nowSeconds)
-            put(MediaStore.Images.Media.DATE_MODIFIED, nowSeconds)
-            if (capturedAtMillis > 0L) {
-                put(MediaStore.Images.Media.DATE_TAKEN, capturedAtMillis)
-            }
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
 
-        val insertedUri = runSuspendCatching {
-            resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-        }.getOrNull() ?: return@withContext PhotoExportOutcome.Failed(
-            reason = "mediastore_insert_failed",
-            userMessage = "暂时存不进相册",
+        val publishResult = MediaStoreExifAndMigrationIntegrityContract.executeAtomicPublish(
+            descriptor = descriptor,
+            insertPending = { exportDesc ->
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, exportDesc.displayName)
+                    put(MediaStore.Images.Media.MIME_TYPE, exportDesc.mimeType)
+                    put(MediaStore.Images.Media.RELATIVE_PATH, exportDesc.relativePath)
+                    put(MediaStore.Images.Media.DATE_ADDED, nowSeconds)
+                    put(MediaStore.Images.Media.DATE_MODIFIED, nowSeconds)
+                    exportDesc.dateTakenMillis?.let { takenMs ->
+                        put(MediaStore.Images.Media.DATE_TAKEN, takenMs)
+                    }
+                    put(MediaStore.Images.Media.IS_PENDING, exportDesc.initialPendingFlag)
+                }
+                runSuspendCatching {
+                    resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                }.getOrNull()
+            },
+            writePayloadAndReturnByteCount = { insertedUri ->
+                val outStream = resolver.openOutputStream(insertedUri)
+                    ?: error("无法打开 MediaStore 输出流")
+                var writtenBytes = 0L
+                val countingStream = object : java.io.FilterOutputStream(outStream) {
+                    override fun write(b: Int) {
+                        out.write(b)
+                        writtenBytes += 1L
+                    }
+
+                    override fun write(b: ByteArray, off: Int, len: Int) {
+                        out.write(b, off, len)
+                        writtenBytes += len.toLong()
+                    }
+                }
+                countingStream.use { output ->
+                    val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(70, 100), output)
+                    output.flush()
+                    require(ok) { "手账 JPEG 编码失败" }
+                }
+                writtenBytes
+            },
+            commitClearPending = { insertedUri, committedPendingFlag ->
+                val commitValues = ContentValues().apply {
+                    put(MediaStore.Images.Media.IS_PENDING, committedPendingFlag)
+                }
+                resolver.update(insertedUri, commitValues, null, null)
+            },
+            deletePartialUri = { insertedUri ->
+                runCatching { resolver.delete(insertedUri, null, null) }
+            },
         )
 
-        return@withContext try {
-            val outStream = resolver.openOutputStream(insertedUri)
-                ?: error("无法打开 MediaStore 输出流")
-            outStream.use { output ->
-                val ok = bitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality.coerceIn(70, 100), output)
-                output.flush()
-                require(ok) { "手账 JPEG 编码失败" }
-            }
-            val commitValues = ContentValues().apply {
-                put(MediaStore.Images.Media.IS_PENDING, 0)
-            }
-            resolver.update(insertedUri, commitValues, null, null)
-            PhotoExportOutcome.SavedToGallery(
-                displayName = displayName,
-                relativePath = PhotoExportContract.ExportRelativePath,
-                mediaUri = insertedUri.toString(),
+        return@withContext when (publishResult) {
+            is MediaStoreAtomicPublishResult.Committed -> PhotoExportOutcome.SavedToGallery(
+                displayName = publishResult.descriptor.displayName,
+                relativePath = publishResult.descriptor.relativePath,
+                mediaUri = publishResult.uri.toString(),
             )
-        } catch (t: Throwable) {
-            runCatching { resolver.delete(insertedUri, null, null) }
-            StructuredConcurrencyContract.rethrowIfCancellation(t)
-            PhotoExportOutcome.Failed(
-                reason = t.message ?: t.javaClass.simpleName,
-                userMessage = "存进相册失败了",
-            )
+            is MediaStoreAtomicPublishResult.RolledBack -> {
+                val userMessage = if (publishResult.reason == "mediastore_insert_failed") {
+                    "暂时存不进相册"
+                } else {
+                    "存进相册失败了"
+                }
+                PhotoExportOutcome.Failed(
+                    reason = publishResult.reason,
+                    userMessage = userMessage,
+                )
+            }
         }
     }
 
@@ -928,26 +963,16 @@ object PaperJournalExporter {
     }
 
     private fun applyExifOrientation(source: Bitmap, orientation: Int): Bitmap {
+        val transform = MediaStoreExifAndMigrationIntegrityContract.resolveExifOrientationTransform(orientation)
+        if (!transform.needsTransform) return source
         val matrix = Matrix()
-        when (orientation) {
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
-                matrix.setRotate(180f)
-                matrix.postScale(-1f, 1f)
-            }
-            ExifInterface.ORIENTATION_TRANSPOSE -> {
-                matrix.setRotate(90f)
-                matrix.postScale(-1f, 1f)
-            }
-            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
-            ExifInterface.ORIENTATION_TRANSVERSE -> {
-                matrix.setRotate(-90f)
-                matrix.postScale(-1f, 1f)
-            }
-            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
-            else -> return source
+        if (transform.rotationDegrees != 0) {
+            matrix.postRotate(transform.rotationDegrees.toFloat())
         }
+        if (transform.flipHorizontal) {
+            matrix.postScale(-1f, 1f)
+        }
+        if (matrix.isIdentity) return source
         return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
     }
 
