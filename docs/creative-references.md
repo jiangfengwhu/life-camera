@@ -163,6 +163,29 @@
 
 ---
 
+## 10. 高级杂志风照片详情页排版基准（Cereal / Kinfolk / MUBI / Cosmos / Apple News+ Editorial Monograph）
+
+针对照片详情页彻底推倒重做，告别普通工具型 App「深灰圆角矩形卡片从上到下堆叠」的沉闷套路，全面对标全球顶级独立摄影画册与高级杂志出版物（Cereal、Kinfolk、MUBI、Cosmos、Apple News+ 杂志跨页）的编辑排印与视觉秩序：
+
+| 标杆出版物 / 应用 | 核心排版与视觉工艺特征 | 本项目落地映射 |
+| --- | --- | --- |
+| **Cereal** | 极简画册留白秩序、`0.5pt` 建筑级细分割线、克制等宽页码索引与大字号衬线体主标题 | 纯 `#010102` 暗黑画册底纸、零圆角卡片、`0.5.dp` 水平建筑分割线与 `FontFamily.Serif` `28.sp` 衬线大标题 |
+| **Kinfolk** | 慷慨呼吸留白、经典左窄副栏 + 右宽正文非对称跨页栅格、静谧高雅的图文节奏 | 非对称杂志栏栅（左侧窄副栏 `PLATE 01` + `2.dp×28.dp` 7 级稀有度竖色标，右侧大衬线标题 + 导语 + 随记） |
+| **MUBI** | 暗色影评/策展级一句话导语排印、克制低饱和图标栏与影院级主视觉焦点隔离 | 顶部极简 Running Head 眉标栏（无灰底块图标）、暖象牙 `#CFCAC0` 策展短评导语与可展开无框 4 维细线指标 |
+| **Cosmos** | 纯黑背景下的画作主视觉绝对焦点、无容器轻盈元信息与顺滑双指放大/左右切页手感 | 画作主图四周慷慨留白 + 极克制微光、主图正下方无容器 Print-Studio 3 枚微圆色票材质条 |
+| **Apple News+ Editorial Monograph** | 强反差衬线/等宽无衬线混排、大写微字距技术栏标签与出版级末尾版权索引表（Colophon） | 底部 2×2 出版级版权页 Colophon（`光学 OPTICS` / `画幅 FORMAT` / `时刻 CAPTURED` / `装裱 MOUNTING`，全 `tnum` 等宽对齐） |
+
+### 6 条可执行硬规范
+
+1. **去卡片化（Zero Generic Rounded Boxes）**：彻底告别「深灰圆角矩形卡片从上到下堆叠」的普通工具 App 模板；全页回归 `#010102` 纯净暗黑画册底纸，仅以 `0.5.dp` 极细建筑分割线（Hairline Rule）与慷慨的留白韵律划分版面；
+2. **大幅呼吸留白与非对称杂志栏栅（Asymmetric Editorial Grid）**：画作主图与文字区之间留出充足呼吸空间，版面采用「左侧窄编号/稀有度色标副栏（占比 `0.18..0.24`）+ 右侧主排印内容栏」的经典画册非对称构图；
+3. **强反差衬线/等宽无衬线混排（High-Contrast Editorial Typography）**：主标题使用优雅大字号衬线体（`FontFamily.Serif`，`26.sp~30.sp`，精致字距与舒展行高），与极克制的等宽数字 `tnum` 页码/版次索引（`PLATE 01`、`NO. 01 / 03`）及大写微字距技术栏标签（`OPTICS`、`FORMAT`、`CAPTURED`、`MOUNTING`）形成鲜明对比；
+4. **印前色票式画框材质微条（Print-Studio Swatch Bar）**：取消笨重的材质卡片容器，在画作主图正下方嵌入极简水平 3 枚材质微圆色票（黑胡桃木 / 阳极黑曜石 / 拉丝青铜），当前选中态仅以一圈纤细金属描边与极简材质名标示；
+5. **无框原地沉浸编辑（Borderless Inline Editorial Editing）**：点击衬线主标题或随记正文即可直接在版面上无框编辑（`BasicTextField` 搭配 `imePadding()`），绝不使用笨重的 `OutlinedTextField` 方框；
+6. **出版级版权页 Colophon 光学铭牌（Editorial Colophon Footer）**：将 EXIF 参数、画幅比例、拍摄时间与装裱材质排布成摄影画册末尾的 2×2 精密版权索引表（`0.5.dp` Hairline Rule 分隔、等宽 `tnum` 数值对齐、WCAG AA/AAA 对比度合规）。
+
+---
+
 ## 增量更新说明
 
 - 后续每轮创意与交互调研如新增标杆参考，请直接按上述分类追加记录至对应表格中。
