@@ -615,6 +615,18 @@ fun MuseumExhibitDetailScreen(
             dragFraction = spreadDragFraction,
         ),
     )
+    val currentRarityForHarmony = record.rating?.resolvedRarity() ?: PhotoRarity.COMMON
+    val frameMaterialRecommendation = remember(currentAuraAccentArgb) {
+        ExhibitFrameHarmonyContract.recommendFrameMaterialForPhoto(currentAuraAccentArgb)
+    }
+    val editorialAccentHarmony = remember(currentRarityForHarmony, resolvedSwipeAuraColor) {
+        ExhibitFrameHarmonyContract.computeEditorialAccentHarmony(
+            rarityPrimaryArgb = currentRarityForHarmony.primaryColor.toArgb(),
+            raritySecondaryArgb = currentRarityForHarmony.secondaryColor.toArgb(),
+            ambientAuraArgb = resolvedSwipeAuraColor.toArgb(),
+            rarityTierIndex = currentRarityForHarmony.tierIndex,
+        )
+    }
 
     val issueProgressTarget = EditorialSpreadMotionContract.computeIssueProgressFraction(
         currentIndex = currentExhibitIndex,
@@ -983,12 +995,13 @@ fun MuseumExhibitDetailScreen(
             )
             .drawBehind {
                 if (curatorialRetreat < 0.88f) {
-                    val ambientAlpha = (0.14f * (1f - curatorialRetreat)).coerceIn(0f, 0.16f)
+                    val ambientAlpha = (editorialAccentHarmony.ambientGlowAlpha * (1f - curatorialRetreat))
+                        .coerceIn(0f, ExhibitFrameHarmonyContract.MAX_EDITORIAL_AMBIENT_ALPHA)
                     val parallaxShiftX = spreadParallax.artworkTranslationFraction * size.width * 0.14f
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                resolvedSwipeAuraColor.copy(alpha = ambientAlpha),
+                                Color(editorialAccentHarmony.ambientGlowArgb).copy(alpha = ambientAlpha),
                                 Color.Transparent,
                             ),
                             center = Offset(size.width * 0.5f + parallaxShiftX, size.height * 0.30f),
@@ -1498,6 +1511,7 @@ fun MuseumExhibitDetailScreen(
                             isSharedTransitionEntering = true,
                             cardRotationYDeg = if (isLoupeZoomed) 0f else spreadParallax.rotationYDeg,
                             enableDynamicLight = craftRenderBudget.enableGyroParallax,
+                            photoAmbientArgb = currentAuraAccentArgb,
                         )
                     }
 
@@ -1514,9 +1528,10 @@ fun MuseumExhibitDetailScreen(
                     ) {
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        // 2B. 印前色票式 3 材质微条（无容器卡片，3 枚微圆色票 + 当前选中材质名）
+                        // 2B. 印前色票式 3 材质微条（无容器卡片，3 枚微圆色票 + 推荐材质 3.dp 暖金微点 + 当前选中材质名）
                         ExhibitFrameMaterialSwatchRow(
                             selectedTheme = currentMatTheme,
+                            recommendedTheme = frameMaterialRecommendation.recommendedTheme,
                             onSelectTheme = { switchMatTheme(it) },
                         )
 
@@ -1534,6 +1549,7 @@ fun MuseumExhibitDetailScreen(
                             title = if (isEditing) draftTitle else record.title,
                             note = if (isEditing) draftNote else record.note,
                             rating = record.rating,
+                            editorialAccentHarmony = editorialAccentHarmony,
                             timeSeconds = timeSeconds,
                             editTarget = editTarget,
                             quickStamps = editorialQuickStamps,
@@ -2018,10 +2034,12 @@ private fun ExhibitFrameMaterialSwatchRow(
     selectedTheme: ExhibitMatTheme,
     onSelectTheme: (ExhibitMatTheme) -> Unit,
     modifier: Modifier = Modifier,
+    recommendedTheme: ExhibitMatTheme? = null,
 ) {
     val selectedMaterialName = remember(selectedTheme.frameStyle) {
         EditorialMagazineLayoutContract.formatFrameMaterialLabel(selectedTheme.frameStyle.name)
     }
+    val recommendedDotColor = remember { Color(ExhibitFrameHarmonyContract.RECOMMENDED_SWATCH_DOT_ARGB) }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -2030,6 +2048,7 @@ private fun ExhibitFrameMaterialSwatchRow(
     ) {
         ExhibitMatTheme.entries.forEach { theme ->
             val isSelected = theme == selectedTheme
+            val isRecommended = theme == recommendedTheme
             val materialLabel = EditorialMagazineLayoutContract.formatFrameMaterialLabel(theme.frameStyle.name)
             val swatchDesc = AccessibilitySemanticsContract.buildFrameSwatchDescription(
                 materialName = materialLabel,
@@ -2077,6 +2096,16 @@ private fun ExhibitFrameMaterialSwatchRow(
                             shape = CircleShape,
                         ),
                 ) {}
+                if (isRecommended) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 5.dp)
+                            .size(3.dp)
+                            .clip(CircleShape)
+                            .background(recommendedDotColor.copy(alpha = 0.86f)),
+                    )
+                }
             }
         }
 
@@ -2119,6 +2148,7 @@ private fun AsymmetricEditorialSpreadSection(
     title: String,
     note: String,
     rating: PhotoRating?,
+    editorialAccentHarmony: EditorialAccentHarmony,
     timeSeconds: Float,
     editTarget: InlineEditTarget,
     quickStamps: List<EditorialQuickStamp>,
@@ -2214,8 +2244,8 @@ private fun AsymmetricEditorialSpreadSection(
                 } else {
                     Brush.verticalGradient(
                         colors = listOf(
-                            rarity.secondaryColor.copy(alpha = 0.92f),
-                            rarity.primaryColor.copy(alpha = 0.72f),
+                            Color(editorialAccentHarmony.rarityBarTopArgb).copy(alpha = 0.92f),
+                            Color(editorialAccentHarmony.rarityBarBottomArgb).copy(alpha = 0.76f),
                         ),
                     )
                 }
