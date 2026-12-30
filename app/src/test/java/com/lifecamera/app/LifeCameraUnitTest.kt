@@ -3729,8 +3729,8 @@ class LifeCameraUnitTest {
         // 5. 画廊空态星海展台契约与红线扫描（零假图、零首次类词、零 /100、零古风词、零 fadeIn/fadeOut/Crossfade）
         val emptyContract = com.lifecamera.app.ui.museum.GalleryEmptyStateContract
         assertEquals(0.5f, emptyContract.FRAME_HAIRLINE_DP, 0.0001f)
-        assertTrue("空态顶部引导应明确提示下拉开启相机", emptyContract.TOP_GUIDE_TEXT.contains("下拉"))
-        assertTrue("空态底部引导应明确提示上滑打开暗房底片库", emptyContract.BOTTOM_GUIDE_TEXT.contains("上滑"))
+        assertTrue("空态顶部引导应明确提示下拉打开暗房底片库", emptyContract.TOP_GUIDE_TEXT.contains("下拉"))
+        assertTrue("空态底部手势条无障碍语义应明确提示上滑开启相机（视觉严格零文字）", emptyContract.BOTTOM_GUIDE_A11Y_DESCRIPTION.contains("上滑"))
 
         val forbiddenEmptyTerms = listOf(
             "第一次", "初次", "首次", "/100",

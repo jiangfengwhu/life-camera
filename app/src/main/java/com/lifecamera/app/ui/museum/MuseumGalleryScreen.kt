@@ -696,7 +696,7 @@ fun MuseumGalleryScreen(
 
         // 顶栏与底栏通过 OverlayChromeAvoidanceContract 独立应用纯 graphicsLayer 避让变换（严禁 fadeIn/fadeOut/Crossfade）：
         // - 顶栏严格受限于 statusBarsPadding 之下（绝不进入系统状态栏与时钟重叠），随相机上滑在 0.08..0.42 区间丝滑收隐；
-        // - 底栏（页码点与「^ 上滑拍一张～」提示条）在暗房抽屉下拉 > 0.08 或相机上滑时平滑隐退，杜绝暗房底缘双横杠叠影。
+        // - 底栏（非文字动态滑动窗微点与纯几何手势微横杠）在暗房抽屉下拉 > 0.08 或相机上滑时平滑隐退，杜绝暗房底缘双横杠叠影。
         val topChromeAvoidance = OverlayChromeAvoidanceContract.computeTopChromeAvoidance(
             cameraRevealProgress = cameraRevealProgress,
             requestedUpwardOffsetYPx = pullDownOffsetYPx,
@@ -933,8 +933,8 @@ fun MuseumGalleryScreen(
                                 slotNaturalDimensions,
                                 slotFallbackAspect,
                             ) {
-                                val belowFrameReserveDp = PhotoRarity.FRAME_BOTTOM_DOT_OFFSET_DP + 4f +
-                                    slotLayout.plaqueGapDp + 64f
+                                // 画框下方彻底零文字，仅预留 10.dp 呼吸间距与 12.dp 极克制非文字稀有度微光点，释放博物馆画框舒展构图空间
+                                val belowFrameReserveDp = PhotoRarity.FRAME_BOTTOM_DOT_OFFSET_DP + 16f
                                 val maxStageFrameWidthDp = (
                                     viewportWidthDp * when (slotLayout.sizeTier) {
                                         ViewportSizeTier.COMPACT -> 0.80f
@@ -978,7 +978,7 @@ fun MuseumGalleryScreen(
                             val dimAlpha = depthSpec.dimAlpha
                             val z = PhotoDeckPhysics.computeZIndex(delta)
                             val cardEdgeAlpha = depthSpec.edgeAlpha
-                            val plaqueAlpha = (1f - absDelta * 1.15f).coerceIn(0f, 1f)
+                            val rarityDotAlpha = (1f - absDelta * 1.15f).coerceIn(0f, 1f)
                             val isDeveloping = record.id == developingRecordId && !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)
                             val isCenterSlot = slotIndex == centerSlot && absDelta < 0.28f
                             val cardAccessibilityDesc = remember(
@@ -1110,57 +1110,13 @@ fun MuseumGalleryScreen(
                                     )
                                 }
 
-                                // 画框外底边正下方 10.dp 居中极克制 7 级稀有度微色点（评分中银灰微呼吸，零弹窗）
+                                // 画框外底边正下方 10.dp 居中仅保留非文字 7 级稀有度极微小光点（零文字、零铭牌、零显影文字胶囊）
                                 Spacer(modifier = Modifier.height(PhotoRarity.FRAME_BOTTOM_DOT_OFFSET_DP.dp))
                                 PhotoRarityMicroDot(
                                     rating = record.rating,
                                     timeSeconds = timeSeconds,
-                                    modifier = Modifier.graphicsLayer { alpha = plaqueAlpha },
+                                    modifier = Modifier.graphicsLayer { alpha = rarityDotAlpha },
                                 )
-                                Spacer(modifier = Modifier.height(slotLayout.plaqueGapDp.dp))
-
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.graphicsLayer {
-                                        alpha = plaqueAlpha
-                                    },
-                                ) {
-                                    val developBadgeVis = if (isDeveloping) {
-                                        (1f - ((developProgress - 0.86f) / 0.14f).coerceIn(0f, 1f))
-                                    } else {
-                                        0f
-                                    }
-                                    val plaqueVis = if (isDeveloping) {
-                                        ((developProgress - 0.82f) / 0.18f).coerceIn(0f, 1f)
-                                    } else {
-                                        1f
-                                    }
-                                    MuseumBrassPlaque(
-                                        record = record,
-                                        tiltX = if (isCenterSlot) tiltX else 0f,
-                                        tiltY = if (isCenterSlot) tiltY else 0f,
-                                        onClick = {
-                                            if (isCenterSlot) {
-                                                onSelectExhibit(record)
-                                            } else {
-                                                animateToSlot(slotIndex)
-                                            }
-                                        },
-                                        modifier = Modifier.graphicsLayer {
-                                            alpha = plaqueVis
-                                            translationY = (1f - plaqueVis) * 6.dp.toPx()
-                                        },
-                                    )
-                                    if (developBadgeVis > 0.005f) {
-                                        DevelopingStarlightBadge(
-                                            progress = developProgress,
-                                            modifier = Modifier.graphicsLayer {
-                                                alpha = developBadgeVis
-                                                translationY = -(1f - developBadgeVis) * 6.dp.toPx()
-                                            },
-                                        )
-                                    }
-                                }
                             }
                         }
                     }
@@ -1211,7 +1167,7 @@ fun MuseumGalleryScreen(
                 }
             }
 
-            // 4. 底部星空玻璃胶片序号胶囊（仅多张照片时显现）+ 相机上滑引导把手（暗房下拉或相机上滑时平滑隐退，杜绝双横杠叠影）
+            // 4. 底部非文字动态滑动窗呼吸微点（仅多张照片时显现）+ 纯几何相机手势微横杠（视觉严格零文字，完整保留 TalkBack 无障碍语义与第 53 轮暗房避让）
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
@@ -1230,14 +1186,19 @@ fun MuseumGalleryScreen(
                     )
                 }
 
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                val bottomBreathOffsetDp = if (memories.isEmpty()) {
+                    GalleryEmptyStateContract.computeBottomGuideOffsetDp(timeSeconds)
+                } else {
+                    0f
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(16.dp))
                         .semantics(mergeDescendants = true) {
                             role = Role.Button
-                            contentDescription = "开启相机，上滑或点击拍照"
+                            contentDescription = GalleryEmptyStateContract.BOTTOM_GUIDE_A11Y_DESCRIPTION
                             onClick(label = "开启相机") {
                                 onTriggerPullDownCamera()
                                 true
@@ -1246,51 +1207,13 @@ fun MuseumGalleryScreen(
                         .pointerInput(Unit) {
                             detectTapGestures { onTriggerPullDownCamera() }
                         }
-                        .padding(horizontal = 28.dp, vertical = 10.dp),
+                        .padding(horizontal = 28.dp, vertical = 14.dp),
                 ) {
-                    val bottomBreathOffsetDp = if (memories.isEmpty()) {
-                        GalleryEmptyStateContract.computeBottomGuideOffsetDp(timeSeconds)
-                    } else {
-                        0f
-                    }
-                    val breathPulse = if (memories.isEmpty()) {
-                        GalleryEmptyStateContract.computeBreathingPulse(timeSeconds)
-                    } else {
-                        0.5f
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .graphicsLayer {
-                                translationY = bottomBreathOffsetDp.dp.toPx()
-                            }
-                            .padding(bottom = 7.dp),
-                    ) {
-                        Canvas(modifier = Modifier.size(width = 6.5.dp, height = 4.dp)) {
-                            val p = Path().apply {
-                                moveTo(0.8.dp.toPx(), size.height - 0.8.dp.toPx())
-                                lineTo(size.width * 0.5f, 0.8.dp.toPx())
-                                lineTo(size.width - 0.8.dp.toPx(), size.height - 0.8.dp.toPx())
-                            }
-                            drawPath(
-                                path = p,
-                                color = Color(0xFFFF6B3D).copy(alpha = if (memories.isEmpty()) 0.62f + 0.30f * breathPulse else 0.82f),
-                                style = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                            )
-                        }
-                        Text(
-                            text = if (memories.isEmpty()) GalleryEmptyStateContract.BOTTOM_GUIDE_TEXT else "上滑拍一张～",
-                            color = ContrastTypographyContract.GalleryTextSecondary.copy(
-                                alpha = if (memories.isEmpty()) ContrastTypographyContract.computeOledBreathAlpha(breathPulse) else 0.90f,
-                            ),
-                            fontFamily = FontFamily.SansSerif,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 10.sp,
-                            letterSpacing = 0.65.sp,
-                        )
-                    }
-                    DarkroomFilmRailHandleVisual()
+                    DarkroomFilmRailHandleVisual(
+                        modifier = Modifier.graphicsLayer {
+                            translationY = bottomBreathOffsetDp.dp.toPx()
+                        },
+                    )
                 }
             }
         }
@@ -2024,63 +1947,6 @@ private fun MuseumTopPullHandle(
 }
 
 /**
- * 显影期间悬浮于画框正下方的轻盈星银微标：`正在显影 ✨`（随显影进度呼吸微亮，完成后无痕退去）。
- */
-@Composable
-private fun DevelopingStarlightBadge(
-    progress: Float,
-    modifier: Modifier = Modifier,
-) {
-    val pillShape = RoundedCornerShape(999.dp)
-    val pulse = sin(progress.coerceIn(0f, 1f) * PI * 2.0).toFloat().let { 0.5f + 0.5f * it }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-        modifier = modifier
-            .clip(pillShape)
-            .drawBehind {
-                val r = size.height * 0.5f
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF16171D).copy(alpha = 0.92f),
-                            Color(0xFF0C0D12).copy(alpha = 0.94f),
-                        ),
-                    ),
-                    cornerRadius = CornerRadius(r, r),
-                )
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color(0xFFCFE4FF).copy(alpha = 0.36f + 0.24f * pulse),
-                            Color(0xFFFFE4A8).copy(alpha = 0.42f + 0.22f * pulse),
-                            Color(0xFFCFE4FF).copy(alpha = 0.36f + 0.24f * pulse),
-                        ),
-                    ),
-                    cornerRadius = CornerRadius(r, r),
-                    style = Stroke(width = 1.dp.toPx()),
-                )
-            }
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-    ) {
-        Canvas(modifier = Modifier.size(6.dp)) {
-            drawCircle(
-                color = Color(0xFFCFE4FF).copy(alpha = 0.65f + 0.35f * pulse),
-                radius = size.minDimension * 0.5f,
-            )
-        }
-        Text(
-            text = "正在显影 ✨",
-            color = ContrastTypographyContract.GalleryTextPrimary,
-            fontFamily = FontFamily.SansSerif,
-            fontWeight = FontWeight.Medium,
-            fontSize = 11.5.sp,
-            letterSpacing = 0.6.sp,
-        )
-    }
-}
-
-/**
  * 星空展厅顶栏副标真实 EXIF 焦段同步与底部垂直呼吸间距契约（支持 JVM 单元测试校验）：
  * - 左上角副标实时绑定当前焦点照片 `stampText` 中的真实 EXIF 焦段（如 `85MM` / `28MM`），无 EXIF 时优雅回退 `35MM`；
  * - 适度抬升 3D 画框舞台并拉开页码胶囊与底部暗房胶片光轨把手之间的垂直留白（`22.dp`，较旧版增加 `14.dp`）。
@@ -2126,7 +1992,7 @@ internal object GalleryEmptyStateContract {
     const val HEADLINE_TEXT: String = "这一帧，留给此刻"
     const val SUBTITLE_TEXT: String = "轻点展框或上滑开启相机"
     const val TOP_GUIDE_TEXT: String = "下拉打开暗房底片库"
-    const val BOTTOM_GUIDE_TEXT: String = "上滑开启相机"
+    const val BOTTOM_GUIDE_A11Y_DESCRIPTION: String = "开启相机，上滑或点击拍照"
     const val STAGE_CODE_LABEL: String = "STARLIGHT GALLERY · 00"
 
     /** 返回画廊空态全部展示文案列表，用于自动化红线扫描。 */
@@ -2135,7 +2001,7 @@ internal object GalleryEmptyStateContract {
         HEADLINE_TEXT,
         SUBTITLE_TEXT,
         TOP_GUIDE_TEXT,
-        BOTTOM_GUIDE_TEXT,
+        BOTTOM_GUIDE_A11Y_DESCRIPTION,
         STAGE_CODE_LABEL,
     )
 
