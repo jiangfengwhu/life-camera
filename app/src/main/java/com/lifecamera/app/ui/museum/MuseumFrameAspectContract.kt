@@ -226,10 +226,14 @@ object MuseumFrameAspectContract {
         sourceMediaUri: String? = null,
     ): Float {
         val normalizedStamp = stampText.trim().uppercase()
-        if (normalizedStamp.contains("PICO") || normalizedStamp.contains("1:1")) {
-            return 1.0f
+        return when {
+            normalizedStamp.contains("16:9") -> MAX_DISPLAY_ASPECT
+            normalizedStamp.contains("4:3") -> 4f / 3f
+            normalizedStamp.contains("3:4") -> 0.75f
+            normalizedStamp.contains("PICO") || normalizedStamp.contains("1:1") -> 1.0f
+            sourceMediaUri.isNullOrBlank() -> DEFAULT_FALLBACK_ASPECT
+            else -> DEFAULT_FALLBACK_ASPECT
         }
-        return if (sourceMediaUri.isNullOrBlank()) DEFAULT_FALLBACK_ASPECT else DEFAULT_FALLBACK_ASPECT
     }
 
     /**

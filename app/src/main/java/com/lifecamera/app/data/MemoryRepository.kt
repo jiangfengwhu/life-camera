@@ -64,6 +64,10 @@ data class AppSettings(
     val dualPipCornerName: String = CameraPreferenceContract.DEFAULT_DUAL_PIP_CORNER_NAME,
     @SerialName("preferred_frame_material")
     val preferredFrameMaterialName: String = CameraPreferenceContract.DEFAULT_FRAME_MATERIAL_NAME,
+    @SerialName("pico_aspect_ratio_id")
+    val picoAspectRatioId: String = CameraPreferenceContract.DEFAULT_PICO_ASPECT_RATIO_ID,
+    @SerialName("pro_aspect_ratio_id")
+    val proAspectRatioId: String = CameraPreferenceContract.DEFAULT_PRO_ASPECT_RATIO_ID,
 ) {
     fun toCameraPreferenceSnapshot(): CameraPreferenceSnapshot = CameraPreferenceSnapshot(
         preferredCameraModeName = preferredCameraModeName,
@@ -72,6 +76,8 @@ data class AppSettings(
         dualCameraLayoutName = dualCameraLayoutName,
         dualPipCornerName = dualPipCornerName,
         preferredFrameMaterialName = preferredFrameMaterialName,
+        picoAspectRatioId = picoAspectRatioId,
+        proAspectRatioId = proAspectRatioId,
     )
 
     fun withCameraPreferences(snapshot: CameraPreferenceSnapshot): AppSettings = copy(
@@ -81,6 +87,8 @@ data class AppSettings(
         dualCameraLayoutName = snapshot.dualCameraLayoutName,
         dualPipCornerName = snapshot.dualPipCornerName,
         preferredFrameMaterialName = snapshot.preferredFrameMaterialName,
+        picoAspectRatioId = snapshot.picoAspectRatioId,
+        proAspectRatioId = snapshot.proAspectRatioId,
     )
 }
 

@@ -497,6 +497,8 @@ object DualPhotoCompositor {
 
         val outFile = PhotoStorage.createCaptureFile(context)
         val tempFile = File(outFile.parentFile ?: outFile.absoluteFile.parentFile, "${outFile.name}.dual.tmp")
+        val finalWidthPx = composed.width
+        val finalHeightPx = composed.height
         val saved = try {
             val compressed = runCatching {
                 tempFile.outputStream().use { out ->
@@ -522,6 +524,12 @@ object DualPhotoCompositor {
             if (!composed.isRecycled) composed.recycle()
         }
 
+        if (saved && finalWidthPx > 0 && finalHeightPx > 0) {
+            PhotoStorage.putCachedPhotoDimensions(
+                photoPath = outFile.absolutePath,
+                dimensions = PhotoNaturalDimensions(widthPx = finalWidthPx, heightPx = finalHeightPx),
+            )
+        }
         return if (saved) outFile else null
     }
 
