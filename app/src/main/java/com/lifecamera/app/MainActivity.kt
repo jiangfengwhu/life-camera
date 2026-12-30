@@ -2,9 +2,11 @@ package com.lifecamera.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -77,6 +79,7 @@ import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.album.DarkroomContactSheetDrawer
 import com.lifecamera.app.ui.camera.CameraFormMode
+import com.lifecamera.app.ui.camera.CameraReleaseTrigger
 import com.lifecamera.app.ui.camera.CameraSurfaceOwner
 import com.lifecamera.app.ui.camera.CameraWarmupAndHandoffContract
 import com.lifecamera.app.ui.camera.DualFormCameraHost
@@ -96,6 +99,7 @@ import com.lifecamera.app.ui.museum.MuseumFrameStyle
 import com.lifecamera.app.ui.museum.MuseumGalleryScreen
 import com.lifecamera.app.ui.museum.MuseumResponsiveLayoutContract
 import com.lifecamera.app.ui.museum.MuseumStorageGuardCapsuleHost
+import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.perf.SystemThermalObserver
 import com.lifecamera.app.ui.state.LifeCameraRootState
 import com.lifecamera.app.ui.state.LifeCameraUiStateContract
@@ -318,11 +322,13 @@ fun LifeCameraRoot() {
                 Lifecycle.Event.ON_PAUSE -> {
                     isAppForeground = false
                     tactile.onPause()
+                    cameraSession.forceImmediateRelease(CameraReleaseTrigger.LIFECYCLE_ON_PAUSE)
                 }
                 Lifecycle.Event.ON_STOP -> {
                     isAppForeground = false
                     thermalObserver.stop()
                     tactile.onPause()
+                    cameraSession.forceImmediateRelease(CameraReleaseTrigger.LIFECYCLE_ON_STOP)
                     commitPendingDeletionNow()
                     flushPendingCameraPreferencesNow()
                 }
@@ -330,22 +336,38 @@ fun LifeCameraRoot() {
                     thermalObserver.dispose()
                     commitPendingDeletionNow()
                     flushPendingCameraPreferencesNow()
-                    cameraSession.releaseCurrentBinding()
+                    cameraSession.forceImmediateRelease(CameraReleaseTrigger.LIFECYCLE_ON_DESTROY)
                     tactile.release()
                 }
                 else -> Unit
             }
         }
+        val lowMemoryCallbacks = object : ComponentCallbacks2 {
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+            @Deprecated("Deprecated in Java")
+            override fun onLowMemory() {
+                cameraSession.forceImmediateRelease(CameraReleaseTrigger.LOW_MEMORY)
+            }
+            @Suppress("DEPRECATION")
+            override fun onTrimMemory(level: Int) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+                    cameraSession.forceImmediateRelease(CameraReleaseTrigger.LOW_MEMORY)
+                }
+            }
+        }
+        val appContext = context.applicationContext ?: context
+        runCatching { appContext.registerComponentCallbacks(lowMemoryCallbacks) }
         lifecycleOwner.lifecycle.addObserver(observer)
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             thermalObserver.start()
         }
         onDispose {
+            runCatching { appContext.unregisterComponentCallbacks(lowMemoryCallbacks) }
             lifecycleOwner.lifecycle.removeObserver(observer)
             thermalObserver.dispose()
             commitPendingDeletionNow()
             flushPendingCameraPreferencesNow()
-            cameraSession.releaseCurrentBinding()
+            cameraSession.forceImmediateRelease(CameraReleaseTrigger.LIFECYCLE_ON_DESTROY)
             tactile.release()
         }
     }
@@ -435,13 +457,25 @@ fun LifeCameraRoot() {
         }
     }
 
-    // 单一共享活 Surface 绑定门控：下拉跟手、PICO 与 PRO 形态切换全程维持 SHARED 令牌
-    LaunchedEffect(cameraMode, isPullingDown) {
+    // 单一共享活 Surface 绑定门控：下拉跟手、PICO 与 PRO 形态切换全程维持 SHARED 令牌；
+    // 退场回画廊时经 CameraReleaseGraceWindowSpec 延迟 320ms 异步释放（首帧零阻塞掉帧），重进即时取消复用，
+    // 后台态或热降级立即 FORCE_IMMEDIATE 瞬时释放。
+    LaunchedEffect(cameraMode, isPullingDown, isAppForeground, craftRenderBudget.tier) {
         val nextOwner = when {
             cameraMode != CameraFormMode.CLOSED || isPullingDown -> CameraSurfaceOwner.SHARED
             else -> CameraSurfaceOwner.NONE
         }
-        cameraSession.updateActiveOwner(nextOwner)
+        val isThermalGuard = craftRenderBudget.tier == CraftRenderTier.THERMAL_GUARD
+        if (isThermalGuard && nextOwner == CameraSurfaceOwner.NONE && cameraSession.hasPendingDeferredRelease) {
+            cameraSession.forceImmediateRelease(CameraReleaseTrigger.THERMAL_GUARD)
+        } else {
+            cameraSession.updateActiveOwner(
+                owner = nextOwner,
+                releaseScope = scope,
+                isAppForeground = isAppForeground,
+                isThermalGuard = isThermalGuard,
+            )
+        }
     }
 
     // 启动后在 Dispatchers.IO 原子加载/自愈索引，并后台静默补齐老数据（rating == null）的照片评级，绝不阻塞首帧
