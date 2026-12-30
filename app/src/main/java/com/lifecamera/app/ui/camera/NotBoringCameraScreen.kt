@@ -511,7 +511,7 @@ internal fun ProAmberVerticalExposureWheel(
     val scope = rememberCoroutineScope()
     val wheelAngleAnim = remember { Animatable(0f) }
     val activeGlowAnim = remember { Animatable(0.36f) }
-    var lastDetentIndex by remember { mutableIntStateOf(0) }
+    var lastSettledAngleRad by remember { mutableFloatStateOf(0f) }
     var lastAmberDetentTriggerMs by remember { mutableLongStateOf(Long.MIN_VALUE) }
     var instantAngularVelDegPerSec by remember { mutableFloatStateOf(0f) }
     val hapticEvaluator = remember { DialDetentHapticEvaluator() }
@@ -524,19 +524,20 @@ internal fun ProAmberVerticalExposureWheel(
         velocityNormalized: Float = 0.30f,
         angularVelocityDegPerSec: Float = instantAngularVelDegPerSec,
     ) {
-        val nextIdx = CameraMotionTokens.wheelAngleToDetentIndex(
-            angleRad = angleRad,
-            detentStepRad = CameraMotionTokens.AMBER_WHEEL_DETENT_RAD,
+        val prevExposureIdx = currentExposureIndexProvider()
+        val stepEv = ProFilmLutToneMappingAndExposureGuardContract.DEFAULT_EV_STEP_SIZE
+        // 向上滑（angleRad 减小）增加曝光，向下滑（angleRad 增大）降低曝光，经 1/3 EV 滞回死区防边界抖动
+        val continuousStepDelta = -(angleRad - lastSettledAngleRad) / CameraMotionTokens.AMBER_WHEEL_DETENT_RAD
+        val microStep = ProFilmLutToneMappingAndExposureGuardContract.quantizeExposureStep(
+            continuousEv = (prevExposureIdx + continuousStepDelta) * stepEv,
+            previousStepIndex = prevExposureIdx,
         )
-        if (nextIdx != lastDetentIndex) {
-            val delta = nextIdx - lastDetentIndex
-            lastDetentIndex = nextIdx
-            // 向上滑增加曝光，向下滑降低曝光
-            val step = if (delta < 0) 1 else -1
-            val prevExposureIdx = currentExposureIndexProvider()
+        if (microStep.didStepChange) {
+            val step = if (microStep.stepIndex > prevExposureIdx) 1 else -1
+            lastSettledAngleRad -= step * CameraMotionTokens.AMBER_WHEEL_DETENT_RAD
             if (onStepExposure(step)) {
                 val nextExposureIdx = currentExposureIndexProvider()
-                val nextEv = nextExposureIdx * ExposureCompensationContract.DEFAULT_HARDWARE_RANGE.stepEv
+                val nextEv = microStep.evValue
                 val evSnap = ProOpticalDialAndHapticsContract.computeEvMagneticSnap(rawEv = nextEv)
                 val nowMs = android.os.SystemClock.elapsedRealtime()
                 val phaseError = ProMechanicalShutterAndDialContract.computeDetentPhaseError(
@@ -553,9 +554,10 @@ internal fun ProAmberVerticalExposureWheel(
                     snap = evSnap,
                     nowMs = nowMs,
                     velocityNormalized = velocityNormalized,
-                    isMajorDetent = nextExposureIdx % 3 == 0,
+                    isMajorDetent = microStep.isMajorStop,
                 )
-                if (decision.kind == DialDetentHapticKind.ZERO_CENTER_DOUBLE_CLICK ||
+                if (microStep.didCrossZeroDetent ||
+                    decision.kind == DialDetentHapticKind.ZERO_CENTER_DOUBLE_CLICK ||
                     ExposureCompensationContract.didHitZeroDetent(prevExposureIdx, nextExposureIdx)
                 ) {
                     // 跨过 0.0 EV 中心机械磁吸零点：清脆双击微触觉确认，便于盲操精准回零
@@ -2484,34 +2486,42 @@ internal fun ProManualFocusGearOverlay(
                                     dragAngle = (dragAngle + delta).coerceIn(0f, maxSpan)
                                     val nextAngle = dragAngle
                                     scope.launch { ringAngleAnim.snapTo(nextAngle) }
-                                    val norm = CameraMotionTokens.focusAngleToDistanceNormalized(nextAngle)
-                                    val normDelta = norm - prevNorm
-                                    prevNorm = norm
-                                    val nextTelemetry = ManualFocusOpticsContract.resolveFocusTelemetry(
-                                        normalized = norm,
+                                    val rawNorm = CameraMotionTokens.focusAngleToDistanceNormalized(nextAngle)
+                                    val focusStep = ProFilmLutToneMappingAndExposureGuardContract.quantizeFocusDistance(
+                                        rawNormalized = rawNorm,
+                                        previousNormalized = prevNorm,
                                         minFocusDiopters = minFocusDiopters,
                                     )
-                                    currentTelemetry = nextTelemetry
-                                    distanceLabel = nextTelemetry.displayLabel.ifBlank {
-                                        FocusOpticalScaleContract.formatDistanceLabel(norm)
-                                    }
-                                    onFocusNormalizedChanged(norm)
-                                    latestOnFocusDragStateChanged(true, normDelta)
-
-                                    if (ManualFocusOpticsContract.didCrossMechanicalDetent(prevTelemetry, nextTelemetry)) {
-                                        tactile.playMagneticCornerSnap()
-                                    } else {
-                                        val toothIdx = (nextAngle / (2.0 * PI / 24.0)).roundToInt()
-                                        if (toothIdx != lastToothIndex) {
-                                            lastToothIndex = toothIdx
-                                            val focusVelNorm = TactileAcousticContract.normalizeDragVelocity(
-                                                velocityMagnitude = delta * 60f,
-                                                referenceMax = 12f,
-                                            )
-                                            tactile.playKnurledWheelTick(focusVelNorm)
+                                    val norm = focusStep.quantizedNormalized
+                                    val normDelta = norm - prevNorm
+                                    if (focusStep.didStepChange) {
+                                        prevNorm = norm
+                                        val nextTelemetry = ManualFocusOpticsContract.resolveFocusTelemetry(
+                                            normalized = norm,
+                                            minFocusDiopters = minFocusDiopters,
+                                        )
+                                        currentTelemetry = nextTelemetry
+                                        distanceLabel = focusStep.displayLabel.ifBlank {
+                                            FocusOpticalScaleContract.formatDistanceLabel(norm)
                                         }
+                                        onFocusNormalizedChanged(norm)
+                                        latestOnFocusDragStateChanged(true, normDelta)
+
+                                        if (ManualFocusOpticsContract.didCrossMechanicalDetent(prevTelemetry, nextTelemetry)) {
+                                            tactile.playMagneticCornerSnap()
+                                        } else {
+                                            val toothIdx = (nextAngle / (2.0 * PI / 24.0)).roundToInt()
+                                            if (toothIdx != lastToothIndex) {
+                                                lastToothIndex = toothIdx
+                                                val focusVelNorm = TactileAcousticContract.normalizeDragVelocity(
+                                                    velocityMagnitude = delta * 60f,
+                                                    referenceMax = 12f,
+                                                )
+                                                tactile.playKnurledWheelTick(focusVelNorm)
+                                            }
+                                        }
+                                        prevTelemetry = nextTelemetry
                                     }
-                                    prevTelemetry = nextTelemetry
                                 }
                             }
                         } finally {
