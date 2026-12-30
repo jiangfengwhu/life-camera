@@ -75,6 +75,7 @@ import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.PhotoRating
 import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.MuseumFramePbrShader
+import com.lifecamera.app.shaders.MuseumFrameWallShadowShader
 import com.lifecamera.app.shaders.PaperFiberShader
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import com.lifecamera.app.ui.motion.SharedElementTransitionContract
@@ -341,10 +342,14 @@ fun MuseumArtworkFrame(
         Modifier
     }
 
-    // 物理 PBR 3D 实木/金属画框着色器（API 33+ 启用 AGSL RuntimeShader，低版本安全回退矢量框体）
+    // 物理 PBR 3D 实木/金属画框着色器与三级物理墙面投影着色器（API 33+ 启用 AGSL RuntimeShader，低版本安全回退）
     val framePbrShader = remember { MuseumFramePbrShader.createRuntimeShaderOrNull() }
     val framePbrBrush = remember(framePbrShader) {
         framePbrShader?.let { ShaderBrush(it) }
+    }
+    val wallShadowShader = remember { MuseumFrameWallShadowShader.createRuntimeShaderOrNull() }
+    val wallShadowBrush = remember(wallShadowShader) {
+        wallShadowShader?.let { ShaderBrush(it) }
     }
 
     // 轻量 AGSL 无酸棉纸纤维着色器 + 纯净像素针瀑布入框显影着色器（统一 API 33 安全回退与零每帧重编译缓存）
@@ -463,12 +468,27 @@ fun MuseumArtworkFrame(
         cardRotationYDeg = cardRotationYDeg,
         enableDynamicLight = enableDynamicLight,
     )
+    val physicalShadowSpec = MuseumFramePhysicalShadowContract.computePhysicalWallShadowSpec(
+        gyroTiltX = tiltX,
+        gyroTiltY = tiltY,
+        deckTiltDegrees = cardRotationYDeg,
+        deckSlotOffset = deckSlotOffset,
+        enableDynamicLight = enableDynamicLight,
+    )
+    val matRabbetShadowSpec = MuseumFramePhysicalShadowContract.computeMatRabbetShadowSpec(
+        lightX = coupledLight.lightX,
+        lightY = coupledLight.lightY,
+        enableDynamicLight = enableDynamicLight,
+    )
     val spotlightFocusSpec = MuseumArchitectureCraftContract.computeGalleryWallSpotlightFocus(
         photoAspectRatio = frameAspectRatio,
         slotOffset = deckSlotOffset,
     )
     val latestMatBevelLighting by rememberUpdatedState(matBevelLighting)
     val latestWallShadowSpec by rememberUpdatedState(wallShadowSpec)
+    val latestPhysicalShadowSpec by rememberUpdatedState(physicalShadowSpec)
+    val latestMatRabbetShadowSpec by rememberUpdatedState(matRabbetShadowSpec)
+    val latestGlassGlintSpec by rememberUpdatedState(glassGlintSpec)
     val latestSpotlightFocusSpec by rememberUpdatedState(spotlightFocusSpec)
     val effectiveLightX = coupledLight.lightX
     val effectiveLightY = coupledLight.lightY
@@ -534,73 +554,125 @@ fun MuseumArtworkFrame(
                 val cachedRarityGlowCorner = CornerRadius(24.dp.toPx(), 24.dp.toPx())
 
                 onDrawBehind {
-                    val shadowSpec = latestWallShadowSpec
-                    val focusDepthSpec = latestSpotlightFocusSpec
-                    val castShiftX = shadowSpec.castOffsetXDp.dp.toPx()
-                    val castShiftY = shadowSpec.castOffsetYDp.dp.toPx()
-                    val castSpreadX = (shadowSpec.castSpreadXDp * focusDepthSpec.sideCardCastSpreadMultiplier).dp.toPx()
-                    val castSpreadY = (shadowSpec.castSpreadYDp * focusDepthSpec.sideCardCastSpreadMultiplier).dp.toPx()
-                    val aoShiftX = shadowSpec.aoOffsetXDp.dp.toPx()
-                    val aoShiftY = shadowSpec.aoOffsetYDp.dp.toPx()
-                    val aoSpread = (shadowSpec.aoSpreadDp * (1f + (focusDepthSpec.sideCardCastSpreadMultiplier - 1f) * 0.45f)).dp.toPx()
-                    val aoCornerPx = shadowSpec.aoCornerRadiusDp.dp.toPx()
-                    val castCornerBasePx = shadowSpec.castCornerRadiusDp.dp.toPx()
-                    val effectiveAoAlpha = (shadowSpec.aoAlpha * focusDepthSpec.sideCardAoAttenuation).coerceIn(0f, 1f)
-                    val effectiveCastAlpha = (shadowSpec.castAlpha * focusDepthSpec.sideCardCastAlphaAttenuation).coerceIn(0f, 1f)
+                    val physShadow = latestPhysicalShadowSpec
+                    if (wallShadowShader != null && wallShadowBrush != null) {
+                        // 第 76 轮三级真实物理墙面投影 AGSL 路径（接触 AO + 顶光梯形定向本影 + 微水泥粗糙度调制冷炭半影）
+                        val padH = physShadow.canvasPadHorizontalDp.dp.toPx()
+                        val padTop = physShadow.canvasPadTopDp.dp.toPx()
+                        val padBottom = physShadow.canvasPadBottomDp.dp.toPx()
+                        val shadowCanvasW = (w + padH * 2f).coerceAtLeast(1f)
+                        val shadowCanvasH = (h + padTop + padBottom).coerceAtLeast(1f)
 
-                    // 1A. 随顶部轨道射灯与陀螺仪倾角偏移的大范围椭圆柔焦投射影（0.94f 处完全透明，退远侧卡自然柔化衰减）
-                    val ambientCx = w * 0.5f + castShiftX * 0.78f
-                    val ambientCy = h * 0.55f + castShiftY * 0.92f
-                    withTransform({
-                        translate(left = ambientCx, top = ambientCy)
-                        scale(
-                            scaleX = focusDepthSpec.sideCardCastSpreadMultiplier,
-                            scaleY = ambientScaleY * focusDepthSpec.sideCardCastSpreadMultiplier,
-                            pivot = Offset.Zero,
+                        wallShadowShader.setFloatUniform("uCanvasSize", shadowCanvasW, shadowCanvasH)
+                        wallShadowShader.setFloatUniform("uFrameOrigin", padH, padTop)
+                        wallShadowShader.setFloatUniform("uFrameSize", w.coerceAtLeast(2f), h.coerceAtLeast(2f))
+                        wallShadowShader.setFloatUniform(
+                            "uContactAoParams",
+                            physShadow.contactAoOffsetXDp.dp.toPx(),
+                            physShadow.contactAoOffsetYDp.dp.toPx(),
+                            physShadow.contactAoSpreadDp.dp.toPx(),
+                            physShadow.contactAoAlpha,
                         )
-                    }) {
-                        drawCircle(
-                            brush = cachedAmbientBrush,
-                            radius = ambientRx,
-                            center = Offset.Zero,
-                            alpha = focusDepthSpec.sideCardCastAlphaAttenuation,
+                        wallShadowShader.setFloatUniform(
+                            "uUmbraParams",
+                            physShadow.umbraOffsetXDp.dp.toPx(),
+                            physShadow.umbraOffsetYDp.dp.toPx(),
+                            physShadow.umbraBlurDp.dp.toPx(),
+                            physShadow.umbraAlpha,
                         )
-                    }
+                        wallShadowShader.setFloatUniform(
+                            "uPenumbraParams",
+                            physShadow.penumbraOffsetXDp.dp.toPx(),
+                            physShadow.penumbraOffsetYDp.dp.toPx(),
+                            physShadow.penumbraBlurDp.dp.toPx(),
+                            physShadow.penumbraAlpha,
+                        )
+                        wallShadowShader.setFloatUniform(
+                            "uShadowMeta",
+                            physShadow.contactTopEdgeRatio,
+                            physShadow.trapezoidPerspectiveSpread,
+                            physShadow.wallRoughnessModulation,
+                            if (physShadow.isThermalGuard) 1f else 0f,
+                        )
+                        wallShadowShader.setFloatUniform(
+                            "uCoolShadowColor",
+                            physShadow.coolShadowRed,
+                            physShadow.coolShadowGreen,
+                            physShadow.coolShadowBlue,
+                        )
+                        translate(left = -padH, top = -padTop) {
+                            drawRect(
+                                brush = wallShadowBrush,
+                                size = Size(shadowCanvasW, shadowCanvasH),
+                            )
+                        }
+                    } else {
+                        // API 33 以下安全回退：多层偏冷深炭物理投影
+                        val shadowSpec = latestWallShadowSpec
+                        val focusDepthSpec = latestSpotlightFocusSpec
+                        val castShiftX = shadowSpec.castOffsetXDp.dp.toPx()
+                        val castShiftY = shadowSpec.castOffsetYDp.dp.toPx()
+                        val castSpreadX = (shadowSpec.castSpreadXDp * focusDepthSpec.sideCardCastSpreadMultiplier).dp.toPx()
+                        val castSpreadY = (shadowSpec.castSpreadYDp * focusDepthSpec.sideCardCastSpreadMultiplier).dp.toPx()
+                        val aoShiftX = shadowSpec.aoOffsetXDp.dp.toPx()
+                        val aoShiftY = shadowSpec.aoOffsetYDp.dp.toPx()
+                        val aoSpread = (shadowSpec.aoSpreadDp * (1f + (focusDepthSpec.sideCardCastSpreadMultiplier - 1f) * 0.45f)).dp.toPx()
+                        val aoCornerPx = shadowSpec.aoCornerRadiusDp.dp.toPx()
+                        val castCornerBasePx = shadowSpec.castCornerRadiusDp.dp.toPx()
+                        val effectiveAoAlpha = (shadowSpec.aoAlpha * focusDepthSpec.sideCardAoAttenuation).coerceIn(0f, 1f)
+                        val effectiveCastAlpha = (shadowSpec.castAlpha * focusDepthSpec.sideCardCastAlphaAttenuation).coerceIn(0f, 1f)
 
-                    // 1B. 多层次二次平滑衰减的顶部射灯向下柔焦投射影（呈现真实美术馆挂画墙面投影）
-                    val softLayers = shadowSpec.castSoftLayers.coerceAtLeast(1)
-                    val layerAlphaScale = (effectiveCastAlpha / 0.34f).coerceIn(0.35f, 1.35f)
-                    for (layer in softLayers downTo 1) {
-                        val t = layer / softLayers.toFloat()
-                        val spreadX = t * castSpreadX
-                        val spreadY = t * castSpreadY
-                        val falloff = (1f - t) * (1f - t)
-                        val alpha = ((0.014f + falloff * 0.115f) * layerAlphaScale).coerceIn(0f, 0.16f)
-                        val corner = castCornerBasePx * (0.5f + t * 1.35f)
+                        val ambientCx = w * 0.5f + castShiftX * 0.78f
+                        val ambientCy = h * 0.55f + castShiftY * 0.92f
+                        withTransform({
+                            translate(left = ambientCx, top = ambientCy)
+                            scale(
+                                scaleX = focusDepthSpec.sideCardCastSpreadMultiplier,
+                                scaleY = ambientScaleY * focusDepthSpec.sideCardCastSpreadMultiplier,
+                                pivot = Offset.Zero,
+                            )
+                        }) {
+                            drawCircle(
+                                brush = cachedAmbientBrush,
+                                radius = ambientRx,
+                                center = Offset.Zero,
+                                alpha = focusDepthSpec.sideCardCastAlphaAttenuation,
+                            )
+                        }
+
+                        val softLayers = shadowSpec.castSoftLayers.coerceAtLeast(1)
+                        val layerAlphaScale = (effectiveCastAlpha / 0.34f).coerceIn(0.35f, 1.35f)
+                        for (layer in softLayers downTo 1) {
+                            val t = layer / softLayers.toFloat()
+                            val spreadX = t * castSpreadX
+                            val spreadY = t * castSpreadY
+                            val falloff = (1f - t) * (1f - t)
+                            val alpha = ((0.014f + falloff * 0.115f) * layerAlphaScale).coerceIn(0f, 0.16f)
+                            val corner = castCornerBasePx * (0.5f + t * 1.35f)
+                            drawRoundRect(
+                                color = cachedCastBaseColor.copy(alpha = alpha),
+                                topLeft = Offset(
+                                    x = castShiftX * t - spreadX * 0.42f,
+                                    y = castShiftY * t - spreadY * 0.12f,
+                                ),
+                                size = Size(w + spreadX * 0.84f, h + spreadY * 0.60f),
+                                cornerRadius = CornerRadius(corner, corner),
+                            )
+                        }
+
                         drawRoundRect(
-                            color = cachedCastBaseColor.copy(alpha = alpha),
+                            color = cachedAoColor.copy(alpha = effectiveAoAlpha),
                             topLeft = Offset(
-                                x = castShiftX * t - spreadX * 0.42f,
-                                y = castShiftY * t - spreadY * 0.12f,
+                                x = aoShiftX - aoSpread * 0.46f,
+                                y = aoShiftY - aoSpread * 0.22f,
                             ),
-                            size = Size(w + spreadX * 0.84f, h + spreadY * 0.60f),
-                            cornerRadius = CornerRadius(corner, corner),
+                            size = Size(
+                                width = w + aoSpread * 0.96f,
+                                height = h + aoSpread * 0.92f,
+                            ),
+                            cornerRadius = CornerRadius(aoCornerPx, aoCornerPx),
                         )
                     }
-
-                    // 1C. 紧贴画框四边与底缘的深邃短距贴墙 AO 接触影（消除任何“悬空感”，退远侧卡平滑柔和衰减）
-                    drawRoundRect(
-                        color = cachedAoColor.copy(alpha = effectiveAoAlpha),
-                        topLeft = Offset(
-                            x = aoShiftX - aoSpread * 0.46f,
-                            y = aoShiftY - aoSpread * 0.22f,
-                        ),
-                        size = Size(
-                            width = w + aoSpread * 0.96f,
-                            height = h + aoSpread * 0.92f,
-                        ),
-                        cornerRadius = CornerRadius(aoCornerPx, aoCornerPx),
-                    )
 
                     // 2A. 实体 3D 外框厚度立面（右侧与底侧物理厚边挤压，随耦合主光与陀螺仪微调透视露边，复用 Path 零每帧分配）
                     val extrudeRight = (3.6f - effectiveLightX * 1.1f).coerceIn(2.0f, 5.2f).dp.toPx()
@@ -1073,26 +1145,53 @@ fun MuseumArtworkFrame(
                         lineTo(innerR, innerT)
                         close()
                     }
+                    val cornerStrokePx = 0.55.dp.toPx()
+                    val bevelWarmHighlight = Color(0xFFFFF8EC) // 3600K 暖白掠射光映照无酸棉纸切芯
+                    val bevelBacklitShade = Color(0xFF282522)  // 顶部朝下背光斜切面微暗影
                     onDrawBehind {
                         val bevelLight = latestMatBevelLighting
+                        val rabbetSpec = latestMatRabbetShadowSpec
                         val adaptiveCoreHighlight = latestBevelCoreHighlight
                         val adaptiveCoreShadow = latestBevelCoreShadow
+
+                        // 顶部 45° 斜切面（朝下背离顶部 3600K 射灯 → 背光微暗面，形成真实立体凹槽感）
                         drawPath(
                             path = topCorePath,
-                            color = adaptiveCoreHighlight.copy(alpha = bevelLight.topHighlightAlpha),
+                            color = adaptiveCoreShadow.copy(alpha = (bevelLight.topHighlightAlpha * 0.24f).coerceIn(0.08f, 0.24f)),
                         )
+                        drawPath(
+                            path = topCorePath,
+                            color = bevelBacklitShade.copy(alpha = rabbetSpec.topBevelShadeAlpha),
+                        )
+
+                        // 左/右 45° 斜切面（随顶光水平偏移微调棉纸受光层次）
                         drawPath(
                             path = leftCorePath,
-                            color = adaptiveCoreHighlight.copy(alpha = bevelLight.leftHighlightAlpha),
-                        )
-                        drawPath(
-                            path = bottomCorePath,
-                            color = adaptiveCoreShadow.copy(alpha = bevelLight.bottomShadowAlpha),
+                            color = adaptiveCoreHighlight.copy(alpha = rabbetSpec.leftBevelLightAlpha * 0.62f),
                         )
                         drawPath(
                             path = rightCorePath,
-                            color = adaptiveCoreShadow.copy(alpha = bevelLight.rightShadowAlpha),
+                            color = adaptiveCoreHighlight.copy(alpha = rabbetSpec.rightBevelLightAlpha * 0.72f),
                         )
+
+                        // 底部 45° 斜切面（朝上直迎顶部 3600K 轨道射灯 → 捕获暖白掠射高光，露出无酸棉纸切芯微亮边）
+                        drawPath(
+                            path = bottomCorePath,
+                            color = bevelWarmHighlight.copy(alpha = rabbetSpec.bottomBevelHighlightAlpha),
+                        )
+                        drawLine(
+                            color = Color(0xFFFFFBF2).copy(alpha = (rabbetSpec.bottomBevelHighlightAlpha * 0.85f).coerceIn(0f, 0.92f)),
+                            start = Offset(innerL, innerB),
+                            end = Offset(innerR, innerB),
+                            strokeWidth = cornerStrokePx,
+                        )
+
+                        // 四角 45° 斜切拼角微棱线，强化无酸棉纸切口立体边界
+                        val cornerColor = Color(0xFF1A1816).copy(alpha = 0.22f)
+                        drawLine(cornerColor, Offset(outerL, outerT), Offset(innerL, innerT), cornerStrokePx)
+                        drawLine(cornerColor, Offset(outerR, outerT), Offset(innerR, innerT), cornerStrokePx)
+                        drawLine(cornerColor, Offset(outerL, outerB), Offset(innerL, innerB), cornerStrokePx)
+                        drawLine(cornerColor, Offset(outerR, outerB), Offset(innerR, innerB), cornerStrokePx)
                     }
                 },
         )
@@ -1155,127 +1254,200 @@ fun MuseumArtworkFrame(
                 EmptyLinenCanvas(modifier = Modifier.fillMaxSize())
             }
 
-            // 卡纸投射至照片的内嵌景深微影 + 防眩光博物馆光学玻璃覆膜
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                // 内窗顶部与左侧深陷投影（卡纸厚度真实压在照片之上）
-                val topPhotoShadowPx = 6.0.dp.toPx()
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.00f to Color.Black.copy(alpha = 0.32f),
-                            0.38f to Color.Black.copy(alpha = 0.12f),
-                            1.00f to Color.Transparent,
-                        ),
-                        startY = 0f,
-                        endY = topPhotoShadowPx,
-                    ),
-                    size = Size(size.width, topPhotoShadowPx),
-                )
-                val leftPhotoShadowPx = 4.0.dp.toPx()
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colorStops = arrayOf(
-                            0.00f to Color.Black.copy(alpha = 0.22f),
-                            0.45f to Color.Black.copy(alpha = 0.08f),
-                            1.00f to Color.Transparent,
-                        ),
-                        startX = 0f,
-                        endX = leftPhotoShadowPx,
-                    ),
-                    size = Size(leftPhotoShadowPx, size.height),
-                )
+            // 卡纸 45° 斜切口与内槽投射至照片表面边缘的立体压合内阴影 + 通透防眩博物馆光学玻璃覆膜（drawWithCache 零每帧分配）
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val innerLipStrokePx = 0.5.dp.toPx()
+                        val shadowInk = Color(0xFF07080D) // 偏冷深炭压合内影，贴合 3600K 顶光冷暖反差
+                        val cachedTopBrush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.00f to shadowInk.copy(alpha = 1.00f),
+                                0.22f to shadowInk.copy(alpha = 0.58f),
+                                0.56f to shadowInk.copy(alpha = 0.19f),
+                                1.00f to Color.Transparent,
+                            ),
+                            startY = 0f,
+                            endY = 1f,
+                        )
+                        val cachedLeftBrush = Brush.horizontalGradient(
+                            colorStops = arrayOf(
+                                0.00f to shadowInk.copy(alpha = 1.00f),
+                                0.30f to shadowInk.copy(alpha = 0.44f),
+                                1.00f to Color.Transparent,
+                            ),
+                            startX = 0f,
+                            endX = 1f,
+                        )
+                        val cachedRightBrush = Brush.horizontalGradient(
+                            colorStops = arrayOf(
+                                0.00f to Color.Transparent,
+                                0.70f to shadowInk.copy(alpha = 0.44f),
+                                1.00f to shadowInk.copy(alpha = 1.00f),
+                            ),
+                            startX = 0f,
+                            endX = 1f,
+                        )
+                        val cachedBottomBrush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.00f to Color.Transparent,
+                                0.65f to shadowInk.copy(alpha = 0.45f),
+                                1.00f to shadowInk.copy(alpha = 1.00f),
+                            ),
+                            startY = 0f,
+                            endY = 1f,
+                        )
 
-                // 博物馆低眩防反射光学玻璃（Tru Vue Optium 标杆）：
-                // 由 MuseumLightingPhysicsContract 按耦合主光与画幅比例计算极克制斜向掠射微光（强度硬上限 <= 0.085f）
-                val skyGlareAlpha = glassGlintSpec.primaryAlpha
-                val thinGlareAlpha = glassGlintSpec.secondaryAlpha
-                val centerX = size.width * glassGlintSpec.sweepFraction
-                val slantTan = tan(glassGlintSpec.slantAngleDeg * PI / 180.0).toFloat()
-                val bandHalfW = size.width * 0.21f
-                val bandDropH = size.height * 0.50f
-                val slantShiftX = bandDropH * slantTan
+                        onDrawBehind {
+                            val rabbetSpec = latestMatRabbetShadowSpec
+                            val glintSpec = latestGlassGlintSpec
+                            val w = size.width
+                            val h = size.height
 
-                glassGlareMainPath.reset()
-                glassGlareMainPath.moveTo(centerX - bandHalfW, 0f)
-                glassGlareMainPath.lineTo(centerX + bandHalfW, 0f)
-                glassGlareMainPath.lineTo(centerX + bandHalfW - slantShiftX, bandDropH)
-                glassGlareMainPath.lineTo(centerX - bandHalfW - slantShiftX, bandDropH)
-                glassGlareMainPath.close()
-                drawPath(
-                    path = glassGlareMainPath,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFFEEF6FF).copy(alpha = skyGlareAlpha),
-                            Color(0xFFE4F0FB).copy(alpha = skyGlareAlpha * 0.34f),
-                            Color.Transparent,
-                        ),
-                        start = Offset(centerX - bandHalfW * 0.6f, 0f),
-                        end = Offset(centerX + bandHalfW * 0.5f - slantShiftX * 0.55f, bandDropH),
-                    ),
-                )
+                            // 1. 顶部 45° 卡纸斜切口向照片上边缘投射的 2.5..5.5dp 清晰立体压合内阴影
+                            val topShadowPx = rabbetSpec.topShadowDepthDp.dp.toPx().coerceAtLeast(1f)
+                            withTransform({
+                                scale(scaleX = 1f, scaleY = topShadowPx, pivot = Offset.Zero)
+                            }) {
+                                drawRect(
+                                    brush = cachedTopBrush,
+                                    size = Size(w, 1f),
+                                    alpha = rabbetSpec.topShadowAlpha,
+                                )
+                            }
 
-                val thinCenterX = centerX + size.width * 0.26f
-                val thinHalfW = size.width * 0.032f
-                val thinDropH = size.height * 0.58f
-                val thinSlantShiftX = thinDropH * slantTan
-                glassGlareThinPath.reset()
-                glassGlareThinPath.moveTo(thinCenterX - thinHalfW, 0f)
-                glassGlareThinPath.lineTo(thinCenterX + thinHalfW, 0f)
-                glassGlareThinPath.lineTo(thinCenterX + thinHalfW - thinSlantShiftX, thinDropH)
-                glassGlareThinPath.lineTo(thinCenterX - thinHalfW - thinSlantShiftX, thinDropH)
-                glassGlareThinPath.close()
-                drawPath(
-                    path = glassGlareThinPath,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFFEAF4FF).copy(alpha = thinGlareAlpha),
-                            Color.Transparent,
-                        ),
-                        start = Offset(thinCenterX, 0f),
-                        end = Offset(thinCenterX - thinSlantShiftX * 0.85f, thinDropH),
-                    ),
-                )
+                            // 2. 左右两侧按顶光方向形成的不对称微压影
+                            val leftShadowPx = rabbetSpec.leftShadowDepthDp.dp.toPx().coerceAtLeast(1f)
+                            withTransform({
+                                scale(scaleX = leftShadowPx, scaleY = 1f, pivot = Offset.Zero)
+                            }) {
+                                drawRect(
+                                    brush = cachedLeftBrush,
+                                    size = Size(1f, h),
+                                    alpha = rabbetSpec.leftShadowAlpha,
+                                )
+                            }
 
-                // 0.5dp 内唇精密倒角捕光（顶部与左侧冷月白光学折射细线 + 底部与右侧微影收口）
-                val innerLipStrokePx = 0.5.dp.toPx()
-                val edgeSheenAlpha = glassGlintSpec.edgeSheenAlpha
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color(0xFFF4F8FF).copy(alpha = edgeSheenAlpha),
-                            Color(0xFFE6F0FA).copy(alpha = edgeSheenAlpha * 0.45f),
-                            Color.Transparent,
-                        ),
-                    ),
-                    start = Offset(0f, innerLipStrokePx * 0.5f),
-                    end = Offset(size.width, innerLipStrokePx * 0.5f),
-                    strokeWidth = innerLipStrokePx,
-                )
-                drawLine(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFFF4F8FF).copy(alpha = edgeSheenAlpha * 0.88f),
-                            Color(0xFFE6F0FA).copy(alpha = edgeSheenAlpha * 0.32f),
-                            Color.Transparent,
-                        ),
-                    ),
-                    start = Offset(innerLipStrokePx * 0.5f, 0f),
-                    end = Offset(innerLipStrokePx * 0.5f, size.height),
-                    strokeWidth = innerLipStrokePx,
-                )
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFFF2F6FF).copy(alpha = edgeSheenAlpha * 0.55f),
-                            Color.Transparent,
-                            Color(0xFF06080C).copy(alpha = 0.18f),
-                        ),
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width, size.height),
-                    ),
-                    style = Stroke(width = innerLipStrokePx),
-                )
-            }
+                            val rightShadowPx = rabbetSpec.rightShadowDepthDp.dp.toPx().coerceAtLeast(1f)
+                            withTransform({
+                                translate(left = w - rightShadowPx, top = 0f)
+                                scale(scaleX = rightShadowPx, scaleY = 1f, pivot = Offset.Zero)
+                            }) {
+                                drawRect(
+                                    brush = cachedRightBrush,
+                                    size = Size(1f, h),
+                                    alpha = rabbetSpec.rightShadowAlpha,
+                                )
+                            }
+
+                            // 3. 底边极浅接触微影（严格远小于顶边，形成真实凹槽嵌入感而非平面黑框）
+                            val bottomShadowPx = rabbetSpec.bottomShadowDepthDp.dp.toPx().coerceAtLeast(1f)
+                            withTransform({
+                                translate(left = 0f, top = h - bottomShadowPx)
+                                scale(scaleX = 1f, scaleY = bottomShadowPx, pivot = Offset.Zero)
+                            }) {
+                                drawRect(
+                                    brush = cachedBottomBrush,
+                                    size = Size(w, 1f),
+                                    alpha = rabbetSpec.bottomShadowAlpha,
+                                )
+                            }
+
+                            // 4. 博物馆防眩光学玻璃（Tru Vue Optium 标杆）：
+                            // 中心完全通透无雾感，仅保留极克制（<= 0.065f）对角掠射反光与内槽玻璃边缘微光
+                            val skyGlareAlpha = glintSpec.primaryAlpha
+                                .coerceAtMost(MuseumLightingPhysicsContract.MAX_GLASS_GLINT_ALPHA)
+                            val thinGlareAlpha = glintSpec.secondaryAlpha
+                                .coerceAtMost(MuseumLightingPhysicsContract.MAX_GLASS_GLINT_ALPHA)
+                            val centerX = w * glintSpec.sweepFraction
+                            val slantTan = tan(glintSpec.slantAngleDeg * PI / 180.0).toFloat()
+                            val bandHalfW = w * 0.19f
+                            val bandDropH = h * 0.46f
+                            val slantShiftX = bandDropH * slantTan
+
+                            glassGlareMainPath.reset()
+                            glassGlareMainPath.moveTo(centerX - bandHalfW, 0f)
+                            glassGlareMainPath.lineTo(centerX + bandHalfW, 0f)
+                            glassGlareMainPath.lineTo(centerX + bandHalfW - slantShiftX, bandDropH)
+                            glassGlareMainPath.lineTo(centerX - bandHalfW - slantShiftX, bandDropH)
+                            glassGlareMainPath.close()
+                            drawPath(
+                                path = glassGlareMainPath,
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(0xFFF0F6FF).copy(alpha = skyGlareAlpha),
+                                        Color(0xFFE6F0FB).copy(alpha = skyGlareAlpha * 0.28f),
+                                        Color.Transparent,
+                                    ),
+                                    start = Offset(centerX - bandHalfW * 0.6f, 0f),
+                                    end = Offset(centerX + bandHalfW * 0.5f - slantShiftX * 0.55f, bandDropH),
+                                ),
+                            )
+
+                            val thinCenterX = centerX + w * 0.25f
+                            val thinHalfW = w * 0.028f
+                            val thinDropH = h * 0.52f
+                            val thinSlantShiftX = thinDropH * slantTan
+                            glassGlareThinPath.reset()
+                            glassGlareThinPath.moveTo(thinCenterX - thinHalfW, 0f)
+                            glassGlareThinPath.lineTo(thinCenterX + thinHalfW, 0f)
+                            glassGlareThinPath.lineTo(thinCenterX + thinHalfW - thinSlantShiftX, thinDropH)
+                            glassGlareThinPath.lineTo(thinCenterX - thinHalfW - thinSlantShiftX, thinDropH)
+                            glassGlareThinPath.close()
+                            drawPath(
+                                path = glassGlareThinPath,
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(0xFFEBF4FF).copy(alpha = thinGlareAlpha),
+                                        Color.Transparent,
+                                    ),
+                                    start = Offset(thinCenterX, 0f),
+                                    end = Offset(thinCenterX - thinSlantShiftX * 0.85f, thinDropH),
+                                ),
+                            )
+
+                            // 5. 0.5dp 内槽玻璃精密倒角微光（顶/左冷月白光学边缘折射 + 底/右深影收口）
+                            val edgeSheenAlpha = glintSpec.edgeSheenAlpha
+                            drawLine(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color(0xFFF4F8FF).copy(alpha = edgeSheenAlpha),
+                                        Color(0xFFE6F0FA).copy(alpha = edgeSheenAlpha * 0.42f),
+                                        Color.Transparent,
+                                    ),
+                                ),
+                                start = Offset(0f, innerLipStrokePx * 0.5f),
+                                end = Offset(w, innerLipStrokePx * 0.5f),
+                                strokeWidth = innerLipStrokePx,
+                            )
+                            drawLine(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFFF4F8FF).copy(alpha = edgeSheenAlpha * 0.84f),
+                                        Color(0xFFE6F0FA).copy(alpha = edgeSheenAlpha * 0.30f),
+                                        Color.Transparent,
+                                    ),
+                                ),
+                                start = Offset(innerLipStrokePx * 0.5f, 0f),
+                                end = Offset(innerLipStrokePx * 0.5f, h),
+                                strokeWidth = innerLipStrokePx,
+                            )
+                            drawRect(
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(0xFFF2F6FF).copy(alpha = edgeSheenAlpha * 0.50f),
+                                        Color.Transparent,
+                                        Color(0xFF06080C).copy(alpha = 0.20f),
+                                    ),
+                                    start = Offset(0f, 0f),
+                                    end = Offset(w, h),
+                                ),
+                                style = Stroke(width = innerLipStrokePx),
+                            )
+                        }
+                    },
+            )
         }
     }
 }
