@@ -114,6 +114,9 @@ import com.lifecamera.app.ui.detail.EditorialMagazineLayoutContract
 import com.lifecamera.app.ui.exhibit.ExhibitPagerAction
 import com.lifecamera.app.ui.exhibit.ExhibitPagerGestureContract
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
+import com.lifecamera.app.ui.perf.CraftRenderBudget
+import com.lifecamera.app.ui.perf.CraftRenderTier
+import com.lifecamera.app.ui.perf.ThermalAndBatteryCraftContract
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.ui.theme.MuseumTypographyTokens
@@ -338,6 +341,7 @@ fun MuseumExhibitDetailScreen(
     modifier: Modifier = Modifier,
     totalExhibitCount: Int = 1,
     onNavigateExhibit: ((Int) -> Unit)? = null,
+    craftRenderBudget: CraftRenderBudget = ThermalAndBatteryCraftContract.budgetFor(CraftRenderTier.ULTRA),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -694,11 +698,25 @@ fun MuseumExhibitDetailScreen(
     )
 
     var timeSeconds by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
-        val startNanos = withFrameNanos { it }
+    LaunchedEffect(
+        craftRenderBudget.tier,
+        craftRenderBudget.starlightTargetFps,
+        craftRenderBudget.starlightTimeScale,
+    ) {
+        if (craftRenderBudget.starlightTargetFps <= 0 || craftRenderBudget.starlightTimeScale <= 0f) {
+            return@LaunchedEffect
+        }
+        var lastFrameNanos = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->
-                timeSeconds = ((now - startNanos) / 1_000_000_000.0).toFloat()
+                val elapsedMs = (now - lastFrameNanos) / 1_000_000L
+                if (!ThermalAndBatteryCraftContract.shouldThrottleStarlightFrame(elapsedMs, craftRenderBudget)) {
+                    lastFrameNanos = now
+                    timeSeconds += ThermalAndBatteryCraftContract.computeStarlightDeltaSeconds(
+                        elapsedMsSinceLastFrame = elapsedMs,
+                        budget = craftRenderBudget,
+                    )
+                }
             }
         }
     }
