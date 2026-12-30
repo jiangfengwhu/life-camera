@@ -282,7 +282,7 @@ object PhotoStorage {
     /**
      * 高保真 EXIF 系统相册导出（Android 13+ `MediaStore.Images.Media` + `IS_PENDING = 1 -> 0` 原子写入）：
      * - 严格运行在 `Dispatchers.IO`；
-     * - 直接流式拷贝原图字节至 `Pictures/人生相机/`，零二次重压缩画质损失，100% 保留完整 EXIF；
+     * - 直接流式拷贝原图字节至 `Pictures/无印相机/`，零二次重压缩画质损失，100% 保留完整 EXIF；
      * - 写入过程任意异常自动 `contentResolver.delete` 清理半成品，绝不残留空条目。
      */
     suspend fun exportPhotoToSystemGallery(

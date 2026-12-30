@@ -1,4 +1,4 @@
-# 人生相机 (`life-camera`)
+# 无印相机 (`life-camera`)
 
 纯原生 Android 应用（Kotlin + Jetpack Compose + CameraX + Android 13+ AGSL `RuntimeShader` + Rive Android）。
 

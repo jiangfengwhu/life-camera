@@ -132,6 +132,78 @@ class Milestone7RedlineAuditTest {
         }
     }
 
+    @Test
+    fun redline6_brandRenamedToWuyinCameraAndHomeGalleryMainPathIsZeroText() {
+        // 1. strings.xml 中 app_name 严格为「无印相机」
+        val stringsXml = File("src/main/res/values/strings.xml").readText()
+        assertTrue(
+            "strings.xml 中 app_name 必须为「无印相机」",
+            stringsXml.contains("""<string name="app_name">无印相机</string>"""),
+        )
+
+        // 2. 全仓主源码及资源中零残留旧称「人生相机」
+        val legacyBrand = "人生" + "相机"
+        val mainRoot = File("src/main")
+        val legacyViolations = mainRoot
+            .walkTopDown()
+            .filter { it.isFile && (it.extension == "kt" || it.extension == "xml") }
+            .filter { it.readText().contains(legacyBrand) }
+            .map { it.path }
+            .toList()
+        assertTrue(
+            "app/src/main 主源码与资源中严禁残留旧品牌名「$legacyBrand」: $legacyViolations",
+            legacyViolations.isEmpty(),
+        )
+
+        // 3. 首页画廊主渲染路径（含 Header、有图展墙、空态展墙、顶部拉手与底部）彻底零 Text( 渲染调用
+        val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+        val mainPathFunctions = listOf(
+            "fun MuseumGalleryScreen(",
+            "private fun MuseumTopTrackLampApertureOverlay(",
+            "private fun MuseumBrassDotPagination(",
+            "private fun MuseumEmptyGalleryWallStage(",
+            "private fun MuseumTopPullHandle(",
+        )
+        val textCallRegex = Regex("""\bText\s*\(""")
+        for (fnSignature in mainPathFunctions) {
+            val fnBody = extractTopLevelFunctionBody(gallerySrc, fnSignature)
+            assertTrue("应能定位首页主渲染函数 $fnSignature", fnBody.isNotEmpty())
+            val codeOnly = stripComments(fnBody)
+            assertFalse(
+                "首页主渲染路径 $fnSignature 严禁调用 Text(...) 渲染可见文字",
+                textCallRegex.containsMatchIn(codeOnly),
+            )
+        }
+
+        // 4. 确认保留非文字几何元素与中文 TalkBack 无障碍朗读
+        assertTrue("首页画廊必须保留 7 级稀有度微光点", gallerySrc.contains("PhotoRarityMicroDot("))
+        assertTrue("首页画廊必须保留多图动态滑动窗呼吸微点", gallerySrc.contains("MuseumBrassDotPagination("))
+        assertTrue("首页画廊必须保留纯几何手势微横杠", gallerySrc.contains("DarkroomFilmRailHandleVisual("))
+        assertTrue("首页画廊必须保留空态几何挂画框", gallerySrc.contains("MuseumEmptyGalleryWallStage("))
+        assertTrue("首页画廊必须保留「无印相机」无障碍朗读语义", gallerySrc.contains("无印相机"))
+        assertTrue("首页画廊必须保留顶部/空态/底部 semantics 无障碍描述", gallerySrc.contains("contentDescription ="))
+    }
+
+    private fun extractTopLevelFunctionBody(source: String, signature: String): String {
+        val startIdx = source.indexOf(signature)
+        if (startIdx < 0) return ""
+        val openBraceIdx = source.indexOf('{', startIdx)
+        if (openBraceIdx < 0) return ""
+        var depth = 0
+        for (i in openBraceIdx until source.length) {
+            when (source[i]) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) {
+                        return source.substring(startIdx, i + 1)
+                    }
+                }
+            }
+        }
+        return ""
+    }
+
     private fun stripComments(source: String): String {
         val withoutBlockComments = source.replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
         return withoutBlockComments.replace(Regex("//[^\\n]*"), "")

@@ -4592,7 +4592,7 @@ class LifeCameraUnitTest {
         val exportContract = com.lifecamera.app.data.PhotoExportContract
 
         // 1. 导出目录与 MIME 契约常量校验
-        assertEquals("Pictures/人生相机", exportContract.ExportRelativePath)
+        assertEquals("Pictures/无印相机", exportContract.ExportRelativePath)
         assertEquals("image/jpeg", exportContract.ExportMimeType)
         assertEquals("shared_photos", exportContract.SHARED_PHOTOS_CACHE_DIR)
 
@@ -5819,9 +5819,8 @@ class LifeCameraUnitTest {
         assertTrue("Theme.kt 需升级 StarlightMuted 至 ContrastTypographyContract.GalleryTextMuted", themeSrc.contains("ContrastTypographyContract.GalleryTextMuted"))
         assertFalse("Theme.kt 不得保留低对比死灰 0xFF6B7280", themeSrc.contains("0xFF6B7280"))
 
-        // 画廊与画框：接入色板契约、OLED 呼吸节律与 tnum，无低对比死灰回归
+        // 画廊与画框：画廊主渲染路径已全屏零文字（瞬态提示胶囊仍接入色板契约与 tnum），画框完整接入排印令牌与 tnum，无低对比死灰回归
         assertTrue("MuseumGalleryScreen 需接入 ContrastTypographyContract", gallerySrc.contains("ContrastTypographyContract"))
-        assertTrue("MuseumGalleryScreen 需接入 MuseumTypographyTokens", gallerySrc.contains("MuseumTypographyTokens"))
         assertTrue("MuseumGalleryScreen 需启用 tnum 等宽数字", gallerySrc.contains("fontFeatureSettings = \"tnum\""))
         assertFalse("MuseumGalleryScreen 不得保留低对比死灰 0xFF7B8396", gallerySrc.contains("0xFF7B8396"))
 

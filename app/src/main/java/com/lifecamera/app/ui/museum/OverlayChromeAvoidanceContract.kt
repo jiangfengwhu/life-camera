@@ -16,7 +16,7 @@ data class OverlayChromeTransform(
  * 第 53 轮首页画廊顶栏/底栏浮层避让纯 Kotlin 契约（零 Android 依赖，支持 JVM 独立单测）：
  *
  * 1. **顶栏避让系统状态栏（零时钟重叠）**：
- *    - 底部上滑呼出 Pico 相机时，画廊顶栏（「下拉打开暗房底片库」拉手 +「人生相机 / NO.01 · 35MM / 今天还没拍照哦 ✨」）
+ *    - 底部上滑呼出 Pico 相机时，画廊顶栏（纯几何暗房拉手与顶栏隐形回溯热区）
  *      的向上位移严格受限于 `safeTopClearancePx`（严格处于 `statusBarsPadding` 之下，绝不侵入系统状态栏）；
  *    - 同时随 `cameraRevealProgress ∈ [0.08f, 0.42f]` 通过平滑三次曲线由 `1f` 丝滑收隐至 `0f`。
  * 2. **底栏避让暗房抽屉底缘（零双横杠叠影）**：

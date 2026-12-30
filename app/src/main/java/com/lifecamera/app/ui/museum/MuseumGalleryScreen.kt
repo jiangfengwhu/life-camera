@@ -56,9 +56,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -81,9 +79,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -115,7 +111,6 @@ import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.perf.ThermalAndBatteryCraftContract
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
-import com.lifecamera.app.ui.theme.MuseumTypographyTokens
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -131,9 +126,9 @@ import kotlin.math.sin
  * 当代摄影美术馆深炭灰微水泥展墙 + 顶部轨道射灯 + 3D 立体叠放扇形照片卡组主空间（全 App 零底部导航栏）：
  * - 背景：AGSL `MuseumMicroCementWallShader`（深炭灰 `#141517` ~ `#1B1C1F` PBR 解析法线微水泥展墙 +
  *   顶部 3600K 暖白博物馆轨道射灯 + 经 OKLab 物理衰减 `<= 12%` 的焦点照片主色墙面自然漫反射）；
- * - 顶部栏区：
- *   - 顶部居中：极简拉手，支持点击或向下拖拽 1:1 跟手唤起暗房底片库
- *   - 左上：「人生相机」标识与清透状态副标（顶栏极度纯净，零冗余按钮）
+ * - 顶部栏区（全屏零文字）：
+ *   - 顶部居中：纯几何暗房拉手微横杠，支持点击或向下拖拽 1:1 跟手唤起暗房底片库；
+ *   - 顶部左上隐形热区：零可见字符，保留「无印相机」TalkBack 无障碍朗读与一键回溯最新展品能力；
  * - 底部安全区上方：极简手势光轨把手，支持上滑或轻触唤起迷你朱红 Pico Cam
  * - 中央展品区：3D 立体叠放扇形照片卡组（`PhotoDeckPhysics`），背后挂载贴墙 AO 接触影 + 柔焦投射影
  *   - 画框外底边正下方 10.dp 居中呈现克制 7 级稀有度微色点（画框下方严格零文字）；
@@ -743,9 +738,38 @@ fun MuseumGalleryScreen(
                     end = safeArea.endDp.dp,
                 ),
         ) {
-            // 1 & 2. 顶部居中暗房拉手 + 极度纯净星空展厅顶栏（严格避让系统状态栏，随相机上滑丝滑收隐）
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+            // 1 & 2. 顶部纯几何暗房拉手 + 零文字隐形一键回溯热区（严格避让系统状态栏，随相机上滑丝滑收隐）
+            val isActivelyDeveloping = developingRecordId != null &&
+                !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)
+            val canQuickReturn = GalleryNavigationRhythmContract.canQuickReturnToLatest(
+                currentIndex = focusedDeckIndex,
+                totalCount = memories.size,
+                isDeveloping = isActivelyDeveloping,
+                albumDrawerFraction = albumDrawerFraction,
+                cameraRevealProgress = cameraRevealProgress,
+            )
+            var quickReturnAnnouncement by remember { mutableStateOf("") }
+            LaunchedEffect(quickReturnAnnouncement) {
+                if (quickReturnAnnouncement.isNotEmpty()) {
+                    delay(1200L)
+                    quickReturnAnnouncement = ""
+                }
+            }
+            fun triggerQuickReturnToLatest() {
+                if (!canQuickReturn) return
+                tactile.haptic(HapticCue.TICK)
+                quickReturnAnnouncement = GalleryNavigationRhythmContract.formatReturnToLatestAnnouncement(
+                    totalCount = memories.size,
+                )
+                animateToSlot(0)
+            }
+            val gallerySubLabel = GalleryHeaderContract.formatHeaderSubLabel(
+                activeIndex = focusedDeckIndex,
+                record = focusedRecord,
+                isEmpty = memories.isEmpty(),
+            )
+
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer {
@@ -753,122 +777,53 @@ fun MuseumGalleryScreen(
                         translationY = topChromeAvoidance.translationYPx
                     },
             ) {
+                // 顶栏隐形无障碍与一键回溯最新展品热区（视觉严格零文字、零装饰图标，完整保留 TalkBack 朗读）
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 12.dp)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .then(
+                            if (canQuickReturn) {
+                                Modifier
+                                    .semantics(mergeDescendants = true) {
+                                        role = Role.Button
+                                        contentDescription = "无印相机，$gallerySubLabel，轻点${GalleryNavigationRhythmContract.QUICK_RETURN_ACTION_LABEL}"
+                                        onClick(label = GalleryNavigationRhythmContract.QUICK_RETURN_ACTION_LABEL) {
+                                            triggerQuickReturnToLatest()
+                                            true
+                                        }
+                                    }
+                                    .pointerInput(canQuickReturn, memories.size) {
+                                        detectTapGestures { triggerQuickReturnToLatest() }
+                                    }
+                            } else {
+                                Modifier.semantics(mergeDescendants = true) {
+                                    contentDescription = "无印相机，$gallerySubLabel"
+                                }
+                            },
+                        ),
+                )
+
                 MuseumTopPullHandle(
                     onClick = onTriggerPullUpAlbum,
                     isEmptyGallery = memories.isEmpty(),
                     timeSeconds = timeSeconds,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-
-                Spacer(modifier = Modifier.height(baseResponsiveLayout.topStarlightBreathDp.dp))
-
-                val isActivelyDeveloping = developingRecordId != null &&
-                    !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)
-                val canQuickReturn = GalleryNavigationRhythmContract.canQuickReturnToLatest(
-                    currentIndex = focusedDeckIndex,
-                    totalCount = memories.size,
-                    isDeveloping = isActivelyDeveloping,
-                    albumDrawerFraction = albumDrawerFraction,
-                    cameraRevealProgress = cameraRevealProgress,
-                )
-                var quickReturnAnnouncement by remember { mutableStateOf("") }
-                LaunchedEffect(quickReturnAnnouncement) {
-                    if (quickReturnAnnouncement.isNotEmpty()) {
-                        delay(1200L)
-                        quickReturnAnnouncement = ""
-                    }
-                }
-                fun triggerQuickReturnToLatest() {
-                    if (!canQuickReturn) return
-                    tactile.haptic(HapticCue.TICK)
-                    quickReturnAnnouncement = GalleryNavigationRhythmContract.formatReturnToLatestAnnouncement(
-                        totalCount = memories.size,
-                    )
-                    animateToSlot(0)
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Start,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 22.dp, vertical = baseResponsiveLayout.headerVerticalPaddingDp.dp),
-                ) {
-                    val gallerySubLabel = GalleryHeaderContract.formatHeaderSubLabel(
-                        activeIndex = focusedDeckIndex,
-                        record = focusedRecord,
-                        isEmpty = memories.isEmpty(),
-                    )
-                    Column(
-                        verticalArrangement = Arrangement.Center,
+                        .align(Alignment.TopCenter)
+                        .padding(top = 4.dp),
+                )
+
+                if (quickReturnAnnouncement.isNotEmpty()) {
+                    Box(
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(10.dp))
-                            .then(
-                                if (canQuickReturn) {
-                                    Modifier
-                                        .semantics(mergeDescendants = true) {
-                                            role = Role.Button
-                                            contentDescription = "人生相机，$gallerySubLabel，轻点${GalleryNavigationRhythmContract.QUICK_RETURN_ACTION_LABEL}"
-                                            onClick(label = GalleryNavigationRhythmContract.QUICK_RETURN_ACTION_LABEL) {
-                                                triggerQuickReturnToLatest()
-                                                true
-                                            }
-                                        }
-                                        .pointerInput(canQuickReturn, memories.size) {
-                                            detectTapGestures { triggerQuickReturnToLatest() }
-                                        }
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .drawBehind {
-                                val haloR = maxOf(size.width * 0.78f, size.height * 1.35f)
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(
-                                            Color(0xFF141517).copy(alpha = 0.56f),
-                                            Color(0xFF141517).copy(alpha = 0.24f),
-                                            Color.Transparent,
-                                        ),
-                                        center = Offset(size.width * 0.44f, size.height * 0.50f),
-                                        radius = haloR,
-                                    ),
-                                    radius = haloR,
-                                    center = Offset(size.width * 0.44f, size.height * 0.50f),
-                                )
-                            }
-                            .padding(end = 8.dp, top = 2.dp, bottom = 2.dp),
-                    ) {
-                        Text(
-                            text = "人生相机",
-                            color = ContrastTypographyContract.GalleryTextPrimary,
-                            fontFamily = FontFamily.SansSerif,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 22.sp,
-                            letterSpacing = 0.8.sp,
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = gallerySubLabel,
-                            color = ContrastTypographyContract.GalleryTextSecondary,
-                            fontFamily = if (memories.isEmpty()) FontFamily.SansSerif else LifeFonts.TechMono,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = if (memories.isEmpty()) 11.sp else 10.sp,
-                            letterSpacing = if (memories.isEmpty()) 0.35.sp else 0.9.sp,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                        )
-                    }
-                    if (quickReturnAnnouncement.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .size(0.dp)
-                                .semantics {
-                                    liveRegion = LiveRegionMode.Polite
-                                    contentDescription = quickReturnAnnouncement
-                                },
-                        )
-                    }
+                            .size(0.dp)
+                            .semantics {
+                                liveRegion = LiveRegionMode.Polite
+                                contentDescription = quickReturnAnnouncement
+                            },
+                    )
                 }
             }
 
@@ -1062,6 +1017,16 @@ fun MuseumGalleryScreen(
                                                                 label = AccessibilitySemanticsContract.ACTION_NEXT_CARD,
                                                             ) {
                                                                 animateToSlot(slotIndex + 1)
+                                                                true
+                                                            },
+                                                        )
+                                                    }
+                                                    if (canQuickReturn) {
+                                                        add(
+                                                            CustomAccessibilityAction(
+                                                                label = GalleryNavigationRhythmContract.QUICK_RETURN_ACTION_LABEL,
+                                                            ) {
+                                                                triggerQuickReturnToLatest()
                                                                 true
                                                             },
                                                         )
@@ -1769,7 +1734,7 @@ private fun MuseumBrassDotPagination(
  * - 严格零内置假照片；
  * - 挂载于深炭灰微水泥展墙与顶部 3600K 轨道射灯之下，由 `MuseumWallLightingContract.computeFrameWallShadowSpec` 驱动贴墙微影；
  * - 0.5.dp 暖香槟/冷银精密金属边线 + 哑光深炭内槽 + 四角建筑挂画定位角标，纯粹克制的当代摄影美术馆风格；
- * - 搭配清脆年轻的一句话邀请文案，轻触展框直接唤起相机，与上下滑动手势零冲突。
+ * - 视觉彻底零文字，中央仅呈现极简微距十字准星几何图形；完整保留 TalkBack 朗读，轻触展框或上滑直接唤起相机。
  */
 @Composable
 private fun MuseumEmptyGalleryWallStage(
@@ -1811,7 +1776,7 @@ private fun MuseumEmptyGalleryWallStage(
             }
             .semantics(mergeDescendants = true) {
                 role = Role.Button
-                contentDescription = "${GalleryEmptyStateContract.HEADLINE_TEXT}，${GalleryEmptyStateContract.SUBTITLE_TEXT}"
+                contentDescription = "无印相机空展墙，${GalleryEmptyStateContract.HEADLINE_TEXT}，${GalleryEmptyStateContract.SUBTITLE_TEXT}"
                 onClick(label = "开启相机") {
                     onOpenCamera()
                     true
@@ -1941,77 +1906,36 @@ private fun MuseumEmptyGalleryWallStage(
             drawLine(tickColor, Offset(right, bottom - tickLen), Offset(right, bottom), strokeWidth = tickStroke, cap = StrokeCap.Round)
         }
 
-        // 中央极简光学十字星微徽与清脆年轻邀请文案
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 28.dp),
-        ) {
-            Canvas(modifier = Modifier.size(30.dp)) {
-                val cx = size.width * 0.5f
-                val cy = size.height * 0.5f
-                val ringR = size.minDimension * 0.36f
-                val strokePx = 0.75.dp.toPx()
-                val accentColor = Color(0xFFE6CFA8).copy(alpha = 0.56f + 0.24f * breathPulse)
-                drawCircle(
-                    color = accentColor,
-                    radius = ringR,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = strokePx),
-                )
-                val arm = size.minDimension * 0.14f
-                val gap = ringR + 2.dp.toPx()
-                drawLine(accentColor, Offset(cx, cy - gap - arm), Offset(cx, cy - gap), strokeWidth = strokePx, cap = StrokeCap.Round)
-                drawLine(accentColor, Offset(cx, cy + gap), Offset(cx, cy + gap + arm), strokeWidth = strokePx, cap = StrokeCap.Round)
-                drawLine(accentColor, Offset(cx - gap - arm, cy), Offset(cx - gap, cy), strokeWidth = strokePx, cap = StrokeCap.Round)
-                drawLine(accentColor, Offset(cx + gap, cy), Offset(cx + gap + arm, cy), strokeWidth = strokePx, cap = StrokeCap.Round)
-                drawCircle(
-                    color = Color(0xFFF3F6FD).copy(alpha = 0.65f + 0.30f * breathPulse),
-                    radius = 1.4.dp.toPx(),
-                    center = Offset(cx, cy),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            Text(
-                text = GalleryEmptyStateContract.HEADLINE_TEXT,
-                color = ContrastTypographyContract.GalleryTextPrimary,
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 17.sp,
-                letterSpacing = 1.1.sp,
-                textAlign = TextAlign.Center,
+        // 中央极简微距十字准星几何图形（彻底零字符，纯粹建筑与光学克制美学）
+        Canvas(modifier = Modifier.size(30.dp)) {
+            val cx = size.width * 0.5f
+            val cy = size.height * 0.5f
+            val ringR = size.minDimension * 0.36f
+            val strokePx = 0.75.dp.toPx()
+            val accentColor = Color(0xFFE6CFA8).copy(alpha = 0.56f + 0.24f * breathPulse)
+            drawCircle(
+                color = accentColor,
+                radius = ringR,
+                center = Offset(cx, cy),
+                style = Stroke(width = strokePx),
             )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = GalleryEmptyStateContract.SUBTITLE_TEXT,
-                color = ContrastTypographyContract.GalleryTextSecondary,
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Normal,
-                fontSize = 12.sp,
-                letterSpacing = 0.45.sp,
-                textAlign = TextAlign.Center,
-            )
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Text(
-                text = GalleryEmptyStateContract.STAGE_CODE_LABEL,
-                color = ContrastTypographyContract.GalleryTextMuted,
-                style = MuseumTypographyTokens.microMonoMetaStyle.copy(
-                    letterSpacing = 1.6.sp,
-                ),
-                textAlign = TextAlign.Center,
+            val arm = size.minDimension * 0.14f
+            val gap = ringR + 2.dp.toPx()
+            drawLine(accentColor, Offset(cx, cy - gap - arm), Offset(cx, cy - gap), strokeWidth = strokePx, cap = StrokeCap.Round)
+            drawLine(accentColor, Offset(cx, cy + gap), Offset(cx, cy + gap + arm), strokeWidth = strokePx, cap = StrokeCap.Round)
+            drawLine(accentColor, Offset(cx - gap - arm, cy), Offset(cx - gap, cy), strokeWidth = strokePx, cap = StrokeCap.Round)
+            drawLine(accentColor, Offset(cx + gap, cy), Offset(cx + gap + arm, cy), strokeWidth = strokePx, cap = StrokeCap.Round)
+            drawCircle(
+                color = Color(0xFFF3F6FD).copy(alpha = 0.65f + 0.30f * breathPulse),
+                radius = 1.4.dp.toPx(),
+                center = Offset(cx, cy),
             )
         }
     }
 }
 
 /**
- * 星空展厅顶部居中极简「下拉拉手（Pull Handle）」与轻柔物理呼吸引导。
+ * 展厅顶部居中纯几何暗房下拉微横杠（视觉严格零文字，完整保留 TalkBack 无障碍朗读与点击/下拉触发）。
  */
 @Composable
 private fun MuseumTopPullHandle(
@@ -2030,8 +1954,8 @@ private fun MuseumTopPullHandle(
     } else {
         0.5f
     }
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(16.dp))
@@ -2046,44 +1970,21 @@ private fun MuseumTopPullHandle(
             .pointerInput(Unit) {
                 detectTapGestures { onClick() }
             }
-            .padding(horizontal = 24.dp, vertical = 4.dp),
+            .padding(horizontal = 24.dp, vertical = 10.dp),
     ) {
-        // 极简星银下拉横条
-        Canvas(modifier = Modifier.size(width = 34.dp, height = 3.5.dp)) {
+        // 纯几何哑光星银下拉微横杠（零文字、零装饰图标）
+        Canvas(
+            modifier = Modifier
+                .size(width = 34.dp, height = 3.5.dp)
+                .graphicsLayer {
+                    translationY = breathOffsetDp.dp.toPx()
+                },
+        ) {
             val r = size.height * 0.5f
             drawRoundRect(
                 color = Color(0xFF565A66).copy(alpha = if (isEmptyGallery) 0.72f + 0.22f * breathPulse else 0.88f),
                 cornerRadius = CornerRadius(r, r),
             )
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.5.dp),
-            modifier = Modifier.graphicsLayer {
-                translationY = breathOffsetDp.dp.toPx()
-            },
-        ) {
-            Text(
-                text = GalleryEmptyStateContract.TOP_GUIDE_TEXT,
-                color = ContrastTypographyContract.GalleryTextSecondary.copy(
-                    alpha = if (isEmptyGallery) ContrastTypographyContract.computeOledBreathAlpha(breathPulse) else 0.90f,
-                ),
-                fontSize = 9.5.sp,
-                letterSpacing = 0.75.sp,
-            )
-            Canvas(modifier = Modifier.size(width = 6.5.dp, height = 4.dp)) {
-                val p = Path().apply {
-                    moveTo(0.8.dp.toPx(), 0.8.dp.toPx())
-                    lineTo(size.width * 0.5f, size.height - 0.8.dp.toPx())
-                    lineTo(size.width - 0.8.dp.toPx(), 0.8.dp.toPx())
-                }
-                drawPath(
-                    path = p,
-                    color = Color(0xFFE6CFA8).copy(alpha = if (isEmptyGallery) 0.48f + 0.34f * breathPulse else 0.80f),
-                    style = Stroke(width = 1.15.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
-            }
         }
     }
 }
