@@ -688,6 +688,7 @@ fun DualFormCameraHost(
                         CameraReleaseTrigger.LIFECYCLE_ON_STOP
                     }
                     session.forceImmediateRelease(trigger)
+                    session.abortDualCaptureOnLifecycleExit(context.cacheDir)
                     session.resetCaptureOnError()
                     session.cleanupDualTempBuffers(context.cacheDir)
                     shutterCeremonyState = CameraShutterCeremonyContract.reduceShutterCeremony(
@@ -785,6 +786,9 @@ fun DualFormCameraHost(
     LaunchedEffect(cameraMode) {
         val prevMode = previousCameraMode
         previousCameraMode = cameraMode
+        if (cameraMode == CameraFormMode.CLOSED) {
+            session.abortDualCaptureOnLifecycleExit(context.cacheDir)
+        }
         if (cameraMode != CameraFormMode.PRO_FULLSCREEN &&
             CameraOpticalFramingCraftContract.shouldAutoUnlockOnLensOrModeChange(
                 state = session.opticalAeAfLockState,
@@ -1068,6 +1072,7 @@ fun DualFormCameraHost(
     // 触发拍照（分别执行 Pico 暖白频闪/橄榄闪光灯放电 或 Pro 机械黑幕脉冲）
     fun triggerCapture() {
         if (!evaluateCurrentShutterMorphGuard().canFireShutter) return
+        if (!session.canFireShutterForDualMode()) return
         if (!session.tryBeginCapture()) return
         val preflight = onPreflightCaptureStorage?.invoke()
             ?: PhotoStorage.checkStorageForCapture(context)

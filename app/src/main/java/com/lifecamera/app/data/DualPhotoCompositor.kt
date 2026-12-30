@@ -18,6 +18,7 @@ import com.lifecamera.app.camera.ViewfinderAspectContract
 import com.lifecamera.app.camera.ViewfinderCropRect
 import com.lifecamera.app.ui.camera.DualCameraContract
 import com.lifecamera.app.ui.camera.DualCameraOpticalBezelContract
+import com.lifecamera.app.ui.camera.DualCameraSeamlessHandoffAndCompositeContract
 import com.lifecamera.app.ui.camera.DualLayoutShape
 import com.lifecamera.app.ui.camera.DualPipPhysicsContract
 import com.lifecamera.app.ui.camera.DualSplitScreenCraftContract
@@ -286,40 +287,46 @@ object DualCompositeGeometryContract {
                 normalizedPipCorner = normalizedCorner,
             )
         } else {
-            val safeSide = outWf * DualPhotoCompositorContract.PIP_SAFE_SIDE_RATIO
-            val safeTop = outHf * DualPhotoCompositorContract.PIP_SAFE_TOP_RATIO
-            val safeBottom = outHf * DualPhotoCompositorContract.PIP_SAFE_BOTTOM_RATIO
             val targetGeometry = DualPipPhysicsContract.resolveShapeGeometry(
                 shape = shape,
                 containerAspectRatio = outWf / outHf.coerceAtLeast(1f),
             )
-            val usableW = (outWf - safeSide * 2f).coerceAtLeast(24f)
-            val usableH = (outHf - safeTop - safeBottom).coerceAtLeast(24f)
-            var pipW = (outWf * targetGeometry.widthFraction).coerceAtMost(usableW * DualPipPhysicsContract.MAX_PIP_AXIS_FRACTION)
-            var pipH = pipW / shape.pipAspectRatio.coerceAtLeast(0.1f)
-            val maxPipH = usableH * DualPipPhysicsContract.MAX_PIP_AXIS_FRACTION
-            if (pipH > maxPipH) {
-                pipH = maxPipH
-                pipW = pipH * shape.pipAspectRatio
-            }
-            pipW = pipW.coerceAtLeast(20f)
-            pipH = pipH.coerceAtLeast(20f)
-
-            val pipBounds = DualPipPhysicsContract.computePipBounds(
-                containerWidthPx = outWf,
-                containerHeightPx = outHf,
-                pipWidthPx = pipW,
-                pipHeightPx = pipH,
-                safeStartPx = safeSide,
-                safeEndPx = safeSide,
-                safeTopPx = safeTop,
-                safeBottomPx = safeBottom,
-            )
-            val (pipLeft, pipTop) = DualPipPhysicsContract.computeCornerPosition(
+            val aligned = DualCameraSeamlessHandoffAndCompositeContract.computeAlignedDualLayout(
+                shape = shape,
                 corner = pipCorner,
-                bounds = pipBounds,
+                containerWidth = outWf,
+                containerHeight = outHf,
+                primaryIsBack = primaryIsBack,
+                safeSideRatio = DualPhotoCompositorContract.PIP_SAFE_SIDE_RATIO,
+                safeTopRatio = DualPhotoCompositorContract.PIP_SAFE_TOP_RATIO,
+                safeBottomRatio = DualPhotoCompositorContract.PIP_SAFE_BOTTOM_RATIO,
             )
-            val pipRect = DualViewportRect(left = pipLeft, top = pipTop, width = pipW, height = pipH)
+            val normPip = aligned.pipNormalizedRect!!
+            val rawPipRect = normPip.toViewportRect(outWf, outHf)
+            val pipRect = if (rawPipRect.width < 20f || rawPipRect.height < 20f) {
+                val safeSide = outWf * DualPhotoCompositorContract.PIP_SAFE_SIDE_RATIO
+                val safeTop = outHf * DualPhotoCompositorContract.PIP_SAFE_TOP_RATIO
+                val safeBottom = outHf * DualPhotoCompositorContract.PIP_SAFE_BOTTOM_RATIO
+                val pipW = rawPipRect.width.coerceAtLeast(20f)
+                val pipH = rawPipRect.height.coerceAtLeast(20f)
+                val pipBounds = DualPipPhysicsContract.computePipBounds(
+                    containerWidthPx = outWf,
+                    containerHeightPx = outHf,
+                    pipWidthPx = pipW,
+                    pipHeightPx = pipH,
+                    safeStartPx = safeSide,
+                    safeEndPx = safeSide,
+                    safeTopPx = safeTop,
+                    safeBottomPx = safeBottom,
+                )
+                val (pipLeft, pipTop) = DualPipPhysicsContract.computeCornerPosition(
+                    corner = pipCorner,
+                    bounds = pipBounds,
+                )
+                DualViewportRect(left = pipLeft, top = pipTop, width = pipW, height = pipH)
+            } else {
+                rawPipRect
+            }
             val cornerRadius = min(pipRect.width, pipRect.height) * targetGeometry.cornerRadiusFraction
             DualCompositeLayout(
                 outputWidth = outputWidth,

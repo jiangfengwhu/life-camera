@@ -826,27 +826,32 @@ internal fun DualSecondaryPipWindow(
                         targetTiltXDeg = releaseFeedback.tiltXDeg
                         targetTiltYDeg = releaseFeedback.tiltYDeg
 
+                        val snapSpec = DualCameraSeamlessHandoffAndCompositeContract.computeSafePipSnapTarget(
+                            containerWidthPx = containerWidthPx,
+                            containerHeightPx = containerHeightPx,
+                            pipWidthPx = targetRect.width,
+                            pipHeightPx = targetRect.height,
+                            currentXPx = offsetX.value,
+                            currentYPx = offsetY.value,
+                            velocityXPxPerSec = vel.x,
+                            velocityYPxPerSec = vel.y,
+                            topHudExclusionPx = safeTopPx,
+                            bottomControlExclusionPx = safeBottomPx,
+                            sideMarginPx = safeSidePx,
+                        )
                         val predictedCorner = DualPipPhysicsContract.predictSnapCorner(
                             currentX = offsetX.value,
                             currentY = offsetY.value,
-                            velocityXPxPerSec = vel.x,
-                            velocityYPxPerSec = vel.y,
-                            bounds = bounds,
+                            velocityXPxPerSec = snapSpec.clampedVelocityXPxPerSec,
+                            velocityYPxPerSec = snapSpec.clampedVelocityYPxPerSec,
+                            bounds = snapSpec.safeBounds,
                         )
                         val (snapX, snapY) = DualPipPhysicsContract.computeCornerPosition(
                             corner = predictedCorner,
-                            bounds = bounds,
+                            bounds = snapSpec.safeBounds,
                         )
-                        val clampedVx = if (vel.x.isFinite()) {
-                            vel.x.coerceIn(-DualPipPhysicsContract.MAX_VELOCITY_PX_PER_SEC, DualPipPhysicsContract.MAX_VELOCITY_PX_PER_SEC)
-                        } else {
-                            0f
-                        }
-                        val clampedVy = if (vel.y.isFinite()) {
-                            vel.y.coerceIn(-DualPipPhysicsContract.MAX_VELOCITY_PX_PER_SEC, DualPipPhysicsContract.MAX_VELOCITY_PX_PER_SEC)
-                        } else {
-                            0f
-                        }
+                        val clampedVx = snapSpec.clampedVelocityXPxPerSec
+                        val clampedVy = snapSpec.clampedVelocityYPxPerSec
                         onAnchorCommitted(predictedCorner.toPipAnchor())
                         tactile.playMagneticCornerSnap()
                         scope.launch {

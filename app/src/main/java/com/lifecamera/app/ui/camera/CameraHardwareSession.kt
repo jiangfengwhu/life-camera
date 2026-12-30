@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
+import android.os.SystemClock
 import android.util.Range
 import android.util.Size
 import androidx.annotation.OptIn
@@ -401,6 +402,14 @@ class CameraHardwareSession(
     var dualSwapGeneration by mutableIntStateOf(0)
         private set
 
+    /** 双摄模式切换稳定窗与两段式顺序拍录超时自愈状态机（由 [DualCameraSeamlessHandoffAndCompositeContract] 驱动）。 */
+    var dualHandoffState by mutableStateOf(DualCaptureHandoffState())
+        private set
+
+    /** 最近一次双摄形态切换（`SINGLE ↔ PIP ↔ SPLIT`）单调时间戳（毫秒），用于 `200ms` 快门防误触稳定窗。 */
+    var lastDualModeSwitchedAtMs by mutableStateOf(0L)
+        private set
+
     /** 分时双摄降级模式下用于副取景框展示的最近一次另一侧镜头预览帧。 */
     var lastSecondaryPreviewBitmap by mutableStateOf<Bitmap?>(null)
         private set
@@ -494,6 +503,7 @@ class CameraHardwareSession(
             boundSecondaryCamera = null
             secondaryImageCapture = null
         }
+        recordDualModeSwitch()
         if (boundOwner != CameraSurfaceOwner.NONE && hasCameraPermission) {
             beginLensSwitchHandoff(currentLensId())
         }
@@ -507,19 +517,74 @@ class CameraHardwareSession(
             boundSecondaryCamera = null
             secondaryImageCapture = null
         }
+        recordDualModeSwitch()
         if (boundOwner != CameraSurfaceOwner.NONE && hasCameraPermission) {
             beginLensSwitchHandoff(currentLensId())
         }
     }
 
     fun updateDualLayoutShape(shape: DualLayoutShape) {
+        val prevMode = DualCameraSeamlessHandoffAndCompositeContract.resolveDualViewMode(
+            dualCameraEnabled = dualCameraEnabled,
+            layoutShape = dualLayoutShape,
+        )
         dualLayoutShape = shape
+        val nextMode = DualCameraSeamlessHandoffAndCompositeContract.resolveDualViewMode(
+            dualCameraEnabled = dualCameraEnabled,
+            layoutShape = dualLayoutShape,
+        )
+        if (prevMode != nextMode) {
+            recordDualModeSwitch()
+        }
     }
 
     fun cycleDualLayoutShape(): DualLayoutShape {
-        dualLayoutShape = dualLayoutShape.next()
+        val nextShape = dualLayoutShape.next()
+        updateDualLayoutShape(nextShape)
         return dualLayoutShape
     }
+
+    fun canFireShutterForDualMode(nowMs: Long = safeElapsedRealtimeMs()): Boolean {
+        return DualCameraSeamlessHandoffAndCompositeContract.canFireShutterAfterModeSwitch(
+            modeSwitchedAtMs = lastDualModeSwitchedAtMs,
+            nowMs = nowMs,
+        )
+    }
+
+    fun abortDualCaptureOnLifecycleExit(cacheDir: File? = lastKnownCacheDir) {
+        val decision = DualCameraSeamlessHandoffAndCompositeContract.evaluateDualCaptureHandoff(
+            state = dualHandoffState,
+            event = DualCaptureHandoffEvent.LifecyclePauseOrExit(safeElapsedRealtimeMs()),
+        )
+        dualHandoffState = decision.state
+        isCapturingDualStageTwo = false
+        if (decision.shouldAbortAndCleanupTempBuffers) {
+            cleanupDualTempBuffers(cacheDir)
+        }
+    }
+
+    private fun recordDualModeSwitch(nowMs: Long = safeElapsedRealtimeMs()) {
+        val targetMode = DualCameraSeamlessHandoffAndCompositeContract.resolveDualViewMode(
+            dualCameraEnabled = dualCameraEnabled,
+            layoutShape = dualLayoutShape,
+        )
+        val decision = DualCameraSeamlessHandoffAndCompositeContract.evaluateDualCaptureHandoff(
+            state = dualHandoffState,
+            event = DualCaptureHandoffEvent.ModeSwitched(
+                targetMode = targetMode,
+                nowMs = nowMs,
+            ),
+        )
+        dualHandoffState = decision.state
+        lastDualModeSwitchedAtMs = nowMs
+        if (decision.shouldAbortAndCleanupTempBuffers) {
+            isCapturingDualStageTwo = false
+            cleanupDualTempBuffers(lastKnownCacheDir)
+        }
+    }
+
+    private fun safeElapsedRealtimeMs(): Long =
+        runCatching { SystemClock.elapsedRealtime() }.getOrElse { System.currentTimeMillis() }
 
     fun updateDualPipAnchor(anchor: PipAnchor) {
         dualPipAnchor = anchor
@@ -1859,6 +1924,7 @@ class CameraHardwareSession(
         secondaryImageCapture = null
         boundOwner = CameraSurfaceOwner.NONE
         isCapturingDualStageTwo = false
+        abortDualCaptureOnLifecycleExit(lastKnownCacheDir)
         isPreviewStreaming = false
         if (opticalAeAfLockState.isLocked) {
             opticalAeAfLockState = CameraOpticalFramingCraftContract.unlockAeAf(opticalAeAfLockState)
@@ -2035,9 +2101,34 @@ class CameraHardwareSession(
                         onError()
                     }
                 } else {
-                    // 模式 B：DUAL_STAGE_SMART_CAPTURE 两段式极速合拍
+                    // 模式 B：DUAL_STAGE_SMART_CAPTURE 两段式顺序合拍（单段 4500ms 超时自愈守卫）
+                    val stageTimeoutMs = DualCameraSeamlessHandoffAndCompositeContract.TWO_STAGE_SEGMENT_TIMEOUT_MS
+                    val startDecision = DualCameraSeamlessHandoffAndCompositeContract.evaluateDualCaptureHandoff(
+                        state = dualHandoffState.copy(
+                            mode = DualCameraSeamlessHandoffAndCompositeContract.resolveDualViewMode(
+                                dualCameraEnabled = true,
+                                layoutShape = capturedShape,
+                            ),
+                        ),
+                        event = DualCaptureHandoffEvent.RequestShutter(
+                            nowMs = safeElapsedRealtimeMs(),
+                            supportsHardwareConcurrent = false,
+                        ),
+                    )
+                    dualHandoffState = startDecision.state
+
                     applyFlashModeToCapture()
-                    val pOk = captureToFileSuspend(context, primaryCap, primaryTemp)
+                    val pOk = withTimeoutOrNull(stageTimeoutMs) {
+                        captureToFileSuspend(context, primaryCap, primaryTemp)
+                    } ?: false
+                    val afterStageOne = DualCameraSeamlessHandoffAndCompositeContract.evaluateDualCaptureHandoff(
+                        state = dualHandoffState,
+                        event = DualCaptureHandoffEvent.PrimaryStageCompleted(
+                            nowMs = safeElapsedRealtimeMs(),
+                            primarySucceeded = pOk && bindingGuard.isCurrent(captureGeneration),
+                        ),
+                    )
+                    dualHandoffState = afterStageOne.state
                     if (!pOk || bindingGuard.isStale(captureGeneration)) {
                         resetCaptureOnError()
                         onError()
@@ -2048,7 +2139,7 @@ class CameraHardwareSession(
                     var sOk = false
                     val provider = boundProvider
                     if (provider != null && primaryPreviewView != null && bindingGuard.isCurrent(captureGeneration)) {
-                        sOk = withTimeoutOrNull(1400L) {
+                        sOk = withTimeoutOrNull(stageTimeoutMs) {
                             runSuspendCatching {
                                 val oppositeSelector = if (capturedPrimaryIsFront) {
                                     CameraSelector.DEFAULT_BACK_CAMERA
@@ -2082,6 +2173,14 @@ class CameraHardwareSession(
                         }
                     }
 
+                    val afterStageTwo = DualCameraSeamlessHandoffAndCompositeContract.evaluateDualCaptureHandoff(
+                        state = dualHandoffState,
+                        event = DualCaptureHandoffEvent.SecondaryStageCompleted(
+                            nowMs = safeElapsedRealtimeMs(),
+                            secondarySucceeded = sOk && bindingGuard.isCurrent(captureGeneration),
+                        ),
+                    )
+                    dualHandoffState = afterStageTwo.state
                     isCapturingDualStageTwo = false
 
                     markCaptureProcessing()
@@ -2089,7 +2188,7 @@ class CameraHardwareSession(
                         DualPhotoCompositor.composeAndSave(
                             context = context,
                             primaryFile = primaryTemp,
-                            secondaryFile = if (sOk) secondaryTemp else null,
+                            secondaryFile = if (sOk && !afterStageTwo.shouldFallbackToSinglePhoto) secondaryTemp else null,
                             shape = capturedShape,
                             anchor = capturedAnchor,
                             primaryIsFront = capturedPrimaryIsFront,
@@ -2100,6 +2199,10 @@ class CameraHardwareSession(
                             pipCorner = capturedPipCorner,
                         )
                     }
+                    dualHandoffState = DualCameraSeamlessHandoffAndCompositeContract.evaluateDualCaptureHandoff(
+                        state = dualHandoffState,
+                        event = DualCaptureHandoffEvent.CompositeCompleted(safeElapsedRealtimeMs()),
+                    ).state
                     if (composed != null && composed.exists() && composed.length() > 0L) {
                         // 分时双拍成片落盘成功：直接回调上层统一触发收起相机与首页显影仪式，
                         // 不再提前重复 bindSurface 导致硬件重建与收起解绑竞态。
