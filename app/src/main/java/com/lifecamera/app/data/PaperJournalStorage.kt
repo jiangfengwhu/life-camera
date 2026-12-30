@@ -1,12 +1,16 @@
 package com.lifecamera.app.data
 
 import android.content.Context
+import com.lifecamera.app.ui.journal.PaperJournalAutosavePolicySpec
 import com.lifecamera.app.ui.journal.PaperJournalDocument
 import com.lifecamera.app.ui.museum.PaperJournalMemoryCacheContract
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -31,7 +35,7 @@ object PaperJournalStorage {
 
     private const val JOURNAL_DIR_NAME: String = "paper_journals"
     private const val FILE_EXTENSION: String = ".json"
-    private const val TMP_SUFFIX: String = ".tmp"
+    private const val TMP_SUFFIX: String = PaperJournalAutosavePolicySpec.TMP_FILE_SUFFIX
 
     /** 内存 LRU 缓存最大文档容量（默认 32 份）。 */
     const val MAX_MEMORY_CACHE_ENTRIES: Int = PaperJournalMemoryCacheContract.DEFAULT_MAX_CACHE_ENTRIES
@@ -43,6 +47,8 @@ object PaperJournalStorage {
     }
 
     private val cacheLock = Any()
+    private val ioLock = Any()
+    private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val memoryLruCache = object : LinkedHashMap<String, PaperJournalDocument>(
         MAX_MEMORY_CACHE_ENTRIES + 2,
@@ -134,22 +140,27 @@ object PaperJournalStorage {
      * - 文件不存在或为空：返回 [PaperJournalDocument.empty]；
      * - JSON 损坏/截断/反序列化异常：安全自愈返回 [PaperJournalDocument.empty]，绝不崩溃。
      */
-    fun loadDocumentSync(baseDir: File, photoId: String): PaperJournalDocument {
+    fun loadDocumentSync(baseDir: File, photoId: String): PaperJournalDocument = synchronized(ioLock) {
         val file = resolveDocumentFile(baseDir, photoId)
-        if (!file.exists() || !file.isFile || file.length() <= 0L) {
-            return PaperJournalDocument.empty(photoId)
+        if (!file.exists() || !file.isFile) {
+            return@synchronized PaperJournalAutosavePolicySpec.createCorruptedFallbackDocument(photoId)
         }
-        return runCatching {
+        if (file.length() <= 0L) {
+            runCatching { file.delete() }
+            return@synchronized PaperJournalAutosavePolicySpec.createCorruptedFallbackDocument(photoId)
+        }
+        runCatching {
             val raw = file.readText(Charsets.UTF_8)
-            if (raw.isBlank()) {
-                return PaperJournalDocument.empty(photoId)
+            if (PaperJournalAutosavePolicySpec.shouldTreatPayloadAsCorrupted(raw)) {
+                runCatching { file.delete() }
+                return@synchronized PaperJournalAutosavePolicySpec.createCorruptedFallbackDocument(photoId)
             }
             val parsed = json.decodeFromString<PaperJournalDocument>(raw)
             parsed.copy(photoId = photoId.trim().ifEmpty { parsed.photoId }).sanitized()
         }.getOrElse {
-            // 读取损坏 JSON 时安全自愈：移除损坏文件并返回干净空文档
+            // 读取损坏/截断 JSON 时安全自愈：移除损坏手账文件并返回空文档，绝不崩溃或触碰原图
             runCatching { file.delete() }
-            PaperJournalDocument.empty(photoId)
+            PaperJournalAutosavePolicySpec.createCorruptedFallbackDocument(photoId)
         }
     }
 
@@ -169,7 +180,7 @@ object PaperJournalStorage {
      * 若文档内笔迹、贴纸与文字便签全部为空则清理旧文件，避免残留空 JSON 垃圾。
      * 落盘成功后同步更新有界 LRU 内存缓存并递增 [journalRevision]。
      */
-    fun saveDocumentSync(baseDir: File, document: PaperJournalDocument): Boolean {
+    fun saveDocumentSync(baseDir: File, document: PaperJournalDocument): Boolean = synchronized(ioLock) {
         val sanitizedDoc = document.sanitized()
         val targetFile = resolveDocumentFile(baseDir, sanitizedDoc.photoId)
         if (!sanitizedDoc.hasJournalContent) {
@@ -184,11 +195,11 @@ object PaperJournalStorage {
                     document = PaperJournalDocument.empty(sanitizedDoc.photoId),
                 )
             }
-            return deletedOrClean
+            return@synchronized deletedOrClean
         }
-        val parent = targetFile.absoluteFile.parentFile ?: return false
-        val tmpFile = File(parent, "${targetFile.name}$TMP_SUFFIX")
-        return try {
+        val parent = targetFile.absoluteFile.parentFile ?: return@synchronized false
+        val tmpFile = File(parent, PaperJournalAutosavePolicySpec.buildAtomicTmpFileName(targetFile.name))
+        try {
             if (!parent.exists()) {
                 parent.mkdirs()
             }
@@ -218,7 +229,7 @@ object PaperJournalStorage {
      * 同步删除指定照片的手账文件。
      * 删除成功后同步将内存缓存更新为空文档并递增 [journalRevision]。
      */
-    fun deleteDocumentSync(baseDir: File, photoId: String): Boolean {
+    fun deleteDocumentSync(baseDir: File, photoId: String): Boolean = synchronized(ioLock) {
         val file = resolveDocumentFile(baseDir, photoId)
         val deletedOrMissing = if (!file.exists()) {
             true
@@ -231,7 +242,7 @@ object PaperJournalStorage {
                 document = PaperJournalDocument.empty(photoId),
             )
         }
-        return deletedOrMissing
+        deletedOrMissing
     }
 
     /**
@@ -265,6 +276,23 @@ object PaperJournalStorage {
         withContext(Dispatchers.IO) {
             saveDocumentSync(journalDirectory(context.applicationContext), document)
         }
+
+    /**
+     * 供 `ON_PAUSE` / `ON_STOP` / `onDispose` 触发的非阻塞后台立即刷盘：
+     * - 绑定独立 `SupervisorJob + Dispatchers.IO` 作用域，严禁阻塞主线程 I/O；
+     * - 即使详情页 Composable 已退出组合树，后台原子写盘仍会完整提交，绝不丢失最后一笔创作。
+     */
+    fun saveDocumentAsync(
+        context: Context,
+        document: PaperJournalDocument,
+        onComplete: ((Boolean) -> Unit)? = null,
+    ) {
+        val appContext = context.applicationContext
+        persistenceScope.launch {
+            val saved = saveDocumentSync(journalDirectory(appContext), document)
+            onComplete?.invoke(saved)
+        }
+    }
 
     /** 异步在 `Dispatchers.IO` 删除手账文档。 */
     suspend fun deleteDocument(context: Context, photoId: String): Boolean =

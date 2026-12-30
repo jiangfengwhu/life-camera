@@ -574,8 +574,8 @@ object PaperJournalContract {
     /** 单条笔迹最大采样点数。 */
     const val MAX_POINTS_PER_STROKE: Int = 2000
 
-    /** 自动异步持久化防抖时长（毫秒）。 */
-    const val AUTO_SAVE_DEBOUNCE_MS: Long = 380L
+    /** 自动异步持久化防抖时长（毫秒，统一对齐至 [PaperJournalAutosavePolicySpec.AUTOSAVE_DEBOUNCE_MS] = 350ms）。 */
+    const val AUTO_SAVE_DEBOUNCE_MS: Long = PaperJournalAutosavePolicySpec.AUTOSAVE_DEBOUNCE_MS
 
     /** 速度压感映射参考饱和速度（px/s）：超过该速度后钢笔收至最细笔锋。 */
     const val VELOCITY_REFERENCE_PX_PER_SEC: Float = 2400f

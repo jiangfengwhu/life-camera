@@ -1,6 +1,9 @@
 package com.lifecamera.app.ui.museum
 
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
@@ -112,11 +115,17 @@ import com.lifecamera.app.ui.journal.JournalTextNoteItem
 import com.lifecamera.app.ui.journal.PAPER_INK_PALETTE
 import com.lifecamera.app.ui.journal.PaperCornerMetadataPillModel
 import com.lifecamera.app.ui.journal.PaperCornerMetadataPillSpec
+import com.lifecamera.app.ui.journal.PaperJournalAccessibilitySpec
+import com.lifecamera.app.ui.journal.PaperJournalAutosaveAction
+import com.lifecamera.app.ui.journal.PaperJournalAutosavePolicySpec
+import com.lifecamera.app.ui.journal.PaperJournalAutosaveTrigger
 import com.lifecamera.app.ui.journal.PaperJournalCanvasOverlay
 import com.lifecamera.app.ui.journal.PaperJournalCanvasSnapshot
 import com.lifecamera.app.ui.journal.PaperJournalContract
 import com.lifecamera.app.ui.journal.PaperJournalDocument
 import com.lifecamera.app.ui.journal.PaperJournalExporter
+import com.lifecamera.app.ui.journal.PaperJournalLayoutSafeAreaSpec
+import com.lifecamera.app.ui.journal.PaperJournalSemanticLabel
 import com.lifecamera.app.ui.journal.PaperJournalStickerAndExportContract
 import com.lifecamera.app.ui.journal.PaperJournalUiState
 import com.lifecamera.app.ui.journal.PaperJournalUndoStack
@@ -349,6 +358,7 @@ fun MuseumExhibitDetailScreen(
     tiltYProvider: () -> Float = { tiltY },
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
@@ -400,8 +410,36 @@ fun MuseumExhibitDetailScreen(
     val latestCommittedStrokes by rememberUpdatedState(committedStrokes)
     val latestCommittedStickers by rememberUpdatedState(committedStickers)
     val latestCommittedTextNotes by rememberUpdatedState(committedTextNotes)
+    val latestJournalLoaded by rememberUpdatedState(journalLoaded)
     val latestDirtyRevision by rememberUpdatedState(dirtyRevision)
     val latestLastSavedRevision by rememberUpdatedState(lastSavedRevision)
+
+    fun flushDirtyJournalAsync(trigger: PaperJournalAutosaveTrigger) {
+        val decision = PaperJournalAutosavePolicySpec.evaluateJournalAutosave(
+            trigger = trigger,
+            isLoaded = latestJournalLoaded,
+            currentRevision = latestDirtyRevision,
+            lastPersistedRevision = latestLastSavedRevision,
+        )
+        if (decision.action != PaperJournalAutosaveAction.FLUSH_IMMEDIATELY) return
+        val targetRecordId = latestRecordId
+        val targetRevision = decision.revisionToPersist
+        val doc = PaperJournalDocument(
+            photoId = targetRecordId,
+            strokes = latestCommittedStrokes,
+            stickers = latestCommittedStickers,
+            textNotes = latestCommittedTextNotes,
+            updatedAtMillis = System.currentTimeMillis(),
+        )
+        PaperJournalStorage.saveDocumentAsync(
+            context = context.applicationContext,
+            document = doc,
+        ) { saved ->
+            if (saved && latestRecordId == targetRecordId && targetRevision > latestLastSavedRevision) {
+                lastSavedRevision = targetRevision
+            }
+        }
+    }
 
     // 异步非阻塞提取当前照片的 3 枚 OKLab 自适应手账墨水色票（绝不阻塞主线程）
     LaunchedEffect(record.id, record.photoPath) {
@@ -428,10 +466,17 @@ fun MuseumExhibitDetailScreen(
         journalLoaded = true
     }
 
-    // 创作后自动防抖异步原子持久化
+    // 创作后 350ms 静默防抖异步原子持久化（经由 PaperJournalAutosavePolicySpec 统一评估）
     LaunchedEffect(record.id, dirtyRevision, journalLoaded) {
-        if (!journalLoaded || dirtyRevision == lastSavedRevision) return@LaunchedEffect
-        delay(PaperJournalContract.AUTO_SAVE_DEBOUNCE_MS)
+        val decision = PaperJournalAutosavePolicySpec.evaluateJournalAutosave(
+            trigger = PaperJournalAutosaveTrigger.EDIT_DEBOUNCE,
+            isLoaded = journalLoaded,
+            currentRevision = dirtyRevision,
+            lastPersistedRevision = lastSavedRevision,
+            debounceMs = PaperJournalContract.AUTO_SAVE_DEBOUNCE_MS,
+        )
+        if (decision.action != PaperJournalAutosaveAction.SCHEDULE_DEBOUNCED) return@LaunchedEffect
+        delay(decision.delayMs)
         val doc = PaperJournalDocument(
             photoId = record.id,
             strokes = committedStrokes,
@@ -440,26 +485,29 @@ fun MuseumExhibitDetailScreen(
             updatedAtMillis = System.currentTimeMillis(),
         )
         if (PaperJournalStorage.saveDocument(context, doc)) {
-            lastSavedRevision = dirtyRevision
+            lastSavedRevision = decision.revisionToPersist
         }
     }
 
-    // 离场或切换照片时即时冲刷未保存手账创作，绝不丢失
+    // 切后台（ON_PAUSE / ON_STOP）即时非阻塞后台刷盘，绝不丢笔迹
+    DisposableEffect(lifecycleOwner) {
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> flushDirtyJournalAsync(PaperJournalAutosaveTrigger.LIFECYCLE_PAUSE)
+                Lifecycle.Event.ON_STOP -> flushDirtyJournalAsync(PaperJournalAutosaveTrigger.LIFECYCLE_STOP)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+        }
+    }
+
+    // 离场或切换照片（EXIT_DETAIL）时即时非阻塞后台刷盘，绝不丢失
     DisposableEffect(record.id) {
         onDispose {
-            if (latestDirtyRevision != latestLastSavedRevision) {
-                val doc = PaperJournalDocument(
-                    photoId = latestRecordId,
-                    strokes = latestCommittedStrokes,
-                    stickers = latestCommittedStickers,
-                    textNotes = latestCommittedTextNotes,
-                    updatedAtMillis = System.currentTimeMillis(),
-                )
-                val appContext = context.applicationContext
-                scope.launch(Dispatchers.IO) {
-                    PaperJournalStorage.saveDocument(appContext, doc)
-                }
-            }
+            flushDirtyJournalAsync(PaperJournalAutosaveTrigger.EXIT_DETAIL)
         }
     }
 
@@ -809,6 +857,11 @@ fun MuseumExhibitDetailScreen(
     ) {
         val viewportWidthDp = maxWidth.value.coerceAtLeast(1f)
         val viewportHeightDp = maxHeight.value.coerceAtLeast(1f)
+        val journalLayout = PaperJournalLayoutSafeAreaSpec.computeJournalSafeAreaLayout(
+            viewportWidthDp = viewportWidthDp,
+            viewportHeightDp = viewportHeightDp,
+            safeArea = safeArea,
+        )
         val viewportAspect = viewportWidthDp / viewportHeightDp
         val fittedWidthDp: Float
         val fittedHeightDp: Float
@@ -1132,9 +1185,9 @@ fun MuseumExhibitDetailScreen(
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
                 .padding(
-                    start = (safeArea.startDp + 12f).dp,
-                    end = (safeArea.endDp + 12f).dp,
-                    top = (safeArea.topDp + 8f).dp,
+                    start = journalLayout.topChromeStartPaddingDp.dp,
+                    end = journalLayout.topChromeEndPaddingDp.dp,
+                    top = journalLayout.topChromeTopPaddingDp.dp,
                 ),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -1144,7 +1197,7 @@ fun MuseumExhibitDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CornerMicroCircleButton(
-                    contentDesc = "返回展厅画廊",
+                    semanticLabel = PaperJournalAccessibilitySpec.backToGallerySemantics(),
                     isActive = false,
                     onClick = {
                         tactile.haptic(HapticCue.TICK)
@@ -1174,7 +1227,9 @@ fun MuseumExhibitDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CornerMicroCircleButton(
-                    contentDesc = if (journalUiState.isTrayExpanded) "收起手账笔具托盘" else "展开手账笔具托盘开始创作",
+                    semanticLabel = PaperJournalAccessibilitySpec.trayToggleSemantics(
+                        isExpanded = journalUiState.isTrayExpanded,
+                    ),
                     isActive = journalUiState.isTrayExpanded,
                     onClick = {
                         val nextExpanded = !journalUiState.isTrayExpanded
@@ -1187,7 +1242,9 @@ fun MuseumExhibitDetailScreen(
                 }
 
                 CornerMicroCircleButton(
-                    contentDesc = if (journalUiState.isInfoDrawerOpen) "收起展品信息与操作菜单" else "展开画框材质与分享菜单",
+                    semanticLabel = PaperJournalAccessibilitySpec.infoDrawerToggleSemantics(
+                        isOpen = journalUiState.isInfoDrawerOpen,
+                    ),
                     isActive = journalUiState.isInfoDrawerOpen,
                     onClick = {
                         tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.68f)
@@ -1223,6 +1280,8 @@ fun MuseumExhibitDetailScreen(
             totalExhibitCount = safeTotalExhibitCount,
             hasDeleteAction = onDeleteRecord != null,
             hasJournalContent = hasAnyJournalContent,
+            isExportingToGallery = isExportingToGallery,
+            isPreparingShare = isPreparingShare,
             onSelectMatTheme = { theme -> switchMatTheme(theme) },
             onSaveToGallery = { handleSaveToGallery() },
             onSharePhoto = { handleSharePhoto() },
@@ -1344,16 +1403,19 @@ fun MuseumExhibitDetailScreen(
                     applyCanvasSnapshot(undoStack.addTextNote(newNote))
                     journalUiState = journalUiState.setEditingTextNote(newNote.id)
                 },
+                layoutSpec = journalLayout,
+                undoDepth = undoStack.undoDepth,
+                redoDepth = undoStack.redoDepth,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(
-                        start = safeArea.startDp.dp,
-                        end = safeArea.endDp.dp,
-                        bottom = safeArea.bottomDp.dp,
+                        start = journalLayout.trayStartPaddingDp.dp,
+                        end = journalLayout.trayEndPaddingDp.dp,
+                        bottom = journalLayout.trayBottomPaddingDp.dp,
                     ),
             )
         } else {
-            // 5.5 自由手账文字便签原地编辑悬浮微条（含 3 字体切换与 IME 安全区避让）
+            // 5.5 自由手账文字便签原地编辑悬浮微条（含 3 字体切换、折叠屏限宽居中与 IME 安全区避让）
             InlineTextNoteEditorBar(
                 note = editingNote,
                 tactile = tactile,
@@ -1366,6 +1428,7 @@ fun MuseumExhibitDetailScreen(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .widthIn(max = journalLayout.inlineEditorMaxWidthDp.dp)
                     .padding(
                         start = (safeArea.startDp + 10f).dp,
                         end = (safeArea.endDp + 10f).dp,
@@ -1655,7 +1718,7 @@ private fun PaperCornerMetadataPillOverlay(
 
 @Composable
 private fun CornerMicroCircleButton(
-    contentDesc: String,
+    semanticLabel: PaperJournalSemanticLabel,
     isActive: Boolean,
     onClick: () -> Unit,
     icon: @Composable (Color) -> Unit,
@@ -1674,7 +1737,8 @@ private fun CornerMicroCircleButton(
             .size(48.dp)
             .semantics {
                 role = Role.Button
-                contentDescription = contentDesc
+                contentDescription = semanticLabel.contentDescription
+                semanticLabel.stateDescription?.let { stateDescription = it }
             }
             .clickable(
                 interactionSource = interactionSource,
@@ -1713,6 +1777,8 @@ private fun CornerExhibitMicroDrawer(
     totalExhibitCount: Int,
     hasDeleteAction: Boolean,
     hasJournalContent: Boolean,
+    isExportingToGallery: Boolean,
+    isPreparingShare: Boolean,
     onSelectMatTheme: (ExhibitMatTheme) -> Unit,
     onSaveToGallery: () -> Unit,
     onSharePhoto: () -> Unit,
@@ -1848,12 +1914,20 @@ private fun CornerExhibitMicroDrawer(
         MicroDrawerActionRow(
             label = "存到相册",
             textColor = ContrastTypographyContract.GalleryTextPrimary,
+            semanticLabel = PaperJournalAccessibilitySpec.exportToGallerySemantics(
+                hasJournalContent = hasJournalContent,
+                isExporting = isExportingToGallery,
+            ),
             onClick = onSaveToGallery,
         )
 
         MicroDrawerActionRow(
             label = if (hasJournalContent) "分享手账作品" else "分享原图",
             textColor = ContrastTypographyContract.GalleryTextPrimary,
+            semanticLabel = PaperJournalAccessibilitySpec.shareJournalSemantics(
+                hasJournalContent = hasJournalContent,
+                isPreparing = isPreparingShare,
+            ),
             onClick = onSharePhoto,
         )
 
@@ -1861,6 +1935,7 @@ private fun CornerExhibitMicroDrawer(
             MicroDrawerActionRow(
                 label = "移出画廊",
                 textColor = Color(0xFFF28B82),
+                semanticLabel = PaperJournalSemanticLabel(contentDescription = "移出画廊"),
                 onClick = onDeleteExhibit,
             )
         }
@@ -1871,6 +1946,7 @@ private fun CornerExhibitMicroDrawer(
 private fun MicroDrawerActionRow(
     label: String,
     textColor: Color,
+    semanticLabel: PaperJournalSemanticLabel,
     onClick: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -1880,7 +1956,8 @@ private fun MicroDrawerActionRow(
             .minimumInteractiveComponentSize()
             .semantics {
                 role = Role.Button
-                contentDescription = label
+                contentDescription = semanticLabel.contentDescription
+                semanticLabel.stateDescription?.let { stateDescription = it }
             }
             .clickable(
                 interactionSource = interactionSource,
@@ -1997,6 +2074,10 @@ private fun InlineTextNoteEditorBar(
                     val isSelected = draftStyle == style
                     val chipShape = RoundedCornerShape(999.dp)
                     val interactionSource = remember { MutableInteractionSource() }
+                    val fontSemantic = PaperJournalAccessibilitySpec.textNoteFontSemantics(
+                        style = style,
+                        isSelected = isSelected,
+                    )
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
@@ -2010,7 +2091,8 @@ private fun InlineTextNoteEditorBar(
                             .semantics {
                                 role = Role.RadioButton
                                 selected = isSelected
-                                contentDescription = style.accessibilityDescription
+                                contentDescription = fontSemantic.contentDescription
+                                fontSemantic.stateDescription?.let { stateDescription = it }
                             }
                             .clickable(
                                 interactionSource = interactionSource,
@@ -2035,6 +2117,7 @@ private fun InlineTextNoteEditorBar(
             }
 
             val doneInteraction = remember { MutableInteractionSource() }
+            val doneSemantic = PaperJournalAccessibilitySpec.textNoteActionSemantics(isConfirm = true)
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -2042,7 +2125,8 @@ private fun InlineTextNoteEditorBar(
                     .background(Color(0xFFE7C582))
                     .semantics {
                         role = Role.Button
-                        contentDescription = "完成编辑文字便签"
+                        contentDescription = doneSemantic.contentDescription
+                        doneSemantic.stateDescription?.let { stateDescription = it }
                     }
                     .clickable(
                         interactionSource = doneInteraction,
@@ -2079,14 +2163,19 @@ private fun InlineTextNoteEditorBar(
             PAPER_INK_PALETTE.take(6).forEach { swatch ->
                 val isSelected = draftColorArgb == swatch.argb
                 val interactionSource = remember { MutableInteractionSource() }
+                val colorSemantic = PaperJournalAccessibilitySpec.textNoteColorSemantics(
+                    swatch = swatch,
+                    isSelected = isSelected,
+                )
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(36.dp)
+                        .size(PaperJournalLayoutSafeAreaSpec.MIN_TOUCH_TARGET_DP.dp)
                         .semantics {
                             role = Role.RadioButton
                             selected = isSelected
-                            contentDescription = "便签文字颜色：${swatch.name}"
+                            contentDescription = colorSemantic.contentDescription
+                            colorSemantic.stateDescription?.let { stateDescription = it }
                         }
                         .clickable(
                             interactionSource = interactionSource,
@@ -2115,12 +2204,14 @@ private fun InlineTextNoteEditorBar(
             }
 
             val cancelInteraction = remember { MutableInteractionSource() }
+            val cancelSemantic = PaperJournalAccessibilitySpec.textNoteActionSemantics(isConfirm = false)
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .semantics {
                         role = Role.Button
-                        contentDescription = "取消编辑文字便签"
+                        contentDescription = cancelSemantic.contentDescription
+                        cancelSemantic.stateDescription?.let { stateDescription = it }
                     }
                     .clickable(
                         interactionSource = cancelInteraction,
