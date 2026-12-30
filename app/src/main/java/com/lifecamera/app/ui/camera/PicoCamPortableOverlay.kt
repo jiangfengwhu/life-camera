@@ -46,6 +46,7 @@ import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.shaders.PicoAnodizedChassisShader
 import com.lifecamera.app.shaders.PicoSapphireOpticsShader
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
+import com.lifecamera.app.ui.accessibility.AppAccessibilityLabelSpec
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import kotlinx.coroutines.launch
 import java.io.File
@@ -114,7 +115,9 @@ internal fun PicoOliveFlashButton(
     val domeShader = remember { PicoAnodizedChassisShader.createDomeButtonRuntimeShader() }
     val domeBrush = remember(domeShader) { domeShader?.let(::ShaderBrush) }
 
-    val flashStateText = if (enabled) "当前已开启" else "当前已关闭"
+    val flashSemantic = remember(enabled) {
+        AppAccessibilityLabelSpec.cameraFlashSemantics(enabled = enabled, isProMode = false)
+    }
     val touchBoxSize = maxOf(
         buttonSize,
         AccessibilitySemanticsContract.MIN_TOUCH_TARGET_DP.dp,
@@ -131,11 +134,11 @@ internal fun PicoOliveFlashButton(
                 role = Role.Switch
                 contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
                     controlName = "随身相机闪光灯",
-                    stateLabel = flashStateText,
+                    stateLabel = flashSemantic.stateDescription.orEmpty(),
                 )
-                stateDescription = flashStateText
+                flashSemantic.stateDescription?.let { stateDescription = it }
                 if (interactive) {
-                    onClick(label = if (enabled) "关闭闪光灯" else "开启闪光灯") {
+                    onClick(label = flashSemantic.clickActionLabel ?: if (enabled) "关闭闪光灯" else "开启闪光灯") {
                         onClick()
                         true
                     }
@@ -539,6 +542,7 @@ internal fun PicoSilkscreenFlipButton(
     val press = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
 
+    val flipSemantic = remember { AppAccessibilityLabelSpec.cameraFlipLensSemantics(useFrontCamera = false) }
     val touchBoxSize = maxOf(buttonSize, AccessibilitySemanticsContract.MIN_TOUCH_TARGET_DP.dp)
 
     // 外层 >=48dp 隐形热区包裹精确 buttonSize 视觉丝印圆环，严守 Pico 零可见提示文字红线
@@ -549,12 +553,10 @@ internal fun PicoSilkscreenFlipButton(
             .minimumInteractiveComponentSize()
             .semantics(mergeDescendants = true) {
                 role = Role.Button
-                contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
-                    controlName = "翻转镜头",
-                    stateLabel = "点击切换前后摄像头",
-                )
+                contentDescription = flipSemantic.contentDescription
+                flipSemantic.stateDescription?.let { stateDescription = it }
                 if (interactive) {
-                    onClick(label = "翻转镜头") {
+                    onClick(label = flipSemantic.clickActionLabel ?: "翻转镜头") {
                         onClick()
                         true
                     }

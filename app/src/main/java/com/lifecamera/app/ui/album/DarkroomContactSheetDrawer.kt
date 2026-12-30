@@ -133,6 +133,7 @@ import com.lifecamera.app.data.LocalAlbumRepository
 import com.lifecamera.app.data.PaperJournalStorage
 import com.lifecamera.app.data.ThumbnailDecodeSize
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
+import com.lifecamera.app.ui.accessibility.AppAccessibilityLabelSpec
 import com.lifecamera.app.ui.camera.DualCameraResilienceContract
 import com.lifecamera.app.ui.camera.PermissionUiState
 import com.lifecamera.app.ui.darkroom.BatchImportProgress
@@ -2051,21 +2052,29 @@ private fun ContactSheetPhotoTile(
             .crossfade(false)
             .build()
     }
-    val baseAccessibilityDesc = remember(photo.dateTakenMillis, photo.bucketName, isImported, isMultiSelectMode) {
+    val tileSemanticSpec = remember(
+        photo.dateTakenMillis,
+        photo.bucketName,
+        isImported,
+        journalInkDotSpec.visible,
+        isMultiSelectMode,
+        selectionOrdinal,
+    ) {
         val dateText = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
             .format(java.util.Date(photo.dateTakenMillis))
-        val bucketPart = photo.bucketName.takeIf { it.isNotBlank() }?.let { "，$it" }.orEmpty()
-        if (isMultiSelectMode) {
-            val importTag = if (isImported) "，已加入画廊" else ""
-            "相册底片，$dateText$bucketPart$importTag"
-        } else {
-            val importStatus = if (isImported) "已加入画廊" else "点击导入画廊"
-            "相册底片，$dateText$bucketPart，$importStatus，长按放大检片"
-        }
+        AppAccessibilityLabelSpec.darkroomTileSemantics(
+            dateLabel = dateText,
+            bucketName = photo.bucketName,
+            isImported = isImported,
+            hasJournalInkDot = journalInkDotSpec.visible,
+            isMultiSelectMode = isMultiSelectMode,
+            selectionOrdinal = selectionOrdinal,
+        )
     }
-    val tileAccessibilityDesc = remember(baseAccessibilityDesc, selectionOrdinal, isMultiSelectMode) {
+
+    val tileAccessibilityDesc = remember(tileSemanticSpec, selectionOrdinal, isMultiSelectMode) {
         DarkroomBatchImportContract.buildSelectionAccessibilityLabel(
-            baseLabel = baseAccessibilityDesc,
+            baseLabel = tileSemanticSpec.contentDescription,
             ordinal = selectionOrdinal,
             isMultiSelectMode = isMultiSelectMode,
         )
@@ -2087,15 +2096,10 @@ private fun ContactSheetPhotoTile(
                 contentDescription = tileAccessibilityDesc
                 if (isMultiSelectMode) {
                     selected = isSelected
-                    stateDescription = if (selectionOrdinal != null) "已选第 $selectionOrdinal 张" else "未选中"
                 }
+                tileSemanticSpec.stateDescription?.let { stateDescription = it }
                 onClick(
-                    label = when {
-                        isMultiSelectMode && isSelected -> "取消选中"
-                        isMultiSelectMode -> "选中加入批量导入"
-                        isImported -> "重新导入底片"
-                        else -> "导入画廊"
-                    },
+                    label = tileSemanticSpec.clickActionLabel ?: "导入画廊",
                 ) {
                     currentOnClick()
                     true
@@ -2436,14 +2440,16 @@ private fun DarkroomBatchActionCapsule(
                     }
                 }
 
+                val cancelBatchSemantic = remember { AppAccessibilityLabelSpec.darkroomCancelBatchImportSemantics() }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .semantics(mergeDescendants = true) {
                             role = Role.Button
-                            contentDescription = "取消批量导入"
-                            onClick(label = DarkroomBatchImportContract.CANCEL_IMPORT_LABEL) {
+                            contentDescription = cancelBatchSemantic.contentDescription
+                            cancelBatchSemantic.stateDescription?.let { stateDescription = it }
+                            onClick(label = cancelBatchSemantic.clickActionLabel ?: DarkroomBatchImportContract.CANCEL_IMPORT_LABEL) {
                                 onCancelBatchImport()
                                 true
                             }
@@ -2472,6 +2478,12 @@ private fun DarkroomBatchActionCapsule(
             }
         } else {
             val actionLabel = DarkroomBatchImportContract.formatImportActionLabel(selectionState.selectedCount)
+            val batchActionSemantic = remember(selectionState.selectedCount) {
+                AppAccessibilityLabelSpec.darkroomBatchImportSemantics(
+                    selectedCount = selectionState.selectedCount,
+                    isBatchImporting = false,
+                )
+            }
             val actionBorder = if (canImport) BatchFloatingCapsuleRim else SheetHairline
             val actionTextColor = if (canImport) SheetTitleInk else SheetMutedInk
             Box(
@@ -2484,9 +2496,9 @@ private fun DarkroomBatchActionCapsule(
                     .border(0.75.dp, actionBorder, PillShape)
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
-                        contentDescription = actionLabel
-                        stateDescription = if (canImport) "已选 ${selectionState.selectedCount} 张" else "尚未选择底片"
-                        onClick(label = actionLabel) {
+                        contentDescription = batchActionSemantic.contentDescription
+                        batchActionSemantic.stateDescription?.let { stateDescription = it }
+                        onClick(label = batchActionSemantic.clickActionLabel ?: actionLabel) {
                             if (canImport) onTriggerBatchImport()
                             canImport
                         }

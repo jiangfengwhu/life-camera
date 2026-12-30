@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -76,6 +77,7 @@ import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.data.StorageHealthLevel
 import com.lifecamera.app.data.runSuspendCatching
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
+import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
 import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.album.DarkroomContactSheetDrawer
 import com.lifecamera.app.ui.camera.CameraFormMode
@@ -179,6 +181,12 @@ fun LifeCameraRoot() {
     val tactile = remember { TactileEngine(context) }
     val thermalObserver = remember(context) { SystemThermalObserver(context) }
     val craftRenderBudget by thermalObserver.renderBudget.collectAsState()
+    var systemAnimatorDurationScale by remember {
+        mutableFloatStateOf(readSystemAnimatorDurationScale(context))
+    }
+    val motionPolicy = remember(systemAnimatorDurationScale) {
+        ReducedMotionAdaptationSpec.resolveMotionPolicy(systemAnimatorDurationScale)
+    }
     val cameraSession = rememberCameraHardwareSession(context)
     var isAppForeground by remember {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
@@ -313,6 +321,7 @@ fun LifeCameraRoot() {
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     isAppForeground = true
+                    systemAnimatorDurationScale = readSystemAnimatorDurationScale(context)
                     val grantedNow = ContextCompat.checkSelfPermission(
                         context,
                         Manifest.permission.CAMERA,
@@ -386,9 +395,10 @@ fun LifeCameraRoot() {
         tactile.hapticsEnabled = true
     }
 
-    // 严禁在顶层解构读取高频陀螺仪 State.value，统一通过 lambda provider 下沉至绘制阶段，根除全树每帧重组
+    // 严禁在顶层解构读取高频陀螺仪 State.value，统一通过 lambda provider 下沉至绘制阶段，根除全树每帧重组；
+    // 系统开启减弱动效时自动关闭陀螺仪持续视差微倾，保障零眩晕体验。
     val gyroTiltState = rememberGyroTilt(
-        enabled = craftRenderBudget.enableGyroParallax,
+        enabled = craftRenderBudget.enableGyroParallax && motionPolicy.enableGyroParallax,
         minSampleIntervalMs = craftRenderBudget.gyroMinIntervalMs,
     )
     val tiltXProvider = remember(gyroTiltState) { { gyroTiltState.value.x } }
@@ -586,14 +596,24 @@ fun LifeCameraRoot() {
         tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK, volume = 0.75f)
         cameraTransitionJob?.cancel()
         cameraTransitionJob = scope.launch {
-            picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
+            if (motionPolicy.useInstantCameraMorph) {
+                picoOpenAnim.snapTo(1f)
+            } else {
+                picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
+            }
         }
     }
 
     fun expandToProCamera() {
         val enteringFromClosed = cameraMode == CameraFormMode.CLOSED
         if (isAlbumDrawerOpen || rootUiState.isDarkroomOpen) {
-            scope.launch { albumDrawerAnim.animateTo(0f, ContactSheetDrawerPhysics.DrawerSpring) }
+            scope.launch {
+                if (motionPolicy.useInstantDrawerSnap) {
+                    albumDrawerAnim.snapTo(0f)
+                } else {
+                    albumDrawerAnim.animateTo(0f, ContactSheetDrawerPhysics.DrawerSpring)
+                }
+            }
         }
         interruptInFrameDevelop(DevelopInterruptionTrigger.OPEN_CAMERA)
         activeDevelopJob?.cancel()
@@ -606,8 +626,13 @@ fun LifeCameraRoot() {
         dispatchUiEvent(RootUiEvent.OpenProCamera)
         cameraTransitionJob?.cancel()
         cameraTransitionJob = scope.launch {
-            launch { picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
-            launch { proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring) }
+            if (motionPolicy.useInstantCameraMorph) {
+                picoOpenAnim.snapTo(1f)
+                proExpandAnim.snapTo(1f)
+            } else {
+                launch { picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
+                launch { proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring) }
+            }
         }
     }
 
@@ -618,7 +643,11 @@ fun LifeCameraRoot() {
         dispatchUiEvent(RootUiEvent.OpenPicoCamera)
         cameraTransitionJob?.cancel()
         cameraTransitionJob = scope.launch {
-            proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
+            if (motionPolicy.useInstantCameraMorph) {
+                proExpandAnim.snapTo(0f)
+            } else {
+                proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring)
+            }
         }
     }
 
@@ -627,13 +656,18 @@ fun LifeCameraRoot() {
         dispatchUiEvent(RootUiEvent.CloseCamera)
         cameraTransitionJob?.cancel()
         cameraTransitionJob = scope.launch {
-            val proJob = launch { proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring) }
-            val picoJob = launch { picoOpenAnim.animateTo(0f, CameraMotionTokens.PicoRetractSpring) }
-            proJob.join()
-            picoJob.join()
-            if (!rootUiState.isCameraOpen) {
+            if (motionPolicy.useInstantCameraMorph) {
                 proExpandAnim.snapTo(0f)
                 picoOpenAnim.snapTo(0f)
+            } else {
+                val proJob = launch { proExpandAnim.animateTo(0f, CameraMotionTokens.DualMorphCollapseSpring) }
+                val picoJob = launch { picoOpenAnim.animateTo(0f, CameraMotionTokens.PicoRetractSpring) }
+                proJob.join()
+                picoJob.join()
+                if (!rootUiState.isCameraOpen) {
+                    proExpandAnim.snapTo(0f)
+                    picoOpenAnim.snapTo(0f)
+                }
             }
         }
     }
@@ -644,20 +678,28 @@ fun LifeCameraRoot() {
         if (next.stage != RootOverlayStage.DARKROOM_DRAWER) return
         tactile.haptic(HapticCue.TICK)
         scope.launch {
-            albumDrawerAnim.animateTo(
-                targetValue = ContactSheetDrawerPhysics.HALF_SHEET_FRACTION,
-                animationSpec = ContactSheetDrawerPhysics.DrawerSpring,
-            )
+            if (motionPolicy.useInstantDrawerSnap) {
+                albumDrawerAnim.snapTo(ContactSheetDrawerPhysics.HALF_SHEET_FRACTION)
+            } else {
+                albumDrawerAnim.animateTo(
+                    targetValue = ContactSheetDrawerPhysics.HALF_SHEET_FRACTION,
+                    animationSpec = ContactSheetDrawerPhysics.DrawerSpring,
+                )
+            }
         }
     }
 
     fun closeAlbumDrawer() {
         dispatchUiEvent(RootUiEvent.CloseDarkroom)
         scope.launch {
-            albumDrawerAnim.animateTo(
-                targetValue = ContactSheetDrawerPhysics.CLOSED_FRACTION,
-                animationSpec = ContactSheetDrawerPhysics.DrawerSpring,
-            )
+            if (motionPolicy.useInstantDrawerSnap) {
+                albumDrawerAnim.snapTo(ContactSheetDrawerPhysics.CLOSED_FRACTION)
+            } else {
+                albumDrawerAnim.animateTo(
+                    targetValue = ContactSheetDrawerPhysics.CLOSED_FRACTION,
+                    animationSpec = ContactSheetDrawerPhysics.DrawerSpring,
+                )
+            }
         }
     }
 
@@ -675,7 +717,28 @@ fun LifeCameraRoot() {
 
     fun triggerInFrameDevelop(recordId: String) {
         if (isAlbumDrawerOpen || rootUiState.isDarkroomOpen) {
-            scope.launch { albumDrawerAnim.animateTo(0f, ContactSheetDrawerPhysics.DrawerSpring) }
+            scope.launch {
+                if (motionPolicy.useInstantDrawerSnap) {
+                    albumDrawerAnim.snapTo(0f)
+                } else {
+                    albumDrawerAnim.animateTo(0f, ContactSheetDrawerPhysics.DrawerSpring)
+                }
+            }
+        }
+        val developDurationMs = ReducedMotionAdaptationSpec.resolveDevelopDurationMs(
+            baseDurationMs = InFrameDevelopContract.DEVELOP_DURATION_MS,
+            policy = motionPolicy,
+        )
+        if (developDurationMs <= 0) {
+            activeDevelopJob?.cancel()
+            activeDevelopJob = null
+            scope.launch {
+                inFrameDevelopAnim.snapTo(1f)
+            }
+            if (rootUiState.isDeveloping) {
+                dispatchUiEvent(RootUiEvent.FinishDeveloping)
+            }
+            return
         }
         dispatchUiEvent(RootUiEvent.StartDeveloping(recordId))
         activeDevelopJob?.cancel()
@@ -685,7 +748,7 @@ fun LifeCameraRoot() {
             inFrameDevelopAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(
-                    durationMillis = InFrameDevelopContract.DEVELOP_DURATION_MS,
+                    durationMillis = developDurationMs,
                     easing = LinearEasing,
                 ),
             )
@@ -1309,6 +1372,7 @@ fun LifeCameraRoot() {
                         },
                         onDismissStorageGuardNotice = { dismissStorageGuardNotice() },
                         craftRenderBudget = craftRenderBudget,
+                        motionPolicy = motionPolicy,
                     )
                 } else {
                     val exhibitIndex = GalleryScalabilityContract.resolveRecordIndexById(memoryIndexMap, selectedRecord.id) ?: 0
@@ -1440,4 +1504,14 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+private fun readSystemAnimatorDurationScale(context: Context): Float {
+    return runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
+        )
+    }.getOrDefault(ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE)
 }

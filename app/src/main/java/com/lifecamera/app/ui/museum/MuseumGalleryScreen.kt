@@ -79,6 +79,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -105,6 +106,10 @@ import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import com.lifecamera.app.shaders.museumMicroCementWallBackground
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
+import com.lifecamera.app.ui.accessibility.AppAccessibilityLabelSpec
+import com.lifecamera.app.ui.accessibility.GalleryCustomActionId
+import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
+import com.lifecamera.app.ui.accessibility.ReducedMotionPolicy
 import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.album.DarkroomFilmRailHandleVisual
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
@@ -166,6 +171,9 @@ fun MuseumGalleryScreen(
     storageGuardNotice: String? = null,
     onDismissStorageGuardNotice: (() -> Unit)? = null,
     craftRenderBudget: CraftRenderBudget = ThermalAndBatteryCraftContract.budgetFor(CraftRenderTier.ULTRA),
+    motionPolicy: ReducedMotionPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(
+        ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
+    ),
     tiltXProvider: () -> Float = { tiltX },
     tiltYProvider: () -> Float = { tiltY },
     dimAmountProvider: () -> Float = { dimAmount },
@@ -191,12 +199,15 @@ fun MuseumGalleryScreen(
         val rec = memories.getOrNull(safeIndex)
         rec != null && (rec.rating == null || (rec.rating.resolvedRarity().sweepCycleSeconds > 0f))
     }
-    val needsFrameClock = memories.isEmpty() || isDevelopRunning || activeRecordNeedsClock
+    val needsFrameClock = (memories.isEmpty() && motionPolicy.enableAmbientBreathing) ||
+        (isDevelopRunning && !motionPolicy.useInstantPixelDevelop) ||
+        (activeRecordNeedsClock && motionPolicy.enableAmbientBreathing)
     LaunchedEffect(
         needsFrameClock,
         craftRenderBudget.tier,
         craftRenderBudget.starlightTargetFps,
         craftRenderBudget.starlightTimeScale,
+        motionPolicy.enableAmbientBreathing,
     ) {
         if (!needsFrameClock || craftRenderBudget.starlightTargetFps <= 0 || craftRenderBudget.starlightTimeScale <= 0f) {
             return@LaunchedEffect
@@ -441,10 +452,14 @@ fun MuseumGalleryScreen(
             settlingTargetIndex = safeIndex
             activeSnapJob = scope.launch {
                 try {
-                    scrollPosition.animateTo(
-                        targetValue = safeIndex.toFloat(),
-                        animationSpec = if (fromOverscroll) PhotoDeckPhysics.BoundaryReturnSpring else PhotoDeckPhysics.SnapSpring,
-                    )
+                    if (motionPolicy.useInstantDeckSnap) {
+                        scrollPosition.snapTo(safeIndex.toFloat())
+                    } else {
+                        scrollPosition.animateTo(
+                            targetValue = safeIndex.toFloat(),
+                            animationSpec = if (fromOverscroll) PhotoDeckPhysics.BoundaryReturnSpring else PhotoDeckPhysics.SnapSpring,
+                        )
+                    }
                 } finally {
                     if (settlingTargetIndex == safeIndex) {
                         settlingTargetIndex = null
@@ -482,10 +497,14 @@ fun MuseumGalleryScreen(
         activeSnapJob?.cancel()
         activeSnapJob = scope.launch {
             try {
-                scrollPosition.animateTo(
-                    targetValue = clampedTarget.toFloat(),
-                    animationSpec = targetSpring,
-                )
+                if (motionPolicy.useInstantDeckSnap) {
+                    scrollPosition.snapTo(clampedTarget.toFloat())
+                } else {
+                    scrollPosition.animateTo(
+                        targetValue = clampedTarget.toFloat(),
+                        animationSpec = targetSpring,
+                    )
+                }
             } finally {
                 if (settlingTargetIndex == clampedTarget) {
                     settlingTargetIndex = null
@@ -512,7 +531,7 @@ fun MuseumGalleryScreen(
     val wallSwipeParallaxSpring = remember {
         spring<Float>(dampingRatio = 0.86f, stiffness = 210f)
     }
-    val targetWallSwipeOffset = if (craftRenderBudget.enableAmbientAuraMotion) {
+    val targetWallSwipeOffset = if (craftRenderBudget.enableAmbientAuraMotion && motionPolicy.enableAmbientBreathing) {
         MuseumWallLightingContract.computeClampedWallSwipeOffset(rawDeckParallaxDelta)
     } else {
         0f
@@ -525,7 +544,10 @@ fun MuseumGalleryScreen(
     val latestWallSwipeOffset by rememberUpdatedState(smoothWallSwipeOffset)
     val wallSwipeOffsetProvider = remember { { latestWallSwipeOffset } }
 
-    val isWallThermalGuard = !craftRenderBudget.enableGyroParallax
+    val effectiveEnableGyroParallax = craftRenderBudget.enableGyroParallax && motionPolicy.enableGyroParallax
+    val effectiveTiltXProvider = if (effectiveEnableGyroParallax) tiltXProvider else zeroFloatProvider
+    val effectiveTiltYProvider = if (effectiveEnableGyroParallax) tiltYProvider else zeroFloatProvider
+    val isWallThermalGuard = !effectiveEnableGyroParallax
     val wallMaterialSpec = remember(isWallThermalGuard) {
         MuseumWallLightingContract.computeMicroCementWallMaterialSpec(
             isThermalGuard = isWallThermalGuard,
@@ -583,8 +605,8 @@ fun MuseumGalleryScreen(
                 focusCenterY = animatedFocusCenterY,
                 focusSpreadScale = animatedFocusSpreadScale,
                 materialSpec = wallMaterialSpec,
-                gyroTiltXProvider = tiltXProvider,
-                gyroTiltYProvider = tiltYProvider,
+                gyroTiltXProvider = effectiveTiltXProvider,
+                gyroTiltYProvider = effectiveTiltYProvider,
                 swipeOffsetProvider = wallSwipeOffsetProvider,
                 dimAmountProvider = dimAmountProvider,
                 wallTintBlendProvider = wallTintBlendProvider,
@@ -869,6 +891,12 @@ fun MuseumGalleryScreen(
                     },
             ) {
                 // 顶栏隐形无障碍与一键回溯最新展品热区（视觉严格零文字、零装饰图标，完整保留 TalkBack 朗读）
+                val headerAnchorSemantic = remember(gallerySubLabel, canQuickReturn) {
+                    AppAccessibilityLabelSpec.galleryHeaderAnchorSemantics(
+                        subLabel = gallerySubLabel,
+                        canQuickReturn = canQuickReturn,
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -880,8 +908,9 @@ fun MuseumGalleryScreen(
                                 Modifier
                                     .semantics(mergeDescendants = true) {
                                         role = Role.Button
-                                        contentDescription = "无印相机，$gallerySubLabel，轻点${GalleryNavigationRhythmContract.QUICK_RETURN_ACTION_LABEL}"
-                                        onClick(label = GalleryNavigationRhythmContract.QUICK_RETURN_ACTION_LABEL) {
+                                        contentDescription = headerAnchorSemantic.contentDescription
+                                        headerAnchorSemantic.stateDescription?.let { stateDescription = it }
+                                        onClick(label = headerAnchorSemantic.clickActionLabel ?: GalleryNavigationRhythmContract.QUICK_RETURN_ACTION_LABEL) {
                                             triggerQuickReturnToLatest()
                                             true
                                         }
@@ -891,7 +920,7 @@ fun MuseumGalleryScreen(
                                     }
                             } else {
                                 Modifier.semantics(mergeDescendants = true) {
-                                    contentDescription = "无印相机，$gallerySubLabel"
+                                    contentDescription = headerAnchorSemantic.contentDescription
                                 }
                             },
                         ),
@@ -899,7 +928,7 @@ fun MuseumGalleryScreen(
 
                 MuseumTopPullHandle(
                     onClick = onTriggerPullUpAlbum,
-                    isEmptyGallery = memories.isEmpty(),
+                    isEmptyGallery = memories.isEmpty() && motionPolicy.enableAmbientBreathing,
                     timeSecondsProvider = timeSecondsProvider,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -942,13 +971,14 @@ fun MuseumGalleryScreen(
                 if (memories.isEmpty()) {
                     // 空展厅：当代摄影美术馆微水泥展墙极简空挂画位（零假图，顶部柔和轨道射灯照亮，0.5dp 精密金属边线 + 贴墙微影）
                     MuseumEmptyGalleryWallStage(
-                        timeSecondsProvider = timeSecondsProvider,
-                        tiltXProvider = tiltXProvider,
-                        tiltYProvider = tiltYProvider,
+                        timeSecondsProvider = if (motionPolicy.enableAmbientBreathing) timeSecondsProvider else zeroFloatProvider,
+                        tiltXProvider = effectiveTiltXProvider,
+                        tiltYProvider = effectiveTiltYProvider,
                         overscrollX = singleOverscrollX.value,
                         onOpenCamera = onTriggerPullDownCamera,
+                        onOpenDarkroom = onTriggerPullUpAlbum,
                         frameWidthDp = baseResponsiveLayout.frameWidthDp.dp,
-                        enableDynamicLight = craftRenderBudget.enableGyroParallax,
+                        enableDynamicLight = effectiveEnableGyroParallax,
                     )
                 } else {
                     val centerSlot = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
@@ -1071,7 +1101,7 @@ fun MuseumGalleryScreen(
                                 slotOffset = slotOffsetInt,
                                 isDeveloping = isDeveloping,
                             )
-                            val cardAccessibilityDesc = remember(
+                            val cardSemanticSpec = remember(
                                 slotIndex,
                                 memories.size,
                                 record.title,
@@ -1079,20 +1109,42 @@ fun MuseumGalleryScreen(
                                 record.stampText,
                                 record.timestampMillis,
                                 slotFittedGeometry.aspectClass,
+                                showJournalOverlay,
+                                isDeveloping,
                             ) {
                                 val rarityLabel = record.rating?.resolvedRarity()?.displayName ?: "评定中"
                                 val dateLabel = record.stampText.ifBlank {
                                     java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
                                         .format(java.util.Date(record.timestampMillis))
                                 }
-                                val baseDesc = AccessibilitySemanticsContract.buildDeckCardDescription(
+                                val baseDeckDesc = AccessibilitySemanticsContract.buildDeckCardDescription(
                                     index = slotIndex,
                                     totalCount = memories.size,
                                     title = record.title,
                                     rarityLabel = rarityLabel,
                                     dateLabel = dateLabel,
                                 )
-                                "$baseDesc，${MuseumFrameAspectContract.formatAspectTalkBackLabel(slotFittedGeometry.aspectClass)}"
+                                val aspectLabel = MuseumFrameAspectContract.formatAspectTalkBackLabel(slotFittedGeometry.aspectClass)
+                                val unified = AppAccessibilityLabelSpec.galleryFocusedExhibitSemantics(
+                                    index = slotIndex,
+                                    totalCount = memories.size,
+                                    title = record.title,
+                                    dateLabel = dateLabel,
+                                    aspectLabel = aspectLabel,
+                                    hasJournalContent = showJournalOverlay,
+                                    isDeveloping = isDeveloping,
+                                )
+                                val journalSuffix = if (showJournalOverlay) "，含手账笔迹" else ""
+                                unified.copy(
+                                    contentDescription = "$baseDeckDesc，$aspectLabel$journalSuffix",
+                                )
+                            }
+                            val cardCustomActionSpecs = remember(slotIndex, memories.size, canQuickReturn) {
+                                AppAccessibilityLabelSpec.galleryCustomActions(
+                                    currentIndex = slotIndex,
+                                    totalCount = memories.size,
+                                    canQuickReturn = canQuickReturn,
+                                )
                             }
 
                             Column(
@@ -1104,51 +1156,42 @@ fun MuseumGalleryScreen(
                                     .then(
                                         if (isCenterSlot) {
                                             Modifier.semantics(mergeDescendants = true) {
-                                                contentDescription = cardAccessibilityDesc
+                                                contentDescription = cardSemanticSpec.contentDescription
+                                                cardSemanticSpec.stateDescription?.let { stateDescription = it }
                                                 role = Role.Button
-                                                onClick(label = AccessibilitySemanticsContract.ACTION_OPEN_EXHIBIT_DETAIL) {
+                                                onClick(label = cardSemanticSpec.clickActionLabel ?: AccessibilitySemanticsContract.ACTION_OPEN_EXHIBIT_DETAIL) {
                                                     onSelectExhibit(record)
                                                     true
                                                 }
-                                                customActions = buildList {
-                                                    if (slotIndex > 0) {
-                                                        add(
-                                                            CustomAccessibilityAction(
-                                                                label = AccessibilitySemanticsContract.ACTION_PREVIOUS_CARD,
-                                                            ) {
+                                                customActions = cardCustomActionSpecs.map { actionSpec ->
+                                                    CustomAccessibilityAction(label = actionSpec.label) {
+                                                        when (actionSpec.id) {
+                                                            GalleryCustomActionId.PREVIOUS_EXHIBIT -> {
                                                                 animateToSlot(slotIndex - 1)
                                                                 true
-                                                            },
-                                                        )
-                                                    }
-                                                    if (slotIndex < memories.lastIndex) {
-                                                        add(
-                                                            CustomAccessibilityAction(
-                                                                label = AccessibilitySemanticsContract.ACTION_NEXT_CARD,
-                                                            ) {
+                                                            }
+                                                            GalleryCustomActionId.NEXT_EXHIBIT -> {
                                                                 animateToSlot(slotIndex + 1)
                                                                 true
-                                                            },
-                                                        )
-                                                    }
-                                                    if (canQuickReturn) {
-                                                        add(
-                                                            CustomAccessibilityAction(
-                                                                label = GalleryNavigationRhythmContract.QUICK_RETURN_ACTION_LABEL,
-                                                            ) {
+                                                            }
+                                                            GalleryCustomActionId.RETURN_TO_LATEST -> {
                                                                 triggerQuickReturnToLatest()
                                                                 true
-                                                            },
-                                                        )
+                                                            }
+                                                            GalleryCustomActionId.OPEN_JOURNAL -> {
+                                                                onSelectExhibit(record)
+                                                                true
+                                                            }
+                                                            GalleryCustomActionId.OPEN_CAMERA -> {
+                                                                onTriggerPullDownCamera()
+                                                                true
+                                                            }
+                                                            GalleryCustomActionId.OPEN_DARKROOM -> {
+                                                                onTriggerPullUpAlbum()
+                                                                true
+                                                            }
+                                                        }
                                                     }
-                                                    add(
-                                                        CustomAccessibilityAction(
-                                                            label = AccessibilitySemanticsContract.ACTION_OPEN_EXHIBIT_DETAIL,
-                                                        ) {
-                                                            onSelectExhibit(record)
-                                                            true
-                                                        },
-                                                    )
                                                 }
                                             }
                                         } else {
@@ -1211,12 +1254,12 @@ fun MuseumGalleryScreen(
                                         animatedVisibilityScope = if (isCenterSlot) animatedVisibilityScope else null,
                                         isSharedTransitionEntering = false,
                                         cardRotationYDeg = rotY,
-                                        enableDynamicLight = craftRenderBudget.enableGyroParallax,
+                                        enableDynamicLight = effectiveEnableGyroParallax,
                                         photoAmbientArgb = slotAmbientArgb,
                                         deckSlotOffset = delta,
-                                        tiltXProvider = if (isCenterSlot) tiltXProvider else zeroFloatProvider,
-                                        tiltYProvider = if (isCenterSlot) tiltYProvider else zeroFloatProvider,
-                                        developTimeSecondsProvider = if (isCenterSlot) timeSecondsProvider else zeroFloatProvider,
+                                        tiltXProvider = if (isCenterSlot) effectiveTiltXProvider else zeroFloatProvider,
+                                        tiltYProvider = if (isCenterSlot) effectiveTiltYProvider else zeroFloatProvider,
+                                        developTimeSecondsProvider = if (isCenterSlot && motionPolicy.enableAmbientBreathing) timeSecondsProvider else zeroFloatProvider,
                                         isCenterSlot = isCenterSlot,
                                         journalDocument = slotJournalDocument,
                                         showJournalOverlay = showJournalOverlay,
@@ -1302,6 +1345,7 @@ fun MuseumGalleryScreen(
                     )
                 }
 
+                val bottomHandleSemantic = remember { AppAccessibilityLabelSpec.galleryBottomCameraHandleSemantics() }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -1310,7 +1354,8 @@ fun MuseumGalleryScreen(
                         .semantics(mergeDescendants = true) {
                             role = Role.Button
                             contentDescription = GalleryEmptyStateContract.BOTTOM_GUIDE_A11Y_DESCRIPTION
-                            onClick(label = "开启相机") {
+                            bottomHandleSemantic.stateDescription?.let { stateDescription = it }
+                            onClick(label = bottomHandleSemantic.clickActionLabel ?: AppAccessibilityLabelSpec.ACTION_OPEN_CAMERA) {
                                 onTriggerPullDownCamera()
                                 true
                             }
@@ -1322,7 +1367,7 @@ fun MuseumGalleryScreen(
                 ) {
                     DarkroomFilmRailHandleVisual(
                         modifier = Modifier.graphicsLayer {
-                            translationY = if (memories.isEmpty()) {
+                            translationY = if (memories.isEmpty() && motionPolicy.enableAmbientBreathing) {
                                 GalleryEmptyStateContract.computeBottomGuideOffsetDp(timeSecondsProvider()).dp.toPx()
                             } else {
                                 0f
@@ -1867,11 +1912,20 @@ private fun MuseumEmptyGalleryWallStage(
     tiltYProvider: () -> Float,
     overscrollX: Float,
     onOpenCamera: () -> Unit,
+    onOpenDarkroom: () -> Unit = {},
     frameWidthDp: Dp? = null,
     enableDynamicLight: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+    val emptyStageSemantic = remember { AppAccessibilityLabelSpec.galleryEmptyStageSemantics() }
+    val emptyCustomActions = remember {
+        AppAccessibilityLabelSpec.galleryCustomActions(
+            currentIndex = 0,
+            totalCount = 0,
+            canQuickReturn = false,
+        )
+    }
     val emptyWidthModifier = if (frameWidthDp != null) {
         Modifier.width(frameWidthDp)
     } else {
@@ -1893,10 +1947,24 @@ private fun MuseumEmptyGalleryWallStage(
             }
             .semantics(mergeDescendants = true) {
                 role = Role.Button
-                contentDescription = "无印相机空展墙，${GalleryEmptyStateContract.HEADLINE_TEXT}，${GalleryEmptyStateContract.SUBTITLE_TEXT}"
-                onClick(label = "开启相机") {
+                contentDescription = emptyStageSemantic.contentDescription
+                emptyStageSemantic.stateDescription?.let { stateDescription = it }
+                onClick(label = emptyStageSemantic.clickActionLabel ?: AppAccessibilityLabelSpec.ACTION_OPEN_CAMERA) {
                     onOpenCamera()
                     true
+                }
+                customActions = emptyCustomActions.mapNotNull { actionSpec ->
+                    when (actionSpec.id) {
+                        GalleryCustomActionId.OPEN_CAMERA -> CustomAccessibilityAction(actionSpec.label) {
+                            onOpenCamera()
+                            true
+                        }
+                        GalleryCustomActionId.OPEN_DARKROOM -> CustomAccessibilityAction(actionSpec.label) {
+                            onOpenDarkroom()
+                            true
+                        }
+                        else -> null
+                    }
                 }
             }
             .pointerInput(Unit) {
@@ -2071,6 +2139,7 @@ private fun MuseumTopPullHandle(
     timeSecondsProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier,
 ) {
+    val topHandleSemantic = remember { AppAccessibilityLabelSpec.galleryTopDarkroomHandleSemantics() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -2078,8 +2147,9 @@ private fun MuseumTopPullHandle(
             .clip(RoundedCornerShape(16.dp))
             .semantics(mergeDescendants = true) {
                 role = Role.Button
-                contentDescription = "打开暗房底片库，下拉或点击查看本地相册"
-                onClick(label = "打开暗房底片库") {
+                contentDescription = topHandleSemantic.contentDescription
+                topHandleSemantic.stateDescription?.let { stateDescription = it }
+                onClick(label = topHandleSemantic.clickActionLabel ?: AppAccessibilityLabelSpec.ACTION_OPEN_DARKROOM) {
                     onClick()
                     true
                 }
