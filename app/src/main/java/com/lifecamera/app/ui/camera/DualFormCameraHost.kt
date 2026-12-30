@@ -1320,7 +1320,7 @@ fun DualFormCameraHost(
                         var totalDx = 0f
                         var totalDy = 0f
                         var dragging = false
-                        var prevPullDp = 0f
+                        var prevPullPx = 0f
                         val startProExpand = proExpandAnim.value
                         val startPicoOpen = picoOpenAnim.value
                         val velocityTracker = VelocityTracker().apply {
@@ -1354,7 +1354,13 @@ fun DualFormCameraHost(
                                     val finalPullDp = localStage2PullDp
                                     when {
                                         proExpandAnim.value > 0.01f || finalPullDp > 0f -> {
-                                            if (TwoStagePullDownContract.shouldExpandToPro(finalPullDp, proExpandAnim.value, vy)) {
+                                            val releaseMorphSpec = PicoPortableChassisCraftContract.computePicoToProMorphThresholdSpec(
+                                                dragUpPx = finalPullDp * density,
+                                                screenHeightPx = size.height.toFloat(),
+                                            )
+                                            if (releaseMorphSpec.hasReachedLatch ||
+                                                TwoStagePullDownContract.shouldExpandToPro(finalPullDp, proExpandAnim.value, vy)
+                                            ) {
                                                 tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
                                                 latestOnExpandToPro()
                                             } else {
@@ -1410,22 +1416,32 @@ fun DualFormCameraHost(
                             if (dragging) {
                                 change.consume()
                                 if (!session.isCapturing) {
-                                    // 底部锚定 Pico：继续上滑（totalDy < 0）进入二段 Pro 变形；下滑（totalDy > 0）全区域阻尼收起
-                                    val pullUpDp = (-totalDy / density).coerceAtLeast(0f)
-                                    if (pullUpDp > 0f || startProExpand > 0f) {
-                                        if (TwoStagePullDownContract.didCrossProThreshold(prevPullDp, pullUpDp)) {
+                                    // 底部锚定 Pico：继续上滑（totalDy < 0）进入二段 Pro 无缝深拉阻尼变形；下滑（totalDy > 0）全区域阻尼收起
+                                    val pullUpPx = (-totalDy).coerceAtLeast(0f)
+                                    val pullUpDp = (pullUpPx / density).coerceAtLeast(0f)
+                                    if (pullUpPx > 0f || startProExpand > 0f) {
+                                        val morphSpec = PicoPortableChassisCraftContract.computePicoToProMorphThresholdSpec(
+                                            dragUpPx = pullUpPx,
+                                            screenHeightPx = size.height.toFloat(),
+                                        )
+                                        if (PicoPortableChassisCraftContract.didCrossLatchThreshold(
+                                                prevDragUpPx = prevPullPx,
+                                                currentDragUpPx = pullUpPx,
+                                                screenHeightPx = size.height.toFloat(),
+                                            )
+                                        ) {
                                             tactile.haptic(HapticCue.TICK)
                                         }
-                                        prevPullDp = pullUpDp
+                                        prevPullPx = pullUpPx
                                         localStage2PullDp = pullUpDp
-                                        val desiredPro = (startProExpand + TwoStagePullDownContract.computeProProgressFromPullDp(pullUpDp))
+                                        val desiredPro = (startProExpand + morphSpec.morphProgress)
                                             .coerceIn(0f, 1f)
                                         scope.launch {
                                             proExpandAnim.snapTo(desiredPro)
                                             if (picoOpenAnim.value < 1f) picoOpenAnim.snapTo(1f)
                                         }
                                     } else {
-                                        prevPullDp = 0f
+                                        prevPullPx = 0f
                                         localStage2PullDp = 0f
                                         val rubberBandProgress = PicoCameraPhysicsContract.computeSwipeDownRubberBandProgress(
                                             dragDownPx = totalDy.coerceAtLeast(0f),
@@ -1547,9 +1563,17 @@ fun DualFormCameraHost(
                     val curTop = (size.height - curH).coerceAtLeast(0f)
                     val cornerPx = DualFormMorphChoreography.chassisBottomCornerDp(morphP).dp.toPx()
                     if (picoChassisShader != null && picoChassisBrush != null) {
+                        val chassisLighting = PicoPortableChassisCraftContract.computePicoChassisLightingSpec(
+                            gyroTiltX = tiltX,
+                            gyroTiltY = tiltY,
+                            shutterPressProgress = shutterPressAnim.value,
+                            renderTier = renderTier,
+                        )
+                        val shaderTiltX = if (chassisLighting.isThermalStatic) 0f else tiltX.coerceIn(-1f, 1f)
+                        val shaderTiltY = if (chassisLighting.isThermalStatic) 0f else tiltY.coerceIn(-1f, 1f)
                         picoChassisShader.setFloatUniform("uResolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-                        picoChassisShader.setFloatUniform("uTiltX", tiltX.coerceIn(-1f, 1f))
-                        picoChassisShader.setFloatUniform("uTiltY", tiltY.coerceIn(-1f, 1f))
+                        picoChassisShader.setFloatUniform("uTiltX", shaderTiltX)
+                        picoChassisShader.setFloatUniform("uTiltY", shaderTiltY)
                         picoChassisShader.setFloatUniform("uCornerRadius", cornerPx)
                         picoChassisShader.setFloatUniform("uBodyHeight", curH)
                         picoChassisShader.setFloatUniform("uFinishAlpha", picoFinishAlpha)
@@ -1584,30 +1608,82 @@ fun DualFormCameraHost(
                             size = Size(size.width, bottomLipH),
                         )
                     }
-                    // 贴合顶部圆角肩线的 CNC 阳极氧化微倒角柔光棱线（内缩 1.1dp，增强底部机身 R 角捕光）
-                    val bevelInset = 1.1.dp.toPx()
-                    val bevelCorner = (cornerPx - bevelInset).coerceAtLeast(0f)
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
+                }
+            }
+
+            // 1A-Bevel. 顶部 CNC 弧面倒角陀螺仪掠射高光层（drawWithCache 零每帧分配，强度严格 <= 0.22f 防塑料泛白）
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val bevelInset = 1.1.dp.toPx()
+                        val bevelStroke = Stroke(width = 0.9.dp.toPx())
+                        val grazingArcStroke = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round)
+                        val grazingHighlightBrush = Brush.horizontalGradient(
                             colorStops = arrayOf(
-                                0.00f to Color(0xFFFFD8C8).copy(alpha = 0.28f * picoFinishAlpha),
-                                0.14f to Color(0xFFFFB9A2).copy(alpha = 0.12f * picoFinishAlpha),
+                                0.00f to Color.Transparent,
+                                0.22f to Color(0xFFFFD8C8).copy(alpha = 0.56f),
+                                0.50f to Color(0xFFFFEFE6),
+                                0.78f to Color(0xFFFFD8C8).copy(alpha = 0.56f),
+                                1.00f to Color.Transparent,
+                            ),
+                        )
+                        val shoulderBevelBrush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.00f to Color(0xFFFFD8C8),
+                                0.16f to Color(0xFFFFB9A2).copy(alpha = 0.42f),
                                 0.45f to Color.Transparent,
                                 1.00f to Color.Transparent,
                             ),
-                            startY = curTop,
-                            endY = size.height,
-                        ),
-                        topLeft = Offset(bevelInset, curTop + bevelInset),
-                        size = Size(
-                            (size.width - bevelInset * 2f).coerceAtLeast(1f),
-                            (curH + bevelCorner - bevelInset).coerceAtLeast(1f),
-                        ),
-                        cornerRadius = CornerRadius(bevelCorner, bevelCorner),
-                        style = Stroke(width = 0.9.dp.toPx()),
-                    )
-                }
-            }
+                        )
+                        onDrawBehind {
+                            val morphP = proExpandAnim.value.coerceIn(0f, 1f)
+                            val colorBlend = DualFormMorphChoreography.chassisColorBlendProgress(morphP)
+                            val picoFinishAlpha = (1f - colorBlend).coerceIn(0f, 1f)
+                            if (picoFinishAlpha <= 0.01f) return@onDrawBehind
+
+                            val lightingSpec = PicoPortableChassisCraftContract.computePicoChassisLightingSpec(
+                                gyroTiltX = tiltX,
+                                gyroTiltY = tiltY,
+                                shutterPressProgress = shutterPressAnim.value,
+                                renderTier = renderTier,
+                            )
+                            val curH = DualFormMorphChoreography.chassisHeightPx(picoBodyHeightPx, size.height, morphP)
+                            val curTop = (size.height - curH).coerceAtLeast(0f)
+                            val cornerPx = DualFormMorphChoreography.chassisBottomCornerDp(morphP).dp.toPx()
+                            val bevelCorner = (cornerPx - bevelInset).coerceAtLeast(0f)
+                            val clampedAlpha = (lightingSpec.bevelGrazingAlpha * picoFinishAlpha)
+                                .coerceIn(0f, PicoPortableChassisCraftContract.MAX_BEVEL_GRAZING_ALPHA)
+
+                            // 贴合顶部圆角肩线的微喷砂缎面微倒角棱线
+                            drawRoundRect(
+                                brush = shoulderBevelBrush,
+                                topLeft = Offset(bevelInset, curTop + bevelInset),
+                                size = Size(
+                                    (size.width - bevelInset * 2f).coerceAtLeast(1f),
+                                    (curH + bevelCorner - bevelInset).coerceAtLeast(1f),
+                                ),
+                                cornerRadius = CornerRadius(bevelCorner, bevelCorner),
+                                alpha = clampedAlpha,
+                                style = bevelStroke,
+                            )
+
+                            // 随陀螺仪倾角平移的顶部 CNC 弧面掠射高光带（THERMAL_GUARD 自动静态归中）
+                            val shiftPx = lightingSpec.bevelHighlightShiftDp.dp.toPx()
+                            val highlightSpanW = (size.width - cornerPx * 2f).coerceAtLeast(24f)
+                            val highlightStartX = (cornerPx + shiftPx).coerceIn(bevelInset, (size.width - bevelInset).coerceAtLeast(bevelInset))
+                            val highlightEndX = (cornerPx + highlightSpanW + shiftPx).coerceIn(highlightStartX, (size.width - bevelInset).coerceAtLeast(highlightStartX))
+                            drawLine(
+                                brush = grazingHighlightBrush,
+                                start = Offset(highlightStartX, curTop + bevelInset),
+                                end = Offset(highlightEndX, curTop + bevelInset),
+                                strokeWidth = grazingArcStroke.width,
+                                cap = StrokeCap.Round,
+                                alpha = clampedAlpha,
+                            )
+                        }
+                    },
+            )
 
             // 1B. CNC 黑曜石 AGSL 喷砂微粒与琥珀漫反射层（随整块底色过渡同步显影，零接缝）
             Box(
@@ -1759,45 +1835,46 @@ fun DualFormCameraHost(
                             translationY = -exitP * 8.dp.toPx()
                             alpha = DualFormMorphChoreography.picoControlsAlpha(morphP)
                         }
-                        .drawBehind {
+                        .drawWithCache {
                             val corner = size.height * 0.5f
-                            // 1. 瘦身胶囊 CNC 铣削凹槽底腔（上暗下亮形成真实物理下陷感）
-                            drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0xFF6B1008).copy(alpha = 0.78f),
-                                        Color(0xFF9E1F13).copy(alpha = 0.64f),
-                                        Color(0xFFC52C1C).copy(alpha = 0.46f),
-                                    ),
+                            val wellCornerRadius = CornerRadius(corner, corner)
+                            val wellRimStroke = Stroke(width = 1.2.dp.toPx())
+                            val pocketRimStroke = Stroke(width = 1.25.dp.toPx())
+                            val pocketRimInset = 0.6.dp.toPx()
+
+                            val wellCavityBrush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF6B1008).copy(alpha = 0.78f),
+                                    Color(0xFF9E1F13).copy(alpha = 0.64f),
+                                    Color(0xFFC52C1C).copy(alpha = 0.46f),
                                 ),
-                                cornerRadius = CornerRadius(corner, corner),
                             )
-                            // 2. 槽顶深内阴影 AO 过渡带
-                            drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0xFF3E0703).copy(alpha = 0.56f),
-                                        Color.Transparent,
-                                    ),
-                                    startY = 0f,
-                                    endY = size.height * 0.34f,
+                            val topInnerAoBrush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF3E0703).copy(alpha = 0.56f),
+                                    Color.Transparent,
                                 ),
-                                cornerRadius = CornerRadius(corner, corner),
+                                startY = 0f,
+                                endY = size.height * 0.34f,
                             )
-                            // 3. 胶囊凹槽外缘倒角：上沿深阴影 + 下沿细锐漆面反光
-                            drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0xFF420804).copy(alpha = 0.68f),
-                                        PicoPalette.DebossMaroon.copy(alpha = 0.24f),
-                                        Color(0xFFFFD8C6).copy(alpha = 0.40f),
-                                    ),
+                            // 胶囊凹槽底部接触 AO 压影画刷（onDrawBehind 随快门按压与倾角加深，零每帧分配）
+                            val bottomContactAoBrush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color(0xFF360502).copy(alpha = 0.52f),
+                                    Color(0xFF230301).copy(alpha = 0.76f),
                                 ),
-                                cornerRadius = CornerRadius(corner, corner),
-                                style = Stroke(width = 1.2.dp.toPx()),
+                                startY = size.height * 0.58f,
+                                endY = size.height,
+                            )
+                            val wellRimBrush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF420804).copy(alpha = 0.68f),
+                                    PicoPalette.DebossMaroon.copy(alpha = 0.24f),
+                                    Color(0xFFFFD8C6).copy(alpha = 0.40f),
+                                ),
                             )
 
-                            // 4. 三个紧凑同轴圆形 CNC 下沉基坑（精准对齐左侧闪光、居中快门、右侧翻转键）
                             val rowCenterY = size.height * 0.5f
                             val cx = size.width * 0.5f
                             val shutterPx = picoShutterDiameterDp.toPx()
@@ -1805,39 +1882,89 @@ fun DualFormCameraHost(
                             val spacingPx = picoWellInnerSpacingDp.toPx()
                             val sideOffsetX = shutterPx * 0.5f + spacingPx + sidePx * 0.5f
 
-                            val pockets = listOf(
-                                Offset(cx - sideOffsetX, rowCenterY) to (sidePx * 0.5f + 3.4.dp.toPx()),
-                                Offset(cx, rowCenterY) to (shutterPx * 0.5f + 4.2.dp.toPx()),
-                                Offset(cx + sideOffsetX, rowCenterY) to (sidePx * 0.5f + 3.4.dp.toPx()),
+                            val pocketCenters = arrayOf(
+                                Offset(cx - sideOffsetX, rowCenterY),
+                                Offset(cx, rowCenterY),
+                                Offset(cx + sideOffsetX, rowCenterY),
                             )
-                            for ((center, radius) in pockets) {
-                                drawCircle(
-                                    brush = Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color(0xFF4D0A05).copy(alpha = 0.84f),
-                                            Color(0xFF8C190F).copy(alpha = 0.68f),
-                                            Color(0xFFB52617).copy(alpha = 0.52f),
-                                        ),
-                                        startY = center.y - radius,
-                                        endY = center.y + radius,
+                            val pocketRadii = floatArrayOf(
+                                sidePx * 0.5f + 3.4.dp.toPx(),
+                                shutterPx * 0.5f + 4.2.dp.toPx(),
+                                sidePx * 0.5f + 3.4.dp.toPx(),
+                            )
+                            val pocketFillBrushes = Array(3) { i ->
+                                val c = pocketCenters[i]
+                                val rad = pocketRadii[i]
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFF4D0A05).copy(alpha = 0.84f),
+                                        Color(0xFF8C190F).copy(alpha = 0.68f),
+                                        Color(0xFFB52617).copy(alpha = 0.52f),
                                     ),
-                                    radius = radius,
-                                    center = center,
+                                    startY = c.y - rad,
+                                    endY = c.y + rad,
                                 )
-                                drawCircle(
-                                    brush = Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color(0xFF2E0402).copy(alpha = 0.78f),
-                                            Color(0xFF6B1008).copy(alpha = 0.26f),
-                                            Color(0xFFFFD6C2).copy(alpha = 0.44f),
-                                        ),
-                                        startY = center.y - radius,
-                                        endY = center.y + radius,
+                            }
+                            val pocketRimBrushes = Array(3) { i ->
+                                val c = pocketCenters[i]
+                                val rad = pocketRadii[i]
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFF2E0402).copy(alpha = 0.78f),
+                                        Color(0xFF6B1008).copy(alpha = 0.26f),
+                                        Color(0xFFFFD6C2).copy(alpha = 0.44f),
                                     ),
-                                    radius = radius - 0.6.dp.toPx(),
-                                    center = center,
-                                    style = Stroke(width = 1.25.dp.toPx()),
+                                    startY = c.y - rad,
+                                    endY = c.y + rad,
                                 )
+                            }
+
+                            onDrawBehind {
+                                val lightingSpec = PicoPortableChassisCraftContract.computePicoChassisLightingSpec(
+                                    gyroTiltX = tiltX,
+                                    gyroTiltY = tiltY,
+                                    shutterPressProgress = shutterPressAnim.value,
+                                    renderTier = renderTier,
+                                )
+                                // 1. 瘦身胶囊 CNC 铣削凹槽底腔（上暗下亮形成真实物理下陷感）
+                                drawRoundRect(
+                                    brush = wellCavityBrush,
+                                    cornerRadius = wellCornerRadius,
+                                )
+                                // 2. 槽顶深内阴影 AO 过渡带
+                                drawRoundRect(
+                                    brush = topInnerAoBrush,
+                                    cornerRadius = wellCornerRadius,
+                                )
+                                // 3. 胶囊凹槽底部接触 AO 压影（随快门按压与倾角由契约加深）
+                                val bottomAoAlpha = (0.34f * lightingSpec.capsuleContactAoMultiplier).coerceIn(0f, 0.72f)
+                                drawRoundRect(
+                                    brush = bottomContactAoBrush,
+                                    cornerRadius = wellCornerRadius,
+                                    alpha = bottomAoAlpha,
+                                )
+                                // 4. 胶囊凹槽外缘倒角：上沿深阴影 + 下沿细锐漆面反光
+                                drawRoundRect(
+                                    brush = wellRimBrush,
+                                    cornerRadius = wellCornerRadius,
+                                    style = wellRimStroke,
+                                )
+                                // 5. 三个紧凑同轴圆形 CNC 下沉基坑（精准对齐左侧闪光、居中快门、右侧翻转键）
+                                for (i in 0 until 3) {
+                                    val c = pocketCenters[i]
+                                    val rad = pocketRadii[i]
+                                    drawCircle(
+                                        brush = pocketFillBrushes[i],
+                                        radius = rad,
+                                        center = c,
+                                    )
+                                    drawCircle(
+                                        brush = pocketRimBrushes[i],
+                                        radius = (rad - pocketRimInset).coerceAtLeast(1f),
+                                        center = c,
+                                        style = pocketRimStroke,
+                                    )
+                                }
                             }
                         },
                 )
@@ -1866,6 +1993,7 @@ fun DualFormCameraHost(
                         buttonSize = layoutMetrics.picoSideButtonDiameterDp,
                         tiltX = tiltX,
                         tiltY = tiltY,
+                        renderTier = renderTier,
                         onClick = {
                             tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK)
                             session.toggleFlash()
