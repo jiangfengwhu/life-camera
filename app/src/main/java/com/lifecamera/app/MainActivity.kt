@@ -478,6 +478,18 @@ fun LifeCameraRoot() {
         }
     }
 
+    fun switchExhibitInDetail(targetIndex: Int) {
+        if (rootUiState.stage != RootOverlayStage.EXHIBIT_DETAIL) return
+        val targetRecord = store.memories.getOrNull(targetIndex) ?: return
+        if (targetRecord.id == selectedExhibitId) return
+        dispatchUiEvent(
+            RootUiEvent.SwitchExhibit(
+                id = targetRecord.id,
+                deckIndex = targetIndex,
+            ),
+        )
+    }
+
     fun returnFromExhibitDetail(
         returningRecordId: String? = selectedExhibitId,
         bypassDebounce: Boolean = false,
@@ -545,14 +557,24 @@ fun LifeCameraRoot() {
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. 博物馆展墙 ↔ 展品详情页 Shared Element Transition 共享元素物理飞跃
+        val activeExhibitRecord = selectedExhibitId?.let { id ->
+            store.memories.firstOrNull { it.id == id }
+        }
+        var lastActiveExhibitRecord by remember { mutableStateOf<MemoryRecord?>(null) }
+        if (activeExhibitRecord != null) {
+            lastActiveExhibitRecord = activeExhibitRecord
+        }
+        val isShowingExhibitDetail = rootUiState.stage == RootOverlayStage.EXHIBIT_DETAIL && activeExhibitRecord != null
         SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
             AnimatedContent(
-                targetState = selectedExhibitId,
+                targetState = isShowingExhibitDetail,
                 transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
                 label = "museum_exhibit_shared_transition",
-            ) { targetExhibitId ->
-                val selectedRecord = targetExhibitId?.let { id ->
-                    store.memories.firstOrNull { it.id == id }
+            ) { showDetail ->
+                val selectedRecord = if (showDetail) {
+                    activeExhibitRecord ?: lastActiveExhibitRecord
+                } else {
+                    null
                 }
                 if (selectedRecord == null) {
                     MuseumGalleryScreen(
@@ -679,6 +701,7 @@ fun LifeCameraRoot() {
                     MuseumExhibitDetailScreen(
                         record = selectedRecord,
                         exhibitNumber = exhibitIndex + 1,
+                        totalExhibitCount = store.memories.size,
                         frameStyle = frameStyle,
                         tactile = tactile,
                         tiltX = gyroTilt.x,
@@ -719,6 +742,9 @@ fun LifeCameraRoot() {
                                     ),
                                 )
                             }
+                        },
+                        onNavigateExhibit = { nextIndex ->
+                            switchExhibitInDetail(nextIndex)
                         },
                         onBack = {
                             returnFromExhibitDetail(returningRecordId = selectedRecord.id)

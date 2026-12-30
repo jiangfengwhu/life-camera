@@ -80,12 +80,15 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -113,6 +116,8 @@ import com.lifecamera.app.data.PhotoRating
 import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.shaders.starlightHeadlinerBackground
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
+import com.lifecamera.app.ui.exhibit.ExhibitPagerAction
+import com.lifecamera.app.ui.exhibit.ExhibitPagerGestureContract
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
@@ -123,6 +128,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.sin
 
@@ -374,6 +380,8 @@ fun MuseumExhibitDetailScreen(
     onDeleteRecord: ((MemoryRecord) -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    totalExhibitCount: Int = 1,
+    onNavigateExhibit: ((Int) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -452,6 +460,46 @@ fun MuseumExhibitDetailScreen(
         thresholdPx = dismissThresholdPx,
         isZoomed = isLoupeZoomed || isEditing,
         isAtScrollTop = scrollState.value == 0,
+    )
+
+    // 展品详情页横向滑屏切页物理状态（与 ExhibitLoupeContract 严格零冲突仲裁）
+    val safeTotalExhibitCount = totalExhibitCount.coerceAtLeast(1)
+    val currentExhibitIndex = (exhibitNumber - 1).coerceIn(0, safeTotalExhibitCount - 1)
+    val pagerOffsetPx = remember { Animatable(0f) }
+    var pagerViewportWidthPx by remember { mutableFloatStateOf(1080f) }
+    var isPagerEdgeDamped by remember { mutableStateOf(false) }
+    var isPagerDragging by remember { mutableStateOf(false) }
+    var pagerSettleJob by remember { mutableStateOf<Job?>(null) }
+
+    // 切换至相邻展品时自动复位滚动位置与下拉偏移（loupeScale/Offset 已按 record.id 自动复位至 1f）
+    LaunchedEffect(record.id) {
+        scrollState.scrollTo(0)
+        pullDismissDragPx.snapTo(0f)
+    }
+
+    fun navigateToAdjacentExhibit(targetIndex: Int, entryDirectionSign: Float) {
+        val navigate = onNavigateExhibit ?: return
+        val clampedTarget = targetIndex.coerceIn(0, safeTotalExhibitCount - 1)
+        if (clampedTarget == currentExhibitIndex) return
+        tactile.playDeckCardDetent()
+        navigate(clampedTarget)
+        pagerSettleJob?.cancel()
+        isPagerEdgeDamped = false
+        pagerSettleJob = scope.launch {
+            val startOffset = (entryDirectionSign * pagerViewportWidthPx * 0.24f)
+                .coerceIn(-pagerViewportWidthPx * 0.32f, pagerViewportWidthPx * 0.32f)
+            pagerOffsetPx.snapTo(startOffset)
+            pagerOffsetPx.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 380f),
+            )
+        }
+    }
+
+    val pagerSwipeFeedback = ExhibitPagerGestureContract.computeTransitionMotion(
+        offsetPx = pagerOffsetPx.value,
+        viewportWidthPx = pagerViewportWidthPx,
+        isEdgeDamped = isPagerEdgeDamped,
     )
 
     // 保存与相册导出物理弹簧微反馈（纯 graphicsLayer，零 fadeIn/fadeOut/Crossfade）
@@ -791,6 +839,45 @@ fun MuseumExhibitDetailScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .onSizeChanged { size ->
+                    if (size.width > 0) {
+                        pagerViewportWidthPx = size.width.toFloat()
+                    }
+                }
+                .semantics {
+                    if (safeTotalExhibitCount >= 2 && !isEditing && onNavigateExhibit != null) {
+                        val actions = mutableListOf<CustomAccessibilityAction>()
+                        if (currentExhibitIndex > 0) {
+                            actions.add(
+                                CustomAccessibilityAction(
+                                    label = AccessibilitySemanticsContract.ACTION_PREVIOUS_EXHIBIT,
+                                ) {
+                                    navigateToAdjacentExhibit(
+                                        targetIndex = currentExhibitIndex - 1,
+                                        entryDirectionSign = -1f,
+                                    )
+                                    true
+                                },
+                            )
+                        }
+                        if (currentExhibitIndex < safeTotalExhibitCount - 1) {
+                            actions.add(
+                                CustomAccessibilityAction(
+                                    label = AccessibilitySemanticsContract.ACTION_NEXT_EXHIBIT,
+                                ) {
+                                    navigateToAdjacentExhibit(
+                                        targetIndex = currentExhibitIndex + 1,
+                                        entryDirectionSign = 1f,
+                                    )
+                                    true
+                                },
+                            )
+                        }
+                        if (actions.isNotEmpty()) {
+                            customActions = actions
+                        }
+                    }
+                }
                 .graphicsLayer {
                     translationY = pullDismissFeedback.dampedTranslationYPx
                     scaleX = pullDismissFeedback.scale
@@ -804,6 +891,8 @@ fun MuseumExhibitDetailScreen(
             MuseumExhibitTopBar(
                 currentLayout = currentLayout,
                 isEditing = isEditing,
+                currentIndex = currentExhibitIndex,
+                totalExhibitCount = safeTotalExhibitCount,
                 onBack = {
                     if (isEditing) {
                         cancelEdits()
@@ -838,13 +927,187 @@ fun MuseumExhibitDetailScreen(
                     },
             )
 
-            // 展品主体与高雅图文排版区（放大检视态锁定页面纵向滚动，零手势冲突）
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+            // 展品主体与高雅图文排版区（放大检视态锁定页面纵向滚动，非放大态承接全屏左右滑屏切页）
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .verticalScroll(scrollState, enabled = !isLoupeZoomed)
+                    .pointerInput(
+                        record.id,
+                        currentExhibitIndex,
+                        safeTotalExhibitCount,
+                        isEditing,
+                        onNavigateExhibit,
+                    ) {
+                        if (onNavigateExhibit == null) return@pointerInput
+                        val touchSlop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            if (!ExhibitPagerGestureContract.canStartHorizontalSwipe(
+                                    loupeScale = loupeScale.value,
+                                    isEditingNote = isEditing,
+                                    isFramePickerOpen = false,
+                                    exhibitCount = safeTotalExhibitCount,
+                                )
+                            ) {
+                                return@awaitEachGesture
+                            }
+
+                            var accumX = 0f
+                            var accumY = 0f
+                            var rawDragX = 0f
+                            var lockedHorizontal = false
+                            var lockedVertical = false
+                            val velocityTracker = VelocityTracker()
+                            velocityTracker.addPosition(down.uptimeMillis, down.position)
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressedChanges = event.changes.filter { it.pressed }
+                                if (pressedChanges.isEmpty()) {
+                                    if (lockedHorizontal) {
+                                        isPagerDragging = false
+                                        val velocityX = velocityTracker.calculateVelocity().x
+                                        val action = ExhibitPagerGestureContract.decideSwipeAction(
+                                            dragOffsetPx = pagerOffsetPx.value,
+                                            velocityPxPerSec = velocityX,
+                                            viewportWidthPx = pagerViewportWidthPx,
+                                            currentIndex = currentExhibitIndex,
+                                            totalCount = safeTotalExhibitCount,
+                                        )
+                                        when (action) {
+                                            ExhibitPagerAction.PREVIOUS -> {
+                                                val nextIndex = ExhibitPagerGestureContract.resolveNextIndex(
+                                                    currentIndex = currentExhibitIndex,
+                                                    totalCount = safeTotalExhibitCount,
+                                                    action = action,
+                                                )
+                                                navigateToAdjacentExhibit(
+                                                    targetIndex = nextIndex,
+                                                    entryDirectionSign = -1f,
+                                                )
+                                            }
+                                            ExhibitPagerAction.NEXT -> {
+                                                val nextIndex = ExhibitPagerGestureContract.resolveNextIndex(
+                                                    currentIndex = currentExhibitIndex,
+                                                    totalCount = safeTotalExhibitCount,
+                                                    action = action,
+                                                )
+                                                navigateToAdjacentExhibit(
+                                                    targetIndex = nextIndex,
+                                                    entryDirectionSign = 1f,
+                                                )
+                                            }
+                                            ExhibitPagerAction.STAY -> {
+                                                if (isPagerEdgeDamped) {
+                                                    tactile.haptic(HapticCue.TICK)
+                                                }
+                                                isPagerEdgeDamped = false
+                                                pagerSettleJob?.cancel()
+                                                pagerSettleJob = scope.launch {
+                                                    pagerOffsetPx.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    break
+                                }
+
+                                // 检测到多指捏合或已进入放大镜态时，立即放弃横向切页并回弹，将拖拽权完整让渡给放大镜
+                                if (pressedChanges.size >= 2 ||
+                                    !ExhibitPagerGestureContract.canStartHorizontalSwipe(
+                                        loupeScale = loupeScale.value,
+                                        isEditingNote = isEditing,
+                                        isFramePickerOpen = false,
+                                        exhibitCount = safeTotalExhibitCount,
+                                    )
+                                ) {
+                                    if (lockedHorizontal) {
+                                        isPagerDragging = false
+                                        isPagerEdgeDamped = false
+                                        pagerSettleJob?.cancel()
+                                        pagerSettleJob = scope.launch {
+                                            pagerOffsetPx.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 440f),
+                                            )
+                                        }
+                                    }
+                                    break
+                                }
+
+                                val change = pressedChanges.first()
+                                if (change.isConsumed) {
+                                    if (lockedHorizontal) {
+                                        isPagerDragging = false
+                                        isPagerEdgeDamped = false
+                                        pagerSettleJob?.cancel()
+                                        pagerSettleJob = scope.launch {
+                                            pagerOffsetPx.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 440f),
+                                            )
+                                        }
+                                    }
+                                    break
+                                }
+
+                                val delta = change.position - change.previousPosition
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+
+                                if (!lockedHorizontal && !lockedVertical) {
+                                    accumX += delta.x
+                                    accumY += delta.y
+                                    if (hypot(accumX, accumY) > touchSlop) {
+                                        if (abs(accumX) > abs(accumY) * 1.15f) {
+                                            lockedHorizontal = true
+                                            isPagerDragging = true
+                                            pagerSettleJob?.cancel()
+                                            rawDragX = accumX
+                                        } else {
+                                            lockedVertical = true
+                                        }
+                                    }
+                                } else if (lockedHorizontal) {
+                                    rawDragX += delta.x
+                                }
+
+                                if (lockedHorizontal) {
+                                    change.consume()
+                                    val damped = ExhibitPagerGestureContract.computeRubberBandOffset(
+                                        rawDragPx = rawDragX,
+                                        currentIndex = currentExhibitIndex,
+                                        totalCount = safeTotalExhibitCount,
+                                        viewportWidthPx = pagerViewportWidthPx,
+                                    )
+                                    isPagerEdgeDamped = ExhibitPagerGestureContract.isEdgeOverscroll(
+                                        rawDragPx = rawDragX,
+                                        currentIndex = currentExhibitIndex,
+                                        totalCount = safeTotalExhibitCount,
+                                    )
+                                    scope.launch {
+                                        pagerOffsetPx.snapTo(damped)
+                                    }
+                                }
+                            }
+                        }
+                    },
+            ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationX = pagerSwipeFeedback.dampedOffsetPx
+                        rotationY = pagerSwipeFeedback.rotationYDeg
+                        scaleX = pagerSwipeFeedback.scale
+                        scaleY = pagerSwipeFeedback.scale
+                        cameraDistance = 14f * density.density
+                    }
+                    .verticalScroll(scrollState, enabled = !isLoupeZoomed && !isPagerDragging)
                     .padding(horizontal = 24.dp),
             ) {
                 Spacer(modifier = Modifier.height(animatedTopSpacerDp))
@@ -1097,6 +1360,7 @@ fun MuseumExhibitDetailScreen(
                     Spacer(modifier = Modifier.height(36.dp))
                 }
             }
+            }
         }
 
         // 光学放大镜倍率微标（仅放大检视态物理弹簧浮现，轻点一键复位 1.0×，等宽数字 tnum）
@@ -1197,11 +1461,26 @@ fun MuseumExhibitDetailScreen(
 private fun MuseumExhibitTopBar(
     currentLayout: String,
     isEditing: Boolean,
+    currentIndex: Int,
+    totalExhibitCount: Int,
     onBack: () -> Unit,
     onSelectLayout: (String) -> Unit,
     onToggleEdit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val positionLabel = remember(currentIndex, totalExhibitCount) {
+        ExhibitPagerGestureContract.formatExhibitPositionCounter(
+            currentIndex = currentIndex,
+            totalCount = totalExhibitCount,
+        )
+    }
+    val positionDesc = remember(currentIndex, totalExhibitCount) {
+        AccessibilitySemanticsContract.buildExhibitPositionDescription(
+            index = currentIndex,
+            totalCount = totalExhibitCount,
+        )
+    }
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1252,11 +1531,29 @@ private fun MuseumExhibitTopBar(
             )
         }
 
-        // 中：清爽现代胶囊切换「横排 / 竖排」
-        EditorialLayoutSegmentedToggle(
-            currentLayout = currentLayout,
-            onSelectLayout = onSelectLayout,
-        )
+        // 中：清爽现代胶囊切换「横版 / 竖版」+ 极克制 tnum 等宽展品位次（如 03 / 12）
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            EditorialLayoutSegmentedToggle(
+                currentLayout = currentLayout,
+                onSelectLayout = onSelectLayout,
+            )
+            if (!isEditing && totalExhibitCount >= 1) {
+                Text(
+                    text = positionLabel,
+                    color = ContrastTypographyContract.GalleryTextSecondary,
+                    style = MuseumTypographyTokens.microMonoMetaStyle.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
+                    maxLines = 1,
+                    modifier = Modifier.semantics {
+                        contentDescription = positionDesc
+                    },
+                )
+            }
+        }
 
         // 右：编辑 / 完成
         val actionShape = RoundedCornerShape(999.dp)

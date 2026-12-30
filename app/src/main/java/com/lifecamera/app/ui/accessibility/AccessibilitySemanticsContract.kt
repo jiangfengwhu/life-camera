@@ -22,6 +22,12 @@ object AccessibilitySemanticsContract {
     /** 3D 扑克卡组自定义无障碍动作标签：打开当前焦点展品详情页。 */
     const val ACTION_OPEN_EXHIBIT_DETAIL: String = "查看展品详情"
 
+    /** 展品详情页自定义无障碍动作标签：切换至上一张展品。 */
+    const val ACTION_PREVIOUS_EXHIBIT: String = "上一张展品"
+
+    /** 展品详情页自定义无障碍动作标签：切换至下一张展品。 */
+    const val ACTION_NEXT_EXHIBIT: String = "下一张展品"
+
     /** 过滤意外传入的百分制斜杠分数片段（避免播报机械打分）。 */
     private val SCORE_DENOMINATOR_REGEX = Regex("\\d*\\s*/\\s*10{2}")
 
@@ -119,6 +125,20 @@ object AccessibilitySemanticsContract {
         val materialTitle = if (cleanMaterial.endsWith("画框")) cleanMaterial else "${cleanMaterial}画框"
         val status = if (isSelected) "当前已选中" else "点击切换"
         return "$materialTitle，$status"
+    }
+
+    /**
+     * 构建展品详情页顶部展品位次的 TalkBack 自然中文朗读描述。
+     *
+     * 示例：`第 3 张，共 12 张展品`
+     */
+    fun buildExhibitPositionDescription(
+        index: Int,
+        totalCount: Int,
+    ): String {
+        val safeTotal = totalCount.coerceAtLeast(1)
+        val safeIndex = index.coerceIn(0, safeTotal - 1)
+        return "第 ${safeIndex + 1} 张，共 $safeTotal 张展品"
     }
 
     /**
