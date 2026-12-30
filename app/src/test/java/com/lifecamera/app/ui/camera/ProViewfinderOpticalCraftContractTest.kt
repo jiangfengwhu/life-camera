@@ -358,6 +358,63 @@ class ProViewfinderOpticalCraftContractTest {
         }
     }
 
+    @Test
+    fun proViewfinderOverlayLayoutGuaranteesZeroOverlapAcrossAllFourAspectRatios() {
+        val containerWidthDp = 360f
+        val containerHeightDp = 480f
+        val dualModes = listOf(false, true)
+        val zoomModes = listOf(false, true)
+
+        for (ratio in CameraAspectRatio.entries) {
+            val (vfW, vfH) = CameraAspectRatioContract.computeViewfinderBounds(
+                containerWidthDp = containerWidthDp,
+                containerHeightDp = containerHeightDp,
+                ratio = ratio,
+            )
+            for (dual in dualModes) {
+                for (zoom in zoomModes) {
+                    val layout = ProViewfinderOpticalCraftContract.computeProViewfinderOverlayLayout(
+                        aspectRatio = ratio,
+                        viewfinderWidthDp = vfW,
+                        viewfinderHeightDp = vfH,
+                        isDualCameraEnabled = dual,
+                        isZoomCapsuleVisible = zoom,
+                        isStyleRulerVisible = true,
+                    )
+
+                    // 1. 顶部控制行（含画幅按钮）与滤镜说明刻度尺之间必须留足 >= 12dp 垂直呼吸间距且严格零重叠
+                    val verticalGap = layout.styleRulerRect.topDp - layout.topLeftControlRect.bottomDp
+                    assertTrue(
+                        "画幅 ${ratio.id} 下顶栏画幅按钮与滤镜说明垂直间距(${verticalGap}dp)必须 >= 12dp",
+                        verticalGap >= ProViewfinderOpticalCraftContract.TOP_BAR_TO_FILTER_HUD_MIN_GAP_DP - 1e-4f,
+                    )
+                    assertFalse(
+                        "画幅 ${ratio.id} 下顶栏画幅按钮绝不可与滤镜风格刻度尺重叠",
+                        layout.topLeftControlRect.overlaps(layout.styleRulerRect),
+                    )
+                    assertFalse(
+                        "画幅 ${ratio.id} 下右上角双摄钮绝不可与滤镜风格刻度尺重叠",
+                        layout.topRightDualToggleRect.overlaps(layout.styleRulerRect),
+                    )
+
+                    // 2. 胶片色系瞬态光学微印章与顶栏画幅按钮、滤镜说明刻度尺、底部曝光栏严格零重叠
+                    assertFalse(
+                        "画幅 ${ratio.id} 下胶片光学微印章绝不可与顶栏画幅按钮重叠",
+                        layout.filmStockStampRect.overlaps(layout.topLeftControlRect),
+                    )
+                    assertFalse(
+                        "画幅 ${ratio.id} 下胶片光学微印章绝不可与滤镜风格刻度尺重叠",
+                        layout.filmStockStampRect.overlaps(layout.styleRulerRect),
+                    )
+                    assertFalse(
+                        "画幅 ${ratio.id} 下胶片光学微印章绝不可与底部曝光参数栏重叠",
+                        layout.filmStockStampRect.overlaps(layout.bottomExposureHudRect),
+                    )
+                }
+            }
+        }
+    }
+
     private fun locateProjectRoot(): File {
         val cwd = File(System.getProperty("user.dir") ?: ".")
         return if (File(cwd, "app/src/main/java").exists()) cwd else cwd.parentFile ?: cwd

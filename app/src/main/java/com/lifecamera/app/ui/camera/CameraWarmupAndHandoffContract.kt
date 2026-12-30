@@ -245,4 +245,38 @@ object CameraWarmupAndHandoffContract {
      */
     fun settleToLive(state: LensSwitchHandoffState = LensSwitchHandoffState()): LensSwitchHandoffState =
         state.copy(phase = LensSwitchHandoffPhase.LIVE, startedAtMs = 0L)
+
+    /**
+     * 判定形态切换时是否允许拉起 `#010102` 光学快门黑帘：
+     * - 当从 `PICO_PORTABLE ↔ PRO_FULLSCREEN` 切换形态、或共享 `PreviewView` 已绑定且处于 `STREAMING` 实时流态时，
+     *   严格返回 `false`，绝不触发任何黑屏遮罩或重绑闪烁；
+     * - 仅在冷启动从关闭态进入相机且尚未收到首帧 `STREAMING` 时允许使用光学快门帘。
+     */
+    fun shouldTriggerModeSwitchHandoffCurtain(
+        isSwitchingBetweenPicoAndPro: Boolean,
+        isPreviewStreaming: Boolean,
+        isSharedSurfaceBound: Boolean,
+        hasCameraPermission: Boolean,
+    ): Boolean {
+        if (!hasCameraPermission) return false
+        if (isSwitchingBetweenPicoAndPro) return false
+        if (isPreviewStreaming || isSharedSurfaceBound) return false
+        return true
+    }
+
+    /**
+     * 判定取景器容器当前是否允许挂载 `OpticalLensTransitionShader` 离屏 `RenderEffect`：
+     * - 在 `Pico ↔ Pro` 活流形态变形期（相机已展开 `picoOpenProgress >= 0.92f` 且 `proExpandProgress > 0.001f`），
+     *   严格返回 `false`，确保仅平滑动画化取景框几何尺寸、圆角与位置，彻底杜绝 Android `TextureView`/`PreviewView`
+     *   因离屏 `RenderEffect` 挂载/卸载或八角光圈遮罩引起的黑闪/白闪。
+     */
+    fun shouldApplyMorphOpticalRenderEffect(
+        picoOpenProgress: Float,
+        proExpandProgress: Float,
+    ): Boolean {
+        val openP = if (picoOpenProgress.isFinite()) picoOpenProgress.coerceIn(0f, 1f) else 0f
+        val morphP = if (proExpandProgress.isFinite()) proExpandProgress.coerceIn(0f, 1f) else 0f
+        if (openP >= 0.92f && morphP > 0.001f) return false
+        return openP > 0.002f && openP < 0.92f && morphP <= 0.002f
+    }
 }

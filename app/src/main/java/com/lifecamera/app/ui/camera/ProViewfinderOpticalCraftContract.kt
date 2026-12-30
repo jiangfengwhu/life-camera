@@ -168,7 +168,166 @@ object ProViewfinderOpticalCraftContract {
     /** 胶片拨盘连续快拨微震与声景最小防抖间隔（毫秒，严格 `>= 45ms`）。 */
     const val FILM_STOCK_DETENT_MIN_INTERVAL_MS: Long = 45L
 
+    // ---- Pro 取景框顶栏、滤镜说明与底栏防重叠几何分区常量（dp） ----
+
+    /** 顶部控制行（焦段、构图线、画幅切换钮、双摄钮）上边距（dp）。 */
+    const val TOP_CONTROL_ROW_TOP_DP: Float = 4f
+
+    /** 顶部控制行独占安全高度（dp，完整包络 44dp 触控热区与按钮本体）。 */
+    const val TOP_CONTROL_ROW_HEIGHT_DP: Float = 44f
+
+    /** 顶部控制行下方与滤镜风格刻度尺/浮标之间的最小垂直呼吸间距（红线 `>= 12dp`）。 */
+    const val TOP_BAR_TO_FILTER_HUD_MIN_GAP_DP: Float = 12f
+
+    /** 滤镜风格刻度尺/说明条标准高度与宽度（dp）。 */
+    const val STYLE_RULER_HUD_HEIGHT_DP: Float = 38f
+    const val STYLE_RULER_HUD_WIDTH_DP: Float = 188f
+
+    /** 胶片色系瞬态光学微印章标准高度与宽度（dp）。 */
+    const val FILM_STAMP_HEIGHT_DP: Float = 24f
+    const val FILM_STAMP_WIDTH_DP: Float = 136f
+
+    /** 底部 R12 曝光参数栏独占安全高度（dp）。 */
+    const val BOTTOM_EXPOSURE_HUD_HEIGHT_DP: Float = 34f
+
+    /** 胶片微印章与底部曝光参数栏之间的最小垂直间距（dp）。 */
+    const val BOTTOM_HUD_TO_STAMP_GAP_DP: Float = 10f
+
     private const val SQRT_2: Float = 1.4142135f
+
+    /**
+     * Pro 取景框内矩形几何区域（单位 dp，左上角为原点），用于纯 Kotlin 几何防重叠校验。
+     */
+    data class ProViewfinderRectDp(
+        val leftDp: Float,
+        val topDp: Float,
+        val rightDp: Float,
+        val bottomDp: Float,
+    ) {
+        val widthDp: Float get() = (rightDp - leftDp).coerceAtLeast(0f)
+        val heightDp: Float get() = (bottomDp - topDp).coerceAtLeast(0f)
+
+        /** 判断两个矩形是否存在严格正面积几何重叠（边界紧贴不视为重叠）。 */
+        fun overlaps(other: ProViewfinderRectDp, epsilonDp: Float = 0.01f): Boolean {
+            return leftDp < other.rightDp - epsilonDp &&
+                rightDp > other.leftDp + epsilonDp &&
+                topDp < other.bottomDp - epsilonDp &&
+                bottomDp > other.topDp + epsilonDp
+        }
+    }
+
+    /**
+     * Pro 取景框信息分区几何布局规格（单源驱动 UI 排布与 JVM 四画幅零重叠单测）：
+     * - 顶部控制行（左侧 `24mm` + 构图线钮 + 画幅切换钮，右侧双摄钮）独立占用顶栏安全槽位；
+     * - 滤镜风格刻度尺/说明（`ProStyleRulerHud`）严格置于顶部控制行正下方且留足 `>= 12dp` 垂直呼吸间距；
+     * - 胶片色系瞬态光学微印章（`ProFilmStockOpticalStamp`）严格置于底部曝光参数栏上方居中安全区，
+     *   在 `1:1` / `3:4` / `4:3` / `16:9` 四种画幅下均与顶栏画幅按钮、滤镜说明、底部曝光栏严格零重叠。
+     */
+    data class ProViewfinderOverlayLayoutSpec(
+        val aspectRatio: CameraAspectRatio,
+        val viewfinderWidthDp: Float,
+        val viewfinderHeightDp: Float,
+        val styleRulerTopPaddingDp: Float,
+        val transientCapsuleTopPaddingDp: Float,
+        val filmStampBottomPaddingDp: Float,
+        val topLeftControlRect: ProViewfinderRectDp,
+        val topRightDualToggleRect: ProViewfinderRectDp,
+        val styleRulerRect: ProViewfinderRectDp,
+        val filmStockStampRect: ProViewfinderRectDp,
+        val bottomExposureHudRect: ProViewfinderRectDp,
+    )
+
+    /**
+     * 计算 Pro 取景框在指定画幅与尺寸下的无重叠信息分区布局规格：
+     * - 顶部左侧控制行：`top = 4dp..48dp`（含 `24mm` 焦段徽标 + 构图线钮 + 画幅切换钮）；
+     * - 顶部滤镜风格刻度尺：`top = 60dp`（距顶栏底缘严格 `>= 12dp`）；
+     * - 底部胶片色系微印章：锚定于底部曝光参数栏上方居中安全区，并根据画幅高度与双摄/变焦浮层状态自动安全夹紧，
+     *   确保即便在最扁的 `16:9` 画幅下也绝不与顶部滤镜刻度尺或顶栏画幅按钮发生任何重叠。
+     */
+    fun computeProViewfinderOverlayLayout(
+        aspectRatio: CameraAspectRatio,
+        viewfinderWidthDp: Float,
+        viewfinderHeightDp: Float,
+        isDualCameraEnabled: Boolean = false,
+        isZoomCapsuleVisible: Boolean = false,
+        isStyleRulerVisible: Boolean = false,
+    ): ProViewfinderOverlayLayoutSpec {
+        val safeW = sanitizeDimensionDp(viewfinderWidthDp, FALLBACK_VIEWFINDER_WIDTH_DP)
+        val safeH = sanitizeDimensionDp(viewfinderHeightDp, safeW / aspectRatio.ratioFloat)
+
+        val topBarBottom = TOP_CONTROL_ROW_TOP_DP + TOP_CONTROL_ROW_HEIGHT_DP
+        val topLeftControlRect = ProViewfinderRectDp(
+            leftDp = 10f,
+            topDp = TOP_CONTROL_ROW_TOP_DP,
+            rightDp = minOf(10f + 158f, safeW * 0.68f),
+            bottomDp = topBarBottom,
+        )
+        val topRightDualToggleRect = ProViewfinderRectDp(
+            leftDp = (safeW - 10f - 44f).coerceAtLeast(topLeftControlRect.rightDp + 4f),
+            topDp = TOP_CONTROL_ROW_TOP_DP,
+            rightDp = (safeW - 10f).coerceAtLeast(44f),
+            bottomDp = topBarBottom,
+        )
+
+        // 滤镜风格刻度尺与瞬态浮标严格落于顶栏正下方 >= 12dp 专属微槽位，永不与画幅按钮重叠
+        val styleRulerTop = topBarBottom + TOP_BAR_TO_FILTER_HUD_MIN_GAP_DP
+        val styleRulerBottom = styleRulerTop + STYLE_RULER_HUD_HEIGHT_DP
+        val styleLeft = ((safeW - STYLE_RULER_HUD_WIDTH_DP) * 0.5f).coerceAtLeast(8f)
+        val styleRulerRect = ProViewfinderRectDp(
+            leftDp = styleLeft,
+            topDp = styleRulerTop,
+            rightDp = (styleLeft + STYLE_RULER_HUD_WIDTH_DP).coerceAtMost(safeW - 8f),
+            bottomDp = styleRulerBottom,
+        )
+
+        val transientCapsuleTop = if (isStyleRulerVisible) {
+            styleRulerBottom + 8f
+        } else {
+            styleRulerTop
+        }
+
+        val bottomExposureHudRect = ProViewfinderRectDp(
+            leftDp = 0f,
+            topDp = (safeH - BOTTOM_EXPOSURE_HUD_HEIGHT_DP).coerceAtLeast(styleRulerBottom + 4f),
+            rightDp = safeW,
+            bottomDp = safeH,
+        )
+
+        // 胶片色系瞬态光学微印章置于底部曝光参数栏上方居中安全区，同时保证严格位于滤镜刻度尺之下
+        val desiredStampBottomPadding = when {
+            isDualCameraEnabled && isZoomCapsuleVisible -> 118f
+            isDualCameraEnabled -> 84f
+            isZoomCapsuleVisible -> 76f
+            else -> BOTTOM_EXPOSURE_HUD_HEIGHT_DP + BOTTOM_HUD_TO_STAMP_GAP_DP
+        }
+        val minStampBottomPadding = BOTTOM_EXPOSURE_HUD_HEIGHT_DP + BOTTOM_HUD_TO_STAMP_GAP_DP
+        val maxStampBottomPadding = (safeH - (styleRulerBottom + 6f) - FILM_STAMP_HEIGHT_DP)
+            .coerceAtLeast(minStampBottomPadding)
+        val safeStampBottomPadding = desiredStampBottomPadding.coerceIn(minStampBottomPadding, maxStampBottomPadding)
+        val stampBottomY = safeH - safeStampBottomPadding
+        val stampTopY = stampBottomY - FILM_STAMP_HEIGHT_DP
+        val stampLeft = ((safeW - FILM_STAMP_WIDTH_DP) * 0.5f).coerceAtLeast(8f)
+        val filmStockStampRect = ProViewfinderRectDp(
+            leftDp = stampLeft,
+            topDp = stampTopY,
+            rightDp = (stampLeft + FILM_STAMP_WIDTH_DP).coerceAtMost(safeW - 8f),
+            bottomDp = stampBottomY,
+        )
+
+        return ProViewfinderOverlayLayoutSpec(
+            aspectRatio = aspectRatio,
+            viewfinderWidthDp = safeW,
+            viewfinderHeightDp = safeH,
+            styleRulerTopPaddingDp = styleRulerTop,
+            transientCapsuleTopPaddingDp = transientCapsuleTop,
+            filmStampBottomPaddingDp = safeStampBottomPadding,
+            topLeftControlRect = topLeftControlRect,
+            topRightDualToggleRect = topRightDualToggleRect,
+            styleRulerRect = styleRulerRect,
+            filmStockStampRect = filmStockStampRect,
+            bottomExposureHudRect = bottomExposureHudRect,
+        )
+    }
 
     /**
      * 计算 Pro 光学取景框黑曜石机加工内槽压影、四角 `0.5dp` 蚀刻光学基准短角标与

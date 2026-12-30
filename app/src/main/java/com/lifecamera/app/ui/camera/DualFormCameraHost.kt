@@ -745,9 +745,13 @@ fun DualFormCameraHost(
         }
     }
 
-    // 形态切换或冷启动进镜时若底层尚未进入 STREAMING，拉起光学快门帘消除半帧拉伸与绿色缓冲闪烁；
+    // 仅在冷启动从关闭态进入相机且尚未进入 STREAMING/未绑定共享 Surface 时拉起光学快门帘；
+    // Pico ↔ Pro 形态切换严格禁止触发黑屏遮罩，确保 120fps 连续活流零闪烁；
     // 离开 Pro 形态（收起至 Pico 或关闭相机）时自动干净解除光学 AE/AF 锁定。
+    var previousCameraMode by remember { mutableStateOf(cameraMode) }
     LaunchedEffect(cameraMode) {
+        val prevMode = previousCameraMode
+        previousCameraMode = cameraMode
         if (cameraMode != CameraFormMode.PRO_FULLSCREEN &&
             CameraOpticalFramingCraftContract.shouldAutoUnlockOnLensOrModeChange(
                 state = session.opticalAeAfLockState,
@@ -757,10 +761,17 @@ fun DualFormCameraHost(
             session.unlockAeAf(cancelHardwareFocus = true)
             focusPoint = null
         }
+        val isSwitchingBetweenPicoAndPro =
+            (prevMode == CameraFormMode.PICO_PORTABLE && cameraMode == CameraFormMode.PRO_FULLSCREEN) ||
+                (prevMode == CameraFormMode.PRO_FULLSCREEN && cameraMode == CameraFormMode.PICO_PORTABLE)
         if (cameraMode != CameraFormMode.CLOSED &&
-            session.hasCameraPermission &&
-            !session.isPreviewStreaming &&
-            session.handoffState.phase == LensSwitchHandoffPhase.LIVE
+            session.handoffState.phase == LensSwitchHandoffPhase.LIVE &&
+            CameraWarmupAndHandoffContract.shouldTriggerModeSwitchHandoffCurtain(
+                isSwitchingBetweenPicoAndPro = isSwitchingBetweenPicoAndPro,
+                isPreviewStreaming = session.isPreviewStreaming,
+                isSharedSurfaceBound = session.boundOwner == CameraSurfaceOwner.SHARED,
+                hasCameraPermission = session.hasCameraPermission,
+            )
         ) {
             session.beginLensSwitchHandoff("${cameraMode.name}_${session.currentLensId()}")
         }
@@ -2387,7 +2398,7 @@ fun DualFormCameraHost(
                 }
             }
 
-            // 1E. 全屏专业相机顶部极简微胶囊下拉收起拉手（方向锁定仅响应垂直下拉/短按，绝不与下方水平紫罗兰滚轮冲突；轻拉/点击回半屏 Pico Cam，深拉/快划直回星空首页）
+            // 1E. 全屏专业相机顶部极简微胶囊下拉关闭拉手（方向锁定仅响应垂直下拉/短按，绝不与下方水平紫罗兰滚轮冲突；下拉或点击直接平滑关闭相机返回首页微水泥展墙）
             Box(
                 contentAlignment = Alignment.TopCenter,
                 modifier = Modifier
@@ -2404,17 +2415,17 @@ fun DualFormCameraHost(
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
                         contentDescription = AccessibilitySemanticsContract.buildCameraControlDescription(
-                            controlName = "收起专业相机",
-                            stateLabel = "下拉或点击返回随身模式",
+                            controlName = "关闭专业相机",
+                            stateLabel = "下拉直接关闭相机返回画廊",
                         )
                         if (isProInteractive) {
-                            onClick(label = "返回随身模式") {
-                                onCollapseToPico()
+                            onClick(label = "下拉直接关闭相机返回画廊") {
+                                onClose()
                                 true
                             }
                         }
                     }
-                    .pointerInput(isProInteractive, onCollapseToPico, onClose, screenHPx) {
+                    .pointerInput(isProInteractive, onClose, screenHPx) {
                         if (!isProInteractive) return@pointerInput
                         val touchSlop = viewConfiguration.touchSlop
                         awaitEachGesture {
@@ -2423,6 +2434,7 @@ fun DualFormCameraHost(
                             var totalDy = 0f
                             var verticalLocked = false
                             val startPro = proExpandAnim.value
+                            val startPico = picoOpenAnim.value
                             val velocityTracker = VelocityTracker().apply {
                                 addPosition(down.uptimeMillis, down.position)
                             }
@@ -2434,7 +2446,7 @@ fun DualFormCameraHost(
                                         if (!verticalLocked) {
                                             if (abs(totalDx) <= touchSlop && abs(totalDy) <= touchSlop) {
                                                 tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                                onCollapseToPico()
+                                                onClose()
                                             }
                                         } else {
                                             val vy = velocityTracker.calculateVelocity().y
@@ -2446,16 +2458,11 @@ fun DualFormCameraHost(
                                                     screenHeightPx = screenHPx,
                                                 )
                                             ) {
-                                                ProReturnAction.CLOSE_TO_GALLERY -> {
+                                                ProReturnAction.CLOSE_TO_GALLERY,
+                                                ProReturnAction.COLLAPSE_TO_PICO,
+                                                -> {
                                                     tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
                                                     onClose()
-                                                }
-                                                ProReturnAction.COLLAPSE_TO_PICO -> {
-                                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
-                                                    scope.launch {
-                                                        picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring)
-                                                    }
-                                                    onCollapseToPico()
                                                 }
                                                 ProReturnAction.STAY_PRO -> {
                                                     scope.launch {
@@ -2487,15 +2494,11 @@ fun DualFormCameraHost(
                                 if (verticalLocked) {
                                     change.consume()
                                     if (!session.isCapturing && totalDy > 0f) {
-                                        val proRangePx = (screenHPx * ProReturnGestureContract.PRO_COLLAPSE_DRAG_RATIO)
+                                        val closeRangePx = (screenHPx * ProReturnGestureContract.PRO_COLLAPSE_DRAG_RATIO)
                                             .coerceAtLeast(1f)
-                                        val nextPro = (startPro - totalDy / proRangePx).coerceIn(0f, 1f)
-                                        val extraAfterPico = (totalDy - startPro * proRangePx).coerceAtLeast(0f)
-                                        val nextPico = if (extraAfterPico > 0f) {
-                                            (1f - extraAfterPico / (screenHPx * 0.42f).coerceAtLeast(1f)).coerceIn(0.62f, 1f)
-                                        } else {
-                                            1f
-                                        }
+                                        val dragFraction = (totalDy / closeRangePx).coerceIn(0f, 1f)
+                                        val nextPro = (startPro * (1f - dragFraction)).coerceIn(0f, 1f)
+                                        val nextPico = (startPico * (1f - dragFraction * 0.62f)).coerceIn(0.28f, 1f)
                                         scope.launch {
                                             proExpandAnim.snapTo(nextPro)
                                             picoOpenAnim.snapTo(nextPico)
@@ -2815,9 +2818,15 @@ fun DualFormCameraHost(
                             picoOpenProgress = openP,
                             proExpandProgress = morphP,
                         )
-                        // 静止态（opticalProgress <= 0.001f 且已展开）完全跳过 GPU 离屏 RenderEffect 合成
+                        val allowMorphOpticalEffect = CameraWarmupAndHandoffContract.shouldApplyMorphOpticalRenderEffect(
+                            picoOpenProgress = openP,
+                            proExpandProgress = morphP,
+                        )
+                        // 静止态与 Pico ↔ Pro 活流变形期完全跳过 GPU 离屏 RenderEffect 合成，杜绝 TextureView 闪烁与八角暗遮罩
                         renderEffect = when {
-                            opticalProgress > OpticalLensTransitionShader.IDLE_SKIP_THRESHOLD && opticalLensShader != null -> {
+                            allowMorphOpticalEffect &&
+                                opticalProgress > OpticalLensTransitionShader.IDLE_SKIP_THRESHOLD &&
+                                opticalLensShader != null -> {
                                 val direction = if (morphP >= 0.5f || openP >= 0.5f) 1f else -1f
                                 OpticalLensTransitionShader.createRenderEffectOrNull(
                                     shader = opticalLensShader,
@@ -2837,8 +2846,17 @@ fun DualFormCameraHost(
                     }
                     .background(Color(0xFF0A0A0B)),
             ) {
-                val activeOverlayWidthDp = if (isProInteractive) proViewfinderActualWidthDp else picoInnerGlassWidthDp
-                val activeOverlayHeightDp = if (isProInteractive) proViewfinderHeightDp else picoInnerGlassHeightDp
+                val overlayMorphP = DualFormMorphChoreography.viewfinderMorphProgress(proExpandAnim.value.coerceIn(0f, 1f))
+                val activeOverlayWidthDp = CameraMotionTokens.lerp(
+                    picoInnerGlassWidthDp.value,
+                    proViewfinderActualWidthDp.value,
+                    overlayMorphP,
+                ).coerceAtLeast(64f).dp
+                val activeOverlayHeightDp = CameraMotionTokens.lerp(
+                    picoInnerGlassHeightDp.value,
+                    proViewfinderHeightDp.value,
+                    overlayMorphP,
+                ).coerceAtLeast(64f).dp
                 val vfContainerWidthPx = with(localDensity) { activeOverlayWidthDp.toPx() }.coerceAtLeast(1f)
                 val vfContainerHeightPx = with(localDensity) { activeOverlayHeightDp.toPx() }.coerceAtLeast(1f)
                 val isDualActive = session.dualCameraEnabled
@@ -2993,10 +3011,95 @@ fun DualFormCameraHost(
                                     }
                                 },
                         )
-                        // PreviewView 上方透明 Compose 触摸拦截层：短按响应光学对焦/解除锁定/M 环，Pro 长按触发光学 AE/AF 锁定，纵向拖拽 100% 透传给外层全机身二段下拉检测器
+                        // PreviewView 上方透明 Compose 触摸拦截层：
+                        // 1) 短按响应光学对焦/解除锁定/M 环，Pro 长按触发光学 AE/AF 锁定；
+                        // 2) Pro 形态下取景框非滚轮区域向下拖拽直接平滑关闭相机返回首页画廊（与紫轮/琥珀轮/焦段滑槽/PiP/手动对焦环零冲突）。
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .pointerInput(isProInteractive, manualFocusRingVisible, onClose, screenHPx) {
+                                    if (!isProInteractive || manualFocusRingVisible) return@pointerInput
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        var totalDx = 0f
+                                        var totalDy = 0f
+                                        var pullDownLocked = false
+                                        val startPro = proExpandAnim.value
+                                        val startPico = picoOpenAnim.value
+                                        val velocityTracker = VelocityTracker().apply {
+                                            addPosition(down.uptimeMillis, down.position)
+                                        }
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            if (event.changes.count { it.pressed } >= 2) {
+                                                if (pullDownLocked) {
+                                                    scope.launch {
+                                                        launch { picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
+                                                        launch { proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring) }
+                                                    }
+                                                }
+                                                break
+                                            }
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                            if (change == null || !change.pressed) {
+                                                if (pullDownLocked && !session.isCapturing) {
+                                                    val vy = velocityTracker.calculateVelocity().y
+                                                    when (
+                                                        ProReturnGestureContract.resolveTopPullReturnAction(
+                                                            totalPullDownYPx = totalDy,
+                                                            velocityYPxPerSec = vy,
+                                                            currentProProgress = proExpandAnim.value,
+                                                            screenHeightPx = screenHPx,
+                                                        )
+                                                    ) {
+                                                        ProReturnAction.CLOSE_TO_GALLERY,
+                                                        ProReturnAction.COLLAPSE_TO_PICO,
+                                                        -> {
+                                                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                                                            onClose()
+                                                        }
+                                                        ProReturnAction.STAY_PRO -> {
+                                                            scope.launch {
+                                                                launch { picoOpenAnim.animateTo(1f, CameraMotionTokens.PicoEntrySpring) }
+                                                                launch { proExpandAnim.animateTo(1f, CameraMotionTokens.DualMorphExpandSpring) }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                break
+                                            }
+                                            val delta = change.position - change.previousPosition
+                                            totalDx += delta.x
+                                            totalDy += delta.y
+                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+
+                                            if (!pullDownLocked) {
+                                                if (totalDy > touchSlop && abs(totalDy) > abs(totalDx)) {
+                                                    pullDownLocked = true
+                                                    change.consume()
+                                                } else if (totalDy < -touchSlop || abs(totalDx) > touchSlop) {
+                                                    break
+                                                }
+                                            }
+
+                                            if (pullDownLocked) {
+                                                change.consume()
+                                                if (!session.isCapturing && totalDy > 0f) {
+                                                    val closeRangePx = (screenHPx * ProReturnGestureContract.PRO_COLLAPSE_DRAG_RATIO)
+                                                        .coerceAtLeast(1f)
+                                                    val dragFraction = (totalDy / closeRangePx).coerceIn(0f, 1f)
+                                                    val nextPro = (startPro * (1f - dragFraction)).coerceIn(0f, 1f)
+                                                    val nextPico = (startPico * (1f - dragFraction * 0.62f)).coerceIn(0.28f, 1f)
+                                                    scope.launch {
+                                                        proExpandAnim.snapTo(nextPro)
+                                                        picoOpenAnim.snapTo(nextPico)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 .pointerInput(session, isProInteractive, vfContainerWidthPx, vfContainerHeightPx) {
                                     detectTapGestures(
                                         onLongPress = { offset ->
@@ -3421,7 +3524,19 @@ fun DualFormCameraHost(
                     )
                 }
 
-                // 顶部 R05 瞬态 STYLE 刻度尺（紫色滚轮滚动时 0–67ms 弹显）
+                // 依据当前画幅（1:1 / 3:4 / 4:3 / 16:9）计算严格零重叠的 Pro 取景框信息分区布局规格：
+                // 顶栏（焦段 + 构图线 + 画幅钮 + 双摄钮）独占顶栏槽位，滤镜说明/瞬态浮标严格下移留足 >= 12dp 呼吸间距，
+                // 胶片色系微印章锚定底部曝光参数栏上方居中安全区，确保任意画幅零重叠。
+                val proOverlayLayout = ProViewfinderOpticalCraftContract.computeProViewfinderOverlayLayout(
+                    aspectRatio = session.proAspectRatio,
+                    viewfinderWidthDp = activeOverlayWidthDp.value,
+                    viewfinderHeightDp = activeOverlayHeightDp.value,
+                    isDualCameraEnabled = session.dualCameraEnabled,
+                    isZoomCapsuleVisible = zoomScrollActive || zoomCapsuleAnim.value > 0.01f,
+                    isStyleRulerVisible = styleScrollActive || styleHudAnim.value > 0.01f,
+                )
+
+                // 滤镜风格刻度尺与说明条（紫色滚轮滚动时 0–67ms 弹显，严格置于顶栏画幅按钮正下方 >= 12dp 专属微槽位，零重叠）
                 if (styleScrollActive || styleHudAnim.value > 0.01f) {
                     ProStyleRulerHud(
                         style = session.currentStyle,
@@ -3429,29 +3544,29 @@ fun DualFormCameraHost(
                         progressProvider = { styleHudAnim.value },
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = 10.dp),
+                            .padding(top = proOverlayLayout.styleRulerTopPaddingDp.dp),
                     )
                 }
 
-                // 顶部居中 900ms 物理弹簧 EV 读数微胶囊（转动琥珀 EV 滚轮时弹显，视觉与焦段胶囊统一，零 fadeIn/fadeOut）
+                // 顶部居中 900ms 物理弹簧 EV 读数微胶囊（转动琥珀 EV 滚轮时弹显，与顶栏画幅按钮及滤镜说明严格错峰零重叠）
                 if (isProInteractive && (exposureScrollActive || evCapsuleAnim.value > 0.01f)) {
                     ProFloatingEvCapsuleHud(
                         exposureEv = session.exposureEv,
                         progressProvider = { evCapsuleAnim.value },
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = if (styleScrollActive || styleHudAnim.value > 0.01f) 50.dp else 10.dp),
+                            .padding(top = proOverlayLayout.transientCapsuleTopPaddingDp.dp),
                     )
                 }
 
-                // 顶部居中 900ms 物理弹簧手动对焦距离微浮标（MF · 0.42m / MF · ∞，与 EV/焦段浮标严格互斥，Pico 零侵入）
+                // 顶部居中 900ms 物理弹簧手动对焦距离微浮标（MF · 0.42m / MF · ∞，与顶栏画幅按钮及滤镜说明严格错峰零重叠）
                 if (isProInteractive && session.isManualMode && (manualFocusDragActive || manualFocusCapsuleAnim.value > 0.01f)) {
                     ProFloatingManualFocusCapsuleHud(
                         telemetry = session.currentManualFocusTelemetry(),
                         progressProvider = { manualFocusCapsuleAnim.value },
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = if (styleScrollActive || styleHudAnim.value > 0.01f) 50.dp else 10.dp),
+                            .padding(top = proOverlayLayout.transientCapsuleTopPaddingDp.dp),
                     )
                 }
 
@@ -3683,18 +3798,12 @@ fun DualFormCameraHost(
                     )
                 }
 
-                // Pro 胶片色系切换 1100ms 瞬态光学微印章（纯 graphicsLayer { alpha } 确定性缓动，严格避让双摄 PiP 安全区、AE/AF 锁定标与顶部画幅/模式栏）
+                // Pro 胶片色系切换 1100ms 瞬态光学微印章（纯 graphicsLayer { alpha } 确定性缓动，由 proOverlayLayout 单源驱动保证四画幅零重叠）
                 if (isProInteractive &&
                     proExpandAnim.value > 0.55f &&
                     filmStockToastState.isVisible &&
                     filmStockToastAlpha > 0.005f
                 ) {
-                    val stampBottomPadding = when {
-                        session.dualCameraEnabled && (zoomScrollActive || zoomCapsuleAnim.value > 0.01f) -> 122.dp
-                        session.dualCameraEnabled -> 88.dp
-                        zoomScrollActive || zoomCapsuleAnim.value > 0.01f -> 80.dp
-                        else -> 44.dp
-                    }
                     ProFilmStockOpticalStamp(
                         label = filmStockToastState.stockLabel,
                         alphaProvider = {
@@ -3706,7 +3815,7 @@ fun DualFormCameraHost(
                         },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = stampBottomPadding),
+                            .padding(bottom = proOverlayLayout.filmStampBottomPaddingDp.dp),
                     )
                 }
 
@@ -4220,9 +4329,9 @@ internal object PicoDismissGestureContract {
 }
 
 /**
- * 全屏 `(Not Boring) Camera` 顶部微胶囊下拉返回决策契约（支持 JVM 单测校验）：
- * - 轻拉或轻快下拉回半屏迷你 Pico Cam（`COLLAPSE_TO_PICO`）；
- * - 深拉超过屏高 42% 或快速下甩（`velocityY > 1200f`）直回星空首页（`CLOSE_TO_GALLERY`）；
+ * 全屏 `(Not Boring) Camera` 下拉关闭返回决策契约（支持 JVM 单测校验）：
+ * - 在 `(Not Boring) Camera` 顶部拉手条或取景框非滚轮区域执行有效向下拖拽/快速下甩时，
+ *   一步到位直接归约返回首页微水泥展墙（`CLOSE_TO_GALLERY`），不再停留在 `Pico Cam`；
  * - 轻微误触松手平滑回弹保持全屏专业相机（`STAY_PRO`）。
  */
 internal enum class ProReturnAction {
@@ -4233,8 +4342,8 @@ internal enum class ProReturnAction {
 
 internal object ProReturnGestureContract {
     const val PRO_COLLAPSE_DRAG_RATIO: Float = 0.34f
-    const val DIRECT_HOME_PULL_RATIO: Float = 0.42f
-    const val DIRECT_HOME_FLICK_VELOCITY_PX: Float = 1200f
+    const val DIRECT_HOME_PULL_RATIO: Float = 0.18f
+    const val DIRECT_HOME_FLICK_VELOCITY_PX: Float = 360f
     const val COLLAPSE_TO_PICO_VELOCITY_PX: Float = 360f
     const val COLLAPSE_TO_PICO_PRO_THRESHOLD: Float = 0.78f
 
@@ -4247,9 +4356,8 @@ internal object ProReturnGestureContract {
         val safeH = screenHeightPx.coerceAtLeast(1f)
         return when {
             velocityYPxPerSec > DIRECT_HOME_FLICK_VELOCITY_PX ||
-                totalPullDownYPx > safeH * DIRECT_HOME_PULL_RATIO -> ProReturnAction.CLOSE_TO_GALLERY
-            velocityYPxPerSec > COLLAPSE_TO_PICO_VELOCITY_PX ||
-                currentProProgress <= COLLAPSE_TO_PICO_PRO_THRESHOLD -> ProReturnAction.COLLAPSE_TO_PICO
+                totalPullDownYPx > safeH * DIRECT_HOME_PULL_RATIO ||
+                currentProProgress <= COLLAPSE_TO_PICO_PRO_THRESHOLD -> ProReturnAction.CLOSE_TO_GALLERY
             else -> ProReturnAction.STAY_PRO
         }
     }
