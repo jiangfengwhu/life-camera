@@ -39,6 +39,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -89,6 +90,7 @@ import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
 import com.lifecamera.app.ui.motion.NavigationDebounceGuard
 import com.lifecamera.app.ui.motion.SharedElementTransitionContract
 import com.lifecamera.app.ui.museum.ExhibitMatTheme
+import com.lifecamera.app.ui.museum.GalleryAndDarkroomFlowCohesionContract
 import com.lifecamera.app.ui.museum.MuseumExhibitDetailScreen
 import com.lifecamera.app.ui.museum.MuseumFrameStyle
 import com.lifecamera.app.ui.museum.MuseumGalleryScreen
@@ -372,6 +374,7 @@ fun LifeCameraRoot() {
     var savedUiSnapshot by rememberSaveable { mutableStateOf("") }
     var hasRestoredUiSnapshot by remember { mutableStateOf(false) }
     var rootUiState by remember { mutableStateOf(LifeCameraRootState()) }
+    var detailEntryDeckIndex by rememberSaveable { mutableIntStateOf(0) }
     val inFrameDevelopAnim = remember { Animatable(1f) }
     var activeDevelopJob by remember { mutableStateOf<Job?>(null) }
     var cameraTransitionJob by remember { mutableStateOf<Job?>(null) }
@@ -467,6 +470,9 @@ fun LifeCameraRoot() {
         }
         val restored = restoredBase.copy(activeDeckIndex = alignedIndex)
         rootUiState = restored
+        if (restored.isExhibitDetailOpen) {
+            detailEntryDeckIndex = alignedIndex
+        }
         hasRestoredUiSnapshot = true
         savedUiSnapshot = LifeCameraUiStateContract.serializeRestoreSnapshot(restored)
         val unrated = loaded.memories.filter { it.rating == null }
@@ -875,6 +881,7 @@ fun LifeCameraRoot() {
             returningRecordId = record.id,
             fallbackIndex = galleryIndex,
         )
+        detailEntryDeckIndex = targetIndex
         dispatchUiEvent(RootUiEvent.SelectDeckIndex(targetIndex))
         val next = dispatchUiEvent(RootUiEvent.OpenExhibit(record.id))
         if (next.stage == RootOverlayStage.EXHIBIT_DETAIL) {
@@ -985,14 +992,24 @@ fun LifeCameraRoot() {
         if (selectedExhibitId == null) return
         val nowMs = System.nanoTime() / 1_000_000L
         if (!bypassDebounce && !exhibitNavDebounceGuard.tryAcquire(nowMs)) return
-        val targetIndex = SharedElementTransitionContract.resolveReturnDeckIndex(
+        val resolvedIndex = SharedElementTransitionContract.resolveReturnDeckIndex(
             records = store.memories,
             returningRecordId = returningRecordId,
             fallbackIndex = galleryIndex,
         )
-        dispatchUiEvent(RootUiEvent.SelectDeckIndex(targetIndex))
+        val returnSync = GalleryAndDarkroomFlowCohesionContract.computeDetailReturnDeckSync(
+            entryIndex = detailEntryDeckIndex,
+            currentDetailIndex = resolvedIndex,
+            totalCount = store.memories.size,
+            renderTier = craftRenderBudget.tier,
+        )
+        dispatchUiEvent(RootUiEvent.SelectDeckIndex(returnSync.returnIndex))
         dispatchUiEvent(RootUiEvent.CloseExhibit)
-        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
+        if (returnSync.shouldPlayReturnDetent) {
+            tactile.playDeckCardDetent()
+        } else {
+            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.65f)
+        }
     }
 
     // 系统返回键逐级回退：暗房印样抽屉 → PRO_FULLSCREEN → PICO_PORTABLE → 展品详情页飞回展墙
@@ -1045,6 +1062,16 @@ fun LifeCameraRoot() {
     }
     val importedSourceUris = remember(store.memories) {
         store.memories.mapNotNull { it.sourceMediaUri }.toSet()
+    }
+    val importedPhotoIdsBySourceUri = remember(store.memories) {
+        buildMap(store.memories.size) {
+            for (record in store.memories) {
+                val sourceUri = record.sourceMediaUri
+                if (!sourceUri.isNullOrBlank()) {
+                    putIfAbsent(sourceUri, record.id)
+                }
+            }
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -1303,6 +1330,7 @@ fun LifeCameraRoot() {
             DarkroomContactSheetDrawer(
                 sheetFractionAnim = albumDrawerAnim,
                 importedSourceUris = importedSourceUris,
+                importedPhotoIdsBySourceUri = importedPhotoIdsBySourceUri,
                 tactile = tactile,
                 onSelectPhoto = { uri, dateTakenMillis ->
                     handleAlbumPhotoSelected(uri, dateTakenMillis)

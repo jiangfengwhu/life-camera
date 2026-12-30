@@ -61,6 +61,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -127,6 +128,7 @@ import com.lifecamera.app.data.DarkroomBucketContract
 import com.lifecamera.app.data.LocalAlbumBucket
 import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.LocalAlbumRepository
+import com.lifecamera.app.data.PaperJournalStorage
 import com.lifecamera.app.data.ThumbnailDecodeSize
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.camera.DualCameraResilienceContract
@@ -136,6 +138,8 @@ import com.lifecamera.app.ui.darkroom.BatchSelectionState
 import com.lifecamera.app.ui.darkroom.DarkroomBatchImportContract
 import com.lifecamera.app.ui.darkroom.DarkroomLightboxCraftContract
 import com.lifecamera.app.ui.layout.EdgeToEdgeInsetsContract
+import com.lifecamera.app.ui.museum.DarkroomJournalInkDotSpec
+import com.lifecamera.app.ui.museum.GalleryAndDarkroomFlowCohesionContract
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
@@ -489,6 +493,7 @@ fun DarkroomContactSheetDrawer(
     onSelectPhoto: (uri: Uri, dateTakenMillis: Long) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    importedPhotoIdsBySourceUri: Map<String, String> = emptyMap(),
     batchImportProgress: BatchImportProgress = BatchImportProgress(),
     onBatchImportPhotos: (List<LocalAlbumPhoto>) -> Unit = {},
     onCancelBatchImport: () -> Unit = {},
@@ -500,6 +505,7 @@ fun DarkroomContactSheetDrawer(
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }.coerceAtLeast(1f)
+    val journalRevision by PaperJournalStorage.journalRevision.collectAsState()
 
     var accessState by remember { mutableStateOf(queryCurrentMediaAccessState(context)) }
     val canReadPhotos = DarkroomPermissionContract.canReadLocalPhotos(accessState)
@@ -1143,12 +1149,28 @@ fun DarkroomContactSheetDrawer(
                                     }
                                     val isLoupeTarget = loupePeekState.isActive && loupePeekState.photoId == photo.mediaId
                                     val isLoupeBackdropDimmed = loupePeekState.isActive && !isLoupeTarget
+                                    val importedRecordId = importedPhotoIdsBySourceUri[photo.contentUri]
+                                    val cachedJournalDoc = remember(importedRecordId, journalRevision) {
+                                        importedRecordId?.let { PaperJournalStorage.peekCachedDocument(it) }
+                                    }
+                                    val journalInkDotSpec = remember(
+                                        cachedJournalDoc,
+                                        selectionState.isMultiSelectMode,
+                                        ordinal,
+                                    ) {
+                                        GalleryAndDarkroomFlowCohesionContract.computeDarkroomJournalInkDotSpec(
+                                            cachedDocument = cachedJournalDoc,
+                                            isMultiSelectMode = selectionState.isMultiSelectMode,
+                                            selectionOrdinal = ordinal,
+                                        )
+                                    }
                                     ContactSheetPhotoTile(
                                         photo = photo,
                                         decodeSize = thumbnailDecodeSize,
                                         isImported = imported,
                                         isMultiSelectMode = selectionState.isMultiSelectMode,
                                         selectionOrdinal = ordinal,
+                                        journalInkDotSpec = journalInkDotSpec,
                                         isLoupeTarget = isLoupeTarget,
                                         isLoupeBackdropDimmed = isLoupeBackdropDimmed,
                                         isBatchImporting = isBatchImporting,
@@ -1846,6 +1868,7 @@ private fun ContactSheetPhotoTile(
     isImported: Boolean,
     isMultiSelectMode: Boolean,
     selectionOrdinal: Int?,
+    journalInkDotSpec: DarkroomJournalInkDotSpec = DarkroomJournalInkDotSpec(visible = false),
     isLoupeTarget: Boolean,
     isLoupeBackdropDimmed: Boolean,
     isBatchImporting: Boolean,
@@ -2084,6 +2107,37 @@ private fun ContactSheetPhotoTile(
                             radius = haloR,
                         )
                         val coreColor = Color(0xFFF7FAFF).copy(alpha = 0.94f)
+                        onDrawBehind {
+                            drawCircle(brush = shadowBrush, radius = shadowR, center = c)
+                            drawCircle(brush = haloBrush, radius = haloR, center = c)
+                            drawCircle(color = coreColor, radius = coreR, center = c)
+                        }
+                    },
+            )
+        }
+        // 已留有非空 iOS Paper 手账创作的底片：右下角极克制 4.dp 暖象牙微光墨点（零文字、零容器边框、多选态自动互斥让位）
+        if (journalInkDotSpec.visible) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(journalInkDotSpec.cornerPaddingDp.dp)
+                    .size((journalInkDotSpec.dotDiameterDp + 4f).dp)
+                    .drawWithCache {
+                        val c = Offset(size.width * 0.5f, size.height * 0.5f)
+                        val shadowR = size.minDimension * 0.50f
+                        val haloR = size.minDimension * 0.44f
+                        val coreR = (journalInkDotSpec.dotDiameterDp * 0.5f).dp.toPx()
+                        val shadowBrush = Brush.radialGradient(
+                            colors = listOf(Color(journalInkDotSpec.shadowColorArgb), Color.Transparent),
+                            center = c,
+                            radius = shadowR,
+                        )
+                        val haloBrush = Brush.radialGradient(
+                            colors = listOf(Color(journalInkDotSpec.haloColorArgb), Color.Transparent),
+                            center = c,
+                            radius = haloR,
+                        )
+                        val coreColor = Color(journalInkDotSpec.dotColorArgb)
                         onDrawBehind {
                             drawCircle(brush = shadowBrush, radius = shadowR, center = c)
                             drawCircle(brush = haloBrush, radius = haloR, center = c)

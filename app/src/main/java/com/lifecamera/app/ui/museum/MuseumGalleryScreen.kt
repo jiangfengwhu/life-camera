@@ -1112,6 +1112,15 @@ fun MuseumGalleryScreen(
                                     val slotAmbientArgb = PhotoAmbientColorExtractor.getCached(record.id)?.let { palette ->
                                         AmbientAuraInterpolationContract.fromPhotoAmbientPalette(palette).primaryArgb
                                     }
+                                    val slotParallaxOffsetProvider = remember(slotIndex, memories.size) {
+                                        {
+                                            if (memories.size <= 1) {
+                                                -(singleOverscrollX.value / 22f)
+                                            } else {
+                                                slotIndex - scrollPosition.value
+                                            }
+                                        }
+                                    }
                                     MuseumArtworkFrame(
                                         record = record,
                                         frameStyle = matTheme.frameStyle,
@@ -1142,6 +1151,8 @@ fun MuseumGalleryScreen(
                                         isCenterSlot = isCenterSlot,
                                         journalDocument = slotJournalDocument,
                                         showJournalOverlay = showJournalOverlay,
+                                        renderTier = craftRenderBudget.tier,
+                                        deckSlotOffsetProvider = if (isCenterSlot) slotParallaxOffsetProvider else zeroFloatProvider,
                                     )
                                 }
 
