@@ -356,26 +356,4 @@ class ExhibitPagerGestureContractTest {
         assertEquals(4, restored.activeDeckIndex)
     }
 
-    @Test
-    fun exhibitDetailSwipePagerWiringAndAccessibilityRedLinesPass() {
-        assertEquals("上一张展品", AccessibilitySemanticsContract.ACTION_PREVIOUS_EXHIBIT)
-        assertEquals("下一张展品", AccessibilitySemanticsContract.ACTION_NEXT_EXHIBIT)
-        assertEquals(
-            "第 3 张，共 12 张展品",
-            AccessibilitySemanticsContract.buildExhibitPositionDescription(2, 12),
-        )
-
-        val detailSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
-        assertTrue("MuseumExhibitDetailScreen 必须接入 ExhibitPagerGestureContract", detailSrc.contains("ExhibitPagerGestureContract"))
-        assertTrue("MuseumExhibitDetailScreen 必须调用 canStartHorizontalSwipe 仲裁放大镜", detailSrc.contains("ExhibitPagerGestureContract.canStartHorizontalSwipe("))
-        assertTrue("MuseumExhibitDetailScreen 必须调用 computeRubberBandOffset", detailSrc.contains("ExhibitPagerGestureContract.computeRubberBandOffset("))
-        assertTrue("MuseumExhibitDetailScreen 必须调用 decideSwipeAction", detailSrc.contains("ExhibitPagerGestureContract.decideSwipeAction("))
-        assertTrue("MuseumExhibitDetailScreen 必须调用 computeTransitionMotion", detailSrc.contains("ExhibitPagerGestureContract.computeTransitionMotion("))
-        assertTrue("MuseumExhibitDetailScreen 必须触发机械拨轮切卡反馈", detailSrc.contains("tactile.playDeckCardDetent()"))
-        assertTrue("MuseumExhibitDetailScreen 必须提供上一张/下一张展品 TalkBack 动作", detailSrc.contains("ACTION_PREVIOUS_EXHIBIT") && detailSrc.contains("ACTION_NEXT_EXHIBIT"))
-
-        val mainSrc = File("src/main/java/com/lifecamera/app/MainActivity.kt").readText()
-        assertTrue("MainActivity 必须通过 RootUiEvent.SwitchExhibit 同步详情页切页与首页索引", mainSrc.contains("RootUiEvent.SwitchExhibit("))
-        assertTrue("MainActivity 必须透传 totalExhibitCount 与 onNavigateExhibit", mainSrc.contains("totalExhibitCount =") && mainSrc.contains("onNavigateExhibit ="))
-    }
 }

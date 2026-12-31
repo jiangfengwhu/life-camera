@@ -114,7 +114,7 @@ internal object MuseumResponsiveLayoutContract {
         }
         val stageBottomLiftDp = when (tier) {
             ViewportSizeTier.COMPACT -> 12f
-            ViewportSizeTier.STANDARD -> GalleryHeaderContract.STAGE_BOTTOM_LIFT_DP
+            ViewportSizeTier.STANDARD -> 18f
             ViewportSizeTier.TALL -> 26f
         }
         val plaqueGapDp = when (tier) {
@@ -124,7 +124,7 @@ internal object MuseumResponsiveLayoutContract {
         }
         val paginationToRailGapDp = when (tier) {
             ViewportSizeTier.COMPACT -> 14f
-            ViewportSizeTier.STANDARD -> GalleryHeaderContract.PAGINATION_TO_RAIL_GAP_DP
+            ViewportSizeTier.STANDARD -> 20f
             ViewportSizeTier.TALL -> 26f
         }
         val sidePeekOffsetRatio = when (tier) {

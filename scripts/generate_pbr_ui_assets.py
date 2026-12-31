@@ -428,37 +428,34 @@ def bake_studio_desk_bg() -> Tuple[str, np.ndarray]:
     height = macro * 0.55 + medium * 0.25 + fine * 0.08 - pits * 0.22 + vein * 0.06
     nx, ny, nz = normals_from_height(height, strength=0.65)
 
-    # 暖灰白建筑洞石基底（与浅米白相卡拉开高级明暗反差，绝不发灰发平）
-    col_light = linear_color("#DDD4C6")
-    col_mid = linear_color("#CEC3B2")
-    col_vein = linear_color("#C2B5A2")
+    # 暖灰洞石基底（与浅米白相卡拉开高级明暗反差，绝不发灰发平）
+    col_light = linear_color("#D8CEBE")
+    col_mid = linear_color("#C5B9A6")
+    col_vein = linear_color("#B5A792")
     albedo = mix(col_mid[None, None, :], col_light[None, None, :], clamp01(macro * 0.9 + 0.1)[..., None])
-    albedo = mix(albedo, col_vein[None, None, :], (vein * 0.24 + pits * 0.35)[..., None])
+    albedo = mix(albedo, col_vein[None, None, :], (vein * 0.28 + pits * 0.42)[..., None])
 
-    roughness = clamp01(0.74 + medium * 0.14 + pits * 0.12)
-    ao = clamp01(1.0 - pits * 0.18)
-    hdr = pbr_shade(nx, ny, nz, albedo, roughness, metallic=0.0, ao=ao, exposure=0.96)
+    roughness = clamp01(0.72 + medium * 0.14 + pits * 0.12)
+    ao = clamp01(1.0 - pits * 0.22)
+    hdr = pbr_shade(nx, ny, nz, albedo, roughness, metallic=0.0, ao=ao, exposure=0.95)
 
-    # 午后斜向百叶窗漫射日光 Gobo 投影（左上至右下柔和光带 + 高级暖暗部反差）
-    diag = u * 0.78 + v * 0.46
-    # 宽窄错落的柔焦百叶窗光束
+    # 午后斜向百叶窗漫射日光 Gobo 投影（左上至右下清晰柔焦光带 + 高级暖暗部反差）
+    diag = u * 0.80 + v * 0.44
     slats = (
-        0.52 * np.sin((diag * 4.2 - 0.35) * math.pi)
-        + 0.30 * np.sin((diag * 8.4 + 0.60) * math.pi)
-        + 0.18
+        0.58 * np.sin((diag * 4.4 - 0.35) * math.pi)
+        + 0.28 * np.sin((diag * 8.8 + 0.60) * math.pi)
+        + 0.14
     )
-    gobo = smoothstep(-0.35, 0.55, slats)
-    # 柔和的斜向主光衰减（左上受光暖亮，右下沉静微暗，给前景白色实体相卡提供极佳反差舞台）
-    sun_falloff = smoothstep(1.38, 0.08, u * 0.62 + v * 0.72)
-    light_field = 0.68 + 0.44 * (gobo * 0.68 + 0.32) * (0.45 + 0.55 * sun_falloff)
-    # 光斑带暖金日光色温，暗部带清冷建筑阴影色温
-    tint_sun = np.array([1.05, 1.01, 0.94], dtype=np.float32)
-    tint_shade = np.array([0.90, 0.93, 0.98], dtype=np.float32)
-    gobo_tint = mix(tint_shade[None, None, :], tint_sun[None, None, :], clamp01((light_field - 0.68) / 0.44)[..., None])
+    gobo = smoothstep(-0.32, 0.48, slats)
+    sun_falloff = smoothstep(1.36, 0.06, u * 0.60 + v * 0.72)
+    light_field = 0.62 + 0.54 * (gobo * 0.74 + 0.26) * (0.42 + 0.58 * sun_falloff)
+    tint_sun = np.array([1.07, 1.02, 0.93], dtype=np.float32)
+    tint_shade = np.array([0.88, 0.91, 0.97], dtype=np.float32)
+    gobo_tint = mix(tint_shade[None, None, :], tint_sun[None, None, :], clamp01((light_field - 0.62) / 0.54)[..., None])
     hdr = hdr * light_field[..., None] * gobo_tint
 
     # 四角极轻微自然渐晕，聚焦桌面中央展品
-    vignette = 1.0 - 0.14 * ((u - 0.5) ** 2 * 1.4 + (v - 0.48) ** 2 * 1.1)
+    vignette = 1.0 - 0.18 * ((u - 0.5) ** 2 * 1.45 + (v - 0.48) ** 2 * 1.15)
     hdr *= clamp01(vignette)[..., None]
 
     rgb_u8 = aces_tonemap_to_srgb_u8(hdr, alpha=None, dither_amp=0.0045)
@@ -877,19 +874,19 @@ def bake_album_assets() -> list[Tuple[str, np.ndarray]]:
             lip = np.exp(-((py - (cy0 + 1.5)) / 1.4) ** 2) * smoothstep(cx0 + 6.0, cx0 + 16.0, px) * smoothstep(cx1 - 6.0, cx1 - 16.0, px)
             top_lip_hl = np.maximum(top_lip_hl, lip)
 
-    page_h = page_h - pocket_recess * 2.1 - weld_lines * 0.45
-    nx, ny, nz = normals_from_height(page_h, strength=0.85)
+    page_h = page_h - pocket_recess * 2.8 - weld_lines * 0.72
+    nx, ny, nz = normals_from_height(page_h, strength=0.95)
 
     p_hi = linear_color("#FAF6EE")
-    p_lo = linear_color("#EFE8DB")
-    slot_bg = linear_color("#E9E1D3")
+    p_lo = linear_color("#EDE5D7")
+    slot_bg = linear_color("#E2D8C7")
     albedo = mix(p_lo[None, None, :], p_hi[None, None, :], clamp01(0.35 + fiber * 0.65)[..., None])
-    albedo = mix(albedo, slot_bg[None, None, :], (pocket_recess * 0.62)[..., None])
+    albedo = mix(albedo, slot_bg[None, None, :], (pocket_recess * 0.74)[..., None])
 
     # 左侧书脊弧面落影 + 焊缝压槽微 AO
-    spine_ao = 0.78 + 0.22 * smoothstep(8.0, 96.0, px)
-    ao = clamp01(spine_ao * (1.0 - weld_lines * 0.14) * (1.0 - pocket_recess * 0.05))
-    page_hdr = pbr_shade(nx, ny, nz, albedo, roughness=0.78, metallic=0.0, ao=ao, exposure=1.06)
+    spine_ao = 0.72 + 0.28 * smoothstep(8.0, 96.0, px)
+    ao = clamp01(spine_ao * (1.0 - weld_lines * 0.22) * (1.0 - pocket_recess * 0.08))
+    page_hdr = pbr_shade(nx, ny, nz, albedo, roughness=0.76, metallic=0.0, ao=ao, exposure=1.05)
 
     # 顶部开口柔白微高光
     page_hdr += (top_lip_hl * 0.22)[..., None] * np.array([1.0, 0.99, 0.97], dtype=np.float32)
@@ -913,9 +910,10 @@ def bake_album_assets() -> list[Tuple[str, np.ndarray]]:
     u = px / pw
     v = py / ph
     # 广角摄影棚柔光窗影（自然柔和，绝无硬边假白斜条）
-    soft_window = np.exp(-((u * 0.82 + v * 0.42 - 0.52) / 0.26) ** 2) * smoothstep(0.95, 0.05, v)
-    subtle_wave = 0.85 + 0.15 * np.sin((u * 5.0 - v * 3.0) * math.pi)
-    pp_a = clamp01((soft_window * 0.095 * subtle_wave + top_lip_hl * 0.14) * page_mask * smoothstep(0.10, 0.15, u))
+    soft_window = np.exp(-((u * 0.82 + v * 0.42 - 0.50) / 0.24) ** 2) * smoothstep(0.96, 0.04, v)
+    secondary_glint = np.exp(-((u * 0.82 + v * 0.42 - 0.74) / 0.08) ** 2) * smoothstep(0.86, 0.10, v)
+    subtle_wave = 0.86 + 0.14 * np.sin((u * 5.0 - v * 3.0) * math.pi)
+    pp_a = clamp01((soft_window * 0.145 * subtle_wave + secondary_glint * 0.08 + top_lip_hl * 0.18) * page_mask * smoothstep(0.10, 0.15, u))
     pp_rgb = np.broadcast_to(linear_color("#FAFCFF")[None, None, :], (ph, pw, 3)).copy()
     results.append(("pbr_album_pp_sheen_overlay.webp", aces_tonemap_to_srgb_u8(pp_rgb, pp_a)))
 
@@ -927,35 +925,35 @@ def bake_album_assets() -> list[Tuple[str, np.ndarray]]:
 
     # 3 组 3D 镜面镀铬双环活页铁丝（y = 0.19, 0.50, 0.81，每组上下两根弯管）
     x_start = 8.0
-    x_end = 152.0
-    tube_r = 10.8
+    x_end = 158.0
+    tube_r = 12.2
     for hy_frac in (0.19, 0.50, 0.81):
         for dy_pair in (-22.0, 22.0):
             cy = rh * hy_frac + dy_pair
             # 1. 穿孔内暗影 + 铁丝投射到纸页上的柔和金属接触影
-            d_sh = sd_segment(rpx, rpy, x_start + 8.0, cy + 9.0, x_end + 4.0, cy + 12.0)
-            sh_m = gaussian_blur_f32(smoothstep(tube_r + 3.0, tube_r - 2.0, d_sh), radius=7.5)
+            d_sh = sd_segment(rpx, rpy, x_start + 8.0, cy + 10.0, x_end + 4.0, cy + 14.0)
+            sh_m = gaussian_blur_f32(smoothstep(tube_r + 3.5, tube_r - 2.0, d_sh), radius=8.5)
             ring_rgb, ring_a = compose_over_rgba(
                 ring_rgb, ring_a,
-                np.broadcast_to(linear_color("#25201A")[None, None, :], (rh, rw, 3)),
-                sh_m * 0.34,
+                np.broadcast_to(linear_color("#201B16")[None, None, :], (rh, rw, 3)),
+                sh_m * 0.44,
             )
 
             # 2. 3D 圆柱弯管高度场（横截面半圆柱 + 两端自然弯入穿孔）
             d_seg = sd_segment(rpx, rpy, x_start, cy, x_end, cy)
             tube_mask = smoothstep(tube_r + 1.0, tube_r - 1.0, d_seg)
-            # 横截面法线：沿 y 方向圆柱弧面 + 沿 x 方向弓形拱起
             ny_c = np.clip((rpy - cy) / tube_r, -0.98, 0.98)
             t_x = clamp01((rpx - x_start) / (x_end - x_start))
-            nx_c = (t_x - 0.5) * 0.62
+            nx_c = (t_x - 0.5) * 0.65
             nz_c = np.sqrt(np.maximum(1.0 - nx_c * nx_c - ny_c * ny_c, 0.04))
             nx_c, ny_c, nz_c = normalize3(nx_c, ny_c, nz_c)
 
-            # 镜面镀铬材质 (metallic = 0.98, roughness = 0.09)
-            chrome_col = np.broadcast_to(linear_color("#E4E8EE")[None, None, :], (rh, rw, 3)).copy()
-            # 右端钻入纸孔处的微暗遮蔽
-            end_ao = 0.58 + 0.42 * smoothstep(1.0, 0.78, t_x) * smoothstep(0.0, 0.16, t_x)
-            tube_hdr = pbr_shade(nx_c, ny_c, nz_c, chrome_col, roughness=0.09, metallic=0.98, ao=end_ao, exposure=1.08)
+            chrome_col = np.broadcast_to(linear_color("#E8ECF2")[None, None, :], (rh, rw, 3)).copy()
+            end_ao = 0.52 + 0.48 * smoothstep(1.0, 0.76, t_x) * smoothstep(0.0, 0.16, t_x)
+            tube_hdr = pbr_shade(nx_c, ny_c, nz_c, chrome_col, roughness=0.075, metallic=0.98, ao=end_ao, exposure=1.12)
+            # 沿金属管上缘增加清晰摄影棚条形灯高光线
+            spec_line = np.exp(-((ny_c + 0.42) / 0.14) ** 2) * (0.55 * end_ao)
+            tube_hdr += spec_line[..., None]
             ring_rgb, ring_a = compose_over_rgba(ring_rgb, ring_a, tube_hdr, tube_mask)
 
     results.append(("pbr_album_chrome_rings.webp", aces_tonemap_to_srgb_u8(ring_rgb, ring_a)))
@@ -998,13 +996,13 @@ def bake_postcard_linen_back() -> Tuple[str, np.ndarray]:
         x_row = smoothstep(lx0 - 2.0, lx0 + 4.0, px) * smoothstep(row_x1 + 2.0, row_x1 - 4.0, px)
         line_grooves = np.maximum(line_grooves, np.exp(-((py - ly) / 1.35) ** 2) * x_row)
 
-    height = bevel * 6.5 + macro * 0.26 + fine * 0.10 + linen_h - stamp_groove * 0.55 - line_grooves * 0.42
-    nx, ny, nz = normals_from_height(height, strength=0.78)
+    height = bevel * 6.5 + macro * 0.30 + fine * 0.12 + linen_h - stamp_groove * 0.95 - line_grooves * 0.72
+    nx, ny, nz = normals_from_height(height, strength=0.88)
 
     p_hi = linear_color("#FAF5EB")
-    p_lo = linear_color("#F0E8DA")
+    p_lo = linear_color("#ECE3D3")
     albedo = mix(p_lo[None, None, :], p_hi[None, None, :], clamp01(0.35 + macro * 0.65)[..., None])
-    ao = clamp01(1.0 - stamp_groove * 0.08 - line_grooves * 0.07)
+    ao = clamp01(1.0 - stamp_groove * 0.14 - line_grooves * 0.12)
     hdr = pbr_shade(nx, ny, nz, albedo, roughness=0.80, metallic=0.0, ao=ao, exposure=1.06)
 
     # 左上切纸亮棱
@@ -1257,33 +1255,32 @@ def bake_lightbox_and_controls() -> list[Tuple[str, np.ndarray]]:
     sd_tray = sd_box_rect(px, py, 4.0, -50.0, w - 4.0, h - 10.0, 46.0)
     tray_mask = smoothstep(1.2, -1.2, sd_tray)
 
-    # 极细 CNC 银铝外框倒角（宽 ~10px）+ 温润磨砂乳白背光灯箱内盘
-    bevel = np.sqrt(clamp01(smoothstep(0.0, -14.0, sd_tray)))
+    # CNC 喷砂银铝外框（宽 ~22px）+ 内凹暗槽 AO + 温润乳白透光背光灯箱内盘
+    bevel = np.sqrt(clamp01(smoothstep(0.0, -16.0, sd_tray)))
+    sd_diffuser = sd_box_rect(px, py, 24.0, -30.0, w - 24.0, h - 30.0, 34.0)
+    diffuser_mask = smoothstep(2.0, -2.0, sd_diffuser)
+    bezel_groove = np.exp(-((sd_diffuser) / 3.2) ** 2)
     frosted = value_noise_2d(h, w, h // 2, w // 2, seed=901) * 0.5 + fbm_noise(h, w, 18, 2, 902) * 0.5
-    height = bevel * 6.5 + frosted * 0.12
-    nx, ny, nz = normals_from_height(height, strength=0.70)
+    height = bevel * 8.0 - diffuser_mask * 3.5 + frosted * 0.14
+    nx, ny, nz = normals_from_height(height, strength=0.82)
 
-    # 中心微暖背光透射渐晕（真正发光灯箱的通透温润感）
     u, v = px / w, py / h
-    dist2 = ((u - 0.5) * 1.15) ** 2 + ((v - 0.52) * 0.95) ** 2
-    backlight = np.exp(-dist2 * 1.45)
+    dist2 = ((u - 0.5) * 1.12) ** 2 + ((v - 0.52) * 0.92) ** 2
+    backlight = np.exp(-dist2 * 1.35)
 
-    frame_band = smoothstep(-16.0, -3.0, sd_tray)
-    milk_hi = linear_color("#FFFCF6")
-    milk_lo = linear_color("#EDE7DC")
-    alu_frame = linear_color("#D8D4CC")
-    albedo = mix(milk_lo[None, None, :], milk_hi[None, None, :], clamp01(0.25 + backlight * 0.75)[..., None])
-    albedo = mix(albedo, alu_frame[None, None, :], frame_band[..., None] * 0.75)
+    frame_band = 1.0 - diffuser_mask
+    milk_hi = linear_color("#FFFDF8")
+    milk_lo = linear_color("#EAE3D6")
+    alu_frame = linear_color("#CBC8C1")
+    albedo = mix(milk_lo[None, None, :], milk_hi[None, None, :], clamp01(0.28 + backlight * 0.72)[..., None])
+    albedo = mix(albedo, alu_frame[None, None, :], frame_band[..., None])
 
-    # 柔和顶部收口微影
-    top_ao = 0.92 + 0.08 * smoothstep(0.0, 90.0, py)
-    hdr = pbr_shade(nx, ny, nz, albedo, roughness=mix(0.45, 0.25, frame_band), metallic=frame_band * 0.65, ao=top_ao, exposure=1.06)
-    # 背光透射自发光微增亮
-    hdr += (backlight * 0.12 * (1.0 - frame_band))[..., None] * np.array([1.02, 0.99, 0.93], dtype=np.float32)
+    top_ao = (0.90 + 0.10 * smoothstep(0.0, 96.0, py)) * (1.0 - bezel_groove * 0.28)
+    hdr = pbr_shade(nx, ny, nz, albedo, roughness=mix(0.42, 0.26, frame_band), metallic=frame_band * 0.72, ao=top_ao, exposure=1.06)
+    hdr += (backlight * 0.16 * diffuser_mask)[..., None] * np.array([1.03, 0.99, 0.92], dtype=np.float32)
 
-    # 底缘磨砂亚克力光学高光棱
     bot_hl = np.exp(-((sd_tray + 5.0) / 3.5) ** 2) * smoothstep(h * 0.85, h * 0.98, py)
-    hdr += (bot_hl * 0.30)[..., None]
+    hdr += (bot_hl * 0.34)[..., None]
 
     results.append(("pbr_lightbox_tray.webp", aces_tonemap_to_srgb_u8(hdr, tray_mask)))
 

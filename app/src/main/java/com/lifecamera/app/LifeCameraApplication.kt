@@ -15,7 +15,6 @@ import com.lifecamera.app.data.ImageCacheBudgetContract
 import com.lifecamera.app.data.PaperJournalStorage
 import com.lifecamera.app.data.PhotoAmbientColorExtractor
 import com.lifecamera.app.data.PhotoStorage
-import com.lifecamera.app.ui.museum.MicroCementWallTextureCache
 import com.lifecamera.app.ui.perf.AppColdStartAndMemoryPressureContract
 import com.lifecamera.app.ui.perf.CoilMemoryTrimStrategy
 import com.lifecamera.app.ui.perf.JournalLruTrimAction
@@ -144,10 +143,6 @@ class LifeCameraApplication : Application(), ImageLoaderFactory {
             JournalLruTrimAction.CLEAR_CLEAN_ENTRIES -> {
                 PaperJournalStorage.clearMemoryCache()
             }
-        }
-
-        if (plan.shouldClearMicroCementWallCache) {
-            MicroCementWallTextureCache.clear()
         }
     }
 

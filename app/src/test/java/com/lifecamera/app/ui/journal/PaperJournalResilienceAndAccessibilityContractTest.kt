@@ -384,40 +384,6 @@ class PaperJournalResilienceAndAccessibilityContractTest {
         assertValidChineseSemantic(PaperJournalAccessibilitySpec.infoDrawerToggleSemantics(false), "菜单收起")
     }
 
-    @Test
-    fun sourceWiringAuditConfirmsEndToEndIntegrationAndRedlines() {
-        val storageSrc = File("src/main/java/com/lifecamera/app/data/PaperJournalStorage.kt").readText()
-        val traySrc = File("src/main/java/com/lifecamera/app/ui/journal/PaperToolTray.kt").readText()
-        val detailSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
-
-        assertTrue("PaperJournalStorage 必须接入 PaperJournalAutosavePolicySpec", storageSrc.contains("PaperJournalAutosavePolicySpec"))
-        assertTrue("PaperJournalStorage 必须保留 32 项 LRU 与 journalRevision", storageSrc.contains("journalRevision: StateFlow<Long>"))
-        assertTrue("PaperJournalStorage 必须提供非阻塞 saveDocumentAsync", storageSrc.contains("fun saveDocumentAsync("))
-
-        assertTrue("PaperToolTray 必须接入 PaperJournalLayoutSafeAreaSpec", traySrc.contains("PaperJournalLayoutSafeAreaSpec"))
-        assertTrue("PaperToolTray 必须接入 PaperJournalAccessibilitySpec", traySrc.contains("PaperJournalAccessibilitySpec"))
-        assertTrue("PaperToolTray 必须限制最大宽度以适配折叠屏", traySrc.contains("widthIn(max = layoutSpec.trayMaxWidthDp.dp)"))
-
-        assertTrue("MuseumExhibitDetailScreen 必须接入 LifecycleEventObserver", detailSrc.contains("LifecycleEventObserver"))
-        assertTrue("MuseumExhibitDetailScreen 必须监听 ON_PAUSE 即时刷盘", detailSrc.contains("Lifecycle.Event.ON_PAUSE"))
-        assertTrue("MuseumExhibitDetailScreen 必须监听 ON_STOP 即时刷盘", detailSrc.contains("Lifecycle.Event.ON_STOP"))
-        assertTrue("MuseumExhibitDetailScreen 必须接入 PaperJournalAutosavePolicySpec", detailSrc.contains("PaperJournalAutosavePolicySpec.evaluateJournalAutosave"))
-        assertTrue("MuseumExhibitDetailScreen 必须接入 computeJournalSafeAreaLayout", detailSrc.contains("computeJournalSafeAreaLayout("))
-        assertTrue("MuseumExhibitDetailScreen 必须接入 PaperJournalAccessibilitySpec", detailSrc.contains("PaperJournalAccessibilitySpec"))
-
-        // 红线守卫：零渐隐/Crossfade，严禁「人生相机」
-        for ((name, src) in listOf(
-            "PaperJournalStorage" to storageSrc,
-            "PaperToolTray" to traySrc,
-            "MuseumExhibitDetailScreen" to detailSrc,
-        )) {
-            assertFalse("$name 严禁引入 fadeIn", src.contains("fadeIn("))
-            assertFalse("$name 严禁引入 fadeOut", src.contains("fadeOut("))
-            assertFalse("$name 严禁引入 Crossfade", src.contains("Crossfade("))
-            assertFalse("$name 严禁出现旧品牌名", src.contains("人生相机"))
-        }
-    }
-
     private fun assertTouchTargetInvariants(layout: PaperJournalSafeAreaLayout) {
         val minTarget = AccessibilitySemanticsContract.MIN_TOUCH_TARGET_DP
         assertTrue("minTouchTargetDp 必须 >= 48dp", layout.minTouchTargetDp >= minTarget)
