@@ -1,0 +1,164 @@
+package com.lifecamera.app.ui.museum
+
+import com.lifecamera.app.data.MemoryRecord
+import com.lifecamera.app.shaders.MuseumFramePbrShader
+import com.lifecamera.app.shaders.PhysicalAlbumPageShader
+import com.lifecamera.app.shaders.PostcardCottonPaperShader
+import com.lifecamera.app.shaders.Tp7VoiceDeckShader
+import com.lifecamera.app.ui.album.DarkroomCopyContract
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * 首页 4×4（每页 16 张）实体插袋相册分页、翻页物理、新建 AGSL 着色器与实体拟物重做红线契约单元测试。
+ */
+class HomeAlbumGridAndSkeuomorphicCraftContractTest {
+
+    private fun resolveProjectFile(relativePath: String): File {
+        val candidates = listOf(
+            File(relativePath),
+            File("..", relativePath),
+        )
+        return candidates.firstOrNull { it.exists() } ?: File(relativePath)
+    }
+
+    private fun sampleMemories(count: Int): List<MemoryRecord> = List(count) { idx ->
+        MemoryRecord(
+            id = "mem_$idx",
+            photoPath = "/tmp/photo_$idx.jpg",
+            timestampMillis = 1_735_000_000_000L + idx * 1000L,
+            note = "",
+            location = "",
+            stampText = "2026.12.30 · 35MM",
+        )
+    }
+
+    @Test
+    fun albumGridPaginationMathIsExactFor16PhotosPerPage() {
+        assertEquals(4, HomeAlbumGridContract.COLUMNS)
+        assertEquals(4, HomeAlbumGridContract.ROWS)
+        assertEquals(16, HomeAlbumGridContract.PHOTOS_PER_PAGE)
+
+        assertEquals(0, HomeAlbumGridContract.computePageCount(-3))
+        assertEquals(0, HomeAlbumGridContract.computePageCount(0))
+        assertEquals(1, HomeAlbumGridContract.computePageCount(1))
+        assertEquals(1, HomeAlbumGridContract.computePageCount(16))
+        assertEquals(2, HomeAlbumGridContract.computePageCount(17))
+        assertEquals(2, HomeAlbumGridContract.computePageCount(32))
+        assertEquals(3, HomeAlbumGridContract.computePageCount(33))
+    }
+
+    @Test
+    fun albumGridPageSlotsAlwaysContain16SlotsWithTrailingNullEmptyPockets() {
+        val memories = sampleMemories(20)
+
+        val page0 = HomeAlbumGridContract.buildPageSlots(memories, pageIndex = 0)
+        assertEquals(16, page0.size)
+        assertTrue(page0.all { it != null })
+        assertEquals("mem_0", page0.first()?.id)
+        assertEquals("mem_15", page0.last()?.id)
+
+        val page1 = HomeAlbumGridContract.buildPageSlots(memories, pageIndex = 1)
+        assertEquals(16, page1.size)
+        for (i in 0 until 4) {
+            assertNotNull("第 2 页前 4 槽应有照片", page1[i])
+            assertEquals("mem_${16 + i}", page1[i]?.id)
+        }
+        for (i in 4 until 16) {
+            assertNull("第 2 页尾部槽位 $i 应为 null 以渲染真实空 PP 插袋", page1[i])
+        }
+    }
+
+    @Test
+    fun viewModeToggleAndIndexMappingStayConsistent() {
+        assertEquals(
+            HomeGalleryViewMode.ALBUM_GRID_4X4,
+            HomeAlbumGridContract.toggleViewMode(HomeGalleryViewMode.SINGLE_CARD),
+        )
+        assertEquals(
+            HomeGalleryViewMode.SINGLE_CARD,
+            HomeAlbumGridContract.toggleViewMode(HomeGalleryViewMode.ALBUM_GRID_4X4),
+        )
+        assertTrue(
+            HomeAlbumGridContract.toggleButtonContentDescription(HomeGalleryViewMode.SINGLE_CARD)
+                .contains("4×4"),
+        )
+        assertTrue(
+            HomeAlbumGridContract.toggleButtonContentDescription(HomeGalleryViewMode.ALBUM_GRID_4X4)
+                .contains("单卡"),
+        )
+
+        assertEquals(0, HomeAlbumGridContract.computePageIndexForPhoto(0, 35))
+        assertEquals(0, HomeAlbumGridContract.computePageIndexForPhoto(15, 35))
+        assertEquals(1, HomeAlbumGridContract.computePageIndexForPhoto(16, 35))
+        assertEquals(2, HomeAlbumGridContract.computePageIndexForPhoto(34, 35))
+
+        assertEquals(0, HomeAlbumGridContract.computeFirstPhotoIndexOfPage(0, 35))
+        assertEquals(16, HomeAlbumGridContract.computeFirstPhotoIndexOfPage(1, 35))
+        assertEquals(32, HomeAlbumGridContract.computeFirstPhotoIndexOfPage(2, 35))
+    }
+
+    @Test
+    fun pageTurnTransformIsBoundedAndFinite() {
+        val rest = HomeAlbumGridContract.computePageTurnTransform(0f)
+        assertEquals(0f, rest.rotationYDeg, 0.0001f)
+        assertEquals(1f, rest.scale, 0.0001f)
+
+        val turned = HomeAlbumGridContract.computePageTurnTransform(0.6f)
+        assertTrue(turned.rotationYDeg in -HomeAlbumGridContract.MAX_PAGE_ROTATION_Y_DEG..HomeAlbumGridContract.MAX_PAGE_ROTATION_Y_DEG)
+        assertTrue(turned.scale in HomeAlbumGridContract.MIN_PAGE_SCALE..1f)
+        assertTrue(turned.spineShadowAlpha in 0f..HomeAlbumGridContract.MAX_SPINE_SHADOW_ALPHA)
+
+        val nanSafe = HomeAlbumGridContract.computePageTurnTransform(Float.NaN)
+        assertTrue(nanSafe.rotationYDeg.isFinite())
+        assertTrue(nanSafe.scale.isFinite())
+    }
+
+    @Test
+    fun newAndUpdatedAgslShadersRespectZeroDerivativesAndPremulContracts() {
+        val shaders = listOf(
+            PhysicalAlbumPageShader.PAGE_SOURCE,
+            PhysicalAlbumPageShader.POCKET_SHEEN_SOURCE,
+            Tp7VoiceDeckShader.CHASSIS_SOURCE,
+            Tp7VoiceDeckShader.TURNTABLE_SOURCE,
+            MuseumFramePbrShader.SOURCE,
+            PostcardCottonPaperShader.SOURCE,
+        )
+        for (src in shaders) {
+            assertFalse("AGSL 严禁出现 dFdx", src.contains("dFdx"))
+            assertFalse("AGSL 严禁出现 dFdy", src.contains("dFdy"))
+            assertFalse("AGSL 严禁出现 fwidth", src.contains("fwidth"))
+            assertTrue("AGSL 必须包含 0.018 TPDF 抖动", src.contains("0.018"))
+            assertTrue("AGSL 必须严格 Premultiplied Alpha 输出", src.contains("premulRgb"))
+        }
+    }
+
+    @Test
+    fun skeuomorphicReworkRedlinesAreEnforcedInSource() {
+        val frameSrc = resolveProjectFile("app/src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
+        assertFalse("首页相卡严禁保留和纸胶带色块", frameSrc.contains("washiAccentColor"))
+
+        val gallerySrc = resolveProjectFile("app/src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+        assertFalse("首页空态严禁保留黄油黄和纸胶带色块", gallerySrc.contains("0xBAFFE27A"))
+        assertTrue("首页必须接入 4×4 实体插袋相册组件", gallerySrc.contains("HomePhysicalAlbumGrid("))
+        assertTrue("首页必须接入右上角纯图标物理拨杆", gallerySrc.contains("HomeViewModeMachinedToggle("))
+
+        val albumGridSrc = resolveProjectFile("app/src/main/java/com/lifecamera/app/ui/museum/HomePhysicalAlbumGrid.kt").readText()
+        assertFalse("首页 4×4 实体相册视图必须 100% 零可见文字", albumGridSrc.contains("Text("))
+
+        val drawerSrc = resolveProjectFile("app/src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
+        assertEquals("选片台", DarkroomCopyContract.DRAWER_TITLE)
+        assertFalse("顶部选片台抽屉严禁保留旧版英文 CONTACT SHEET", drawerSrc.contains("CONTACT SHEET"))
+        assertFalse("底部拉手严禁保留四颗马卡龙装饰圆点", drawerSrc.contains("SprocketMicroDot"))
+
+        val postcardSrc = resolveProjectFile("app/src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt").readText()
+        assertFalse("详情页背面严禁保留廉价蓝圈邮戳", postcardSrc.contains("PostmarkStampEmblem"))
+        assertFalse("详情页背面严禁保留齿孔邮票框", postcardSrc.contains("PerforatedPostageStamp"))
+        assertTrue("详情页背面必须接入 TP-7 阳极铝语音着色器", postcardSrc.contains("Tp7VoiceDeckShader"))
+    }
+}

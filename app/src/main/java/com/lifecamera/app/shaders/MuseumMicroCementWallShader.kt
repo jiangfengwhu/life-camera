@@ -15,7 +15,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -60,14 +59,14 @@ object MuseumMicroCementWallShader {
     /** 展墙水平滑动视差归一化上限。 */
     const val MAX_SWIPE_OFFSET: Float = 1.0f
 
-    /** API 33 以下或异常回退时的首尔圣水洞暖香草奶油底角基色（#F5EFE4）。 */
-    val FALLBACK_WALL_CORNER_COLOR: Color = Color(0xFFF5EFE4)
+    /** API 33 以下或异常回退时的摄影棚温润石膏桌面暗部基色（#ECE5D8）。 */
+    val FALLBACK_WALL_CORNER_COLOR: Color = Color(0xFFECE5D8)
 
-    /** API 33 以下或异常回退时的首尔圣水洞香草奶油中调基色（#F9F5EC）。 */
-    val FALLBACK_WALL_MID_COLOR: Color = Color(0xFFF9F5EC)
+    /** API 33 以下或异常回退时的摄影棚温润石膏桌面中调基色（#F2ECE1）。 */
+    val FALLBACK_WALL_MID_COLOR: Color = Color(0xFFF2ECE1)
 
-    /** API 33 以下或异常回退时的首尔圣水洞午后窗边柔亮奶油基色（#FBF8F1）。 */
-    val FALLBACK_WALL_LIT_COLOR: Color = Color(0xFFFBF8F1)
+    /** API 33 以下或异常回退时的摄影棚斜向柔光区奶白基色（#F7F3EB）。 */
+    val FALLBACK_WALL_LIT_COLOR: Color = Color(0xFFF7F3EB)
 
     @Language("AGSL")
     const val SOURCE: String = """
@@ -321,57 +320,57 @@ object MuseumMicroCementWallShader {
             float3 meso = mesoAggregateAndPores(wallPx);
             float3 mineral = fineMineralGrit(wallPx);
 
-            // 圣水洞温润奶白棉麻裱褙 / 细腻哑光亚克力展台肌理（清晰可见经纬织纹 + 午后自然窗光斜射漫反射）
-            float warpThread = valueNoise(float2(wallPx.x * 0.62, wallPx.y * 0.14) + float2(3.1, 11.7));
-            float weftThread = valueNoise(float2(wallPx.x * 0.14, wallPx.y * 0.62) + float2(19.3, 5.9));
-            float linenWeave = (warpThread * 0.52 + weftThread * 0.48) - 0.5;
-            float linenSlub = (mineral.x - 0.5) * 0.65 + linenWeave * 0.95;
-
-            float bumpScale = 1.35 * roughnessGain;
-            float2 extraGritGrad = mineral.yz * (0.12 * roughnessGain) + plaster.yz * (0.06 * roughnessGain);
+            // 首尔圣水洞细腻哑光美术纸与柔光磨砂亚克力微法线（轻柔丝滑，彻底告别粗糙水泥坑洼感）
+            float bumpScale = 0.58 * roughnessGain;
+            float2 extraGritGrad = mineral.yz * (0.06 * roughnessGain) + plaster.yz * (0.03 * roughnessGain);
             float3 N = normalize(float3(
-                -dhdx * bumpScale - extraGritGrad.x - (warpThread - 0.5) * 0.14,
-                -dhdy * bumpScale - extraGritGrad.y - (weftThread - 0.5) * 0.14,
+                -dhdx * bumpScale - extraGritGrad.x,
+                -dhdy * bumpScale - extraGritGrad.y,
                 1.0
             ));
 
-            float paperFiberGrain = linenSlub * 0.026 * roughnessGain;
-            float softCloud = clamp(plaster.x * 0.58 + (hC - 0.12) * 0.24, 0.0, 1.0);
+            // 极细腻石膏画布/重磅棉纸微纤维起伏
+            float paperFiberGrain = (mineral.x - 0.5) * 0.0115 * roughnessGain;
+            float plasterUndulation = (meso.x - 0.5) * 0.0080 * roughnessGain;
+            float softCloud = clamp(plaster.x * 0.55 + (hC - 0.12) * 0.22, 0.0, 1.0);
 
-            // 2. 圣水洞温润奶白棉麻展台基底色（午后窗光受光面 #FDFBF5 -> 中调暖奶白 #F5EFE3 -> 边缘柔影 #EAE1D2）
-            float3 vanillaTop = float3(0.9922, 0.9843, 0.9608);   // #FDFBF5
-            float3 vanillaMid = float3(0.9647, 0.9412, 0.8941);   // #F6F0E4
-            float3 vanillaBot = float3(0.9255, 0.8941, 0.8353);   // #ECE4D5
+            // 2. 摄影棚自然日光石膏画布桌面底色（#F7F3EB -> #F2ECE1 -> #ECE5D8）
+            float3 vanillaTop = float3(0.9686, 0.9529, 0.9216);   // #F7F3EB
+            float3 vanillaMid = float3(0.9490, 0.9255, 0.8824);   // #F2ECE1
+            float3 vanillaBot = float3(0.9255, 0.8980, 0.8471);   // #ECE5D8
 
-            float verticalGrad = smoothstep(0.0, 1.0, uv.y);
-            float3 wallAlbedo = mix(vanillaTop, vanillaBot, verticalGrad * 0.86);
-            wallAlbedo = mix(wallAlbedo, vanillaMid, smoothstep(0.22, 0.82, softCloud) * 0.28);
-            wallAlbedo += float3(paperFiberGrain, paperFiberGrain * 0.96, paperFiberGrain * 0.88);
+            float diagFalloff = clamp(uv.x * 0.42 + uv.y * 0.68, 0.0, 1.0);
+            float verticalGrad = smoothstep(0.0, 1.0, diagFalloff);
+            float3 wallAlbedo = mix(vanillaTop, vanillaBot, verticalGrad * 0.94);
+            wallAlbedo = mix(wallAlbedo, vanillaMid, smoothstep(0.24, 0.82, softCloud) * 0.24);
+            wallAlbedo += float3(paperFiberGrain + plasterUndulation);
 
-            // 3. 午后自然窗光斜射光带 + 物理法线掠射漫反射（带柔和建筑窗棂过渡与微弱陀螺仪光感）
+            // 3. 左上角摄影棚柔光箱 + 极柔和斜向百叶窗自然天光衰减（非廉价硬光斑，真实物理桌面光场）
             float focusSpread = clamp(uFocusSpreadScale, 0.88, 1.22);
             float focusY = clamp(uFocusCenterY, 0.40, 0.54);
-            float diagCoord = (uv.x * 0.72 + uv.y * 0.56) - (tilt.x * 0.045 + tilt.y * 0.032) + swipe * 0.025;
-            float windowBand = exp(-pow((diagCoord - 0.48) / (0.34 * focusSpread), 2.0));
-            float2 windowCenter = float2(0.32 + tilt.x * 0.042 - swipe * 0.024, 0.22 + tilt.y * 0.028);
-            float2 windowVec = (uv - windowCenter) * float2(1.0 / (0.80 * focusSpread), 1.0 / 0.70);
-            float windowBloom = exp(-dot(windowVec, windowVec) * 1.12);
+            float2 windowCenter = float2(0.24 + tilt.x * 0.036 - swipe * 0.022, 0.18 + tilt.y * 0.022);
+            float2 windowVec = (uv - windowCenter) * float2(1.0 / (0.86 * focusSpread), 1.0 / 0.74);
+            float windowBloom = exp(-dot(windowVec, windowVec) * 1.08);
 
-            float2 focusCenter = float2(0.50 + tilt.x * 0.028 - swipe * 0.026, focusY + tilt.y * 0.018);
-            float2 focusVec = (uv - focusCenter) * float2(1.0 / (0.58 * focusSpread), 1.0 / 0.52);
+            // 极柔和斜向百叶窗明暗余韵（大跨度柔边正弦调制，烘托真实日光桌面景深）
+            float blindAxis = (uv.x * 0.62 + uv.y * 0.78) * 10.5 - tilt.x * 0.18;
+            float blindSoftWave = 0.5 + 0.5 * sin(blindAxis);
+            float blindAtten = exp(-length((uv - float2(0.28, 0.26)) * float2(1.15, 0.95)) * 1.45);
+            float blindLight = (blindSoftWave - 0.5) * 0.015 * blindAtten;
+
+            float2 focusCenter = float2(0.50 + tilt.x * 0.024 - swipe * 0.026, focusY + tilt.y * 0.016);
+            float2 focusVec = (uv - focusCenter) * float2(1.0 / (0.60 * focusSpread), 1.0 / 0.54);
             float focusPool = exp(-dot(focusVec, focusVec) * 1.15);
 
-            float3 lightDir = normalize(float3(-0.36 + tilt.x * 0.22, -0.44 + tilt.y * 0.18, 0.82));
+            float3 lightDir = normalize(float3(-0.34 + tilt.x * 0.18, -0.44 + tilt.y * 0.14, 0.83));
             float ndotl = clamp(dot(N, lightDir), 0.0, 1.0);
-            float softPaperLit = 0.945 + 0.055 * ndotl;
+            float softPaperLit = 0.962 + 0.038 * ndotl;
 
-            // 四周克制展台自然收边暗角（增强实体桌面立体感，绝无脏黑感）
-            float2 edgeDist = (uv - float2(0.5, 0.48)) * float2(1.12, 1.04);
-            float edgeVignette = clamp(1.0 - dot(edgeDist, edgeDist) * 0.14, 0.88, 1.0);
-
-            float3 warmAfternoonSun = float3(1.000, 0.990, 0.958);
-            float3 litWall = wallAlbedo * softPaperLit * edgeVignette
-                + warmAfternoonSun * ((windowBand * 0.036 + windowBloom * 0.024 + focusPool * 0.016) * spotGain);
+            // 桌面底部极轻自然暗角收口，烘托中央实体相卡立体悬浮感
+            float cornerVignette = smoothstep(0.45, 1.18, length((uv - float2(0.48, 0.46)) * float2(1.05, 0.95)));
+            float3 warmAfternoonSun = float3(1.000, 0.990, 0.962);
+            float3 litWall = wallAlbedo * softPaperLit * (1.0 - cornerVignette * 0.032)
+                + warmAfternoonSun * ((windowBloom * 0.028 + focusPool * 0.014 + blindLight) * spotGain);
 
             // 4. 照片主色午后柔彩氛围光晕（严格 <= 12%，随照片主色呈现通透韩系粉彩呼吸感）
             float bounceStrength = clamp(uPhotoBounceStrength, 0.0, 0.12);
@@ -537,18 +536,6 @@ fun Modifier.museumMicroCementWallBackground(
                 center = Offset(size.width * 0.50f, size.height * (safeFocusCenterY * 0.72f)),
                 radius = (size.maxDimension * 0.68f * safeFocusSpreadScale).coerceAtLeast(1f),
             )
-            // 午后窗边柔光斜射陀螺仪微动光斑（零每帧分配，仅通过 withTransform 随设备微倾平滑游走）
-            val cachedGyroWindowSheenBrush = Brush.linearGradient(
-                colorStops = arrayOf(
-                    0.00f to Color.Transparent,
-                    0.34f to Color(0xFFFFFBF0).copy(alpha = 0.14f),
-                    0.50f to Color(0xFFFFFFFF).copy(alpha = 0.22f),
-                    0.66f to Color(0xFFFFF7E4).copy(alpha = 0.10f),
-                    1.00f to Color.Transparent,
-                ),
-                start = Offset(-size.width * 0.2f, -size.height * 0.15f),
-                end = Offset(size.width * 0.95f, size.height * 0.78f),
-            )
             val bounceOverlayBrush = if (wallTintBlendProvider == null && safeBounceStrength > 0.0005f) {
                 Brush.radialGradient(
                     colorStops = arrayOf(
@@ -613,21 +600,9 @@ fun Modifier.museumMicroCementWallBackground(
                         filterQuality = FilterQuality.Low,
                     )
                 } else {
-                    // 后台预烘焙尚未完成前：瞬时绘制奶油棉麻底色 + 午后自然光漫射渐变，零首帧阻塞与闪烁
+                    // 后台预烘焙尚未完成前：瞬时绘制深炭灰 #141517 + 3600K 顶部径向微光渐变，零首帧阻塞与闪烁
                     drawRect(color = MuseumMicroCementWallShader.FALLBACK_WALL_CORNER_COLOR)
                     drawRect(brush = instantTopGlowBrush)
-                }
-
-                // 午后窗边柔光斜射陀螺仪微动光斑（物理级展台受光层次，热保护时自动静止）
-                if (!effectiveThermalGuard) {
-                    withTransform({
-                        translate(
-                            left = safeTiltX * size.width * 0.08f,
-                            top = safeTiltY * size.height * 0.06f,
-                        )
-                    }) {
-                        drawRect(brush = cachedGyroWindowSheenBrush)
-                    }
                 }
 
                 // 极轻量照片主色 OKLab 漫反射叠光（严格 <= 12%）：
