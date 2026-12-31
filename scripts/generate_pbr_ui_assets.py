@@ -2416,76 +2416,87 @@ def bake_postcard_rack_assets() -> List[Tuple[str, Image.Image]]:
     # 1. pbr_rack_sunlit_wall.webp (540 x 1170)
     # ------------------------------------------------------------------
     ww, wh = 540, 1170
-    # 底层暖阳斜射灰泥底色（左上暖阳 #E3AA70 -> 暖米灰泥 #D5BC9E -> 右下柔和暖影 #A88254）
-    gw, gh = 135, 292
+    # 暖赭地中海灰泥底色（#DFC4A4 -> #CFA982）+ 2 道 35°~40° 斜向午后暖阳窗光光带与建筑窗框斜影
+    gw, gh = 180, 390
     wall_low = Image.new("RGB", (gw, gh))
     wpx = wall_low.load()
-    c_sun_hi = hex_rgb("#E5B37D")
-    c_sun_mid = hex_rgb("#DFB98F")
-    c_plaster = hex_rgb("#D5BC9E")
-    c_shadow = hex_rgb("#A88254")
-    c_shadow_cool = hex_rgb("#AB9984")
+    c_stucco_hi = hex_rgb("#DFC4A4")
+    c_stucco_mid = hex_rgb("#D7B793")
+    c_stucco_lo = hex_rgb("#CFA982")
+    c_sun_beam = hex_rgb("#FFF3DF")
+    c_window_shadow = hex_rgb("#7A5434")
+
+    # 约 38° 斜向窗光斜率（tan(38°) ≈ 0.78）
+    slope = 0.78
 
     for y in range(gh):
         ny = y / max(gh - 1, 1)
         for x in range(gw):
             nx = x / max(gw - 1, 1)
-            # 主对角线光影梯度（左上受光 -> 右下暖影）
-            diag = 0.56 * nx + 0.44 * ny
-            if diag < 0.45:
-                base = lerp_rgb(c_sun_hi, c_plaster, diag / 0.45)
+            # 基础灰泥墙面温暖过渡（左上受光 -> 右下暖赭）
+            diag = 0.52 * nx + 0.48 * ny
+            if diag < 0.5:
+                base = lerp_rgb(c_stucco_hi, c_stucco_mid, diag / 0.5)
             else:
-                t2 = (diag - 0.45) / 0.55
-                sh_target = lerp_rgb(c_shadow, c_shadow_cool, 0.35 + 0.45 * nx)
-                base = lerp_rgb(c_plaster, sh_target, t2)
-
-            # 斜射窗光束与柔和窗棂阴影（约 34° 斜向，复刻 docs/书架.mp4 左下与中部斜光）
-            beam_coord = ny - 0.58 * nx
-            # 主窗光带（柔和暖阳）
-            b1 = math.exp(-((beam_coord - 0.16) / 0.11) ** 2)
-            b2 = math.exp(-((beam_coord - 0.52) / 0.13) ** 2)
-            # 窗棂柔和投影带
-            s1 = math.exp(-((beam_coord - 0.34) / 0.055) ** 2)
-            s2 = math.exp(-((beam_coord - 0.72) / 0.065) ** 2)
-
-            # 低频灰泥墙面起伏肌理
-            plaster_wave = (
-                0.5 * math.sin(nx * 11.0 + ny * 7.5)
-                + 0.3 * math.cos(nx * 19.0 - ny * 14.0)
-                + 0.2 * math.sin(nx * 29.0 + ny * 23.0)
-            ) * 3.5
+                base = lerp_rgb(c_stucco_mid, c_stucco_lo, (diag - 0.5) / 0.5)
 
             r, g, b = float(base[0]), float(base[1]), float(base[2])
-            sun_boost = (b1 * 0.62 + b2 * 0.48) * (1.0 - 0.35 * nx)
-            r += sun_boost * 24.0
-            g += sun_boost * 16.0
-            b += sun_boost * 6.0
 
-            sh_drop = (s1 * 0.55 + s2 * 0.42) * (0.45 + 0.55 * (1.0 - ny * 0.3))
-            r -= sh_drop * 18.0
-            g -= sh_drop * 16.0
-            b -= sh_drop * 13.0
+            # 2 道 35°~40° 斜向午后暖阳窗光光带（左上斜切向右下）
+            beam_coord = ny - slope * nx
+            beam1 = math.exp(-((beam_coord - 0.14) / 0.095) ** 2)
+            beam2 = math.exp(-((beam_coord - 0.54) / 0.115) ** 2)
+            # 窗框柔和斜影带（夹在两道光束之间及下缘）
+            mullion1 = math.exp(-((beam_coord - 0.34) / 0.052) ** 2)
+            mullion2 = math.exp(-((beam_coord - 0.76) / 0.068) ** 2)
+            # 右侧边缘柔和建筑墙角暗影
+            right_edge_sh = max(0.0, min(1.0, (nx - 0.62) / 0.38)) ** 1.6 * 0.24
 
+            # 叠加暖金受光带（#FFF3DF）
+            sun_w = min(1.0, (beam1 * 0.46 + beam2 * 0.38) * (1.0 - 0.28 * nx))
+            r = lerp(r, float(c_sun_beam[0]), sun_w)
+            g = lerp(g, float(c_sun_beam[1]), sun_w)
+            b = lerp(b, float(c_sun_beam[2]), sun_w)
+
+            # 叠加柔和暖棕窗框斜影（#7A5434）
+            sh_w = min(0.45, (mullion1 * 0.28 + mullion2 * 0.22 + right_edge_sh) * (0.55 + 0.45 * ny))
+            r = lerp(r, float(c_window_shadow[0]), sh_w)
+            g = lerp(g, float(c_window_shadow[1]), sh_w)
+            b = lerp(b, float(c_window_shadow[2]), sh_w)
+
+            # 架体右下方墙面极柔和斜向虚影（将镀铬架立体地“钉”在暖光空间中）
+            rack_sh_x = (nx - 0.64) / 0.28
+            rack_sh_y = (ny - 0.68) / 0.26
+            rack_sh = math.exp(-(rack_sh_x * rack_sh_x + rack_sh_y * rack_sh_y)) * 0.16
+            r = lerp(r, float(c_window_shadow[0]), rack_sh)
+            g = lerp(g, float(c_window_shadow[1]), rack_sh)
+            b = lerp(b, float(c_window_shadow[2]), rack_sh)
+
+            # 细腻灰泥墙面起伏肌理
+            plaster_wave = (
+                0.5 * math.sin(nx * 12.0 + ny * 8.0)
+                + 0.3 * math.cos(nx * 21.0 - ny * 15.0)
+                + 0.2 * math.sin(nx * 31.0 + ny * 25.0)
+            ) * 3.8
             r += plaster_wave
             g += plaster_wave * 0.92
-            b += plaster_wave * 0.85
+            b += plaster_wave * 0.84
 
-            # 顶部约 22% 暖奶油柔雾渐隐（托显顶部深墨衬线标题与深色状态栏图标）
-            if ny < 0.28:
-                mist_t = max(0.0, min(1.0, (0.28 - ny) / 0.28))
+            # 顶部约 22% 抬头区下方顺滑暖奶油柔雾渐隐（#EFE2D4）
+            if ny < 0.27:
+                mist_t = max(0.0, min(1.0, (0.27 - ny) / 0.27))
                 mist_t = mist_t * mist_t * (3.0 - 2.0 * mist_t)
-                # 右上带一丝温润柔杏腮红雾感（像素级呼应 docs/书架.mp4）
-                blush = max(0.0, min(1.0, (nx - 0.32) * 1.4)) * math.exp(-((ny - 0.11) / 0.085) ** 2)
-                mist_rgb = lerp_rgb(hex_rgb("#EFE2D4"), hex_rgb("#DEC1B2"), blush * 0.65)
-                r = lerp(r, float(mist_rgb[0]), mist_t * 0.92)
-                g = lerp(g, float(mist_rgb[1]), mist_t * 0.92)
-                b = lerp(b, float(mist_rgb[2]), mist_t * 0.92)
+                blush = max(0.0, min(1.0, (nx - 0.30) * 1.4)) * math.exp(-((ny - 0.10) / 0.085) ** 2)
+                mist_rgb = lerp_rgb(hex_rgb("#EFE2D4"), hex_rgb("#E2C5B6"), blush * 0.58)
+                r = lerp(r, float(mist_rgb[0]), mist_t * 0.94)
+                g = lerp(g, float(mist_rgb[1]), mist_t * 0.94)
+                b = lerp(b, float(mist_rgb[2]), mist_t * 0.94)
 
             wpx[x, y] = (clamp255(r), clamp255(g), clamp255(b))
 
     wall_img = wall_low.resize((ww, wh), Image.Resampling.BICUBIC)
-    wall_img = wall_img.filter(ImageFilter.GaussianBlur(1.4))
-    wall_img = add_subtle_paper_grain(wall_img, strength=3.6, seed=9101)
+    wall_img = wall_img.filter(ImageFilter.GaussianBlur(1.5))
+    wall_img = add_subtle_paper_grain(wall_img, strength=3.8, seed=9101)
     results.append(("pbr_rack_sunlit_wall.webp", wall_img))
 
     # ------------------------------------------------------------------
@@ -2494,18 +2505,18 @@ def bake_postcard_rack_assets() -> List[Tuple[str, Image.Image]]:
     pw, ph = 64, 1024
     pole_strip = Image.new("RGBA", (pw, 1))
     ppx = pole_strip.load()
-    # 拉丝铬钢圆柱剖面受光分布（左暖阳高光 + 金属漫反射 + 两侧环境暗边）
+    # 磨砂拉丝铬钢主轴（#8C8984 基底 + #4A4743 -> #F5F4F0 -> #6E6A64 圆柱高光反射）
     profile = [
-        (0.00, (128, 118, 108, 0)),
-        (0.06, (118, 108, 98, 220)),
-        (0.14, (148, 139, 129, 255)),
-        (0.28, (238, 232, 224, 255)),
-        (0.38, (250, 246, 240, 255)),
-        (0.50, (192, 184, 175, 255)),
-        (0.68, (142, 135, 127, 255)),
-        (0.82, (176, 166, 154, 255)),
-        (0.93, (112, 104, 96, 230)),
-        (1.00, (112, 104, 96, 0)),
+        (0.00, (74, 71, 67, 0)),
+        (0.06, (74, 71, 67, 235)),
+        (0.16, (124, 120, 115, 255)),
+        (0.28, (226, 224, 218, 255)),
+        (0.37, (245, 244, 240, 255)),
+        (0.50, (166, 163, 158, 255)),
+        (0.66, (140, 137, 132, 255)),
+        (0.80, (110, 106, 100, 255)),
+        (0.92, (74, 71, 67, 240)),
+        (1.00, (74, 71, 67, 0)),
     ]
     for x in range(pw):
         u = x / max(pw - 1, 1)
@@ -2519,7 +2530,7 @@ def bake_postcard_rack_assets() -> List[Tuple[str, Image.Image]]:
                 break
         ppx[x, 0] = c
     pole_img = pole_strip.resize((pw, ph), Image.Resampling.BILINEAR)
-    # 顶部淡入暖雾渐隐，使立杆自然融入顶雾
+    # 顶部淡入暖雾渐隐，使中心轴自然柔焦融入抬头区，底部完全不截断贯通到底
     p_alpha = pole_img.split()[3]
     pa_px = p_alpha.load()
     for y in range(int(ph * 0.14)):
@@ -2538,63 +2549,95 @@ def bake_postcard_rack_assets() -> List[Tuple[str, Image.Image]]:
     pocket = Image.new("RGBA", (ksw, ksh), (0, 0, 0, 0))
 
     margin_x = 18 * SS
-    margin_top = 24 * SS
-    margin_bot = 22 * SS
+    margin_top = 22 * SS
+    margin_bot = 20 * SS
     left_x = margin_x
     right_x = ksw - margin_x
     top_bar_y = margin_top + 16 * SS
-    bot_bar_y = ksh - margin_bot - 10 * SS
-    wire_w = max(3, int(3.8 * SS))
+    bot_bar_y = ksh - margin_bot - 12 * SS
+    # 底沿承托双横丝（前底丝 + 稍偏上内侧的承托底丝，托住明信片下缘）
+    support_bar_y = bot_bar_y - 10 * SS
+    # 镀铬丝条增粗至 3.2~3.5px 立体金属管状（超采样后约 6.8~7px）
+    wire_w = max(5, int(6.8 * SS))
 
     # 柔和投射阴影层（位于金属丝下方，边缘余弦羽化确保 4px 外缘严格零 alpha）
     sh_layer = Image.new("RGBA", (ksw, ksh), (0, 0, 0, 0))
     sh_draw = ImageDraw.Draw(sh_layer)
     sh_off_y = 6 * SS
-    sh_col = (58, 44, 30, 88)
+    sh_col = (56, 42, 28, 102)
     sh_draw.line([(left_x, top_bar_y + sh_off_y), (right_x, top_bar_y + sh_off_y)], fill=sh_col, width=wire_w + 2 * SS)
     sh_draw.line([(left_x, bot_bar_y + sh_off_y), (right_x, bot_bar_y + sh_off_y)], fill=sh_col, width=wire_w + 2 * SS)
-    sh_draw.line([(left_x, top_bar_y + sh_off_y), (left_x, bot_bar_y + sh_off_y)], fill=sh_col, width=wire_w + 1 * SS)
-    sh_draw.line([(right_x, top_bar_y + sh_off_y), (right_x, bot_bar_y + sh_off_y)], fill=sh_col, width=wire_w + 1 * SS)
+    sh_draw.line([(left_x, top_bar_y + sh_off_y), (left_x, bot_bar_y + sh_off_y)], fill=sh_col, width=wire_w + SS)
+    sh_draw.line([(right_x, top_bar_y + sh_off_y), (right_x, bot_bar_y + sh_off_y)], fill=sh_col, width=wire_w + SS)
     sh_layer = sh_layer.filter(ImageFilter.GaussianBlur(3.2 * SS))
     sh_layer = apply_edge_cosine_feather_mask(sh_layer, feather_fraction=0.14, zero_guard_px=6 * SS)
     pocket = Image.alpha_composite(pocket, sh_layer)
 
-    # 镀铬金属丝绘制工具（暗底反光 + 铬钢主体 + 亮白顶沿高光）
+    # 镀铬金属管状三段渐变绘制工具（#4A4743 暗底 -> #6E6A64 过渡 -> #F5F4F0 圆柱高光）
     wire_layer = Image.new("RGBA", (ksw, ksh), (0, 0, 0, 0))
     wd = ImageDraw.Draw(wire_layer)
 
-    def draw_chrome_rod(p0: Tuple[int, int], p1: Tuple[int, int], thickness: int, horizontal: bool = True) -> None:
-        # 暗金属底边
-        off = (0, max(1, SS)) if horizontal else (max(1, SS), 0)
-        wd.line([(p0[0] + off[0], p0[1] + off[1]), (p1[0] + off[0], p1[1] + off[1])], fill=(82, 74, 66, 225), width=thickness)
-        # 拉丝铬主体
-        wd.line([p0, p1], fill=(178, 173, 166, 248), width=thickness)
-        # 顶部高光丝带
-        hi_off = (0, -max(1, SS // 2)) if horizontal else (-max(1, SS // 2), 0)
+    def draw_chrome_tube(p0: Tuple[int, int], p1: Tuple[int, int], thickness: int, horizontal: bool = True) -> None:
+        # 1. 深暗金属轮廓底边 (#4A4743)
+        off_dark = (0, max(1, int(1.3 * SS))) if horizontal else (max(1, int(1.3 * SS)), 0)
+        wd.line(
+            [(p0[0] + off_dark[0], p0[1] + off_dark[1]), (p1[0] + off_dark[0], p1[1] + off_dark[1])],
+            fill=(74, 71, 67, 245),
+            width=thickness,
+        )
+        # 2. 中灰铬钢管身 (#6E6A64 -> #A4A099)
+        wd.line([p0, p1], fill=(110, 106, 100, 252), width=thickness)
+        wd.line([p0, p1], fill=(172, 168, 162, 250), width=max(2, int(thickness * 0.72)))
+        # 3. 顶部圆柱亮白高光反射 (#F5F4F0)
+        hi_off = (0, -max(1, int(0.9 * SS))) if horizontal else (-max(1, int(0.9 * SS)), 0)
         wd.line(
             [(p0[0] + hi_off[0], p0[1] + hi_off[1]), (p1[0] + hi_off[0], p1[1] + hi_off[1])],
-            fill=(248, 245, 240, 240),
-            width=max(1, thickness // 2),
+            fill=(245, 244, 240, 250),
+            width=max(2, int(thickness * 0.36)),
         )
 
-    # 两侧回折向后支撑短丝（营造真实立体插槽厚度感）
-    return_dx = 10 * SS
-    return_dy = -10 * SS
-    draw_chrome_rod((left_x, top_bar_y), (left_x + return_dx, top_bar_y + return_dy), wire_w - SS, horizontal=False)
-    draw_chrome_rod((right_x, top_bar_y), (right_x - return_dx, top_bar_y + return_dy), wire_w - SS, horizontal=False)
-    draw_chrome_rod((left_x, bot_bar_y), (left_x + return_dx, bot_bar_y + return_dy), wire_w - SS, horizontal=False)
-    draw_chrome_rod((right_x, bot_bar_y), (right_x - return_dx, bot_bar_y + return_dy), wire_w - SS, horizontal=False)
+    # 两侧 U 形折弯向后回折支撑丝（完整立体托篮纵深）
+    return_dx = 15 * SS
+    return_dy = -13 * SS
+    back_wire_w = max(4, int(wire_w * 0.80))
+    draw_chrome_tube((left_x, top_bar_y), (left_x + return_dx, top_bar_y + return_dy), back_wire_w, horizontal=False)
+    draw_chrome_tube((right_x, top_bar_y), (right_x - return_dx, top_bar_y + return_dy), back_wire_w, horizontal=False)
+    draw_chrome_tube((left_x, bot_bar_y), (left_x + return_dx, bot_bar_y + return_dy), back_wire_w, horizontal=False)
+    draw_chrome_tube((right_x, bot_bar_y), (right_x - return_dx, bot_bar_y + return_dy), back_wire_w, horizontal=False)
+    # U 形后侧立丝
+    draw_chrome_tube(
+        (left_x + return_dx, top_bar_y + return_dy),
+        (left_x + return_dx, bot_bar_y + return_dy),
+        max(3, int(wire_w * 0.70)),
+        horizontal=False,
+    )
+    draw_chrome_tube(
+        (right_x - return_dx, top_bar_y + return_dy),
+        (right_x - return_dx, bot_bar_y + return_dy),
+        max(3, int(wire_w * 0.70)),
+        horizontal=False,
+    )
 
-    # 左右立丝 + 上下双横丝
-    draw_chrome_rod((left_x, top_bar_y), (left_x, bot_bar_y), wire_w, horizontal=False)
-    draw_chrome_rod((right_x, top_bar_y), (right_x, bot_bar_y), wire_w, horizontal=False)
-    draw_chrome_rod((left_x, top_bar_y), (right_x, top_bar_y), wire_w, horizontal=True)
-    draw_chrome_rod((left_x, bot_bar_y), (right_x, bot_bar_y), wire_w, horizontal=True)
+    # 底沿内侧承托横丝（构成双横丝托底）
+    draw_chrome_tube(
+        (left_x + return_dx, support_bar_y),
+        (right_x - return_dx, support_bar_y),
+        max(4, int(wire_w * 0.78)),
+        horizontal=True,
+    )
 
-    # 四角圆润焊点高光
+    # 前景 U 形左右立丝 + 上下主横丝
+    draw_chrome_tube((left_x, top_bar_y), (left_x, bot_bar_y), wire_w, horizontal=False)
+    draw_chrome_tube((right_x, top_bar_y), (right_x, bot_bar_y), wire_w, horizontal=False)
+    draw_chrome_tube((left_x, top_bar_y), (right_x, top_bar_y), wire_w, horizontal=True)
+    draw_chrome_tube((left_x, bot_bar_y), (right_x, bot_bar_y), wire_w, horizontal=True)
+
+    # 四角圆润金属折弯焊点高光
     for cx, cy in ((left_x, top_bar_y), (right_x, top_bar_y), (left_x, bot_bar_y), (right_x, bot_bar_y)):
         r = wire_w // 2 + SS
-        wd.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(242, 238, 232, 245))
+        wd.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(110, 106, 100, 250))
+        r_hi = max(2, r - SS)
+        wd.ellipse((cx - r_hi, cy - r_hi, cx + r_hi, cy + r_hi), fill=(245, 244, 240, 248))
 
     wire_layer = apply_edge_cosine_feather_mask(wire_layer, feather_fraction=0.08, zero_guard_px=6 * SS)
     pocket = Image.alpha_composite(pocket, wire_layer)

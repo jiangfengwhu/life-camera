@@ -213,15 +213,37 @@ class PostcardRackGestureContractTest {
         assertEquals(0, posesAtZero.last().sideIndex) // 0° 正面最近
         assertFalse(posesAtZero.last().isBackFacing)
 
-        // 90° 磁吸与状态胶囊文案
+        // 90° 磁吸与状态胶囊文案（默认精简显示，仅当 >24 张且离开第 1 层或滚动中时补充层号）
         assertEquals(90f, PostcardRackContract.computeSnapTargetYawDegrees(72f, 0f), 1e-4f)
         assertEquals(1, PostcardRackContract.computeFrontSideIndex(92f))
         assertEquals(
-            "共 24 张明信片 · 第 1 / 4 面",
+            "24 张明信片 · 第 1 / 4 面",
             PostcardRackContract.formatGalleryStatusCapsule(totalPhotos = 24, currentSideZeroBased = 0),
         )
         assertEquals(
-            "共 30 张明信片 · 第 2 / 4 面 · 第 2-4 层",
+            "30 张明信片 · 第 1 / 4 面",
+            PostcardRackContract.formatGalleryStatusCapsule(
+                totalPhotos = 30,
+                currentSideZeroBased = 0,
+                tierCount = 4,
+                topVisibleTierOneBased = 1,
+                bottomVisibleTierOneBased = 3,
+                isScrolling = false,
+            ),
+        )
+        assertEquals(
+            "30 张明信片 · 第 1 / 4 面 · 第 1-3 层",
+            PostcardRackContract.formatGalleryStatusCapsule(
+                totalPhotos = 30,
+                currentSideZeroBased = 0,
+                tierCount = 4,
+                topVisibleTierOneBased = 1,
+                bottomVisibleTierOneBased = 3,
+                isScrolling = true,
+            ),
+        )
+        assertEquals(
+            "30 张明信片 · 第 2 / 4 面 · 第 2-4 层",
             PostcardRackContract.formatGalleryStatusCapsule(
                 totalPhotos = 30,
                 currentSideZeroBased = 1,
@@ -242,5 +264,91 @@ class PostcardRackGestureContractTest {
         }
         val slot26 = PostcardRackContract.findSlotForRecordId(records, "m_26")
         assertEquals(PostcardSlotLocation(sideIndex = 0, tierIndex = 3, columnIndex = 1), slot26)
+    }
+
+    @Test
+    fun middleZoneScrollingBackToTopNeverTriggersAlbumDrawerInSameSession() {
+        // 非顶起手（startedAtTopEdge = false）滚回触顶瞬间（isAtTopEdge = true），即使累计位移超 18dp 也绝不触发相册抽屉
+        val route = PostcardRackGestureContract.resolveGestureRoute(
+            zone = RackTouchZone.MIDDLE_RACK,
+            totalDxDp = 1f,
+            totalDyDp = 42f,
+            canScrollVertically = true,
+            isAtTopEdge = true,
+            isAtBottomEdge = false,
+            startedAtTopEdge = false,
+            startedAtBottomEdge = false,
+        )
+        assertEquals(RackGestureRoute.RACK_SCROLL_VERTICAL, route)
+
+        // 橡皮筋过冲阻尼严格为 0.22f
+        assertEquals(22f, PostcardRackGestureContract.computeRubberBandOverscrollDelta(100f), 1e-4f)
+        assertEquals(0f, PostcardRackGestureContract.computeRubberBandOverscrollDelta(Float.NaN), 1e-4f)
+    }
+
+    @Test
+    fun topEdgeCooldownBlocksMiddlePullDownFor220MsWhileTopZoneRemainsImmediate() {
+        // 触顶松手后 0..219ms 内冷却锁激活，220ms 后自动解除
+        assertTrue(PostcardRackGestureContract.isTopEdgeCooldownActive(nowUptimeMs = 1100L, lastTopEdgeReleaseUptimeMs = 1000L))
+        assertTrue(PostcardRackGestureContract.isTopEdgeCooldownActive(nowUptimeMs = 1219L, lastTopEdgeReleaseUptimeMs = 1000L))
+        assertFalse(PostcardRackGestureContract.isTopEdgeCooldownActive(nowUptimeMs = 1220L, lastTopEdgeReleaseUptimeMs = 1000L))
+        assertFalse(PostcardRackGestureContract.isTopEdgeCooldownActive(nowUptimeMs = 1000L, lastTopEdgeReleaseUptimeMs = 0L))
+
+        // 220ms 冷却锁内，中部起手即使已在顶部也绝不触发顶部相册抽屉
+        val blockedMiddle = PostcardRackGestureContract.resolveGestureRoute(
+            zone = RackTouchZone.MIDDLE_RACK,
+            totalDxDp = 0f,
+            totalDyDp = 36f,
+            canScrollVertically = true,
+            isAtTopEdge = true,
+            isAtBottomEdge = false,
+            startedAtTopEdge = true,
+            startedAtBottomEdge = false,
+            topEdgeCooldownActive = true,
+        )
+        assertEquals(RackGestureRoute.RACK_SCROLL_VERTICAL, blockedMiddle)
+
+        // Zone 1（顶部 0%~22%）直接下拉不受 220ms 冷却锁影响，始终无条件拉出相册抽屉
+        val topZoneDirect = PostcardRackGestureContract.resolveGestureRoute(
+            zone = RackTouchZone.TOP_ALBUM,
+            totalDxDp = 0f,
+            totalDyDp = 12f,
+            canScrollVertically = true,
+            isAtTopEdge = true,
+            isAtBottomEdge = false,
+            startedAtTopEdge = true,
+            startedAtBottomEdge = false,
+            topEdgeCooldownActive = true,
+        )
+        assertEquals(RackGestureRoute.PULL_DOWN_ALBUM, topZoneDirect)
+    }
+
+    @Test
+    fun middleZoneScrollingToBottomNeverTriggersCameraWhileBottomZoneRemainsImmediate() {
+        // 非底起手（startedAtBottomEdge = false）滚至触底瞬间（isAtBottomEdge = true），绝不误拉底部相机
+        val lockedScroll = PostcardRackGestureContract.resolveGestureRoute(
+            zone = RackTouchZone.MIDDLE_RACK,
+            totalDxDp = 1f,
+            totalDyDp = -42f,
+            canScrollVertically = true,
+            isAtTopEdge = false,
+            isAtBottomEdge = true,
+            startedAtTopEdge = false,
+            startedAtBottomEdge = false,
+        )
+        assertEquals(RackGestureRoute.RACK_SCROLL_VERTICAL, lockedScroll)
+
+        // Zone 2（底部 84%~100%）起手上滑始终无条件直达 Pico Cam
+        val bottomZoneDirect = PostcardRackGestureContract.resolveGestureRoute(
+            zone = RackTouchZone.BOTTOM_CAMERA,
+            totalDxDp = 1f,
+            totalDyDp = -12f,
+            canScrollVertically = true,
+            isAtTopEdge = false,
+            isAtBottomEdge = false,
+            startedAtTopEdge = false,
+            startedAtBottomEdge = false,
+        )
+        assertEquals(RackGestureRoute.PULL_UP_CAMERA, bottomZoneDirect)
     }
 }

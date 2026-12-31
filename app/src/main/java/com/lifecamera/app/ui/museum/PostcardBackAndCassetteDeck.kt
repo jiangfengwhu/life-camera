@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1155,8 +1156,9 @@ internal fun PostcardRackVintageBackCard(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val cardShape = RoundedCornerShape(2.dp)
-    val inkBlue = Color(0xFF232B42)
+    val cardShape = RoundedCornerShape(1.dp)
+    // 蓝本同款深藏青钢笔墨水色（#222842），摒弃机械斜体，保证清晰优雅的杂志质感
+    val inkBlue = Color(0xFF222842)
     val inkMuted = Color(0xFF4B4136)
     val dividerColor = Color(0xFF9E8C75)
     val addressLineColor = Color(0xFFA99780)
@@ -1182,10 +1184,27 @@ internal fun PostcardRackVintageBackCard(
     val isRecording = cassettePhase == CassetteDeckPhase.RECORDING
     val isPlaying = cassettePhase == CassetteDeckPhase.PLAYING
 
+    // 录音或播放时让迷你黑胶小唱盘柔和旋转
+    val vinylSpinDeg = if (isRecording || isPlaying) {
+        val infiniteTransition = rememberInfiniteTransition(label = "vintagePostcardVinylSpin")
+        val angle by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3600, easing = androidx.compose.animation.core.LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "vintagePostcardVinylAngle",
+        )
+        angle
+    } else {
+        0f
+    }
+
     Box(
         modifier = modifier
             .shadow(
-                elevation = 22.dp,
+                elevation = 24.dp,
                 shape = cardShape,
                 ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.34f),
                 spotColor = Color(0xFF2B1F14).copy(alpha = 0.44f),
@@ -1201,24 +1220,24 @@ internal fun PostcardRackVintageBackCard(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // 2. 明信片背面排版主体（1:1 复刻 k12_9.05s.png 比例与留白）
+        // 2. 明信片背面排版主体（1:1 复刻 k12_9.05s.png 比例与留白，彻底消除第 3 行垂直裁切）
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 18.dp, vertical = 16.dp),
         ) {
-            // 上半部分：左侧抬头 + 3 道地址线 | 右侧复古锯齿邮票与波浪邮戳
+            // 上半部分：自适应高度（不再硬编码 126.dp 裁切第 3 行），左侧等宽 3 道地址线严格收短于邮票左侧
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(126.dp),
+                    .heightIn(min = 134.dp),
             ) {
                 // 右上角：复古锯齿邮票（嵌当前照片缩略图）+ 叠印波浪黑色油墨邮戳
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .width(126.dp)
-                        .height(84.dp),
+                        .width(122.dp)
+                        .height(82.dp),
                 ) {
                     // 邮票窗内真实照片缩略图（与 pbr_postcard_stamp_frame 齿孔内窗 UV 精确对齐）
                     AsyncImage(
@@ -1227,9 +1246,9 @@ internal fun PostcardRackVintageBackCard(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 14.dp, end = 12.dp)
-                            .width(56.dp)
-                            .height(54.dp)
+                            .padding(top = 13.dp, end = 12.dp)
+                            .width(54.dp)
+                            .height(52.dp)
                             .clip(RoundedCornerShape(1.dp)),
                     )
                     // 复古齿孔邮票纸框 + 波浪油墨销票线 + 双环圆印
@@ -1244,7 +1263,7 @@ internal fun PostcardRackVintageBackCard(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .padding(start = 25.dp, top = 8.dp),
+                            .padding(start = 24.dp, top = 8.dp),
                     ) {
                         Text(
                             text = "XIANGSU",
@@ -1263,11 +1282,11 @@ internal fun PostcardRackVintageBackCard(
                     }
                 }
 
-                // 左上角：POST CARD · 像诉 + 3 道纤细地址横线与深蓝钢笔手写体
+                // 左上角：POST CARD · 像诉 + 3 道严格等宽地址横线（收短在邮票左侧，行高舒展零截断）
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .fillMaxWidth(0.62f),
+                        .fillMaxWidth(0.55f),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1301,14 +1320,14 @@ internal fun PostcardRackVintageBackCard(
                             text = dateLine,
                             color = inkBlue,
                             fontSize = 11.5.sp,
-                            fontFamily = FontFamily.Serif,
-                            fontStyle = FontStyle.Italic,
+                            lineHeight = 16.sp,
+                            fontFamily = LifeFonts.DisplaySerif,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     // 地址线 2：场景/地点（点击直接编辑）
                     PostcardAddressRuleLine(
@@ -1321,8 +1340,8 @@ internal fun PostcardRackVintageBackCard(
                             textStyle = TextStyle(
                                 color = inkBlue,
                                 fontSize = 11.5.sp,
-                                fontFamily = FontFamily.Serif,
-                                fontStyle = FontStyle.Italic,
+                                lineHeight = 16.sp,
+                                fontFamily = LifeFonts.DisplaySerif,
                             ),
                             cursorBrush = SolidColor(inkBlue),
                             modifier = Modifier.fillMaxWidth(),
@@ -1331,10 +1350,10 @@ internal fun PostcardRackVintageBackCard(
                                     if (locationDraft.isEmpty()) {
                                         Text(
                                             text = "记录地点或此刻场景…",
-                                            color = inkBlue.copy(alpha = 0.42f),
+                                            color = inkBlue.copy(alpha = 0.44f),
                                             fontSize = 11.sp,
-                                            fontFamily = FontFamily.Serif,
-                                            fontStyle = FontStyle.Italic,
+                                            lineHeight = 16.sp,
+                                            fontFamily = LifeFonts.DisplaySerif,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -1345,18 +1364,18 @@ internal fun PostcardRackVintageBackCard(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                    // 地址线 3：藏品编号
+                    // 地址线 3：藏品编号（充足行高与内边距，彻底消除下半截裁切）
                     PostcardAddressRuleLine(
                         lineColor = addressLineColor,
                     ) {
                         Text(
                             text = serialLine,
-                            color = inkBlue.copy(alpha = 0.88f),
+                            color = inkBlue.copy(alpha = 0.90f),
                             fontSize = 10.5.sp,
-                            fontFamily = FontFamily.Serif,
-                            fontStyle = FontStyle.Italic,
+                            lineHeight = 16.sp,
+                            fontFamily = LifeFonts.DisplaySerif,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1364,9 +1383,10 @@ internal fun PostcardRackVintageBackCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            // 地址栏与通栏水平分割线之间留足呼吸间距（1:1 复刻 k12_9.05s.png）
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // 中部贯通横分割线（1dp, #9E8C75）
+            // 中部通栏水平分割线（1dp, #9E8C75）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1376,7 +1396,7 @@ internal fun PostcardRackVintageBackCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // 下半部分手写故事区（深蓝钢笔墨水体 + 右下署名「— 像诉」）
+            // 下半部分深藏青钢笔墨水手写故事区（去机械斜体 + 右下署名「— 像诉」）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1387,10 +1407,9 @@ internal fun PostcardRackVintageBackCard(
                     onValueChange = onStoryChanged,
                     textStyle = TextStyle(
                         color = inkBlue,
-                        fontSize = 13.5.sp,
-                        fontFamily = FontFamily.Serif,
-                        fontStyle = FontStyle.Italic,
-                        lineHeight = 20.5.sp,
+                        fontSize = 14.sp,
+                        fontFamily = LifeFonts.DisplaySerif,
+                        lineHeight = 21.5.sp,
                     ),
                     cursorBrush = SolidColor(inkBlue),
                     modifier = Modifier
@@ -1402,10 +1421,9 @@ internal fun PostcardRackVintageBackCard(
                                 Text(
                                     text = "写下这一刻的声音与故事…",
                                     color = inkBlue.copy(alpha = 0.44f),
-                                    fontSize = 13.sp,
-                                    fontFamily = FontFamily.Serif,
-                                    fontStyle = FontStyle.Italic,
-                                    lineHeight = 20.5.sp,
+                                    fontSize = 13.5.sp,
+                                    fontFamily = LifeFonts.DisplaySerif,
+                                    lineHeight = 21.5.sp,
                                 )
                             }
                             inner()
@@ -1417,8 +1435,7 @@ internal fun PostcardRackVintageBackCard(
                     text = "— 像诉",
                     color = inkBlue.copy(alpha = 0.88f),
                     fontSize = 12.sp,
-                    fontFamily = FontFamily.Serif,
-                    fontStyle = FontStyle.Italic,
+                    fontFamily = LifeFonts.DisplaySerif,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .semantics { contentDescription = "翻回照片正面" }
@@ -1432,175 +1449,198 @@ internal fun PostcardRackVintageBackCard(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // 底部内嵌复古纸质风「像诉」留声条（暖铜/钢笔墨水配色，自然融入纸面留白）
-            val stripShape = RoundedCornerShape(10.dp)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // 底部活版凹压纸槽「像诉留声」黑胶微件（无硬描边外框，贴合复古牛皮纸面的实体压印机关）
+            val slotShape = RoundedCornerShape(10.dp)
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(stripShape)
-                    .background(Color(0xFFCBB293).copy(alpha = 0.56f))
-                    .border(
-                        width = 0.75.dp,
-                        color = if (isRecording) {
-                            Color(0xFFB14732).copy(alpha = 0.72f)
-                        } else {
-                            Color(0xFF9E886D).copy(alpha = 0.65f)
-                        },
-                        shape = stripShape,
-                    )
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .clip(slotShape)
+                    .background(Color(0xFFCDB596).copy(alpha = 0.48f)),
             ) {
-                // 一键录音 / 播放 / 暂停圆钮
+                // 顶边极细活版凹压内暗影 + 底边微弱暖亮边
                 Box(
-                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(1.5.dp)
                         .background(
-                            when {
-                                isRecording -> Color(0xFFB83E2B)
-                                hasVoiceMemo -> inkBlue
-                                else -> Color(0xFF5A493A)
-                            },
-                        )
-                        .semantics {
-                            contentDescription = when {
-                                isRecording -> "停止留声录制"
-                                isPlaying -> "暂停留声播放"
-                                hasVoiceMemo -> "播放留声"
-                                else -> "录制明信片留声"
-                            }
-                            role = Role.Button
-                        }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {
-                                if (hasVoiceMemo && !isRecording) {
-                                    onTogglePlayPause()
-                                } else {
-                                    onToggleRecord()
-                                }
-                            },
+                            Brush.verticalGradient(
+                                0f to Color(0xFF7B6349).copy(alpha = 0.34f),
+                                1f to Color.Transparent,
+                            ),
                         ),
-                ) {
-                    when {
-                        isRecording -> {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(Color(0xFFF6EFE4)),
-                            )
-                        }
-                        isPlaying -> {
-                            Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(2.5.dp)
-                                        .height(10.dp)
-                                        .clip(RoundedCornerShape(1.dp))
-                                        .background(Color(0xFFF6EFE4)),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .width(2.5.dp)
-                                        .height(10.dp)
-                                        .clip(RoundedCornerShape(1.dp))
-                                        .background(Color(0xFFF6EFE4)),
-                                )
-                            }
-                        }
-                        hasVoiceMemo -> {
-                            Icon(
-                                imageVector = MuseumVectorIcons.VoiceBars,
-                                contentDescription = null,
-                                tint = Color(0xFFF6EFE4),
-                                modifier = Modifier.size(13.dp),
-                            )
-                        }
-                        else -> {
-                            Icon(
-                                imageVector = MuseumVectorIcons.MiniVinyl,
-                                contentDescription = null,
-                                tint = Color(0xFFF6EFE4),
-                                modifier = Modifier.size(13.dp),
-                            )
-                        }
-                    }
-                }
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(0.6.dp)
+                        .background(Color(0xFFF3E6D3).copy(alpha = 0.48f)),
+                )
 
-                // 波形进度与状态微条（纯 Box 排列，零 Canvas）
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
                     modifier = Modifier
-                        .weight(1f)
-                        .height(16.dp),
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
                 ) {
-                    if (isRecording || isPlaying || hasVoiceMemo) {
-                        val bars = vuBars.takeLast(12)
-                        bars.forEach { level ->
-                            val barH = (3.5f + level.coerceIn(0.08f, 1f) * 11.5f).dp
-                            Box(
-                                modifier = Modifier
-                                    .width(2.dp)
-                                    .height(barH)
-                                    .clip(RoundedCornerShape(1.dp))
-                                    .background(
-                                        if (isRecording) {
-                                            Color(0xFFB83E2B).copy(alpha = 0.82f)
-                                        } else {
-                                            inkBlue.copy(alpha = if (isPlaying) 0.85f else 0.45f)
-                                        },
-                                    ),
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = "轻触录制留声",
-                            color = inkMuted.copy(alpha = 0.82f),
-                            fontSize = 10.sp,
-                            fontFamily = LifeFonts.TechMono,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                // 时长显示
-                val displayMs = if (isRecording || isPlaying) elapsedMs else totalDurationMs
-                if (isRecording || hasVoiceMemo) {
-                    Text(
-                        text = formatTp7Time(displayMs),
-                        color = if (isRecording) Color(0xFFB83E2B) else inkBlue,
-                        fontSize = 9.5.sp,
-                        fontFamily = LifeFonts.TechMono,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-
-                // 已有录音时提供克制的重录/清除按钮
-                if (hasVoiceMemo && !isRecording) {
-                    Text(
-                        text = "重录",
-                        color = Color(0xFF7B5A38),
-                        fontSize = 9.5.sp,
-                        fontFamily = LifeFonts.TechMono,
+                    // 精致陶土红 / 古铜黑胶小唱盘（一键录音 / 播放 / 暂停）
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    0.0f to if (isRecording) Color(0xFFC44935) else Color(0xFF9C6E49),
+                                    0.55f to if (isRecording) Color(0xFFA23826) else Color(0xFF6B4C35),
+                                    1.0f to if (isRecording) Color(0xFF7D2719) else Color(0xFF473324),
+                                ),
+                            )
                             .semantics {
-                                contentDescription = "清除并重新录制留声"
+                                contentDescription = when {
+                                    isRecording -> "停止留声录制"
+                                    isPlaying -> "暂停留声播放"
+                                    hasVoiceMemo -> "播放留声"
+                                    else -> "录制明信片留声"
+                                }
                                 role = Role.Button
                             }
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                onClick = onReRecordOrDeleteVoice,
+                                onClick = {
+                                    if (hasVoiceMemo && !isRecording) {
+                                        onTogglePlayPause()
+                                    } else {
+                                        onToggleRecord()
+                                    }
+                                },
+                            ),
+                    ) {
+                        // 黑胶内圈唱片纹理环
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .border(
+                                    width = 0.6.dp,
+                                    color = Color(0xFFEBD9BE).copy(alpha = 0.34f),
+                                    shape = CircleShape,
+                                )
+                                .graphicsLayer { rotationZ = vinylSpinDeg },
+                        ) {
+                            when {
+                                isRecording -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.5.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(Color(0xFFFAF2E6)),
+                                    )
+                                }
+                                isPlaying -> {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(2.2.dp)
+                                                .height(9.5.dp)
+                                                .clip(RoundedCornerShape(1.dp))
+                                                .background(Color(0xFFFAF2E6)),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .width(2.2.dp)
+                                                .height(9.5.dp)
+                                                .clip(RoundedCornerShape(1.dp))
+                                                .background(Color(0xFFFAF2E6)),
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    Icon(
+                                        imageVector = MuseumVectorIcons.MiniVinyl,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFAF2E6).copy(alpha = 0.92f),
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 实时跳动声波细条与清晰中文引导
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.2.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(18.dp),
+                    ) {
+                        if (isRecording || isPlaying || hasVoiceMemo) {
+                            val bars = vuBars.takeLast(12)
+                            bars.forEach { level ->
+                                val barH = (3.5f + level.coerceIn(0.08f, 1f) * 12.5f).dp
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.dp)
+                                        .height(barH)
+                                        .clip(RoundedCornerShape(1.dp))
+                                        .background(
+                                            if (isRecording) {
+                                                Color(0xFFB8422E).copy(alpha = 0.88f)
+                                            } else {
+                                                inkBlue.copy(alpha = if (isPlaying) 0.86f else 0.46f)
+                                            },
+                                        ),
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "轻触录下此刻声音",
+                                color = inkMuted.copy(alpha = 0.86f),
+                                fontSize = 10.5.sp,
+                                fontFamily = LifeFonts.DisplaySerif,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            .padding(horizontal = 2.dp),
-                    )
+                        }
+                    }
+
+                    // 时长显示
+                    val displayMs = if (isRecording || isPlaying) elapsedMs else totalDurationMs
+                    if (isRecording || hasVoiceMemo) {
+                        Text(
+                            text = formatTp7Time(displayMs),
+                            color = if (isRecording) Color(0xFFB8422E) else inkBlue,
+                            fontSize = 9.5.sp,
+                            fontFamily = LifeFonts.TechMono,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+
+                    // 已有录音时提供克制的重录/清除按钮
+                    if (hasVoiceMemo && !isRecording) {
+                        Text(
+                            text = "重录",
+                            color = Color(0xFF7B5A38),
+                            fontSize = 9.5.sp,
+                            fontFamily = LifeFonts.TechMono,
+                            modifier = Modifier
+                                .semantics {
+                                    contentDescription = "清除并重新录制留声"
+                                    role = Role.Button
+                                }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onReRecordOrDeleteVoice,
+                                )
+                                .padding(horizontal = 2.dp),
+                        )
+                    }
                 }
             }
         }
@@ -1617,7 +1657,7 @@ private fun PostcardAddressRuleLine(
             contentAlignment = Alignment.BottomStart,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 2.dp),
+                .padding(top = 1.dp, bottom = 3.dp),
         ) {
             content()
         }
