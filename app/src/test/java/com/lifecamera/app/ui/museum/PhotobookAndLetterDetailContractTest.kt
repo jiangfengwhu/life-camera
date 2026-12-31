@@ -12,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 3D 精装画册跨页（Popsa）与暗房双层倾角信纸详情页（Fomz）核心契约单测。
+ * 3D 精装画册跨页（Popsa 实机态）与暗房端正居中写信详情页（Fomz 实机态）核心契约单测。
  */
 class PhotobookAndLetterDetailContractTest {
 
@@ -105,6 +105,12 @@ class PhotobookAndLetterDetailContractTest {
         )
         assertEquals("FILM: XIANGSU 400", FomzLetterDetailContract.formatLetterFilm(FomzCardStyle.FILM_STRIP))
         assertEquals("FILM: STORY", FomzLetterDetailContract.formatLetterFilm(FomzCardStyle.MAGAZINE_STORY))
+        assertEquals(
+            "真实 Fomz 背面写信卡必须完全端正居中（rotationZ = 0f），严禁营销海报斜放",
+            0f,
+            FomzLetterDetailContract.CARD_TILT_DEG,
+            1e-5f,
+        )
     }
 
     @Test
@@ -125,7 +131,17 @@ class PhotobookAndLetterDetailContractTest {
         val detailSrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
         assertTrue("详情页必须使用深暗房无光黑背景", detailSrc.contains("PbrFomzDarkroomBackground"))
         assertTrue("详情页必须支持 HorizontalPager 左右划切展品", detailSrc.contains("HorizontalPager("))
-        assertTrue("详情页必须接入 Fomz 双层倾角信纸背面卡片", detailSrc.contains("FomzLetterBackCard("))
+        assertTrue("详情页必须接入 Fomz 端正居中信纸背面卡片", detailSrc.contains("FomzLetterBackCard("))
         assertTrue("详情页底部必须展示 5 种风格缩略图条", detailSrc.contains("FomzBottomStyleThumbnailStrip("))
+
+        val backCardSrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt").readText()
+        assertFalse(
+            "真实 Fomz 背面写信卡背后严禁永久偏左露出叠影原照片（仅通过 3D rotationY 翻转切换）",
+            backCardSrc.contains("AsyncImage("),
+        )
+        assertFalse(
+            "真实 Fomz 背面写信卡严禁对信纸卡片施加静态倾角",
+            backCardSrc.contains("rotationZ = FomzLetterDetailContract.CARD_TILT_DEG"),
+        )
     }
 }
