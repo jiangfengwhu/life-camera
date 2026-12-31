@@ -42,38 +42,23 @@ data class RackSideRenderPose(
 )
 
 /**
- * 正方形棱柱 4 根垂直镀铬角立柱与底框四角的统一 3D 透视投影顶点。
- * 立柱底部与旋转方形底框顶点共享同一 (screenX, baseScreenY)，确保 360° 旋转严丝合缝焊接落地。
+ * 3D 书架局部坐标系顶点（+x 朝右侧面、+y 朝下、+z 朝正前方）。
  */
-data class RackCornerProjection(
-    val cornerIndex: Int,
-    /** 相对架体中心轴的水平屏幕偏移（px）。 */
-    val screenX: Float,
-    /** 该顶点在方形底框平面上的垂直屏幕坐标（px）。 */
-    val baseScreenY: Float,
-    /** 顶点深度 z3d（正值位于中央钢柱前方，负值位于中央钢柱后方）。 */
-    val zDepth: Float,
-    /** 透视缩放系数。 */
-    val perspScale: Float,
-    /** 按前后景深计算的光照透明度。 */
-    val depthAlpha: Float,
+data class RackPoint3D(
+    val x: Float,
+    val y: Float,
+    val z: Float,
 )
 
 /**
- * 底部 3D 旋转方形镀铬底框与十字拉杆的单条线段投影（按 midZ 严格拆分为后半层与前半层）。
+ * 经统一 3D 透视投影后的屏幕二维点与深度缩放信息。
  */
-data class RackBaseEdgeSegment(
-    val segmentIndex: Int,
-    val x0: Float,
-    val y0: Float,
-    val x1: Float,
-    val y1: Float,
-    /** 线段中点深度（< 0 绘制于中央钢柱后方，>= 0 绘制于中央钢柱前方）。 */
-    val midZ: Float,
-    val isCrossStrut: Boolean,
-) {
-    val isFrontOfPole: Boolean get() = midZ >= 0f
-}
+data class RackProjectedPoint(
+    val x: Float,
+    val y: Float,
+    val zRotated: Float,
+    val scale: Float,
+)
 
 /**
  * 3D 四面旋转镀铬金属明信片架核心几何、槽位映射与状态文案契约（纯 Kotlin，支持 JVM 单测）。
@@ -94,23 +79,45 @@ object PostcardRackContract {
     /** 严格复刻 `docs/书架.mp4` 的实体明信片宽高比（宽 / 高 ≈ 0.69）。 */
     const val POSTCARD_ASPECT_RATIO: Float = 0.69f
 
-    /** 前排卡片横向微缩系数（微缩 5.5%，在卡片外侧边缘与左右角立柱之间留出 6~8dp 精致呼吸缝）。 */
-    const val CARD_WIDTH_SHRINK_FACTOR: Float = 0.945f
-
-    /** 每层左右外探 3D U 形镀铬托篮与侧插明信片的额外横向外扩距离（dp，蓝本级工业雕塑感）。 */
-    const val SIDE_BASKET_OUTWARD_EXTRA_DP: Float = 9f
-
-    /** 照片 > 24 张上下滚动时 3 层可视窗口上下两端的柔和边缘羽化高度（dp）。 */
-    const val SCROLL_EDGE_FEATHER_DP: Float = 20f
-
-    /** 底部旋转方形金属底框的俯视透视倾斜正弦值（对应俯视角约 18° / rotationX = 72°）。 */
-    const val BASE_TILT_SIN: Float = 0.309f
-
     /** 批量导入时各明信片槽位原地像素针瀑布显影的错峰间隔（毫秒）。 */
     const val BATCH_DEVELOP_STAGGER_MS: Long = 65L
 
     /** 旋转惯性甩动后磁吸至最近 90° 面的速度预测时间窗（秒）。 */
     private const val FLING_PROJECTION_SEC: Float = 0.14f
+
+    /** 统一 3D 透视轻微俯视倾角系数（使底框前低后高，与 `docs/书架.mp4` 机位一致）。 */
+    const val RACK_PITCH_TILT_SINE: Float = 0.18f
+
+    /**
+     * 使用同一套 3D 透视顶点投影数学将架体局部坐标 `(x, y, z)` 映射至屏幕二维坐标，
+     * 保证 4 根垂直角丝、3 层水平横丝框、外探 U 形镀铬托篮与 3D 方形底框在任意旋转角下严丝合缝焊接。
+     */
+    fun projectRackPoint(
+        point: RackPoint3D,
+        yawDegrees: Float,
+        centerX: Float,
+        centerY: Float,
+        cameraDistanceZ: Float,
+        frontNormScale: Float,
+        pitchTiltSine: Float = RACK_PITCH_TILT_SINE,
+    ): RackProjectedPoint {
+        val rad = Math.toRadians(yawDegrees.toDouble())
+        val cosY = cos(rad).toFloat()
+        val sinY = sin(rad).toFloat()
+        val rx = point.x * cosY - point.z * sinY
+        val rz = point.x * sinY + point.z * cosY
+        val safeCamDist = cameraDistanceZ.coerceAtLeast(1f)
+        val denom = (safeCamDist - rz).coerceAtLeast(safeCamDist * 0.25f)
+        val perspScale = (safeCamDist / denom) * frontNormScale
+        val sx = centerX + rx * perspScale
+        val sy = centerY + (point.y + rz * pitchTiltSine) * perspScale
+        return RackProjectedPoint(
+            x = sx,
+            y = sy,
+            zRotated = rz,
+            scale = perspScale,
+        )
+    }
 
     /**
      * 计算明信片架总层数：最少 3 层（24 格），超过 24 张时每 8 张递增 1 层。
@@ -230,87 +237,10 @@ object PostcardRackContract {
     }
 
     /**
-     * 计算正方形棱柱 4 个角点（45° / 135° / 225° / 315°）在底框平面上的统一 3D 透视投影坐标。
-     * 四根垂直镀铬立柱的底端与旋转底框的四个角点严格共用本结果，确保 360° 无缝焊接落地。
-     */
-    fun computeCornerProjections(
-        effectiveYawDeg: Float,
-        prismRadiusPx: Float,
-        cameraDistanceZPx: Float,
-        frontNormScale: Float,
-        baseCenterYPx: Float,
-    ): List<RackCornerProjection> {
-        val cornerRadiusPx = prismRadiusPx * 1.4142135f
-        val cornerAngles = floatArrayOf(45f, 135f, 225f, 315f)
-        return cornerAngles.mapIndexed { idx, baseAngle ->
-            val rel = normalizeAngleSigned(baseAngle - effectiveYawDeg)
-            val rad = Math.toRadians(rel.toDouble())
-            val sinA = sin(rad).toFloat()
-            val cosA = cos(rad).toFloat()
-            val z3d = cornerRadiusPx * cosA
-            val perspScale = (cameraDistanceZPx / (cameraDistanceZPx - z3d)) * frontNormScale
-            val screenX = cornerRadiusPx * sinA * perspScale
-            val baseScreenY = baseCenterYPx + z3d * BASE_TILT_SIN * perspScale
-            val depthAlpha = (0.58f + 0.38f * ((cosA + 1f) * 0.5f)).coerceIn(0.55f, 0.96f)
-            RackCornerProjection(
-                cornerIndex = idx,
-                screenX = screenX,
-                baseScreenY = baseScreenY,
-                zDepth = z3d,
-                perspScale = perspScale,
-                depthAlpha = depthAlpha,
-            )
-        }
-    }
-
-    /**
-     * 根据 4 个角点投影生成底部方形镀铬底框（4 条外边 + 4 条自中央主轴辐射的十字支撑半幅拉杆），
-     * 并按中点深度 midZ 从远到近排序，使后半层严格位于中央主轴后方、前半层严格压在中央主轴前方。
-     */
-    fun computeRotatingBaseSegments(
-        corners: List<RackCornerProjection>,
-        baseCenterYPx: Float,
-    ): List<RackBaseEdgeSegment> {
-        if (corners.size != SIDES) return emptyList()
-        val ordered = corners.sortedBy { it.cornerIndex }
-        val segments = ArrayList<RackBaseEdgeSegment>(8)
-        for (i in 0 until SIDES) {
-            val c0 = ordered[i]
-            val c1 = ordered[(i + 1) % SIDES]
-            val edgeMidZ = (c0.zDepth + c1.zDepth) * 0.5f
-            segments.add(
-                RackBaseEdgeSegment(
-                    segmentIndex = i,
-                    x0 = c0.screenX,
-                    y0 = c0.baseScreenY,
-                    x1 = c1.screenX,
-                    y1 = c1.baseScreenY,
-                    midZ = edgeMidZ,
-                    isCrossStrut = false,
-                ),
-            )
-            // 自中央钢柱 (0, baseCenterYPx) 辐射至每条外框边中点的十字承重拉杆
-            val midX = (c0.screenX + c1.screenX) * 0.5f
-            val midY = (c0.baseScreenY + c1.baseScreenY) * 0.5f
-            segments.add(
-                RackBaseEdgeSegment(
-                    segmentIndex = SIDES + i,
-                    x0 = 0f,
-                    y0 = baseCenterYPx,
-                    x1 = midX,
-                    y1 = midY,
-                    midZ = edgeMidZ * 0.5f,
-                    isCrossStrut = true,
-                ),
-            )
-        }
-        return segments.sortedBy { it.midZ }
-    }
-
-    /**
-     * 格式化首页主标题正下方的状态胶囊文案：
-     * - 默认精简显示 `{N} 张明信片 · 第 {side} / 4 面`；
-     * - 仅当照片 > 24 张且当前滚动离开第 1 层或正在滚动时，平滑补充 `· 第 {a}-{b} 层`。
+     * 格式化首页主标题正下方的状态胶囊文案（去 AI 味克制格式）：
+     * - 若只有 1 面（<= 6 张）：直接显示 `{N} 张`；
+     * - 否则显示 `{N} 张 · {side}/4`；
+     * - 超过 24 张且离开第 1 层或滚动中时补充 `· {a}-{b}层`。
      */
     fun formatGalleryStatusCapsule(
         totalPhotos: Int,
@@ -320,25 +250,47 @@ object PostcardRackContract {
         bottomVisibleTierOneBased: Int = DEFAULT_TIERS,
         isScrolling: Boolean = false,
     ): String {
+        val safeCount = totalPhotos.coerceAtLeast(0)
+        if (safeCount <= DEFAULT_SLOTS_PER_SIDE) {
+            return "$safeCount 张"
+        }
         val sideOneBased = (((currentSideZeroBased % SIDES) + SIDES) % SIDES) + 1
-        val base = "$totalPhotos 张明信片 · 第 $sideOneBased / $SIDES 面"
+        val base = "$safeCount 张 · $sideOneBased/$SIDES"
         val shouldShowTiers = tierCount > DEFAULT_TIERS && (topVisibleTierOneBased > 1 || isScrolling)
         return if (shouldShowTiers) {
             val safeTop = topVisibleTierOneBased.coerceIn(1, tierCount)
             val safeBottom = bottomVisibleTierOneBased.coerceIn(safeTop, tierCount)
-            "$base · 第 $safeTop-$safeBottom 层"
+            "$base · $safeTop-${safeBottom}层"
         } else {
             base
         }
     }
 
     /**
-     * 格式化详情页顶部状态胶囊文案：`{日期} · 正面` / `{日期} · 背面留声`。
+     * 格式化详情页顶部状态胶囊文案：`12月31日 · 正面` / `12月31日 · 背面`。
      */
     fun formatDetailStatusCapsule(timestampMillis: Long, isFlippedToBack: Boolean): String {
-        val dateText = formatChineseShortDate(timestampMillis)
-        val faceText = if (isFlippedToBack) "背面留声" else "正面"
+        val dateText = formatMonthDayChinese(timestampMillis)
+        val faceText = if (isFlippedToBack) "背面" else "正面"
         return "$dateText · $faceText"
+    }
+
+    /**
+     * 格式化月日中文短日期（如 `12月31日`）。
+     */
+    fun formatMonthDayChinese(timestampMillis: Long): String {
+        val safeMillis = if (timestampMillis > 0L) timestampMillis else System.currentTimeMillis()
+        val fmt = SimpleDateFormat("M月d日", Locale.CHINA)
+        return fmt.format(Date(safeMillis))
+    }
+
+    /**
+     * 格式化明信片背面点分日期（如 `2026.12.31`）。
+     */
+    fun formatDotDate(timestampMillis: Long): String {
+        val safeMillis = if (timestampMillis > 0L) timestampMillis else System.currentTimeMillis()
+        val fmt = SimpleDateFormat("yyyy.MM.dd", Locale.US)
+        return fmt.format(Date(safeMillis))
     }
 
     /**

@@ -30,8 +30,8 @@ class PostcardRackGestureContractTest {
     }
 
     @Test
-    fun topZonePullDownUnconditionallyRoutesToAlbumDrawerRegardlessOfScrollState() {
-        // 即使照片 > 24 张且架体处于中段可滚动状态，顶部热区下拉仍无条件拉出相册抽屉
+    fun topZonePullDownNoLongerRoutesToAlbumDrawerAfterMovingAlbumIntoPicoCam() {
+        // 首页已移除顶部下拉相册入口（相册已集成至 Pico Cam 左右滑），顶部下滑不再路由至 PULL_DOWN_ALBUM，可滚动时归属架体纵向滚动
         val route = PostcardRackGestureContract.resolveGestureRoute(
             zone = RackTouchZone.TOP_ALBUM,
             totalDxDp = 2f,
@@ -40,7 +40,7 @@ class PostcardRackGestureContractTest {
             isAtTopEdge = false,
             isAtBottomEdge = false,
         )
-        assertEquals(RackGestureRoute.PULL_DOWN_ALBUM, route)
+        assertEquals(RackGestureRoute.RACK_SCROLL_VERTICAL, route)
     }
 
     @Test
@@ -87,7 +87,7 @@ class PostcardRackGestureContractTest {
         assertFalse(PostcardRackGestureContract.canRackScrollVertically(0))
         assertFalse(PostcardRackGestureContract.canRackScrollVertically(24))
 
-        // <= 24 张时向下拖动未满 18dp 保持 UNDECIDED，超 18dp 平滑接力顶部相册抽屉
+        // <= 24 张时向下拖动不再触发顶部相册抽屉（始终保持 UNDECIDED）
         assertEquals(
             RackGestureRoute.UNDECIDED,
             PostcardRackGestureContract.resolveGestureRoute(
@@ -100,7 +100,7 @@ class PostcardRackGestureContractTest {
             ),
         )
         assertEquals(
-            RackGestureRoute.PULL_DOWN_ALBUM,
+            RackGestureRoute.UNDECIDED,
             PostcardRackGestureContract.resolveGestureRoute(
                 zone = RackTouchZone.MIDDLE_RACK,
                 totalDxDp = 1f,
@@ -165,9 +165,9 @@ class PostcardRackGestureContractTest {
             ),
         )
 
-        // 触顶继续下拉超 18dp → 接力系统相册；触底继续上拉超 18dp → 接力底部相机
+        // 触顶继续下拉保持架体阻尼滚动（不再触发相册抽屉）；触底继续上拉超 18dp → 接力底部相机
         assertEquals(
-            RackGestureRoute.PULL_DOWN_ALBUM,
+            RackGestureRoute.RACK_SCROLL_VERTICAL,
             PostcardRackGestureContract.resolveGestureRoute(
                 zone = RackTouchZone.MIDDLE_RACK,
                 totalDxDp = 1f,
@@ -213,15 +213,19 @@ class PostcardRackGestureContractTest {
         assertEquals(0, posesAtZero.last().sideIndex) // 0° 正面最近
         assertFalse(posesAtZero.last().isBackFacing)
 
-        // 90° 磁吸与状态胶囊文案（默认精简显示，仅当 >24 张且离开第 1 层或滚动中时补充层号）
+        // 90° 磁吸与去 AI 味精简状态胶囊文案
         assertEquals(90f, PostcardRackContract.computeSnapTargetYawDegrees(72f, 0f), 1e-4f)
         assertEquals(1, PostcardRackContract.computeFrontSideIndex(92f))
         assertEquals(
-            "24 张明信片 · 第 1 / 4 面",
+            "6 张",
+            PostcardRackContract.formatGalleryStatusCapsule(totalPhotos = 6, currentSideZeroBased = 0),
+        )
+        assertEquals(
+            "24 张 · 1/4",
             PostcardRackContract.formatGalleryStatusCapsule(totalPhotos = 24, currentSideZeroBased = 0),
         )
         assertEquals(
-            "30 张明信片 · 第 1 / 4 面",
+            "30 张 · 1/4",
             PostcardRackContract.formatGalleryStatusCapsule(
                 totalPhotos = 30,
                 currentSideZeroBased = 0,
@@ -232,7 +236,7 @@ class PostcardRackGestureContractTest {
             ),
         )
         assertEquals(
-            "30 张明信片 · 第 1 / 4 面 · 第 1-3 层",
+            "30 张 · 1/4 · 1-3层",
             PostcardRackContract.formatGalleryStatusCapsule(
                 totalPhotos = 30,
                 currentSideZeroBased = 0,
@@ -243,7 +247,7 @@ class PostcardRackGestureContractTest {
             ),
         )
         assertEquals(
-            "30 张明信片 · 第 2 / 4 面 · 第 2-4 层",
+            "30 张 · 2/4 · 2-4层",
             PostcardRackContract.formatGalleryStatusCapsule(
                 totalPhotos = 30,
                 currentSideZeroBased = 1,
@@ -252,6 +256,26 @@ class PostcardRackGestureContractTest {
                 bottomVisibleTierOneBased = 4,
             ),
         )
+
+        // 统一 3D 透视投影验证：近端 z > 0 缩放大于远端 z < 0，且微俯视下近端屏幕 y 更靠下
+        val nearPt = PostcardRackContract.projectRackPoint(
+            point = RackPoint3D(x = 0f, y = 0f, z = 100f),
+            yawDegrees = 0f,
+            centerX = 500f,
+            centerY = 600f,
+            cameraDistanceZ = 1200f,
+            frontNormScale = 1f,
+        )
+        val farPt = PostcardRackContract.projectRackPoint(
+            point = RackPoint3D(x = 0f, y = 0f, z = -100f),
+            yawDegrees = 0f,
+            centerX = 500f,
+            centerY = 600f,
+            cameraDistanceZ = 1200f,
+            frontNormScale = 1f,
+        )
+        assertTrue("近端透视缩放必须大于远端", nearPt.scale > farPt.scale)
+        assertTrue("微俯视角下近端屏幕 y 必须低于远端", nearPt.y > farPt.y)
 
         val records = (1..26).map {
             MemoryRecord(
@@ -308,7 +332,7 @@ class PostcardRackGestureContractTest {
         )
         assertEquals(RackGestureRoute.RACK_SCROLL_VERTICAL, blockedMiddle)
 
-        // Zone 1（顶部 0%~22%）直接下拉不受 220ms 冷却锁影响，始终无条件拉出相册抽屉
+        // Zone 1（顶部 0%~22%）直接下拉不再触发相册抽屉，可滚动时归属架体纵向滚动
         val topZoneDirect = PostcardRackGestureContract.resolveGestureRoute(
             zone = RackTouchZone.TOP_ALBUM,
             totalDxDp = 0f,
@@ -320,7 +344,7 @@ class PostcardRackGestureContractTest {
             startedAtBottomEdge = false,
             topEdgeCooldownActive = true,
         )
-        assertEquals(RackGestureRoute.PULL_DOWN_ALBUM, topZoneDirect)
+        assertEquals(RackGestureRoute.RACK_SCROLL_VERTICAL, topZoneDirect)
     }
 
     @Test
@@ -350,61 +374,5 @@ class PostcardRackGestureContractTest {
             startedAtBottomEdge = false,
         )
         assertEquals(RackGestureRoute.PULL_UP_CAMERA, bottomZoneDirect)
-    }
-
-    @Test
-    fun cornerRodsWeldSeamlesslyToRotatingBaseAndSplitFrontBackByZDepthAcross360Degrees() {
-        val prismRadiusPx = 115f
-        val cameraDistanceZPx = prismRadiusPx * 4.5f
-        val frontNormScale = (cameraDistanceZPx - prismRadiusPx) / cameraDistanceZPx
-        val baseCenterYPx = 920f
-
-        // 遍历 0°..355° 任意旋转角，校验底框外边端点与四角立柱底端完全重合且前后分层严格成立
-        for (deg in 0 until 360 step 15) {
-            val yaw = deg.toFloat()
-            val corners = PostcardRackContract.computeCornerProjections(
-                effectiveYawDeg = yaw,
-                prismRadiusPx = prismRadiusPx,
-                cameraDistanceZPx = cameraDistanceZPx,
-                frontNormScale = frontNormScale,
-                baseCenterYPx = baseCenterYPx,
-            )
-            assertEquals("必须投影 4 根角立柱", 4, corners.size)
-
-            val segments = PostcardRackContract.computeRotatingBaseSegments(corners, baseCenterYPx)
-            val outerEdges = segments.filter { !it.isCrossStrut }
-            val crossStruts = segments.filter { it.isCrossStrut }
-            assertEquals("方形底框必须有 4 条外边", 4, outerEdges.size)
-            assertEquals("方形底框必须有 4 条十字半幅拉杆", 4, crossStruts.size)
-
-            // 每条外边的起止端点必须与对应角立柱底部顶点严格重合（零像素悬空/偏移）
-            val orderedCorners = corners.sortedBy { it.cornerIndex }
-            outerEdges.forEach { edge ->
-                val c0 = orderedCorners[edge.segmentIndex]
-                val c1 = orderedCorners[(edge.segmentIndex + 1) % 4]
-                assertEquals("yaw=$yaw 边 ${edge.segmentIndex} 起点 X 必须与角立柱焊接重合", c0.screenX, edge.x0, 1e-3f)
-                assertEquals("yaw=$yaw 边 ${edge.segmentIndex} 起点 Y 必须与角立柱焊接重合", c0.baseScreenY, edge.y0, 1e-3f)
-                assertEquals("yaw=$yaw 边 ${edge.segmentIndex} 终点 X 必须与角立柱焊接重合", c1.screenX, edge.x1, 1e-3f)
-                assertEquals("yaw=$yaw 边 ${edge.segmentIndex} 终点 Y 必须与角立柱焊接重合", c1.baseScreenY, edge.y1, 1e-3f)
-            }
-
-            // 至少存在位于中央主轴后方的边（midZ < 0）与位于中央主轴前方的边（midZ >= 0）
-            assertTrue("yaw=$yaw 必须存在中央钢柱后方的底框外边", outerEdges.any { !it.isFrontOfPole })
-            assertTrue("yaw=$yaw 必须存在中央钢柱前方的底框外边", outerEdges.any { it.isFrontOfPole })
-        }
-
-        // 校验 0° 静止正面：最前方横杆（315° -> 45°，edge 3）在主轴前方，最后方横杆（135° -> 225°，edge 1）在主轴后方
-        val cornersAt0 = PostcardRackContract.computeCornerProjections(0f, prismRadiusPx, cameraDistanceZPx, frontNormScale, baseCenterYPx)
-        val edgesAt0 = PostcardRackContract.computeRotatingBaseSegments(cornersAt0, baseCenterYPx).filter { !it.isCrossStrut }
-        val backEdgeAt0 = edgesAt0.first { it.segmentIndex == 1 }
-        val frontEdgeAt0 = edgesAt0.first { it.segmentIndex == 3 }
-        assertFalse("0° 时后侧横杆必须在中央钢柱后方", backEdgeAt0.isFrontOfPole)
-        assertTrue("0° 时前侧横杆必须在中央钢柱前方", frontEdgeAt0.isFrontOfPole)
-        assertTrue("0° 时前侧横杆屏幕 Y 应低于后侧横杆（真实俯视透视）", frontEdgeAt0.y0 > backEdgeAt0.y0)
-
-        // 校验 Wave 2 几何常量契约
-        assertTrue("前排卡片微缩系数应在 5%~6% 范围内", PostcardRackContract.CARD_WIDTH_SHRINK_FACTOR in 0.94f..0.95f)
-        assertTrue("侧翼 U 形托篮外扩应在 8~10dp 范围内", PostcardRackContract.SIDE_BASKET_OUTWARD_EXTRA_DP in 8f..10f)
-        assertEquals("上下滚动羽化高度应为 20dp", 20f, PostcardRackContract.SCROLL_EDGE_FEATHER_DP, 1e-4f)
     }
 }

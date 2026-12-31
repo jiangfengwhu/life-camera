@@ -427,7 +427,7 @@ fun MuseumExhibitDetailScreen(
         if (granted) {
             startRecordingNow()
         } else {
-            showToast("需要麦克风权限才能录下此刻声音")
+            showToast("需要麦克风权限才能录音")
         }
     }
 
@@ -590,7 +590,7 @@ fun MuseumExhibitDetailScreen(
                                 },
                                 text = {
                                     Text(
-                                        text = if (isFlippedToBack) "翻回正面" else "翻面写信与留声",
+                                        text = if (isFlippedToBack) "翻回正面" else "翻到背面",
                                         color = Color(0xFFF5EFE6),
                                         fontSize = 13.5.sp,
                                     )
@@ -815,7 +815,7 @@ fun MuseumExhibitDetailScreen(
                             onTogglePlayPause = {
                                 if (cassettePhase == CassetteDeckPhase.RECORDING) return@PostcardRackVintageBackCard
                                 if (!hasVoiceMemo) {
-                                    showToast("轻触录下此刻声音")
+                                    showToast("轻点录音")
                                     return@PostcardRackVintageBackCard
                                 }
                                 if (cassettePhase == CassetteDeckPhase.PLAYING) {
@@ -850,7 +850,7 @@ fun MuseumExhibitDetailScreen(
                                 totalDurationMs = 0L
                                 cassettePhase = CassetteDeckPhase.IDLE_EMPTY
                                 tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
-                                showToast("已清除留声")
+                                showToast("已删除录音")
                             },
                             onFlipToFront = {
                                 tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
@@ -933,7 +933,7 @@ fun MuseumExhibitDetailScreen(
                 // 正面卡片下方极克制微提示（翻至背面后隐藏）
                 if (!isShowingBackFace) {
                     Text(
-                        text = "轻点卡片翻面留声与写字",
+                        text = "轻点卡片翻面",
                         color = Color(0xFF3E3024).copy(alpha = 0.72f),
                         fontSize = 11.5.sp,
                         letterSpacing = 0.5.sp,

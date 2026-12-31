@@ -128,16 +128,16 @@ internal fun PostcardRackEditorialHeader(
                 .fillMaxWidth(),
         ) {
             Text(
-                text = "把此刻的光影与声音寄给自己 · XIANGSU",
+                text = "XIANGSU",
                 color = Color(0xFF5B4636),
                 fontSize = 10.5.sp,
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Medium,
-                letterSpacing = 1.4.sp,
+                letterSpacing = 1.8.sp,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "像诉明信片架",
+                text = "明信片架",
                 color = Color(0xFF1A1410),
                 fontSize = 30.sp,
                 fontFamily = FontFamily.Serif,
@@ -461,8 +461,6 @@ fun MuseumGalleryScreen(
         }
     }
 
-    val latestOnPullDownDragDelta by rememberUpdatedState(onPullDownDragDelta)
-    val latestOnPullDownDragEnd by rememberUpdatedState(onPullDownDragEnd)
     val latestOnPullUpDragDelta by rememberUpdatedState(onPullUpDragDelta)
     val latestOnPullUpDragEnd by rememberUpdatedState(onPullUpDragEnd)
     val latestCanScrollVertically by rememberUpdatedState(canScrollVertically)
@@ -470,12 +468,6 @@ fun MuseumGalleryScreen(
 
     val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
-
-    val drawerYieldScale = ContactSheetDrawerPhysics.computeGalleryYieldScale(albumDrawerFraction)
-    val drawerShiftUpPx = with(density) {
-        ContactSheetDrawerPhysics.computeGalleryYieldShiftUpDp(albumDrawerFraction).dp.toPx()
-    }
-    val drawerBlurDp = (albumDrawerFraction / ContactSheetDrawerPhysics.HALF_SHEET_FRACTION).coerceIn(0f, 1f) * 18f
 
     val visibleTierRange = PostcardRackContract.computeVisibleTierRange(
         scrollOffsetPx = rackScrollAnim.value,
@@ -528,7 +520,7 @@ fun MuseumGalleryScreen(
                         if (!change.pressed) {
                             val vel = velocityTracker.calculateVelocity()
                             when (activeRoute) {
-                                RackGestureRoute.PULL_DOWN_ALBUM -> latestOnPullDownDragEnd(vel.y)
+                                RackGestureRoute.PULL_DOWN_ALBUM -> Unit
                                 RackGestureRoute.PULL_UP_CAMERA -> latestOnPullUpDragEnd(vel.y)
                                 RackGestureRoute.RACK_ROTATE_HORIZONTAL -> {
                                     // 360° 旋转惯性甩动 + 轻柔 90° 磁吸对齐
@@ -613,10 +605,7 @@ fun MuseumGalleryScreen(
                         }
 
                         when (activeRoute) {
-                            RackGestureRoute.PULL_DOWN_ALBUM -> {
-                                change.consume()
-                                latestOnPullDownDragDelta(dy)
-                            }
+                            RackGestureRoute.PULL_DOWN_ALBUM -> Unit
                             RackGestureRoute.PULL_UP_CAMERA -> {
                                 change.consume()
                                 latestOnPullUpDragDelta(dy)
@@ -676,19 +665,12 @@ fun MuseumGalleryScreen(
                 .fillMaxSize()
                 .padding(top = statusBarTopDp + 112.dp)
                 .graphicsLayer {
-                    val yieldScale = drawerYieldScale * (1f - cameraRevealProgress * 0.04f)
+                    val yieldScale = 1f - cameraRevealProgress * 0.04f
                     scaleX = yieldScale
                     scaleY = yieldScale
-                    translationY = -drawerShiftUpPx + pullDownOffsetYPxProvider() * 0.20f + rackOverscrollAnim.value
+                    translationY = pullDownOffsetYPxProvider() * 0.20f + rackOverscrollAnim.value
                     clip = false
-                    if (drawerBlurDp > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        val blurPx = drawerBlurDp.dp.toPx()
-                        renderEffect = AndroidRenderEffect
-                            .createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
-                            .asComposeRenderEffect()
-                    } else {
-                        renderEffect = null
-                    }
+                    renderEffect = null
                 },
         ) {
             PostcardRack3D(
@@ -754,23 +736,29 @@ fun MuseumGalleryScreen(
                 .zIndex(15f),
         )
 
-        // 4. 空架冷启动态提示：置于极浅半透明暖白胶囊（#F4ECE0 78% alpha），彻底避开亮银色金属中轴
+        // 4. 空架冷启动态提示：置于极浅半透明暖白胶囊（#F4ECE0 82% alpha），彻底避开亮银色金属中轴
         if (memories.isEmpty()) {
-            Box(
-                contentAlignment = Alignment.Center,
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = navBarBottomDp + 28.dp)
+                    .padding(bottom = navBarBottomDp + 28.dp, start = 24.dp, end = 24.dp)
                     .zIndex(16f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFFF4ECE0).copy(alpha = 0.78f))
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xFFF4ECE0).copy(alpha = 0.82f))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 Text(
-                    text = "上滑拍摄第一张明信片 · 下拉从相册导入",
-                    color = Color(0xFF4A3A2C).copy(alpha = 0.86f),
-                    fontSize = 11.5.sp,
-                    fontFamily = LifeFonts.TechMono,
+                    text = "还没有明信片",
+                    color = Color(0xFF2B221A),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = "底部上滑拍照，或从相册挑几张放上来",
+                    color = Color(0xFF5A4838).copy(alpha = 0.86f),
+                    fontSize = 11.sp,
                 )
             }
         }
@@ -824,12 +812,12 @@ fun MuseumGalleryScreen(
                     .semantics { liveRegion = LiveRegionMode.Polite },
             ) {
                 Text(
-                    text = "已移出明信片架",
+                    text = "已移除",
                     color = Color(0xFFF7F2E8),
                     fontSize = 13.sp,
                 )
                 Text(
-                    text = "撤销",
+                    text = "撤回",
                     color = Color(0xFFFF8F73),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,

@@ -158,7 +158,7 @@ class PbrBakedAssetsContractTest {
         val uiFiles = listOf(
             "src/main/java/com/lifecamera/app/ui/museum/PbrAssetControls.kt" to "pbr_rack_sunlit_wall",
             "src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt" to "PbrAssetLayoutSpec.carrierBaseDrawable",
-            "src/main/java/com/lifecamera/app/ui/museum/PostcardRack3D.kt" to "pbr_rack_wire_pocket",
+            "src/main/java/com/lifecamera/app/ui/museum/PostcardRack3D.kt" to "pbr_rack_center_pole",
             "src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt" to "PbrRackSunlitWallBackground",
             "src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt" to "pbr_postcard_kraft_back",
             "src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt" to "PbrRackSunlitWallBackground",

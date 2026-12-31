@@ -358,7 +358,7 @@ internal fun FomzLetterBackCard(
                             Box(modifier = Modifier.fillMaxSize()) {
                                 if (storyDraft.isEmpty()) {
                                     Text(
-                                        text = "写下此刻的光线、声音或心情…",
+                                        text = "写点什么…",
                                         color = FomzLetterDetailContract.IMPRINT_GRAY.copy(alpha = 0.72f),
                                         fontSize = 14.5.sp,
                                         fontFamily = LifeFonts.DisplaySerif,
@@ -469,10 +469,10 @@ internal fun FomzLetterBackCard(
                             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(
                                     text = when {
-                                        isRecording -> "REC  ${formatTp7Time(elapsedMs)}"
-                                        isPlaying -> "PLAY ${formatTp7Time(elapsedMs)}"
-                                        hasVoiceMemo -> "VOICE ${formatTp7Time(totalDurationMs)}"
-                                        else -> "轻触录下此刻声音"
+                                        isRecording -> "录音中 · ${formatTp7Time(elapsedMs)}"
+                                        isPlaying -> "播放中 · ${formatTp7Time(elapsedMs)}"
+                                        hasVoiceMemo -> "点击播放 · ${formatTp7Time(totalDurationMs)}"
+                                        else -> "轻点录音"
                                     },
                                     color = if (isRecording) Color(0xFFC43925) else Color(0xFF453F37),
                                     fontSize = 11.sp,
@@ -1157,21 +1157,20 @@ internal fun PostcardRackVintageBackCard(
 ) {
     val context = LocalContext.current
     val cardShape = RoundedCornerShape(1.dp)
-    // 纯正深藏青钢笔墨韵（#212742），摒弃机械斜体，手写纸感更高级清晰
-    val inkBlue = Color(0xFF212742)
-    val terracottaDotColor = Color(0xFFC2483A)
+    // 蓝本同款深藏青钢笔墨水色（#222842），摒弃机械斜体，保证清晰优雅的杂志质感
+    val inkBlue = Color(0xFF222842)
     val inkMuted = Color(0xFF4B4136)
     val dividerColor = Color(0xFF9E8C75)
     val addressLineColor = Color(0xFFA99780)
 
     val dateLine = remember(record.timestampMillis) {
-        PostcardRackContract.formatChineseShortDate(record.timestampMillis)
+        PostcardRackContract.formatDotDate(record.timestampMillis)
     }
     val postmarkDate = remember(record.timestampMillis) {
         PostcardRackContract.formatPostmarkDate(record.timestampMillis)
     }
     val serialLine = remember(exhibitNumber) {
-        "NO.%02d · 像诉明信片".format(exhibitNumber.coerceAtLeast(1))
+        "No.%02d".format(exhibitNumber.coerceAtLeast(1))
     }
     val stampPhotoRequest = remember(record.photoPath) {
         ImageRequest.Builder(context)
@@ -1184,23 +1183,6 @@ internal fun PostcardRackVintageBackCard(
 
     val isRecording = cassettePhase == CassetteDeckPhase.RECORDING
     val isPlaying = cassettePhase == CassetteDeckPhase.PLAYING
-
-    // 录音或播放时让迷你黑胶小唱盘柔和旋转
-    val vinylSpinDeg = if (isRecording || isPlaying) {
-        val infiniteTransition = rememberInfiniteTransition(label = "vintagePostcardVinylSpin")
-        val angle by infiniteTransition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 3600, easing = androidx.compose.animation.core.LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "vintagePostcardVinylAngle",
-        )
-        angle
-    } else {
-        0f
-    }
 
     Box(
         modifier = modifier
@@ -1294,12 +1276,12 @@ internal fun PostcardRackVintageBackCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = "POST CARD · 像诉",
+                            text = "POST CARD",
                             color = inkMuted,
                             fontSize = 8.5.sp,
                             fontFamily = LifeFonts.TechMono,
                             fontWeight = FontWeight.Medium,
-                            letterSpacing = 1.1.sp,
+                            letterSpacing = 1.2.sp,
                         )
                         if (isStorySaving) {
                             Text(
@@ -1350,7 +1332,7 @@ internal fun PostcardRackVintageBackCard(
                                 Box(modifier = Modifier.fillMaxWidth()) {
                                     if (locationDraft.isEmpty()) {
                                         Text(
-                                            text = "记录地点或此刻场景…",
+                                            text = "地点",
                                             color = inkBlue.copy(alpha = 0.44f),
                                             fontSize = 11.sp,
                                             lineHeight = 16.sp,
@@ -1373,7 +1355,7 @@ internal fun PostcardRackVintageBackCard(
                     ) {
                         Text(
                             text = serialLine,
-                            color = inkBlue.copy(alpha = 0.94f),
+                            color = inkBlue.copy(alpha = 0.90f),
                             fontSize = 10.5.sp,
                             lineHeight = 16.sp,
                             fontFamily = LifeFonts.DisplaySerif,
@@ -1420,7 +1402,7 @@ internal fun PostcardRackVintageBackCard(
                         Box(modifier = Modifier.fillMaxSize()) {
                             if (storyDraft.isEmpty()) {
                                 Text(
-                                    text = "写下这一刻的声音与故事…",
+                                    text = "写点什么…",
                                     color = inkBlue.copy(alpha = 0.44f),
                                     fontSize = 13.5.sp,
                                     fontFamily = LifeFonts.DisplaySerif,
@@ -1434,7 +1416,7 @@ internal fun PostcardRackVintageBackCard(
 
                 Text(
                     text = "— 像诉",
-                    color = inkBlue.copy(alpha = 0.94f),
+                    color = inkBlue.copy(alpha = 0.88f),
                     fontSize = 12.sp,
                     fontFamily = LifeFonts.DisplaySerif,
                     modifier = Modifier
@@ -1481,167 +1463,79 @@ internal fun PostcardRackVintageBackCard(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                ) {
-                    // 精致陶土红 / 古铜黑胶小唱盘（一键录音 / 播放 / 暂停）
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    0.0f to if (isRecording) Color(0xFFC44935) else Color(0xFF9C6E49),
-                                    0.55f to if (isRecording) Color(0xFFA23826) else Color(0xFF6B4C35),
-                                    1.0f to if (isRecording) Color(0xFF7D2719) else Color(0xFF473324),
-                                ),
-                            )
-                            .semantics {
-                                contentDescription = when {
-                                    isRecording -> "停止留声录制"
-                                    isPlaying -> "暂停留声播放"
-                                    hasVoiceMemo -> "播放留声"
-                                    else -> "录制明信片留声"
-                                }
-                                role = Role.Button
+                        .semantics {
+                            contentDescription = when {
+                                isRecording -> "停止录音"
+                                isPlaying -> "暂停播放"
+                                hasVoiceMemo -> "点击播放录音"
+                                else -> "轻点录音"
                             }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {
-                                    if (hasVoiceMemo && !isRecording) {
-                                        onTogglePlayPause()
-                                    } else {
-                                        onToggleRecord()
-                                    }
-                                },
-                            ),
-                    ) {
-                        // 黑胶内圈唱片纹理环
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .border(
-                                    width = 0.6.dp,
-                                    color = Color(0xFFEBD9BE).copy(alpha = 0.34f),
-                                    shape = CircleShape,
-                                )
-                                .graphicsLayer { rotationZ = vinylSpinDeg },
-                        ) {
-                            when {
-                                isRecording -> {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.5.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(Color(0xFFFAF2E6)),
-                                    )
-                                }
-                                isPlaying -> {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp)) {
-                                        Box(
-                                            modifier = Modifier
-                                                .width(2.2.dp)
-                                                .height(9.5.dp)
-                                                .clip(RoundedCornerShape(1.dp))
-                                                .background(Color(0xFFFAF2E6)),
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .width(2.2.dp)
-                                                .height(9.5.dp)
-                                                .clip(RoundedCornerShape(1.dp))
-                                                .background(Color(0xFFFAF2E6)),
-                                        )
-                                    }
-                                }
-                                else -> {
-                                    Icon(
-                                        imageVector = MuseumVectorIcons.MiniVinyl,
-                                        contentDescription = null,
-                                        tint = Color(0xFFFAF2E6).copy(alpha = 0.92f),
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
-                            }
+                            role = Role.Button
                         }
-                    }
-
-                    // 中部清晰中文引导或录音/播放状态文案
-                    Box(
-                        contentAlignment = Alignment.CenterStart,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(18.dp),
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                if (hasVoiceMemo && !isRecording) {
+                                    onTogglePlayPause()
+                                } else {
+                                    onToggleRecord()
+                                }
+                            },
+                        )
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                ) {
+                    // 左侧清晰克制的中文状态文案 + 已录时的极简声波条
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f),
                     ) {
-                        val displayMs = if (isRecording || isPlaying) elapsedMs else totalDurationMs
-                        val statusLabel = when {
-                            isRecording -> "正在留声 · ${formatTp7Time(displayMs)}"
-                            isPlaying -> "留声播放 · ${formatTp7Time(displayMs)}"
-                            hasVoiceMemo -> "像诉留声 · ${formatTp7Time(displayMs)}"
-                            else -> "轻触录下此刻声音"
+                        val voiceLabel = when {
+                            isRecording -> "点击结束 · ${formatTp7Time(elapsedMs)}"
+                            isPlaying -> "正在播放 · ${formatTp7Time(elapsedMs)}"
+                            hasVoiceMemo -> "点击播放 · ${formatTp7Time(totalDurationMs)}"
+                            else -> "轻点录音"
                         }
                         Text(
-                            text = statusLabel,
-                            color = if (isRecording) terracottaDotColor else inkBlue.copy(alpha = if (hasVoiceMemo) 0.92f else 0.78f),
+                            text = voiceLabel,
+                            color = if (isRecording) Color(0xFFB8422E) else inkBlue.copy(alpha = 0.88f),
                             fontSize = 10.5.sp,
                             fontFamily = if (isRecording || hasVoiceMemo) LifeFonts.TechMono else LifeFonts.DisplaySerif,
-                            fontWeight = if (isRecording || isPlaying) FontWeight.Medium else FontWeight.Normal,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (isRecording || isPlaying || hasVoiceMemo) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.height(14.dp),
+                            ) {
+                                vuBars.takeLast(8).forEach { level ->
+                                    val barH = (3f + level.coerceIn(0.08f, 1f) * 10f).dp
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.8.dp)
+                                            .height(barH)
+                                            .clip(RoundedCornerShape(1.dp))
+                                            .background(
+                                                if (isRecording) {
+                                                    Color(0xFFB8422E).copy(alpha = 0.85f)
+                                                } else {
+                                                    inkBlue.copy(alpha = if (isPlaying) 0.82f else 0.42f)
+                                                },
+                                            ),
+                                    )
+                                }
+                            }
+                        }
                     }
 
-                    // 右侧：6 根极纤细复古声波竖条（静态优雅错落，录音/播放随 vuBars 实时跃动）+ 5dp 陶土红微点 (#C2483A)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.2.dp),
-                        modifier = Modifier.height(16.dp),
-                    ) {
-                        val idleBarHeightsDp = listOf(4.5f, 9.0f, 13.0f, 6.5f, 10.5f, 5.5f)
-                        val activeBars = if (isRecording || isPlaying) {
-                            val src = vuBars.takeLast(6)
-                            List(6) { idx ->
-                                val lv = src.getOrElse(idx) { 0.25f }.coerceIn(0.10f, 1f)
-                                3.5f + lv * 11.5f
-                            }
-                        } else {
-                            idleBarHeightsDp
-                        }
-                        activeBars.forEachIndexed { idx, hDp ->
-                            val barColor = when {
-                                isRecording -> terracottaDotColor.copy(alpha = 0.88f)
-                                isPlaying -> inkBlue.copy(alpha = 0.86f)
-                                idx % 2 == 0 -> inkBlue.copy(alpha = 0.46f)
-                                else -> Color(0xFF6E5742).copy(alpha = 0.56f)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .width(1.6.dp)
-                                    .height(hDp.dp)
-                                    .clip(RoundedCornerShape(1.dp))
-                                    .background(barColor),
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(5.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    terracottaDotColor.copy(
-                                        alpha = if (isRecording) 1.0f else 0.84f,
-                                    ),
-                                ),
-                        )
-                    }
-
-                    // 已有录音时提供克制的重录/清除按钮
+                    // 已有录音时提供克制的重录按钮
                     if (hasVoiceMemo && !isRecording) {
                         Text(
                             text = "重录",
@@ -1650,7 +1544,7 @@ internal fun PostcardRackVintageBackCard(
                             fontFamily = LifeFonts.TechMono,
                             modifier = Modifier
                                 .semantics {
-                                    contentDescription = "清除并重新录制留声"
+                                    contentDescription = "重新录制"
                                     role = Role.Button
                                 }
                                 .clickable(
@@ -1659,6 +1553,36 @@ internal fun PostcardRackVintageBackCard(
                                     onClick = onReRecordOrDeleteVoice,
                                 )
                                 .padding(horizontal = 2.dp),
+                        )
+                    }
+
+                    // 右侧克制陶土小红点（不喧宾夺主，录音态微脉冲提示）
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isRecording) {
+                                    Color(0xFFB8422E).copy(alpha = 0.20f)
+                                } else {
+                                    Color(0xFF9C6E49).copy(alpha = 0.14f)
+                                },
+                            ),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (isRecording) 8.dp else 7.dp)
+                                .clip(if (isRecording) RoundedCornerShape(2.dp) else CircleShape)
+                                .background(
+                                    if (isRecording) {
+                                        Color(0xFFB8422E)
+                                    } else if (isPlaying) {
+                                        inkBlue
+                                    } else {
+                                        Color(0xFFC0533C)
+                                    },
+                                ),
                         )
                     }
                 }

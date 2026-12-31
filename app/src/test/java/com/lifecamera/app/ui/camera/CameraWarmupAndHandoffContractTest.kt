@@ -314,8 +314,8 @@ class CameraWarmupAndHandoffContractTest {
                 contract.shouldApplyMorphOpticalRenderEffect(picoOpenProgress = 1.0f, proExpandProgress = morphP),
             )
         }
-        assertTrue(
-            "冷启动画廊展开至 Pico 过程允许克制光学镜头转场",
+        assertFalse(
+            "画廊上滑拉起 Pico 过程同样禁用离屏 RenderEffect，杜绝八角形裁切与模糊闪烁",
             contract.shouldApplyMorphOpticalRenderEffect(picoOpenProgress = 0.5f, proExpandProgress = 0f),
         )
 
