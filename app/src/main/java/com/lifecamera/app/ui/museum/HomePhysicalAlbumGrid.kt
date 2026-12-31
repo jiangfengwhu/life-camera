@@ -1,12 +1,11 @@
 package com.lifecamera.app.ui.museum
 
-import androidx.compose.animation.core.Animatable
+import android.os.Build
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -15,7 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,9 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,10 +33,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -59,486 +57,390 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
-import com.lifecamera.app.shaders.PbrGyroOpticsShader
-import com.lifecamera.app.shaders.pbrGyroOpticsOverlay
+import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import java.io.File
 import kotlin.math.abs
 
 /**
- * 首页右上角纯图标 3D PBR 烘焙圆形实体按键（单卡 ↔ 4×4 实体活页相册切换）：
- * - 底层 100% 由离线 3D PBR 烘焙资产 `pbr_btn_circle_up` / `pbr_btn_circle_down` 驱动；
- * - 零 Canvas、零文字，纯几何微缩蚀刻图标 + 完整中文 TalkBack 无障碍朗读。
- */
-@Composable
-internal fun HomeViewModeMachinedToggle(
-    viewMode: HomeGalleryViewMode,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val a11yLabel = remember(viewMode) {
-        HomeAlbumGridContract.toggleButtonContentDescription(viewMode)
-    }
-    val iconColor = Color(0xFF3A342C)
-    val morphProgress by animateFloatAsState(
-        targetValue = if (viewMode == HomeGalleryViewMode.ALBUM_GRID_4X4) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = 260f,
-        ),
-        label = "homeToggleIconMorph",
-    )
-
-    PbrCircleActionButton(
-        onClick = onToggle,
-        contentDescription = a11yLabel,
-        size = 44.dp,
-        modifier = modifier,
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.graphicsLayer {
-                rotationZ = morphProgress * 90f
-                clip = false
-            },
-        ) {
-            // 2×2 网格 1.5dp 纤细线性图标（与详情页图标线型完全统一）
-            val gridAlpha = (1f - morphProgress * 1.45f).coerceIn(0f, 1f)
-            if (gridAlpha > 0.01f) {
-                Icon(
-                    imageVector = MuseumVectorIcons.AlbumGrid2x2,
-                    contentDescription = null,
-                    tint = iconColor,
-                    modifier = Modifier
-                        .size(19.dp)
-                        .graphicsLayer {
-                            val s = 1f - morphProgress * 0.25f
-                            scaleX = s
-                            scaleY = s
-                            alpha = gridAlpha
-                        },
-                )
-            }
-
-            // 单张拍立得 1.5dp 纤细线性图标（反向微旋平滑显现）
-            val cardAlpha = ((morphProgress - 0.30f) / 0.70f).coerceIn(0f, 1f)
-            if (cardAlpha > 0.01f) {
-                Icon(
-                    imageVector = MuseumVectorIcons.SinglePolaroid,
-                    contentDescription = null,
-                    tint = iconColor,
-                    modifier = Modifier
-                        .size(19.dp)
-                        .graphicsLayer {
-                            rotationZ = -90f
-                            val s = 0.75f + morphProgress * 0.25f
-                            scaleX = s
-                            scaleY = s
-                            alpha = cardAlpha
-                        },
-                )
-            }
-        }
-    }
-}
-
-/**
- * 首页 4×4（每页严格 16 张）实体活页插袋相册视图（4 层离线 3D PBR 烘焙资产架构，零 Canvas、零文字）：
- * - 层 1（底层静止）：`pbr_album_hardcover_base` 暖燕麦编织亚麻硬壳精装底衬与右侧 3 层叠纸厚边；
- * - 层 2（中层可翻页 `HorizontalPager`）：围绕左侧活页环书脊（`TransformOrigin(0.06f, 0.5f)`）3D `rotationY` 翻转，
- *   由 `pbr_album_page_sheet` 棉麻纸页 + 16 枚 3:4 实体相片插袋 + `pbr_album_pp_sheen_overlay` +
- *   实时 AGSL 陀螺仪 PP 透明袋反光与书脊翻页动态折叠影构成；
- * - 层 3（顶层静止）：`pbr_album_chrome_rings` 3 组 3D 镜面镀铬双环活页铁丝恒定扣于左侧穿孔之上。
+ * 1:1 复刻 `popsa_07_3d_page_turn.jpg` 的 3D 立体精装画册跨页网格组件（零 Canvas、零活页环、零 `+` 号矩阵）：
+ * - 底层由离线 3D PBR 烘焙 `pbr_photobook_spread_base` 承载厚实硬壳封面边沿、多层叠纸厚度与柔和摄影棚阴影；
+ * - 中层通过 `HorizontalPager` 展示每页 2×2（每跨页 8 张）极简杂志留白网格，空槽保持纯净纯白画册纸面；
+ * - 翻页时沿中轴书脊执行真实 3D `rotationY` 卷曲翻转，配备折页高光带、背面纸面与投射在下一页上的动态软阴影；
+ * - 顶层叠加 `pbr_photobook_spine_overlay` 呈现装订书脊凹槽阴影与左右页微拱纸张高光；
+ * - 拍照或导入新照片落入对应槽位时，原地零视差播放 `PhotoDissolveRebuildShader` 像素针瀑布显影动效。
  */
 @Composable
 internal fun HomePhysicalAlbumGrid(
     memories: List<MemoryRecord>,
     pagerState: PagerState,
+    coverTheme: PhotobookCoverTheme,
     tactile: TactileEngine,
     tiltXProvider: () -> Float,
     tiltYProvider: () -> Float,
     enableDynamicLight: Boolean,
     onSelectExhibit: (MemoryRecord) -> Unit,
+    onEmptyBookTap: () -> Unit,
     modifier: Modifier = Modifier,
-    heroSlotIndex: Int = -1,
-    heroSlotAlpha: Float = 1f,
-    nonTargetSlotReveal: Float = 1f,
-    swayTriggerKey: Any = Unit,
+    developingRecordId: String? = null,
+    developProgressProvider: () -> Float = { 1f },
+    timeSecondsProvider: () -> Float = { 0f },
+    enablePixelDevelop: Boolean = true,
 ) {
     var lastSettledPage by remember { mutableIntStateOf(pagerState.currentPage) }
-    val ribbonSwayDeg = remember { Animatable(0f) }
-    LaunchedEffect(pagerState.currentPage, swayTriggerKey) {
-        val pageDelta = pagerState.currentPage - lastSettledPage
-        if (pageDelta != 0) {
+    LaunchedEffect(pagerState.currentPage) {
+        if (pagerState.currentPage != lastSettledPage) {
             lastSettledPage = pagerState.currentPage
             tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.72f)
         }
-        // 切换页面/视图时驱动右下丝绸书签带 ±2.5° 弹性阻尼微摆
-        val swayImpulseDeg = if (pageDelta < 0) -2.5f else 2.5f
-        ribbonSwayDeg.snapTo(swayImpulseDeg)
-        ribbonSwayDeg.animateTo(
-            targetValue = 0f,
-            animationSpec = spring(
-                dampingRatio = 0.42f,
-                stiffness = 190f,
-            ),
-        )
     }
 
     val density = LocalDensity.current
-    val ribbonSwallowtailShape = remember {
-        GenericShape { size, _ ->
-            moveTo(0f, 0f)
-            lineTo(size.width, 0f)
-            lineTo(size.width, size.height)
-            lineTo(size.width * 0.5f, size.height * 0.76f)
-            lineTo(0f, size.height)
-            close()
-        }
-    }
 
     BoxWithConstraints(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 7.dp, vertical = 8.dp),
+            .padding(horizontal = 4.dp),
     ) {
-        val coverAspect = 900f / 1400f
+        val spreadAspect = PbrAssetLayoutSpec.PHOTOBOOK_SPREAD_ASPECT_RATIO
         val availW = maxWidth
         val availH = maxHeight
-        val bookW = if (availW / coverAspect <= availH) availW else availH * coverAspect
-        val bookH = bookW / coverAspect
+        val bookW = if (availW / spreadAspect <= availH) availW else availH * spreadAspect
+        val bookH = bookW / spreadAspect
 
-        val pageRect = PbrAssetLayoutSpec.ALBUM_PAGE_IN_COVER
-        val pageLeftDp = bookW * pageRect.left
-        val pageTopDp = bookH * pageRect.top
-        val pageW = bookW * pageRect.widthFraction
-        val pageH = bookH * pageRect.heightFraction
-        val ringsW = pageW * (240f / 840f)
+        val spreadRect = PbrAssetLayoutSpec.PHOTOBOOK_SPREAD_RECT
+        val spreadLeftDp = bookW * spreadRect.left
+        val spreadTopDp = bookH * spreadRect.top
+        val spreadW = bookW * spreadRect.widthFraction
+        val spreadH = bookH * spreadRect.heightFraction
 
-        Box(modifier = Modifier.size(width = bookW, height = bookH)) {
-            // 层 1A：右下底边丝绸书签带（纯 Compose 零 Canvas，切换页面/视图时做 ±2.5° 弹簧阻尼微摆）
-            val ribbonW = bookW * 0.047f
-            val ribbonH = bookH * 0.052f
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .offset(x = bookW * 0.695f, y = bookH * 0.926f)
-                    .size(width = ribbonW, height = ribbonH)
-                    .graphicsLayer {
-                        transformOrigin = TransformOrigin(0.5f, 0f)
-                        rotationZ = ribbonSwayDeg.value
-                        clip = false
-                    }
-                    .shadow(
-                        elevation = 2.dp,
-                        shape = ribbonSwallowtailShape,
-                        ambientColor = Color(0xFF483A2E).copy(alpha = 0.24f),
-                        spotColor = Color(0xFF483A2E).copy(alpha = 0.28f),
-                    )
-                    .clip(ribbonSwallowtailShape)
-                    .background(
-                        Brush.horizontalGradient(
-                            0.0f to Color(0xFFD8B9A8),
-                            0.24f to Color(0xFFE7CFC2),
-                            0.62f to Color(0xFFC7A492),
-                            1.0f to Color(0xFFA6816E),
-                        ),
-                    ),
-            ) {
-                // 书签带根部从书页底缝伸出的微压暗接触影
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.20f)
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color(0xFF5C4A3E).copy(alpha = 0.34f),
-                                1.0f to Color.Transparent,
-                            ),
-                        ),
-                )
-            }
-
-            // 层 1B：静止精装亚麻布纹硬壳底衬 + 右侧叠纸厚边 + 摄影棚软影
+        // 整本 3D 精装画册微微立体倾斜 + 陀螺仪轻柔光影微倾
+        Box(
+            modifier = Modifier
+                .size(width = bookW, height = bookH)
+                .graphicsLayer {
+                    val gyroX = if (enableDynamicLight) tiltXProvider().coerceIn(-1f, 1f) else 0f
+                    val gyroY = if (enableDynamicLight) tiltYProvider().coerceIn(-1f, 1f) else 0f
+                    rotationX = HomeAlbumGridContract.BOOK_REST_ROTATION_X_DEG - gyroY * 2.8f
+                    rotationY = gyroX * 3.6f
+                    rotationZ = -1.6f + gyroX * 0.6f
+                    cameraDistance = 18f * density.density
+                    clip = false
+                },
+        ) {
+            // 层 1：离线 3D PBR 烘焙精装硬壳底衬 + 多层叠纸厚度 + 摄影棚双层软影
             Image(
-                painter = painterResource(id = R.drawable.pbr_album_hardcover_base),
+                painter = painterResource(id = R.drawable.pbr_photobook_spread_base),
                 contentDescription = null,
                 contentScale = ContentScale.FillBounds,
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // 层 2：绕左侧活页环轴心 3D 翻页的 4×4 实体插袋纸页（对标 Popsa 真实 3D 透视翻页 + 动态折痕光影）
+            // 主题装帧极淡氛围色罩（仅在切换柔雾樱粉/静谧暮蓝主题时轻柔着色）
+            if (coverTheme.coverRimTint.alpha > 0.001f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset(x = bookW * 0.068f, y = bookH * 0.082f)
+                        .size(width = bookW * 0.864f, height = bookH * 0.800f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(coverTheme.coverRimTint),
+                )
+            }
+
+            // 层 2：中轴书脊 3D 卷曲翻页画册跨页（每页 2×2，跨页 8 张）
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset(x = pageLeftDp, y = pageTopDp)
-                    .size(width = pageW, height = pageH),
-            ) { pageIndex ->
-                val pageOffset = (pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction
-                val absOffset = abs(pageOffset).coerceIn(0f, 1.5f)
-                val turnAngleDeg = (-pageOffset * 42f).coerceIn(-56f, 56f)
-                val pageScale = 1f - absOffset * 0.032f
-                val curlShadowAlpha = (absOffset * 0.28f).coerceIn(0f, 0.34f)
-                val creaseHighlightAlpha = (absOffset * 0.26f).coerceIn(0f, 0.26f)
+                    .offset(x = spreadLeftDp, y = spreadTopDp)
+                    .size(width = spreadW, height = spreadH)
+                    .clip(RoundedCornerShape(4.dp)),
+            ) { spreadIndex ->
+                val pageOffset = (pagerState.currentPage - spreadIndex) + pagerState.currentPageOffsetFraction
+                val turnTransform = HomeAlbumGridContract.computeSpreadPageTurnTransform(pageOffset)
+                val absOffset = abs(pageOffset).coerceIn(0f, 1f)
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .background(coverTheme.pagePaperColor)
                         .graphicsLayer {
-                            transformOrigin = TransformOrigin(0.055f, 0.5f)
-                            rotationY = turnAngleDeg
-                            scaleX = pageScale
-                            scaleY = pageScale
-                            cameraDistance = 20f * density.density
+                            scaleX = turnTransform.spreadScale
+                            scaleY = turnTransform.spreadScale
                             clip = false
                         },
                 ) {
-                    PhysicalAlbumPbrPage(
-                        memories = memories,
-                        pageIndex = pageIndex,
-                        tactile = tactile,
-                        tiltXProvider = tiltXProvider,
-                        tiltYProvider = tiltYProvider,
-                        enableDynamicLight = enableDynamicLight,
-                        heroSlotIndex = heroSlotIndex,
-                        heroSlotAlpha = heroSlotAlpha,
-                        nonTargetSlotReveal = nonTargetSlotReveal,
-                        onSelectExhibit = { record ->
-                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
-                            onSelectExhibit(record)
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-
-                    if (curlShadowAlpha > 0.005f) {
-                        // 翻页动态折痕高光与书脊柔影
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        // 左半页：向左翻页时绕右侧中轴书脊 3D 卷曲，向右翻页时保持稳定承接阴影
+                        val leftLeafAngle = if (pageOffset < 0f) {
+                            (-pageOffset * 58f).coerceIn(0f, 72f)
+                        } else {
+                            (-pageOffset * 18f).coerceIn(-22f, 0f)
+                        }
                         Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        0.0f to Color(0xFF3E352B).copy(alpha = curlShadowAlpha * 0.78f),
-                                        0.16f to Color(0xFF3E352B).copy(alpha = curlShadowAlpha * 0.26f),
-                                        0.38f to Color(0xFFFFFEFB).copy(alpha = creaseHighlightAlpha),
-                                        0.72f to Color.Transparent,
-                                    ),
-                                ),
-                        )
-                    }
-                }
-            }
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .graphicsLayer {
+                                    transformOrigin = TransformOrigin(1f, 0.5f)
+                                    rotationY = leftLeafAngle
+                                    cameraDistance = 18f * density.density
+                                    clip = false
+                                },
+                        ) {
+                            PhotobookHalfPageGrid(
+                                memories = memories,
+                                spreadIndex = spreadIndex,
+                                isRightPage = false,
+                                coverTheme = coverTheme,
+                                tactile = tactile,
+                                developingRecordId = developingRecordId,
+                                developProgressProvider = developProgressProvider,
+                                timeSecondsProvider = timeSecondsProvider,
+                                enablePixelDevelop = enablePixelDevelop,
+                                onSelectExhibit = onSelectExhibit,
+                                onEmptyBookTap = onEmptyBookTap,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            // 左页翻动动态纸面折脊高光与投射软阴影
+                            if (absOffset > 0.01f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                0.0f to Color.Transparent,
+                                                0.52f to Color(0xFFFFFFFF).copy(alpha = turnTransform.creaseHighlightAlpha * 0.85f),
+                                                0.82f to Color(0xFF423C56).copy(alpha = turnTransform.castShadowAlpha * 0.45f),
+                                                1.0f to Color(0xFF352F47).copy(alpha = turnTransform.castShadowAlpha * 0.90f),
+                                            ),
+                                        ),
+                                )
+                            }
+                        }
 
-            // 层 3：顶层恒定静止的 3D 冷铬弧形双环活页铁丝（左移留出与第一列照片插袋的呼吸间隙）
-            Image(
-                painter = painterResource(id = R.drawable.pbr_album_chrome_rings),
-                contentDescription = null,
-                contentScale = ContentScale.FillBounds,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .offset(x = pageLeftDp - ringsW * 0.28f, y = pageTopDp)
-                    .size(width = ringsW, height = pageH),
-            )
-        }
-    }
-}
-
-@Composable
-private fun PhysicalAlbumPbrPage(
-    memories: List<MemoryRecord>,
-    pageIndex: Int,
-    tactile: TactileEngine,
-    tiltXProvider: () -> Float,
-    tiltYProvider: () -> Float,
-    enableDynamicLight: Boolean,
-    heroSlotIndex: Int,
-    heroSlotAlpha: Float,
-    nonTargetSlotReveal: Float,
-    onSelectExhibit: (MemoryRecord) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val gridRect = PbrAssetLayoutSpec.ALBUM_GRID_RECT
-
-    BoxWithConstraints(modifier = modifier) {
-        val pageW = maxWidth
-        val pageH = maxHeight
-        val gridLeft = pageW * gridRect.left
-        val gridTop = pageH * gridRect.top
-        val gridW = pageW * gridRect.widthFraction
-        val gridH = pageH * gridRect.heightFraction
-        val gapX = pageW * PbrAssetLayoutSpec.ALBUM_GRID_GAP_X
-        val gapY = pageH * PbrAssetLayoutSpec.ALBUM_GRID_GAP_Y
-
-        // 1. 离线烘焙 4×4 档案纸页与 16 格压槽 + 穿孔
-        Image(
-            painter = painterResource(id = R.drawable.pbr_album_page_sheet),
-            contentDescription = null,
-            contentScale = ContentScale.FillBounds,
-            modifier = Modifier.fillMaxSize(),
-        )
-
-        // 2. 16 枚 4×4 槽位精准嵌入实拍相片
-        Column(
-            verticalArrangement = Arrangement.spacedBy(gapY),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .offset(x = gridLeft, y = gridTop)
-                .size(width = gridW, height = gridH),
-        ) {
-            for (row in 0 until HomeAlbumGridContract.ROWS) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(gapX),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
-                    for (col in 0 until HomeAlbumGridContract.COLUMNS) {
-                        val slotInPage = row * HomeAlbumGridContract.COLUMNS + col
-                        val globalSlotIndex = pageIndex * HomeAlbumGridContract.PHOTOS_PER_PAGE + slotInPage
-                        val record = memories.getOrNull(globalSlotIndex)
-                        val isTargetHeroSlot = globalSlotIndex == heroSlotIndex
-                        val slotAlpha = if (isTargetHeroSlot) heroSlotAlpha else nonTargetSlotReveal.coerceIn(0f, 1f)
-                        val slotRevealScale = if (isTargetHeroSlot) 1f else (0.96f + 0.04f * nonTargetSlotReveal.coerceIn(0f, 1f))
-                        // 仅在紧邻已填照片的下一个待填槽呈现极淡 `+` 凹印，其余更远空槽保持纯净半透明磨砂 PP 插袋
-                        val isNextEmptySlot = record == null && globalSlotIndex == memories.size
-                        AlbumPocketPhotoTile(
-                            record = record,
-                            globalSlotIndex = globalSlotIndex,
-                            isNextEmptySlot = isNextEmptySlot,
-                            tactile = tactile,
-                            tileAlpha = slotAlpha,
-                            revealScale = slotRevealScale,
-                            onSelectExhibit = onSelectExhibit,
+                        // 右半页：向右翻页时绕左侧中轴书脊 3D 卷曲翻起，展现真实翻书立体层次
+                        val rightLeafAngle = if (pageOffset > 0f) {
+                            (-pageOffset * 58f).coerceIn(-72f, 0f)
+                        } else {
+                            (-pageOffset * 18f).coerceIn(0f, 22f)
+                        }
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .fillMaxHeight(),
-                        )
+                                .fillMaxHeight()
+                                .graphicsLayer {
+                                    transformOrigin = TransformOrigin(0f, 0.5f)
+                                    rotationY = rightLeafAngle
+                                    cameraDistance = 18f * density.density
+                                    clip = false
+                                },
+                        ) {
+                            PhotobookHalfPageGrid(
+                                memories = memories,
+                                spreadIndex = spreadIndex,
+                                isRightPage = true,
+                                coverTheme = coverTheme,
+                                tactile = tactile,
+                                developingRecordId = developingRecordId,
+                                developProgressProvider = developProgressProvider,
+                                timeSecondsProvider = timeSecondsProvider,
+                                enablePixelDevelop = enablePixelDevelop,
+                                onSelectExhibit = onSelectExhibit,
+                                onEmptyBookTap = onEmptyBookTap,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            // 右页翻动动态折页脊高光带与书脊软影
+                            if (absOffset > 0.01f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                0.0f to Color(0xFF352F47).copy(alpha = turnTransform.castShadowAlpha * 0.90f),
+                                                0.18f to Color(0xFF423C56).copy(alpha = turnTransform.castShadowAlpha * 0.45f),
+                                                0.48f to Color(0xFFFFFFFF).copy(alpha = turnTransform.creaseHighlightAlpha * 0.85f),
+                                                1.0f to Color.Transparent,
+                                            ),
+                                        ),
+                                )
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        // 3. 覆盖全页的透明 PP 膜柔和摄影棚窗影反光
-        Image(
-            painter = painterResource(id = R.drawable.pbr_album_pp_sheen_overlay),
-            contentDescription = null,
-            contentScale = ContentScale.FillBounds,
-            modifier = Modifier.fillMaxSize(),
-        )
-
-        // 4. 实时 AGSL 陀螺仪 PP 透明袋动态掠射流光
-        if (enableDynamicLight) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pbrGyroOpticsOverlay(
-                        mode = PbrGyroOpticsShader.MODE_ALBUM_PP_SLEEVE,
-                        tiltX = tiltXProvider(),
-                        tiltY = tiltYProvider(),
-                    ),
+            // 层 3：离线 3D PBR 烘焙中轴书脊凹槽软影与左右页微拱纸张高光（始终覆盖跨页中缝之上）
+            Image(
+                painter = painterResource(id = R.drawable.pbr_photobook_spine_overlay),
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier.fillMaxSize(),
             )
         }
     }
 }
 
+/**
+ * 画册单半页（左页或右页）的 2×2 极简杂志留白照片网格：
+ * - 宽敞纯白外页边距 + 窄白缝（`5.dp`），严格还原 `popsa_07_3d_page_turn.jpg` 的装帧呼吸感；
+ * - 照片不足时仅渲染已有照片，空槽保持纯净优雅纯白纸面（彻底杜绝 `+` 号空洞矩阵）。
+ */
 @Composable
-private fun AlbumPocketPhotoTile(
-    record: MemoryRecord?,
-    globalSlotIndex: Int,
-    isNextEmptySlot: Boolean,
+private fun PhotobookHalfPageGrid(
+    memories: List<MemoryRecord>,
+    spreadIndex: Int,
+    isRightPage: Boolean,
+    coverTheme: PhotobookCoverTheme,
     tactile: TactileEngine,
-    tileAlpha: Float,
-    revealScale: Float,
+    developingRecordId: String?,
+    developProgressProvider: () -> Float,
+    timeSecondsProvider: () -> Float,
+    enablePixelDevelop: Boolean,
+    onSelectExhibit: (MemoryRecord) -> Unit,
+    onEmptyBookTap: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val slots = remember(memories, spreadIndex, isRightPage) {
+        HomeAlbumGridContract.buildHalfPageSlots(
+            memories = memories,
+            spreadIndex = spreadIndex,
+            isRightPage = isRightPage,
+        )
+    }
+
+    // 宽敞的纯白画册外页边距（靠近中央书脊一侧稍宽以避让书脊折痕阴影）
+    val startPad = if (isRightPage) 14.dp else 12.dp
+    val endPad = if (isRightPage) 12.dp else 14.dp
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = modifier
+            .background(coverTheme.pagePaperColor)
+            .then(
+                if (memories.isEmpty()) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.68f)
+                            onEmptyBookTap()
+                        },
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(
+                start = startPad,
+                end = endPad,
+                top = 14.dp,
+                bottom = 14.dp,
+            ),
+    ) {
+        for (row in 0 until HomeAlbumGridContract.ROWS_PER_PAGE) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                for (col in 0 until HomeAlbumGridContract.COLUMNS_PER_PAGE) {
+                    val slotIdx = row * HomeAlbumGridContract.COLUMNS_PER_PAGE + col
+                    val record = slots.getOrNull(slotIdx)
+                    val globalIndex = spreadIndex * HomeAlbumGridContract.PHOTOS_PER_SPREAD +
+                        (if (isRightPage) HomeAlbumGridContract.PHOTOS_PER_PAGE else 0) +
+                        slotIdx
+                    PhotobookPhotoTile(
+                        record = record,
+                        globalIndex = globalIndex,
+                        isDeveloping = record != null &&
+                            enablePixelDevelop &&
+                            developingRecordId == record.id,
+                        developProgressProvider = developProgressProvider,
+                        timeSecondsProvider = timeSecondsProvider,
+                        onSelectExhibit = { selected ->
+                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
+                            onSelectExhibit(selected)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 画册网格单格照片（零视差像素针瀑布显影硬契约）：
+ * - 空槽保持纯粹空白画册纸面，零 `+` 号、零虚线框；
+ * - 显影中与显影完毕 100% 复用同一 `AsyncImage`、同一 `ImageRequest` 解码尺寸、同一 `ContentScale.Crop`、
+ *   同一容器尺寸与 `RoundedCornerShape(2.dp)` 裁切；
+ * - 仅在 `isDeveloping` 时挂载 `PhotoDissolveRebuildShader` 的 `RenderEffect`，进度到 `1.0f` 切回静态时零偏移、零缩放跳动、零闪白。
+ */
+@Composable
+private fun PhotobookPhotoTile(
+    record: MemoryRecord?,
+    globalIndex: Int,
+    isDeveloping: Boolean,
+    developProgressProvider: () -> Float,
+    timeSecondsProvider: () -> Float,
     onSelectExhibit: (MemoryRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (record == null) {
+        // 空槽保持优雅纯白纸面，绝不渲染丑陋 `+` 号矩阵
+        Box(modifier = modifier)
+        return
+    }
+
     val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.955f else 1f,
+        targetValue = if (isPressed) 0.96f else 1f,
         animationSpec = spring(
             dampingRatio = 0.78f,
             stiffness = Spring.StiffnessHigh,
         ),
-        label = "albumPocketPress",
+        label = "photobookTilePress",
     )
 
-    if (record == null) {
-        // 空 PVC 插袋：仅紧邻已填照片的下一个待填槽呈现极淡 `+` 凹印，其余更远空槽保持纯净磨砂 PP 插袋（零文字）
-        val emptyShape = RoundedCornerShape(3.5.dp)
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = modifier
-                .graphicsLayer {
-                    val s = pressScale * revealScale
-                    scaleX = s
-                    scaleY = s
-                    alpha = tileAlpha
-                }
-                .clip(emptyShape)
-                .background(
-                    if (isPressed) Color(0xFF7D7060).copy(alpha = 0.08f) else Color.Transparent,
-                )
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = { tactile.haptic(HapticCue.TICK) },
-                ),
-        ) {
-            if (isNextEmptySlot) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.size(14.dp),
-                ) {
-                    // 横向压印微槽
-                    Box(
-                        modifier = Modifier
-                            .size(width = 11.dp, height = 1.2.dp)
-                            .clip(RoundedCornerShape(1.dp))
-                            .background(Color(0xFF9E9283).copy(alpha = if (isPressed) 0.36f else 0.20f)),
-                    )
-                    // 纵向压印微槽
-                    Box(
-                        modifier = Modifier
-                            .size(width = 1.2.dp, height = 11.dp)
-                            .clip(RoundedCornerShape(1.dp))
-                            .background(Color(0xFF9E9283).copy(alpha = if (isPressed) 0.36f else 0.20f)),
-                    )
-                }
-            }
+    val dissolveShader = remember(isDeveloping) {
+        if (isDeveloping) PhotoDissolveRebuildShader.createRuntimeShaderOrNull() else null
+    }
+    val tileShape = RoundedCornerShape(2.dp)
+    val a11yDesc = remember(globalIndex, record.note) {
+        if (record.note.isNotBlank()) {
+            "第 ${globalIndex + 1} 张照片：${record.note.take(20)}"
+        } else {
+            "第 ${globalIndex + 1} 张照片"
         }
-        return
     }
 
-    val tileShape = RoundedCornerShape(3.5.dp)
-    val a11yDesc = remember(globalSlotIndex, record.note) {
-        if (record.note.isNotBlank()) {
-            "第 ${globalSlotIndex + 1} 张照片：${record.note.take(20)}"
-        } else {
-            "第 ${globalSlotIndex + 1} 张照片"
-        }
+    // 显影态与静止态严格共享完全一致的 ImageRequest、ContentScale.Crop、圆角裁切与坐标系
+    val request = remember(record.photoPath) {
+        ImageRequest.Builder(context)
+            .data(File(record.photoPath))
+            .size(480)
+            .precision(Precision.INEXACT)
+            .crossfade(false)
+            .build()
     }
 
     Box(
         modifier = modifier
             .graphicsLayer {
-                val s = pressScale * revealScale
-                scaleX = s
-                scaleY = s
-                alpha = tileAlpha
+                scaleX = pressScale
+                scaleY = pressScale
             }
-            .shadow(
-                elevation = 2.dp,
-                shape = tileShape,
-                ambientColor = Color(0xFF5A4E40).copy(alpha = 0.22f),
-                spotColor = Color(0xFF5A4E40).copy(alpha = 0.26f),
-            )
             .clip(tileShape)
-            .background(Color(0xFFFFFEFB))
-            .padding(1.5.dp)
-            .clip(RoundedCornerShape(2.dp))
+            .clipToBounds()
+            .background(Color(0xFFF3F1F8))
             .semantics(mergeDescendants = true) {
                 contentDescription = a11yDesc
                 role = Role.Button
@@ -553,19 +455,28 @@ private fun AlbumPocketPhotoTile(
                 onClick = { onSelectExhibit(record) },
             ),
     ) {
-        val request = remember(record.photoPath) {
-            ImageRequest.Builder(context)
-                .data(File(record.photoPath))
-                .size(280)
-                .precision(Precision.INEXACT)
-                .crossfade(false)
-                .build()
-        }
         AsyncImage(
             model = request,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    if (isDeveloping && dissolveShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val progress = developProgressProvider().coerceIn(0f, 1f)
+                        renderEffect = PhotoDissolveRebuildShader
+                            .createRenderEffectOrNull(
+                                shader = dissolveShader,
+                                width = size.width,
+                                height = size.height,
+                                timeSeconds = timeSecondsProvider(),
+                                progress = progress,
+                            )
+                            ?.asComposeRenderEffect()
+                    } else {
+                        renderEffect = null
+                    }
+                },
         )
     }
 }
