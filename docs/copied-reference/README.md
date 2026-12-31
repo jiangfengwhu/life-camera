@@ -2,7 +2,7 @@
 
 本目录为 **「像诉（life-camera）」** 4 大非相机核心界面（**首页**、**4×4 相册设计**、**系统相册选取**、**详情页正面 + 翻面写信与留声机**；**相机模块保持不动**）的**真实成品 App 1:1 抄袭/对标参考库**。
 
-> **素材真实性声明**：本目录收录的全部 **29 张高清截图** 均直接下载自 Apple App Store 官方 CDN（`1206×2622` ～ `1290×2796` 原生高清分辨率），全部 **3 段实录视频** 均来自 [60fps.design](https://60fps.design/) 真实 60fps 真机录屏，**零 AI 生成假图、零二次重绘**，可直接作为高保真视觉与交互施工蓝本。
+> **素材真实性声明**：本目录收录的全部 **29 张高清截图** 均直接下载自 Apple App Store 官方 CDN（`1206×2622` ～ `1290×2796` 原生高清分辨率），全部 **3 段实录视频** 均来自 [60fps.design](https://60fps.design/) 真实 60fps 真机录屏，另新增 **18 条已验证 YouTube 真实成品 App 演示与深度拆解视频**（含 4 格实拍关键帧预览条，直达入口：[👉 `./youtube/README.md`](./youtube/README.md)），**零 AI 生成假图、零二次重绘**，可直接作为高保真视觉与交互施工蓝本。
 
 ---
 
@@ -15,6 +15,7 @@
 | **3. 系统相册选取**<br>顶部下拉选片台 / 照片导入选取 | [`./03-photo-picker/`](./03-photo-picker/) | **Darkroom**<br>**Popsa**<br>**Slidebox** | [Darkroom](https://apps.apple.com/us/app/darkroom-photo-video-editor/id953286746) · [Popsa](https://apps.apple.com/us/app/popsa-print-your-photos/id936799728)<br>[Slidebox](https://apps.apple.com/us/app/slidebox-photo-cleaner-app/id984305203) | • **配色与层级**：干净高对比亮白/浅灰选片台顶栏、清晰高饱和选中描边与右下角序号/勾选徽标；<br>• **网格与效率**：4 列高密度直出相机胶卷网格，顶部极简「清空 / 已选张数 / 完成」三段式布局；<br>• **交互动效**：干脆利落的多选反馈、相册桶快速切换与无割裂底部/顶部弹层收放。 |
 | **4. 详情页**<br>正面纯图 + 3D 翻面写信 + 微型留声机 | [`./04-detail-and-voice/`](./04-detail-and-voice/) | **Fomz**<br>**Retro**<br>**MD Vinyl**<br>**Vinyls** | [Fomz](https://apps.apple.com/us/app/fomz-vintage-analog-camera/id1615744942) · [Retro](https://apps.apple.com/us/app/retro-photos-with-friends/id6443709020)<br>[MD Vinyl](https://apps.apple.com/us/app/md-vinyl-music-app/id1606306441) · [Vinyls](https://apps.apple.com/us/app/vinyls-record-player/id1556054655) | • **正面与翻面**：正面纯净拍立得/明信片全幅展陈；3D Y 轴翻面后呈现相纸背面信纸区域，支持手写风/编辑体写故事与右下角 `DATE / FILM` 复古落款；<br>• **微型留声机**：亮色/奶白底座搭配精工金属唱臂、黑胶唱片径向拉丝反光与真实落针旋转动画；<br>• **留白与材质**：纸张纤维微质感、柔和卡纸厚度投影与克制单色功能微标。 |
 | **5. 60fps 交互动效实录**<br>真机物理手势与拟物反馈 | [`./videos/`](./videos/) | **Vinyls**<br>**Roll Camera**<br>**Biscuit Camera** | [60fps.design](https://60fps.design/) | 60fps 真机实录参考：黑胶唱臂落针与转盘惯性、3D 实体盒盖与胶卷装填阻尼、画框形态与色彩动态呼应。 |
+| **6. YouTube 演示与深度拆解视频库**<br>18 条实拍演示 + 4 格关键帧预览条 | [`./youtube/README.md`](./youtube/README.md) | **Fomz · Tezza · (Not Boring)**<br>**instax UP! · Popsa · Cosmos**<br>**Darkroom · Slidebox**<br>**Retro · MD Vinyl · Vinyls · TP-7** | [查看全部 18 条视频](./youtube/README.md) | 覆盖全部 4 大非相机模块的真实成品 App 完整操作演示与逐帧设计拆解，GitHub 页内直接看 4 格实拍画面，点击即跳转 YouTube 播放。 |
 
 ---
 
@@ -222,7 +223,35 @@
 
 ---
 
-## 交互动效实录视频专区（`videos/`）— 60fps.design 真机录屏
+## 交互动效与真机演示视频专区（YouTube 精选 + `videos/` 60fps 实录）
+
+> **🎬 完整 YouTube 视频参考库（18 条已验证演示与深度拆解）**：[**点击进入 `./youtube/README.md` 查看全部 18 条视频与逐条拆解要点 →**](./youtube/README.md)
+>
+> 下方先摘要精选覆盖 4 大非相机模块的 **6 条最具代表性 YouTube 视频**（点击任意 4 格预览条即可直接跳转 YouTube 原视频观看），随后附带 `videos/` 目录内可直接离线播放的 60fps.design MP4 真机实录。
+
+### YouTube 精选速览（4 大模块 × 6 条代表视频）
+
+- **模块 1 · 首页｜Fomz 拍立得边框与实拍交互**（`0:55` · [YouTube 直链](https://www.youtube.com/watch?v=WSz484o3D-c)）
+  [![Fomz LIVEPHOTO IN ANDROID USING FOMZ TUTORIAL](./youtube/strips/01_fomz_polaroid_WSz484o3D-c.jpg)](https://www.youtube.com/watch?v=WSz484o3D-c)
+
+- **模块 1 · 首页｜(Not Boring) 3D 拟物光影、材质与阻尼深度拆解**（`34:03` · [YouTube 直链](https://www.youtube.com/watch?v=GWR2qwnHYdE)）
+  [![(Not Boring): Simple Apps, Masterful Craft | App Breakdown #8](./youtube/strips/01_notboring_breakdown_GWR2qwnHYdE.jpg)](https://www.youtube.com/watch?v=GWR2qwnHYdE)
+
+- **模块 2 · 4×4 相册｜富士官方 instax UP! 拍立得归档与多质感底板网格**（`0:40` · [YouTube 直链](https://www.youtube.com/watch?v=DN2yt8aWgyw)）
+  [![How to use the instax UP! App](./youtube/strips/02_instaxup_official_DN2yt8aWgyw.jpg)](https://www.youtube.com/watch?v=DN2yt8aWgyw)
+
+- **模块 2 · 4×4 相册｜Popsa 官方实体相册书翻页预览与编辑体验**（`1:01` · [YouTube 直链](https://www.youtube.com/watch?v=XL_cVB1IZVM)）
+  [![Popsa App Walkthrough](./youtube/strips/02_popsa_walkthrough_XL_cVB1IZVM.jpg)](https://www.youtube.com/watch?v=XL_cVB1IZVM)
+
+- **模块 3 · 系统相册选取｜Darkroom 官方亮色批量选片与相册流操作**（`6:18` · [YouTube 直链](https://www.youtube.com/watch?v=paU4jozDopM)）
+  [![Darkroom Photo Editing Workflow](./youtube/strips/03_darkroom_workflow_paU4jozDopM.jpg)](https://www.youtube.com/watch?v=paU4jozDopM)
+
+- **模块 4 · 详情页与微型留声机｜MD Vinyl 现代拟物黑胶/唱臂/触感深度拆解**（`16:59` · [YouTube 直链](https://www.youtube.com/watch?v=fVenYkUbuDE)）
+  [![MD Vinyl: A Lesson in Skeuomorphism and Intentional Design | App Breakdown #29](./youtube/strips/04_mdvinyl_breakdown_fVenYkUbuDE.jpg)](https://www.youtube.com/watch?v=fVenYkUbuDE)
+
+---
+
+### 60fps.design 本地离线实录（`videos/`）
 
 本专区收录 3 段来自 [60fps.design](https://60fps.design/) 的原生 60fps 真机交互实录视频（`2160×2160`，`60.0fps`），用于在研发阶段逐帧拆解弹簧阻尼、唱臂落针与实体触感反馈。
 
