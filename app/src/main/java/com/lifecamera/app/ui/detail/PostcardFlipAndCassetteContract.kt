@@ -55,8 +55,8 @@ object PostcardFlipAndCassetteContract {
     /** 3D 透视相机距离倍数（乘以 `density`）。 */
     const val CAMERA_DISTANCE_FACTOR: Float = 16f
 
-    /** 纸张翻面微超调物理阻尼弹簧参数（约 520ms 舒展厚卡纸翻面曲线）。 */
-    const val FLIP_SPRING_DAMPING: Float = 0.76f
+    /** 纸张翻面微超调物理阻尼弹簧参数（dampingRatio = 0.72f，呈现约 2.5° 柔和厚卡落位回正）。 */
+    const val FLIP_SPRING_DAMPING: Float = 0.72f
     const val FLIP_SPRING_STIFFNESS: Float = 220f
 
     /** 3D 翻面中段 Z 轴微抬最大缩放比（1.0 → 1.045 → 1.0）。 */

@@ -59,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -75,6 +76,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -305,15 +307,15 @@ fun DarkroomContactSheetDrawer(
         val revealProgress = (sheetFraction / baseFraction).coerceIn(0f, 1f)
         val drawerTranslationYPx = -trayHeightPx * (1f - revealProgress)
 
-        // 外部温润暖雾轻遮罩（告别压抑脏灰，轻触收起抽屉）
+        // 外部温润奶油暖灰雾遮罩（提亮告别偏冷灰遮罩，轻触收起抽屉）
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to Color(0xFF4A4035).copy(alpha = scrimAlpha * 0.88f),
-                        0.75f to Color(0xFF3E352B).copy(alpha = scrimAlpha),
-                        1.0f to Color(0xFF5A4E40).copy(alpha = scrimAlpha * 0.72f),
+                        0.0f to Color(0xFF9C9082).copy(alpha = scrimAlpha * 0.72f),
+                        0.72f to Color(0xFF8C8072).copy(alpha = scrimAlpha * 0.86f),
+                        1.0f to Color(0xFFB3A798).copy(alpha = scrimAlpha * 0.68f),
                     ),
                 )
                 .clickable(
@@ -323,7 +325,7 @@ fun DarkroomContactSheetDrawer(
                 ),
         )
 
-        // 顶部锚定 Popsa 亮色奶白圆角选片抽屉（#FAF8F5，展开至 80%，状态栏随容器整体弹簧平移）
+        // 顶部锚定细腻磨砂亚克力看片灯箱抽屉（#FCF9F4，展开至 80%）
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -338,7 +340,7 @@ fun DarkroomContactSheetDrawer(
                     onClick = {},
                 ),
         ) {
-            // 1. 离线 3D PBR 烘焙 Popsa 奶白圆角抽屉外壳
+            // 1. 离线 3D PBR 烘焙磨砂亚克力看片灯箱托盘外壳
             Image(
                 painter = painterResource(id = R.drawable.pbr_lightbox_tray),
                 contentDescription = null,
@@ -346,44 +348,39 @@ fun DarkroomContactSheetDrawer(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // 2. 温润纸感轻盈顶栏与 4 列照片网格（底部预留 26dp 让拖拽拉手上移 14dp 完整收进白底抽屉内）
+            // 2. 温润纸感轻盈顶栏与 4 列照片网格（底部预留 24dp 让拖拽拉手完整收进白底抽屉内）
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 26.dp),
+                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 24.dp),
             ) {
-                // 顶栏（使用 Box 确保「全部照片 ▾」绝对水平居中；与下方网格保持 >= 16dp 呼吸间距）
+                // 顶栏（使用 Box 确保「全部照片 ▾」绝对水平居中；左右统一 32dp 轻拟物微凹陶瓷胶囊按钮）
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 16.dp),
                 ) {
-                    // 左侧：与「系统选图」等高（32dp）的轻盈「关闭 / 清除」胶囊
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .height(32.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable {
-                                tactile.haptic(HapticCue.TICK)
-                                if (selectedUris.isNotEmpty()) {
-                                    selectedUris.clear()
-                                } else {
-                                    onDismiss()
-                                }
+                    // 左侧：与右侧「全部照片 ∨ / 系统选图」完全同款的 32dp 轻拟物微凹陶瓷胶囊按钮
+                    PbrPillActionButton(
+                        onClick = {
+                            tactile.haptic(HapticCue.TICK)
+                            if (selectedUris.isNotEmpty()) {
+                                selectedUris.clear()
+                            } else {
+                                onDismiss()
                             }
-                            .padding(horizontal = 10.dp)
-                            .semantics {
-                                contentDescription = if (selectedUris.isNotEmpty()) "清除已选照片" else "关闭选片抽屉"
-                                role = Role.Button
-                            },
+                        },
+                        contentDescription = if (selectedUris.isNotEmpty()) "清除已选照片" else "关闭选片抽屉",
+                        height = 32.dp,
+                        minWidth = 60.dp,
+                        contentPadding = PaddingValues(horizontal = 13.dp),
+                        modifier = Modifier.align(Alignment.CenterStart),
                     ) {
                         Text(
                             text = if (selectedUris.isNotEmpty()) "清除" else "关闭",
                             color = Color(0xFF3A3632),
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
                         )
                     }
@@ -618,13 +615,14 @@ fun DarkroomContactSheetDrawer(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
+                            .fillMaxWidth()
+                            .clipToBounds(),
                     ) {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(4),
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            contentPadding = PaddingValues(bottom = 26.dp),
+                            contentPadding = PaddingValues(bottom = 22.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             items(
@@ -650,17 +648,17 @@ fun DarkroomContactSheetDrawer(
                             }
                         }
 
-                        // 底部 24dp 暖奶白透明→实色渐隐边缘，彻底消灭最后一行缩略图硬截断露残边
+                        // 底部 22dp 暖奶白透明→实色渐隐边缘，确保第 6 行缩略图清晰同时柔和收口
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .height(24.dp)
+                                .height(22.dp)
                                 .background(
                                     Brush.verticalGradient(
-                                        0.0f to Color(0x00F6F3EE),
-                                        0.65f to Color(0xCCF6F3EE),
-                                        1.0f to Color(0xFFF6F3EE),
+                                        0.0f to Color(0x00F5F1EA),
+                                        0.68f to Color(0xCCF5F1EA),
+                                        1.0f to Color(0xFFF5F1EA),
                                     ),
                                 ),
                         )
@@ -722,6 +720,16 @@ fun DarkroomContactSheetDrawer(
                 }
             }
         }
+
+        // 顶部状态栏安全区暖白不透明固定遮罩：保证选片抽屉下拉或滚动时底部缩略图绝不透出至系统时间/信号字下方
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .zIndex(12f)
+                .background(Color(0xFFF6F2EB))
+                .statusBarsPadding(),
+        )
     }
 }
 
