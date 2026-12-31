@@ -159,9 +159,9 @@ object AppAccessibilityLabelSpec {
         return actions
     }
 
-    /** 首页顶部纯几何暗房拉手无障碍语义。 */
+    /** 首页顶部纯几何选片台拉手无障碍语义。 */
     fun galleryTopDarkroomHandleSemantics(): AppAccessibilitySemanticSpec = AppAccessibilitySemanticSpec(
-        contentDescription = "暗房底片库拉手，下拉或双击打开本地底片库",
+        contentDescription = "选片台拉手，下拉或双击打开本地相册",
         stateDescription = "可下拉展开",
         clickActionLabel = ACTION_OPEN_DARKROOM,
     )

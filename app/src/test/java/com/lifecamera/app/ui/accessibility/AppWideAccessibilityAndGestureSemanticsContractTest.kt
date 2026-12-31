@@ -109,7 +109,7 @@ class AppWideAccessibilityAndGestureSemanticsContractTest {
         val anchorWithReturn = AppAccessibilityLabelSpec.galleryHeaderAnchorSemantics("NO.03 · 35MM", canQuickReturn = true)
         val anchorStatic = AppAccessibilityLabelSpec.galleryHeaderAnchorSemantics("", canQuickReturn = false)
 
-        assertTrue(topHandle.contentDescription.contains("暗房底片库"))
+        assertTrue(topHandle.contentDescription.contains("选片台"))
         assertTrue(bottomHandle.contentDescription.contains("相机"))
         assertTrue(anchorWithReturn.contentDescription.contains("像诉"))
         assertTrue(anchorWithReturn.contentDescription.contains("回到最新展品"))

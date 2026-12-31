@@ -54,39 +54,52 @@ object PhysicalAlbumPageShader {
             color += float3(fiber, fiber * 0.96, fiber * 0.88);
             color = mix(color, paperMid, 0.16 * valueNoise(uv * 5.0));
 
-            // 3. 左侧书脊折痕阴影与活页压痕沟（靠近左缘 0.0 .. 0.075）
+            // 3. 左侧书脊折痕阴影与活页压痕沟（靠近左缘 0.0 .. 0.095，立体压槽与平行受光脊线）
             float spineDist = uv.x;
-            float spineCrease = exp(-pow((spineDist - 0.044) / 0.011, 2.0));
-            float spineHighlight = exp(-pow((spineDist - 0.056) / 0.008, 2.0));
-            float spineAmbient = (1.0 - smoothstep(0.0, 0.10, spineDist)) * (0.14 + clamp(uSpineShadow, 0.0, 0.35) * 0.42);
-            color *= (1.0 - spineAmbient - spineCrease * 0.11);
-            color += float3(0.032, 0.028, 0.022) * spineHighlight;
+            float spineCrease = exp(-pow((spineDist - 0.068) / 0.011, 2.0));
+            float spineValley = exp(-pow((spineDist - 0.063) / 0.0055, 2.0));
+            float spineHighlight = exp(-pow((spineDist - 0.080) / 0.0085, 2.0));
+            float spineAmbient = (1.0 - smoothstep(0.0, 0.12, spineDist)) * (0.18 + clamp(uSpineShadow, 0.0, 0.35) * 0.45);
+            color *= (1.0 - spineAmbient - spineCrease * 0.16 - spineValley * 0.10);
+            color += float3(0.044, 0.040, 0.032) * spineHighlight;
 
-            // 4. 左侧 3 枚物理活页装订圆孔凹槽（y = 0.20, 0.50, 0.80）
-            float holeX = 0.023 * res.x;
-            float holeR = clamp(res.x * 0.011, 2.5, 5.2);
+            // 4. 左侧 3 枚压凹金属/冲孔物理活页装订圆孔（y = 0.20, 0.50, 0.80，带深孔壁阴影与纸孔边缘微高光）
+            float holeX = 0.033 * res.x;
+            float holeR = clamp(res.x * 0.0175, 4.5, 9.2);
             for (int idx = 0; idx < 3; idx++) {
                 float hy = (0.20 + float(idx) * 0.30) * res.y;
                 float2 dHole = fragCoord - float2(holeX, hy);
                 float dist = length(dHole);
-                float holeMask = 1.0 - smoothstep(holeR - 0.8, holeR + 0.6, dist);
-                float holeRingShadow = smoothstep(holeR * 0.55, holeR * 1.15, dist) * (1.0 - smoothstep(holeR * 1.15, holeR * 1.85, dist));
-                float holeRimCatch = clamp(dot(normalize(dHole + float2(0.001)), normalize(float2(0.55, 0.75))), 0.0, 1.0);
-                // 孔洞内部桌面深影
-                float3 holeInner = float3(0.76, 0.72, 0.65) - float3(0.08) * clamp(-dHole.y / max(holeR, 1.0), 0.0, 1.0);
+                float2 dirHole = normalize(dHole + float2(0.0001, 0.0001));
+                float holeMask = 1.0 - smoothstep(holeR - 0.85, holeR + 0.65, dist);
+                // 外圈压凹冲孔斜面环与金属/厚纸孔环
+                float grommetMask = smoothstep(holeR * 0.88, holeR * 1.08, dist) * (1.0 - smoothstep(holeR * 1.38, holeR * 1.72, dist));
+                float outerBevelShadow = smoothstep(holeR * 1.25, holeR * 1.65, dist) * (1.0 - smoothstep(holeR * 1.65, holeR * 2.25, dist));
+                float lightCatch = clamp(dot(dirHole, normalize(float2(0.58, 0.81))), -1.0, 1.0);
+                // 孔洞内部深影与左上孔壁压暗 + 右下孔壁微弱桌面漫反光
+                float wallShadow = clamp(dot(dirHole, normalize(float2(-0.62, -0.78))), 0.0, 1.0);
+                float3 holeInner = mix(float3(0.66, 0.62, 0.55), float3(0.46, 0.42, 0.36), smoothstep(0.15, 0.95, dist / max(holeR, 1.0)) * (0.45 + 0.55 * wallShadow));
+                // 压凹金属/冲孔环质感（冷暖哑光金属环 + 方向受光）
+                float3 grommetBase = mix(float3(0.76, 0.72, 0.65), float3(0.95, 0.92, 0.86), clamp(lightCatch * 0.5 + 0.5, 0.0, 1.0));
+                color = mix(color, grommetBase, grommetMask * 0.78);
+                color *= (1.0 - outerBevelShadow * 0.18 * clamp(-lightCatch * 0.5 + 0.5, 0.0, 1.0));
+                color += float3(0.068, 0.064, 0.056) * outerBevelShadow * clamp(lightCatch, 0.0, 1.0);
                 color = mix(color, holeInner, holeMask);
-                color *= (1.0 - holeRingShadow * 0.14 * (1.0 - holeRimCatch));
-                color += float3(0.045, 0.042, 0.036) * holeRingShadow * holeRimCatch;
+                // 孔洞内壁右下受光微亮唇
+                float innerRimLip = exp(-pow((dist - holeR * 0.92) / max(holeR * 0.14, 0.8), 2.0)) * clamp(lightCatch, 0.0, 1.0);
+                color += float3(0.085, 0.080, 0.072) * innerRimLip;
             }
 
-            // 5. 右侧多页叠纸边缘厚度层理（模拟真实厚实体相册内页叠加）
+            // 5. 右侧多页叠纸边缘立体厚度层理（模拟真实厚实体相册多页内页叠加）
             float rightEdgePx = res.x - fragCoord.x;
-            if (rightEdgePx < 8.0) {
-                float stackT = 1.0 - clamp(rightEdgePx / 8.0, 0.0, 1.0);
-                float sheetGrooves = sin(rightEdgePx * 2.8) * 0.5 + 0.5;
-                float3 stackEdgeColor = mix(paperShade, float3(0.84, 0.80, 0.73), stackT * 0.75);
-                stackEdgeColor -= float3(0.035) * (1.0 - sheetGrooves) * stackT;
-                color = mix(color, stackEdgeColor, smoothstep(0.15, 0.85, stackT));
+            if (rightEdgePx < 14.0) {
+                float stackT = 1.0 - clamp(rightEdgePx / 14.0, 0.0, 1.0);
+                float sheetGrooves = sin(rightEdgePx * 2.35) * 0.5 + 0.5;
+                float crispLeafLine = pow(1.0 - sheetGrooves, 2.2);
+                float3 stackEdgeColor = mix(paperShade, float3(0.80, 0.755, 0.685), stackT * 0.84);
+                stackEdgeColor -= float3(0.065, 0.060, 0.052) * crispLeafLine * (0.40 + 0.60 * stackT);
+                stackEdgeColor += float3(0.025, 0.023, 0.019) * sheetGrooves * (1.0 - stackT * 0.5);
+                color = mix(color, stackEdgeColor, smoothstep(0.08, 0.82, stackT));
             }
 
             // 6. 顶部与左侧 1px 切纸亮边，底缘轻微压暗
@@ -126,24 +139,23 @@ object PhysicalAlbumPageShader {
             float2 uv = fragCoord / res;
             float2 tilt = clamp(uTilt, float2(-1.0), float2(1.0));
 
-            // 连续贯穿整页的透明 PP 塑料护膜斜向反光带（随手机倾角与翻页角度丝滑扫过）
-            float sweepShift = tilt.x * 0.24 - tilt.y * 0.12 + clamp(uTurnOffset, -0.6, 0.6) * 0.45;
+            // 连续贯穿整页的透明 PP 塑料护膜极轻柔斜向漫反光带（无生硬白条，随手机倾角与翻页丝滑流转）
+            float sweepShift = tilt.x * 0.22 - tilt.y * 0.11 + clamp(uTurnOffset, -0.6, 0.6) * 0.42;
             float diag = uv.x * 0.72 + uv.y * 0.54 - 0.56 - sweepShift;
 
-            float broadBand = exp(-pow(diag / 0.17, 2.0)) * 0.11;
-            float crispBand = exp(-pow((diag - 0.055) / 0.042, 2.0)) * 0.13;
-            float secondaryBand = exp(-pow((diag + 0.26) / 0.075, 2.0)) * 0.055;
+            float broadBand = exp(-pow(diag / 0.28, 2.0)) * 0.052;
+            float softAccentBand = exp(-pow((diag - 0.09) / 0.11, 2.0)) * 0.032;
 
             // 边缘轻柔收束，避免在纸页外缘出现生硬截断
-            float edgeFadeX = smoothstep(0.0, 0.08, uv.x) * smoothstep(0.0, 0.08, 1.0 - uv.x);
-            float edgeFadeY = smoothstep(0.0, 0.06, uv.y) * smoothstep(0.0, 0.06, 1.0 - uv.y);
-            float sheenAlpha = clamp((broadBand + crispBand + secondaryBand) * edgeFadeX * edgeFadeY, 0.0, 0.24);
+            float edgeFadeX = smoothstep(0.0, 0.10, uv.x) * smoothstep(0.0, 0.10, 1.0 - uv.x);
+            float edgeFadeY = smoothstep(0.0, 0.08, uv.y) * smoothstep(0.0, 0.08, 1.0 - uv.y);
+            float sheenAlpha = clamp((broadBand + softAccentBand) * edgeFadeX * edgeFadeY, 0.0, 0.092);
 
             // 标准 0.018 TPDF 极细抖动防低透明度阶梯色带
             float tpdfA = hash21(floor(fragCoord) + float2(29.0, 53.0));
             float tpdfB = hash21(floor(fragCoord) + float2(83.0, 31.0));
-            float dither = (tpdfA - tpdfB) * (0.018 * 0.14);
-            float outAlpha = clamp(sheenAlpha + dither * step(0.004, sheenAlpha), 0.0, 0.26);
+            float dither = (tpdfA - tpdfB) * (0.018 * 0.10);
+            float outAlpha = clamp(sheenAlpha + dither * step(0.004, sheenAlpha), 0.0, 0.105);
 
             float3 sheenColor = float3(1.00, 0.994, 0.980);
             float3 premulRgb = sheenColor * outAlpha;

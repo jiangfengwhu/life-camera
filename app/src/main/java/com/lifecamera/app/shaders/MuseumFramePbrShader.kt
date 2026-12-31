@@ -107,21 +107,23 @@ object MuseumFramePbrShader {
                 return half4(0.0, 0.0, 0.0, 0.0);
             }
 
-            float2 topFaceHalf = max(halfRes - float2(extrudePx * 0.5, extrudePx * 0.5), float2(2.0, 2.0));
-            float2 topFacePos = p + float2(extrudePx * 0.5, extrudePx * 0.5);
-            float dTopFace = sdRoundBox(topFacePos, topFaceHalf, max(outerRadius - extrudePx * 0.35, 6.0));
+            // 前表面向左上多延伸 1px 确保左上外边缘 100% 落在前表面（杜绝右下侧壁暗棕/偏红细线渗出到左上边）
+            float2 topFaceHalf = max(halfRes - float2(extrudePx * 0.5, extrudePx * 0.5) + float2(1.0, 1.0), float2(2.0, 2.0));
+            float2 topFacePos = p + float2(extrudePx * 0.5 + 1.0, extrudePx * 0.5 + 1.0);
+            float dTopFace = sdRoundBox(topFacePos, topFaceHalf, outerRadius);
             float isTopFace = 1.0 - smoothstep(-0.65, 0.65, dTopFace);
 
             float edgeDist = max(-dTopFace, 0.0);
             float outerEdgeDist = max(-dOuter, 0.0);
             float bevelSpan = clamp(uFrameWidth * 1.15, 7.0, 22.0);
             float bevelT = clamp(edgeDist / bevelSpan, 0.0, 1.0);
-            float2 edgeGrad = sdRoundBoxGrad(topFacePos, topFaceHalf, max(outerRadius - extrudePx * 0.35, 6.0));
+            float2 outerGrad = sdRoundBoxGrad(p, halfRes, outerRadius);
+            float2 edgeGrad = sdRoundBoxGrad(topFacePos, topFaceHalf, outerRadius);
 
-            // 内照片窗位置（与 ArtworkFrameProportions 同步：左右/顶 12dp，底 24dp）
+            // 内照片窗位置（与 ArtworkFrameProportions 同步：拍立得底部经典加宽下巴 44dp，其余 26dp）
             float insetSidePx = unitPx * 12.0;
             float insetTopPx = unitPx * 12.0;
-            float insetBotPx = unitPx * 24.0;
+            float insetBotPx = (uMaterialMode < 0.5) ? (unitPx * 44.0) : (unitPx * 26.0);
             float2 wellCenter = float2(
                 res.x * 0.5 - extrudePx * 0.25,
                 (insetTopPx + (res.y - insetBotPx)) * 0.5 - extrudePx * 0.25
@@ -141,47 +143,45 @@ object MuseumFramePbrShader {
                 // =========================================================================
                 // 0: 重磅奶白棉纸拍立得（Heavy Cotton Polaroid Card）
                 // - 底边与右侧 3.5dp 分层纸边挤出厚度 + 方向光照明
-                // - 顶部/左侧 1px 锐利纸边亮棱
+                // - 顶部/左侧纯白 #FFFFFF 受光切纸棱（零偏红/粉棕脏边）
                 // - 真实棉纸纤维中心差分法线 + 深度压凹照片窗内唇明暗（零假胶带）
                 // =========================================================================
                 float hC = cottonFiberHeight(fragCoord);
                 float hX = cottonFiberHeight(fragCoord + float2(1.25, 0.0));
                 float hY = cottonFiberHeight(fragCoord + float2(0.0, 1.25));
-                float3 paperN = normalize(float3((hC - hX) * 1.45, (hC - hY) * 1.45, 1.0));
+                float3 paperN = normalize(float3((hC - hX) * 1.85, (hC - hY) * 1.85, 1.0));
                 float ndotl = clamp(dot(paperN, lightDir), 0.0, 1.0);
                 float wrapDiff = clamp((dot(paperN, lightDir) + 0.55) / 1.55, 0.0, 1.0);
 
-                // 正面重磅无酸棉纸基底（#FCF9F2 -> #F3ECE0）
+                // 正面重磅无酸棉纸基底（#FCF9F2 -> #F2EBDF）
                 float3 paperTop = float3(0.988, 0.976, 0.949);
-                float3 paperBot = float3(0.953, 0.925, 0.878);
+                float3 paperBot = float3(0.949, 0.922, 0.875);
                 float3 frontRgb = mix(paperTop, paperBot, smoothstep(0.0, 1.0, uv.y) * 0.82);
-                frontRgb *= (0.965 + 0.045 * wrapDiff);
-                frontRgb += float3((hC - 0.5) * 0.022);
+                frontRgb *= (0.958 + 0.052 * wrapDiff);
+                frontRgb += float3((hC - 0.5) * 0.030);
 
-                // 顶部与左侧 1px 锐利纸边亮棱（精确捕捉左上方柔光箱边缘光）
-                float ridgeCatch = clamp(dot(-edgeGrad, lightDir.xy), 0.0, 1.0);
-                float crispRim1px = exp(-pow(edgeDist / 1.15, 2.0));
-                frontRgb = mix(frontRgb, float3(1.0, 0.996, 0.988), crispRim1px * (0.28 + 0.68 * ridgeCatch));
+                // 顶部与左侧纯白 #FFFFFF 受光切纸亮棱（严格基于外轮廓 outerEdgeDist 捕获左上方柔光箱）
+                float ridgeCatch = clamp(dot(-outerGrad, lightDir.xy), 0.0, 1.0);
+                float crispRim1px = exp(-pow(outerEdgeDist / 1.25, 2.0));
+                frontRgb = mix(frontRgb, float3(1.0, 1.0, 1.0), crispRim1px * (0.24 + 0.74 * ridgeCatch));
 
                 // 照片窗深度压凹槽（Debossed Photo Well）外唇过渡斜坡：左上受压阴面、右下内唇捕光
-                float wellLipBand = smoothstep(unitPx * 3.8, 0.0, max(dWell, 0.0)) * step(-0.5, dWell);
+                float wellLipBand = smoothstep(unitPx * 4.0, 0.0, max(dWell, 0.0)) * step(-0.5, dWell);
                 float wellLightDot = dot(wellGrad, lightDir.xy);
-                // 左上唇边微暗坡面 + 右下唇边捕获高光
                 float debossShade = clamp(-wellLightDot, 0.0, 1.0) * wellLipBand;
                 float debossHighlight = clamp(wellLightDot, 0.0, 1.0) * wellLipBand;
-                frontRgb *= (1.0 - debossShade * 0.14);
-                frontRgb += float3(0.055, 0.050, 0.042) * debossHighlight;
+                frontRgb *= (1.0 - debossShade * 0.16);
+                frontRgb += float3(0.058, 0.054, 0.046) * debossHighlight;
 
-                // 底边与右侧 3.5dp 真实分层棉纸挤出厚度立面（带微细纸层叠纹受光）
-                float2 sideWallDir = sdRoundBoxGrad(p, halfRes, outerRadius);
-                float sideNdotL = clamp(dot(normalize(float3(sideWallDir * 0.88, 0.45)), lightDir), 0.0, 1.0);
-                float plyStriation = 0.5 + 0.5 * sin(outerEdgeDist * 2.4 + (hC - 0.5) * 2.2);
-                float3 paperEdgeDark = float3(0.765, 0.728, 0.668);
-                float3 paperEdgeLit  = float3(0.875, 0.844, 0.790);
-                float3 sideRgb = mix(paperEdgeDark, paperEdgeLit, sideNdotL * 0.75 + plyStriation * 0.18);
+                // 底边与右侧 3.5dp 真实分层棉纸挤出厚度立面（带清晰纸层叠纹与立体明暗对比）
+                float sideNdotL = clamp(dot(normalize(float3(outerGrad * 0.88, 0.45)), lightDir), 0.0, 1.0);
+                float plyStriation = 0.5 + 0.5 * sin(outerEdgeDist * 2.8 + (hC - 0.5) * 2.4);
+                float3 paperEdgeDark = float3(0.715, 0.675, 0.612);
+                float3 paperEdgeLit  = float3(0.848, 0.814, 0.758);
+                float3 sideRgb = mix(paperEdgeDark, paperEdgeLit, sideNdotL * 0.72 + plyStriation * 0.22);
                 // 纸边底角自然接触微暗
-                float cornerDepth = smoothstep(0.35, 1.0, uv.y) * smoothstep(0.35, 1.0, uv.x);
-                sideRgb *= (1.0 - cornerDepth * 0.10);
+                float cornerDepth = smoothstep(0.32, 1.0, uv.y) * smoothstep(0.32, 1.0, uv.x);
+                sideRgb *= (1.0 - cornerDepth * 0.14);
 
                 outRgb = mix(sideRgb, frontRgb, isTopFace);
             } else if (uMaterialMode < 1.5) {

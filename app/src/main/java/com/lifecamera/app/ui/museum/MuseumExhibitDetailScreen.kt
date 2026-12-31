@@ -61,8 +61,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -1437,12 +1440,57 @@ fun MuseumExhibitDetailScreen(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    // 照片与手账画布严格同框等比缩放，保证归一化矢量坐标 100% 精准贴合照片，呈现实体厚相纸悬浮观感
-                    val frontCardShape = RoundedCornerShape(if (isLoupeZoomed) 0.dp else 18.dp)
-                    val innerPhotoShape = RoundedCornerShape(if (isLoupeZoomed) 0.dp else 14.dp)
+                    // 照片与手账画布严格同框等比缩放，保证归一化矢量坐标 100% 精准贴合照片，呈现实体厚相纸/画框悬浮观感
+                    val frontFrameStyle = currentMatTheme.frameStyle
+                    val cardPadSideDp = if (isLoupeZoomed) 0f else 10f
+                    val cardPadTopDp = if (isLoupeZoomed) 0f else 10f
+                    val cardPadBottomDp = when {
+                        isLoupeZoomed -> 0f
+                        frontFrameStyle == MuseumFrameStyle.WALNUT -> 28f
+                        else -> 14f
+                    }
+                    val stagePhotoWidthDp: Float
+                    val stagePhotoHeightDp: Float
+                    if (isLoupeZoomed) {
+                        stagePhotoWidthDp = fittedWidthDp
+                        stagePhotoHeightDp = fittedHeightDp
+                    } else {
+                        val availInnerW = (viewportWidthDp - safeArea.startDp - safeArea.endDp - 32f - cardPadSideDp * 2f)
+                            .coerceAtLeast(120f)
+                        val availInnerH = (viewportHeightDp - safeArea.topDp - safeArea.bottomDp - 52f - cardPadTopDp - cardPadBottomDp)
+                            .coerceAtLeast(120f)
+                        val availAspect = availInnerW / availInnerH
+                        if (safePhotoAspect > availAspect) {
+                            stagePhotoWidthDp = availInnerW
+                            stagePhotoHeightDp = (availInnerW / safePhotoAspect).coerceAtLeast(1f)
+                        } else {
+                            stagePhotoHeightDp = availInnerH
+                            stagePhotoWidthDp = (availInnerH * safePhotoAspect).coerceAtLeast(1f)
+                        }
+                    }
+                    val outerCardWidthDp = stagePhotoWidthDp + cardPadSideDp * 2f
+                    val outerCardHeightDp = stagePhotoHeightDp + cardPadTopDp + cardPadBottomDp
+                    val frontCardShape = RoundedCornerShape(if (isLoupeZoomed) 0.dp else 20.dp)
+                    val innerPhotoShape = RoundedCornerShape(if (isLoupeZoomed) 0.dp else 13.dp)
+                    val cardSideWallColor = when (frontFrameStyle) {
+                        MuseumFrameStyle.WALNUT -> Color(0xFFD5CBB7)
+                        MuseumFrameStyle.MATTE_EBONY -> Color(0xFF98A9BE)
+                        MuseumFrameStyle.BRUSHED_BRONZE -> Color(0xFFD9C7B1)
+                    }
+                    val cardSurfaceColors = when (frontFrameStyle) {
+                        MuseumFrameStyle.WALNUT -> listOf(Color(0xFFFCF9F2), Color(0xFFF7F1E5), Color(0xFFF1E9DA))
+                        MuseumFrameStyle.MATTE_EBONY -> listOf(Color(0xFFF4F8FC), Color(0xFFEAF1F8), Color(0xFFE1EAF4))
+                        MuseumFrameStyle.BRUSHED_BRONZE -> listOf(Color(0xFFFDF9F1), Color(0xFFF6EDE0), Color(0xFFEDE1CE))
+                    }
+                    val cardBottomRightRim = when (frontFrameStyle) {
+                        MuseumFrameStyle.WALNUT -> Color(0xFFB7A994).copy(alpha = 0.78f)
+                        MuseumFrameStyle.MATTE_EBONY -> Color(0xFF7B8FA8).copy(alpha = 0.64f)
+                        MuseumFrameStyle.BRUSHED_BRONZE -> Color(0xFFC2AA90).copy(alpha = 0.72f)
+                    }
+
                     Box(
                         modifier = Modifier
-                            .size(width = fittedWidthDp.dp, height = fittedHeightDp.dp)
+                            .size(width = outerCardWidthDp.dp, height = outerCardHeightDp.dp)
                             .then(sharedPhotoModifier)
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin.Center
@@ -1456,111 +1504,169 @@ fun MuseumExhibitDetailScreen(
                                     Modifier
                                 } else {
                                     Modifier
-                                        .shadow(
-                                            elevation = 16.dp,
-                                            shape = frontCardShape,
-                                            ambientColor = Color(0xFF6B5D4D).copy(alpha = 0.24f),
-                                            spotColor = Color(0xFF5D5041).copy(alpha = 0.30f),
-                                        )
+                                        .drawBehind {
+                                            val w = size.width
+                                            val h = size.height
+                                            val corner = CornerRadius(20.dp.toPx(), 20.dp.toPx())
+                                            // 1. 摄影棚桌面柔和主投影
+                                            drawRoundRect(
+                                                color = Color(0xFF473B2D).copy(alpha = 0.16f),
+                                                topLeft = Offset(5.dp.toPx(), 14.dp.toPx()),
+                                                size = Size(w + 2.dp.toPx(), h + 4.dp.toPx()),
+                                                cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
+                                            )
+                                            // 2. 紧贴卡片底缘的接触影 AO
+                                            drawRoundRect(
+                                                color = Color(0xFF2B231A).copy(alpha = 0.18f),
+                                                topLeft = Offset(1.5.dp.toPx(), 3.8.dp.toPx()),
+                                                size = Size(w, h),
+                                                cornerRadius = corner,
+                                            )
+                                            // 3. 4dp 真实 3D 实体纸边/框体挤出厚度
+                                            val ext = 4.dp.toPx()
+                                            drawRoundRect(
+                                                color = cardSideWallColor,
+                                                topLeft = Offset(ext, ext),
+                                                size = Size(w - ext * 0.35f, h - ext * 0.35f),
+                                                cornerRadius = corner,
+                                            )
+                                        }
                                         .clip(frontCardShape)
-                                        .background(
-                                            Brush.linearGradient(
-                                                colors = listOf(
-                                                    Color(0xFFFFFEFB),
-                                                    Color(0xFFFAF5EC),
-                                                    Color(0xFFF3ECE0),
+                                        .background(Brush.linearGradient(colors = cardSurfaceColors))
+                                        .drawBehind {
+                                            val w = size.width
+                                            val h = size.height
+                                            val corner = CornerRadius(20.dp.toPx(), 20.dp.toPx())
+                                            // 左上纯白 #FFFFFF 受光切纸亮棱 + 右下实体微暗收口
+                                            drawRoundRect(
+                                                brush = Brush.linearGradient(
+                                                    colors = listOf(
+                                                        Color.White.copy(alpha = 0.96f),
+                                                        Color.Transparent,
+                                                        cardBottomRightRim,
+                                                    ),
+                                                    start = Offset.Zero,
+                                                    end = Offset(w, h),
                                                 ),
-                                            ),
+                                                cornerRadius = corner,
+                                                style = Stroke(width = 1.25.dp.toPx()),
+                                            )
+                                        }
+                                        .padding(
+                                            start = cardPadSideDp.dp,
+                                            end = cardPadSideDp.dp,
+                                            top = cardPadTopDp.dp,
+                                            bottom = cardPadBottomDp.dp,
                                         )
-                                        .border(
-                                            width = 1.4.dp,
-                                            brush = Brush.linearGradient(
-                                                colors = listOf(
-                                                    Color(0xFFFFFFFF).copy(alpha = 0.96f),
-                                                    XiangsuChicPalette.CreamBorder.copy(alpha = 0.72f),
-                                                    Color(0xFFC5B8A5).copy(alpha = 0.80f),
-                                                ),
-                                            ),
-                                            shape = frontCardShape,
-                                        )
-                                        .padding(4.dp)
                                 },
-                            )
-                            .clip(innerPhotoShape),
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        AsyncImage(
-                            model = imageRequest,
-                            contentDescription = record.title.ifBlank { "全屏展品照片" },
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        // 内嵌照片凹槽（精确锁定 safePhotoAspect，保证手账画布归一化坐标零偏移）
+                        Box(
+                            modifier = Modifier
+                                .size(width = stagePhotoWidthDp.dp, height = stagePhotoHeightDp.dp)
+                                .then(
+                                    if (isLoupeZoomed) {
+                                        Modifier
+                                    } else {
+                                        Modifier.drawBehind {
+                                            val pad = 1.1.dp.toPx()
+                                            val cr = 14.dp.toPx()
+                                            drawRoundRect(
+                                                brush = Brush.linearGradient(
+                                                    colors = listOf(
+                                                        Color(0xFF968773).copy(alpha = 0.54f),
+                                                        Color(0xFFD5C8B5).copy(alpha = 0.22f),
+                                                        Color.White.copy(alpha = 0.88f),
+                                                    ),
+                                                    start = Offset(-pad, -pad),
+                                                    end = Offset(size.width + pad, size.height + pad),
+                                                ),
+                                                topLeft = Offset(-pad, -pad),
+                                                size = Size(size.width + pad * 2f, size.height + pad * 2f),
+                                                cornerRadius = CornerRadius(cr, cr),
+                                                style = Stroke(width = 1.25.dp.toPx()),
+                                            )
+                                        }
+                                    },
+                                )
+                                .clip(innerPhotoShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AsyncImage(
+                                model = imageRequest,
+                                contentDescription = record.title.ifBlank { "全屏展品照片" },
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(),
+                            )
 
-                        PaperJournalCanvasOverlay(
-                            strokes = committedStrokes,
-                            activeTool = journalUiState.activeTool,
-                            activeInkColorArgb = journalUiState.activeInk.argb,
-                            isDrawingEnabled = journalUiState.isTrayExpanded &&
-                                !journalUiState.isInfoDrawerOpen &&
-                                !isMetadataPillExpanded &&
-                                journalUiState.editingTextNoteId == null,
-                            onStrokeCommitted = { newStroke ->
-                                committedStrokes = undoStack.pushStroke(newStroke)
-                                dirtyRevision++
-                            },
-                            stickers = committedStickers,
-                            textNotes = committedTextNotes,
-                            defaultDateLabel = defaultStampDate,
-                            selectedLayerId = journalUiState.selectedLayerId,
-                            onSelectLayer = { layerId ->
-                                journalUiState = journalUiState.selectLayer(layerId)
-                            },
-                            onStickerTransformCommitted = { updatedSticker ->
-                                applyCanvasSnapshot(undoStack.updateSticker(updatedSticker))
-                            },
-                            onTextNoteTransformCommitted = { updatedNote ->
-                                applyCanvasSnapshot(undoStack.updateTextNote(updatedNote))
-                            },
-                            onRequestEditTextNote = { note ->
-                                tactile.haptic(HapticCue.TICK)
-                                journalUiState = journalUiState.setEditingTextNote(note.id)
-                            },
-                            onDeleteSelectedLayer = { layerId ->
-                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK, volume = 0.65f)
-                                val nextSnapshot = if (committedStickers.any { it.id == layerId }) {
-                                    undoStack.removeSticker(layerId)
-                                } else {
-                                    undoStack.removeTextNote(layerId)
-                                }
-                                applyCanvasSnapshot(nextSnapshot)
-                                journalUiState = journalUiState.selectLayer(null)
-                            },
-                            canvasScale = loupeScale.value,
-                            canUndo = undoStack.canUndo,
-                            canRedo = undoStack.canRedo,
-                            undoDepth = undoStack.undoDepth,
-                            redoDepth = undoStack.redoDepth,
-                            onRewindUndo = {
-                                if (undoStack.canUndo) {
-                                    applyCanvasSnapshot(undoStack.undoSnapshot())
+                            PaperJournalCanvasOverlay(
+                                strokes = committedStrokes,
+                                activeTool = journalUiState.activeTool,
+                                activeInkColorArgb = journalUiState.activeInk.argb,
+                                isDrawingEnabled = journalUiState.isTrayExpanded &&
+                                    !journalUiState.isInfoDrawerOpen &&
+                                    !isMetadataPillExpanded &&
+                                    journalUiState.editingTextNoteId == null,
+                                onStrokeCommitted = { newStroke ->
+                                    committedStrokes = undoStack.pushStroke(newStroke)
+                                    dirtyRevision++
+                                },
+                                stickers = committedStickers,
+                                textNotes = committedTextNotes,
+                                defaultDateLabel = defaultStampDate,
+                                selectedLayerId = journalUiState.selectedLayerId,
+                                onSelectLayer = { layerId ->
+                                    journalUiState = journalUiState.selectLayer(layerId)
+                                },
+                                onStickerTransformCommitted = { updatedSticker ->
+                                    applyCanvasSnapshot(undoStack.updateSticker(updatedSticker))
+                                },
+                                onTextNoteTransformCommitted = { updatedNote ->
+                                    applyCanvasSnapshot(undoStack.updateTextNote(updatedNote))
+                                },
+                                onRequestEditTextNote = { note ->
+                                    tactile.haptic(HapticCue.TICK)
+                                    journalUiState = journalUiState.setEditingTextNote(note.id)
+                                },
+                                onDeleteSelectedLayer = { layerId ->
+                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK, volume = 0.65f)
+                                    val nextSnapshot = if (committedStickers.any { it.id == layerId }) {
+                                        undoStack.removeSticker(layerId)
+                                    } else {
+                                        undoStack.removeTextNote(layerId)
+                                    }
+                                    applyCanvasSnapshot(nextSnapshot)
                                     journalUiState = journalUiState.selectLayer(null)
-                                    tactile.playPaperJournalCue(PaperTactileCue.REWIND_STEP, craftRenderBudget.tier)
-                                }
-                            },
-                            onRewindRedo = {
-                                if (undoStack.canRedo) {
-                                    applyCanvasSnapshot(undoStack.redoSnapshot())
-                                    journalUiState = journalUiState.selectLayer(null)
-                                    tactile.playPaperJournalCue(PaperTactileCue.REWIND_STEP, craftRenderBudget.tier)
-                                }
-                            },
-                            onRewindActiveChanged = { active ->
-                                isRewindActive = active
-                            },
-                            strokeWeightPreset = journalUiState.strokeWeightPreset,
-                            renderTier = craftRenderBudget.tier,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                                },
+                                canvasScale = loupeScale.value,
+                                canUndo = undoStack.canUndo,
+                                canRedo = undoStack.canRedo,
+                                undoDepth = undoStack.undoDepth,
+                                redoDepth = undoStack.redoDepth,
+                                onRewindUndo = {
+                                    if (undoStack.canUndo) {
+                                        applyCanvasSnapshot(undoStack.undoSnapshot())
+                                        journalUiState = journalUiState.selectLayer(null)
+                                        tactile.playPaperJournalCue(PaperTactileCue.REWIND_STEP, craftRenderBudget.tier)
+                                    }
+                                },
+                                onRewindRedo = {
+                                    if (undoStack.canRedo) {
+                                        applyCanvasSnapshot(undoStack.redoSnapshot())
+                                        journalUiState = journalUiState.selectLayer(null)
+                                        tactile.playPaperJournalCue(PaperTactileCue.REWIND_STEP, craftRenderBudget.tier)
+                                    }
+                                },
+                                onRewindActiveChanged = { active ->
+                                    isRewindActive = active
+                                },
+                                strokeWeightPreset = journalUiState.strokeWeightPreset,
+                                renderTier = craftRenderBudget.tier,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
 
                     // 正面右下角极克制「折角翻面」提示（仅在未展开旧版手账工具栏且未缩放时呈现）

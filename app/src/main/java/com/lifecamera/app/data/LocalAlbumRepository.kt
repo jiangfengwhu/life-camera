@@ -219,7 +219,7 @@ object ContactSheetContract {
 
     fun formatFramesLabel(count: Int): String {
         val safeCount = count.coerceAtLeast(0)
-        return if (safeCount == 1) "1 FRAME" else "$safeCount FRAMES"
+        return "$safeCount 张"
     }
 
     fun groupByDate(photos: List<LocalAlbumPhoto>): List<ContactSheetDateGroup> {

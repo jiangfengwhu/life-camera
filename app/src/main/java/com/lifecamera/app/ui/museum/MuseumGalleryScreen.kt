@@ -1076,8 +1076,8 @@ fun MuseumGalleryScreen(
                                 slotNaturalDimensions,
                                 slotFallbackAspect,
                             ) {
-                                // 画框下方彻底零文字，仅预留 10.dp 呼吸间距与 12.dp 极克制非文字稀有度微光点，释放博物馆画框舒展构图空间
-                                val belowFrameReserveDp = PhotoRarity.FRAME_BOTTOM_DOT_OFFSET_DP + 16f
+                                // 首页单卡下方彻底零悬浮微光点与零文字，仅留克制呼吸间距让重磅相卡安静落在台面中央
+                                val belowFrameReserveDp = 8f
                                 val maxStageFrameWidthDp = (
                                     viewportWidthDp * when (slotLayout.sizeTier) {
                                         ViewportSizeTier.COMPACT -> 0.80f
@@ -1121,7 +1121,6 @@ fun MuseumGalleryScreen(
                             val dimAlpha = depthSpec.dimAlpha
                             val z = PhotoDeckPhysics.computeZIndex(delta)
                             val cardEdgeAlpha = depthSpec.edgeAlpha
-                            val rarityDotAlpha = (1f - absDelta * 1.15f).coerceIn(0f, 1f)
                             val isDeveloping = record.id == developingRecordId && !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)
                             val isCenterSlot = slotIndex == centerSlot && absDelta < 0.28f
                             val slotOffsetInt = slotIndex - centerSlot
@@ -1310,14 +1309,6 @@ fun MuseumGalleryScreen(
                                         developProgressProvider = if (isDeveloping) developProgressProvider else oneFloatProvider,
                                     )
                                 }
-
-                                // 画框外底边正下方 10.dp 居中仅保留非文字 7 级稀有度极微小光点（零文字、零铭牌、零显影文字胶囊）
-                                Spacer(modifier = Modifier.height(PhotoRarity.FRAME_BOTTOM_DOT_OFFSET_DP.dp))
-                                PhotoRarityMicroDot(
-                                    rating = record.rating,
-                                    timeSecondsProvider = if (isCenterSlot) timeSecondsProvider else zeroFloatProvider,
-                                    modifier = Modifier.graphicsLayer { alpha = rarityDotAlpha },
-                                )
                             }
                         }
                     }

@@ -161,4 +161,34 @@ class HomeAlbumGridAndSkeuomorphicCraftContractTest {
         assertFalse("详情页背面严禁保留齿孔邮票框", postcardSrc.contains("PerforatedPostageStamp"))
         assertTrue("详情页背面必须接入 TP-7 阳极铝语音着色器", postcardSrc.contains("Tp7VoiceDeckShader"))
     }
+
+    @Test
+    fun siegeRound2_pixelPolishEnforcesDrawerStatusBarSafetyLocalizationAndCleanPolaroidCard() {
+        val drawerSrc = resolveProjectFile("app/src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
+        assertTrue(
+            "顶部下拉选片台标题栏必须显式应用 statusBarsPadding() 防止撞击状态栏",
+            drawerSrc.contains(".statusBarsPadding()"),
+        )
+        assertTrue(
+            "顶部下拉选片台必须使用动态高度 layout 锚定 y=0，严禁半展开时把标题栏顶出屏幕",
+            drawerSrc.contains(".layout { measurable, constraints ->"),
+        )
+
+        val localAlbumSrc = resolveProjectFile("app/src/main/java/com/lifecamera/app/data/LocalAlbumRepository.kt").readText()
+        assertFalse("选片台日期分组计数严禁残留英文 FRAMES", localAlbumSrc.contains("\"1 FRAME\""))
+        assertTrue("选片台日期分组计数必须中文化为 张", localAlbumSrc.contains("\"\$safeCount 张\""))
+
+        val postcardSrc = resolveProjectFile("app/src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt").readText()
+        assertTrue("详情页背面语音模块必须展示品牌蚀刻「像诉 · VOICE」", postcardSrc.contains("\"像诉 · VOICE\""))
+        assertFalse("详情页背面语音模块严禁残留硬编码英文 TP-7 VOICE", postcardSrc.contains("\"TP-7 VOICE\""))
+        assertTrue("详情页背面语音状态必须中文化为「待机」", postcardSrc.contains("\"待机\""))
+        assertTrue("详情页背面必须使用 BoxWithConstraints 按整卡高度均衡排版消除底部大空白", postcardSrc.contains("BoxWithConstraints"))
+
+        val gallerySrc = resolveProjectFile("app/src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+        assertFalse("首页单卡阴影正下方严禁悬浮孤立的 PhotoRarityMicroDot", gallerySrc.contains("PhotoRarityMicroDot("))
+
+        val artworkFrameSrc = resolveProjectFile("app/src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
+        assertTrue("拍立得单卡必须加宽经典底部下巴留白", artworkFrameSrc.contains("POLAROID_EXTRA_CHIN_DP"))
+        assertFalse("实体相卡外圈严禁叠加彩色稀有度描边导致左上角红棕脏边", artworkFrameSrc.contains("resolvedRarity?.innerLinerWidthDp"))
+    }
 }

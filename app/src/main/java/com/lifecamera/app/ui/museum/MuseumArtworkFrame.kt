@@ -120,7 +120,8 @@ object ArtworkFrameProportions {
     const val BRASS_FILLET_DP: Float = 0.0f
     const val MAT_SIDE_DP: Float = 4.0f
     const val MAT_TOP_DP: Float = 4.0f
-    const val MAT_BOTTOM_DP: Float = 16.0f
+    const val MAT_BOTTOM_DP: Float = 18.0f
+    const val POLAROID_EXTRA_CHIN_DP: Float = 18.0f
     const val BEVEL_DP: Float = 0.0f
     const val INNER_APERTURE_CORNER_DP: Float = 14.0f
 
@@ -338,9 +339,14 @@ fun MuseumArtworkFrame(
     val matBottomDp = ArtworkFrameProportions.MAT_BOTTOM_DP.dp
     val bevelDp = ArtworkFrameProportions.BEVEL_DP.dp
 
+    val polaroidExtraChinDp = if (frameStyle == MuseumFrameStyle.WALNUT) {
+        ArtworkFrameProportions.POLAROID_EXTRA_CHIN_DP.dp
+    } else {
+        0.dp
+    }
     val innerInsetSide = outerFrameDp + brassFilletDp + matSideDp + bevelDp
     val innerInsetTop = outerFrameDp + brassFilletDp + matTopDp + bevelDp
-    val innerInsetBottom = outerFrameDp + brassFilletDp + matBottomDp + bevelDp
+    val innerInsetBottom = outerFrameDp + brassFilletDp + matBottomDp + bevelDp + polaroidExtraChinDp
 
     // 单一外层画框容器共享元素物理弹簧修饰符（由 SharedElementTransitionContract 统一键与无过冲物理弹簧，消除双层抖动与闪烁）
     val frameSharedModifier = if (record != null && sharedTransitionScope != null && animatedVisibilityScope != null) {
@@ -798,14 +804,14 @@ fun MuseumArtworkFrame(
                 )
             }
 
-            // 2. 顶部与左侧 1px 精密物理切边高光 + 右下实体微暗收口
+            // 2. 顶部与左侧 1px 纯白受光切边高光 + 右下实体微暗收口（杜绝一切彩色/偏红细线外描边）
             val topLeftHighlightColor = when (frameStyle) {
-                MuseumFrameStyle.WALNUT -> Color(0xFFFFFFFF).copy(alpha = 0.86f)
-                MuseumFrameStyle.MATTE_EBONY -> Color(0xFFFFFFFF).copy(alpha = 0.94f)
-                MuseumFrameStyle.BRUSHED_BRONZE -> Color(0xFFFFFEF9).copy(alpha = 0.90f)
+                MuseumFrameStyle.WALNUT -> Color(0xFFFFFFFF).copy(alpha = 0.94f)
+                MuseumFrameStyle.MATTE_EBONY -> Color(0xFFFFFFFF).copy(alpha = 0.96f)
+                MuseumFrameStyle.BRUSHED_BRONZE -> Color(0xFFFFFEF9).copy(alpha = 0.92f)
             }
             val bottomRightRimColor = when (frameStyle) {
-                MuseumFrameStyle.WALNUT -> Color(0xFFBEB09B).copy(alpha = 0.72f)
+                MuseumFrameStyle.WALNUT -> Color(0xFFB3A48D).copy(alpha = 0.78f)
                 MuseumFrameStyle.MATTE_EBONY -> Color(0xFF7B8CA4).copy(alpha = 0.56f)
                 MuseumFrameStyle.BRUSHED_BRONZE -> Color(0xFFC5AB90).copy(alpha = 0.68f)
             }
@@ -853,27 +859,7 @@ fun MuseumArtworkFrame(
                 cornerRadius = CornerRadius(innerCornerPx + debossPad, innerCornerPx + debossPad),
                 style = Stroke(width = 1.25.dp.toPx()),
             )
-
-            // 4. 稀有度微光外圈（仅高级..神话生效，适配 22.dp 大圆角画卡）
-            val linerWidthDp = resolvedRarity?.innerLinerWidthDp ?: 0f
-            if (linerWidthDp > 0.05f && animatedRarityLinerAlpha > 0.01f) {
-                val strokePx = linerWidthDp.dp.toPx()
-                val linerBrush = Brush.linearGradient(
-                    colors = listOf(
-                        animatedRarityPrimary.copy(alpha = animatedRarityLinerAlpha * 0.72f),
-                        animatedRaritySecondary.copy(alpha = animatedRarityLinerAlpha * 0.65f),
-                    ),
-                    start = Offset(0f, 0f),
-                    end = Offset(w, h),
-                )
-                drawRoundRect(
-                    brush = linerBrush,
-                    topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
-                    size = Size((w - strokePx).coerceAtLeast(1f), (h - strokePx).coerceAtLeast(1f)),
-                    cornerRadius = outerCorner,
-                    style = Stroke(width = strokePx),
-                )
-            }
+            // 严禁在实体相卡外圈叠加彩色稀有度描边（避免拍立得左上角出现偏红/粉棕色脏边）
         }
 
         // === 层 6：内窗实拍照片 / 亚麻空画布 + 真实卡纸内窗投射影 + 防眩光博物馆光学玻璃覆膜 ===

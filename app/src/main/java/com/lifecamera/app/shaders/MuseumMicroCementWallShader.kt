@@ -59,14 +59,14 @@ object MuseumMicroCementWallShader {
     /** 展墙水平滑动视差归一化上限。 */
     const val MAX_SWIPE_OFFSET: Float = 1.0f
 
-    /** API 33 以下或异常回退时的摄影棚温润石膏桌面暗部基色（#ECE5D8）。 */
-    val FALLBACK_WALL_CORNER_COLOR: Color = Color(0xFFECE5D8)
+    /** API 33 以下或异常回退时的摄影棚温润石膏桌面右下软阴影基色（#E4DCD0）。 */
+    val FALLBACK_WALL_CORNER_COLOR: Color = Color(0xFFE4DCD0)
 
-    /** API 33 以下或异常回退时的摄影棚温润石膏桌面中调基色（#F2ECE1）。 */
-    val FALLBACK_WALL_MID_COLOR: Color = Color(0xFFF2ECE1)
+    /** API 33 以下或异常回退时的摄影棚温润石膏桌面中调基色（#F1EAE0）。 */
+    val FALLBACK_WALL_MID_COLOR: Color = Color(0xFFF1EAE0)
 
-    /** API 33 以下或异常回退时的摄影棚斜向柔光区奶白基色（#F7F3EB）。 */
-    val FALLBACK_WALL_LIT_COLOR: Color = Color(0xFFF7F3EB)
+    /** API 33 以下或异常回退时的摄影棚左上自然窗光暖白基色（#FCF9F2）。 */
+    val FALLBACK_WALL_LIT_COLOR: Color = Color(0xFFFCF9F2)
 
     @Language("AGSL")
     const val SOURCE: String = """
@@ -329,48 +329,48 @@ object MuseumMicroCementWallShader {
                 1.0
             ));
 
-            // 极细腻石膏画布/重磅棉纸微纤维起伏
-            float paperFiberGrain = (mineral.x - 0.5) * 0.0115 * roughnessGain;
-            float plasterUndulation = (meso.x - 0.5) * 0.0080 * roughnessGain;
-            float softCloud = clamp(plaster.x * 0.55 + (hC - 0.12) * 0.22, 0.0, 1.0);
+            // 极细腻石膏画布/细密棉麻微纤维起伏（杜绝惨白纯色背景感）
+            float paperFiberGrain = (mineral.x - 0.5) * 0.0165 * roughnessGain;
+            float plasterUndulation = (meso.x - 0.5) * 0.0125 * roughnessGain;
+            float softCloud = clamp(plaster.x * 0.58 + (hC - 0.12) * 0.24, 0.0, 1.0);
 
-            // 2. 摄影棚自然日光石膏画布桌面底色（#F7F3EB -> #F2ECE1 -> #ECE5D8）
-            float3 vanillaTop = float3(0.9686, 0.9529, 0.9216);   // #F7F3EB
-            float3 vanillaMid = float3(0.9490, 0.9255, 0.8824);   // #F2ECE1
-            float3 vanillaBot = float3(0.9255, 0.8980, 0.8471);   // #ECE5D8
+            // 2. 摄影棚自然日光石膏画布桌面底色（左上受光 #FCF9F2 -> 中调 #F1EAE0 -> 右下软影 #E4DCD0）
+            float3 vanillaTop = float3(0.9882, 0.9765, 0.9490);   // #FCF9F2
+            float3 vanillaMid = float3(0.9451, 0.9176, 0.8784);   // #F1EAE0
+            float3 vanillaBot = float3(0.8941, 0.8627, 0.8157);   // #E4DCD0
 
-            float diagFalloff = clamp(uv.x * 0.42 + uv.y * 0.68, 0.0, 1.0);
+            float diagFalloff = clamp(uv.x * 0.44 + uv.y * 0.64, 0.0, 1.0);
             float verticalGrad = smoothstep(0.0, 1.0, diagFalloff);
-            float3 wallAlbedo = mix(vanillaTop, vanillaBot, verticalGrad * 0.94);
-            wallAlbedo = mix(wallAlbedo, vanillaMid, smoothstep(0.24, 0.82, softCloud) * 0.24);
+            float3 wallAlbedo = mix(vanillaTop, vanillaBot, verticalGrad * 0.96);
+            wallAlbedo = mix(wallAlbedo, vanillaMid, smoothstep(0.22, 0.80, softCloud) * 0.28);
             wallAlbedo += float3(paperFiberGrain + plasterUndulation);
 
-            // 3. 左上角摄影棚柔光箱 + 极柔和斜向百叶窗自然天光衰减（非廉价硬光斑，真实物理桌面光场）
+            // 3. 左上角摄影棚柔光箱 + 极柔和斜向百叶窗自然天光衰减（真实物理桌面光场纵深）
             float focusSpread = clamp(uFocusSpreadScale, 0.88, 1.22);
             float focusY = clamp(uFocusCenterY, 0.40, 0.54);
-            float2 windowCenter = float2(0.24 + tilt.x * 0.036 - swipe * 0.022, 0.18 + tilt.y * 0.022);
-            float2 windowVec = (uv - windowCenter) * float2(1.0 / (0.86 * focusSpread), 1.0 / 0.74);
-            float windowBloom = exp(-dot(windowVec, windowVec) * 1.08);
+            float2 windowCenter = float2(0.20 + tilt.x * 0.038 - swipe * 0.022, 0.15 + tilt.y * 0.024);
+            float2 windowVec = (uv - windowCenter) * float2(1.0 / (0.82 * focusSpread), 1.0 / (0.70));
+            float windowBloom = exp(-dot(windowVec, windowVec) * 1.12);
 
             // 极柔和斜向百叶窗明暗余韵（大跨度柔边正弦调制，烘托真实日光桌面景深）
             float blindAxis = (uv.x * 0.62 + uv.y * 0.78) * 10.5 - tilt.x * 0.18;
             float blindSoftWave = 0.5 + 0.5 * sin(blindAxis);
-            float blindAtten = exp(-length((uv - float2(0.28, 0.26)) * float2(1.15, 0.95)) * 1.45);
-            float blindLight = (blindSoftWave - 0.5) * 0.015 * blindAtten;
+            float blindAtten = exp(-length((uv - float2(0.26, 0.24)) * float2(1.12, 0.92)) * 1.38);
+            float blindLight = (blindSoftWave - 0.5) * 0.020 * blindAtten;
 
             float2 focusCenter = float2(0.50 + tilt.x * 0.024 - swipe * 0.026, focusY + tilt.y * 0.016);
-            float2 focusVec = (uv - focusCenter) * float2(1.0 / (0.60 * focusSpread), 1.0 / 0.54);
+            float2 focusVec = (uv - focusCenter) * float2(1.0 / (0.58 * focusSpread), 1.0 / 0.52);
             float focusPool = exp(-dot(focusVec, focusVec) * 1.15);
 
-            float3 lightDir = normalize(float3(-0.34 + tilt.x * 0.18, -0.44 + tilt.y * 0.14, 0.83));
+            float3 lightDir = normalize(float3(-0.36 + tilt.x * 0.18, -0.46 + tilt.y * 0.14, 0.81));
             float ndotl = clamp(dot(N, lightDir), 0.0, 1.0);
-            float softPaperLit = 0.962 + 0.038 * ndotl;
+            float softPaperLit = 0.952 + 0.048 * ndotl;
 
-            // 桌面底部极轻自然暗角收口，烘托中央实体相卡立体悬浮感
-            float cornerVignette = smoothstep(0.45, 1.18, length((uv - float2(0.48, 0.46)) * float2(1.05, 0.95)));
-            float3 warmAfternoonSun = float3(1.000, 0.990, 0.962);
-            float3 litWall = wallAlbedo * softPaperLit * (1.0 - cornerVignette * 0.032)
-                + warmAfternoonSun * ((windowBloom * 0.028 + focusPool * 0.014 + blindLight) * spotGain);
+            // 桌面四周与右下轻柔环境遮蔽（AO）收口，烘托中央实体相卡立体悬浮感
+            float cornerVignette = smoothstep(0.40, 1.16, length((uv - float2(0.44, 0.42)) * float2(1.05, 0.95)));
+            float3 warmAfternoonSun = float3(1.000, 0.992, 0.968);
+            float3 litWall = wallAlbedo * softPaperLit * (1.0 - cornerVignette * 0.056)
+                + warmAfternoonSun * ((windowBloom * 0.036 + focusPool * 0.016 + blindLight) * spotGain);
 
             // 4. 照片主色午后柔彩氛围光晕（严格 <= 12%，随照片主色呈现通透韩系粉彩呼吸感）
             float bounceStrength = clamp(uPhotoBounceStrength, 0.0, 0.12);

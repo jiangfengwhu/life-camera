@@ -39,7 +39,7 @@ class Milestone7RedlineAuditTest {
         assertFalse("首页画廊严禁渲染 MuseumBrassPlaque", gallerySrc.contains("MuseumBrassPlaque("))
         assertFalse("首页画廊严禁渲染 DevelopingStarlightBadge", gallerySrc.contains("DevelopingStarlightBadge("))
         assertFalse("首页画廊严禁出现「上滑拍一张」文案", gallerySrc.contains("上滑拍一张"))
-        assertTrue("首页画廊画框下方应仅保留非文字 7 级稀有度微光点", gallerySrc.contains("PhotoRarityMicroDot("))
+        assertFalse("首页画廊画框下方严禁悬挂孤立的 PhotoRarityMicroDot 浮游小圆点", gallerySrc.contains("PhotoRarityMicroDot("))
     }
 
     @Test
@@ -175,8 +175,8 @@ class Milestone7RedlineAuditTest {
             )
         }
 
-        // 4. 确认保留非文字几何元素与中文 TalkBack 无障碍朗读
-        assertTrue("首页画廊必须保留 7 级稀有度微光点", gallerySrc.contains("PhotoRarityMicroDot("))
+        // 4. 确认保留非文字几何元素与中文 TalkBack 无障碍朗读，且首页单卡下方不再悬挂孤立微光点
+        assertFalse("首页画廊单卡下方严禁悬挂孤立的 PhotoRarityMicroDot", gallerySrc.contains("PhotoRarityMicroDot("))
         assertTrue("首页画廊必须保留多图动态滑动窗呼吸微点", gallerySrc.contains("MuseumBrassDotPagination("))
         assertTrue("首页画廊必须保留纯几何手势微横杠", gallerySrc.contains("DarkroomFilmRailHandleVisual("))
         assertTrue("首页画廊必须保留空态几何挂画框", gallerySrc.contains("MuseumEmptyGalleryWallStage("))
