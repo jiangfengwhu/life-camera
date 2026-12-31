@@ -264,9 +264,13 @@ fun MuseumArtworkFrame(
         val wellTop = cardH * wellRect.top
         val wellW = cardW * wellRect.widthFraction
         val wellH = cardH * wellRect.heightFraction
-        val wellCorner = if (resolvedTheme == ExhibitMatTheme.MINT_SALT) 11.dp else 9.dp
+        val wellCorner = when (resolvedTheme) {
+            ExhibitMatTheme.CREAM_OAK -> 5.dp
+            ExhibitMatTheme.PURE_MINIMAL -> 8.dp
+            ExhibitMatTheme.MINT_SALT -> 9.dp
+        }
 
-        // 第 1 层：离线 3D PBR 烘焙底板与摄影棚接触影/软投影
+        // 第 1 层：离线 3D PBR 烘焙底板与双层日光软影
         Image(
             painter = painterResource(id = baseRes),
             contentDescription = null,
@@ -282,7 +286,7 @@ fun MuseumArtworkFrame(
                 .size(width = wellW, height = wellH)
                 .clip(RoundedCornerShape(wellCorner))
                 .clipToBounds()
-                .background(Color(0xFFE7DFD2)),
+                .background(Color(0xFFEDE7DD)),
         ) {
             if (record != null && record.photoPath.isNotBlank()) {
                 val decodePx = LifeCameraApplication.activeCacheBudget.maxDisplayDecodePx

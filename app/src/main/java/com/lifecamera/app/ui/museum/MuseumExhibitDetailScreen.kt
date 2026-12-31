@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -457,7 +459,7 @@ fun MuseumExhibitDetailScreen(
                     },
             ) {
                 if (flipRotationY <= 90f) {
-                    // 正面：实体相卡 + 手账编辑层 + 右下角 3D PBR 翻面键
+                    // 正面：100% 纯净无遮挡实体相卡展示（底部操作移至下方极简悬浮图标胶囊，绝不遮挡画面）
                     Box(contentAlignment = Alignment.Center) {
                         MuseumArtworkFrame(
                             record = record,
@@ -489,17 +491,6 @@ fun MuseumExhibitDetailScreen(
                                     scope.launch { PaperJournalStorage.saveDocumentAsync(context, updated) }
                                 },
                                 modifier = Modifier.matchParentSize(),
-                            )
-                        } else {
-                            FrontPhotoPageCurlHint(
-                                hasStoryOrVoice = storyDraft.isNotBlank() || hasVoiceMemo,
-                                onFlipToBack = {
-                                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
-                                    isFlippedToBack = true
-                                },
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(14.dp),
                             )
                         }
                     }
@@ -731,28 +722,160 @@ fun MuseumExhibitDetailScreen(
                     .zIndex(30f),
             )
         } else if (!isFlippedToBack) {
+            // 底部极简悬浮图标胶囊（翻面写信/留声、切换画框材质、保存、分享、删除，绝不遮挡画面）
             Row(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBarBottomDp + 16.dp)
-                    .zIndex(20f),
+                    .zIndex(20f)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(Color(0xEEFFFEFB))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
-                ExhibitMatTheme.entries.forEach { theme ->
-                    PbrMaterialSwatchButton(
-                        theme = theme,
-                        selected = theme == currentMatTheme,
-                        onClick = {
-                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.78f)
-                            onSaveRecord(
-                                record.copy(
-                                    frameStyle = theme.frameStyle.name,
-                                    matTheme = theme.key,
-                                ),
+                // 1. 翻面写信/留声
+                val hasStoryOrVoice = storyDraft.isNotBlank() || hasVoiceMemo
+                PbrCircleActionButton(
+                    onClick = {
+                        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                        isFlippedToBack = true
+                    },
+                    contentDescription = if (hasStoryOrVoice) "翻面查看明信片信件与留声机" else "翻面写信与留声",
+                    size = 42.dp,
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(22.dp)) {
+                        Text(
+                            text = "↻",
+                            color = Color(0xFF3A342C),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        if (hasStoryOrVoice) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFDF442E)),
                             )
-                        },
-                        size = 44.dp,
+                        }
+                    }
+                }
+
+                // 2. 切换画框材质（拍立得 / 亚克力 / 釉面陶瓷循环切换）
+                PbrMaterialSwatchButton(
+                    theme = currentMatTheme,
+                    selected = true,
+                    onClick = {
+                        val allThemes = ExhibitMatTheme.entries
+                        val nextTheme = allThemes[(allThemes.indexOf(currentMatTheme) + 1) % allThemes.size]
+                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.78f)
+                        onSaveRecord(
+                            record.copy(
+                                frameStyle = nextTheme.frameStyle.name,
+                                matTheme = nextTheme.key,
+                            ),
+                        )
+                        showToast("已切换至${nextTheme.displayLabel}")
+                    },
+                    size = 42.dp,
+                )
+
+                // 3. 保存到系统相册
+                PbrCircleActionButton(
+                    onClick = {
+                        if (isExportingToGallery) return@PbrCircleActionButton
+                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
+                        isExportingToGallery = true
+                        scope.launch {
+                            val outcome = PhotoStorage.exportPhotoToSystemGallery(
+                                context = context,
+                                sourcePath = record.photoPath,
+                                recordId = record.id,
+                                capturedAtMillis = record.timestampMillis,
+                            )
+                            isExportingToGallery = false
+                            val msg = when (outcome) {
+                                is com.lifecamera.app.data.PhotoExportOutcome.SavedToGallery -> "已保存到系统相册"
+                                is com.lifecamera.app.data.PhotoExportOutcome.ShareReady -> "已准备好分享"
+                                is com.lifecamera.app.data.PhotoExportOutcome.Failed -> outcome.userMessage
+                            }
+                            showToast(msg)
+                        }
+                    },
+                    contentDescription = "保存到系统相册",
+                    size = 42.dp,
+                    enabled = !isExportingToGallery,
+                ) {
+                    Text(
+                        text = if (isExportingToGallery) "…" else "↓",
+                        color = Color(0xFF3A342C),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+
+                // 4. 分享明信片
+                PbrCircleActionButton(
+                    onClick = {
+                        if (isPreparingShare) return@PbrCircleActionButton
+                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
+                        isPreparingShare = true
+                        scope.launch {
+                            val cardFile = EditorialShareCardRenderer.renderAndCacheShareCard(
+                                context = context,
+                                photoPath = record.photoPath,
+                                recordId = record.id,
+                                title = storyDraft.ifBlank { null },
+                                timestampMillis = record.timestampMillis,
+                                frameStyle = currentMatTheme.frameStyle,
+                                exifSnapshot = exifSnapshot,
+                            )
+                            isPreparingShare = false
+                            if (cardFile != null && cardFile.exists()) {
+                                val uri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    cardFile,
+                                )
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "image/jpeg"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "分享明信片"))
+                            } else {
+                                showToast("生成分享明信片失败")
+                            }
+                        }
+                    },
+                    contentDescription = "分享明信片",
+                    size = 42.dp,
+                    enabled = !isPreparingShare,
+                ) {
+                    Text(
+                        text = if (isPreparingShare) "…" else "↗",
+                        color = Color(0xFF3A342C),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+
+                // 5. 删除照片
+                PbrCircleActionButton(
+                    onClick = {
+                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.80f)
+                        onDeleteRecord(record)
+                    },
+                    contentDescription = "删除照片",
+                    size = 42.dp,
+                ) {
+                    Text(
+                        text = "×",
+                        color = Color(0xFFDF442E),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                 }
             }

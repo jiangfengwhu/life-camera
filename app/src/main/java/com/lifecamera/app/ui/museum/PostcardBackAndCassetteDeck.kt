@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -271,32 +272,35 @@ internal fun PostcardBackSurface(
                 )
             }
 
-            // 细微状态提示 + EXIF 信息条
+            // 右下复古日期与画幅印记（对标 Fomz #8 `DATE: YYYY/MM/DD` 精致排版）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Bottom,
             ) {
-                val exifLine = remember(exifSnapshot) {
-                    listOfNotNull(
-                        exifSnapshot?.focalLengthMm?.takeIf { it.isNotBlank() },
-                        exifSnapshot?.aperture?.takeIf { it.isNotBlank() },
-                        exifSnapshot?.iso?.takeIf { it.isNotBlank() },
-                    ).joinToString(" · ")
-                }
-                Text(
-                    text = exifLine.ifBlank { resolvedRarity.displayName },
-                    color = Color(0xFF8C8174),
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
                 if (isStorySaving) {
                     Text(
-                        text = "已保存",
+                        text = "已自动保存",
+                        color = Color(0xFF94887A),
+                        fontSize = 10.5.sp,
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "DATE: ${postmarkDate.replace('.', '/')}",
                         color = Color(0xFF8C8174),
                         fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 0.6.sp,
+                    )
+                    Text(
+                        text = "FRAME: ${currentMatTheme.materialLabel}",
+                        color = Color(0xFFA09588),
+                        fontSize = 9.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 0.5.sp,
                     )
                 }
             }
@@ -496,7 +500,34 @@ internal fun Tp7EmbeddedVoiceRecorder(
             }
         }
 
-        // 3. 右上齐平蓝宝石 OLED 计时与 LED 点阵电平条（纯 Box 组合，零 Canvas）
+        // 2B. MD Vinyl 独立分层 3D 唱臂（随录音/播放状态平滑弹性摆动落针至黑胶纹路）
+        val tonearmAngleDeg by animateFloatAsState(
+            targetValue = if (isRecording || isPlaying) 21f else -4f,
+            animationSpec = spring(
+                dampingRatio = 0.72f,
+                stiffness = Spring.StiffnessLow,
+            ),
+            label = "mdVinylTonearmSwing",
+        )
+        val armW = chassisW * PbrAssetLayoutSpec.MDVINYL_TONEARM_WIDTH_FRAC
+        val armH = chassisH * PbrAssetLayoutSpec.MDVINYL_TONEARM_HEIGHT_FRAC
+        val armLeft = chassisW * PbrAssetLayoutSpec.MDVINYL_TONEARM_PIVOT_X - armW * 0.5f
+        val armTop = chassisH * PbrAssetLayoutSpec.MDVINYL_TONEARM_PIVOT_Y - armH * PbrAssetLayoutSpec.MDVINYL_TONEARM_ORIGIN_Y
+        Image(
+            painter = painterResource(id = R.drawable.pbr_mdvinyl_tonearm),
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .offset(x = armLeft, y = armTop)
+                .size(width = armW, height = armH)
+                .graphicsLayer {
+                    transformOrigin = TransformOrigin(0.5f, PbrAssetLayoutSpec.MDVINYL_TONEARM_ORIGIN_Y)
+                    rotationZ = tonearmAngleDeg
+                },
+        )
+
+        // 3. 右上亮色微凹极简等宽时间读数与微电平条（纯 Box 组合，零 Canvas）
         val oledRect = PbrAssetLayoutSpec.TP7_OLED_WINDOW
         Column(
             verticalArrangement = Arrangement.SpaceBetween,
@@ -507,7 +538,7 @@ internal fun Tp7EmbeddedVoiceRecorder(
                     width = chassisW * oledRect.widthFraction,
                     height = chassisH * oledRect.heightFraction,
                 )
-                .padding(horizontal = 8.dp, vertical = 5.dp),
+                .padding(horizontal = 9.dp, vertical = 6.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -515,19 +546,19 @@ internal fun Tp7EmbeddedVoiceRecorder(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(5.dp)
+                            .size(5.5.dp)
                             .clip(CircleShape)
                             .background(
                                 when {
-                                    isRecording -> Color(0xFFFF4E2A)
-                                    isPlaying -> Color(0xFF66E39D)
-                                    hasVoiceMemo -> Color(0xFFE5DFD5)
-                                    else -> Color(0xFF555A62)
+                                    isRecording -> Color(0xFFDF442E)
+                                    isPlaying -> Color(0xFF2E9E66)
+                                    hasVoiceMemo -> Color(0xFF6B6258)
+                                    else -> Color(0xFFB5ACA0)
                                 },
                             ),
                     )
@@ -535,10 +566,10 @@ internal fun Tp7EmbeddedVoiceRecorder(
                         text = when {
                             isRecording -> "REC"
                             isPlaying -> "PLAY"
-                            hasVoiceMemo -> "MEMO"
+                            hasVoiceMemo -> "VINYL"
                             else -> "READY"
                         },
-                        color = Color(0xFFDCE0E6),
+                        color = Color(0xFF5A5147),
                         fontSize = 8.5.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
@@ -546,18 +577,18 @@ internal fun Tp7EmbeddedVoiceRecorder(
                 }
                 Text(
                     text = formatTp7Time(if (isRecording || isPlaying) elapsedMs else totalDurationMs),
-                    color = Color(0xFFF4F6F9),
-                    fontSize = 10.sp,
+                    color = Color(0xFF2B2620),
+                    fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
 
-            // LED 电平条（纯 Box 柱状，零 Canvas）
+            // 极简柔和电平条（纯 Box 柱状，零 Canvas）
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(12.dp),
+                    .height(11.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
@@ -565,11 +596,11 @@ internal fun Tp7EmbeddedVoiceRecorder(
                 for (i in 0 until barCount) {
                     val sample = vuBars.getOrNull(i % vuBars.size.coerceAtLeast(1)) ?: 0.12f
                     val activeLevel = if (isRecording || isPlaying) {
-                        sample.coerceIn(0.15f, 1f)
+                        sample.coerceIn(0.16f, 1f)
                     } else if (hasVoiceMemo) {
-                        0.18f
+                        0.20f
                     } else {
-                        0.08f
+                        0.10f
                     }
                     Box(
                         modifier = Modifier
@@ -578,9 +609,9 @@ internal fun Tp7EmbeddedVoiceRecorder(
                             .clip(RoundedCornerShape(1.dp))
                             .background(
                                 when {
-                                    isRecording -> Color(0xFFFF5C3A)
-                                    isPlaying -> Color(0xFF7CE8A8)
-                                    else -> Color(0xFF4F555E)
+                                    isRecording -> Color(0xFFDF442E)
+                                    isPlaying -> Color(0xFF3E3830)
+                                    else -> Color(0xFFC8BFB2)
                                 },
                             ),
                     )

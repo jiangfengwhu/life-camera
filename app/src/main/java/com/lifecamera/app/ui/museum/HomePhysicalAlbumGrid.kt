@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -175,7 +176,7 @@ internal fun HomePhysicalAlbumGrid(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // 层 2：绕左侧活页环轴心 3D 翻页的 4×4 实体插袋纸页
+            // 层 2：绕左侧活页环轴心 3D 翻页的 4×4 实体插袋纸页（对标 Popsa 真实 3D 透视翻页 + 动态折痕光影）
             HorizontalPager(
                 state = pagerState,
                 beyondViewportPageCount = 1,
@@ -186,19 +187,20 @@ internal fun HomePhysicalAlbumGrid(
             ) { pageIndex ->
                 val pageOffset = (pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction
                 val absOffset = abs(pageOffset).coerceIn(0f, 1.5f)
-                val turnAngleDeg = (-pageOffset * 26f).coerceIn(-34f, 34f)
-                val pageScale = 1f - absOffset * 0.025f
-                val curlShadowAlpha = (absOffset * 0.24f).coerceIn(0f, 0.28f)
+                val turnAngleDeg = (-pageOffset * 42f).coerceIn(-56f, 56f)
+                val pageScale = 1f - absOffset * 0.032f
+                val curlShadowAlpha = (absOffset * 0.28f).coerceIn(0f, 0.34f)
+                val creaseHighlightAlpha = (absOffset * 0.26f).coerceIn(0f, 0.26f)
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            transformOrigin = TransformOrigin(0.06f, 0.5f)
+                            transformOrigin = TransformOrigin(0.055f, 0.5f)
                             rotationY = turnAngleDeg
                             scaleX = pageScale
                             scaleY = pageScale
-                            cameraDistance = 18f * density.density
+                            cameraDistance = 20f * density.density
                         },
                 ) {
                     PhysicalAlbumPbrPage(
@@ -215,14 +217,16 @@ internal fun HomePhysicalAlbumGrid(
                     )
 
                     if (curlShadowAlpha > 0.005f) {
+                        // 翻页动态折痕高光与书脊柔影
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(
                                     Brush.horizontalGradient(
-                                        0.0f to Color(0xFF1A140F).copy(alpha = curlShadowAlpha * 0.85f),
-                                        0.28f to Color(0xFF1A140F).copy(alpha = curlShadowAlpha * 0.35f),
-                                        0.65f to Color.Transparent,
+                                        0.0f to Color(0xFF3E352B).copy(alpha = curlShadowAlpha * 0.78f),
+                                        0.16f to Color(0xFF3E352B).copy(alpha = curlShadowAlpha * 0.26f),
+                                        0.38f to Color(0xFFFFFEFB).copy(alpha = creaseHighlightAlpha),
+                                        0.72f to Color.Transparent,
                                     ),
                                 ),
                         )
@@ -368,10 +372,16 @@ private fun AlbumPocketPhotoTile(
                 scaleX = pressScale
                 scaleY = pressScale
             }
+            .shadow(
+                elevation = 2.dp,
+                shape = tileShape,
+                ambientColor = Color(0xFF5A4E40).copy(alpha = 0.22f),
+                spotColor = Color(0xFF5A4E40).copy(alpha = 0.26f),
+            )
             .clip(tileShape)
-            .background(Color(0xFFFAF7F0))
-            .padding(2.dp)
-            .clip(RoundedCornerShape(2.dp))
+            .background(Color(0xFFFFFEFB))
+            .padding(start = 2.2.dp, top = 2.2.dp, end = 2.2.dp, bottom = 4.8.dp)
+            .clip(RoundedCornerShape(1.8.dp))
             .semantics(mergeDescendants = true) {
                 contentDescription = a11yDesc
                 role = Role.Button

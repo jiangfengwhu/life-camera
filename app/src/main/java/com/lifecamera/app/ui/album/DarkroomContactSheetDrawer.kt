@@ -211,7 +211,7 @@ fun DarkroomContactSheetDrawer(
     var photos by remember { mutableStateOf<List<LocalAlbumPhoto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var selectedBucket by remember { mutableStateOf<String?>(null) }
-    var isMultiSelectMode by remember { mutableStateOf(false) }
+    var showBucketBar by remember { mutableStateOf(false) }
     val selectedUris = remember { mutableStateListOf<String>() }
 
     suspend fun reloadPhotos() {
@@ -259,8 +259,7 @@ fun DarkroomContactSheetDrawer(
     }
 
     BackHandler {
-        if (isMultiSelectMode) {
-            isMultiSelectMode = false
+        if (selectedUris.isNotEmpty()) {
             selectedUris.clear()
         } else {
             onDismiss()
@@ -283,7 +282,7 @@ fun DarkroomContactSheetDrawer(
         val screenHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
         val trayHeightDp = maxHeight * sheetFraction.coerceAtLeast(0.05f)
 
-        // 外部柔暗遮罩（轻触收起灯箱）
+        // 外部柔暗遮罩（轻触收起抽屉）
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -295,7 +294,7 @@ fun DarkroomContactSheetDrawer(
                 ),
         )
 
-        // 顶部锚定 3D PBR 背光灯箱托盘
+        // 顶部锚定 Popsa 亮色奶白圆角选片抽屉（#FAF8F5）
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -307,7 +306,7 @@ fun DarkroomContactSheetDrawer(
                     onClick = {},
                 ),
         ) {
-            // 1. 离线 3D PBR 烘焙灯箱托盘（CNC 喷砂铝框 + 透光乳白亚克力漫射底板）
+            // 1. 离线 3D PBR 烘焙 Popsa 奶白圆角抽屉外壳
             Image(
                 painter = painterResource(id = R.drawable.pbr_lightbox_tray),
                 contentDescription = null,
@@ -315,89 +314,125 @@ fun DarkroomContactSheetDrawer(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // 2. 灯箱内部选片内容
+            // 2. Darkroom 风格高效率选片顶栏与 4 列照片网格
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
             ) {
-                // 顶栏：「选片台」+ 「N 张」+ 3D PBR 实体胶囊操作键
+                // Darkroom 顶栏：左「清除/关闭」 + 中亮色相册筛选胶囊 + 右高辨识度「导入 (N)」主操作键
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    // 左侧：清除 / 关闭
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                tactile.haptic(HapticCue.TICK)
+                                if (selectedUris.isNotEmpty()) {
+                                    selectedUris.clear()
+                                } else {
+                                    onDismiss()
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .semantics {
+                                contentDescription = if (selectedUris.isNotEmpty()) "清除已选照片" else "关闭选片抽屉"
+                                role = Role.Button
+                            },
                     ) {
                         Text(
-                            text = "选片台",
-                            color = Color(0xFF2D2822),
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "${visiblePhotos.size} 张",
-                            color = Color(0xFF7D7468),
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
+                            text = if (selectedUris.isNotEmpty()) "清除" else "关闭",
+                            color = Color(0xFF4A433B),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
                         )
                     }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (onBatchImportPhotos != null && visiblePhotos.isNotEmpty()) {
-                            PbrPillActionButton(
-                                onClick = {
-                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
-                                    if (isMultiSelectMode && selectedUris.isNotEmpty()) {
-                                        val chosen = visiblePhotos.filter { it.contentUri.toString() in selectedUris }
-                                        isMultiSelectMode = false
-                                        selectedUris.clear()
-                                        if (chosen.isNotEmpty()) onBatchImportPhotos(chosen)
-                                    } else {
-                                        isMultiSelectMode = !isMultiSelectMode
-                                        if (!isMultiSelectMode) selectedUris.clear()
-                                    }
-                                },
-                                contentDescription = if (isMultiSelectMode) "导入已选照片" else "切换多选模式",
-                                height = 34.dp,
-                                minWidth = 64.dp,
-                                isActive = isMultiSelectMode,
-                                contentPadding = PaddingValues(horizontal = 12.dp),
-                            ) {
-                                Text(
-                                    text = if (isMultiSelectMode && selectedUris.isNotEmpty()) "导入(${selectedUris.size})" else "多选",
-                                    color = Color(0xFF3A342C),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
+                    // 中间：亮色圆角相册筛选胶囊
+                    PbrPillActionButton(
+                        onClick = {
+                            tactile.haptic(HapticCue.TICK)
+                            if (buckets.isNotEmpty()) {
+                                showBucketBar = !showBucketBar
                             }
-                        }
-
-                        PbrPillActionButton(
-                            onClick = {
-                                tactile.haptic(HapticCue.CLICK)
-                                systemPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                )
-                            },
-                            contentDescription = "打开系统照片选择器",
-                            height = 34.dp,
-                            minWidth = 64.dp,
-                            contentPadding = PaddingValues(horizontal = 12.dp),
+                        },
+                        contentDescription = "切换相册筛选",
+                        height = 34.dp,
+                        minWidth = 92.dp,
+                        isActive = showBucketBar,
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Text(
-                                text = "系统选图",
-                                color = Color(0xFF3A342C),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
+                                text = selectedBucket ?: "全部照片",
+                                color = Color(0xFF28231E),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = if (showBucketBar) "▴" else "▾",
+                                color = Color(0xFF7A7167),
+                                fontSize = 11.sp,
                             )
                         }
+                    }
+
+                    // 右侧：高辨识度朱红/暖黑主操作按钮「导入 (N)」或「系统选图」
+                    val hasSelection = selectedUris.isNotEmpty()
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(17.dp))
+                            .background(if (hasSelection) Color(0xFFDF442E) else Color(0xFF23201D))
+                            .clickable {
+                                if (hasSelection) {
+                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.80f)
+                                    val orderedChosen = selectedUris.mapNotNull { uri ->
+                                        visiblePhotos.firstOrNull { it.contentUri.toString() == uri }
+                                    }
+                                    selectedUris.clear()
+                                    if (orderedChosen.size == 1) {
+                                        val single = orderedChosen.first()
+                                        onSelectPhoto(Uri.parse(single.contentUri), single.dateTakenMillis)
+                                    } else if (orderedChosen.isNotEmpty()) {
+                                        if (onBatchImportPhotos != null) {
+                                            onBatchImportPhotos(orderedChosen)
+                                        } else {
+                                            val first = orderedChosen.first()
+                                            onSelectPhoto(Uri.parse(first.contentUri), first.dateTakenMillis)
+                                        }
+                                    }
+                                } else {
+                                    tactile.haptic(HapticCue.CLICK)
+                                    systemPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 14.dp)
+                            .semantics {
+                                contentDescription = if (hasSelection) "导入已选的 ${selectedUris.size} 张照片" else "打开系统照片选择器"
+                                role = Role.Button
+                            },
+                    ) {
+                        Text(
+                            text = if (hasSelection) "导入 (${selectedUris.size})" else "系统选图",
+                            color = Color(0xFFFFFEFB),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
 
@@ -406,9 +441,9 @@ fun DarkroomContactSheetDrawer(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 8.dp)
+                            .padding(bottom = 8.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF2B2723).copy(alpha = 0.08f))
+                            .background(Color(0xFF2B2723).copy(alpha = 0.07f))
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
@@ -421,38 +456,39 @@ fun DarkroomContactSheetDrawer(
                         if (onCancelBatchImport != null) {
                             Text(
                                 text = "取消",
-                                color = Color(0xFFC83E2B),
+                                color = Color(0xFFDF442E),
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.clickable { onCancelBatchImport() },
                             )
                         }
                     }
                 }
 
-                // 相册分桶横向筛选栏（3D PBR 药丸键帽）
-                if (buckets.isNotEmpty()) {
+                // 可展开相册分桶筛选条
+                if (showBucketBar && buckets.isNotEmpty()) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 10.dp, bottom = 8.dp)
+                            .padding(bottom = 8.dp)
                             .horizontalScroll(rememberScrollState()),
                     ) {
                         PbrPillActionButton(
                             onClick = {
                                 tactile.haptic(HapticCue.TICK)
                                 selectedBucket = null
+                                showBucketBar = false
                             },
                             contentDescription = "显示全部照片",
-                            height = 32.dp,
+                            height = 30.dp,
                             minWidth = 54.dp,
                             isActive = selectedBucket == null,
                             contentPadding = PaddingValues(horizontal = 12.dp),
                         ) {
                             Text(
                                 text = "全部",
-                                color = Color(0xFF3A342C),
+                                color = Color(0xFF2E2822),
                                 fontSize = 11.5.sp,
                                 fontWeight = if (selectedBucket == null) FontWeight.SemiBold else FontWeight.Normal,
                             )
@@ -463,27 +499,26 @@ fun DarkroomContactSheetDrawer(
                                 onClick = {
                                     tactile.haptic(HapticCue.TICK)
                                     selectedBucket = bucket
+                                    showBucketBar = false
                                 },
                                 contentDescription = "筛选相册 $bucket",
-                                height = 32.dp,
+                                height = 30.dp,
                                 minWidth = 56.dp,
                                 isActive = isSelected,
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                             ) {
                                 Text(
                                     text = bucket,
-                                    color = Color(0xFF3A342C),
+                                    color = Color(0xFF2E2822),
                                     fontSize = 11.5.sp,
                                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                             }
                         }
                     }
-                } else {
-                    Spacer(modifier = Modifier.height(10.dp))
                 }
 
-                // 主体网格或权限引导
+                // 主体：紧凑利落的 4 列照片网格（3dp 间距、6dp 圆角）或权限引导
                 if (accessState == DarkroomMediaAccessState.DENIED) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -496,7 +531,7 @@ fun DarkroomContactSheetDrawer(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
-                                text = "授权读取本地相册即可在灯箱选片",
+                                text = "授权读取本地相册即可批量选片导入",
                                 color = Color(0xFF6B6257),
                                 fontSize = 13.5.sp,
                             )
@@ -529,10 +564,10 @@ fun DarkroomContactSheetDrawer(
                     }
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        contentPadding = PaddingValues(bottom = 12.dp),
+                        columns = GridCells.Fixed(4),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        contentPadding = PaddingValues(bottom = 10.dp),
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
@@ -543,19 +578,17 @@ fun DarkroomContactSheetDrawer(
                         ) { photo ->
                             val uriStr = photo.contentUri.toString()
                             val isImported = uriStr in importedSourceUris
-                            val isChecked = uriStr in selectedUris
+                            val selectionIndex = selectedUris.indexOf(uriStr)
                             LightboxPhotoTile(
                                 photo = photo,
                                 isImported = isImported,
-                                isMultiSelectMode = isMultiSelectMode,
-                                isChecked = isChecked,
+                                selectionOrder = if (selectionIndex >= 0) selectionIndex + 1 else null,
                                 onClick = {
-                                    if (isMultiSelectMode) {
-                                        tactile.haptic(HapticCue.TICK)
-                                        if (isChecked) selectedUris.remove(uriStr) else selectedUris.add(uriStr)
+                                    tactile.haptic(HapticCue.TICK)
+                                    if (selectionIndex >= 0) {
+                                        selectedUris.removeAt(selectionIndex)
                                     } else {
-                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.78f)
-                                        onSelectPhoto(Uri.parse(photo.contentUri), photo.dateTakenMillis)
+                                        selectedUris.add(uriStr)
                                     }
                                 },
                             )
@@ -563,12 +596,12 @@ fun DarkroomContactSheetDrawer(
                     }
                 }
 
-                // 底部物理拖拽收起/展开拉手
+                // 底部精致拖拽指示条
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(26.dp)
+                        .height(22.dp)
                         .pointerInput(screenHeightPx) {
                             var lastVelocityY = 0f
                             detectVerticalDragGestures(
@@ -597,16 +630,16 @@ fun DarkroomContactSheetDrawer(
                             )
                         }
                         .semantics {
-                            contentDescription = "拖动调节灯箱高度或收起"
+                            contentDescription = "拖动调节选片抽屉高度或收起"
                             role = Role.Button
                         },
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(42.dp)
+                            .width(40.dp)
                             .height(4.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF4F473E).copy(alpha = 0.36f)),
+                            .background(Color(0xFF4F473E).copy(alpha = 0.28f)),
                     )
                 }
             }
@@ -618,16 +651,16 @@ fun DarkroomContactSheetDrawer(
 private fun LightboxPhotoTile(
     photo: LocalAlbumPhoto,
     isImported: Boolean,
-    isMultiSelectMode: Boolean,
-    isChecked: Boolean,
+    selectionOrder: Int?,
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
+    val isChecked = selectionOrder != null
     val shape = RoundedCornerShape(6.dp)
     val request = remember(photo.contentUri) {
         ImageRequest.Builder(context)
             .data(photo.contentUri)
-            .size(320)
+            .size(280)
             .precision(Precision.INEXACT)
             .crossfade(false)
             .build()
@@ -635,12 +668,12 @@ private fun LightboxPhotoTile(
 
     Box(
         modifier = Modifier
-            .aspectRatio(0.82f)
+            .aspectRatio(1f)
             .clip(shape)
-            .background(Color(0xFFE7E0D4))
+            .background(Color(0xFFECE6DC))
             .then(
                 if (isChecked) {
-                    Modifier.border(2.5.dp, Color(0xFFEB4A2E), shape)
+                    Modifier.border(2.5.dp, Color(0xFFDF442E), shape)
                 } else {
                     Modifier
                 },
@@ -654,39 +687,39 @@ private fun LightboxPhotoTile(
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (isMultiSelectMode) {
+        if (selectionOrder != null) {
+            // Darkroom 同款高反差右上角序号徽章
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(6.dp)
+                    .padding(5.dp)
                     .size(20.dp)
                     .clip(CircleShape)
-                    .background(if (isChecked) Color(0xFFEB4A2E) else Color(0x8824201C))
+                    .background(Color(0xFFDF442E))
                     .border(1.2.dp, Color.White, CircleShape),
             ) {
-                if (isChecked) {
-                    Text(
-                        text = "✓",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                Text(
+                    text = selectionOrder.toString(),
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                )
             }
         } else if (isImported) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(6.dp)
+                    .padding(5.dp)
                     .size(18.dp)
                     .clip(CircleShape)
-                    .background(Color(0xCC2B2723)),
+                    .background(Color(0xCC23201D)),
             ) {
                 Text(
                     text = "✓",
-                    color = Color(0xFFF8F3EA),
+                    color = Color(0xFFFFFEFB),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                 )

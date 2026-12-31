@@ -51,9 +51,9 @@ object PbrAssetLayoutSpec {
     }
 
     // --- 3 大物理相片载体 (900 x 1120) ---
-    val POLAROID_PHOTO_WELL = NormalizedRect(left = 0.135f, top = 0.105f, right = 0.865f, bottom = 0.745f)
+    val POLAROID_PHOTO_WELL = NormalizedRect(left = 0.130f, top = 0.098f, right = 0.870f, bottom = 0.742f)
     val ACRYLIC_PHOTO_WELL = NormalizedRect(left = 0.145f, top = 0.115f, right = 0.855f, bottom = 0.855f)
-    val CERAMIC_PHOTO_WELL = NormalizedRect(left = 0.165f, top = 0.135f, right = 0.835f, bottom = 0.835f)
+    val CERAMIC_PHOTO_WELL = NormalizedRect(left = 0.160f, top = 0.130f, right = 0.840f, bottom = 0.835f)
 
     // --- 4×4 实体插袋相册纸页 (840 x 1320) ---
     val ALBUM_GRID_RECT = NormalizedRect(left = 0.135f, top = 0.055f, right = 0.945f, bottom = 0.945f)
@@ -63,13 +63,18 @@ object PbrAssetLayoutSpec {
     // --- 翻页纸页相对硬壳底衬的对齐区域 (900 x 1400 -> 840 x 1320) ---
     val ALBUM_PAGE_IN_COVER = NormalizedRect(left = 0.058f, top = 0.036f, right = 0.902f, bottom = 0.936f)
 
-    // --- TP-7 阳极氧化铝机身 (960 x 440) ---
+    // --- MD Vinyl 留声机 + TP-7 物理按键底座 (960 x 440) ---
     const val TP7_ASPECT_RATIO: Float = 960f / 440f
     const val TP7_PLATTER_CENTER_X: Float = 0.245f
-    const val TP7_PLATTER_CENTER_Y: Float = 0.49f
+    const val TP7_PLATTER_CENTER_Y: Float = 0.490f
     const val TP7_PLATTER_DIAMETER_HEIGHT_FRAC: Float = 0.775f
-    val TP7_OLED_WINDOW = NormalizedRect(left = 0.475f, top = 0.14f, right = 0.935f, bottom = 0.52f)
-    val TP7_KEYS_ROW = NormalizedRect(left = 0.475f, top = 0.60f, right = 0.935f, bottom = 0.88f)
+    const val MDVINYL_TONEARM_PIVOT_X: Float = 0.425f
+    const val MDVINYL_TONEARM_PIVOT_Y: Float = 0.255f
+    const val MDVINYL_TONEARM_WIDTH_FRAC: Float = 0.145f
+    const val MDVINYL_TONEARM_HEIGHT_FRAC: Float = 0.720f
+    const val MDVINYL_TONEARM_ORIGIN_Y: Float = 0.180f
+    val TP7_OLED_WINDOW = NormalizedRect(left = 0.495f, top = 0.145f, right = 0.938f, bottom = 0.495f)
+    val TP7_KEYS_ROW = NormalizedRect(left = 0.495f, top = 0.592f, right = 0.936f, bottom = 0.865f)
 
     fun photoWellForTheme(theme: ExhibitMatTheme): NormalizedRect = when (theme) {
         ExhibitMatTheme.CREAM_OAK -> POLAROID_PHOTO_WELL
