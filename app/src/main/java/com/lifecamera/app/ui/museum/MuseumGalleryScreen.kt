@@ -1,6 +1,9 @@
 package com.lifecamera.app.ui.museum
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.Shader
@@ -8,28 +11,34 @@ import android.os.Build
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,20 +56,25 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import coil.imageLoader
 import coil.request.Disposable
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.lifecamera.app.LifeCameraApplication
-import com.lifecamera.app.R
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
@@ -77,19 +91,95 @@ import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.perf.CraftRenderBudget
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.perf.ThermalAndBatteryCraftContract
+import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
-import kotlin.math.abs
 
 /**
- * 1:1 复刻 `popsa_07_3d_page_turn.jpg` 的 3D 精装画册网格首页（彻底废除旧版单图/活页夹割裂）：
- * - 背景：空气感纯白到极淡薰衣草紫微渐变摄影棚背景（`PbrPopsaGalleryBackground`）；
- * - 中央舞台：默认直接呈现打开的 3D 立体精装画册跨页（每页 2×2 = 4 张、跨页 8 张，中轴书脊 3D 卷曲翻页），
- *   拍照与选片导入返回均在对应格位原地触发零视差「像素针瀑布显影动画」；
- * - 底部经典 3 枚纯白悬浮圆钮：左调色板（切换画册装帧主题）、中双环快门大圆钮（打开相机）、右叠书（打开选片抽屉）；
- * - 完整保留顶部下拉打开选片抽屉与底部上滑打开相机手势，以及 `MainActivity.kt` 的全部参数与回调契约。
+ * 首页与详情页 1:1 共享的编辑衬线抬头组件（像素级复刻 `docs/书架.mp4` 左对齐层次与比例，跨页零跳动）。
+ */
+@Composable
+internal fun PostcardRackEditorialHeader(
+    statusCapsuleText: String,
+    statusBarTopDp: Dp,
+    onStatusCapsuleClick: (() -> Unit)? = null,
+    statusCapsuleA11y: String = statusCapsuleText,
+    modifier: Modifier = Modifier,
+) {
+    val capsuleShape = RoundedCornerShape(14.dp)
+    Column(
+        horizontalAlignment = Alignment.Start,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(
+                top = statusBarTopDp + 14.dp,
+                start = 22.dp,
+                end = 22.dp,
+            ),
+    ) {
+        Text(
+            text = "光影与声音的实体陈列 · XIANGSU",
+            color = Color(0xFF5B4636),
+            fontSize = 10.5.sp,
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 1.6.sp,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "像诉明信片架",
+            color = Color(0xFF1A1410),
+            fontSize = 30.sp,
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Normal,
+            letterSpacing = 0.4.sp,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier
+                .clip(capsuleShape)
+                .background(Color(0xFFB8A38E).copy(alpha = 0.45f))
+                .then(
+                    if (onStatusCapsuleClick != null) {
+                        Modifier
+                            .semantics {
+                                contentDescription = statusCapsuleA11y
+                            }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClick = onStatusCapsuleClick,
+                            )
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Text(
+                text = statusCapsuleText,
+                color = Color(0xFF241C16),
+                fontSize = 12.sp,
+                fontFamily = LifeFonts.TechMono,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+/**
+ * 1:1 复刻 `docs/书架.mp4` 的暖阳灰泥墙 3D 四面旋转明信片架首页（对外签名与 `MainActivity.kt` 100% 兼容）：
+ * - 背景：地中海暖阳斜射灰泥墙（`PbrRackSunlitWallBackground`），顶部 22% 柔和暖奶油柔雾托显深墨衬线抬头；
+ * - 主舞台：围绕中央竖直拉丝铬钢圆柱呈正方形棱柱的 3D 四面旋转镀铬金属明信片架（`PostcardRack3D`），
+ *   默认 4 面 × 3 层 × 2 列 = 24 格，超过 24 张自动扩展层数并支持上下流畅惯性滚动；
+ * - 三者零冲突手势热区架构（`PostcardRackGestureContract`）：
+ *   顶部 0%~22% 下拉无条件呼出系统相册抽屉，底部 84%~100% 上滑无条件呼出相机（含二段上拉），
+ *   中部 22%~84% 方向锁精确路由左右 360° 旋转、上下滚动与边界接力；
+ * - 原位像素针瀑布显影：拍照/批量导入返回时自动旋至目标面并滚至对应层，原地播放 `PhotoDissolveRebuildShader`。
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -134,11 +224,60 @@ fun MuseumGalleryScreen(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val view = LocalView.current
     val density = LocalDensity.current
 
-    val safeIndex = if (memories.isEmpty()) 0 else currentIndex.coerceIn(0, memories.lastIndex)
+    // 进入首页确保深色状态栏图标（与顶部暖奶油柔雾背景 100% 协调）
+    LaunchedEffect(view) {
+        val window = view.context.findGalleryHostActivity()?.window
+        window?.let { WindowCompat.getInsetsController(it, view).isAppearanceLightStatusBars = true }
+    }
 
-    // 批量导入错峰瀑布显影状态机（不改动 MainActivity.kt，自动感知新批量导入照片 ID 并按 65ms 错峰原地显影）
+    // 回到首页时清除残留的抽卡槽位占位标记
+    LaunchedEffect(Unit) {
+        PostcardRackSharedState.clearPullOut()
+    }
+
+    val safeIndex = if (memories.isEmpty()) 0 else currentIndex.coerceIn(0, memories.lastIndex)
+    val tierCount = remember(memories.size) { PostcardRackContract.computeTierCount(memories.size) }
+    val canScrollVertically = remember(memories.size) {
+        PostcardRackGestureContract.canRackScrollVertically(memories.size)
+    }
+
+    // 3D 架体连续偏航角（度）与纵向滚动偏移（px），初始值直接承接跨页共享状态确保零跳变
+    val rackYawAnim = remember { Animatable(PostcardRackSharedState.rackYawDegrees) }
+    val rackScrollAnim = remember { Animatable(PostcardRackSharedState.rackScrollOffsetPx) }
+    var measuredTierStepPx by remember { mutableFloatStateOf(with(density) { 172.dp.toPx() }) }
+    val maxScrollPx = PostcardRack3DMetrics.computeMaxScrollOffsetPx(tierCount, measuredTierStepPx)
+
+    // 将每帧角度与滚动偏移实时同步至跨页共享状态
+    PostcardRackSharedState.rackYawDegrees = rackYawAnim.value
+    PostcardRackSharedState.rackScrollOffsetPx = rackScrollAnim.value.coerceIn(0f, maxScrollPx)
+
+    // 照片数量缩减时夹紧滚动偏移
+    LaunchedEffect(maxScrollPx) {
+        if (rackScrollAnim.value > maxScrollPx) {
+            rackScrollAnim.snapTo(maxScrollPx)
+        }
+    }
+
+    // 监控当前朝前的面号变化并触发轻触觉 TICK
+    val frontSideIndex = PostcardRackContract.computeFrontSideIndex(rackYawAnim.value)
+    var lastHapticSide by remember { mutableIntStateOf(frontSideIndex) }
+    LaunchedEffect(frontSideIndex) {
+        if (frontSideIndex != lastHapticSide) {
+            lastHapticSide = frontSideIndex
+            tactile.haptic(HapticCue.TICK)
+            if (memories.isNotEmpty()) {
+                val firstOnSide = PostcardRackContract.photoIndexForSlot(frontSideIndex, 0, 0)
+                    .coerceIn(0, memories.lastIndex)
+                onCurrentIndexChange(firstOnSide)
+                onInterruptDevelop?.invoke()
+            }
+        }
+    }
+
+    // 批量导入错峰瀑布显影状态机（65ms 错峰，不改动 MainActivity.kt）
     var knownMemoryIds by remember { mutableStateOf(memories.map { it.id }.toSet()) }
     var activeBatchDevelopIds by remember { mutableStateOf<List<String>>(emptyList()) }
     var batchElapsedMsState by remember { mutableFloatStateOf(0f) }
@@ -149,7 +288,7 @@ fun MuseumGalleryScreen(
         knownMemoryIds = currentIds.toSet()
         val candidateBatch = when {
             developingPhotoIds.isNotEmpty() -> developingPhotoIds
-            newlyAddedIds.size > 1 -> newlyAddedIds.take(HomeAlbumGridContract.PHOTOS_PER_SPREAD)
+            newlyAddedIds.size > 1 -> newlyAddedIds.take(PostcardRackContract.DEFAULT_CAPACITY)
             else -> emptyList()
         }
         if (candidateBatch.isNotEmpty()) {
@@ -182,7 +321,7 @@ fun MuseumGalleryScreen(
         }
         val totalBatchWindowMs = if (isBatchStaggerRunning) {
             PhotoDissolveRebuildShader.TOTAL_DURATION_MS.toLong() +
-                (activeBatchDevelopIds.size - 1).coerceAtLeast(0).toLong() * HomeAlbumGridContract.BATCH_DEVELOP_STAGGER_MS +
+                (activeBatchDevelopIds.size - 1).coerceAtLeast(0).toLong() * PostcardRackContract.BATCH_DEVELOP_STAGGER_MS +
                 80L
         } else {
             Long.MAX_VALUE
@@ -204,7 +343,30 @@ fun MuseumGalleryScreen(
         }
     }
 
-    // 邻近跨页与展品静默预取（500+ 藏品恒定内存预算）
+    // 拍照或批量导入返回首页时，架体自动柔和旋至最新照片所在的面并滚动至对应层
+    val primaryDevelopingId = effectiveDevelopingIds.firstOrNull() ?: developingRecordId
+    LaunchedEffect(primaryDevelopingId, memories.size) {
+        val targetSlot = PostcardRackContract.findSlotForRecordId(memories, primaryDevelopingId) ?: return@LaunchedEffect
+        val targetYaw = PostcardRackContract.computeNearestYawForSide(rackYawAnim.value, targetSlot.sideIndex)
+        val targetScroll = ((targetSlot.tierIndex - 1).coerceAtLeast(0) * measuredTierStepPx)
+            .coerceIn(0f, maxScrollPx)
+        launch {
+            rackYawAnim.animateTo(
+                targetValue = targetYaw,
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = 240f),
+            )
+        }
+        if (canScrollVertically) {
+            launch {
+                rackScrollAnim.animateTo(
+                    targetValue = targetScroll,
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 260f),
+                )
+            }
+        }
+    }
+
+    // 邻近明信片与 480px 缩略图静默预取（500+ 藏品恒定内存预算）
     LaunchedEffect(safeIndex, memories.size) {
         val deckWindow = GalleryScalabilityContract.computeDeckWindow(
             activeIndex = safeIndex,
@@ -218,7 +380,7 @@ fun MuseumGalleryScreen(
         if (prefetchIndices.isEmpty()) return@LaunchedEffect
         val decodePx = LifeCameraApplication.activeCacheBudget.maxDisplayDecodePx
         val imageLoader = context.imageLoader
-        val disposables = ArrayList<Disposable>(prefetchIndices.size + 8)
+        val disposables = ArrayList<Disposable>(prefetchIndices.size + PostcardRackContract.DEFAULT_CAPACITY)
         try {
             for (index in prefetchIndices) {
                 val record = memories.getOrNull(index) ?: continue
@@ -233,9 +395,9 @@ fun MuseumGalleryScreen(
                     .build()
                 disposables.add(imageLoader.enqueue(request))
             }
-            // 同步预热当前与相邻跨页 480px 缩略图，与画册网格单格解码尺寸严格对齐，确保零视差切换
-            val spreadWarmCount = memories.size.coerceAtMost(HomeAlbumGridContract.PHOTOS_PER_SPREAD * 2)
-            for (i in 0 until spreadWarmCount) {
+            // 同步预热首架 24 张 480px 缩略图，与明信片槽位解码尺寸严格对齐，确保旋转与显影零跳变
+            val rackWarmCount = memories.size.coerceAtMost(PostcardRackContract.DEFAULT_CAPACITY)
+            for (i in 0 until rackWarmCount) {
                 val rec = memories.getOrNull(i) ?: continue
                 val thumbReq = ImageRequest.Builder(context)
                     .data(File(rec.photoPath))
@@ -251,7 +413,7 @@ fun MuseumGalleryScreen(
         }
     }
 
-    // 首页空闲帧静默预热系统相册前 24 张 256px 缩略图进 Coil 内存缓存，根治选片台拉出空框
+    // 首页空闲帧静默预热系统相册前 24 张 256px 缩略图进 Coil 内存缓存
     LaunchedEffect(Unit) {
         delay(450L)
         val hasMediaPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -276,56 +438,12 @@ fun MuseumGalleryScreen(
         }
     }
 
-    // 3D 精装画册装帧主题与跨页 Pager 状态（默认珍珠白亚麻精装）
-    var coverTheme by remember { mutableStateOf(PhotobookCoverTheme.PEARL_LINEN) }
-    val spreadCount = remember(memories.size) {
-        HomeAlbumGridContract.computeSpreadCount(memories.size)
-    }
-    val photobookPagerState = rememberPagerState(
-        initialPage = HomeAlbumGridContract.computeSpreadIndexForPhoto(safeIndex, memories.size),
-        pageCount = { spreadCount },
-    )
-
-    // 当拍照或批量导入触发新照片显影时，自动精准定位至新照片所在跨页，确保像素针瀑布显影清晰可见
-    val primaryDevelopingId = effectiveDevelopingIds.firstOrNull() ?: developingRecordId
-    LaunchedEffect(primaryDevelopingId, memories.size) {
-        if (primaryDevelopingId != null) {
-            val targetSpread = HomeAlbumGridContract.findSpreadIndexForRecordId(memories, primaryDevelopingId)
-            if (photobookPagerState.currentPage != targetSpread) {
-                photobookPagerState.scrollToPage(targetSpread)
-            }
-        }
-    }
-
-    // 翻阅画册跨页时同步更新当前索引（从详情页返回时也能精确回到对应跨页）
-    LaunchedEffect(photobookPagerState.currentPage, memories.size) {
-        if (memories.isNotEmpty()) {
-            val expectedSpread = HomeAlbumGridContract.computeSpreadIndexForPhoto(safeIndex, memories.size)
-            if (expectedSpread != photobookPagerState.currentPage) {
-                val firstInSpread = HomeAlbumGridContract.computeFirstPhotoIndexOfSpread(
-                    spreadIndex = photobookPagerState.currentPage,
-                    totalPhotos = memories.size,
-                )
-                onCurrentIndexChange(firstInSpread)
-                onInterruptDevelop?.invoke()
-            }
-        }
-    }
-
-    // 从详情页切换照片后返回首页时，自动同步定位至目标照片所在画册跨页
-    LaunchedEffect(safeIndex, memories.size) {
-        if (memories.isNotEmpty()) {
-            val targetSpread = HomeAlbumGridContract.computeSpreadIndexForPhoto(safeIndex, memories.size)
-            if (targetSpread != photobookPagerState.currentPage && !photobookPagerState.isScrollInProgress) {
-                photobookPagerState.scrollToPage(targetSpread)
-            }
-        }
-    }
-
     val latestOnPullDownDragDelta by rememberUpdatedState(onPullDownDragDelta)
     val latestOnPullDownDragEnd by rememberUpdatedState(onPullDownDragEnd)
     val latestOnPullUpDragDelta by rememberUpdatedState(onPullUpDragDelta)
     val latestOnPullUpDragEnd by rememberUpdatedState(onPullUpDragEnd)
+    val latestCanScrollVertically by rememberUpdatedState(canScrollVertically)
+    val latestMaxScrollPx by rememberUpdatedState(maxScrollPx)
 
     val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
@@ -334,18 +452,38 @@ fun MuseumGalleryScreen(
     val drawerShiftUpPx = with(density) {
         ContactSheetDrawerPhysics.computeGalleryYieldShiftUpDp(albumDrawerFraction).dp.toPx()
     }
-    val drawerBlurDp = (albumDrawerFraction / ContactSheetDrawerPhysics.HALF_SHEET_FRACTION).coerceIn(0f, 1f) * 20f
+    val drawerBlurDp = (albumDrawerFraction / ContactSheetDrawerPhysics.HALF_SHEET_FRACTION).coerceIn(0f, 1f) * 18f
+
+    val visibleTierRange = PostcardRackContract.computeVisibleTierRange(
+        scrollOffsetPx = rackScrollAnim.value,
+        tierStepPx = measuredTierStepPx,
+        tierCount = tierCount,
+    )
+    val statusCapsuleText = PostcardRackContract.formatGalleryStatusCapsule(
+        totalPhotos = memories.size,
+        currentSideZeroBased = frontSideIndex,
+        tierCount = tierCount,
+        topVisibleTierOneBased = visibleTierRange.first,
+        bottomVisibleTierOneBased = visibleTierRange.second,
+    )
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(Unit) {
-                val touchSlop = viewConfiguration.touchSlop
+                val densityPxPerDp = density.density.coerceAtLeast(1f)
+                val degPerPx = 0.42f / densityPxPerDp
+                val boundaryHandoffPx = PostcardRackGestureContract.BOUNDARY_HANDOFF_THRESHOLD_DP * densityPxPerDp
+
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
-                    var verticalAxis = 0 // 0 = undecided, 2 = pull-down (选片抽屉), 3 = pull-up (打开相机), -1 = horizontal (交由画册翻页)
-                    var totalDx = 0f
-                    var totalDy = 0f
+                    val viewportH = size.height.toFloat().coerceAtLeast(1f)
+                    val touchZone = PostcardRackGestureContract.resolveTouchZone(down.position.y / viewportH)
+
+                    var activeRoute = RackGestureRoute.UNDECIDED
+                    var totalDxPx = 0f
+                    var totalDyPx = 0f
+                    var edgeOverscrollPx = 0f
                     val velocityTracker = VelocityTracker()
                     velocityTracker.addPosition(down.uptimeMillis, down.position)
 
@@ -354,61 +492,128 @@ fun MuseumGalleryScreen(
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) {
                             val vel = velocityTracker.calculateVelocity()
-                            when (verticalAxis) {
-                                2 -> latestOnPullDownDragEnd(vel.y)
-                                3 -> latestOnPullUpDragEnd(vel.y)
+                            when (activeRoute) {
+                                RackGestureRoute.PULL_DOWN_ALBUM -> latestOnPullDownDragEnd(vel.y)
+                                RackGestureRoute.PULL_UP_CAMERA -> latestOnPullUpDragEnd(vel.y)
+                                RackGestureRoute.RACK_ROTATE_HORIZONTAL -> {
+                                    // 360° 旋转惯性甩动 + 轻柔 90° 磁吸对齐
+                                    val velDegPerSec = -vel.x * degPerPx
+                                    val snapTarget = PostcardRackContract.computeSnapTargetYawDegrees(
+                                        currentYawDegrees = rackYawAnim.value,
+                                        velocityDegPerSec = velDegPerSec,
+                                    )
+                                    scope.launch {
+                                        rackYawAnim.animateTo(
+                                            targetValue = snapTarget,
+                                            initialVelocity = velDegPerSec.coerceIn(-420f, 420f),
+                                            animationSpec = spring(
+                                                dampingRatio = 0.80f,
+                                                stiffness = 220f,
+                                            ),
+                                        )
+                                    }
+                                }
+                                RackGestureRoute.RACK_SCROLL_VERTICAL -> {
+                                    val maxScroll = latestMaxScrollPx
+                                    if (maxScroll > 0f) {
+                                        scope.launch {
+                                            rackScrollAnim.updateBounds(lowerBound = 0f, upperBound = maxScroll)
+                                            rackScrollAnim.animateDecay(
+                                                initialVelocity = -vel.y,
+                                                animationSpec = exponentialDecay(frictionMultiplier = 1.6f),
+                                            )
+                                        }
+                                    }
+                                }
+                                RackGestureRoute.UNDECIDED -> Unit
                             }
                             break
                         }
 
                         val dx = change.position.x - change.previousPosition.x
                         val dy = change.position.y - change.previousPosition.y
-                        totalDx += dx
-                        totalDy += dy
+                        totalDxPx += dx
+                        totalDyPx += dy
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
 
-                        if (verticalAxis == 0) {
-                            if (abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * 1.1f) {
-                                // 横向滑动完全交由 HorizontalPager 执行 3D 翻书
-                                verticalAxis = -1
-                            } else if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx) * 1.2f) {
-                                verticalAxis = if (totalDy > 0f) 2 else 3
-                            }
+                        val canScroll = latestCanScrollVertically
+                        val maxScroll = latestMaxScrollPx
+                        val isAtTop = rackScrollAnim.value <= 1f
+                        val isAtBottom = !canScroll || rackScrollAnim.value >= (maxScroll - 1f).coerceAtLeast(0f)
+
+                        if (activeRoute == RackGestureRoute.UNDECIDED) {
+                            activeRoute = PostcardRackGestureContract.resolveGestureRoute(
+                                zone = touchZone,
+                                totalDxDp = totalDxPx / densityPxPerDp,
+                                totalDyDp = totalDyPx / densityPxPerDp,
+                                canScrollVertically = canScroll,
+                                isAtTopEdge = isAtTop,
+                                isAtBottomEdge = isAtBottom,
+                            )
                         }
 
-                        when (verticalAxis) {
-                            2 -> {
+                        when (activeRoute) {
+                            RackGestureRoute.PULL_DOWN_ALBUM -> {
                                 change.consume()
                                 latestOnPullDownDragDelta(dy)
                             }
-                            3 -> {
+                            RackGestureRoute.PULL_UP_CAMERA -> {
                                 change.consume()
                                 latestOnPullUpDragDelta(dy)
                             }
+                            RackGestureRoute.RACK_ROTATE_HORIZONTAL -> {
+                                change.consume()
+                                val nextYaw = rackYawAnim.value - dx * degPerPx
+                                scope.launch { rackYawAnim.snapTo(nextYaw) }
+                            }
+                            RackGestureRoute.RACK_SCROLL_VERTICAL -> {
+                                change.consume()
+                                val rawNext = rackScrollAnim.value - dy
+                                if (rawNext < 0f && dy > 0f) {
+                                    // 滚至顶边继续向下拖超 18dp → 平滑接力顶部系统相册抽屉
+                                    scope.launch { rackScrollAnim.snapTo(0f) }
+                                    edgeOverscrollPx += dy
+                                    if (edgeOverscrollPx >= boundaryHandoffPx) {
+                                        activeRoute = RackGestureRoute.PULL_DOWN_ALBUM
+                                        latestOnPullDownDragDelta(dy)
+                                    }
+                                } else if (rawNext > maxScroll && dy < 0f) {
+                                    // 滚至底边继续向上拖超 18dp → 平滑接力底部相机
+                                    scope.launch { rackScrollAnim.snapTo(maxScroll) }
+                                    edgeOverscrollPx += -dy
+                                    if (edgeOverscrollPx >= boundaryHandoffPx) {
+                                        activeRoute = RackGestureRoute.PULL_UP_CAMERA
+                                        latestOnPullUpDragDelta(dy)
+                                    }
+                                } else {
+                                    edgeOverscrollPx = 0f
+                                    val clamped = rawNext.coerceIn(0f, maxScroll)
+                                    scope.launch { rackScrollAnim.snapTo(clamped) }
+                                }
+                            }
+                            RackGestureRoute.UNDECIDED -> Unit
                         }
                     }
                 }
             },
     ) {
-        // 1. 空气感明亮柔紫奶白画廊背景（1:1 对标 popsa_07_3d_page_turn.jpg）
-        PbrPopsaGalleryBackground(
-            tintOverlay = coverTheme.backdropTintOverlay,
-        )
+        // 1. 暖阳地中海灰泥墙背景（含斜射窗光与顶部 22% 奶油柔雾渐隐）
+        PbrRackSunlitWallBackground()
 
-        // 2. 中央 3D 立体精装画册跨页主舞台（放大画册并上移视觉重心约 2–3%，零冗余文字）
+        // 2. 中央 3D 四面旋转镀铬金属明信片架主舞台
         Box(
-            contentAlignment = Alignment.Center,
+            contentAlignment = Alignment.TopCenter,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    top = statusBarTopDp + 18.dp,
-                    bottom = navBarBottomDp + 140.dp,
+                    top = statusBarTopDp + 116.dp,
+                    bottom = navBarBottomDp + 24.dp,
                 )
                 .graphicsLayer {
                     val yieldScale = drawerYieldScale * (1f - cameraRevealProgress * 0.04f)
                     scaleX = yieldScale
                     scaleY = yieldScale
-                    translationY = -drawerShiftUpPx + pullDownOffsetYPxProvider() * 0.22f
+                    translationY = -drawerShiftUpPx + pullDownOffsetYPxProvider() * 0.20f
                     clip = false
                     if (drawerBlurDp > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         val blurPx = drawerBlurDp.dp.toPx()
@@ -420,17 +625,13 @@ fun MuseumGalleryScreen(
                     }
                 },
         ) {
-            HomePhysicalAlbumGrid(
+            PostcardRack3D(
                 memories = memories,
-                pagerState = photobookPagerState,
-                coverTheme = coverTheme,
-                tactile = tactile,
-                tiltXProvider = tiltXProvider,
-                tiltYProvider = tiltYProvider,
-                enableDynamicLight = craftRenderBudget.tier != CraftRenderTier.THERMAL_GUARD,
+                rackYawDegrees = rackYawAnim.value,
+                scrollOffsetPx = rackScrollAnim.value,
+                pulledOutRecordId = PostcardRackSharedState.pulledOutRecordId,
                 developingRecordId = developingRecordId,
                 developingPhotoIds = effectiveDevelopingIds,
-                developProgressProvider = developProgressProvider,
                 developProgressForId = { photoId ->
                     val batchIdx = activeBatchDevelopIds.indexOf(photoId)
                     if (isBatchStaggerRunning && batchIdx >= 0) {
@@ -445,74 +646,87 @@ fun MuseumGalleryScreen(
                 },
                 timeSecondsProvider = timeSecondsProvider,
                 enablePixelDevelop = !motionPolicy.useInstantPixelDevelop,
-                onSelectExhibit = onSelectExhibit,
-                onEmptyBookTap = onTriggerPullDownCamera,
+                interactive = true,
+                onTierStepPxMeasured = { step ->
+                    if (step > 10f) measuredTierStepPx = step
+                },
+                onSelectPostcard = { record, slotRect ->
+                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.72f)
+                    PostcardRackSharedState.rackYawDegrees = rackYawAnim.value
+                    PostcardRackSharedState.rackScrollOffsetPx = rackScrollAnim.value
+                    PostcardRackSharedState.capturePullOut(record.id, slotRect)
+                    onSelectExhibit(record)
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         }
 
-        // 3. 1:1 复刻 Popsa 经典底部 3 枚纯白悬浮圆钮（选片抽屉展开时同步压暗避免视觉抢戏）
-        val drawerDimRatio = (albumDrawerFraction / ContactSheetDrawerPhysics.HALF_SHEET_FRACTION).coerceIn(0f, 1f)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(34.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = navBarBottomDp + 24.dp)
-                .graphicsLayer {
-                    alpha = 1f - drawerDimRatio * 0.62f
+        // 3. 顶部左对齐编辑衬线抬头（点击状态胶囊可轻柔切面，保持原视频极致克制构图）
+        PostcardRackEditorialHeader(
+            statusCapsuleText = statusCapsuleText,
+            statusBarTopDp = statusBarTopDp,
+            statusCapsuleA11y = "$statusCapsuleText，轻触旋转至下一面",
+            onStatusCapsuleClick = {
+                tactile.haptic(HapticCue.TICK)
+                val nextSide = (frontSideIndex + 1) % PostcardRackContract.SIDES
+                val targetYaw = rackYawAnim.value + 90f
+                val snapped = PostcardRackContract.computeSnapTargetYawDegrees(targetYaw)
+                scope.launch {
+                    rackYawAnim.animateTo(
+                        targetValue = snapped,
+                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 220f),
+                    )
                 }
-                .zIndex(20f),
-        ) {
-            // 左侧小圆钮：调色板图标 -> 切换画册装帧主题
-            PopsaFloatingCircleButton(
-                onClick = {
-                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
-                    coverTheme = coverTheme.next()
-                },
-                contentDescription = "切换画册装帧主题（当前：${coverTheme.displayName}）",
-                backgroundRes = R.drawable.pbr_popsa_btn_small,
-                size = 56.dp,
-            ) {
-                Icon(
-                    imageVector = MuseumVectorIcons.Palette,
-                    contentDescription = null,
-                    tint = Color(0xFF4A4754),
-                    modifier = Modifier.size(21.dp),
-                )
-            }
+                if (memories.isNotEmpty()) {
+                    val idx = PostcardRackContract.photoIndexForSlot(nextSide, 0, 0)
+                        .coerceIn(0, memories.lastIndex)
+                    onCurrentIndexChange(idx)
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .zIndex(15f),
+        )
 
-            // 中央大双环圆钮：洁白双环快门钮 -> 一键打开相机拍摄
-            PopsaFloatingCircleButton(
-                onClick = {
-                    tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK, volume = 0.80f)
-                    onTriggerPullDownCamera()
-                },
-                contentDescription = "打开相机拍摄照片",
-                backgroundRes = R.drawable.pbr_popsa_btn_shutter,
-                size = 78.dp,
+        // 4. 空架冷启动态极克制提示（零 + 号、零占位图标，随时上滑拍照/下拉导入）
+        if (memories.isEmpty()) {
+            Text(
+                text = "上滑拍摄第一张明信片 · 下拉从相册导入",
+                color = Color(0xFF5B4636).copy(alpha = 0.72f),
+                fontSize = 11.5.sp,
+                fontFamily = LifeFonts.TechMono,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = navBarBottomDp + 30.dp)
+                    .zIndex(16f),
             )
-
-            // 右侧小圆钮：叠书图标 -> 打开暗房选片抽屉 / 快速导入
-            PopsaFloatingCircleButton(
-                onClick = {
-                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
-                    onTriggerPullUpAlbum()
-                },
-                contentDescription = "打开选片抽屉与画册章节",
-                backgroundRes = R.drawable.pbr_popsa_btn_small,
-                size = 56.dp,
-            ) {
-                Icon(
-                    imageVector = MuseumVectorIcons.BookStack,
-                    contentDescription = null,
-                    tint = Color(0xFF4A4754),
-                    modifier = Modifier.size(21.dp),
-                )
-            }
         }
 
-        // 4. 暗幕层（仅在相机/选片抽屉覆盖时柔化画廊）
+        // 5. 底部居中极纤细暖褐上滑相机指示微条（32dp x 3dp，低饱和不抢眼）
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = navBarBottomDp + 12.dp)
+                .width(32.dp)
+                .height(3.dp)
+                .clip(RoundedCornerShape(1.5.dp))
+                .background(Color(0xFF6B5744).copy(alpha = 0.42f))
+                .semantics {
+                    contentDescription = "向上滑动打开相机"
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClick = {
+                        tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK, volume = 0.78f)
+                        onTriggerPullDownCamera()
+                    },
+                )
+                .zIndex(18f),
+        )
+
+        // 6. 暗幕层（仅在相机/选片抽屉覆盖时柔化画廊）
         val dimAlpha = dimAmountProvider().coerceIn(0f, 0.72f)
         if (dimAlpha > 0.005f) {
             Box(
@@ -522,14 +736,14 @@ fun MuseumGalleryScreen(
             )
         }
 
-        // 5. 可撤销删除微胶囊（仅在删除后 4.5s 窗口内出现）
+        // 7. 可撤销删除微胶囊（仅在删除后 4.5s 窗口内出现）
         if (pendingDeletion != null && onUndoPendingDeletion != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = navBarBottomDp + 112.dp, start = 20.dp, end = 20.dp)
+                    .padding(bottom = navBarBottomDp + 44.dp, start = 20.dp, end = 20.dp)
                     .zIndex(40f)
                     .clip(RoundedCornerShape(24.dp))
                     .background(Color(0xEE2B2723))
@@ -537,7 +751,7 @@ fun MuseumGalleryScreen(
                     .semantics { liveRegion = LiveRegionMode.Polite },
             ) {
                 Text(
-                    text = "已移出相册",
+                    text = "已移出明信片架",
                     color = Color(0xFFF7F2E8),
                     fontSize = 13.sp,
                 )
@@ -554,18 +768,24 @@ fun MuseumGalleryScreen(
             }
         }
 
-        // 6. 低磁盘空间提醒微胶囊
+        // 8. 低磁盘空间提醒微胶囊
         if (!storageGuardNotice.isNullOrBlank()) {
             MuseumStorageGuardCapsuleHost(
                 message = storageGuardNotice,
                 onDismiss = { onDismissStorageGuardNotice?.invoke() },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = navBarBottomDp + 112.dp, start = 20.dp, end = 20.dp)
+                    .padding(bottom = navBarBottomDp + 44.dp, start = 20.dp, end = 20.dp)
                     .zIndex(45f),
             )
         }
     }
+}
+
+private tailrec fun Context.findGalleryHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findGalleryHostActivity()
+    else -> null
 }
 
 /**

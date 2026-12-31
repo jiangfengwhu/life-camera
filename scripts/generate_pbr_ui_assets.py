@@ -2398,44 +2398,353 @@ def bake_fomz_detail_assets() -> List[Tuple[str, Image.Image]]:
 
 
 # =============================================================================
+# 8.5 暖阳灰泥墙 3D 四面旋转明信片架 PBR 资产（1:1 复刻 docs/书架.mp4）
+# =============================================================================
+
+def bake_postcard_rack_assets() -> List[Tuple[str, Image.Image]]:
+    """
+    烘焙 5 份 3D 四面旋转明信片架离线 PBR 资产（总包严格控制在 2 MB 预算内）：
+    1. pbr_rack_sunlit_wall.webp：地中海暖阳灰泥墙 + 斜射窗光 + 顶部 22% 暖奶油柔雾渐隐；
+    2. pbr_rack_center_pole.webp：中央竖直拉丝铬钢圆柱立杆；
+    3. pbr_rack_wire_pocket.webp：镀铬双横丝 + 两侧回折立丝插槽前栏网框（4px 外缘零 alpha）；
+    4. pbr_postcard_kraft_back.webp：复古再生微点纹米褐明信片背面纸底（#DAC3A6 / #E0CEB7）；
+    5. pbr_postcard_stamp_frame.webp：复古齿孔邮票边框 + 波浪形黑色油墨邮戳圆印（4px 外缘零 alpha）。
+    """
+    results: List[Tuple[str, Image.Image]] = []
+
+    # ------------------------------------------------------------------
+    # 1. pbr_rack_sunlit_wall.webp (540 x 1170)
+    # ------------------------------------------------------------------
+    ww, wh = 540, 1170
+    # 底层暖阳斜射灰泥底色（左上暖阳 #E3AA70 -> 暖米灰泥 #D5BC9E -> 右下柔和暖影 #A88254）
+    gw, gh = 135, 292
+    wall_low = Image.new("RGB", (gw, gh))
+    wpx = wall_low.load()
+    c_sun_hi = hex_rgb("#E5B37D")
+    c_sun_mid = hex_rgb("#DFB98F")
+    c_plaster = hex_rgb("#D5BC9E")
+    c_shadow = hex_rgb("#A88254")
+    c_shadow_cool = hex_rgb("#AB9984")
+
+    for y in range(gh):
+        ny = y / max(gh - 1, 1)
+        for x in range(gw):
+            nx = x / max(gw - 1, 1)
+            # 主对角线光影梯度（左上受光 -> 右下暖影）
+            diag = 0.56 * nx + 0.44 * ny
+            if diag < 0.45:
+                base = lerp_rgb(c_sun_hi, c_plaster, diag / 0.45)
+            else:
+                t2 = (diag - 0.45) / 0.55
+                sh_target = lerp_rgb(c_shadow, c_shadow_cool, 0.35 + 0.45 * nx)
+                base = lerp_rgb(c_plaster, sh_target, t2)
+
+            # 斜射窗光束与柔和窗棂阴影（约 34° 斜向，复刻 docs/书架.mp4 左下与中部斜光）
+            beam_coord = ny - 0.58 * nx
+            # 主窗光带（柔和暖阳）
+            b1 = math.exp(-((beam_coord - 0.16) / 0.11) ** 2)
+            b2 = math.exp(-((beam_coord - 0.52) / 0.13) ** 2)
+            # 窗棂柔和投影带
+            s1 = math.exp(-((beam_coord - 0.34) / 0.055) ** 2)
+            s2 = math.exp(-((beam_coord - 0.72) / 0.065) ** 2)
+
+            # 低频灰泥墙面起伏肌理
+            plaster_wave = (
+                0.5 * math.sin(nx * 11.0 + ny * 7.5)
+                + 0.3 * math.cos(nx * 19.0 - ny * 14.0)
+                + 0.2 * math.sin(nx * 29.0 + ny * 23.0)
+            ) * 3.5
+
+            r, g, b = float(base[0]), float(base[1]), float(base[2])
+            sun_boost = (b1 * 0.62 + b2 * 0.48) * (1.0 - 0.35 * nx)
+            r += sun_boost * 24.0
+            g += sun_boost * 16.0
+            b += sun_boost * 6.0
+
+            sh_drop = (s1 * 0.55 + s2 * 0.42) * (0.45 + 0.55 * (1.0 - ny * 0.3))
+            r -= sh_drop * 18.0
+            g -= sh_drop * 16.0
+            b -= sh_drop * 13.0
+
+            r += plaster_wave
+            g += plaster_wave * 0.92
+            b += plaster_wave * 0.85
+
+            # 顶部约 22% 暖奶油柔雾渐隐（托显顶部深墨衬线标题与深色状态栏图标）
+            if ny < 0.28:
+                mist_t = max(0.0, min(1.0, (0.28 - ny) / 0.28))
+                mist_t = mist_t * mist_t * (3.0 - 2.0 * mist_t)
+                # 右上带一丝温润柔杏腮红雾感（像素级呼应 docs/书架.mp4）
+                blush = max(0.0, min(1.0, (nx - 0.32) * 1.4)) * math.exp(-((ny - 0.11) / 0.085) ** 2)
+                mist_rgb = lerp_rgb(hex_rgb("#EFE2D4"), hex_rgb("#DEC1B2"), blush * 0.65)
+                r = lerp(r, float(mist_rgb[0]), mist_t * 0.92)
+                g = lerp(g, float(mist_rgb[1]), mist_t * 0.92)
+                b = lerp(b, float(mist_rgb[2]), mist_t * 0.92)
+
+            wpx[x, y] = (clamp255(r), clamp255(g), clamp255(b))
+
+    wall_img = wall_low.resize((ww, wh), Image.Resampling.BICUBIC)
+    wall_img = wall_img.filter(ImageFilter.GaussianBlur(1.4))
+    wall_img = add_subtle_paper_grain(wall_img, strength=3.6, seed=9101)
+    results.append(("pbr_rack_sunlit_wall.webp", wall_img))
+
+    # ------------------------------------------------------------------
+    # 2. pbr_rack_center_pole.webp (64 x 1024 RGBA)
+    # ------------------------------------------------------------------
+    pw, ph = 64, 1024
+    pole_strip = Image.new("RGBA", (pw, 1))
+    ppx = pole_strip.load()
+    # 拉丝铬钢圆柱剖面受光分布（左暖阳高光 + 金属漫反射 + 两侧环境暗边）
+    profile = [
+        (0.00, (128, 118, 108, 0)),
+        (0.06, (118, 108, 98, 220)),
+        (0.14, (148, 139, 129, 255)),
+        (0.28, (238, 232, 224, 255)),
+        (0.38, (250, 246, 240, 255)),
+        (0.50, (192, 184, 175, 255)),
+        (0.68, (142, 135, 127, 255)),
+        (0.82, (176, 166, 154, 255)),
+        (0.93, (112, 104, 96, 230)),
+        (1.00, (112, 104, 96, 0)),
+    ]
+    for x in range(pw):
+        u = x / max(pw - 1, 1)
+        c = profile[-1][1]
+        for idx in range(len(profile) - 1):
+            u0, c0 = profile[idx]
+            u1, c1 = profile[idx + 1]
+            if u0 <= u <= u1:
+                t = (u - u0) / max(u1 - u0, 1e-6)
+                c = tuple(int(round(lerp(c0[k], c1[k], t))) for k in range(4))
+                break
+        ppx[x, 0] = c
+    pole_img = pole_strip.resize((pw, ph), Image.Resampling.BILINEAR)
+    # 顶部淡入暖雾渐隐，使立杆自然融入顶雾
+    p_alpha = pole_img.split()[3]
+    pa_px = p_alpha.load()
+    for y in range(int(ph * 0.14)):
+        fade = (y / max(int(ph * 0.14), 1)) ** 1.5
+        for x in range(pw):
+            pa_px[x, y] = int(round(pa_px[x, y] * fade))
+    pole_img.putalpha(p_alpha)
+    pole_img = add_subtle_paper_grain(pole_img, strength=1.8, seed=9102)
+    results.append(("pbr_rack_center_pole.webp", pole_img))
+
+    # ------------------------------------------------------------------
+    # 3. pbr_rack_wire_pocket.webp (360 x 150 RGBA, 4px 外缘严格 max_alpha == 0)
+    # ------------------------------------------------------------------
+    kw, kh = 360, 150
+    ksw, ksh = kw * SS, kh * SS
+    pocket = Image.new("RGBA", (ksw, ksh), (0, 0, 0, 0))
+
+    margin_x = 18 * SS
+    margin_top = 24 * SS
+    margin_bot = 22 * SS
+    left_x = margin_x
+    right_x = ksw - margin_x
+    top_bar_y = margin_top + 16 * SS
+    bot_bar_y = ksh - margin_bot - 10 * SS
+    wire_w = max(3, int(3.8 * SS))
+
+    # 柔和投射阴影层（位于金属丝下方，边缘余弦羽化确保 4px 外缘严格零 alpha）
+    sh_layer = Image.new("RGBA", (ksw, ksh), (0, 0, 0, 0))
+    sh_draw = ImageDraw.Draw(sh_layer)
+    sh_off_y = 6 * SS
+    sh_col = (58, 44, 30, 88)
+    sh_draw.line([(left_x, top_bar_y + sh_off_y), (right_x, top_bar_y + sh_off_y)], fill=sh_col, width=wire_w + 2 * SS)
+    sh_draw.line([(left_x, bot_bar_y + sh_off_y), (right_x, bot_bar_y + sh_off_y)], fill=sh_col, width=wire_w + 2 * SS)
+    sh_draw.line([(left_x, top_bar_y + sh_off_y), (left_x, bot_bar_y + sh_off_y)], fill=sh_col, width=wire_w + 1 * SS)
+    sh_draw.line([(right_x, top_bar_y + sh_off_y), (right_x, bot_bar_y + sh_off_y)], fill=sh_col, width=wire_w + 1 * SS)
+    sh_layer = sh_layer.filter(ImageFilter.GaussianBlur(3.2 * SS))
+    sh_layer = apply_edge_cosine_feather_mask(sh_layer, feather_fraction=0.14, zero_guard_px=6 * SS)
+    pocket = Image.alpha_composite(pocket, sh_layer)
+
+    # 镀铬金属丝绘制工具（暗底反光 + 铬钢主体 + 亮白顶沿高光）
+    wire_layer = Image.new("RGBA", (ksw, ksh), (0, 0, 0, 0))
+    wd = ImageDraw.Draw(wire_layer)
+
+    def draw_chrome_rod(p0: Tuple[int, int], p1: Tuple[int, int], thickness: int, horizontal: bool = True) -> None:
+        # 暗金属底边
+        off = (0, max(1, SS)) if horizontal else (max(1, SS), 0)
+        wd.line([(p0[0] + off[0], p0[1] + off[1]), (p1[0] + off[0], p1[1] + off[1])], fill=(82, 74, 66, 225), width=thickness)
+        # 拉丝铬主体
+        wd.line([p0, p1], fill=(178, 173, 166, 248), width=thickness)
+        # 顶部高光丝带
+        hi_off = (0, -max(1, SS // 2)) if horizontal else (-max(1, SS // 2), 0)
+        wd.line(
+            [(p0[0] + hi_off[0], p0[1] + hi_off[1]), (p1[0] + hi_off[0], p1[1] + hi_off[1])],
+            fill=(248, 245, 240, 240),
+            width=max(1, thickness // 2),
+        )
+
+    # 两侧回折向后支撑短丝（营造真实立体插槽厚度感）
+    return_dx = 10 * SS
+    return_dy = -10 * SS
+    draw_chrome_rod((left_x, top_bar_y), (left_x + return_dx, top_bar_y + return_dy), wire_w - SS, horizontal=False)
+    draw_chrome_rod((right_x, top_bar_y), (right_x - return_dx, top_bar_y + return_dy), wire_w - SS, horizontal=False)
+    draw_chrome_rod((left_x, bot_bar_y), (left_x + return_dx, bot_bar_y + return_dy), wire_w - SS, horizontal=False)
+    draw_chrome_rod((right_x, bot_bar_y), (right_x - return_dx, bot_bar_y + return_dy), wire_w - SS, horizontal=False)
+
+    # 左右立丝 + 上下双横丝
+    draw_chrome_rod((left_x, top_bar_y), (left_x, bot_bar_y), wire_w, horizontal=False)
+    draw_chrome_rod((right_x, top_bar_y), (right_x, bot_bar_y), wire_w, horizontal=False)
+    draw_chrome_rod((left_x, top_bar_y), (right_x, top_bar_y), wire_w, horizontal=True)
+    draw_chrome_rod((left_x, bot_bar_y), (right_x, bot_bar_y), wire_w, horizontal=True)
+
+    # 四角圆润焊点高光
+    for cx, cy in ((left_x, top_bar_y), (right_x, top_bar_y), (left_x, bot_bar_y), (right_x, bot_bar_y)):
+        r = wire_w // 2 + SS
+        wd.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(242, 238, 232, 245))
+
+    wire_layer = apply_edge_cosine_feather_mask(wire_layer, feather_fraction=0.08, zero_guard_px=6 * SS)
+    pocket = Image.alpha_composite(pocket, wire_layer)
+    pocket_out = downsample(pocket, kw, kh)
+    results.append(("pbr_rack_wire_pocket.webp", pocket_out))
+
+    # ------------------------------------------------------------------
+    # 4. pbr_postcard_kraft_back.webp (560 x 812 RGB)
+    # ------------------------------------------------------------------
+    bw, bh = 560, 812
+    # 精确复刻 docs/书架.mp4 k12_9.05s.png 复古再生微点纹米褐卡纸 (#E0CEB7 -> #DAC3A6)
+    kraft = make_linear_gradient_rgba(bw, bh, hex_rgba("#E1D0BA", 255), hex_rgba("#D8C1A4", 255), angle_deg=150.0).convert("RGB")
+    kraft = add_subtle_paper_grain(kraft, strength=4.2, seed=9104)
+
+    # 真实细腻再生纸纤维斑点（深棕微点 + 浅燕麦微点 + 细短纸纤维）
+    rng = random.Random(91040)
+    kdraw = ImageDraw.Draw(kraft, "RGBA")
+    for _ in range(1600):
+        fx = rng.randint(0, bw - 1)
+        fy = rng.randint(0, bh - 1)
+        if rng.random() < 0.68:
+            # 深褐再生纤维微点
+            col = (rng.randint(115, 148), rng.randint(96, 122), rng.randint(74, 96), rng.randint(36, 86))
+        else:
+            # 浅米纸浆微点
+            col = (rng.randint(232, 246), rng.randint(220, 236), rng.randint(200, 218), rng.randint(34, 72))
+        rad = 1 if rng.random() < 0.82 else 2
+        if rad == 1:
+            kdraw.point((fx, fy), fill=col)
+        else:
+            kdraw.ellipse((fx, fy, fx + 1, fy + 1), fill=col)
+
+    for _ in range(140):
+        fx = rng.randint(4, bw - 5)
+        fy = rng.randint(4, bh - 5)
+        ang = rng.uniform(0.0, math.pi * 2.0)
+        ln = rng.uniform(2.5, 6.5)
+        kdraw.line(
+            [(fx, fy), (fx + math.cos(ang) * ln, fy + math.sin(ang) * ln)],
+            fill=(136, 114, 88, rng.randint(26, 52)),
+            width=1,
+        )
+
+    # 四边微弱裁纸厚度暗边与受光边
+    kdraw.rectangle((0, 0, bw - 1, bh - 1), outline=(146, 124, 98, 95), width=2)
+    kdraw.line([(2, 1), (bw - 3, 1)], fill=(246, 236, 222, 120), width=1)
+    kdraw.line([(1, 2), (1, bh - 3)], fill=(244, 232, 216, 90), width=1)
+    kdraw.line([(2, bh - 2), (bw - 3, bh - 2)], fill=(122, 102, 78, 115), width=2)
+    results.append(("pbr_postcard_kraft_back.webp", kraft))
+
+    # ------------------------------------------------------------------
+    # 5. pbr_postcard_stamp_frame.webp (320 x 210 RGBA, 4px 外缘严格 max_alpha == 0)
+    # ------------------------------------------------------------------
+    sw, sh = 320, 210
+    ssw, ssh = sw * SS, sh * SS
+    stamp_canvas = Image.new("RGBA", (ssw, ssh), (0, 0, 0, 0))
+
+    # 右侧复古齿孔邮票纸框（内部相片窗透明镂空，直接叠在迷你照片缩略图上）
+    st_l, st_t = int(ssw * 0.42), int(ssh * 0.12)
+    st_r, st_b = int(ssw * 0.94), int(ssh * 0.88)
+    border_t = int(11 * SS)
+
+    stamp_paper = Image.new("RGBA", (ssw, ssh), (0, 0, 0, 0))
+    sp_draw = ImageDraw.Draw(stamp_paper)
+    sp_draw.rectangle((st_l, st_t, st_r, st_b), fill=hex_rgba("#F2E9DB", 250))
+
+    # 内部照片窗透明抠空（保留邮票四边齿孔白边）
+    inner_l, inner_t = st_l + border_t, st_t + border_t
+    inner_r, inner_b = st_r - border_t, st_b - border_t
+    sp_draw.rectangle((inner_l, inner_t, inner_r, inner_b), fill=(0, 0, 0, 0))
+    # 内框细暗边
+    sp_draw.rectangle((inner_l - SS, inner_t - SS, inner_r + SS, inner_b + SS), outline=(145, 130, 110, 110), width=SS)
+
+    # 四边复古圆形邮票齿孔裁切
+    perf_r = int(4.2 * SS)
+    perf_step = int(12.5 * SS)
+    for px_pos in range(st_l + perf_step // 2, st_r, perf_step):
+        sp_draw.ellipse((px_pos - perf_r, st_t - perf_r, px_pos + perf_r, st_t + perf_r), fill=(0, 0, 0, 0))
+        sp_draw.ellipse((px_pos - perf_r, st_b - perf_r, px_pos + perf_r, st_b + perf_r), fill=(0, 0, 0, 0))
+    for py_pos in range(st_t + perf_step // 2, st_b, perf_step):
+        sp_draw.ellipse((st_l - perf_r, py_pos - perf_r, st_l + perf_r, py_pos + perf_r), fill=(0, 0, 0, 0))
+        sp_draw.ellipse((st_r - perf_r, py_pos - perf_r, st_r + perf_r, py_pos + perf_r), fill=(0, 0, 0, 0))
+
+    # 邮票纸边微弱投影
+    st_sh = Image.new("RGBA", (ssw, ssh), (0, 0, 0, 0))
+    st_sh.paste((66, 52, 38, 72), (2 * SS, 3 * SS), stamp_paper.split()[3])
+    st_sh = st_sh.filter(ImageFilter.GaussianBlur(2.4 * SS))
+    stamp_canvas = Image.alpha_composite(stamp_canvas, st_sh)
+    stamp_canvas = Image.alpha_composite(stamp_canvas, stamp_paper)
+
+    # 左侧叠加波浪形黑色油墨销票线 + 双环圆形邮戳（复刻 k12_9.05s.png）
+    ink_layer = Image.new("RGBA", (ssw, ssh), (0, 0, 0, 0))
+    idraw = ImageDraw.Draw(ink_layer)
+    ink = (36, 32, 28, 195)
+    ink_soft = (42, 38, 34, 155)
+
+    # 双环圆形邮戳圆印（压在邮票左侧）
+    pcx, pcy = int(ssw * 0.40), int(ssh * 0.56)
+    pr_outer = int(ssh * 0.30)
+    pr_inner = int(ssh * 0.22)
+    idraw.ellipse((pcx - pr_outer, pcy - pr_outer, pcx + pr_outer, pcy + pr_outer), outline=ink, width=int(2.2 * SS))
+    idraw.ellipse((pcx - pr_inner, pcy - pr_inner, pcx + pr_inner, pcy + pr_inner), outline=ink_soft, width=int(1.4 * SS))
+    # 邮戳中心横栏双线
+    bar_dy = int(11 * SS)
+    idraw.line([(pcx - pr_inner + 3 * SS, pcy - bar_dy), (pcx + pr_inner - 3 * SS, pcy - bar_dy)], fill=ink_soft, width=int(1.3 * SS))
+    idraw.line([(pcx - pr_inner + 3 * SS, pcy + bar_dy), (pcx + pr_inner - 3 * SS, pcy + bar_dy)], fill=ink_soft, width=int(1.3 * SS))
+
+    # 5 条平行的复古波浪销票油墨线（从左侧穿过邮戳延伸至邮票面）
+    wave_start_x = int(ssw * 0.08)
+    wave_end_x = int(ssw * 0.88)
+    for row in range(5):
+        base_y = int(ssh * (0.31 + row * 0.10))
+        pts = []
+        steps = 48
+        for step in range(steps + 1):
+            t = step / steps
+            wx = wave_start_x + t * (wave_end_x - wave_start_x)
+            wy = base_y + math.sin(t * math.pi * 6.0) * (5.2 * SS)
+            pts.append((wx, wy))
+        idraw.line(pts, fill=ink_soft, width=int(1.7 * SS))
+
+    stamp_canvas = Image.alpha_composite(stamp_canvas, ink_layer)
+    stamp_canvas = apply_edge_cosine_feather_mask(stamp_canvas, feather_fraction=0.06, zero_guard_px=6 * SS)
+    results.append(("pbr_postcard_stamp_frame.webp", downsample(stamp_canvas, sw, sh)))
+
+    return results
+
+
+# =============================================================================
 # 9. 可视化校验拼图生成 (/tmp/pbr_assets_preview.png)
 # =============================================================================
 
 def generate_preview_sheet(assets: dict[str, Image.Image]) -> None:
-    """将核心模块烘焙资产（含 Popsa 3D 精装画册与 Fomz 5 种风格卡）合成为高清校验拼图。"""
+    """将核心模块烘焙资产（含暖阳灰泥墙 3D 明信片架与复古邮票背面）合成为高清校验拼图。"""
     w, h = 1600, 1120
-    desk = assets["pbr_popsa_gallery_bg.webp"].resize((w, h), Image.Resampling.LANCZOS).convert("RGBA")
+    desk = assets["pbr_rack_sunlit_wall.webp"].resize((w, h), Image.Resampling.LANCZOS).convert("RGBA")
 
     def paste_fit(src: Image.Image, x: int, y: int, target_w: int, target_h: int) -> None:
         resized = src.convert("RGBA").resize((target_w, target_h), Image.Resampling.LANCZOS)
         desk.alpha_composite(resized, (x, y))
 
-    # 左侧大幅：Popsa 3D 精装画册跨页 + 书脊高光 + 底部 3 枚纯白悬浮圆钮
-    paste_fit(assets["pbr_photobook_spread_base.webp"], 40, 60, 760, 582)
-    paste_fit(assets["pbr_photobook_spine_overlay.webp"], 40, 60, 760, 582)
-    paste_fit(assets["pbr_popsa_btn_small.webp"], 230, 690, 92, 92)
-    paste_fit(assets["pbr_popsa_btn_shutter.webp"], 355, 672, 128, 128)
-    paste_fit(assets["pbr_popsa_btn_small.webp"], 518, 690, 92, 92)
+    # 左侧：3D 明信片架暖阳墙 + 中央拉丝铬钢立杆 + 双层镀铬丝网插槽预览
+    paste_fit(assets["pbr_rack_center_pole.webp"], 388, 0, 28, h)
+    for row_y in (220, 520, 820):
+        paste_fit(assets["pbr_rack_wire_pocket.webp"], 150, row_y, 220, 92)
+        paste_fit(assets["pbr_rack_wire_pocket.webp"], 430, row_y, 220, 92)
 
-    # 右侧大幅：Fomz 暗房背景 + 5 枚圆角风格缩略小卡 + TP-7 微型留声机
-    paste_fit(assets["pbr_fomz_darkroom_bg.webp"], 840, 40, 720, 1040)
-    fomz_thumbs = [
-        "pbr_fomz_style_1_film.webp",
-        "pbr_fomz_style_2_polaroid.webp",
-        "pbr_fomz_style_3_blush.webp",
-        "pbr_fomz_style_4_postcard.webp",
-        "pbr_fomz_style_5_story.webp",
-    ]
-    for idx, fname in enumerate(fomz_thumbs):
-        paste_fit(assets[fname], 872 + idx * 134, 880, 118, 148)
-
-    # 在暗房面板中展示微型 TP-7 留声机
-    mx, my, mw, mh = 910, 480, 580, 266
-    paste_fit(assets["pbr_tp7_chassis.webp"], mx, my, mw, mh)
-    pd = int(mh * 0.775)
-    paste_fit(assets["pbr_tp7_platter.webp"], mx + int(mw * 0.245) - pd // 2, my + int(mh * 0.49) - pd // 2, pd, pd)
-    arm_w, arm_h = int(mw * 0.145), int(mh * 0.72)
-    paste_fit(assets["pbr_mdvinyl_tonearm.webp"], mx + int(mw * 0.425) - arm_w // 2, my + int(mh * 0.255) - int(arm_h * 0.18), arm_w, arm_h)
+    # 右侧：复古微点纹米褐明信片背面 + 齿孔邮票与波浪邮戳
+    paste_fit(assets["pbr_postcard_kraft_back.webp"], 860, 140, 560, 812)
+    paste_fit(assets["pbr_postcard_stamp_frame.webp"], 1140, 185, 250, 164)
 
     desk.convert("RGB").save(PREVIEW_PATH, format="PNG")
 
@@ -2444,7 +2753,7 @@ def main() -> None:
     t0 = time.perf_counter()
     all_assets: List[Tuple[str, Image.Image]] = []
 
-    print("[PBR Baker] 正在以 2× 超采样烘焙明快奶白与 3D 精装画册/Fomz 暗房 PBR 资产...")
+    print("[PBR Baker] 正在以 2× 超采样烘焙全套离线 PBR 资产（含 3D 四面旋转明信片架）...")
     all_assets.append(bake_studio_desk_bg())
     all_assets.extend(bake_carrier_polaroid())
     all_assets.extend(bake_carrier_acrylic())
@@ -2456,6 +2765,7 @@ def main() -> None:
     all_assets.extend(bake_common_buttons_and_swatches())
     all_assets.extend(bake_popsa_photobook_assets())
     all_assets.extend(bake_fomz_detail_assets())
+    all_assets.extend(bake_postcard_rack_assets())
 
     total_bytes = 0
     asset_map: dict[str, Image.Image] = {}
@@ -2490,6 +2800,8 @@ def main() -> None:
         "pbr_photobook_spread_base.webp",
         "pbr_popsa_btn_small.webp",
         "pbr_popsa_btn_shutter.webp",
+        "pbr_rack_wire_pocket.webp",
+        "pbr_postcard_stamp_frame.webp",
     ]
     edge_failures: List[str] = []
     band = 4

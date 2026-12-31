@@ -1,0 +1,246 @@
+package com.lifecamera.app.ui.museum
+
+import com.lifecamera.app.data.MemoryRecord
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 3D 四面旋转明信片架三区零冲突手势热区、方向锁、边界接力与 3D 棱柱几何契约单元测试。
+ */
+class PostcardRackGestureContractTest {
+
+    @Test
+    fun touchZonesPartitionScreenStrictlyAt22And84Percent() {
+        assertEquals(RackTouchZone.TOP_ALBUM, PostcardRackGestureContract.resolveTouchZone(0.0f))
+        assertEquals(RackTouchZone.TOP_ALBUM, PostcardRackGestureContract.resolveTouchZone(0.12f))
+        assertEquals(RackTouchZone.TOP_ALBUM, PostcardRackGestureContract.resolveTouchZone(0.22f))
+
+        assertEquals(RackTouchZone.MIDDLE_RACK, PostcardRackGestureContract.resolveTouchZone(0.221f))
+        assertEquals(RackTouchZone.MIDDLE_RACK, PostcardRackGestureContract.resolveTouchZone(0.50f))
+        assertEquals(RackTouchZone.MIDDLE_RACK, PostcardRackGestureContract.resolveTouchZone(0.839f))
+
+        assertEquals(RackTouchZone.BOTTOM_CAMERA, PostcardRackGestureContract.resolveTouchZone(0.84f))
+        assertEquals(RackTouchZone.BOTTOM_CAMERA, PostcardRackGestureContract.resolveTouchZone(0.95f))
+        assertEquals(RackTouchZone.BOTTOM_CAMERA, PostcardRackGestureContract.resolveTouchZone(1.0f))
+
+        // 非有限浮点安全回退至中部热区
+        assertEquals(RackTouchZone.MIDDLE_RACK, PostcardRackGestureContract.resolveTouchZone(Float.NaN))
+    }
+
+    @Test
+    fun topZonePullDownUnconditionallyRoutesToAlbumDrawerRegardlessOfScrollState() {
+        // 即使照片 > 24 张且架体处于中段可滚动状态，顶部热区下拉仍无条件拉出相册抽屉
+        val route = PostcardRackGestureContract.resolveGestureRoute(
+            zone = RackTouchZone.TOP_ALBUM,
+            totalDxDp = 2f,
+            totalDyDp = 10f,
+            canScrollVertically = true,
+            isAtTopEdge = false,
+            isAtBottomEdge = false,
+        )
+        assertEquals(RackGestureRoute.PULL_DOWN_ALBUM, route)
+    }
+
+    @Test
+    fun bottomZonePullUpUnconditionallyRoutesToCameraRegardlessOfScrollState() {
+        // 即使照片 > 24 张且架体未触底，底部热区上滑仍无条件呼出底部相机
+        val route = PostcardRackGestureContract.resolveGestureRoute(
+            zone = RackTouchZone.BOTTOM_CAMERA,
+            totalDxDp = -1.5f,
+            totalDyDp = -10f,
+            canScrollVertically = true,
+            isAtTopEdge = false,
+            isAtBottomEdge = false,
+        )
+        assertEquals(RackGestureRoute.PULL_UP_CAMERA, route)
+    }
+
+    @Test
+    fun middleZoneRespects8DpSlopAndHorizontalDominanceAxisLock() {
+        // 未超 8dp 保持 UNDECIDED，不误拦截点击抽卡
+        val belowSlop = PostcardRackGestureContract.resolveGestureRoute(
+            zone = RackTouchZone.MIDDLE_RACK,
+            totalDxDp = 5f,
+            totalDyDp = 6f,
+            canScrollVertically = true,
+            isAtTopEdge = false,
+            isAtBottomEdge = false,
+        )
+        assertEquals(RackGestureRoute.UNDECIDED, belowSlop)
+
+        // 横向主导（|dx| >= |dy| * 0.9f）锁定 3D 明信片架水平旋转
+        val horizontalRoute = PostcardRackGestureContract.resolveGestureRoute(
+            zone = RackTouchZone.MIDDLE_RACK,
+            totalDxDp = 10f,
+            totalDyDp = 10f, // 10 >= 10 * 0.9
+            canScrollVertically = true,
+            isAtTopEdge = false,
+            isAtBottomEdge = false,
+        )
+        assertEquals(RackGestureRoute.RACK_ROTATE_HORIZONTAL, horizontalRoute)
+    }
+
+    @Test
+    fun middleZoneWithUpTo24PhotosDoesNotScrollAndHandsOffPast18Dp() {
+        assertFalse(PostcardRackGestureContract.canRackScrollVertically(0))
+        assertFalse(PostcardRackGestureContract.canRackScrollVertically(24))
+
+        // <= 24 张时向下拖动未满 18dp 保持 UNDECIDED，超 18dp 平滑接力顶部相册抽屉
+        assertEquals(
+            RackGestureRoute.UNDECIDED,
+            PostcardRackGestureContract.resolveGestureRoute(
+                zone = RackTouchZone.MIDDLE_RACK,
+                totalDxDp = 1f,
+                totalDyDp = 14f,
+                canScrollVertically = false,
+                isAtTopEdge = true,
+                isAtBottomEdge = true,
+            ),
+        )
+        assertEquals(
+            RackGestureRoute.PULL_DOWN_ALBUM,
+            PostcardRackGestureContract.resolveGestureRoute(
+                zone = RackTouchZone.MIDDLE_RACK,
+                totalDxDp = 1f,
+                totalDyDp = 19f,
+                canScrollVertically = false,
+                isAtTopEdge = true,
+                isAtBottomEdge = true,
+            ),
+        )
+
+        // <= 24 张时向上拖动未满 18dp 保持 UNDECIDED，超 18dp 平滑接力底部相机
+        assertEquals(
+            RackGestureRoute.UNDECIDED,
+            PostcardRackGestureContract.resolveGestureRoute(
+                zone = RackTouchZone.MIDDLE_RACK,
+                totalDxDp = 1f,
+                totalDyDp = -15f,
+                canScrollVertically = false,
+                isAtTopEdge = true,
+                isAtBottomEdge = true,
+            ),
+        )
+        assertEquals(
+            RackGestureRoute.PULL_UP_CAMERA,
+            PostcardRackGestureContract.resolveGestureRoute(
+                zone = RackTouchZone.MIDDLE_RACK,
+                totalDxDp = 1f,
+                totalDyDp = -18.5f,
+                canScrollVertically = false,
+                isAtTopEdge = true,
+                isAtBottomEdge = true,
+            ),
+        )
+    }
+
+    @Test
+    fun middleZoneWithMoreThan24PhotosScrollsVerticallyAndHandsOffAtEdges() {
+        assertTrue(PostcardRackGestureContract.canRackScrollVertically(25))
+        assertTrue(PostcardRackGestureContract.canRackScrollVertically(40))
+
+        // 中段上下滚动均归属架体纵向滚动
+        assertEquals(
+            RackGestureRoute.RACK_SCROLL_VERTICAL,
+            PostcardRackGestureContract.resolveGestureRoute(
+                zone = RackTouchZone.MIDDLE_RACK,
+                totalDxDp = 2f,
+                totalDyDp = 12f,
+                canScrollVertically = true,
+                isAtTopEdge = false,
+                isAtBottomEdge = false,
+            ),
+        )
+        assertEquals(
+            RackGestureRoute.RACK_SCROLL_VERTICAL,
+            PostcardRackGestureContract.resolveGestureRoute(
+                zone = RackTouchZone.MIDDLE_RACK,
+                totalDxDp = 2f,
+                totalDyDp = -12f,
+                canScrollVertically = true,
+                isAtTopEdge = false,
+                isAtBottomEdge = false,
+            ),
+        )
+
+        // 触顶继续下拉超 18dp → 接力系统相册；触底继续上拉超 18dp → 接力底部相机
+        assertEquals(
+            RackGestureRoute.PULL_DOWN_ALBUM,
+            PostcardRackGestureContract.resolveGestureRoute(
+                zone = RackTouchZone.MIDDLE_RACK,
+                totalDxDp = 1f,
+                totalDyDp = 20f,
+                canScrollVertically = true,
+                isAtTopEdge = true,
+                isAtBottomEdge = false,
+            ),
+        )
+        assertEquals(
+            RackGestureRoute.PULL_UP_CAMERA,
+            PostcardRackGestureContract.resolveGestureRoute(
+                zone = RackTouchZone.MIDDLE_RACK,
+                totalDxDp = 1f,
+                totalDyDp = -20f,
+                canScrollVertically = true,
+                isAtTopEdge = false,
+                isAtBottomEdge = true,
+            ),
+        )
+    }
+
+    @Test
+    fun postcardRackGeometrySlotsSortingAndStatusCapsuleAreAccurate() {
+        assertEquals(3, PostcardRackContract.computeTierCount(0))
+        assertEquals(3, PostcardRackContract.computeTierCount(24))
+        assertEquals(4, PostcardRackContract.computeTierCount(25))
+        assertEquals(4, PostcardRackContract.computeTierCount(32))
+        assertEquals(5, PostcardRackContract.computeTierCount(33))
+
+        // 验证 0..47 所有照片索引与四面槽位严格双射互逆
+        for (idx in 0 until 48) {
+            val slot = PostcardRackContract.slotLocationForPhotoIndex(idx)
+            val back = PostcardRackContract.photoIndexForSlot(slot.sideIndex, slot.tierIndex, slot.columnIndex)
+            assertEquals("索引 $idx 与槽位 $slot 必须严格双射", idx, back)
+        }
+
+        // Painter's Algorithm 排序：最远背面在前，最前正面在末
+        val posesAtZero = PostcardRackContract.computeSortedSideRenderPoses(0f)
+        assertEquals(4, posesAtZero.size)
+        assertEquals(2, posesAtZero.first().sideIndex) // 180° 背面最远
+        assertTrue(posesAtZero.first().isBackFacing)
+        assertEquals(0, posesAtZero.last().sideIndex) // 0° 正面最近
+        assertFalse(posesAtZero.last().isBackFacing)
+
+        // 90° 磁吸与状态胶囊文案
+        assertEquals(90f, PostcardRackContract.computeSnapTargetYawDegrees(72f, 0f), 1e-4f)
+        assertEquals(1, PostcardRackContract.computeFrontSideIndex(92f))
+        assertEquals(
+            "共 24 张明信片 · 第 1 / 4 面",
+            PostcardRackContract.formatGalleryStatusCapsule(totalPhotos = 24, currentSideZeroBased = 0),
+        )
+        assertEquals(
+            "共 30 张明信片 · 第 2 / 4 面 · 第 2-4 层",
+            PostcardRackContract.formatGalleryStatusCapsule(
+                totalPhotos = 30,
+                currentSideZeroBased = 1,
+                tierCount = 4,
+                topVisibleTierOneBased = 2,
+                bottomVisibleTierOneBased = 4,
+            ),
+        )
+
+        val records = (1..26).map {
+            MemoryRecord(
+                id = "m_$it",
+                photoPath = "/tmp/m_$it.jpg",
+                note = "",
+                location = "",
+                timestampMillis = 1_735_689_600_000L,
+            )
+        }
+        val slot26 = PostcardRackContract.findSlotForRecordId(records, "m_26")
+        assertEquals(PostcardSlotLocation(sideIndex = 0, tierIndex = 3, columnIndex = 1), slot26)
+    }
+}

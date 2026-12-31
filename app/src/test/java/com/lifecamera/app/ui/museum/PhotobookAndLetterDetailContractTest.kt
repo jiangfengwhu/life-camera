@@ -145,42 +145,19 @@ class PhotobookAndLetterDetailContractTest {
         assertTrue("3D 精装画册必须接入原位像素瀑布显影着色器", gridSrc.contains("PhotoDissolveRebuildShader"))
 
         val gallerySrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
-        assertTrue("首页画廊必须直接使用 Popsa 淡薰衣草影棚底纹", gallerySrc.contains("PbrPopsaGalleryBackground"))
-        assertTrue("首页画廊必须直接展示 3D 精装画册组件", gallerySrc.contains("HomePhysicalAlbumGrid("))
-        assertTrue("首页画廊底部必须采用 Popsa 三颗圆形悬浮按钮", gallerySrc.contains("PopsaFloatingCircleButton("))
+        assertTrue("首页画廊必须使用暖阳地中海灰泥墙背景", gallerySrc.contains("PbrRackSunlitWallBackground"))
+        assertTrue("首页画廊必须直接展示 3D 四面旋转明信片架组件", gallerySrc.contains("PostcardRack3D("))
+        assertTrue("首页画廊必须接入三区零冲突手势路由契约", gallerySrc.contains("PostcardRackGestureContract"))
 
         val detailSrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
-        assertTrue("详情页必须使用深暗房无光黑背景", detailSrc.contains("PbrFomzDarkroomBackground"))
-        assertTrue("详情页必须支持 HorizontalPager 左右划切展品", detailSrc.contains("HorizontalPager("))
-        assertTrue("详情页必须接入 Fomz 端正居中信纸背面卡片", detailSrc.contains("FomzLetterBackCard("))
-        assertTrue("详情页底部必须展示 5 种风格缩略图条", detailSrc.contains("FomzBottomStyleThumbnailStrip("))
-        assertTrue(
-            "详情页必须局部设置深色背景浅色状态栏并在退出时恢复",
-            detailSrc.contains("isAppearanceLightStatusBars = false") &&
-                detailSrc.contains("isAppearanceLightStatusBars = true"),
-        )
-        assertFalse(
-            "详情页全局顶栏在翻面时必须常驻不隐藏",
-            detailSrc.contains("if (!flipRenderState.isBackVisible)"),
-        )
+        assertTrue("详情页必须复用暖阳灰泥墙与共享 3D 明信片架背景", detailSrc.contains("PbrRackSunlitWallBackground") && detailSrc.contains("PostcardRack3D("))
+        assertTrue("详情页必须接入复古邮票明信片背面卡片", detailSrc.contains("PostcardRackVintageBackCard("))
+        assertTrue("详情页底部必须展示标志性「放回架上」胶囊", detailSrc.contains("放回架上"))
+        assertTrue("详情页必须保持深色状态栏图标与暖光顶雾协调", detailSrc.contains("isAppearanceLightStatusBars = true"))
 
         val backCardSrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt").readText()
-        assertFalse(
-            "真实 Fomz 背面写信卡背后严禁永久偏左露出叠影原照片（仅通过 3D rotationY 翻转切换）",
-            backCardSrc.contains("AsyncImage("),
-        )
-        assertFalse(
-            "真实 Fomz 背面写信卡严禁对信纸卡片施加静态倾角",
-            backCardSrc.contains("rotationZ = FomzLetterDetailContract.CARD_TILT_DEG"),
-        )
-        assertFalse(
-            "真实 Fomz 背面写信卡严禁重复弹出内部 DropdownMenu",
-            backCardSrc.contains("DropdownMenu("),
-        )
-        assertTrue(
-            "真实 Fomz 背面写信卡必须铺设暖棉纸 PBR 纹理",
-            backCardSrc.contains("pbr_fomz_paper_surface"),
-        )
+        assertTrue("背面明信片必须铺设复古再生微点纹米褐卡纸 PBR 纹理", backCardSrc.contains("pbr_postcard_kraft_back"))
+        assertTrue("背面明信片必须叠印复古齿孔邮票与波浪邮戳 PBR 纹理", backCardSrc.contains("pbr_postcard_stamp_frame"))
 
         val drawerSrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
         assertTrue(
