@@ -279,4 +279,90 @@ object MuseumVectorIcons {
             }
         }
     }
+
+    /** 2×2 活页相册网格（首页右上角切换键，与详情页统一 1.5dp 纤细线性风格）。 */
+    val AlbumGrid2x2: ImageVector by lazy {
+        thinIcon("MuseumAlbumGrid2x2") {
+            path(
+                stroke = InkStroke,
+                strokeLineWidth = 1.55f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                // 左上格
+                moveTo(5.2f, 4.4f)
+                lineTo(9.4f, 4.4f)
+                curveTo(10.1f, 4.4f, 10.6f, 4.9f, 10.6f, 5.6f)
+                lineTo(10.6f, 9.4f)
+                curveTo(10.6f, 10.1f, 10.1f, 10.6f, 9.4f, 10.6f)
+                lineTo(5.6f, 10.6f)
+                curveTo(4.9f, 10.6f, 4.4f, 10.1f, 4.4f, 9.4f)
+                lineTo(4.4f, 5.6f)
+                curveTo(4.4f, 4.9f, 4.9f, 4.4f, 5.2f, 4.4f)
+                close()
+                // 右上格
+                moveTo(14.6f, 4.4f)
+                lineTo(18.4f, 4.4f)
+                curveTo(19.1f, 4.4f, 19.6f, 4.9f, 19.6f, 5.6f)
+                lineTo(19.6f, 9.4f)
+                curveTo(19.6f, 10.1f, 19.1f, 10.6f, 18.4f, 10.6f)
+                lineTo(14.6f, 10.6f)
+                curveTo(13.9f, 10.6f, 13.4f, 10.1f, 13.4f, 9.4f)
+                lineTo(13.4f, 5.6f)
+                curveTo(13.4f, 4.9f, 13.9f, 4.4f, 14.6f, 4.4f)
+                close()
+                // 左下格
+                moveTo(5.6f, 13.4f)
+                lineTo(9.4f, 13.4f)
+                curveTo(10.1f, 13.4f, 10.6f, 13.9f, 10.6f, 14.6f)
+                lineTo(10.6f, 18.4f)
+                curveTo(10.6f, 19.1f, 10.1f, 19.6f, 9.4f, 19.6f)
+                lineTo(5.6f, 19.6f)
+                curveTo(4.9f, 19.6f, 4.4f, 19.1f, 4.4f, 18.4f)
+                lineTo(4.4f, 14.6f)
+                curveTo(4.4f, 13.9f, 4.9f, 13.4f, 5.6f, 13.4f)
+                close()
+                // 右下格
+                moveTo(14.6f, 13.4f)
+                lineTo(18.4f, 13.4f)
+                curveTo(19.1f, 13.4f, 19.6f, 13.9f, 19.6f, 14.6f)
+                lineTo(19.6f, 18.4f)
+                curveTo(19.6f, 19.1f, 19.1f, 19.6f, 18.4f, 19.6f)
+                lineTo(14.6f, 19.6f)
+                curveTo(13.9f, 19.6f, 13.4f, 19.1f, 13.4f, 18.4f)
+                lineTo(13.4f, 14.6f)
+                curveTo(13.4f, 13.9f, 13.9f, 13.4f, 14.6f, 13.4f)
+                close()
+            }
+        }
+    }
+
+    /** 单张拍立得画卡（4×4 切回单卡，与详情页统一 1.5dp 纤细线性风格）。 */
+    val SinglePolaroid: ImageVector by lazy {
+        thinIcon("MuseumSinglePolaroid") {
+            path(
+                stroke = InkStroke,
+                strokeLineWidth = 1.55f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(6.6f, 3.8f)
+                lineTo(17.4f, 3.8f)
+                curveTo(18.4f, 3.8f, 19.2f, 4.6f, 19.2f, 5.6f)
+                lineTo(19.2f, 18.4f)
+                curveTo(19.2f, 19.4f, 18.4f, 20.2f, 17.4f, 20.2f)
+                lineTo(6.6f, 20.2f)
+                curveTo(5.6f, 20.2f, 4.8f, 19.4f, 4.8f, 18.4f)
+                lineTo(4.8f, 5.6f)
+                curveTo(4.8f, 4.6f, 5.6f, 3.8f, 6.6f, 3.8f)
+                close()
+                // 内相片窗（保留拍立得下巴留白）
+                moveTo(7.6f, 6.6f)
+                lineTo(16.4f, 6.6f)
+                lineTo(16.4f, 14.6f)
+                lineTo(7.6f, 14.6f)
+                close()
+            }
+        }
+    }
 }

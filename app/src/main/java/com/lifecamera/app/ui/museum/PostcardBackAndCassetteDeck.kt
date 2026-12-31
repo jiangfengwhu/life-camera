@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,6 +58,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -65,6 +67,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -83,6 +86,8 @@ import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.ui.theme.XiangsuChicPalette
 import kotlin.math.PI
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * 详情页正面右下角 3D PBR 烘焙圆形实体翻面按钮（零 Canvas）：
@@ -172,13 +177,33 @@ internal fun PostcardBackSurface(
         PostcardFlipAndCassetteContract.formatPostmarkLocation(record.location)
     }
 
+    val density = LocalDensity.current
+
     // 净版明信片：与正面拍立得严格 1:1 等高锚点对齐（900 / 1120），零卡片内冗余操作钮与色票，右上邮戳 100% 无遮挡
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(ArtworkFrameProportions.CARRIER_ASPECT_RATIO),
     ) {
-        // 1. 离线 3D PBR 烘焙 400gsm 棉麻手工净版明信片（含右上完整邮戳与 5 条 28dp 书写横线）
+        val cardW = maxWidth
+        val cardH = maxHeight
+        // 严格对齐离线烘焙的 5 条信笺横线起止 X 与基线 Y（彻底消灭左边距错位与横线穿字）
+        val lineStartDp = cardW * PbrAssetLayoutSpec.POSTCARD_LINE_LEFT
+        val lineWidthDp = cardW * (PbrAssetLayoutSpec.POSTCARD_LINE_RIGHT - PbrAssetLayoutSpec.POSTCARD_LINE_LEFT)
+        val firstLineYDp = cardH * PbrAssetLayoutSpec.POSTCARD_FIRST_LINE_Y
+        val lineStepDp = cardH * PbrAssetLayoutSpec.POSTCARD_LINE_STEP_Y
+        val lineStepSp = with(density) { lineStepDp.toSp() }
+        // 令第 1 行文字基线稳稳落在第 1 条横线上方 4.5dp，后续 2~5 行同比落在线上 4.5dp
+        val textFieldTopDp = (firstLineYDp - lineStepDp - 4.5.dp).coerceAtLeast(cardH * 0.135f)
+        val writingAreaHeightDp = lineStepDp * 5.2f
+        val serifInkColor = Color(0xFF4A433B)
+        val serifPlaceholderColor = serifInkColor.copy(alpha = 0.45f)
+        val letterLineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Bottom,
+            trim = LineHeightStyle.Trim.None,
+        )
+
+        // 1. 离线 3D PBR 烘焙 400gsm 棉麻手工净版明信片（含右上邮戳微雕与 5 条等距书写横线）
         Image(
             painter = painterResource(id = R.drawable.pbr_postcard_linen_back),
             contentDescription = null,
@@ -186,104 +211,101 @@ internal fun PostcardBackSurface(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // 2. 净版明信片排版内容：左上唯一日期 + 28dp 基线衬线体信笺区 + 下半部 TP-7 留声机
+        // 2A. 左上唯一日期印记与地点落款（与 5 条横线严格左对齐，右侧 100% 留空给复古邮戳微雕）
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 28.dp, vertical = 22.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
+                .align(Alignment.TopStart)
+                .offset(x = lineStartDp, y = cardH * 0.068f)
+                .size(width = cardW * 0.50f, height = cardH * 0.095f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            // 顶部左对齐唯一日期印记（等宽微字距 +0.08em）与地点落款；右侧 100% 留空给完整邮戳
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth(0.62f)
-                    .padding(top = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = postmarkDate,
-                    color = Color(0xFF5A5147),
-                    fontSize = 12.sp,
-                    fontFamily = LifeFonts.TechMono,
-                    letterSpacing = 0.08.em,
-                    fontWeight = FontWeight.Medium,
-                )
-                if (postmarkLocation.isNotBlank()) {
-                    Text(
-                        text = postmarkLocation,
-                        color = Color(0xFF8B8073),
-                        fontSize = 10.5.sp,
-                        fontFamily = LifeFonts.DisplaySerif,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            // 中上部：精致衬线体手写信纸区（严格对齐 28dp 横线基线）
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(top = 14.dp, bottom = 8.dp),
-            ) {
-                BasicTextField(
-                    value = storyDraft,
-                    onValueChange = onStoryChanged,
-                    textStyle = TextStyle(
-                        color = Color(0xFF332D26),
-                        fontSize = 15.sp,
-                        fontFamily = LifeFonts.DisplaySerif,
-                        lineHeight = 28.sp,
-                    ),
-                    cursorBrush = SolidColor(Color(0xFFB85242)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 112.dp),
-                    decorationBox = { innerTextField ->
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            if (storyDraft.isEmpty()) {
-                                Text(
-                                    text = "写下此刻的光线、声音或心情…",
-                                    color = Color(0xFF9B9082),
-                                    fontSize = 14.5.sp,
-                                    fontFamily = LifeFonts.DisplaySerif,
-                                    lineHeight = 28.sp,
-                                )
-                            }
-                            innerTextField()
-                        }
-                    },
-                )
-                if (isStorySaving) {
-                    Text(
-                        text = "已自动保存",
-                        color = Color(0xFF9A8E80),
-                        fontSize = 10.sp,
-                        fontFamily = LifeFonts.TechMono,
-                        modifier = Modifier.align(Alignment.BottomEnd),
-                    )
-                }
-            }
-
-            // 下半部：Teenage Engineering TP-7 阳极氧化铝微型留声机
-            Tp7EmbeddedVoiceRecorder(
-                phase = cassettePhase,
-                platterAngleDeg = reelAngleDeg,
-                vuBars = vuBars,
-                elapsedMs = elapsedMs,
-                totalDurationMs = totalDurationMs,
-                hasVoiceMemo = hasVoiceMemo,
-                enableGyroOptics = renderTier != CraftRenderTier.THERMAL_GUARD,
-                onToggleRecord = onToggleRecord,
-                onTogglePlayPause = onTogglePlayPause,
-                onStopOrDelete = onReRecordOrDeleteVoice,
-                onScrubDeltaMs = onScrubPlaybackDeltaMs,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 4.dp),
+            Text(
+                text = postmarkDate,
+                color = Color(0xFF5A5147),
+                fontSize = 12.sp,
+                fontFamily = LifeFonts.TechMono,
+                letterSpacing = 0.08.em,
+                fontWeight = FontWeight.Medium,
             )
+            if (postmarkLocation.isNotBlank()) {
+                Text(
+                    text = postmarkLocation,
+                    color = Color(0xFF8B8073),
+                    fontSize = 10.5.sp,
+                    fontFamily = LifeFonts.DisplaySerif,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
+
+        // 2B. 中上部：温润衬线体手写信笺区（左缘严格对齐横线起点 X，基线稳落横线上方 4.5dp，杜绝穿线）
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .offset(x = lineStartDp, y = textFieldTopDp)
+                .size(width = lineWidthDp, height = writingAreaHeightDp),
+        ) {
+            BasicTextField(
+                value = storyDraft,
+                onValueChange = onStoryChanged,
+                textStyle = TextStyle(
+                    color = serifInkColor,
+                    fontSize = 14.5.sp,
+                    fontFamily = LifeFonts.DisplaySerif,
+                    lineHeight = lineStepSp,
+                    lineHeightStyle = letterLineHeightStyle,
+                ),
+                cursorBrush = SolidColor(Color(0xFFB85242)),
+                maxLines = 5,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = writingAreaHeightDp),
+                decorationBox = { innerTextField ->
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        if (storyDraft.isEmpty()) {
+                            Text(
+                                text = "写下此刻的光线、声音或心情…",
+                                color = serifPlaceholderColor,
+                                fontSize = 14.5.sp,
+                                fontFamily = LifeFonts.DisplaySerif,
+                                lineHeight = lineStepSp,
+                                style = TextStyle(lineHeightStyle = letterLineHeightStyle),
+                            )
+                        }
+                        innerTextField()
+                    }
+                },
+            )
+            if (isStorySaving) {
+                Text(
+                    text = "已自动保存",
+                    color = Color(0xFF9A8E80),
+                    fontSize = 10.sp,
+                    fontFamily = LifeFonts.TechMono,
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                )
+            }
+        }
+
+        // 2C. 下半部：Teenage Engineering TP-7 阳极氧化铝微型留声机
+        Tp7EmbeddedVoiceRecorder(
+            phase = cassettePhase,
+            platterAngleDeg = reelAngleDeg,
+            vuBars = vuBars,
+            elapsedMs = elapsedMs,
+            totalDurationMs = totalDurationMs,
+            hasVoiceMemo = hasVoiceMemo,
+            enableGyroOptics = renderTier != CraftRenderTier.THERMAL_GUARD,
+            onToggleRecord = onToggleRecord,
+            onTogglePlayPause = onTogglePlayPause,
+            onStopOrDelete = onReRecordOrDeleteVoice,
+            onScrubDeltaMs = onScrubPlaybackDeltaMs,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = lineStartDp * 0.68f, vertical = cardH * 0.058f),
+        )
     }
 }
 
@@ -376,14 +398,18 @@ internal fun Tp7EmbeddedVoiceRecorder(
                     .graphicsLayer { rotationZ = platterAngleDeg },
             )
             if (enableGyroOptics) {
+                // 盘面 45° 高光随旋转角度做 ±4° 柔和偏心光影呼吸
+                val angleRad = platterAngleDeg * (PI.toFloat() / 180f)
+                val eccentricX = 0.14f + sin(angleRad) * 0.11f
+                val eccentricY = -0.10f + cos(angleRad) * 0.08f
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(CircleShape)
                         .pbrGyroOpticsOverlay(
                             mode = PbrGyroOpticsShader.MODE_TP7_ANISOTROPIC,
-                            tiltX = 0.15f,
-                            tiltY = -0.1f,
+                            tiltX = eccentricX,
+                            tiltY = eccentricY,
                         ),
                 )
             }
@@ -399,24 +425,24 @@ internal fun Tp7EmbeddedVoiceRecorder(
                 tonearmLiftAnim.snapTo(0f)
                 return@LaunchedEffect
             }
-            // 第一段：唱臂抬臂杆微抬（离轨/离座）
+            // 第一段：唱臂抬臂杆微抬（120ms 离轨/离座）
             tonearmLiftAnim.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
             )
-            // 第二段：阻尼摆臂至黑胶音轨 / 返回唱臂座
+            // 第二段：阻尼横移至黑胶音轨 / 返回唱臂座（dampingRatio = 0.78f，约 360ms）
             tonearmAngleAnim.animateTo(
                 targetValue = targetAngle,
                 animationSpec = spring(
                     dampingRatio = 0.78f,
-                    stiffness = 190f,
+                    stiffness = 240f,
                 ),
             )
-            // 第三段：油压阻尼缓降落针
+            // 第三段：油压阻尼缓降落针（160ms）
             tonearmLiftAnim.animateTo(
                 targetValue = 0f,
                 animationSpec = tween(
-                    durationMillis = if (isArmEngaged) 240 else 180,
+                    durationMillis = 160,
                     easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
                 ),
             )
@@ -501,15 +527,33 @@ internal fun Tp7EmbeddedVoiceRecorder(
                 )
             }
 
-            // 极简柔和电平条（纯 Box 柱状，零 Canvas）
+            // 极简柔和电平条 + 带缓降重力感的红色峰值横线（peak-hold，纯 Box 组合，零 Canvas）
+            val barCount = 14
+            val peakHolds = remember { mutableStateListOf<Float>().apply { repeat(barCount) { add(0.12f) } } }
+            LaunchedEffect(vuBars, isRecording, isPlaying, hasVoiceMemo) {
+                for (i in 0 until barCount) {
+                    val sample = vuBars.getOrNull(i % vuBars.size.coerceAtLeast(1)) ?: 0.12f
+                    val target = when {
+                        isRecording || isPlaying -> sample.coerceIn(0.16f, 1f)
+                        hasVoiceMemo -> 0.20f
+                        else -> 0.10f
+                    }
+                    val currentPeak = peakHolds[i]
+                    peakHolds[i] = if (target >= currentPeak) {
+                        target
+                    } else {
+                        // 模拟物理重力缓降余晖
+                        (currentPeak - 0.032f).coerceAtLeast(target)
+                    }
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(11.dp),
+                    .height(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
-                val barCount = 14
                 for (i in 0 until barCount) {
                     val sample = vuBars.getOrNull(i % vuBars.size.coerceAtLeast(1)) ?: 0.12f
                     val activeLevel = if (isRecording || isPlaying) {
@@ -519,19 +563,38 @@ internal fun Tp7EmbeddedVoiceRecorder(
                     } else {
                         0.10f
                     }
+                    val peakLevel = peakHolds[i].coerceIn(activeLevel, 1f)
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight(activeLevel)
-                            .clip(RoundedCornerShape(1.dp))
-                            .background(
-                                when {
-                                    isRecording -> Color(0xFFDF442E)
-                                    isPlaying -> Color(0xFF3E3830)
-                                    else -> Color(0xFFC8BFB2)
-                                },
-                            ),
-                    )
+                            .fillMaxHeight(),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .fillMaxHeight(activeLevel)
+                                .clip(RoundedCornerShape(1.dp))
+                                .background(
+                                    when {
+                                        isRecording -> Color(0xFFDF442E)
+                                        isPlaying -> Color(0xFF3E3830)
+                                        else -> Color(0xFFC8BFB2)
+                                    },
+                                ),
+                        )
+                        if ((isRecording || isPlaying) && peakLevel > 0.22f) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .offset(y = -(10.dp * peakLevel))
+                                    .fillMaxWidth()
+                                    .height(1.5.dp)
+                                    .clip(RoundedCornerShape(0.8.dp))
+                                    .background(Color(0xFFD63B28).copy(alpha = 0.88f)),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -677,8 +740,14 @@ private fun Tp7PbrHardwareKey(
                     .then(
                         if (pulseAlpha > 0.01f) {
                             Modifier
-                                .background(latchGlowColor.copy(alpha = pulseAlpha * 0.12f))
-                                .border(1.1.dp, latchGlowColor.copy(alpha = pulseAlpha * 0.65f), keyShape)
+                                .background(
+                                    Brush.radialGradient(
+                                        0.0f to latchGlowColor.copy(alpha = pulseAlpha * 0.26f),
+                                        0.55f to latchGlowColor.copy(alpha = pulseAlpha * 0.10f),
+                                        1.0f to Color.Transparent,
+                                    ),
+                                )
+                                .border(1.1.dp, latchGlowColor.copy(alpha = pulseAlpha * 0.68f), keyShape)
                         } else {
                             Modifier
                         },

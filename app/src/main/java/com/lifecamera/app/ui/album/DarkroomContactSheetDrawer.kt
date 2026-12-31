@@ -10,7 +10,12 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -107,6 +112,12 @@ object ContactSheetDrawerPhysics {
     val DrawerSpring = spring<Float>(
         dampingRatio = SPRING_DAMPING_RATIO,
         stiffness = SPRING_STIFFNESS,
+    )
+
+    /** 选片台抽屉拉出位移阻尼弹簧曲线（dampingRatio = 0.84f, stiffness = 360f）。 */
+    val DrawerRevealSpring = spring<Float>(
+        dampingRatio = 0.84f,
+        stiffness = 360f,
     )
 
     fun computeFullExpandProgress(sheetFraction: Float): Float {
@@ -335,12 +346,12 @@ fun DarkroomContactSheetDrawer(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // 2. 温润纸感轻盈顶栏与 4 列照片网格
+            // 2. 温润纸感轻盈顶栏与 4 列照片网格（底部预留 26dp 让拖拽拉手上移 14dp 完整收进白底抽屉内）
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 12.dp),
+                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 26.dp),
             ) {
                 // 顶栏（使用 Box 确保「全部照片 ▾」绝对水平居中；与下方网格保持 >= 16dp 呼吸间距）
                 Box(
@@ -411,25 +422,18 @@ fun DarkroomContactSheetDrawer(
                         }
                     }
 
-                    // 右侧：与「关闭」等高（32dp）的轻盈暖灰细边胶囊「系统选图」（#F4F0E8 + 1dp #DDD6C8）或选中态「导入 (N)」
+                    // 右侧：与「全部照片 ∨」严格等高（32dp）且风格一致的轻拟物暖米胶囊「系统选图」，选中态切换为赤陶红「导入 (N)」
                     val hasSelection = selectedUris.isNotEmpty()
-                    val pillShape = RoundedCornerShape(16.dp)
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .height(32.dp)
-                            .clip(pillShape)
-                            .background(if (hasSelection) Color(0xFFB85242) else Color(0xFFF4F0E8))
-                            .then(
-                                if (hasSelection) {
-                                    Modifier
-                                } else {
-                                    Modifier.border(1.dp, Color(0xFFDDD6C8), pillShape)
-                                },
-                            )
-                            .clickable {
-                                if (hasSelection) {
+                    if (hasSelection) {
+                        val pillShape = RoundedCornerShape(16.dp)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .height(32.dp)
+                                .clip(pillShape)
+                                .background(Color(0xFFB85242))
+                                .clickable {
                                     tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.80f)
                                     val orderedChosen = selectedUris.mapNotNull { uri ->
                                         visiblePhotos.firstOrNull { it.contentUri.toString() == uri }
@@ -446,25 +450,41 @@ fun DarkroomContactSheetDrawer(
                                             onSelectPhoto(Uri.parse(first.contentUri), first.dateTakenMillis)
                                         }
                                     }
-                                } else {
-                                    tactile.haptic(HapticCue.CLICK)
-                                    systemPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                    )
                                 }
-                            }
-                            .padding(horizontal = 12.dp)
-                            .semantics {
-                                contentDescription = if (hasSelection) "导入已选的 ${selectedUris.size} 张照片" else "打开系统照片选择器"
-                                role = Role.Button
+                                .padding(horizontal = 13.dp)
+                                .semantics {
+                                    contentDescription = "导入已选的 ${selectedUris.size} 张照片"
+                                    role = Role.Button
+                                },
+                        ) {
+                            Text(
+                                text = "导入 (${selectedUris.size})",
+                                color = Color(0xFFFFFEFB),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    } else {
+                        PbrPillActionButton(
+                            onClick = {
+                                tactile.haptic(HapticCue.CLICK)
+                                systemPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
                             },
-                    ) {
-                        Text(
-                            text = if (hasSelection) "导入 (${selectedUris.size})" else "系统选图",
-                            color = if (hasSelection) Color(0xFFFFFEFB) else Color(0xFF3A3632),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
+                            contentDescription = "打开系统照片选择器",
+                            height = 32.dp,
+                            minWidth = 82.dp,
+                            contentPadding = PaddingValues(horizontal = 13.dp),
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                        ) {
+                            Text(
+                                text = "系统选图",
+                                color = Color(0xFF3A3632),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
                     }
                 }
 
@@ -647,12 +667,12 @@ fun DarkroomContactSheetDrawer(
                     }
                 }
 
-                // 底部精致拖拽指示条
+                // 底部精致实体凹槽拖拽拉手（完整收进白底抽屉内部，告别骑跨底边线错位）
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(22.dp)
+                        .height(24.dp)
                         .pointerInput(screenHeightPx) {
                             var lastVelocityY = 0f
                             detectVerticalDragGestures(
@@ -673,7 +693,7 @@ fun DarkroomContactSheetDrawer(
                                         scope.launch {
                                             sheetFractionAnim.animateTo(
                                                 targetValue = target,
-                                                animationSpec = ContactSheetDrawerPhysics.DrawerSpring,
+                                                animationSpec = ContactSheetDrawerPhysics.DrawerRevealSpring,
                                             )
                                         }
                                     }
@@ -687,10 +707,17 @@ fun DarkroomContactSheetDrawer(
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(40.dp)
-                            .height(4.dp)
+                            .width(44.dp)
+                            .height(5.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF4F473E).copy(alpha = 0.28f)),
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to Color(0xFF4F473E).copy(alpha = 0.28f),
+                                    0.48f to Color(0xFFDFD7CA),
+                                    1.0f to Color(0xFFFFFEFB).copy(alpha = 0.85f),
+                                ),
+                            )
+                            .border(0.6.dp, Color(0xFF8A7E70).copy(alpha = 0.22f), CircleShape),
                     )
                 }
             }
@@ -717,33 +744,68 @@ private fun LightboxPhotoTile(
     val request = remember(photo.contentUri) {
         ImageRequest.Builder(context)
             .data(photo.contentUri)
-            .size(280)
+            .size(256)
             .precision(Precision.INEXACT)
             .crossfade(180)
             .build()
+    }
+    val shimmerPhase = if (!isImageReady) {
+        val shimmerTransition = rememberInfiniteTransition(label = "lightboxWarmShimmer")
+        val anim by shimmerTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1050, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "lightboxWarmShimmerPhase",
+        )
+        anim
+    } else {
+        0f
     }
 
     Box(
         modifier = Modifier
             .aspectRatio(1f)
             .clip(shape)
-            .background(Color(0xFFEDE7DC))
-            .then(
-                if (isChecked) {
-                    Modifier.border(2.5.dp, Color(0xFFB85242), shape)
+            .background(
+                if (isImageReady) {
+                    Color(0xFFEDE7DC)
                 } else {
-                    Modifier
+                    Color(0xFFECE5D9)
                 },
+            )
+            .border(
+                width = if (isChecked) 2.5.dp else 1.5.dp,
+                color = if (isChecked) Color(0xFFB85242) else Color(0xFFFDFBF7),
+                shape = shape,
             )
             .clickable(onClick = onClick),
     ) {
+        if (!isImageReady) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            0.0f to Color(0xFFECE5D9),
+                            (0.25f + shimmerPhase * 0.5f) to Color(0xFFF7F3EA),
+                            1.0f to Color(0xFFECE5D9),
+                        ),
+                    ),
+            )
+        }
         AsyncImage(
             model = request,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             onSuccess = { isImageReady = true },
             onError = { isImageReady = true },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(1.5.dp)
+                .clip(RoundedCornerShape(4.5.dp)),
         )
 
         if (selectionOrder != null && badgeAlpha > 0.01f) {

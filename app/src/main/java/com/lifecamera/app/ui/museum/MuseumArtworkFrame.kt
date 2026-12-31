@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -217,6 +218,7 @@ fun MuseumArtworkFrame(
     matThemeOverride: ExhibitMatTheme? = null,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val resolvedTheme = remember(record?.frameStyle, record?.matTheme, frameStyle, matThemeOverride) {
         matThemeOverride ?: if (record != null) {
             ExhibitMatTheme.resolveForRecord(record, frameStyle)
@@ -260,6 +262,17 @@ fun MuseumArtworkFrame(
     ) {
         val cardW = maxWidth
         val cardH = maxHeight
+        val bodyRect = PbrAssetLayoutSpec.CARRIER_CARD_BODY
+        val bodyLeft = cardW * bodyRect.left
+        val bodyTop = cardH * bodyRect.top
+        val bodyW = cardW * bodyRect.widthFraction
+        val bodyH = cardH * bodyRect.heightFraction
+        val bodyCornerDp = when (resolvedTheme) {
+            ExhibitMatTheme.CREAM_OAK -> cardW * (26f / 900f)
+            ExhibitMatTheme.PURE_MINIMAL -> cardW * (34f / 900f)
+            ExhibitMatTheme.MINT_SALT -> cardW * (42f / 900f)
+        }
+        val bodyCornerPx = with(density) { bodyCornerDp.toPx() }
         val wellLeft = cardW * wellRect.left
         val wellTop = cardH * wellRect.top
         val wellW = cardW * wellRect.widthFraction
@@ -339,15 +352,19 @@ fun MuseumArtworkFrame(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // 第 4 层：60fps 实时 AGSL 陀螺仪动态光学流光
+        // 第 4 层：60fps 实时 AGSL 陀螺仪动态光学流光（严格裁切于实体相卡本体轮廓内，绝不溢出至透明投影外缘形成 90° 硬直角矩形边）
         if (renderTier != CraftRenderTier.THERMAL_GUARD) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .align(Alignment.TopStart)
+                    .offset(x = bodyLeft, y = bodyTop)
+                    .size(width = bodyW, height = bodyH)
+                    .clip(RoundedCornerShape(bodyCornerDp))
                     .pbrGyroOpticsOverlay(
                         mode = gyroMode,
                         tiltX = tiltXProvider(),
                         tiltY = tiltYProvider(),
+                        cornerRadiusPx = bodyCornerPx,
                     ),
             )
         }
