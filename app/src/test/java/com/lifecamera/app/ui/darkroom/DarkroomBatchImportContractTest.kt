@@ -252,5 +252,17 @@ class DarkroomBatchImportContractTest {
         assertTrue("MainActivity 必须透传 batchImportProgress 与 onBatchImportPhotos", mainSrc.contains("batchImportProgress =") && mainSrc.contains("onBatchImportPhotos ="))
         assertTrue("MainActivity 必须支持取消批量导入 onCancelBatchImport", mainSrc.contains("onCancelBatchImport ="))
         assertTrue("MainActivity 批导入完成后必须聚焦首页 3D 卡组索引 0", mainSrc.contains("RootUiEvent.SelectDeckIndex(0)"))
+        assertTrue("MainActivity 批导入必须一次性原子提交列表避免中间态跳动", mainSrc.contains("repository.addMemoriesAsync("))
+        assertTrue("PhotoStorage.importPhotoFromUri 必须在 IO 预探测照片尺寸缓存消除首帧宽高跳变", storageSrc.contains("probePhotoDimensions(file.absolutePath)"))
+
+        val snapIdx = mainSrc.indexOf("inFrameDevelopAnim.snapTo(0f)")
+        val startDevelopIdx = mainSrc.indexOf("dispatchUiEvent(RootUiEvent.StartDeveloping(recordId))")
+        assertTrue("triggerInFrameDevelop 必须先 snapTo(0f) 再派发 StartDeveloping 消除首帧闪烁", snapIdx in 0 until startDevelopIdx)
+
+        val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+        assertTrue("MuseumGalleryScreen 必须在新图置顶显影时瞬时对齐 scrollPosition 消除横向跳滑", gallerySrc.contains("isNewTopDevelop"))
+
+        val frameSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
+        assertTrue("MuseumArtworkFrame 必须在显影结束时平滑融合内窗视差缩放与位移消除 1 帧跳动", frameSrc.contains("innerParallaxDevelopBlend"))
     }
 }

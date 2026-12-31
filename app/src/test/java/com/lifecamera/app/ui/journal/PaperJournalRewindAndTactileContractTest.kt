@@ -214,7 +214,7 @@ class PaperJournalRewindAndTactileContractTest {
         val silentPolicy = AudioModeRespectContract.resolveTactilePolicy(
             AudioEnvironmentSnapshot(
                 ringerMode = SystemRingerMode.SILENT,
-                mediaVolumeFraction = 0.8f,
+                mediaVolumeFraction = 0f,
                 hapticsEnabledBySystem = true,
             ),
         )

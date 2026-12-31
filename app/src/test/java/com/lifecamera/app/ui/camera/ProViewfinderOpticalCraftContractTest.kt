@@ -291,19 +291,19 @@ class ProViewfinderOpticalCraftContractTest {
             ),
         )
 
-        // 完整声学与触觉协调决策：静音模式下音频严格关闭且增益归零，触觉按礼貌策略温柔保留
+        // 完整声学与触觉协调决策：媒体音量为 0 时音频严格关闭且增益归零，触觉按礼貌策略温柔保留
         val silentDecision = ProViewfinderOpticalCraftContract.resolveFilmStockDetentDecision(
             nowMs = 1100L,
             lastTriggerMs = 1000L,
             audioEnv = AudioEnvironmentSnapshot(
                 ringerMode = SystemRingerMode.SILENT,
-                mediaVolumeFraction = 0.8f,
+                mediaVolumeFraction = 0f,
                 hapticsEnabledBySystem = true,
             ),
         )
-        assertFalse("静音模式下严禁播放拨盘机械声效", silentDecision.shouldTriggerAudio)
+        assertFalse("媒体音量为 0 时严禁播放拨盘机械声效", silentDecision.shouldTriggerAudio)
         assertEquals(0f, silentDecision.audioGain, 1e-6f)
-        assertTrue("静音模式下系统允许触觉时可温柔保留微震", silentDecision.shouldTriggerHaptic)
+        assertTrue("媒体音量为 0 时系统允许触觉时可温柔保留微震", silentDecision.shouldTriggerHaptic)
         assertEquals(1100L, silentDecision.nextLastTriggerMs)
 
         // 45ms 冷却窗内同时阻断音频与微震

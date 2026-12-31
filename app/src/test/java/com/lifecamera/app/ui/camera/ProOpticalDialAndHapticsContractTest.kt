@@ -255,11 +255,8 @@ class ProOpticalDialAndHapticsContractTest {
         assertTrue("热降级必须单调温和收敛快门声增益", fullUltra.audioGain > fullBalanced.audioGain && fullBalanced.audioGain > fullThermalGuard.audioGain)
         assertTrue("重度热降级仍须保留清晰触觉确认", fullThermalGuard.enableHaptics && fullThermalGuard.hapticScale >= 0.5f)
 
-        // 2. 静音 / 震动 / 免打扰 / 通话 / 零音量：严格零外放噪音
+        // 2. 通话 / 零媒体音量：严格零外放噪音；震动/静音/免打扰只要媒体音量 > 0 应正常出声
         val silentEnvs = listOf(
-            AudioEnvironmentSnapshot(ringerMode = SystemRingerMode.SILENT),
-            AudioEnvironmentSnapshot(ringerMode = SystemRingerMode.VIBRATE),
-            AudioEnvironmentSnapshot(isDndBlockingSounds = true),
             AudioEnvironmentSnapshot(isInCommunicationCall = true),
             AudioEnvironmentSnapshot(mediaVolumeFraction = 0f),
         )
@@ -269,8 +266,22 @@ class ProOpticalDialAndHapticsContractTest {
                 audioEnv = env,
                 renderTier = CraftRenderTier.ULTRA,
             )
-            assertFalse("静音/免打扰/通话/零音量下严禁播放外放快门音: $env", profile.enableAudio)
-            assertEquals("静音/免打扰/通话/零音量下音频增益必须为 0: $env", 0f, profile.audioGain, 1e-5f)
+            assertFalse("通话/零媒体音量下严禁播放外放快门音: $env", profile.enableAudio)
+            assertEquals("通话/零媒体音量下音频增益必须为 0: $env", 0f, profile.audioGain, 1e-5f)
+        }
+        val audibleMediaEnvs = listOf(
+            AudioEnvironmentSnapshot(ringerMode = SystemRingerMode.SILENT, mediaVolumeFraction = 0.8f),
+            AudioEnvironmentSnapshot(ringerMode = SystemRingerMode.VIBRATE, mediaVolumeFraction = 0.8f),
+            AudioEnvironmentSnapshot(isDndBlockingSounds = true, mediaVolumeFraction = 0.8f),
+        )
+        for (env in audibleMediaEnvs) {
+            val profile = ProOpticalDialAndHapticsContract.resolveShutterTactileProfile(
+                stage = ShutterPressStage.FULL_PRESS_RELEASE,
+                audioEnv = env,
+                renderTier = CraftRenderTier.ULTRA,
+            )
+            assertTrue("USAGE_MEDIA 下媒体音量 > 0 且未通话时应正常播放快门音: $env", profile.enableAudio)
+            assertTrue("USAGE_MEDIA 下媒体音量 > 0 时快门音增益应大于 0: $env", profile.audioGain > 0f)
         }
 
         // 便捷静音重载校验

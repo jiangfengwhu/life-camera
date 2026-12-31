@@ -436,9 +436,10 @@ fun MuseumGalleryScreen(
         }
     }
 
-    // 外部索引变更（例如拍照新挂画至 index 0 或删除照片）时平滑同步照片卡组位置；
-    // 若当前已在向同一 safeIndex 执行吸附动画（settlingTargetIndex == safeIndex），绝不抢占取消。
-    LaunchedEffect(safeIndex, memories.size) {
+    // 外部索引变更（例如拍照/导入新挂画至 index 0 或删除照片）时同步照片卡组位置；
+    // 当处于新导入/拍照显影置顶（developingRecordId != null && safeIndex == 0）时立即瞬时对齐 index 0，
+    // 避免抽屉关闭后出现从旧索引滑回 0 的横向跳动；其余情况若已在向同一 safeIndex 吸附，绝不抢占取消。
+    LaunchedEffect(safeIndex, memories.size, developingRecordId) {
         if (memories.isEmpty()) {
             activeSnapJob?.cancel()
             settlingTargetIndex = null
@@ -447,12 +448,13 @@ fun MuseumGalleryScreen(
             settlingTargetIndex != safeIndex &&
             abs(scrollPosition.value - safeIndex.toFloat()) > 0.005f
         ) {
+            val isNewTopDevelop = developingRecordId != null && safeIndex == 0
             val fromOverscroll = scrollPosition.value < 0f || scrollPosition.value > memories.lastIndex.toFloat()
             activeSnapJob?.cancel()
             settlingTargetIndex = safeIndex
             activeSnapJob = scope.launch {
                 try {
-                    if (motionPolicy.useInstantDeckSnap) {
+                    if (motionPolicy.useInstantDeckSnap || isNewTopDevelop) {
                         scrollPosition.snapTo(safeIndex.toFloat())
                     } else {
                         scrollPosition.animateTo(

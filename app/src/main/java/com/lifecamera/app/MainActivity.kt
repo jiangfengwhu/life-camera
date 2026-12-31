@@ -115,6 +115,7 @@ import com.lifecamera.app.ui.theme.LifeCameraTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -744,10 +745,10 @@ fun LifeCameraRoot() {
             }
             return
         }
-        dispatchUiEvent(RootUiEvent.StartDeveloping(recordId))
         activeDevelopJob?.cancel()
         activeDevelopJob = scope.launch {
             inFrameDevelopAnim.snapTo(0f)
+            dispatchUiEvent(RootUiEvent.StartDeveloping(recordId))
             delay(InFrameDevelopContract.DEVELOP_START_DELAY_MS)
             inFrameDevelopAnim.animateTo(
                 targetValue = 1f,
@@ -843,8 +844,8 @@ fun LifeCameraRoot() {
             if (preflight.level == StorageHealthLevel.LOW_WARNING && !preflight.userMessage.isNullOrBlank()) {
                 showStorageGuardNotice(preflight.userMessage)
             }
-            tactile.playDarkroomDrawerLatch(expanded = false)
-            closeAlbumDrawer()
+            // 先在 Dispatchers.IO 完成拷贝、EXIF 方向规范化、元数据提取与自然尺寸预探测，
+            // 再原子写入藏品列表、聚焦索引 0、启动显影并收起暗房抽屉，彻底消除抽屉关闭后的切图与尺寸跳动。
             val copied = withContext(Dispatchers.IO) {
                 val file = PhotoStorage.copyFromUri(context, uri) ?: return@withContext null
                 PhotoStorage.normalizeImportedPhotoOrientationAndExif(
@@ -856,6 +857,7 @@ fun LifeCameraRoot() {
             val importedMeta = withContext(Dispatchers.IO) {
                 PhotoStorage.extractImportedMeta(copied, fallbackTimestampMillis = dateTakenMillis)
             }
+            PhotoStorage.probePhotoDimensions(copied.absolutePath)
             val recordId = UUID.randomUUID().toString()
             val newRecord = MemoryRecord(
                 id = recordId,
@@ -867,9 +869,11 @@ fun LifeCameraRoot() {
                 sourceMediaUri = uri.toString(),
             )
             applyPersistedStore(repository.addMemoryAsync(newRecord))
-
-            // 同享主页 3D 画框内 2200ms 两幕式 35mm 胶片显影入框动效
+            dispatchUiEvent(RootUiEvent.SelectDeckIndex(0))
+            // 同享主页 3D 画框内两幕式 35mm 胶片显影入框动效
             triggerInFrameDevelop(recordId)
+            tactile.playDarkroomDrawerLatch(expanded = false)
+            closeAlbumDrawer()
 
             // 后台静默触发照片评级（透传真实 EXIF 等效焦段与拍摄时段）
             val hour = Calendar.getInstance().apply { timeInMillis = importedMeta.timestampMillis }
@@ -920,7 +924,7 @@ fun LifeCameraRoot() {
             }
             var succeededCount = 0
             var failedCount = 0
-            var lastImportedRecord: MemoryRecord? = null
+            val importedRecords = mutableListOf<MemoryRecord>()
             val pendingRatings = mutableListOf<Triple<String, File, CaptureSceneMeta>>()
             var finishedNormally = false
             try {
@@ -945,8 +949,7 @@ fun LifeCameraRoot() {
                             stampText = imported.meta.stampText,
                             sourceMediaUri = imported.sourceUri,
                         )
-                        applyPersistedStore(repository.addMemoryAsync(newRecord))
-                        lastImportedRecord = newRecord
+                        importedRecords.add(newRecord)
                         succeededCount++
                         val hour = Calendar.getInstance().apply { timeInMillis = imported.meta.timestampMillis }
                             .get(Calendar.HOUR_OF_DAY)
@@ -974,6 +977,12 @@ fun LifeCameraRoot() {
                 }
                 finishedNormally = true
             } finally {
+                if (importedRecords.isNotEmpty()) {
+                    val committed = withContext(NonCancellable) {
+                        repository.addMemoriesAsync(importedRecords.toList())
+                    }
+                    applyPersistedStore(committed)
+                }
                 if (activeBatchImportJob === currentJob) {
                     activeBatchImportJob = null
                 }
@@ -987,13 +996,13 @@ fun LifeCameraRoot() {
                 if (pendingRatings.isNotEmpty()) {
                     launchSilentBatchPhotoRating(pendingRatings.toList())
                 }
-                val focusRecord = lastImportedRecord
+                val focusRecord = importedRecords.lastOrNull()
                 if (finishedNormally && focusRecord != null) {
-                    tactile.playDarkroomDrawerLatch(expanded = false)
-                    closeAlbumDrawer()
                     dispatchUiEvent(RootUiEvent.SelectDeckIndex(0))
                     // 仅对最新导入的一张触发单次平滑展示，避免叠加多次并发显影动画
                     triggerInFrameDevelop(focusRecord.id)
+                    tactile.playDarkroomDrawerLatch(expanded = false)
+                    closeAlbumDrawer()
                 }
             }
         }

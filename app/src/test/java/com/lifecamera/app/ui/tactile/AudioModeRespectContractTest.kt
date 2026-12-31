@@ -13,7 +13,7 @@ class AudioModeRespectContractTest {
     private val contract = AudioModeRespectContract
 
     @Test
-    fun silentAndVibrateModesForceMechanicalSilenceWhilePreservingHaptics() {
+    fun silentAndVibrateModesPlayMechanicalSoundWhenMediaVolumePositiveAndNotInCall() {
         val silentPolicy = contract.resolveTactilePolicy(
             AudioEnvironmentSnapshot(
                 ringerMode = SystemRingerMode.SILENT,
@@ -24,10 +24,10 @@ class AudioModeRespectContractTest {
                 hapticsEnabledBySystem = true,
             ),
         )
-        assertFalse("静音模式下必须严禁播放机械快门与滚轮声景", silentPolicy.playMechanicalSound)
-        assertEquals(0f, silentPolicy.soundGainMultiplier, 1e-6f)
-        assertTrue("静音模式下应温柔保留细腻微触觉", silentPolicy.playHaptics)
-        assertEquals(contract.REASON_SILENT_MODE, silentPolicy.suppressReason)
+        assertTrue("USAGE_MEDIA 下静音模式只要媒体音量 > 0 且未通话应正常播放机械音效", silentPolicy.playMechanicalSound)
+        assertEquals(contract.NORMAL_GAIN_MAX, silentPolicy.soundGainMultiplier, 1e-6f)
+        assertTrue("静音模式下应继续保留细腻微触觉", silentPolicy.playHaptics)
+        assertNull(silentPolicy.suppressReason)
 
         val vibratePolicy = contract.resolveTactilePolicy(
             AudioEnvironmentSnapshot(
@@ -39,14 +39,14 @@ class AudioModeRespectContractTest {
                 hapticsEnabledBySystem = true,
             ),
         )
-        assertFalse("震动模式下必须严禁播放机械声景", vibratePolicy.playMechanicalSound)
-        assertEquals(0f, vibratePolicy.soundGainMultiplier, 1e-6f)
+        assertTrue("USAGE_MEDIA 下震动模式只要媒体音量 > 0 且未通话应正常播放机械音效", vibratePolicy.playMechanicalSound)
+        assertEquals(contract.NORMAL_GAIN_MAX, vibratePolicy.soundGainMultiplier, 1e-6f)
         assertTrue("震动模式下应继续保留细腻微触觉", vibratePolicy.playHaptics)
-        assertEquals(contract.REASON_VIBRATE_MODE, vibratePolicy.suppressReason)
+        assertNull(vibratePolicy.suppressReason)
     }
 
     @Test
-    fun dndAndCommunicationCallEnforceStrictSilenceAndCallSuppressesHaptics() {
+    fun dndAllowsMediaAudioWhileCommunicationCallEnforcesStrictSilenceAndSuppressesHaptics() {
         val dndPolicy = contract.resolveTactilePolicy(
             AudioEnvironmentSnapshot(
                 ringerMode = SystemRingerMode.NORMAL,
@@ -57,10 +57,10 @@ class AudioModeRespectContractTest {
                 hapticsEnabledBySystem = true,
             ),
         )
-        assertFalse("免打扰阻塞态必须静默机械声景", dndPolicy.playMechanicalSound)
-        assertEquals(0f, dndPolicy.soundGainMultiplier, 1e-6f)
+        assertTrue("USAGE_MEDIA 下免打扰模式只要媒体音量 > 0 且未通话应允许用户主动交互发声", dndPolicy.playMechanicalSound)
+        assertEquals(contract.NORMAL_GAIN_MAX, dndPolicy.soundGainMultiplier, 1e-6f)
         assertTrue("免打扰下若系统触觉开启仍应保留柔和微触觉", dndPolicy.playHaptics)
-        assertEquals(contract.REASON_DND_BLOCKING, dndPolicy.suppressReason)
+        assertNull(dndPolicy.suppressReason)
 
         val callPolicy = contract.resolveTactilePolicy(
             AudioEnvironmentSnapshot(
@@ -103,8 +103,8 @@ class AudioModeRespectContractTest {
                 hapticsEnabledBySystem = false,
             ),
         )
-        assertFalse(silentNoHaptics.playMechanicalSound)
-        assertFalse("静音且系统关闭触觉时必须静默触觉", silentNoHaptics.playHaptics)
+        assertTrue("媒体音量 > 0 且未通话时静音响铃仍允许播放媒体音效", silentNoHaptics.playMechanicalSound)
+        assertFalse("系统关闭触觉时必须静默触觉", silentNoHaptics.playHaptics)
     }
 
     @Test
@@ -154,28 +154,26 @@ class AudioModeRespectContractTest {
             ),
         )
         assertTrue(musicMid.playMechanicalSound)
-        assertTrue(musicMid.soundGainMultiplier in contract.MUSIC_COEXIST_GAIN_MIN..contract.MUSIC_COEXIST_GAIN_MULTIPLIER)
-        assertTrue(musicMid.soundGainMultiplier < musicFull.soundGainMultiplier)
+        assertEquals(contract.MUSIC_COEXIST_GAIN_MULTIPLIER, musicMid.soundGainMultiplier, 1e-5f)
 
-        // 若后台有音乐但系统处于静音模式，静音优先级高于音乐共处
-        val musicWhileSilent = contract.resolveTactilePolicy(
+        // 若后台有音乐且媒体音量为 0，则严格静音
+        val musicWhileMuted = contract.resolveTactilePolicy(
             AudioEnvironmentSnapshot(
                 ringerMode = SystemRingerMode.SILENT,
                 isDndBlockingSounds = false,
                 isMusicActive = true,
                 isInCommunicationCall = false,
-                mediaVolumeFraction = 0.8f,
+                mediaVolumeFraction = 0f,
                 hapticsEnabledBySystem = true,
             ),
         )
-        assertFalse("静音模式下即使后台播放音乐也必须静默机械音效", musicWhileSilent.playMechanicalSound)
-        assertEquals(0f, musicWhileSilent.soundGainMultiplier, 1e-6f)
+        assertFalse("媒体音量为 0 时即使后台音乐标记活跃也必须静默机械音效", musicWhileMuted.playMechanicalSound)
+        assertEquals(0f, musicWhileMuted.soundGainMultiplier, 1e-6f)
     }
 
     @Test
-    fun normalModeLoudnessCurveIsMonotonicAndClampedAndDefendsInvalidVolumes() {
+    fun normalModeMaintainsClearGainWithoutDoubleAttenuationAndDefendsInvalidVolumes() {
         val sampleVolumes = floatArrayOf(0.01f, 0.1f, 0.25f, 0.5f, 0.75f, 1.0f)
-        var prevGain = 0f
         for (v in sampleVolumes) {
             val policy = contract.resolveTactilePolicy(
                 AudioEnvironmentSnapshot(
@@ -187,14 +185,14 @@ class AudioModeRespectContractTest {
                     hapticsEnabledBySystem = true,
                 ),
             )
-            assertTrue("常规响铃且音量=$v 应允许发声", policy.playMechanicalSound)
+            assertTrue("媒体音量=$v > 0 应允许发声", policy.playMechanicalSound)
             assertNull(policy.suppressReason)
-            assertTrue(
-                "常规增益必须严格钳位于 [0.15f, 1.0f]，实际=${policy.soundGainMultiplier}",
-                policy.soundGainMultiplier in contract.NORMAL_GAIN_MIN..contract.NORMAL_GAIN_MAX,
+            assertEquals(
+                "USAGE_MEDIA 下由硬件 STREAM_MUSIC 控制响度，软件侧应保持清晰 1.0f 基准增益避免二次衰减",
+                contract.NORMAL_GAIN_MAX,
+                policy.soundGainMultiplier,
+                1e-5f,
             )
-            assertTrue("响度曲线应随媒体音量严格单调递增", policy.soundGainMultiplier > prevGain)
-            prevGain = policy.soundGainMultiplier
         }
 
         // 超出上限的有限音量应安全钳位至 1.0f
@@ -283,9 +281,17 @@ class AudioModeRespectContractTest {
                 engineSrc.contains("Settings.System.HAPTIC_FEEDBACK_ENABLED"),
         )
         assertTrue(
-            "TactileEngine 必须继续使用 USAGE_ASSISTANCE_SONIFICATION 与 CONTENT_TYPE_SONIFICATION 共处通道",
-            engineSrc.contains("AudioAttributes.USAGE_ASSISTANCE_SONIFICATION") &&
+            "TactileEngine 必须使用 USAGE_MEDIA 与 CONTENT_TYPE_SONIFICATION 确保真机震动/静音态下按媒体音量正常出声",
+            engineSrc.contains("AudioAttributes.USAGE_MEDIA") &&
                 engineSrc.contains("AudioAttributes.CONTENT_TYPE_SONIFICATION"),
+        )
+        assertFalse(
+            "TactileEngine 不得再使用易被国产 ROM 静默的 USAGE_ASSISTANCE_SONIFICATION",
+            engineSrc.contains("AudioAttributes.USAGE_ASSISTANCE_SONIFICATION"),
+        )
+        assertTrue(
+            "TactileEngine 必须注册 SoundPool.setOnLoadCompleteListener 追踪样本加载完成",
+            engineSrc.contains("setOnLoadCompleteListener"),
         )
         assertFalse(
             "TactileEngine 绝不可请求会打断音乐播放的独占音频焦点",

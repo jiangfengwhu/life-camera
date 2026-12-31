@@ -404,10 +404,7 @@ object UnifiedTactileAndAcousticChoreographyContract {
         )
         val audioDispatch = AudioModeRespectContract.resolveTactilePolicy(baseAudioEnv)
 
-        val allowAudio = spec.soundEnabledByApp &&
-            audioDispatch.playMechanicalSound &&
-            spec.ringerMode == SystemRingerMode.NORMAL &&
-            !spec.isDndActive
+        val allowAudio = spec.soundEnabledByApp && audioDispatch.playMechanicalSound
 
         val thermalAudioScale = when (spec.renderTier) {
             CraftRenderTier.ULTRA -> 1.0f
@@ -458,10 +455,9 @@ object UnifiedTactileAndAcousticChoreographyContract {
         val finalAllowHaptic = allowHapticByPoliteness && hapticIntensity > 0f
 
         val suppressReason = when {
-            spec.isDndActive -> REASON_DND_ACTIVE
-            spec.ringerMode == SystemRingerMode.SILENT -> REASON_SILENT_MODE
-            spec.ringerMode == SystemRingerMode.VIBRATE -> REASON_VIBRATE_MODE
             !finalAllowAudio && audioDispatch.suppressReason != null -> audioDispatch.suppressReason
+            !finalAllowHaptic && spec.isDndActive -> REASON_DND_ACTIVE
+            !finalAllowHaptic && spec.ringerMode == SystemRingerMode.SILENT -> REASON_SILENT_MODE
             else -> null
         }
 

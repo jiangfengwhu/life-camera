@@ -16,6 +16,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
@@ -53,6 +54,7 @@ import com.lifecamera.app.ui.tactile.TactileAcousticEvent
 import com.lifecamera.app.ui.tactile.TactileAcousticRateLimiter
 import com.lifecamera.app.ui.tactile.TactileDispatchPolicy
 import com.lifecamera.app.ui.tactile.UnifiedTactileAndAcousticChoreographyContract
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -612,12 +614,22 @@ class TactileEngine(context: Context) {
             .setMaxStreams(6)
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
             )
             .build()
+    }.onFailure { error ->
+        Log.w(TAG, "SoundPool 初始化失败", error)
     }.getOrNull()
+
+    private data class PendingSoundPlay(
+        val volume: Float,
+        val rate: Float,
+    )
+
+    private val loadedSoundIds = ConcurrentHashMap.newKeySet<Int>()
+    private val pendingSoundPlays = ConcurrentHashMap<Int, PendingSoundPlay>()
 
     @Volatile
     private var soundIds: Map<MechanicalSound, Int> = emptyMap()
@@ -635,6 +647,26 @@ class TactileEngine(context: Context) {
     var reducedMotionEnabled: Boolean = false
 
     init {
+        soundPool?.setOnLoadCompleteListener { pool, sampleId, status ->
+            if (status == 0) {
+                loadedSoundIds.add(sampleId)
+                val pending = pendingSoundPlays.remove(sampleId)
+                if (pending != null && soundEnabled && lifecycleController.isActive && !isReleased) {
+                    runCatching {
+                        val vol = pending.volume.coerceIn(0f, 1f)
+                        val streamId = pool.play(sampleId, vol, vol, 1, 0, pending.rate.coerceIn(0.7f, 1.4f))
+                        if (streamId == 0) {
+                            Log.w(TAG, "SoundPool 补播失败: sampleId=$sampleId")
+                        }
+                    }.onFailure { error ->
+                        Log.w(TAG, "SoundPool 补播异常: sampleId=$sampleId", error)
+                    }
+                }
+            } else {
+                pendingSoundPlays.remove(sampleId)
+                Log.w(TAG, "SoundPool 样本加载失败: sampleId=$sampleId, status=$status")
+            }
+        }
         // 全部启动期的 SoundPool 音频资源解码、系统音频环境跨进程查询与预合成 PCM 缓冲初始化
         // 统一异步迁移至后台线程执行，彻底消除首屏启动主线程 I/O 与 Binder IPC 阻塞
         runCatching {
@@ -652,6 +684,8 @@ class TactileEngine(context: Context) {
                                 MechanicalSound.VELVET_LATCH to pool.load(appContext, R.raw.velvet_latch, 1),
                                 MechanicalSound.BRASS_STAMP_THUD to pool.load(appContext, R.raw.brass_stamp_thud, 1),
                             )
+                        }.onFailure { error ->
+                            Log.w(TAG, "SoundPool 资源加载异常", error)
                         }.getOrDefault(emptyMap())
                         if (!isReleased) {
                             soundIds = loaded
@@ -810,10 +844,20 @@ class TactileEngine(context: Context) {
         if (!effectiveVolume.isFinite() || effectiveVolume <= 0f) return
         val pool = soundPool ?: return
         val id = soundIds[sound] ?: return
-        if (id != 0) {
-            runCatching {
-                pool.play(id, effectiveVolume.coerceIn(0f, 1f), effectiveVolume.coerceIn(0f, 1f), 1, 0, rate.coerceIn(0.7f, 1.4f))
+        if (id == 0) return
+        val clampedVol = effectiveVolume.coerceIn(0f, 1f)
+        val clampedRate = rate.coerceIn(0.7f, 1.4f)
+        if (!loadedSoundIds.contains(id)) {
+            pendingSoundPlays[id] = PendingSoundPlay(volume = clampedVol, rate = clampedRate)
+            return
+        }
+        runCatching {
+            val streamId = pool.play(id, clampedVol, clampedVol, 1, 0, clampedRate)
+            if (streamId == 0) {
+                Log.w(TAG, "SoundPool.play 返回 0: sound=$sound, sampleId=$id, vol=$clampedVol")
             }
+        }.onFailure { error ->
+            Log.w(TAG, "SoundPool.play 异常: sound=$sound", error)
         }
     }
 
@@ -896,7 +940,7 @@ class TactileEngine(context: Context) {
             )
         }
         if (soundEnabled && decision.allowAudio) {
-            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.84f, decision.audioGain)
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.96f, decision.audioGain)
             if (effectiveVolume > 0f) {
                 playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) { pcmBank.picoShutter }
             }
@@ -1059,7 +1103,7 @@ class TactileEngine(context: Context) {
             )
         }
         if (soundEnabled && decision.allowAudio) {
-            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.74f, decision.audioGain)
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.88f, decision.audioGain)
             if (effectiveVolume > 0f) {
                 val bucket = decision.velocityBucket.coerceIn(0, pcmBank.wheelTickBuckets.lastIndex)
                 playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) {
@@ -1091,7 +1135,7 @@ class TactileEngine(context: Context) {
             )
         }
         if (soundEnabled && decision.allowAudio) {
-            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.76f, decision.audioGain)
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.88f, decision.audioGain)
             if (effectiveVolume > 0f) {
                 playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) { pcmBank.magneticCornerSnap }
             }
@@ -1119,7 +1163,7 @@ class TactileEngine(context: Context) {
             )
         }
         if (soundEnabled && decision.allowAudio) {
-            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.62f, decision.audioGain)
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.82f, decision.audioGain)
             if (effectiveVolume > 0f) {
                 playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) { pcmBank.deckCardDetent }
             }
@@ -1157,7 +1201,7 @@ class TactileEngine(context: Context) {
             )
         }
         if (soundEnabled && decision.allowAudio) {
-            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.66f, decision.audioGain)
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.84f, decision.audioGain)
             if (effectiveVolume > 0f) {
                 playCachedPcmAsync(trackSlot = activeMechanicalTrack, volume = effectiveVolume) {
                     if (expanded) pcmBank.darkroomLatchExpand else pcmBank.darkroomLatchCollapse
@@ -1188,7 +1232,7 @@ class TactileEngine(context: Context) {
             )
         }
         if (soundEnabled && decision.allowAudio) {
-            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.64f, decision.audioGain)
+            val effectiveVolume = AudioModeRespectContract.computeVelocityGainScale(0.86f, decision.audioGain)
             if (effectiveVolume > 0f) {
                 playCachedPcmAsync(trackSlot = activeChimeTrack, volume = effectiveVolume) { pcmBank.developCompleteChime }
             }
@@ -1568,7 +1612,7 @@ class TactileEngine(context: Context) {
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
             )
@@ -1582,6 +1626,12 @@ class TactileEngine(context: Context) {
             .setTransferMode(AudioTrack.MODE_STATIC)
             .setBufferSizeInBytes(bufferBytes)
             .build()
+
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            Log.w(TAG, "AudioTrack 初始化未就绪: state=${track.state}, bufferBytes=$bufferBytes")
+            runCatching { track.release() }
+            return
+        }
 
         if (!lifecycleController.isActive || isReleased) {
             runCatching { track.release() }
@@ -1601,7 +1651,11 @@ class TactileEngine(context: Context) {
             return
         }
 
-        track.write(samples, 0, samples.size)
+        val written = track.write(samples, 0, samples.size)
+        if (written <= 0) {
+            Log.w(TAG, "AudioTrack.write 失败: written=$written, samples=${samples.size}")
+            return
+        }
         track.setVolume(volume.coerceIn(0f, 1f))
         track.play()
     }
@@ -1628,6 +1682,8 @@ class TactileEngine(context: Context) {
     fun release() {
         releaseGuard.releaseOnce {
             lifecycleController.onDispose {
+                loadedSoundIds.clear()
+                pendingSoundPlays.clear()
                 runCatching { soundPool?.release() }
                 releaseTransientAudioTracks()
                 runCatching { audioSynthExecutor.shutdownNow() }
@@ -1636,6 +1692,7 @@ class TactileEngine(context: Context) {
     }
 
     companion object {
+        private const val TAG = "TactileEngine"
         private const val SYNTH_SAMPLE_RATE = TactileAcousticContract.SAMPLE_RATE
 
         /**

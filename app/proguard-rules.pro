@@ -103,3 +103,11 @@
     public static final ** CREATOR;
 }
 -keepclassmembers class * implements androidx.compose.runtime.saveable.Saver { *; }
+
+# 9. 机械声景引擎、PCM 波形合成器与 SoundPool 异步加载监听器保活（防止 Release R8 误裁剪）
+-keep class com.lifecamera.app.audio.** { *; }
+-keep class com.lifecamera.app.ui.tactile.** { *; }
+-keep class * implements android.media.SoundPool$OnLoadCompleteListener {
+    public void onLoadComplete(android.media.SoundPool, int, int);
+}
+
