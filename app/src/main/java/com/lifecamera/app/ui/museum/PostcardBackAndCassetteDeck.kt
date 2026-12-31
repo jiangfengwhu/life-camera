@@ -209,33 +209,16 @@ internal fun PostcardBackSurface(
                         )
                     }
                 }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                PbrCircleActionButton(
+                    onClick = onFlipToFront,
+                    contentDescription = "翻回照片正面",
+                    size = 38.dp,
                 ) {
-                    PbrCircleActionButton(
-                        onClick = onOpenLegacyJournal,
-                        contentDescription = if (hasJournalContent) "编辑手账涂鸦" else "添加手账涂鸦",
-                        size = 38.dp,
-                        isActive = hasJournalContent,
-                    ) {
-                        Text(
-                            text = "✎",
-                            color = Color(0xFF443D35),
-                            fontSize = 14.sp,
-                        )
-                    }
-                    PbrCircleActionButton(
-                        onClick = onFlipToFront,
-                        contentDescription = "翻回照片正面",
-                        size = 38.dp,
-                    ) {
-                        Text(
-                            text = "↺",
-                            color = Color(0xFF443D35),
-                            fontSize = 15.sp,
-                        )
-                    }
+                    Text(
+                        text = "↺",
+                        color = Color(0xFF443D35),
+                        fontSize = 15.sp,
+                    )
                 }
             }
 

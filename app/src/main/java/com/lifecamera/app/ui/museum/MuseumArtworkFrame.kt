@@ -307,14 +307,17 @@ fun MuseumArtworkFrame(
                         .graphicsLayer {
                             if (isDeveloping && dissolveShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 val progress = developProgressProvider().coerceIn(0f, 1f)
-                                if (!PhotoDissolveRebuildShader.isCompleteAndZeroed(progress)) {
-                                    dissolveShader.setFloatUniform("uSize", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-                                    dissolveShader.setFloatUniform("uProgress", progress)
-                                    dissolveShader.setFloatUniform("uTime", timeSecondsProvider())
-                                    renderEffect = android.graphics.RenderEffect
-                                        .createRuntimeShaderEffect(dissolveShader, "uPhoto")
-                                        .asComposeRenderEffect()
-                                }
+                                renderEffect = PhotoDissolveRebuildShader
+                                    .createRenderEffectOrNull(
+                                        shader = dissolveShader,
+                                        width = size.width,
+                                        height = size.height,
+                                        timeSeconds = timeSecondsProvider(),
+                                        progress = progress,
+                                    )
+                                    ?.asComposeRenderEffect()
+                            } else {
+                                renderEffect = null
                             }
                         },
                 )
