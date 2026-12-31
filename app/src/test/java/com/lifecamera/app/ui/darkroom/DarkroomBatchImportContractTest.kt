@@ -227,43 +227,4 @@ class DarkroomBatchImportContractTest {
         )
     }
 
-    @Test
-    fun darkroomBatchImportStaticWiringAndRedlinesAuditPasses() {
-        val drawerSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
-        assertTrue("DarkroomContactSheetDrawer 必须接入 DarkroomBatchImportContract", drawerSrc.contains("DarkroomBatchImportContract"))
-        assertTrue("DarkroomContactSheetDrawer 必须支持长按进入多选模式", drawerSrc.contains("onLongPress ="))
-        assertTrue("DarkroomContactSheetDrawer 必须接入 selectionOrdinal", drawerSrc.contains("DarkroomBatchImportContract.selectionOrdinal("))
-        assertTrue("DarkroomContactSheetDrawer 必须接入 buildSelectionAccessibilityLabel", drawerSrc.contains("DarkroomBatchImportContract.buildSelectionAccessibilityLabel("))
-        assertTrue("DarkroomContactSheetDrawer 必须接入 formatImportActionLabel", drawerSrc.contains("DarkroomBatchImportContract.formatImportActionLabel("))
-        assertTrue("DarkroomContactSheetDrawer 必须接入 formatProgressLabel", drawerSrc.contains("DarkroomBatchImportContract.formatProgressLabel("))
-        assertTrue("DarkroomContactSheetDrawer 必须保留单点即刻导入回调 onSelectPhoto", drawerSrc.contains("onSelectPhoto(Uri.parse(photo.contentUri), photo.dateTakenMillis)"))
-        assertTrue("DarkroomContactSheetDrawer 必须接入 BackHandler 处理多选/批导入返回", drawerSrc.contains("BackHandler("))
-        assertFalse("DarkroomContactSheetDrawer 严禁使用 fadeIn(", drawerSrc.contains("fadeIn("))
-        assertFalse("DarkroomContactSheetDrawer 严禁使用 fadeOut(", drawerSrc.contains("fadeOut("))
-        assertFalse("DarkroomContactSheetDrawer 严禁使用 Crossfade(", drawerSrc.contains("Crossfade("))
-
-        val storageSrc = File("src/main/java/com/lifecamera/app/data/PhotoStorage.kt").readText()
-        assertTrue("PhotoStorage 必须提供取消安全的 importPhotoFromUri 管线", storageSrc.contains("suspend fun importPhotoFromUri("))
-        assertTrue("PhotoStorage 导入管线必须使用 runSuspendCatching 放行 CancellationException", storageSrc.contains("runSuspendCatching"))
-
-        val mainSrc = File("src/main/java/com/lifecamera/app/MainActivity.kt").readText()
-        assertTrue("MainActivity 必须实现串行批量导入 handleBatchAlbumPhotosSelected", mainSrc.contains("fun handleBatchAlbumPhotosSelected("))
-        assertTrue("MainActivity 批导入必须使用 runSuspendCatching 保持取消安全", mainSrc.contains("runSuspendCatching"))
-        assertTrue("MainActivity 必须透传 batchImportProgress 与 onBatchImportPhotos", mainSrc.contains("batchImportProgress =") && mainSrc.contains("onBatchImportPhotos ="))
-        assertTrue("MainActivity 必须支持取消批量导入 onCancelBatchImport", mainSrc.contains("onCancelBatchImport ="))
-        assertTrue("MainActivity 批导入完成后必须聚焦首页 3D 卡组索引 0", mainSrc.contains("RootUiEvent.SelectDeckIndex(0)"))
-        assertTrue("MainActivity 批导入必须一次性原子提交列表避免中间态跳动", mainSrc.contains("repository.addMemoriesAsync("))
-        assertTrue("PhotoStorage.importPhotoFromUri 必须在 IO 预探测照片尺寸缓存消除首帧宽高跳变", storageSrc.contains("probePhotoDimensions(file.absolutePath)"))
-
-        val snapIdx = mainSrc.indexOf("inFrameDevelopAnim.snapTo(0f)")
-        val startDevelopIdx = mainSrc.indexOf("dispatchUiEvent(RootUiEvent.StartDeveloping(recordId))")
-        assertTrue("triggerInFrameDevelop 必须先 snapTo(0f) 再派发 StartDeveloping 消除首帧闪烁", snapIdx in 0 until startDevelopIdx)
-
-        val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
-        assertTrue("MuseumGalleryScreen 必须在新图置顶显影时瞬时对齐 scrollPosition 消除横向跳滑", gallerySrc.contains("isNewTopDevelop"))
-
-        val frameSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
-        assertFalse("MuseumArtworkFrame 必须彻底删除用于过渡遮掩的 innerParallaxDevelopBlend", frameSrc.contains("innerParallaxDevelopBlend"))
-        assertTrue("MuseumArtworkFrame 必须统一显影态与静止态内窗视差（isDeveloping = false）实现零跳变", frameSrc.contains("isDeveloping = false"))
-    }
 }

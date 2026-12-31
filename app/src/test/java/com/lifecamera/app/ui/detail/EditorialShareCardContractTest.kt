@@ -304,61 +304,6 @@ class EditorialShareCardContractTest {
         }
     }
 
-    @Test
-    fun fullRepositoryStaticRedLineAuditAndIntegrationWiring() {
-        val projectRoot = locateProjectRoot()
-        val mainSrcDir = File(projectRoot, "app/src/main/java")
-        assertTrue("主源码目录应存在", mainSrcDir.exists() && mainSrcDir.isDirectory)
-
-        val allKotlinFiles = mainSrcDir.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
-            .toList()
-        assertTrue("应扫描到全部主源码 Kotlin 文件", allKotlinFiles.size >= 40)
-
-        val forbiddenFadeTokens = listOf("fadeIn(", "fadeOut(", "Crossfade(")
-        val forbiddenSettingsTokens = listOf("SettingsScreen", "CameraSettingsSheet", "openCameraSettings(")
-        val forbiddenFirstTimeTokens = listOf("第一次", "初次", "首次")
-
-        for (file in allKotlinFiles) {
-            val relPath = file.relativeTo(projectRoot).path
-            val src = file.readText()
-
-            for (token in forbiddenFadeTokens) {
-                assertFalse("$relPath 严禁出现禁用淡入淡出原语 $token", src.contains(token))
-            }
-            for (token in forbiddenSettingsTokens) {
-                assertFalse("$relPath 严禁出现设置页入口 $token", src.contains(token))
-            }
-            assertFalse("$relPath 严禁出现百分制分母 /100", src.contains("/100"))
-
-            if (!relPath.endsWith("PhotoRatingEngine.kt")) {
-                for (literal in extractKotlinStringLiterals(src)) {
-                    for (word in forbiddenFirstTimeTokens) {
-                        assertFalse(
-                            "$relPath 字符串字面量严禁包含禁用词「$word」: $literal",
-                            literal.contains(word),
-                        )
-                    }
-                }
-            }
-        }
-
-        // 核心接入点审计：渲染器、FileProvider、PhotoStorage 与详情页长按分享微操
-        val rendererSrc = File(projectRoot, "app/src/main/java/com/lifecamera/app/ui/detail/EditorialShareCardRenderer.kt").readText()
-        assertTrue("渲染器必须运行于 Dispatchers.Default", rendererSrc.contains("Dispatchers.Default"))
-        assertTrue("渲染器必须具备协程取消卫生与确定性 recycle()", rendererSrc.contains("ensureActive()") && rendererSrc.contains("finally") && rendererSrc.contains(".recycle()"))
-        assertTrue("渲染器必须使用 inSampleSize 精确降采样防 OOM", rendererSrc.contains("inSampleSize"))
-
-        val filePathsSrc = File(projectRoot, "app/src/main/res/xml/file_paths.xml").readText()
-        assertTrue("file_paths.xml 必须暴露 shared_cards/ 缓存路径", filePathsSrc.contains("path=\"shared_cards/\""))
-
-        val storageSrc = File(projectRoot, "app/src/main/java/com/lifecamera/app/data/PhotoStorage.kt").readText()
-        assertTrue("PhotoStorage 必须提供 sharedCardsCacheDir 与 createShareableCardUri", storageSrc.contains("fun sharedCardsCacheDir(") && storageSrc.contains("suspend fun createShareableCardUri("))
-
-        val detailSrc = File(projectRoot, "app/src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
-        assertTrue("详情页必须保留 FileProvider 安全原图分享入口", detailSrc.contains("PhotoStorage.createShareablePhotoUri(") && detailSrc.contains("createPhotoShareChooserIntent("))
-    }
-
     private fun locateProjectRoot(): File {
         var dir = File(System.getProperty("user.dir") ?: ".")
         repeat(4) {

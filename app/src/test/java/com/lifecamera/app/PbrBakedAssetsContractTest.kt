@@ -85,9 +85,9 @@ class PbrBakedAssetsContractTest {
             assertEquals("Asset $fileName must have WEBP signature", "WEBP", webp)
         }
 
-        val maxBudgetBytes = 6L * 1024L * 1024L
+        val maxBudgetBytes = 4_500_000L
         assertTrue(
-            "Total PBR assets size (${totalBytes / 1024} KB) must stay strictly under 6 MB budget",
+            "Total PBR assets size (${totalBytes / 1024} KB) must stay strictly under 4.5 MB budget",
             totalBytes < maxBudgetBytes,
         )
     }
@@ -127,9 +127,10 @@ class PbrBakedAssetsContractTest {
     }
 
     @Test
-    fun allRefactoredUiScreensUsePbrAssetsAndZeroBannedTransitions() {
+    fun allRebuiltUiScreensUsePurePbrAssetsWithZeroCanvasAndZeroBannedTransitions() {
         val appRoot = resolveAppRoot()
         val uiFiles = listOf(
+            "src/main/java/com/lifecamera/app/ui/museum/PbrAssetControls.kt" to "pbr_studio_desk_bg",
             "src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt" to "PbrAssetLayoutSpec.carrierBaseDrawable",
             "src/main/java/com/lifecamera/app/ui/museum/HomePhysicalAlbumGrid.kt" to "pbr_album_hardcover_base",
             "src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt" to "PbrStudioDeskBackground",
@@ -143,9 +144,33 @@ class PbrBakedAssetsContractTest {
             assertTrue("Expected UI file to exist: $relPath", file.isFile)
             val content = file.readText()
             assertTrue("$relPath must reference $expectedToken", content.contains(expectedToken))
+            assertFalse("$relPath must NOT import Compose Canvas", content.contains("import androidx.compose.foundation.Canvas"))
+            assertFalse("$relPath must NOT call Canvas(", content.contains("Canvas("))
             assertFalse("$relPath must NOT use fadeIn(", content.contains("fadeIn("))
             assertFalse("$relPath must NOT use fadeOut(", content.contains("fadeOut("))
             assertFalse("$relPath must NOT use Crossfade(", content.contains("Crossfade("))
+        }
+    }
+
+    @Test
+    fun deadLegacyMuseumAndSkeuomorphicShadersAreRemoved() {
+        val appRoot = resolveAppRoot()
+        val removedShaders = listOf(
+            "MuseumFramePbrShader.kt",
+            "MuseumFrameWallShadowShader.kt",
+            "MuseumMicroCementWallShader.kt",
+            "MuseumSpotlightShader.kt",
+            "PaperFiberShader.kt",
+            "PhotoAmbientAuraShader.kt",
+            "PhysicalAlbumPageShader.kt",
+            "PostcardCottonPaperShader.kt",
+            "StarlightHeadlinerShader.kt",
+            "Tp7VoiceDeckShader.kt",
+            "WalnutDeskShader.kt",
+        )
+        removedShaders.forEach { shaderFile ->
+            val f = File(appRoot, "src/main/java/com/lifecamera/app/shaders/$shaderFile")
+            assertFalse("Dead legacy shader must be deleted: $shaderFile", f.exists())
         }
     }
 }

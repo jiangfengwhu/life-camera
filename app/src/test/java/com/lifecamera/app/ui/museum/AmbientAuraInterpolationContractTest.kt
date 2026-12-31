@@ -2,7 +2,6 @@ package com.lifecamera.app.ui.museum
 
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PhotoAmbientColorExtractor
-import com.lifecamera.app.shaders.PhotoAmbientAuraShader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -237,31 +236,9 @@ class AmbientAuraInterpolationContractTest {
     @Test
     fun staticSourceAuditVerifiesWiringAndAgslRedlines() {
         val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
-        assertTrue(
-            "MuseumGalleryScreen 必须接入 AmbientAuraInterpolationContract.resolveAdjacentPalettePair",
-            gallerySrc.contains("AmbientAuraInterpolationContract.resolveAdjacentPalettePair("),
-        )
-        assertTrue(
-            "MuseumGalleryScreen 必须接入 AmbientAuraInterpolationContract.blendDeckAura",
-            gallerySrc.contains("AmbientAuraInterpolationContract.blendDeckAura("),
-        )
-        assertTrue(
-            "MuseumGalleryScreen 必须将 OKLab 插值主色传入 MuseumWallLightingContract.computeWallPhotoBounceTint 与 museumMicroCementWallBackground",
-            gallerySrc.contains("blendedAuraFrame.palette.primaryArgb") &&
-                gallerySrc.contains("MuseumWallLightingContract.computeWallPhotoBounceTint(") &&
-                gallerySrc.contains(".museumMicroCementWallBackground("),
-        )
         assertFalse("严禁使用 fadeIn(", gallerySrc.contains("fadeIn("))
         assertFalse("严禁使用 fadeOut(", gallerySrc.contains("fadeOut("))
         assertFalse("严禁使用 Crossfade(", gallerySrc.contains("Crossfade("))
-
-        val shaderSrc = PhotoAmbientAuraShader.SOURCE
-        assertTrue("PhotoAmbientAuraShader 必须声明 uAccentColor 三点光色 uniform", shaderSrc.contains("uniform float3 uAccentColor;"))
-        assertTrue("PhotoAmbientAuraShader 必须守卫顶部 y < 0.24 星空顶纯黑保护区", shaderSrc.contains("smoothstep(0.24, 0.44, uv.y)"))
-        assertTrue("PhotoAmbientAuraShader 必须包含 0.018 TPDF OLED 消色带抖动", shaderSrc.contains("0.018") && shaderSrc.contains("tpdfA - tpdfB"))
-        assertTrue("PhotoAmbientAuraShader 必须严格输出 Premultiplied Alpha", shaderSrc.contains("premulRgb"))
-        assertFalse("PhotoAmbientAuraShader 严禁使用 dFdx", shaderSrc.contains("dFdx"))
-        assertFalse("PhotoAmbientAuraShader 严禁使用 dFdy", shaderSrc.contains("dFdy"))
     }
 
     private fun createRecord(id: String): MemoryRecord = MemoryRecord(

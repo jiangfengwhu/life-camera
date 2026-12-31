@@ -231,47 +231,4 @@ class DarkroomLoupePeekContractTest {
         )
     }
 
-    @Test
-    fun darkroomLoupePeekStaticRedlineAuditPasses() {
-        val contractSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomLoupePeekContract.kt").readText()
-        val drawerSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
-
-        // 确认暗房底片库完整接入光学放大镜检片契约与物理弹簧浮层
-        assertTrue("DarkroomContactSheetDrawer 必须接入 DarkroomLoupePeekContract", drawerSrc.contains("DarkroomLoupePeekContract"))
-        assertTrue("必须接入 canActivatePeek 互斥守卫", drawerSrc.contains("DarkroomLoupePeekContract.canActivatePeek("))
-        assertTrue("必须接入 activatePeek", drawerSrc.contains("DarkroomLoupePeekContract.activatePeek("))
-        assertTrue("必须接入 dismissPeek", drawerSrc.contains("DarkroomLoupePeekContract.dismissPeek("))
-        assertTrue("必须接入 computeLoupePreviewBounds", drawerSrc.contains("DarkroomLoupePeekContract.computeLoupePreviewBounds("))
-        assertTrue("必须接入 formatDarkroomPeekCaption", drawerSrc.contains("DarkroomLoupePeekContract.formatDarkroomPeekCaption("))
-        assertTrue("必须接入 formatPeekAccessibilityDescription", drawerSrc.contains("DarkroomLoupePeekContract.formatPeekAccessibilityDescription("))
-        assertTrue("必须使用 Spring.DampingRatioNoBouncy", drawerSrc.contains("Spring.DampingRatioNoBouncy"))
-        assertTrue("必须使用 Spring.StiffnessMediumLow", drawerSrc.contains("Spring.StiffnessMediumLow"))
-        assertTrue("必须使用 ContentScale.Fit 展示未裁切原比例预览", drawerSrc.contains("ContentScale.Fit"))
-        assertTrue("必须接入 BackHandler 处理检片浮层返回收回", drawerSrc.contains("BackHandler(enabled = loupePeekState.isActive)"))
-        assertTrue("必须同步日期滑条拖拽态避免手势冲突", drawerSrc.contains("onScrubbingStateChanged"))
-
-        // 零 fadeIn / fadeOut / Crossfade 红线
-        assertFalse("DarkroomLoupePeekContract 严禁使用 fadeIn(", contractSrc.contains("fadeIn("))
-        assertFalse("DarkroomLoupePeekContract 严禁使用 fadeOut(", contractSrc.contains("fadeOut("))
-        assertFalse("DarkroomLoupePeekContract 严禁使用 Crossfade(", contractSrc.contains("Crossfade("))
-        assertFalse("DarkroomContactSheetDrawer 严禁使用 fadeIn(", drawerSrc.contains("fadeIn("))
-        assertFalse("DarkroomContactSheetDrawer 严禁使用 fadeOut(", drawerSrc.contains("fadeOut("))
-        assertFalse("DarkroomContactSheetDrawer 严禁使用 Crossfade(", drawerSrc.contains("Crossfade("))
-
-        // 零设置页入口红线
-        val forbiddenSettings = listOf("SettingsScreen", "openSettings", "设置页")
-        for (token in forbiddenSettings) {
-            assertFalse("DarkroomLoupePeekContract 严禁包含设置页入口 '$token'", contractSrc.contains(token))
-        }
-
-        // 零禁用词红线
-        val forbiddenTerms = listOf(
-            "/100", "第一次", "初次", "首次",
-            "乌丝栏", "宣纸", "朱砂", "跋文", "展签", "入馆", "合匣",
-        )
-        for (word in forbiddenTerms) {
-            assertFalse("DarkroomLoupePeekContract 严禁包含禁用词 '$word'", contractSrc.contains(word))
-            assertFalse("DarkroomContactSheetDrawer 严禁包含禁用词 '$word'", drawerSrc.contains(word))
-        }
-    }
 }

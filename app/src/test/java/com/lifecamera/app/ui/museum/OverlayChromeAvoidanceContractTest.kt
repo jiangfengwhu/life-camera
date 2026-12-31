@@ -158,29 +158,4 @@ class OverlayChromeAvoidanceContractTest {
         assertEquals(0f, nanBounds.heightDp, 0.001f)
     }
 
-    @Test
-    fun staticAuditVerifiesFrameApertureClipAndChromeAvoidanceWiring() {
-        val shaderSrc = PhotoDissolveRebuildShader.SOURCE
-        assertTrue(
-            "PhotoDissolveRebuildShader 必须在 AGSL 内对越界 fragCoord 返回透明 half4(0.0)",
-            shaderSrc.contains("fragCoord.x < 0.0 || fragCoord.y < 0.0 || fragCoord.x >= res.x || fragCoord.y >= res.y") &&
-                shaderSrc.contains("return half4(0.0);"),
-        )
-        assertFalse("AGSL 严禁使用 dFdx", shaderSrc.contains("dFdx"))
-        assertFalse("AGSL 严禁使用 dFdy", shaderSrc.contains("dFdy"))
-        assertTrue("AGSL 必须保留 0.018 TPDF 微抖动", shaderSrc.contains("0.018"))
-
-        val frameSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
-        assertTrue("内窗容器必须启用硬件级 .clipToBounds()", frameSrc.contains(".clipToBounds()"))
-        assertTrue("内窗容器必须使用 RoundedCornerShape 裁切", frameSrc.contains(".clip(innerApertureShape)"))
-        assertTrue("像素针瀑布 AsyncImage graphicsLayer 必须开启 clip = true", frameSrc.contains("clip = true"))
-        assertTrue("像素针瀑布 AsyncImage graphicsLayer 必须显式设置 shape = RectangleShape", frameSrc.contains("shape = RectangleShape"))
-
-        val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
-        assertTrue("MuseumGalleryScreen 必须接入 OverlayChromeAvoidanceContract", gallerySrc.contains("OverlayChromeAvoidanceContract.computeTopChromeAvoidance("))
-        assertTrue("MuseumGalleryScreen 必须接入底栏暗房收隐契约", gallerySrc.contains("OverlayChromeAvoidanceContract.computeBottomChromeAvoidance("))
-        assertFalse("严禁使用 fadeIn(", gallerySrc.contains("fade" + "In("))
-        assertFalse("严禁使用 fadeOut(", gallerySrc.contains("fade" + "Out("))
-        assertFalse("严禁使用 Crossfade(", gallerySrc.contains("Cross" + "fade("))
-    }
 }

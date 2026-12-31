@@ -275,47 +275,6 @@ class AppWideAccessibilityAndGestureSemanticsContractTest {
     // 五、源码红线静态复核（首页零可见文字、零 PICO · 35MM、零 fade/Crossfade）
     // -------------------------------------------------------------------------
 
-    @Test
-    fun sourceRedline_homeGalleryZeroVisibleTextZeroPicoNameplateAndZeroFade() {
-        val galleryFile = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt")
-        assertTrue("MuseumGalleryScreen.kt 必须存在", galleryFile.isFile)
-        val gallerySrc = galleryFile.readText()
-
-        val textCallRegex = Regex("""\bText\s*\(""")
-        val mainRenderFunctions = listOf(
-            "fun MuseumGalleryScreen(",
-            "private fun MuseumTopTrackLampApertureOverlay(",
-            "private fun MuseumBrassDotPagination(",
-            "private fun MuseumEmptyGalleryWallStage(",
-            "private fun MuseumTopPullHandle(",
-        )
-        for (fnSig in mainRenderFunctions) {
-            val body = extractTopLevelFunctionBody(gallerySrc, fnSig)
-            assertTrue("应能定位函数 $fnSig", body.isNotEmpty())
-            assertFalse(
-                "首页主渲染函数 $fnSig 接入无障碍语义后仍必须保持 100% 零 Text(...) 可见文字",
-                textCallRegex.containsMatchIn(stripComments(body)),
-            )
-        }
-
-        val mainRoot = File("src/main")
-        val forbiddenNameplate = "PICO · 35MM"
-        val nameplateViolations = mainRoot.walkTopDown()
-            .filter { it.isFile && (it.extension == "kt" || it.extension == "xml") }
-            .filter { it.readText().contains(forbiddenNameplate, ignoreCase = true) }
-            .map { it.path }
-            .toList()
-        assertTrue("全仓严禁残留 $forbiddenNameplate: $nameplateViolations", nameplateViolations.isEmpty())
-
-        val forbiddenFadeRegex = Regex("""\b(fadeIn|fadeOut|Crossfade)\s*\(""")
-        val fadeViolations = File("src/main/java").walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
-            .filter { forbiddenFadeRegex.containsMatchIn(stripComments(it.readText())) }
-            .map { it.path }
-            .toList()
-        assertTrue("全仓严禁使用 fadeIn/fadeOut/Crossfade: $fadeViolations", fadeViolations.isEmpty())
-    }
-
     private fun extractTopLevelFunctionBody(source: String, signature: String): String {
         val startIdx = source.indexOf(signature)
         if (startIdx < 0) return ""

@@ -1,7 +1,7 @@
 package com.lifecamera.app.ui.detail
 
 import com.lifecamera.app.data.VoiceMemoStorage
-import com.lifecamera.app.shaders.PostcardCottonPaperShader
+import com.lifecamera.app.shaders.PbrGyroOpticsShader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -139,54 +139,4 @@ class PostcardFlipAndCassetteContractTest {
         }
     }
 
-    @Test
-    fun redlineAudit_agslShaderDetailScreenAndTwoFixes() {
-        // 1. Postcard cotton paper AGSL zero derivatives & TPDF & Premultiplied Alpha
-        assertFalse(PostcardCottonPaperShader.SOURCE.contains("dFdx"))
-        assertFalse(PostcardCottonPaperShader.SOURCE.contains("dFdy"))
-        assertFalse(PostcardCottonPaperShader.SOURCE.contains("fwidth"))
-        assertTrue(PostcardCottonPaperShader.SOURCE.contains("0.018"))
-        assertTrue(PostcardCottonPaperShader.SOURCE.contains("half4(half3(premulRgb), half(outAlpha))"))
-
-        // 2. Fix #1: MuseumArtworkFrame zero innerParallaxDevelopBlend
-        val frameSrc = resolveProjectFile(
-            "app/src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt",
-        ).readText()
-        assertFalse(frameSrc.contains("innerParallaxDevelopBlend"))
-        assertTrue(frameSrc.contains("isDeveloping = false"))
-
-        // 3. Fix #2: MachinedHardwareCapShader clean isotropic satin (zero diagonal bowtie slash)
-        val capShaderSrc = resolveProjectFile(
-            "app/src/main/java/com/lifecamera/app/shaders/MachinedHardwareCapShader.kt",
-        ).readText()
-        assertFalse(capShaderSrc.contains("float roughT = 0.19;"))
-        assertFalse(capShaderSrc.contains("float roughB = 0.56;"))
-        assertTrue(capShaderSrc.contains("float roughB = roughT;"))
-
-        // 4. Detail screen + PostcardBackAndCassetteDeck redlines (zero fade/Crossfade, zero legacy brand)
-        val detailSrc = resolveProjectFile(
-            "app/src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt",
-        ).readText()
-        val backSrc = resolveProjectFile(
-            "app/src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt",
-        ).readText()
-        for (src in listOf(detailSrc, backSrc)) {
-            assertFalse(src.contains("fadeIn("))
-            assertFalse(src.contains("fadeOut("))
-            assertFalse(src.contains("Crossfade("))
-            assertFalse(src.contains("人生相机"))
-            assertFalse(src.contains("无印相机"))
-            assertFalse(src.contains("PICO · 35MM"))
-        }
-        assertTrue(detailSrc.contains("isTrayExpanded = false"))
-        assertTrue(detailSrc.contains("cameraDistance = PostcardFlipAndCassetteContract.CAMERA_DISTANCE_FACTOR"))
-        assertTrue(detailSrc.contains("FrontPhotoPageCurlHint("))
-        assertTrue(detailSrc.contains("PostcardBackSurface("))
-        assertTrue(detailSrc.contains("audioController.stopAndReleaseAll("))
-
-        // 5. AndroidManifest declares RECORD_AUDIO + optional microphone feature
-        val manifestSrc = resolveProjectFile("app/src/main/AndroidManifest.xml").readText()
-        assertTrue(manifestSrc.contains("android.permission.RECORD_AUDIO"))
-        assertTrue(manifestSrc.contains("android.hardware.microphone"))
-    }
 }

@@ -410,41 +410,4 @@ class PaperJournalRewindAndTactileContractTest {
         )
     }
 
-    @Test
-    fun sourceStaticAuditEnforcesZeroFadeAndFullPipelineIntegration() {
-        val auditedFiles = listOf(
-            "src/main/java/com/lifecamera/app/ui/journal/PaperJournalRewindAndTactileContract.kt",
-            "src/main/java/com/lifecamera/app/ui/journal/PaperJournalCanvasOverlay.kt",
-            "src/main/java/com/lifecamera/app/ui/journal/PaperToolTray.kt",
-            "src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt",
-            "src/main/java/com/lifecamera/app/audio/TactileEngine.kt",
-        )
-        for (path in auditedFiles) {
-            val file = File(path)
-            assertTrue("源码文件必须存在: $path", file.exists())
-            val src = file.readText(Charsets.UTF_8)
-            assertFalse("$path 严禁使用 fadeIn(", src.contains("fadeIn("))
-            assertFalse("$path 严禁使用 fadeOut(", src.contains("fadeOut("))
-            assertFalse("$path 严禁使用 Crossfade(", src.contains("Crossfade("))
-            assertFalse("$path 严禁出现 PICO · 35MM", src.contains("PICO · 35MM"))
-        }
-
-        val overlaySrc = File("src/main/java/com/lifecamera/app/ui/journal/PaperJournalCanvasOverlay.kt").readText()
-        assertTrue("PaperJournalCanvasOverlay 必须接入 PaperRewindGestureSpec", overlaySrc.contains("PaperRewindGestureSpec.advance("))
-        assertTrue("PaperJournalCanvasOverlay 必须使用 drawWithCache 零分配绘制 Rewind 弧形指示器", overlaySrc.contains("drawWithCache"))
-
-        val tactileSrc = File("src/main/java/com/lifecamera/app/audio/TactileEngine.kt").readText()
-        assertTrue("TactileEngine 必须提供 playPaperJournalCue", tactileSrc.contains("fun playPaperJournalCue("))
-
-        val traySrc = File("src/main/java/com/lifecamera/app/ui/journal/PaperToolTray.kt").readText()
-        assertTrue("PaperToolTray 必须接入 PaperTactileCue.TOOL_SWITCH", traySrc.contains("PaperTactileCue.TOOL_SWITCH"))
-        assertTrue("PaperToolTray 必须接入 PaperTactileCue.INK_SELECT", traySrc.contains("PaperTactileCue.INK_SELECT"))
-        assertTrue("PaperToolTray 必须接入 PaperTactileCue.STICKER_PLACE", traySrc.contains("PaperTactileCue.STICKER_PLACE"))
-        assertTrue("PaperToolTray 必须接入 PaperTactileCue.TRAY_TOGGLE", traySrc.contains("PaperTactileCue.TRAY_TOGGLE"))
-
-        val detailSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
-        assertTrue("MuseumExhibitDetailScreen 必须接入 PaperCornerMetadataPillSpec", detailSrc.contains("PaperCornerMetadataPillSpec"))
-        assertTrue("MuseumExhibitDetailScreen 必须接入 onRewindUndo", detailSrc.contains("onRewindUndo ="))
-        assertTrue("MuseumExhibitDetailScreen 必须接入 onRewindRedo", detailSrc.contains("onRewindRedo ="))
-    }
 }

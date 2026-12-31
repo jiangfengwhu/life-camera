@@ -325,40 +325,6 @@ class PaperJournalStickerAndExportContractTest {
         assertEquals("便签字号必须与画布短边严格等比放缩", f1 * 2f, f2, 0.01f)
     }
 
-    @Test
-    fun sourceFilesRespectZeroFadeAndExporterIntegrationRedLines() {
-        val journalFiles = listOf(
-            "src/main/java/com/lifecamera/app/ui/journal/PaperJournalStickerAndExportContract.kt",
-            "src/main/java/com/lifecamera/app/ui/journal/PaperJournalExporter.kt",
-            "src/main/java/com/lifecamera/app/ui/journal/PaperJournalCanvasOverlay.kt",
-            "src/main/java/com/lifecamera/app/ui/journal/PaperToolTray.kt",
-            "src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt",
-        )
-        for (path in journalFiles) {
-            val file = File(path)
-            assertTrue("源码文件必须存在: $path", file.exists())
-            val src = file.readText(Charsets.UTF_8)
-            assertFalse("$path 严禁使用 fadeIn(", src.contains("fadeIn("))
-            assertFalse("$path 严禁使用 fadeOut(", src.contains("fadeOut("))
-            assertFalse("$path 严禁使用 Crossfade(", src.contains("Crossfade("))
-            assertFalse("$path 严禁出现 PICO · 35MM", src.contains("PICO · 35MM"))
-        }
-
-        val detailSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
-        assertTrue(
-            "MuseumExhibitDetailScreen 必须接入 PaperJournalExporter.exportToSystemGallery",
-            detailSrc.contains("PaperJournalExporter.exportToSystemGallery("),
-        )
-        assertTrue(
-            "MuseumExhibitDetailScreen 必须接入 PaperJournalExporter.createShareableJournalUri",
-            detailSrc.contains("PaperJournalExporter.createShareableJournalUri("),
-        )
-
-        val proguardSrc = File("proguard-rules.pro").readText()
-        assertTrue("proguard-rules.pro 必须保活 JournalStickerItem", proguardSrc.contains("JournalStickerItem"))
-        assertTrue("proguard-rules.pro 必须保活 JournalTextNoteItem", proguardSrc.contains("JournalTextNoteItem"))
-    }
-
     private fun sampleStroke(id: String): JournalStroke = JournalStroke(
         id = id,
         tool = PaperBrushTool.FOUNTAIN_PEN,

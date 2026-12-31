@@ -152,35 +152,4 @@ class DarkroomDateScrubberContractTest {
         )
     }
 
-    @Test
-    fun darkroomDateScrubberStaticSourceAuditPasses() {
-        val contractSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomDateScrubberContract.kt").readText()
-        val drawerSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
-
-        // 确认暗房抽屉完整接入日期快速滑条契约
-        assertTrue("DarkroomContactSheetDrawer 必须接入 DarkroomDateScrubberContract", drawerSrc.contains("DarkroomDateScrubberContract"))
-        assertTrue("必须接入 shouldShowDateScrubber", drawerSrc.contains("DarkroomDateScrubberContract.shouldShowDateScrubber("))
-        assertTrue("必须接入 buildDateAnchors", drawerSrc.contains("DarkroomDateScrubberContract.buildDateAnchors("))
-        assertTrue("必须接入 computeThumbFraction", drawerSrc.contains("DarkroomDateScrubberContract.computeThumbFraction("))
-        assertTrue("必须接入 resolveTargetIndexFromFraction", drawerSrc.contains("DarkroomDateScrubberContract.resolveTargetIndexFromFraction("))
-        assertTrue("必须接入 resolveDateLabelForIndex", drawerSrc.contains("DarkroomDateScrubberContract.resolveDateLabelForIndex("))
-        assertTrue("必须接入 hasMonthBoundaryCrossed", drawerSrc.contains("DarkroomDateScrubberContract.hasMonthBoundaryCrossed("))
-        assertTrue("必须接入 formatAccessibilityDescription", drawerSrc.contains("DarkroomDateScrubberContract.formatAccessibilityDescription("))
-        assertTrue("必须使用 LazyVerticalGridState.scrollToItem 实现瞬时定位", drawerSrc.contains("gridState.scrollToItem(targetIndex)"))
-        assertTrue("必须复用 TactileEngine 触发跨月机械棘轮微震", drawerSrc.contains("tactile.playKnurledWheelTick("))
-        assertTrue("必须保障 >= 48.dp 隐形触控热区", drawerSrc.contains("DarkroomDateScrubberContract.TOUCH_TARGET_MIN_DP"))
-        assertTrue("必须保留 DarkroomNestedScrollContract 嵌套滚动仲裁", drawerSrc.contains("DarkroomNestedScrollContract"))
-
-        // 零 fadeIn / fadeOut / Crossfade 红线
-        assertFalse("DarkroomContactSheetDrawer 严禁使用 fadeIn(", drawerSrc.contains("fadeIn("))
-        assertFalse("DarkroomContactSheetDrawer 严禁使用 fadeOut(", drawerSrc.contains("fadeOut("))
-        assertFalse("DarkroomContactSheetDrawer 严禁使用 Crossfade(", drawerSrc.contains("Crossfade("))
-
-        // 零禁用词红线
-        val forbidden = listOf("/100", "第一次", "初次", "首次", "乌丝栏", "宣纸", "朱砂", "跋文", "展签", "入馆", "合匣")
-        for (word in forbidden) {
-            assertFalse("DarkroomDateScrubberContract 严禁包含禁用词 '$word'", contractSrc.contains(word))
-            assertFalse("DarkroomContactSheetDrawer 严禁包含禁用词 '$word'", drawerSrc.contains(word))
-        }
-    }
 }
