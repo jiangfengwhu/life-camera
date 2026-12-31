@@ -63,7 +63,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -76,10 +75,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
-import coil.size.Precision
 import com.lifecamera.app.R
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.shaders.PbrGyroOpticsShader
@@ -87,7 +82,6 @@ import com.lifecamera.app.shaders.pbrGyroOpticsOverlay
 import com.lifecamera.app.ui.detail.CassetteDeckPhase
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.LifeFonts
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -180,7 +174,8 @@ object FomzLetterDetailContract {
     val GOLD_ACCENT_DEEP: Color = Color(0xFFC9A03C)
     val LETTER_INK: Color = Color(0xFF3E3E40)
     val IMPRINT_GRAY: Color = Color(0xFFA0A0A4)
-    const val CARD_TILT_DEG: Float = 4.2f
+    /** 真实 Fomz App 背面写信卡片保持完全端正居中（0°），严禁引入宣传海报斜放倾角。 */
+    const val CARD_TILT_DEG: Float = 0f
 
     fun formatLetterDate(timestampMillis: Long): String {
         val safeMillis = if (timestampMillis > 0L) timestampMillis else 0L
@@ -192,8 +187,9 @@ object FomzLetterDetailContract {
 }
 
 /**
- * 1:1 复刻 `docs/copied-reference/04-detail-and-voice/fomz_08_photo_back_letter.jpg` 背面写信卡片：
- * - **双层微倾叠影结构**：后层为微微左偏露出的原照片温暖边角，前层为微倾 `4.2°` 的 `18.dp` 圆角纯白/风格信笺卡；
+ * 复刻真实 Fomz App 背面写信卡片（完全端正居中，通过外层 3D `rotationY` 与照片正面翻转切换）：
+ * - **端正居中信笺卡**：`rotationZ = 0f`、无后层永久叠影照片，与正面展品卡片等宽同比例（`0.88f` × `0.78f`），
+ *   静止阅读与打字端正舒适、`18.dp` 大圆角纯白/风格纸面；
  * - **卡内金黄顶栏**：左上 `< 像诉` + 小相机（点击返回画册网格），右上分享 `↗` + 更多 `•••`（收纳保存相册、涂鸦手账、删除照片）；
  * - **卡内正文区**：极度干净纯粹的无横线纯白信纸留白，中文衬线体手记正文，点击即原地编辑；
  * - **卡内右下等宽暗印**：`DATE: YYYY/MM/DD` 与 `FILM: <NAME>`；
@@ -228,7 +224,6 @@ internal fun FomzLetterBackCard(
     onDeleteExhibit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     val focusRequester = remember { FocusRequester() }
     var isVoiceExpanded by remember(record.id) { mutableStateOf(false) }
     var isMoreMenuOpen by remember(record.id) { mutableStateOf(false) }
@@ -242,72 +237,21 @@ internal fun FomzLetterBackCard(
 
     val goldTint = FomzLetterDetailContract.GOLD_ACCENT
     val cardShape = RoundedCornerShape(18.dp)
-    val photoBackShape = RoundedCornerShape(14.dp)
 
+    // 真实 Fomz 背面写信卡片：完全端正居中（rotationZ = 0f），无后层永久偏左叠影照片
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(0.76f),
+        modifier = modifier.fillMaxWidth(),
     ) {
-        // 后层：正后方微微左偏露出原照片温暖边角（1:1 复刻“照片在后、白卡翻在前”的实体层叠感）
         Box(
             modifier = Modifier
-                .fillMaxWidth(0.78f)
-                .fillMaxHeight(0.84f)
-                .align(Alignment.CenterStart)
-                .offset(x = 6.dp, y = 10.dp)
-                .zIndex(0f)
+                .fillMaxWidth(0.88f)
+                .aspectRatio(0.78f)
                 .shadow(
-                    elevation = 14.dp,
-                    shape = photoBackShape,
-                    ambientColor = Color.Black.copy(alpha = 0.55f),
-                    spotColor = Color.Black.copy(alpha = 0.65f),
-                )
-                .clip(photoBackShape)
-                .background(Color(0xFF262320)),
-        ) {
-            if (record.photoPath.isNotBlank()) {
-                val request = remember(record.photoPath) {
-                    ImageRequest.Builder(context)
-                        .data(File(record.photoPath))
-                        .size(720)
-                        .precision(Precision.INEXACT)
-                        .crossfade(false)
-                        .build()
-                }
-                AsyncImage(
-                    model = request,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            // 极轻微暗角压暗，确保白卡边缘高反差浮起
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.14f)),
-            )
-        }
-
-        // 前层：有机微倾 4.2° 的纯白圆角信笺卡片
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(0.86f)
-                .fillMaxHeight(0.92f)
-                .align(Alignment.CenterEnd)
-                .offset(x = (-4).dp, y = (-4).dp)
-                .zIndex(1f)
-                .graphicsLayer {
-                    rotationZ = FomzLetterDetailContract.CARD_TILT_DEG
-                    clip = false
-                }
-                .shadow(
-                    elevation = 20.dp,
+                    elevation = 22.dp,
                     shape = cardShape,
-                    ambientColor = Color.Black.copy(alpha = 0.45f),
-                    spotColor = Color.Black.copy(alpha = 0.58f),
+                    ambientColor = Color.Black.copy(alpha = 0.50f),
+                    spotColor = Color.Black.copy(alpha = 0.62f),
                 )
                 .clip(cardShape)
                 .background(cardStyle.backPaperColor),

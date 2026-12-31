@@ -123,7 +123,7 @@ internal fun HomePhysicalAlbumGrid(
                     val gyroY = if (enableDynamicLight) tiltYProvider().coerceIn(-1f, 1f) else 0f
                     rotationX = HomeAlbumGridContract.BOOK_REST_ROTATION_X_DEG - gyroY * 2.8f
                     rotationY = gyroX * 3.6f
-                    rotationZ = -1.6f + gyroX * 0.6f
+                    rotationZ = gyroX * 0.6f
                     cameraDistance = 18f * density.density
                     clip = false
                 },
