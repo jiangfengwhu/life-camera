@@ -1157,8 +1157,9 @@ internal fun PostcardRackVintageBackCard(
 ) {
     val context = LocalContext.current
     val cardShape = RoundedCornerShape(1.dp)
-    // 蓝本同款深藏青钢笔墨水色（#222842），摒弃机械斜体，保证清晰优雅的杂志质感
-    val inkBlue = Color(0xFF222842)
+    // 纯正深藏青钢笔墨韵（#212742），摒弃机械斜体，手写纸感更高级清晰
+    val inkBlue = Color(0xFF212742)
+    val terracottaDotColor = Color(0xFFC2483A)
     val inkMuted = Color(0xFF4B4136)
     val dividerColor = Color(0xFF9E8C75)
     val addressLineColor = Color(0xFFA99780)
@@ -1372,7 +1373,7 @@ internal fun PostcardRackVintageBackCard(
                     ) {
                         Text(
                             text = serialLine,
-                            color = inkBlue.copy(alpha = 0.90f),
+                            color = inkBlue.copy(alpha = 0.94f),
                             fontSize = 10.5.sp,
                             lineHeight = 16.sp,
                             fontFamily = LifeFonts.DisplaySerif,
@@ -1433,7 +1434,7 @@ internal fun PostcardRackVintageBackCard(
 
                 Text(
                     text = "— 像诉",
-                    color = inkBlue.copy(alpha = 0.88f),
+                    color = inkBlue.copy(alpha = 0.94f),
                     fontSize = 12.sp,
                     fontFamily = LifeFonts.DisplaySerif,
                     modifier = Modifier
@@ -1571,53 +1572,72 @@ internal fun PostcardRackVintageBackCard(
                         }
                     }
 
-                    // 实时跳动声波细条与清晰中文引导
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.2.dp),
+                    // 中部清晰中文引导或录音/播放状态文案
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
                         modifier = Modifier
                             .weight(1f)
                             .height(18.dp),
                     ) {
-                        if (isRecording || isPlaying || hasVoiceMemo) {
-                            val bars = vuBars.takeLast(12)
-                            bars.forEach { level ->
-                                val barH = (3.5f + level.coerceIn(0.08f, 1f) * 12.5f).dp
-                                Box(
-                                    modifier = Modifier
-                                        .width(2.dp)
-                                        .height(barH)
-                                        .clip(RoundedCornerShape(1.dp))
-                                        .background(
-                                            if (isRecording) {
-                                                Color(0xFFB8422E).copy(alpha = 0.88f)
-                                            } else {
-                                                inkBlue.copy(alpha = if (isPlaying) 0.86f else 0.46f)
-                                            },
-                                        ),
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = "轻触录下此刻声音",
-                                color = inkMuted.copy(alpha = 0.86f),
-                                fontSize = 10.5.sp,
-                                fontFamily = LifeFonts.DisplaySerif,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        val displayMs = if (isRecording || isPlaying) elapsedMs else totalDurationMs
+                        val statusLabel = when {
+                            isRecording -> "正在留声 · ${formatTp7Time(displayMs)}"
+                            isPlaying -> "留声播放 · ${formatTp7Time(displayMs)}"
+                            hasVoiceMemo -> "像诉留声 · ${formatTp7Time(displayMs)}"
+                            else -> "轻触录下此刻声音"
                         }
+                        Text(
+                            text = statusLabel,
+                            color = if (isRecording) terracottaDotColor else inkBlue.copy(alpha = if (hasVoiceMemo) 0.92f else 0.78f),
+                            fontSize = 10.5.sp,
+                            fontFamily = if (isRecording || hasVoiceMemo) LifeFonts.TechMono else LifeFonts.DisplaySerif,
+                            fontWeight = if (isRecording || isPlaying) FontWeight.Medium else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
 
-                    // 时长显示
-                    val displayMs = if (isRecording || isPlaying) elapsedMs else totalDurationMs
-                    if (isRecording || hasVoiceMemo) {
-                        Text(
-                            text = formatTp7Time(displayMs),
-                            color = if (isRecording) Color(0xFFB8422E) else inkBlue,
-                            fontSize = 9.5.sp,
-                            fontFamily = LifeFonts.TechMono,
-                            fontWeight = FontWeight.Medium,
+                    // 右侧：6 根极纤细复古声波竖条（静态优雅错落，录音/播放随 vuBars 实时跃动）+ 5dp 陶土红微点 (#C2483A)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.2.dp),
+                        modifier = Modifier.height(16.dp),
+                    ) {
+                        val idleBarHeightsDp = listOf(4.5f, 9.0f, 13.0f, 6.5f, 10.5f, 5.5f)
+                        val activeBars = if (isRecording || isPlaying) {
+                            val src = vuBars.takeLast(6)
+                            List(6) { idx ->
+                                val lv = src.getOrElse(idx) { 0.25f }.coerceIn(0.10f, 1f)
+                                3.5f + lv * 11.5f
+                            }
+                        } else {
+                            idleBarHeightsDp
+                        }
+                        activeBars.forEachIndexed { idx, hDp ->
+                            val barColor = when {
+                                isRecording -> terracottaDotColor.copy(alpha = 0.88f)
+                                isPlaying -> inkBlue.copy(alpha = 0.86f)
+                                idx % 2 == 0 -> inkBlue.copy(alpha = 0.46f)
+                                else -> Color(0xFF6E5742).copy(alpha = 0.56f)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(1.6.dp)
+                                    .height(hDp.dp)
+                                    .clip(RoundedCornerShape(1.dp))
+                                    .background(barColor),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    terracottaDotColor.copy(
+                                        alpha = if (isRecording) 1.0f else 0.84f,
+                                    ),
+                                ),
                         )
                     }
 

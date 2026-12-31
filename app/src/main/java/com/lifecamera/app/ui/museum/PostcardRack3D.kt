@@ -65,7 +65,9 @@ import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
@@ -81,16 +83,24 @@ internal object PostcardRack3DMetrics {
     /** 显影期暖米纸底色（#E5D8C3）。 */
     val DEVELOP_WARM_PAPER_BASE: Color = Color(0xFFE5D8C3)
 
-    /** 镀铬金属立杆与底框三段立体圆柱高光反射渐变（#4A4743 -> #F5F4F0 -> #6E6A64）。 */
+    /** 暖银镀铬金属垂直立柱立体圆柱高光反射渐变（#8E8A84 -> #F4F2EC -> #76726C，柔和融入午后暖光墙面）。 */
     val CHROME_ROD_BRUSH: Brush = Brush.horizontalGradient(
-        0.0f to Color(0xFF4A4743),
-        0.34f to Color(0xFFF5F4F0),
-        0.68f to Color(0xFF6E6A64),
-        1.0f to Color(0xFF4A4743),
+        0.0f to Color(0xFF8E8A84),
+        0.36f to Color(0xFFF4F2EC),
+        0.72f to Color(0xFF76726C),
+        1.0f to Color(0xFF8E8A84),
     )
 
-    val CHROME_WIRE_COLOR: Color = Color(0xFFB4B0A8)
-    val CHROME_WIRE_HIGHLIGHT: Color = Color(0xFFF5F4F0)
+    /** 暖银镀铬金属底框管状水平高光渐变（#8E8A84 -> #F4F2EC -> #76726C，消除生硬深灰反差）。 */
+    val CHROME_BASE_TUBE_BRUSH: Brush = Brush.verticalGradient(
+        0.0f to Color(0xFF8E8A84),
+        0.35f to Color(0xFFF4F2EC),
+        0.72f to Color(0xFF76726C),
+        1.0f to Color(0xFF8E8A84),
+    )
+
+    val CHROME_WIRE_COLOR: Color = Color(0xFFB8B3AA)
+    val CHROME_WIRE_HIGHLIGHT: Color = Color(0xFFF4F2EC)
 
     /**
      * 计算单层高度步进与最大纵向滚动像素距离（超过 24 张时支持流畅上下惯性滚动）。
@@ -136,10 +146,11 @@ fun PostcardRack3D(
         val stageW = maxWidth
         val stageH = maxHeight
 
-        // 严格复刻 docs/书架.mp4 比例：正面双列约占屏宽 54%，留出左右严格对称的 3D 侧插明信片与外探托篮空间
+        // 严格复刻 docs/书架.mp4 比例：棱柱结构跨度占屏宽 54%，前排卡片横向微缩 5.5% 留出 6~8dp 呼吸缝
         val faceWidthDp: Dp = (stageW * 0.54f).coerceIn(192.dp, 260.dp)
+        val cardFaceWidthDp: Dp = faceWidthDp * PostcardRackContract.CARD_WIDTH_SHRINK_FACTOR
         val colGapDp: Dp = 10.dp
-        val cardWidthDp: Dp = (faceWidthDp - colGapDp) / 2f
+        val cardWidthDp: Dp = (cardFaceWidthDp - colGapDp) / 2f
         val cardHeightDp: Dp = cardWidthDp / PostcardRackContract.POSTCARD_ASPECT_RATIO
         val tierGapDp: Dp = 22.dp
         val tierStepDp: Dp = cardHeightDp + tierGapDp
@@ -152,8 +163,8 @@ fun PostcardRack3D(
         onTierStepPxMeasured(tierStepPx)
 
         val faceWidthPx = with(density) { faceWidthDp.toPx() }
-        // 正方形棱柱中心到面中心的径向距离
-        val prismRadiusPx = faceWidthPx * 0.52f
+        // 正方形棱柱中心到面中心的径向距离（配合 0.945 卡片微缩，与左右角立柱间留出 6~8dp 精致呼吸缝）
+        val prismRadiusPx = faceWidthPx * 0.515f
         // 透视相机距离（保证正面自然微大、两侧对称外探、背面柔和缩小）
         val cameraDistanceZPx = prismRadiusPx * 4.5f
         val frontNormScale = (cameraDistanceZPx - prismRadiusPx) / cameraDistanceZPx
@@ -163,23 +174,46 @@ fun PostcardRack3D(
         val backPoses = sortedPoses.filter { it.zDepth < 0f }
         val frontAndSidePoses = sortedPoses.filter { it.zDepth >= 0f }
 
-        // 1. 底部同步 3D 旋转的镀铬线框方底（与四角镀铬立柱严丝合缝落地衔接，消除悬空感）
-        val baseYDp = rackTopOffsetDp + visibleThreeTierHeightDp + 14.dp
-        RackRotatingWireBase(
-            faceWidthDp = faceWidthDp,
+        // 统一计算四角镀铬立柱底端与 3D 旋转方形底框的精确投影坐标，360° 无缝焊接落地并按 Z 深度拆分前后两层
+        val rodTopYPx = with(density) { (rackTopOffsetDp - 24.dp).coerceAtLeast(0.dp).toPx() }
+        val baseCenterYPx = with(density) { (rackTopOffsetDp + visibleThreeTierHeightDp + 38.dp).toPx() }
+        val cornerProjections = PostcardRackContract.computeCornerProjections(
             effectiveYawDeg = effectiveYawDeg,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = baseYDp),
+            prismRadiusPx = prismRadiusPx,
+            cameraDistanceZPx = cameraDistanceZPx,
+            frontNormScale = frontNormScale,
+            baseCenterYPx = baseCenterYPx,
+        )
+        val backCornerRods = cornerProjections.filter { it.zDepth < 0f }.sortedBy { it.zDepth }
+        val frontCornerRods = cornerProjections.filter { it.zDepth >= 0f }.sortedBy { it.zDepth }
+        val baseSegments = PostcardRackContract.computeRotatingBaseSegments(
+            corners = cornerProjections,
+            baseCenterYPx = baseCenterYPx,
+        )
+        val backBaseSegments = baseSegments.filter { !it.isFrontOfPole }
+        val frontBaseSegments = baseSegments.filter { it.isFrontOfPole }
+
+        // 1. 底部 3D 旋转镀铬底框【后半侧】（严格绘制于中央拉丝铬钢主轴后方）
+        RackWireBaseSegmentLayer(
+            segments = backBaseSegments,
+            modifier = Modifier.fillMaxSize(),
         )
 
-        // 2. 背面槽位层（位于中央钢柱之后，透过前排缝隙隐约可见暗化明信片与柔和邮票/邮戳剪影）
+        // 2. 后侧镀铬角立柱（底部严格锚定焊接至底框后半侧对应顶点）
+        RackCornerChromeRods(
+            corners = backCornerRods,
+            rodTopYPx = rodTopYPx,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // 3. 背面槽位层（位于中央钢柱之后，透过前排缝隙隐约可见暗化明信片与柔和邮票/邮戳剪影）
         backPoses.forEach { pose ->
             RackFacePrismLayer(
                 pose = pose,
                 memories = memories,
                 tierCount = tierCount,
                 faceWidthDp = faceWidthDp,
+                cardFaceWidthDp = cardFaceWidthDp,
                 cardWidthDp = cardWidthDp,
                 cardHeightDp = cardHeightDp,
                 colGapDp = colGapDp,
@@ -202,7 +236,7 @@ fun PostcardRack3D(
             )
         }
 
-        // 3. 中央竖直磨砂拉丝铬钢主轴（从顶雾一直向下贯通至屏幕底缘，绝不半途截断）
+        // 4. 中央竖直磨砂拉丝铬钢主轴（从顶雾一直向下贯通至屏幕底缘，绝不半途截断）
         Image(
             painter = painterResource(id = R.drawable.pbr_rack_center_pole),
             contentDescription = null,
@@ -213,24 +247,27 @@ fun PostcardRack3D(
                 .fillMaxHeight(),
         )
 
-        // 4. 四角贯通镀铬圆柱立柱（45° / 135° / 225° / 315°，垂直贯穿 3 层并落地连接底部方形镀铬底框）
-        RackCornerChromeRods(
-            effectiveYawDeg = effectiveYawDeg,
-            prismRadiusPx = prismRadiusPx,
-            cameraDistanceZPx = cameraDistanceZPx,
-            frontNormScale = frontNormScale,
-            topOffsetDp = (rackTopOffsetDp - 24.dp).coerceAtLeast(0.dp),
-            rodHeightDp = visibleThreeTierHeightDp + 72.dp,
-            modifier = Modifier.align(Alignment.TopCenter),
+        // 5. 底部 3D 旋转镀铬底框【前半侧】（严格压在中央主轴前方，坐实真实 3D 物理遮挡关系）
+        RackWireBaseSegmentLayer(
+            segments = frontBaseSegments,
+            modifier = Modifier.fillMaxSize(),
         )
 
-        // 5. 左右侧面与最前正面（严格按 zDepth 从远到近叠绘，左右 3D 托篮与侧插明信片对称露出）
+        // 6. 前侧镀铬角立柱（底部严格锚定焊接至底框前半侧对应顶点，360° 零悬空零断开）
+        RackCornerChromeRods(
+            corners = frontCornerRods,
+            rodTopYPx = rodTopYPx,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // 7. 左右侧面与最前正面（严格按 zDepth 从远到近叠绘，左右 3D 托篮与侧插明信片对称外探）
         frontAndSidePoses.forEach { pose ->
             RackFacePrismLayer(
                 pose = pose,
                 memories = memories,
                 tierCount = tierCount,
                 faceWidthDp = faceWidthDp,
+                cardFaceWidthDp = cardFaceWidthDp,
                 cardWidthDp = cardWidthDp,
                 cardHeightDp = cardHeightDp,
                 colGapDp = colGapDp,
@@ -256,95 +293,79 @@ fun PostcardRack3D(
 }
 
 /**
- * 底部随架体同步 3D 旋转的镀铬金属线框方底（纯 Box + border，零 Canvas，与四角立柱精准落地衔接）。
+ * 底部 3D 旋转方形镀铬底框单层线段渲染器（纯 Box + graphicsLayer，零 Canvas）：
+ * 按 Painter's Algorithm 分两次调用——后半层在中央主轴之后，前半层在中央主轴之前。
  */
 @Composable
-private fun RackRotatingWireBase(
-    faceWidthDp: Dp,
-    effectiveYawDeg: Float,
+private fun RackWireBaseSegmentLayer(
+    segments: List<RackBaseEdgeSegment>,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val baseSizeDp = faceWidthDp * 0.98f
     Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .size(baseSizeDp)
-            .graphicsLayer {
-                rotationX = 72f
-                rotationZ = -effectiveYawDeg
-                cameraDistance = 16f * density.density
-                alpha = 0.90f
-            },
+        contentAlignment = Alignment.TopCenter,
+        modifier = modifier,
     ) {
-        // 外方形镀铬管状底框
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .border(
-                    width = 3.dp,
-                    brush = PostcardRack3DMetrics.CHROME_ROD_BRUSH,
-                    shape = RoundedCornerShape(2.dp),
-                ),
-        )
-        // 十字支撑镀铬横/纵拉丝（与中央拉丝铬钢主轴交汇承重）
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.2.dp)
-                .background(PostcardRack3DMetrics.CHROME_ROD_BRUSH),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .width(2.2.dp)
-                .background(PostcardRack3DMetrics.CHROME_ROD_BRUSH),
-        )
+        segments.forEach { seg ->
+            val dx = seg.x1 - seg.x0
+            val dy = seg.y1 - seg.y0
+            val lengthPx = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+            if (lengthPx > 0.5f) {
+                val angleDeg = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                val midX = (seg.x0 + seg.x1) * 0.5f
+                val midY = (seg.y0 + seg.y1) * 0.5f
+                val strokeDp = if (seg.isCrossStrut) 2.4.dp else 3.2.dp
+                val strokePx = with(density) { strokeDp.toPx() }
+                // 端点延展半个管径并采用圆角胶囊形，使四角焊接处圆润无接缝
+                val boxWidthDp = with(density) { (lengthPx + strokePx).toDp() }
+                val segAlpha = if (seg.isFrontOfPole) 0.94f else 0.78f
+                Box(
+                    modifier = Modifier
+                        .width(boxWidthDp)
+                        .height(strokeDp)
+                        .graphicsLayer {
+                            translationX = midX
+                            translationY = midY - strokePx * 0.5f
+                            rotationZ = angleDeg
+                            alpha = segAlpha
+                        }
+                        .clip(RoundedCornerShape(50))
+                        .background(PostcardRack3DMetrics.CHROME_BASE_TUBE_BRUSH),
+                )
+            }
+        }
     }
 }
 
 /**
- * 正方形棱柱 4 条四角贯通镀铬细圆柱立柱（随 `rackYawDegrees` 精确投影，落地连接底框）。
+ * 正方形棱柱垂直镀铬圆柱立柱层：每根立柱底端严格延伸至 `corner.baseScreenY`，
+ * 与 3D 旋转方形底框四个顶点精准焊接，360° 任意角度零悬空、零断开。
  */
 @Composable
 private fun RackCornerChromeRods(
-    effectiveYawDeg: Float,
-    prismRadiusPx: Float,
-    cameraDistanceZPx: Float,
-    frontNormScale: Float,
-    topOffsetDp: Dp,
-    rodHeightDp: Dp,
+    corners: List<RackCornerProjection>,
+    rodTopYPx: Float,
     modifier: Modifier = Modifier,
 ) {
-    val cornerRadiusPx = prismRadiusPx * 1.4142f
-    val cornerAngles = listOf(45f, 135f, 225f, 315f)
-    val sortedCorners = cornerAngles.map { baseAngle ->
-        val rel = PostcardRackContract.normalizeAngleSigned(baseAngle - effectiveYawDeg)
-        val rad = Math.toRadians(rel.toDouble())
-        Triple(sin(rad).toFloat(), cos(rad).toFloat(), rel)
-    }.sortedBy { it.second }
-
+    val density = LocalDensity.current
+    val weldOverlapPx = with(density) { 1.4.dp.toPx() }
     Box(
         contentAlignment = Alignment.TopCenter,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = topOffsetDp)
-            .height(rodHeightDp),
+        modifier = modifier,
     ) {
-        sortedCorners.forEach { (sinA, cosA, _) ->
-            val z3d = cornerRadiusPx * cosA
-            val perspScale = (cameraDistanceZPx / (cameraDistanceZPx - z3d)) * frontNormScale
-            val tx = cornerRadiusPx * sinA * perspScale
-            val rodAlpha = (0.50f + 0.46f * ((cosA + 1f) * 0.5f)).coerceIn(0.45f, 0.96f)
+        corners.forEach { corner ->
+            val rodHeightPx = (corner.baseScreenY - rodTopYPx + weldOverlapPx).coerceAtLeast(0f)
+            val rodHeightDp = with(density) { rodHeightPx.toDp() }
             Box(
                 modifier = Modifier
                     .width(3.2.dp)
-                    .fillMaxHeight()
+                    .height(rodHeightDp)
                     .graphicsLayer {
-                        translationX = tx
-                        scaleY = perspScale.coerceIn(0.78f, 1.04f)
-                        alpha = rodAlpha
+                        translationX = corner.screenX
+                        translationY = rodTopYPx
+                        alpha = corner.depthAlpha
                     }
+                    .clip(RoundedCornerShape(bottomStart = 1.6.dp, bottomEnd = 1.6.dp))
                     .background(PostcardRack3DMetrics.CHROME_ROD_BRUSH),
             )
         }
@@ -360,6 +381,7 @@ private fun RackFacePrismLayer(
     memories: List<MemoryRecord>,
     tierCount: Int,
     faceWidthDp: Dp,
+    cardFaceWidthDp: Dp,
     cardWidthDp: Dp,
     cardHeightDp: Dp,
     colGapDp: Dp,
@@ -383,9 +405,10 @@ private fun RackFacePrismLayer(
     val density = LocalDensity.current
     val z3d = prismRadiusPx * pose.zDepth
     val perspScale = (cameraDistanceZPx / (cameraDistanceZPx - z3d)) * frontNormScale
-    // 中心一点透视补偿：在静止 0° 时左右 ±90° 侧面外探并对称露出立体 U 形托篮与侧插明信片
+    // 中心一点透视补偿 + 侧翼 3D U 形镀铬托篮向外微扩 9dp，静态正面构图清晰露出工业雕塑感侧翼
     val sideProtrudeFactor = 1f + 0.12f * abs(pose.horizontalSin)
-    val tx = prismRadiusPx * pose.horizontalSin * perspScale * sideProtrudeFactor
+    val sideOutwardExtraPx = with(density) { PostcardRackContract.SIDE_BASKET_OUTWARD_EXTRA_DP.dp.toPx() } * pose.horizontalSin
+    val tx = prismRadiusPx * pose.horizontalSin * perspScale * sideProtrudeFactor + sideOutwardExtraPx
     // 透视垂直微偏移（正面略低、背面略高，还原略俯视的真实立体纵深感）
     val tyPerspective = (1f - pose.zDepth) * with(density) { (-7).dp.toPx() }
     val faceAlpha = if (pose.isBackFacing) {
@@ -412,18 +435,18 @@ private fun RackFacePrismLayer(
     val renderStartTier = (firstVisibleTier - 1).coerceAtLeast(0)
     val renderEndTier = (firstVisibleTier + PostcardRackContract.DEFAULT_TIERS + 1).coerceAtMost(tierCount - 1)
 
-    // 严格对齐 3 层可视窗口（高度 = visibleHeightDp + 10.dp < visibleHeightDp + tierGapDp(22.dp)），
-    // 静止在第 1-3 层时彻底杜绝第 4 层底部“8px 细白条穿帮”；>24 张滚动时边缘施加柔和羽化裁切
+    // 严格对齐 3 层可视窗口；>24 张上下滚动时顶部与底部两端均施加精确 20dp BlendMode.DstIn 边缘羽化遮罩
     val hasVerticalOverflow = tierCount > PostcardRackContract.DEFAULT_TIERS
-    val needTopFeather = hasVerticalOverflow && scrollOffsetPx > 1f
-    val needBottomFeather = hasVerticalOverflow && scrollOffsetPx < (maxScrollPx - 1f).coerceAtLeast(0f)
+    val needTopFeather = hasVerticalOverflow && scrollOffsetPx > 0.5f
+    val needBottomFeather = hasVerticalOverflow && scrollOffsetPx < (maxScrollPx - 0.5f).coerceAtLeast(0f)
     val viewportHeightDp = visibleHeightDp + 10.dp
+    val featherHeightPx = with(density) { PostcardRackContract.SCROLL_EDGE_FEATHER_DP.dp.toPx() }
 
     Box(
         contentAlignment = Alignment.TopCenter,
         modifier = Modifier
             .padding(top = rackTopOffsetDp)
-            .width(faceWidthDp + 24.dp)
+            .width(faceWidthDp + 38.dp)
             .height(viewportHeightDp)
             .graphicsLayer {
                 translationX = tx
@@ -443,8 +466,9 @@ private fun RackFacePrismLayer(
                 if (needTopFeather || needBottomFeather) {
                     Modifier.drawWithContent {
                         drawContent()
-                        val topStop = if (needTopFeather) 0.06f else 0.0f
-                        val bottomStop = if (needBottomFeather) 0.94f else 1.0f
+                        val featherFrac = (featherHeightPx / size.height.coerceAtLeast(1f)).coerceIn(0.02f, 0.25f)
+                        val topStop = if (needTopFeather) featherFrac else 0.0f
+                        val bottomStop = if (needBottomFeather) (1f - featherFrac) else 1.0f
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0.0f to if (needTopFeather) Color.Transparent else Color.Black,
@@ -462,7 +486,7 @@ private fun RackFacePrismLayer(
     ) {
         Box(
             modifier = Modifier
-                .width(faceWidthDp + 24.dp)
+                .width(faceWidthDp + 38.dp)
                 .height((cardHeightDp + tierGapDp) * tierCount + 16.dp)
                 .graphicsLayer {
                     translationY = -scrollOffsetPx
@@ -476,7 +500,7 @@ private fun RackFacePrismLayer(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .offset(y = tierTopDp)
-                        .width(faceWidthDp),
+                        .width(cardFaceWidthDp),
                 ) {
                     for (colIndex in 0 until PostcardRackContract.COLUMNS_PER_SIDE) {
                         val photoIndex = PostcardRackContract.photoIndexForSlot(
@@ -698,14 +722,14 @@ private fun RackPostcardSlot(
             }
         }
 
-        // 2. 前景镀铬金属 U 形立体托篮网框（3~3.5px 管状三段高光渐变 + 底沿承托双横丝）
+        // 2. 前景镀铬金属 U 形立体托篮网框（3~3.5px 管状三段高光渐变 + 立体弯折转角包裹明信片底角）
         Image(
             painter = painterResource(id = R.drawable.pbr_rack_wire_pocket),
             contentDescription = null,
             contentScale = ContentScale.FillBounds,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .width(cardWidthDp + 14.dp)
+                .width(cardWidthDp + if (isSideEdge) 20.dp else 16.dp)
                 .height(pocketHeightDp)
                 .offset(y = 3.dp)
                 .graphicsLayer {

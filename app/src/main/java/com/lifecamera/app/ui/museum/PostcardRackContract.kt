@@ -42,6 +42,40 @@ data class RackSideRenderPose(
 )
 
 /**
+ * 正方形棱柱 4 根垂直镀铬角立柱与底框四角的统一 3D 透视投影顶点。
+ * 立柱底部与旋转方形底框顶点共享同一 (screenX, baseScreenY)，确保 360° 旋转严丝合缝焊接落地。
+ */
+data class RackCornerProjection(
+    val cornerIndex: Int,
+    /** 相对架体中心轴的水平屏幕偏移（px）。 */
+    val screenX: Float,
+    /** 该顶点在方形底框平面上的垂直屏幕坐标（px）。 */
+    val baseScreenY: Float,
+    /** 顶点深度 z3d（正值位于中央钢柱前方，负值位于中央钢柱后方）。 */
+    val zDepth: Float,
+    /** 透视缩放系数。 */
+    val perspScale: Float,
+    /** 按前后景深计算的光照透明度。 */
+    val depthAlpha: Float,
+)
+
+/**
+ * 底部 3D 旋转方形镀铬底框与十字拉杆的单条线段投影（按 midZ 严格拆分为后半层与前半层）。
+ */
+data class RackBaseEdgeSegment(
+    val segmentIndex: Int,
+    val x0: Float,
+    val y0: Float,
+    val x1: Float,
+    val y1: Float,
+    /** 线段中点深度（< 0 绘制于中央钢柱后方，>= 0 绘制于中央钢柱前方）。 */
+    val midZ: Float,
+    val isCrossStrut: Boolean,
+) {
+    val isFrontOfPole: Boolean get() = midZ >= 0f
+}
+
+/**
  * 3D 四面旋转镀铬金属明信片架核心几何、槽位映射与状态文案契约（纯 Kotlin，支持 JVM 单测）。
  *
  * 严格对标 `docs/书架.mp4`：
@@ -59,6 +93,18 @@ object PostcardRackContract {
 
     /** 严格复刻 `docs/书架.mp4` 的实体明信片宽高比（宽 / 高 ≈ 0.69）。 */
     const val POSTCARD_ASPECT_RATIO: Float = 0.69f
+
+    /** 前排卡片横向微缩系数（微缩 5.5%，在卡片外侧边缘与左右角立柱之间留出 6~8dp 精致呼吸缝）。 */
+    const val CARD_WIDTH_SHRINK_FACTOR: Float = 0.945f
+
+    /** 每层左右外探 3D U 形镀铬托篮与侧插明信片的额外横向外扩距离（dp，蓝本级工业雕塑感）。 */
+    const val SIDE_BASKET_OUTWARD_EXTRA_DP: Float = 9f
+
+    /** 照片 > 24 张上下滚动时 3 层可视窗口上下两端的柔和边缘羽化高度（dp）。 */
+    const val SCROLL_EDGE_FEATHER_DP: Float = 20f
+
+    /** 底部旋转方形金属底框的俯视透视倾斜正弦值（对应俯视角约 18° / rotationX = 72°）。 */
+    const val BASE_TILT_SIN: Float = 0.309f
 
     /** 批量导入时各明信片槽位原地像素针瀑布显影的错峰间隔（毫秒）。 */
     const val BATCH_DEVELOP_STAGGER_MS: Long = 65L
@@ -181,6 +227,84 @@ object PostcardRackContract {
                 isBackFacing = abs(relativeYaw) > 90f,
             )
         }.sortedBy { it.zDepth }
+    }
+
+    /**
+     * 计算正方形棱柱 4 个角点（45° / 135° / 225° / 315°）在底框平面上的统一 3D 透视投影坐标。
+     * 四根垂直镀铬立柱的底端与旋转底框的四个角点严格共用本结果，确保 360° 无缝焊接落地。
+     */
+    fun computeCornerProjections(
+        effectiveYawDeg: Float,
+        prismRadiusPx: Float,
+        cameraDistanceZPx: Float,
+        frontNormScale: Float,
+        baseCenterYPx: Float,
+    ): List<RackCornerProjection> {
+        val cornerRadiusPx = prismRadiusPx * 1.4142135f
+        val cornerAngles = floatArrayOf(45f, 135f, 225f, 315f)
+        return cornerAngles.mapIndexed { idx, baseAngle ->
+            val rel = normalizeAngleSigned(baseAngle - effectiveYawDeg)
+            val rad = Math.toRadians(rel.toDouble())
+            val sinA = sin(rad).toFloat()
+            val cosA = cos(rad).toFloat()
+            val z3d = cornerRadiusPx * cosA
+            val perspScale = (cameraDistanceZPx / (cameraDistanceZPx - z3d)) * frontNormScale
+            val screenX = cornerRadiusPx * sinA * perspScale
+            val baseScreenY = baseCenterYPx + z3d * BASE_TILT_SIN * perspScale
+            val depthAlpha = (0.58f + 0.38f * ((cosA + 1f) * 0.5f)).coerceIn(0.55f, 0.96f)
+            RackCornerProjection(
+                cornerIndex = idx,
+                screenX = screenX,
+                baseScreenY = baseScreenY,
+                zDepth = z3d,
+                perspScale = perspScale,
+                depthAlpha = depthAlpha,
+            )
+        }
+    }
+
+    /**
+     * 根据 4 个角点投影生成底部方形镀铬底框（4 条外边 + 4 条自中央主轴辐射的十字支撑半幅拉杆），
+     * 并按中点深度 midZ 从远到近排序，使后半层严格位于中央主轴后方、前半层严格压在中央主轴前方。
+     */
+    fun computeRotatingBaseSegments(
+        corners: List<RackCornerProjection>,
+        baseCenterYPx: Float,
+    ): List<RackBaseEdgeSegment> {
+        if (corners.size != SIDES) return emptyList()
+        val ordered = corners.sortedBy { it.cornerIndex }
+        val segments = ArrayList<RackBaseEdgeSegment>(8)
+        for (i in 0 until SIDES) {
+            val c0 = ordered[i]
+            val c1 = ordered[(i + 1) % SIDES]
+            val edgeMidZ = (c0.zDepth + c1.zDepth) * 0.5f
+            segments.add(
+                RackBaseEdgeSegment(
+                    segmentIndex = i,
+                    x0 = c0.screenX,
+                    y0 = c0.baseScreenY,
+                    x1 = c1.screenX,
+                    y1 = c1.baseScreenY,
+                    midZ = edgeMidZ,
+                    isCrossStrut = false,
+                ),
+            )
+            // 自中央钢柱 (0, baseCenterYPx) 辐射至每条外框边中点的十字承重拉杆
+            val midX = (c0.screenX + c1.screenX) * 0.5f
+            val midY = (c0.baseScreenY + c1.baseScreenY) * 0.5f
+            segments.add(
+                RackBaseEdgeSegment(
+                    segmentIndex = SIDES + i,
+                    x0 = 0f,
+                    y0 = baseCenterYPx,
+                    x1 = midX,
+                    y1 = midY,
+                    midZ = edgeMidZ * 0.5f,
+                    isCrossStrut = true,
+                ),
+            )
+        }
+        return segments.sortedBy { it.midZ }
     }
 
     /**
