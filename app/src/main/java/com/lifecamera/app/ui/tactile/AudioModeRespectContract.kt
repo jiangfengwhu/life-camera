@@ -1,7 +1,5 @@
 package com.lifecamera.app.ui.tactile
 
-import kotlin.math.pow
-
 /**
  * 系统响铃模式枚举（纯 Kotlin 抽象，解耦 Android `AudioManager` 常量以支持 JVM 单测）。
  */
@@ -35,10 +33,11 @@ data class TactileDispatchPolicy(
 
 /**
  * 声景与触觉系统的声学礼貌与路由契约（纯 Kotlin，零 Android 硬件依赖）：
- * - 对标 iOS Camera / Halide Mark II / `(Not Boring) Camera` 对真实使用场景的礼貌与克制；
- * - 在静音、震动、免打扰、通话中或媒体音量为零时自动静默机械快门与滚轮声景，绝不抢占音频焦点；
- * - 在静音/震动/免打扰模式下温柔保留细腻微触觉（受系统触觉开关与通话态尊重约束）；
- * - 当后台正在播放音乐或播客且处于响铃态时，柔和衰减机械声景增益以实现不打断共处；
+ * - 机械快门与滚轮声景作为用户主动交互触发的 `USAGE_MEDIA` 媒体音效，受硬件媒体音量键直接控制；
+ * - 只要媒体音量 > 0 且未处于通话中（`isInCommunicationCall == false`），即便手机处于震动、静音或勿扰模式，
+ *   依然正常播放清晰的机械声景（仅在「媒体音量为 0」或「通话中」时静音）；
+ * - 不再对 `mediaVolumeFraction` 叠加二次软件衰减曲线，避免与 Android 硬件 `STREAM_MUSIC` 音量双重衰减导致真机过轻；
+ * - 当后台正在播放音乐或播客时，柔和衰减机械声景增益以实现不打断共处，绝不抢占独占音频焦点；
  * - 全面防御 `NaN`、`Infinity` 与越界音量参数。
  */
 object AudioModeRespectContract {
@@ -52,10 +51,10 @@ object AudioModeRespectContract {
     /** 后台音乐共处时的最小可感知柔声下限。 */
     const val MUSIC_COEXIST_GAIN_MIN = 0.08f
 
-    /** 常规响铃模式下机械声景增益钳位下限。 */
-    const val NORMAL_GAIN_MIN = 0.15f
+    /** 常规交互模式下机械声景增益钳位下限（清晰基准增益，避免硬件音量外二次衰减）。 */
+    const val NORMAL_GAIN_MIN = 0.65f
 
-    /** 常规响铃模式下机械声景增益钳位上限。 */
+    /** 常规交互模式下机械声景增益钳位上限。 */
     const val NORMAL_GAIN_MAX = 1.0f
 
     /** 高频交互热路径下的环境快照节流刷新间隔（ms），避免 120Hz 滚轮拖拽频繁跨进程 IPC。 */
@@ -82,33 +81,6 @@ object AudioModeRespectContract {
             )
         }
 
-        if (env.isDndBlockingSounds) {
-            return TactileDispatchPolicy(
-                playMechanicalSound = false,
-                soundGainMultiplier = 0f,
-                playHaptics = playHaptics,
-                suppressReason = REASON_DND_BLOCKING,
-            )
-        }
-
-        if (env.ringerMode == SystemRingerMode.SILENT) {
-            return TactileDispatchPolicy(
-                playMechanicalSound = false,
-                soundGainMultiplier = 0f,
-                playHaptics = playHaptics,
-                suppressReason = REASON_SILENT_MODE,
-            )
-        }
-
-        if (env.ringerMode == SystemRingerMode.VIBRATE) {
-            return TactileDispatchPolicy(
-                playMechanicalSound = false,
-                soundGainMultiplier = 0f,
-                playHaptics = playHaptics,
-                suppressReason = REASON_VIBRATE_MODE,
-            )
-        }
-
         val safeMediaVolume = sanitizeVolumeFraction(env.mediaVolumeFraction)
         if (safeMediaVolume <= MIN_AUDIBLE_MEDIA_VOLUME) {
             return TactileDispatchPolicy(
@@ -119,10 +91,9 @@ object AudioModeRespectContract {
             )
         }
 
-        // 常规响铃模式：采用柔和感知响度曲线并钳位至 [0.15f, 1.0f]
-        val perceptualCurve = safeMediaVolume.toDouble().pow(0.72).toFloat()
-        val normalGain = (NORMAL_GAIN_MIN + (NORMAL_GAIN_MAX - NORMAL_GAIN_MIN) * perceptualCurve)
-            .coerceIn(NORMAL_GAIN_MIN, NORMAL_GAIN_MAX)
+        // 在 USAGE_MEDIA 通道下硬件 STREAM_MUSIC 已负责实际响度控制，
+        // 软件侧直接给出清晰基准增益（1.0f），不再叠加 mediaVolumeFraction 二次衰减。
+        val normalGain = NORMAL_GAIN_MAX
 
         if (env.isMusicActive) {
             val duckedGain = (normalGain * MUSIC_COEXIST_GAIN_MULTIPLIER)

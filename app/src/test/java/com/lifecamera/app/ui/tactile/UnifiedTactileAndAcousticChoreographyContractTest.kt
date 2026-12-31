@@ -69,43 +69,51 @@ class UnifiedTactileAndAcousticChoreographyContractTest {
             assertTrue("${event.name} 正常模式下触觉强度应大于 0", normalPolicy.hapticIntensity > 0f)
             assertNull("${event.name} 正常模式下不应有抑制原因", normalPolicy.suppressReason)
 
-            // 2. 振动模式：100% 静音，仅保留克制物理触觉
+            // 2. 振动模式：媒体音量 > 0 且未通话时允许清晰机械音效，同时保留克制物理触觉
             val vibratePolicy = contract.evaluateOutputPolicy(event, vibrateSpec)
-            assertFalse("${event.name} 振动模式必须 100% 静音", vibratePolicy.allowAudio)
-            assertEquals(0f, vibratePolicy.audioGain, 1e-6f)
+            assertTrue("${event.name} 振动模式媒体音量 > 0 时应允许机械音效", vibratePolicy.allowAudio)
+            assertTrue("${event.name} 振动模式音频增益应大于 0", vibratePolicy.audioGain > 0f)
             assertTrue("${event.name} 振动模式应保留克制触觉", vibratePolicy.allowHaptic)
             assertTrue(
                 "${event.name} 振动模式触觉强度应低于正常模式",
                 vibratePolicy.hapticIntensity < normalPolicy.hapticIntensity,
             )
-            assertEquals(contract.REASON_VIBRATE_MODE, vibratePolicy.suppressReason)
+            assertNull("${event.name} 振动模式音触均正常放行时不应有抑制原因", vibratePolicy.suppressReason)
 
-            // 3. 静音模式：100% 静音且关闭所有非关键事件震动，仅关键快门保留极克制确认微触觉
+            // 3. 静音模式：媒体音量 > 0 且未通话时允许清晰机械音效，非关键事件关闭震动，仅关键快门保留极克制确认微触觉
             val silentPolicy = contract.evaluateOutputPolicy(event, silentSpec)
-            assertFalse("${event.name} 静音模式必须 100% 静音", silentPolicy.allowAudio)
-            assertEquals(0f, silentPolicy.audioGain, 1e-6f)
-            assertEquals(contract.REASON_SILENT_MODE, silentPolicy.suppressReason)
+            assertTrue("${event.name} 静音模式媒体音量 > 0 时应允许机械音效", silentPolicy.allowAudio)
+            assertTrue("${event.name} 静音模式音频增益应大于 0", silentPolicy.audioGain > 0f)
             if (event.isCriticalHaptic) {
                 assertTrue("静音模式下关键快门可保留极克制确认触觉", silentPolicy.allowHaptic)
                 assertTrue(silentPolicy.hapticIntensity < vibratePolicy.hapticIntensity)
+                assertNull(silentPolicy.suppressReason)
             } else {
                 assertFalse("${event.name} 静音模式必须关闭非关键震动", silentPolicy.allowHaptic)
                 assertEquals(0f, silentPolicy.hapticIntensity, 1e-6f)
+                assertEquals(contract.REASON_SILENT_MODE, silentPolicy.suppressReason)
             }
 
-            // 4. 勿扰模式：100% 静音且关闭非关键事件震动
+            // 4. 勿扰模式：媒体音量 > 0 且未通话时允许清晰机械音效，关闭非关键事件震动
             val dndPolicy = contract.evaluateOutputPolicy(event, dndSpec)
-            assertFalse("${event.name} 勿扰模式必须 100% 静音", dndPolicy.allowAudio)
-            assertEquals(0f, dndPolicy.audioGain, 1e-6f)
-            assertEquals(contract.REASON_DND_ACTIVE, dndPolicy.suppressReason)
+            assertTrue("${event.name} 勿扰模式媒体音量 > 0 时应允许机械音效", dndPolicy.allowAudio)
+            assertTrue("${event.name} 勿扰模式音频增益应大于 0", dndPolicy.audioGain > 0f)
             if (event.isCriticalHaptic) {
                 assertTrue(dndPolicy.allowHaptic)
+                assertNull(dndPolicy.suppressReason)
             } else {
                 assertFalse("${event.name} 勿扰模式必须关闭非关键震动", dndPolicy.allowHaptic)
                 assertEquals(0f, dndPolicy.hapticIntensity, 1e-6f)
+                assertEquals(contract.REASON_DND_ACTIVE, dndPolicy.suppressReason)
             }
 
-            // 5. 通话态：全部 8 类事件 100% 静音且 100% 静默触觉
+            // 5. 媒体音量为 0：全部 8 类事件 100% 静音
+            val mutedMediaPolicy = contract.evaluateOutputPolicy(event, normalSpec.copy(mediaVolumeFraction = 0f))
+            assertFalse("${event.name} 媒体音量为 0 时必须静音", mutedMediaPolicy.allowAudio)
+            assertEquals(0f, mutedMediaPolicy.audioGain, 1e-6f)
+            assertEquals(AudioModeRespectContract.REASON_MEDIA_VOLUME_MUTED, mutedMediaPolicy.suppressReason)
+
+            // 6. 通话态：全部 8 类事件 100% 静音且 100% 静默触觉
             val callPolicy = contract.evaluateOutputPolicy(event, callSpec)
             assertFalse("${event.name} 通话态必须静音", callPolicy.allowAudio)
             assertEquals(0f, callPolicy.audioGain, 1e-6f)

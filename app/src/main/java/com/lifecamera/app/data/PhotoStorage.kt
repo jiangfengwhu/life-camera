@@ -534,6 +534,7 @@ object PhotoStorage {
                     file = file,
                     fallbackTimestampMillis = fallbackTimestampMillis,
                 )
+                probePhotoDimensions(file.absolutePath)
                 ImportedPhotoArtifact(
                     file = file,
                     meta = meta,

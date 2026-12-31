@@ -1286,7 +1286,12 @@ fun MuseumArtworkFrame(
                 }
                 // 照片原图与 iOS Paper 手账叠层共享单一绘制期 graphicsLayer 微景深视差（最大 ±3.5dp + 1.035× 防露黑预放大），
                 // 确保照片与手账笔迹/贴纸/便签 100% 像素级锁死同步、零相对漂移、零组合期重组；
-                // 精准落于 45° 无酸卡纸内槽阴影与防眩光光学玻璃掠射反光之下，像素针显影中与 THERMAL_GUARD 自动静默归零。
+                // 显影结束瞬间通过平滑融合权重（0f -> 1f）渐进启用视差与微幅预放大，彻底消除显影落定 1 帧缩放/位移跳动。
+                val parallaxDevelopBlendState = animateFloatAsState(
+                    targetValue = if (isDevelopActive) 0f else 1f,
+                    animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+                    label = "innerParallaxDevelopBlend",
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1305,10 +1310,12 @@ fun MuseumArtworkFrame(
                                 isDeveloping = isDevelopActive || currentChoreography.isEffectActive,
                                 renderTier = latestRenderTier,
                             )
-                            scaleX = parallaxSpec.overscanScale
-                            scaleY = parallaxSpec.overscanScale
-                            translationX = parallaxSpec.offsetXDp.dp.toPx()
-                            translationY = parallaxSpec.offsetYDp.dp.toPx()
+                            val blend = parallaxDevelopBlendState.value.coerceIn(0f, 1f)
+                            val blendedScale = 1f + (parallaxSpec.overscanScale - 1f) * blend
+                            scaleX = blendedScale
+                            scaleY = blendedScale
+                            translationX = parallaxSpec.offsetXDp.dp.toPx() * blend
+                            translationY = parallaxSpec.offsetYDp.dp.toPx() * blend
                         },
                 ) {
                     // 首页 3D 画框内直接对真实照片挂接 AGSL 纯净像素针瀑布 RenderEffect（100% 原图像素采样，clipToBounds + clip = true + RectangleShape 硬件锁死内窗矩形，绘制期延迟读取进度与热降级预算，首尾静止态 renderEffect = null 零开销直出）

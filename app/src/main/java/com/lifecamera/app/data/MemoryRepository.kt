@@ -299,6 +299,34 @@ class MemoryRepository(
     }
 
     /**
+     * 批量原子置顶追加多张导入照片（按输入列表最后一张位于 index 0 的顺序落盘，与逐张 addMemory 终态顺序严格一致），
+     * 避免批量导入过程中反复改写列表引发画廊后台重组与索引跳动。
+     */
+    fun addMemories(records: List<MemoryRecord>): PersistedStore = synchronized(ioLock) {
+        val current = currentSnapshotLocked()
+        if (records.isEmpty()) return@synchronized current
+        val incomingOrdered = ArrayList<MemoryRecord>(records.size)
+        val incomingIds = HashSet<String>(records.size * 2)
+        for (i in records.lastIndex downTo 0) {
+            val rec = records[i]
+            if (incomingIds.add(rec.id)) {
+                incomingOrdered.add(rec)
+            }
+        }
+        val updatedMemories = ArrayList<MemoryRecord>(incomingOrdered.size + current.memories.size).apply {
+            addAll(incomingOrdered)
+            for (existing in current.memories) {
+                if (existing.id !in incomingIds) {
+                    add(existing)
+                }
+            }
+        }
+        val next = current.copy(memories = updatedMemories)
+        saveInternal(next)
+        next
+    }
+
+    /**
      * 更新已有照片的名字、小心情、胶片日期或横/竖排版偏好，并即时持久化到磁盘。
      */
     fun updateMemory(updated: MemoryRecord): PersistedStore = synchronized(ioLock) {
@@ -506,6 +534,12 @@ class MemoryRepository(
         withContext(Dispatchers.IO) {
             coroutineContext.ensureActive()
             addMemory(record)
+        }
+
+    suspend fun addMemoriesAsync(records: List<MemoryRecord>): PersistedStore =
+        withContext(Dispatchers.IO) {
+            coroutineContext.ensureActive()
+            addMemories(records)
         }
 
     suspend fun updateMemoryAsync(updated: MemoryRecord): PersistedStore =
