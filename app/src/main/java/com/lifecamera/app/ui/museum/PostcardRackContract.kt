@@ -184,7 +184,9 @@ object PostcardRackContract {
     }
 
     /**
-     * 格式化首页主标题正下方的状态胶囊文案。
+     * 格式化首页主标题正下方的状态胶囊文案：
+     * - 默认精简显示 `{N} 张明信片 · 第 {side} / 4 面`；
+     * - 仅当照片 > 24 张且当前滚动离开第 1 层或正在滚动时，平滑补充 `· 第 {a}-{b} 层`。
      */
     fun formatGalleryStatusCapsule(
         totalPhotos: Int,
@@ -192,10 +194,12 @@ object PostcardRackContract {
         tierCount: Int = computeTierCount(totalPhotos),
         topVisibleTierOneBased: Int = 1,
         bottomVisibleTierOneBased: Int = DEFAULT_TIERS,
+        isScrolling: Boolean = false,
     ): String {
         val sideOneBased = (((currentSideZeroBased % SIDES) + SIDES) % SIDES) + 1
-        val base = "共 $totalPhotos 张明信片 · 第 $sideOneBased / $SIDES 面"
-        return if (tierCount > DEFAULT_TIERS) {
+        val base = "$totalPhotos 张明信片 · 第 $sideOneBased / $SIDES 面"
+        val shouldShowTiers = tierCount > DEFAULT_TIERS && (topVisibleTierOneBased > 1 || isScrolling)
+        return if (shouldShowTiers) {
             val safeTop = topVisibleTierOneBased.coerceIn(1, tierCount)
             val safeBottom = bottomVisibleTierOneBased.coerceIn(safeTop, tierCount)
             "$base · 第 $safeTop-$safeBottom 层"

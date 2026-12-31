@@ -24,6 +24,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -259,8 +260,11 @@ fun MuseumExhibitDetailScreen(
     val pullOutProgress = remember(activeRecord.id) {
         Animatable(if (motionPolicy.useInstantDeckSnap) 1f else 0f)
     }
+    // 底部「放回架上」胶囊独立退出透明度：点击放回时前 120ms 优先退出
+    val putBackCapsuleExitAlpha = remember(activeRecord.id) { Animatable(1f) }
     LaunchedEffect(activeRecord.id) {
         PostcardRackSharedState.pulledOutRecordId = activeRecord.id
+        putBackCapsuleExitAlpha.snapTo(1f)
         if (motionPolicy.useInstantDeckSnap) {
             pullOutProgress.snapTo(1f)
         } else {
@@ -319,10 +323,19 @@ fun MuseumExhibitDetailScreen(
         audioController.stopAndReleaseAll(commitActiveRecording = true)
         tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.72f)
         scope.launch {
+            if (!motionPolicy.useInstantDeckSnap) {
+                // 放回胶囊前 120ms 优先优雅退出
+                putBackCapsuleExitAlpha.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 120),
+                )
+            } else {
+                putBackCapsuleExitAlpha.snapTo(0f)
+            }
             if (isFlippedToBack) {
                 isFlippedToBack = false
                 if (!motionPolicy.useInstantDeckSnap) {
-                    delay(260L)
+                    delay(240L)
                 }
             }
             if (!motionPolicy.useInstantDeckSnap) {
@@ -482,10 +495,15 @@ fun MuseumExhibitDetailScreen(
 
     val p = pullOutProgress.value.coerceIn(0f, 1f)
     val backdropBlurDp = (p * 10f).dp
+    // 顶部状态胶囊从「正面」切至「背面留声」严格绑定至 flipRotationY > 90f 中线瞬间，绝不抢跑
+    val isShowingBackFace = flipRotationY > 90f
     val statusCapsuleText = PostcardRackContract.formatDetailStatusCapsule(
         timestampMillis = activeRecord.timestampMillis,
-        isFlippedToBack = isFlippedToBack,
+        isFlippedToBack = isShowingBackFace,
     )
+    // 「放回架上」胶囊错峰浮现（p >= 0.72f）与前 120ms 优先退出
+    val capsuleEnterProgress = ((p - 0.72f) / 0.28f).coerceIn(0f, 1f)
+    val putBackCapsuleAlpha = capsuleEnterProgress * putBackCapsuleExitAlpha.value.coerceIn(0f, 1f)
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val screenW = maxWidth
@@ -513,10 +531,7 @@ fun MuseumExhibitDetailScreen(
                 contentAlignment = Alignment.TopCenter,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(
-                        top = statusBarTopDp + 116.dp,
-                        bottom = navBarBottomDp + 24.dp,
-                    ),
+                    .padding(top = statusBarTopDp + 112.dp),
             ) {
                 PostcardRack3D(
                     memories = safeRecords,
@@ -530,10 +545,131 @@ fun MuseumExhibitDetailScreen(
             }
         }
 
-        // 2. 顶部沿用与首页完全相同的「像诉明信片架」衬线抬头（零闪跳，状态胶囊显示日期与正/背面）
+        // 2. 顶部沿用与首页完全相同的「像诉明信片架」衬线抬头 + 右侧柔和半透明暖褐「更多」小圆钮
         PostcardRackEditorialHeader(
             statusCapsuleText = statusCapsuleText,
             statusBarTopDp = statusBarTopDp,
+            trailingAction = if (!isJournalEditing) {
+                {
+                    Box {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFB8A38E).copy(alpha = 0.45f))
+                                .semantics { contentDescription = "更多明信片操作" }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = { isMoreMenuOpen = true },
+                                ),
+                        ) {
+                            Icon(
+                                imageVector = MuseumVectorIcons.MoreCircle,
+                                contentDescription = null,
+                                tint = Color(0xFF241C16),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = isMoreMenuOpen,
+                            onDismissRequest = { isMoreMenuOpen = false },
+                            modifier = Modifier.background(Color(0xFF25211D)),
+                        ) {
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = MuseumVectorIcons.FlipCard,
+                                        contentDescription = null,
+                                        tint = Color(0xFFEDE4D5),
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = if (isFlippedToBack) "翻回正面" else "翻面写信与留声",
+                                        color = Color(0xFFF5EFE6),
+                                        fontSize = 13.5.sp,
+                                    )
+                                },
+                                onClick = {
+                                    isMoreMenuOpen = false
+                                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                    isFlippedToBack = !isFlippedToBack
+                                },
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = MuseumVectorIcons.Share,
+                                        contentDescription = null,
+                                        tint = Color(0xFFEDE4D5),
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                },
+                                text = { Text("分享明信片", color = Color(0xFFF5EFE6), fontSize = 13.5.sp) },
+                                onClick = {
+                                    isMoreMenuOpen = false
+                                    sharePostcardNow()
+                                },
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = MuseumVectorIcons.SaveDownload,
+                                        contentDescription = null,
+                                        tint = Color(0xFFEDE4D5),
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                },
+                                text = { Text("保存到相册", color = Color(0xFFF5EFE6), fontSize = 13.5.sp) },
+                                onClick = {
+                                    isMoreMenuOpen = false
+                                    exportToGalleryNow()
+                                },
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = MuseumVectorIcons.Doodle,
+                                        contentDescription = null,
+                                        tint = Color(0xFFEDE4D5),
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                },
+                                text = { Text("手账涂鸦", color = Color(0xFFF5EFE6), fontSize = 13.5.sp) },
+                                onClick = {
+                                    isMoreMenuOpen = false
+                                    isFlippedToBack = false
+                                    isJournalEditing = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = MuseumVectorIcons.Delete,
+                                        contentDescription = null,
+                                        tint = Color(0xFFE07A68),
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                },
+                                text = { Text("删除明信片", color = Color(0xFFE07A68), fontSize = 13.5.sp) },
+                                onClick = {
+                                    isMoreMenuOpen = false
+                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.8f)
+                                    PostcardRackSharedState.clearPullOut()
+                                    onDeleteRecord(activeRecord)
+                                },
+                            )
+                        }
+                    }
+                }
+            } else {
+                null
+            },
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .zIndex(20f),
@@ -554,15 +690,15 @@ fun MuseumExhibitDetailScreen(
         val targetCenterY = screenHPx * 0.51f
         val startOffsetX = if (originRect != null) originRect.center.x - targetCenterX else 0f
         val startOffsetY = if (originRect != null) originRect.center.y - targetCenterY else with(density) { 48.dp.toPx() }
-        // 先向上抽出丝槽再平滑飞至屏幕正中的优雅抛物微弧
-        val pullOutArcLiftPx = -with(density) { 26.dp.toPx() } * sin(p * PI).toFloat()
+        // 强化二次贝塞尔/正弦上提入槽物理弧线（liftY = -28.dp * sin(p * PI)）
+        val pullOutArcLiftPx = -with(density) { 28.dp.toPx() } * sin(p * PI).toFloat()
 
         val animatedScale = startScale + (1f - startScale) * p
         val animatedTx = startOffsetX * (1f - p)
         val animatedTy = startOffsetY * (1f - p) + pullOutArcLiftPx
 
-        // 翻面侧光明暗过渡（在 90° 侧边处微暗，增强实体厚纸片立体光影）
-        val flipEdgeShadeAlpha = sin((flipRotationY.coerceIn(0f, 180f) / 180f) * PI).toFloat() * 0.22f
+        // 翻面过程随角度变化的真实法线受光暗化（shadeAlpha = sin(abs(flipRotationY) * PI / 180f) * 0.28f）
+        val flipEdgeShadeAlpha = sin((abs(flipRotationY).coerceIn(0f, 180f) * PI / 180.0)).toFloat() * 0.28f
 
         Box(
             contentAlignment = Alignment.Center,
@@ -779,21 +915,35 @@ fun MuseumExhibitDetailScreen(
                 )
             }
         } else {
-            // 复刻 docs/书架.mp4 标志性底部居中深炭黑「放回架上」胶囊 + 右侧克制「更多」小圆钮
+            // 1:1 复刻蓝本 k09/k12 的底部极简单胶囊对称：唯一居中深炭黑「放回架上」胶囊 + 正面轻提示
             val pillShape = RoundedCornerShape(21.dp)
-            Box(
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .padding(bottom = navBarBottomDp + 24.dp, start = 24.dp, end = 24.dp)
-                    .graphicsLayer { alpha = p }
+                    .graphicsLayer {
+                        alpha = putBackCapsuleAlpha
+                        translationY = (1f - capsuleEnterProgress) * with(density) { 10.dp.toPx() }
+                    }
                     .zIndex(25f),
             ) {
-                // 居中「放回架上」深炭黑圆角胶囊 (#1E1B18 底、纯白字、height = 42.dp、轻投影)
+                // 正面卡片下方极克制微提示（翻至背面后隐藏）
+                if (!isShowingBackFace) {
+                    Text(
+                        text = "轻点卡片翻面留声与写字",
+                        color = Color(0xFF3E3024).copy(alpha = 0.72f),
+                        fontSize = 11.5.sp,
+                        letterSpacing = 0.5.sp,
+                    )
+                }
+
+                // 唯一居中「放回架上」深炭黑圆角胶囊 (#1E1B18 底、纯白字、height = 42.dp、轻投影)
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .align(Alignment.Center)
                         .height(42.dp)
                         .shadow(
                             elevation = 10.dp,
@@ -810,7 +960,7 @@ fun MuseumExhibitDetailScreen(
                             role = Role.Button,
                             onClick = { triggerPutBackToRack() },
                         )
-                        .padding(horizontal = 26.dp),
+                        .padding(horizontal = 28.dp),
                 ) {
                     Text(
                         text = "放回架上",
@@ -819,131 +969,6 @@ fun MuseumExhibitDetailScreen(
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 0.6.sp,
                     )
-                }
-
-                // 右侧极克制小圆钮「更多（翻面 / 分享 / 保存到相册 / 手账涂鸦 / 删除）」
-                Box(
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .shadow(
-                                elevation = 8.dp,
-                                shape = CircleShape,
-                                ambientColor = Color.Black.copy(alpha = 0.18f),
-                                spotColor = Color.Black.copy(alpha = 0.26f),
-                            )
-                            .clip(CircleShape)
-                            .background(Color(0xFF1E1B18).copy(alpha = 0.84f))
-                            .semantics { contentDescription = "更多明信片操作" }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                role = Role.Button,
-                                onClick = { isMoreMenuOpen = true },
-                            ),
-                    ) {
-                        Icon(
-                            imageVector = MuseumVectorIcons.MoreCircle,
-                            contentDescription = null,
-                            tint = Color(0xFFF5EFE6),
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = isMoreMenuOpen,
-                        onDismissRequest = { isMoreMenuOpen = false },
-                        modifier = Modifier.background(Color(0xFF25211D)),
-                    ) {
-                        DropdownMenuItem(
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = MuseumVectorIcons.FlipCard,
-                                    contentDescription = null,
-                                    tint = Color(0xFFEDE4D5),
-                                    modifier = Modifier.size(17.dp),
-                                )
-                            },
-                            text = {
-                                Text(
-                                    text = if (isFlippedToBack) "翻回正面" else "翻面写信与留声",
-                                    color = Color(0xFFF5EFE6),
-                                    fontSize = 13.5.sp,
-                                )
-                            },
-                            onClick = {
-                                isMoreMenuOpen = false
-                                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
-                                isFlippedToBack = !isFlippedToBack
-                            },
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = MuseumVectorIcons.Share,
-                                    contentDescription = null,
-                                    tint = Color(0xFFEDE4D5),
-                                    modifier = Modifier.size(17.dp),
-                                )
-                            },
-                            text = { Text("分享明信片", color = Color(0xFFF5EFE6), fontSize = 13.5.sp) },
-                            onClick = {
-                                isMoreMenuOpen = false
-                                sharePostcardNow()
-                            },
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = MuseumVectorIcons.SaveDownload,
-                                    contentDescription = null,
-                                    tint = Color(0xFFEDE4D5),
-                                    modifier = Modifier.size(17.dp),
-                                )
-                            },
-                            text = { Text("保存到相册", color = Color(0xFFF5EFE6), fontSize = 13.5.sp) },
-                            onClick = {
-                                isMoreMenuOpen = false
-                                exportToGalleryNow()
-                            },
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = MuseumVectorIcons.Doodle,
-                                    contentDescription = null,
-                                    tint = Color(0xFFEDE4D5),
-                                    modifier = Modifier.size(17.dp),
-                                )
-                            },
-                            text = { Text("手账涂鸦", color = Color(0xFFF5EFE6), fontSize = 13.5.sp) },
-                            onClick = {
-                                isMoreMenuOpen = false
-                                isFlippedToBack = false
-                                isJournalEditing = true
-                            },
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = MuseumVectorIcons.Delete,
-                                    contentDescription = null,
-                                    tint = Color(0xFFE07A68),
-                                    modifier = Modifier.size(17.dp),
-                                )
-                            },
-                            text = { Text("删除明信片", color = Color(0xFFE07A68), fontSize = 13.5.sp) },
-                            onClick = {
-                                isMoreMenuOpen = false
-                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.8f)
-                                PostcardRackSharedState.clearPullOut()
-                                onDeleteRecord(activeRecord)
-                            },
-                        )
-                    }
                 }
             }
         }
@@ -988,7 +1013,8 @@ private fun PostcardRackFrontCard(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val cardShape = RoundedCornerShape(2.dp)
+    // 收敛至锐利的 1.dp 实体裁纸切角
+    val cardShape = RoundedCornerShape(1.dp)
     val decodePx = LifeCameraApplication.activeCacheBudget.maxDisplayDecodePx
 
     val photoRequest = remember(record.photoPath, decodePx) {
@@ -1003,13 +1029,13 @@ private fun PostcardRackFrontCard(
     Box(
         modifier = modifier
             .shadow(
-                elevation = 22.dp,
+                elevation = 26.dp,
                 shape = cardShape,
-                ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.34f),
-                spotColor = Color(0xFF2B1F14).copy(alpha = 0.44f),
+                ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.36f),
+                spotColor = Color(0xFF2B1F14).copy(alpha = 0.48f),
             )
             .clip(cardShape)
-            .background(Color(0xFFE8DEC9))
+            .background(Color(0xFFEAE1CE))
             .then(
                 if (!isJournalEditing) {
                     Modifier
@@ -1024,14 +1050,52 @@ private fun PostcardRackFrontCard(
                 },
             ),
     ) {
-        // 极淡再生纸微点纹叠加在纸质边框上
+        // 与背面同源的微粒棉纸纹理（极轻叠加，呈现真实纸肌理且绝不显脏）
+        Image(
+            painter = painterResource(id = R.drawable.pbr_fomz_paper_surface),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = 0.24f },
+        )
         Image(
             painter = painterResource(id = R.drawable.pbr_postcard_kraft_back),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = 0.24f },
+                .graphicsLayer { alpha = 0.14f },
+        )
+
+        // 左上受光微亮边 + 右下 1.dp 暗部纸芯切边（强化实体裁纸厚度）
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(0.6.dp)
+                .background(Color(0xFFFFFDF8).copy(alpha = 0.72f)),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .width(0.6.dp)
+                .fillMaxSize()
+                .background(Color(0xFFFFFDF8).copy(alpha = 0.56f)),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(Color(0xFF9C8B74).copy(alpha = 0.48f)),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .width(1.dp)
+                .fillMaxSize()
+                .background(Color(0xFF9C8B74).copy(alpha = 0.42f)),
         )
 
         // 内嵌高清照片（10dp 精致暖米纸质边框）

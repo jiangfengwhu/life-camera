@@ -50,6 +50,36 @@ object PostcardRackGestureContract {
     /** 中部热区在顶/底边界（或 <= 24 张无需滚动时）继续拖拽接力至相册/相机的阈值（dp）。 */
     const val BOUNDARY_HANDOFF_THRESHOLD_DP: Float = 18f
 
+    /** 触顶松手后防止连续快滑误拉顶部相册抽屉的冷却锁时长（毫秒，Zone 1 直接下拉不受影响）。 */
+    const val TOP_EDGE_COOLDOWN_MS: Long = 220L
+
+    /** 滚动中触顶/触底时的轻柔橡皮筋弹性过冲阻尼系数（deltaY * 0.22f）。 */
+    const val OVERSCROLL_DAMPING_FACTOR: Float = 0.22f
+
+    /** 判定架体是否处于顶部/底部边缘的像素容差（px）。 */
+    const val EDGE_EPSILON_PX: Float = 1f
+
+    /**
+     * 判断当前触摸是否处于触顶冷却锁窗口内（0 <= now - lastRelease < cooldownMs）。
+     */
+    fun isTopEdgeCooldownActive(
+        nowUptimeMs: Long,
+        lastTopEdgeReleaseUptimeMs: Long,
+        cooldownMs: Long = TOP_EDGE_COOLDOWN_MS,
+    ): Boolean {
+        if (lastTopEdgeReleaseUptimeMs <= 0L || cooldownMs <= 0L) return false
+        val elapsed = nowUptimeMs - lastTopEdgeReleaseUptimeMs
+        return elapsed in 0L until cooldownMs
+    }
+
+    /**
+     * 计算滚动触顶/触底时的轻柔橡皮筋弹性过冲增量。
+     */
+    fun computeRubberBandOverscrollDelta(deltaY: Float): Float {
+        if (!deltaY.isFinite()) return 0f
+        return deltaY * OVERSCROLL_DAMPING_FACTOR
+    }
+
     /**
      * 根据手指落点在屏幕高度中的归一化比例（0f..1f）判定所属热区。
      */
@@ -70,16 +100,17 @@ object PostcardRackGestureContract {
     }
 
     /**
-     * 仲裁当前手势应归属的路由目标：
-     * 1. Zone 1（顶部 `0% ~ 22%`）：向下拖超 `8.dp` 且纵向为主 → 无条件 `PULL_DOWN_ALBUM`；
+     * 仲裁当前手势应归属的路由目标（严格按单次触摸会话隔离）：
+     * 1. Zone 1（顶部 `0% ~ 22%`）：向下拖超 `8.dp` 且纵向为主 → 无条件 `PULL_DOWN_ALBUM`（不受冷却锁影响）；
      * 2. Zone 2（底部 `84% ~ 100%`）：向上拖超 `8.dp` 且纵向为主 → 无条件 `PULL_UP_CAMERA`；
      * 3. Zone 3（中部 `22% ~ 84%`）：
      *    - 未超 `8.dp` 保持 `UNDECIDED`；
      *    - `|dx| >= |dy| * 0.9f` → `RACK_ROTATE_HORIZONTAL`；
      *    - 否则纵向主导：
-     *      - 若可滚动且（向下未触顶 或 向上未触底）→ `RACK_SCROLL_VERTICAL`；
-     *      - 若向下且已触顶（含 <= 24 张）：累计超 `18.dp` → 接力 `PULL_DOWN_ALBUM`；
-     *      - 若向上且已触底（含 <= 24 张）：累计超 `18.dp` → 接力 `PULL_UP_CAMERA`。
+     *      - 若触摸起手时未在顶部（`!startedAtTopEdge`）或未在底部（`!startedAtBottomEdge`），则整次触摸会话锁死为 `RACK_SCROLL_VERTICAL`（即使滑至触顶/触底也绝不泄漏给相册或相机）；
+     *      - 若起手已在顶部但处于 220ms 触顶冷却锁内（`topEdgeCooldownActive`），向下拖动保持为架体弹性过冲（可滚动时 `RACK_SCROLL_VERTICAL`，否则 `UNDECIDED`），绝不误触发相册抽屉；
+     *      - 仅当起手已触顶且未在冷却锁内，向下累计超 `18.dp` → 平滑接力 `PULL_DOWN_ALBUM`；
+     *      - 仅当起手已触底，向上累计超 `18.dp` → 平滑接力 `PULL_UP_CAMERA`。
      */
     fun resolveGestureRoute(
         zone: RackTouchZone,
@@ -88,6 +119,9 @@ object PostcardRackGestureContract {
         canScrollVertically: Boolean,
         isAtTopEdge: Boolean,
         isAtBottomEdge: Boolean,
+        startedAtTopEdge: Boolean = isAtTopEdge,
+        startedAtBottomEdge: Boolean = isAtBottomEdge,
+        topEdgeCooldownActive: Boolean = false,
     ): RackGestureRoute {
         val absDx = abs(totalDxDp)
         val absDy = abs(totalDyDp)
@@ -97,7 +131,7 @@ object PostcardRackGestureContract {
             return RackGestureRoute.UNDECIDED
         }
 
-        // Zone 1：顶部热区向下滑动无条件路由给系统相册抽屉
+        // Zone 1：顶部热区向下滑动无条件路由给系统相册抽屉（不受触顶冷却锁影响）
         if (zone == RackTouchZone.TOP_ALBUM) {
             if (totalDyDp >= AXIS_LOCK_THRESHOLD_DP && absDy >= absDx) {
                 return RackGestureRoute.PULL_DOWN_ALBUM
@@ -127,20 +161,30 @@ object PostcardRackGestureContract {
         // 纵向主导
         val isDraggingDown = totalDyDp > 0f
         if (isDraggingDown) {
-            if (canScrollVertically && !isAtTopEdge) {
+            // 起手时未处于顶部，或当前未处于顶部：整次触摸会话锁死为架体纵向滚动
+            if (canScrollVertically && (!startedAtTopEdge || !isAtTopEdge)) {
                 return RackGestureRoute.RACK_SCROLL_VERTICAL
             }
-            // 已触顶（或 <= 24 张无需滚动），继续下拉超 18dp 平滑接力系统相册抽屉
+            // 220ms 触顶冷却锁内：防止连续快滑回顶时下一指误拉相册抽屉
+            if (topEdgeCooldownActive) {
+                return if (canScrollVertically) {
+                    RackGestureRoute.RACK_SCROLL_VERTICAL
+                } else {
+                    RackGestureRoute.UNDECIDED
+                }
+            }
+            // 起手已触顶（或 <= 24 张无需滚动）且无冷却锁，继续下拉超 18dp 平滑接力系统相册抽屉
             return if (totalDyDp >= BOUNDARY_HANDOFF_THRESHOLD_DP) {
                 RackGestureRoute.PULL_DOWN_ALBUM
             } else {
                 RackGestureRoute.UNDECIDED
             }
         } else {
-            if (canScrollVertically && !isAtBottomEdge) {
+            // 起手时未处于底部，或当前未处于底部：整次触摸会话锁死为架体纵向滚动
+            if (canScrollVertically && (!startedAtBottomEdge || !isAtBottomEdge)) {
                 return RackGestureRoute.RACK_SCROLL_VERTICAL
             }
-            // 已触底（或 <= 24 张无需滚动），继续上拉超 18dp 平滑接力底部相机
+            // 起手已触底（或 <= 24 张无需滚动），继续上拉超 18dp 平滑接力底部相机
             return if (totalDyDp <= -BOUNDARY_HANDOFF_THRESHOLD_DP) {
                 RackGestureRoute.PULL_UP_CAMERA
             } else {
