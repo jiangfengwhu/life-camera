@@ -180,6 +180,21 @@ fun PbrPopsaGalleryBackground(
 }
 
 /**
+ * 暖阳地中海灰泥墙背景（`pbr_rack_sunlit_wall`，1:1 复刻 `docs/书架.mp4` 暖阳斜射窗光与顶部 22% 奶油柔雾）。
+ */
+@Composable
+fun PbrRackSunlitWallBackground(
+    modifier: Modifier = Modifier,
+) {
+    Image(
+        painter = painterResource(id = R.drawable.pbr_rack_sunlit_wall),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier.fillMaxSize(),
+    )
+}
+
+/**
  * Fomz 深邃哑光暗房炭黑底色背景（#141414 + 极细微哑光颗粒，离线 PBR 烘焙资产）。
  */
 @Composable

@@ -59,6 +59,11 @@ class PbrBakedAssetsContractTest {
         "pbr_fomz_style_4_postcard.webp",
         "pbr_fomz_style_5_story.webp",
         "pbr_fomz_paper_surface.webp",
+        "pbr_rack_sunlit_wall.webp",
+        "pbr_rack_center_pole.webp",
+        "pbr_rack_wire_pocket.webp",
+        "pbr_postcard_kraft_back.webp",
+        "pbr_postcard_stamp_frame.webp",
     )
 
     private fun resolveAppRoot(): File {
@@ -76,7 +81,7 @@ class PbrBakedAssetsContractTest {
         val drawableDir = File(appRoot, "src/main/res/drawable-nodpi")
         assertTrue("drawable-nodpi directory must exist at ${drawableDir.absolutePath}", drawableDir.isDirectory)
 
-        assertEquals("Expected exactly 41 baked PBR assets", 41, expectedPbrAssets.size)
+        assertEquals("Expected exactly 46 baked PBR assets", 46, expectedPbrAssets.size)
 
         var totalBytes = 0L
         expectedPbrAssets.forEach { fileName ->
@@ -151,12 +156,12 @@ class PbrBakedAssetsContractTest {
     fun allRebuiltUiScreensUsePurePbrAssetsWithZeroCanvasAndZeroBannedTransitions() {
         val appRoot = resolveAppRoot()
         val uiFiles = listOf(
-            "src/main/java/com/lifecamera/app/ui/museum/PbrAssetControls.kt" to "pbr_popsa_gallery_bg",
+            "src/main/java/com/lifecamera/app/ui/museum/PbrAssetControls.kt" to "pbr_rack_sunlit_wall",
             "src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt" to "PbrAssetLayoutSpec.carrierBaseDrawable",
-            "src/main/java/com/lifecamera/app/ui/museum/HomePhysicalAlbumGrid.kt" to "pbr_photobook_spread_base",
-            "src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt" to "PbrPopsaGalleryBackground",
-            "src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt" to "pbr_tp7_chassis",
-            "src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt" to "PbrFomzDarkroomBackground",
+            "src/main/java/com/lifecamera/app/ui/museum/PostcardRack3D.kt" to "pbr_rack_wire_pocket",
+            "src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt" to "PbrRackSunlitWallBackground",
+            "src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt" to "pbr_postcard_kraft_back",
+            "src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt" to "PbrRackSunlitWallBackground",
             "src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt" to "pbr_lightbox_tray",
         )
 
@@ -249,6 +254,8 @@ class PbrBakedAssetsContractTest {
                     "pbr_photobook_spread_base.webp",
                     "pbr_popsa_btn_small.webp",
                     "pbr_popsa_btn_shutter.webp",
+                    "pbr_rack_wire_pocket.webp",
+                    "pbr_postcard_stamp_frame.webp",
                 ]
                 failures = []
                 for name in all_four_edges:
