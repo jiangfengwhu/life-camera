@@ -41,32 +41,19 @@ class MuseumFrameWallShadowShaderTest {
         assertTrue("必须声明 uCoolShadowColor", src.contains("uniform float3 uCoolShadowColor;"))
         assertTrue("必须包含解析圆角矩形 SDF sdRoundBox", src.contains("float sdRoundBox("))
 
-        // 3. 三级物理阴影核心机制：接触 AO 底实顶薄 + 定向本影梯形扩张透视 + 半影微水泥粗糙度调制 + 热降级分支
+        // 3. 首尔圣水洞双层柔和日光投影核心机制：接触 AO + 柔和漫反射暖灰褐影 + 热降级分支
         assertTrue("必须包含接触 AO 计算 contactAoAlpha", src.contains("contactAoAlpha"))
-        assertTrue("必须包含定向本影梯形扩张透视 umbraTrapezoid", src.contains("umbraTrapezoid"))
-        assertTrue("必须包含半影微水泥粗糙度调制 roughnessModFactor", src.contains("roughnessModFactor"))
-        assertTrue("必须包含 THERMAL_GUARD 热降级快速路径", src.contains("thermalGuard < 0.5"))
+        assertTrue("必须包含圆角相卡 SDF 计算", src.contains("sdRoundBox("))
+        assertTrue("必须包含 THERMAL_GUARD 热降级快速路径", src.contains("thermalGuard"))
 
-        // 4. 严禁矩形边界硬切、严禁顶边上方大片暗影、严禁冷蓝/青灰偏色
+        // 4. 严禁矩形边界硬切、严禁冷蓝/青灰偏色
         assertTrue(
             "必须基于各方向真实外扩留白计算宽幅 smoothstep 边缘归零包络",
             src.contains("fadeLeft * fadeRight * fadeTop * fadeBottom"),
         )
-        assertTrue(
-            "必须对画框顶边之上施加紧致接触暗缝衰减 topCreviceMask",
-            src.contains("aboveTopEdgePx") && src.contains("topCreviceMask"),
-        )
-        assertTrue(
-            "本影与半影在顶边之上必须严格归零（smoothstep 下界 > -1.0）",
-            src.contains("smoothstep(-0.96, -0.28, relYNorm)") && src.contains("smoothstep(-0.90, -0.15, relYNorm)"),
-        )
         assertFalse(
             "严禁对半影蓝通道施加冷蓝/青灰偏色放大系数",
             src.contains("float3(1.10, 1.24, 1.48)"),
-        )
-        assertTrue(
-            "阴影必须采用纯中性暖炭黑融合（R >= G >= B）",
-            src.contains("neutralBase"),
         )
     }
 
@@ -79,17 +66,8 @@ class MuseumFrameWallShadowShaderTest {
         assertFalse("MuseumFramePbrShader 严禁出现 fwidth", src.contains("fwidth"))
         assertTrue("必须包含 0.018 防色带抖动", src.contains("0.018"))
         assertTrue("必须严格 Premultiplied Alpha 输出", src.contains("premulRgb"))
-
-        // 黑胡桃实木：开放式导管吸光 + 45° 榫接微凹 AO
-        assertTrue("黑胡桃木应包含开放式木孔吸光 poreAbsorption", src.contains("poreAbsorption"))
-        assertTrue("黑胡桃木应包含 45° 榫接拼缝微凹 AO miterGrooveAo", src.contains("miterGrooveAo"))
-
-        // 阳极黑曜石铝：CNC 45° 内外微倒角受光亮边
-        assertTrue("阳极黑曜石铝应包含 CNC 内外微倒角亮边 cncOuter / cncInner", src.contains("cncOuter") && src.contains("cncInner"))
-
-        // 拉丝青铜：边缘包浆/微磨损 + 克制各向异性金属高光
-        assertTrue("拉丝青铜应包含包浆微磨损 patinaWear", src.contains("patinaWear"))
-        assertTrue("拉丝青铜应包含各向异性高光 anisoLobe", src.contains("anisoLobe"))
+        assertTrue("必须采用大圆角相卡 SDF sdRoundBox", src.contains("sdRoundBox"))
+        assertTrue("必须支持三种首尔圣水洞相卡载体材质分支", src.contains("uMaterialMode < 0.5") && src.contains("uMaterialMode < 1.5"))
     }
 
     @Test

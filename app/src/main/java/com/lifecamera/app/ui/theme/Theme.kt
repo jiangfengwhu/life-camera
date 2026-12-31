@@ -51,19 +51,20 @@ object LifeFonts {
  * - 墨水与边界：暖石墨深灰主墨（#1F1D1B）、温柔暖灰次墨（#6E6862）、浅奶油细线（#EAE3D7）
  */
 object XiangsuChicPalette {
-    // 暖奶油基底体系
-    val WarmCreamWall = Color(0xFFFAF7F2)
-    val WarmCreamMid = Color(0xFFF6F1E7)
+    // 首尔圣水洞暖香草奶油基底体系（#FBF8F1 -> #F5EFE4）
+    val WarmCreamWall = Color(0xFFFBF8F1)
+    val WarmCreamPaper = Color(0xFFFAF7F2)
+    val WarmCreamMid = Color(0xFFF5EFE4)
     val PureCream = Color(0xFFFFFDF9)
-    val SoftButterCream = Color(0xFFF8F3EA)
-    val FrostedAcrylicWhite = Color(0xDBFFFDF9) // rgba(255, 253, 249, 0.86)
-    val FrostedAcrylicElevated = Color(0xECFFFDF9) // rgba(255, 253, 249, 0.925)
-    val FrostedAcrylicCard = Color(0xF5FFFDF9)
+    val SoftButterCream = Color(0xFFF9F4EA)
+    val FrostedAcrylicWhite = Color(0xE6FFFDF9) // rgba(255, 253, 249, 0.90)
+    val FrostedAcrylicElevated = Color(0xF2FFFDF9) // rgba(255, 253, 249, 0.95)
+    val FrostedAcrylicCard = Color(0xFAFFFDF9)
 
     // 柔和轮廓与分界
-    val CreamHairline = Color(0xFFEAE3D7)
-    val CreamBorder = Color(0xFFE3DACB)
-    val WarmSandRecess = Color(0xFFF1EAE0)
+    val CreamHairline = Color(0xFFEBE4D8)
+    val CreamBorder = Color(0xFFE4DCCE)
+    val WarmSandRecess = Color(0xFFF2ECE1)
 
     // 暖石墨墨水与高可读文字
     val WarmGraphite = Color(0xFF1F1D1B)
@@ -71,22 +72,37 @@ object XiangsuChicPalette {
     val WarmGraphiteMuted = Color(0xFF6E6862)
     val WarmGraphiteSubtle = Color(0xFF9A9289)
 
-    // 韩系多巴胺元气点缀色
-    val ButterYellow = Color(0xFFFFE066)
-    val ButterYellowSoft = Color(0xFFFFF6CC)
+    // 韩系多巴胺糖果元气点缀色（黄油黄 / 软珊瑚 / 晴空蓝 / 薄荷绿）
+    val ButterYellow = Color(0xFFFFDF6B)
+    val ButterYellowSoft = Color(0xFFFFF6D1)
     val ButterYellowDeep = Color(0xFFE5B82A)
 
-    val SoftCoral = Color(0xFFFF7E6B)
-    val SoftCoralDeep = Color(0xFFE8604C)
-    val SoftCoralSoft = Color(0xFFFFEAE6)
+    val SoftCoral = Color(0xFFFF7D6B)
+    val SoftCoralDeep = Color(0xFFE85E4B)
+    val SoftCoralSoft = Color(0xFFFFECE8)
 
-    val SkyKleinBlue = Color(0xFF4A8CFF)
+    val SkyKleinBlue = Color(0xFF569BFF)
     val SkyKleinBlueDeep = Color(0xFF2D6FE6)
-    val SkyKleinBlueSoft = Color(0xFFE8F1FF)
+    val SkyKleinBlueSoft = Color(0xFFEAF2FF)
 
-    val MintFresh = Color(0xFF5CE1B8)
+    val MintFresh = Color(0xFF65DFB8)
     val MintFreshDeep = Color(0xFF2AB88D)
-    val MintFreshSoft = Color(0xFFE4FAF2)
+    val MintFreshSoft = Color(0xFFE6FAF3)
+
+    // 首尔潮流实体载体专属材质令牌（和纸胶带 / 磨砂亚克力 / 糖果奶油搪瓷）
+    val WashiButterTape = Color(0xBAFFE27A)
+    val WashiMintTape = Color(0xB58EE8CA)
+    val WashiCoralTape = Color(0xB5FF9E8D)
+    val WashiSkyTape = Color(0xB58AC0FF)
+
+    val AcrylicFrostBase = Color(0xCCF7F9FC)
+    val AcrylicSpecularRim = Color(0xF5FFFFFF)
+    val AcrylicPinSilver = Color(0xFFD5DAE3)
+    val AcrylicPinCore = Color(0xFFF4F6FA)
+
+    val EnamelButterGlaze = Color(0xFFFFEEAE)
+    val EnamelPeachGlaze = Color(0xFFFFDCD3)
+    val EnamelRimHighlight = Color(0xF2FFFFFF)
 
     // 精工硬件金属（拉丝银 / 奶油阳极铝）
     val BrushedSilver = Color(0xFFE5E7EB)
@@ -95,8 +111,8 @@ object XiangsuChicPalette {
     val BrushedSilverDark = Color(0xFFB8BDC7)
     val CreamAnodizedChassis = Color(0xFFF6F2EA)
 
-    // 轻盈暖灰空气感阴影基色
-    val AiryWarmShadow = Color(0xFF685E54)
+    // 午后自然光轻盈暖灰悬浮投影基色
+    val AiryWarmShadow = Color(0xFF7B6F63)
 }
 
 /**

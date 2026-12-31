@@ -826,21 +826,7 @@ fun MuseumGalleryScreen(
             maxRetreatShiftPx = with(density) { 12.dp.toPx() },
         )
 
-        // 顶部极边缘极简建筑射灯轨道与 3600K 出光口微光斑（drawWithCache 零每帧分配，严守不遮挡状态栏时钟与眉标红线）
-        val trackLampApertureSpec = MuseumArchitectureCraftContract.computeTrackLampApertureSpec(
-            topSafeInsetDp = topSafeInsetDp,
-            canvasWidthDp = viewportWidthDp,
-            swipeOffset = smoothWallSwipeOffset,
-            gyroTiltX = tiltX,
-            enableDynamicLight = !isWallThermalGuard,
-        )
-        MuseumTopTrackLampApertureOverlay(
-            spec = trackLampApertureSpec,
-            visibilityAlpha = (topChromeAvoidance.alpha * (1f - dimAmount * 0.65f)).coerceIn(0f, 1f),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth(),
-        )
+        // 首尔圣水洞明亮奶油画册空间：彻底去除旧版顶部轨道射灯条，保持顶缘纯粹通透呼吸感
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1717,7 +1703,7 @@ private fun MuseumUndoDeleteCapsuleHost(
     }
 
     val capsuleShape = RoundedCornerShape(999.dp)
-    val warmGoldColor = ContrastTypographyContract.BrassPlaqueText
+    val coralAccentColor = Color(0xFFFF7D6B)
     val canClickUndo = pendingDeletion != null && onUndo != null
 
     Row(
@@ -1736,14 +1722,14 @@ private fun MuseumUndoDeleteCapsuleHost(
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF15171F).copy(alpha = 0.95f),
-                            Color(0xFF0A0B10).copy(alpha = 0.96f),
+                            Color(0xFFFFFDF9).copy(alpha = 0.96f),
+                            Color(0xFFF7F2E8).copy(alpha = 0.96f),
                         ),
                     ),
                     cornerRadius = CornerRadius(r, r),
                 )
                 drawRoundRect(
-                    color = Color(0xFF2D313E).copy(alpha = 0.90f),
+                    color = Color(0xFFE4DCCE).copy(alpha = 0.95f),
                     cornerRadius = CornerRadius(r, r),
                     style = Stroke(width = 0.9.dp.toPx()),
                 )
@@ -1758,14 +1744,14 @@ private fun MuseumUndoDeleteCapsuleHost(
                     val activeWidth = trackWidth * clampedFraction
                     val y = size.height - barHeightPx * 0.5f
                     drawLine(
-                        color = warmGoldColor.copy(alpha = 0.22f),
+                        color = coralAccentColor.copy(alpha = 0.18f),
                         start = Offset(horizontalInsetPx, y),
                         end = Offset(horizontalInsetPx + trackWidth, y),
                         strokeWidth = barHeightPx,
                         cap = StrokeCap.Round,
                     )
                     drawLine(
-                        color = warmGoldColor,
+                        color = coralAccentColor,
                         start = Offset(horizontalInsetPx, y),
                         end = Offset(horizontalInsetPx + activeWidth, y),
                         strokeWidth = barHeightPx,
@@ -1777,7 +1763,7 @@ private fun MuseumUndoDeleteCapsuleHost(
     ) {
         Text(
             text = "已移出画廊",
-            color = ContrastTypographyContract.GalleryTextPrimary,
+            color = Color(0xFF1F1D1B),
             fontFamily = LifeFonts.ModernSans,
             fontWeight = FontWeight.Medium,
             fontSize = 13.sp,
@@ -1817,7 +1803,7 @@ private fun MuseumUndoDeleteCapsuleHost(
         ) {
             Text(
                 text = "撤销",
-                color = warmGoldColor,
+                color = coralAccentColor,
                 fontFamily = LifeFonts.ModernSans,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 13.5.sp,
@@ -1848,26 +1834,33 @@ private fun MuseumBrassDotPagination(
     }
     if (indicatorWindow.isEmpty()) return
 
-    val activeIvoryColor = remember { Color(GalleryNavigationRhythmContract.WARM_IVORY_PILL_ARGB) }
-    val inactiveDotColor = remember { Color(GalleryNavigationRhythmContract.INACTIVE_DOT_ARGB) }
-    val dotMotionSpring = remember { spring<Dp>(dampingRatio = 0.78f, stiffness = 480f) }
-    val alphaMotionSpring = remember { spring<Float>(dampingRatio = 0.84f, stiffness = 420f) }
+    // 韩系灵动糖果色几何胶囊指示点（软珊瑚 / 黄油黄 / 晴空蓝按页优雅流转）
+    val activeCandyColor = remember(currentIndex) {
+        when (currentIndex.mod(3)) {
+            0 -> Color(0xFFFF7D6B) // 软珊瑚橘
+            1 -> Color(0xFFFFC93C) // 黄油奶黄
+            else -> Color(0xFF569BFF) // 晴空蓝
+        }
+    }
+    val inactiveDotColor = remember { Color(0xFFD5CCBE) }
+    val dotMotionSpring = remember { spring<Dp>(dampingRatio = 0.72f, stiffness = 460f) }
+    val alphaMotionSpring = remember { spring<Float>(dampingRatio = 0.82f, stiffness = 420f) }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         for (dot in indicatorWindow) {
             key(dot.itemIndex) {
                 val animatedWidth by animateDpAsState(
-                    targetValue = dot.widthDp.dp,
+                    targetValue = (if (dot.isActive) dot.widthDp + 3f else dot.widthDp + 1f).dp,
                     animationSpec = dotMotionSpring,
                     label = "gallery_rhythm_dot_w_${dot.itemIndex}",
                 )
                 val animatedHeight by animateDpAsState(
-                    targetValue = dot.heightDp.dp,
+                    targetValue = (if (dot.isActive) dot.heightDp + 1.5f else dot.heightDp + 1f).dp,
                     animationSpec = dotMotionSpring,
                     label = "gallery_rhythm_dot_h_${dot.itemIndex}",
                 )
@@ -1885,7 +1878,7 @@ private fun MuseumBrassDotPagination(
                     if (dot.isActive) {
                         val r = size.height * 0.5f
                         drawRoundRect(
-                            color = activeIvoryColor.copy(alpha = animatedAlpha.coerceIn(0f, 1f)),
+                            color = activeCandyColor.copy(alpha = animatedAlpha.coerceIn(0f, 1f)),
                             cornerRadius = CornerRadius(r, r),
                         )
                     } else {
@@ -1986,120 +1979,74 @@ private fun MuseumEmptyGalleryWallStage(
                 cardRotationYDeg = 0f,
                 enableDynamicLight = enableDynamicLight,
             )
-            val cornerR = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-            val hairlinePx = GalleryEmptyStateContract.FRAME_HAIRLINE_DP.dp.toPx()
+            val cornerR = CornerRadius(22.dp.toPx(), 22.dp.toPx())
+            val hairlinePx = 1.dp.toPx()
 
-            // 1. 随自然天光落下的轻盈暖灰挂画位投射影与贴墙 AO
-            val castShiftX = emptyShadowSpec.castOffsetXDp.dp.toPx() * 0.65f
-            val castShiftY = emptyShadowSpec.castOffsetYDp.dp.toPx() * 0.65f
+            // 1. 午后自然光双层空气悬浮柔影
+            val castShiftX = emptyShadowSpec.castOffsetXDp.dp.toPx() * 0.55f
+            val castShiftY = emptyShadowSpec.castOffsetYDp.dp.toPx() * 0.65f + 6.dp.toPx()
             drawRoundRect(
-                color = Color(0xFF6B6054).copy(alpha = 0.10f),
-                topLeft = Offset(castShiftX - 4.dp.toPx(), castShiftY - 1.dp.toPx()),
-                size = Size(w + 8.dp.toPx(), h + 8.dp.toPx()),
-                cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
+                color = Color(0xFF8B7D6E).copy(alpha = 0.08f),
+                topLeft = Offset(castShiftX - 6.dp.toPx(), castShiftY),
+                size = Size(w + 12.dp.toPx(), h + 10.dp.toPx()),
+                cornerRadius = CornerRadius(26.dp.toPx(), 26.dp.toPx()),
             )
             drawRoundRect(
-                color = Color(0xFF5A5046).copy(alpha = emptyShadowSpec.aoAlpha * 0.24f),
-                topLeft = Offset(
-                    emptyShadowSpec.aoOffsetXDp.dp.toPx() - 1.dp.toPx(),
-                    emptyShadowSpec.aoOffsetYDp.dp.toPx(),
-                ),
-                size = Size(w + 2.dp.toPx(), h + 2.dp.toPx()),
+                color = Color(0xFF7B6E60).copy(alpha = 0.09f),
+                topLeft = Offset(0f, 3.dp.toPx()),
+                size = Size(w, h),
                 cornerRadius = cornerR,
             )
 
-            // 2. 暖奶油微水泥空挂画内槽底色（纯奶油画纸质感，轻盈通透）
+            // 2. 首尔圣水洞奶油拍立得空白厚卡（纯奶油棉纸底色）
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFFFFFDF9).copy(alpha = 0.88f),
-                        Color(0xFFF7F2E9).copy(alpha = 0.90f),
-                        Color(0xFFF2EBE0).copy(alpha = 0.92f),
+                        Color(0xFFFFFDF9),
+                        Color(0xFFFCF8F0),
                     ),
                 ),
                 cornerRadius = cornerR,
             )
 
-            // 3. 顶部自然天光微弱掠射斜光
-            val sheenShift = clampedTiltX * w * 0.14f
+            // 3. 顶部微光珠光边缘
             drawRoundRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        Color(0xFFFFFFFF).copy(alpha = 0.26f + 0.08f * breathPulse),
-                        Color(0xFFFFF6DC).copy(alpha = 0.14f + 0.05f * breathPulse),
-                        Color.Transparent,
-                    ),
-                    start = Offset(w * 0.10f + sheenShift, 0f),
-                    end = Offset(w * 0.84f + sheenShift, h * 0.70f),
-                ),
-                cornerRadius = cornerR,
-            )
-
-            // 4. 顶缘柔和内槽景深
-            val insetShadowPx = 10.dp.toPx()
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF7B6F62).copy(alpha = 0.09f),
-                        Color.Transparent,
-                    ),
-                    startY = 0f,
-                    endY = insetShadowPx * 1.8f,
-                ),
-                cornerRadius = cornerR,
-            )
-
-            // 5. 0.5dp 精密香槟橡木/暖砂建筑边线
-            drawRoundRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFFD9C7AE).copy(alpha = 0.78f + 0.14f * breathPulse),
-                        Color(0xFFE7DAC6).copy(alpha = 0.64f + 0.10f * breathPulse),
-                        Color(0xFFCBBBA4).copy(alpha = 0.58f),
-                        Color(0xFFDDCBB4).copy(alpha = 0.70f),
-                    ),
-                    start = Offset(w * (0.12f + clampedTiltX * 0.10f), 0f),
-                    end = Offset(w * (0.90f + clampedTiltX * 0.10f), h),
-                ),
+                color = Color(0xFFE7DFD2).copy(alpha = 0.85f),
                 cornerRadius = cornerR,
                 style = Stroke(width = hairlinePx),
             )
 
-            // 6. 内嵌装裱槽细线与四角建筑挂画定位角标
-            val matInset = 14.dp.toPx()
+            // 4. 拍立得大圆角内相框凹槽（顶部/左右 14.dp，底部略宽 30.dp 经典拍立得留白）
+            val sideInset = 14.dp.toPx()
+            val bottomInset = 32.dp.toPx()
             val innerSize = Size(
-                (w - matInset * 2f).coerceAtLeast(1f),
-                (h - matInset * 2f).coerceAtLeast(1f),
+                (w - sideInset * 2f).coerceAtLeast(1f),
+                (h - sideInset - bottomInset).coerceAtLeast(1f),
             )
-            val innerR = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+            val innerR = CornerRadius(14.dp.toPx(), 14.dp.toPx())
             drawRoundRect(
-                color = Color(0xFFC8B69E).copy(alpha = 0.36f + 0.08f * breathPulse),
-                topLeft = Offset(matInset, matInset),
+                color = Color(0xFFF6F1E7),
+                topLeft = Offset(sideInset, sideInset),
+                size = innerSize,
+                cornerRadius = innerR,
+            )
+            drawRoundRect(
+                color = Color(0xFFE5DDD0).copy(alpha = 0.72f + 0.14f * breathPulse),
+                topLeft = Offset(sideInset, sideInset),
                 size = innerSize,
                 cornerRadius = innerR,
                 style = Stroke(width = hairlinePx),
             )
 
-            val tickLen = 7.dp.toPx()
-            val tickStroke = 0.75.dp.toPx()
-            val tickColor = Color(0xFFB59F84).copy(alpha = 0.62f + 0.16f * breathPulse)
-            val left = matInset
-            val top = matInset
-            val right = w - matInset
-            val bottom = h - matInset
-            // 左上
-            drawLine(tickColor, Offset(left, top + tickLen), Offset(left, top), strokeWidth = tickStroke, cap = StrokeCap.Round)
-            drawLine(tickColor, Offset(left, top), Offset(left + tickLen, top), strokeWidth = tickStroke, cap = StrokeCap.Round)
-            // 右上
-            drawLine(tickColor, Offset(right - tickLen, top), Offset(right, top), strokeWidth = tickStroke, cap = StrokeCap.Round)
-            drawLine(tickColor, Offset(right, top), Offset(right, top + tickLen), strokeWidth = tickStroke, cap = StrokeCap.Round)
-            // 左下
-            drawLine(tickColor, Offset(left, bottom - tickLen), Offset(left, bottom), strokeWidth = tickStroke, cap = StrokeCap.Round)
-            drawLine(tickColor, Offset(left, bottom), Offset(left + tickLen, bottom), strokeWidth = tickStroke, cap = StrokeCap.Round)
-            // 右下
-            drawLine(tickColor, Offset(right - tickLen, bottom), Offset(right, bottom), strokeWidth = tickStroke, cap = StrokeCap.Round)
-            drawLine(tickColor, Offset(right, bottom - tickLen), Offset(right, bottom), strokeWidth = tickStroke, cap = StrokeCap.Round)
+            // 5. 顶部轻盈半透明韩系黄油黄几何和纸胶带微装饰（纯几何零文字）
+            val tapeW = 44.dp.toPx()
+            val tapeH = 12.dp.toPx()
+            drawRoundRect(
+                color = Color(0xBAFFE27A),
+                topLeft = Offset((w - tapeW) * 0.5f, -tapeH * 0.35f),
+                size = Size(tapeW, tapeH),
+                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+            )
         }
 
         // 中央极简微距十字准星几何图形（彻底零字符，纯粹建筑与光学克制美学）

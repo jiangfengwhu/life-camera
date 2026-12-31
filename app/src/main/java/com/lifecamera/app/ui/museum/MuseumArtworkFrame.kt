@@ -115,13 +115,14 @@ data class InnerApertureBounds(
  * - 内窗孔径精密裁切圆角：1.0.dp（紧贴斜切内窗，确保 AGSL 像素针瀑布 RenderEffect 零溢出）
  */
 object ArtworkFrameProportions {
-    const val OUTER_FRAME_DP: Float = 15.0f
-    const val BRASS_FILLET_DP: Float = 1.4f
-    const val MAT_SIDE_DP: Float = 5.0f
-    const val MAT_TOP_DP: Float = 5.0f
-    const val MAT_BOTTOM_DP: Float = 6.0f
-    const val BEVEL_DP: Float = 2.0f
-    const val INNER_APERTURE_CORNER_DP: Float = 1.0f
+    const val OUTER_CORNER_DP: Float = 22.0f
+    const val OUTER_FRAME_DP: Float = 8.0f
+    const val BRASS_FILLET_DP: Float = 0.0f
+    const val MAT_SIDE_DP: Float = 4.0f
+    const val MAT_TOP_DP: Float = 4.0f
+    const val MAT_BOTTOM_DP: Float = 16.0f
+    const val BEVEL_DP: Float = 0.0f
+    const val INNER_APERTURE_CORNER_DP: Float = 14.0f
 
     /** 计算水平方向单侧总装裱内缩（dp）。 */
     fun totalSideInsetDp(): Float = OUTER_FRAME_DP + BRASS_FILLET_DP + MAT_SIDE_DP + BEVEL_DP
@@ -249,35 +250,38 @@ enum class MuseumFrameStyle(
     val miterSeam: Color,
     val ridgeHighlight: Color,
 ) {
+    // 1. 奶油珠光拍立得厚卡（Cream Polaroid Card）
     WALNUT(
         pbrMaterialMode = MuseumFramePbrShader.MATERIAL_WALNUT,
-        litFace = Color(0xFFDFC19C),
-        midFace = Color(0xFFC49E72),
-        shadeFace = Color(0xFF97744E),
-        sideWallColor = Color(0xFF7D5D3B),
-        grainTint = Color(0xFF8B6944),
-        miterSeam = Color(0xFF6B4F32),
-        ridgeHighlight = Color(0xFFF6E6CF),
-    ),
-    MATTE_EBONY(
-        pbrMaterialMode = MuseumFramePbrShader.MATERIAL_EBONY,
-        litFace = Color(0xFFF8F5EF),
-        midFace = Color(0xFFEAE5DC),
-        shadeFace = Color(0xFFCFC8BC),
-        sideWallColor = Color(0xFFB5AEA2),
-        grainTint = Color(0xFFDAD4C9),
-        miterSeam = Color(0xFF9F988C),
+        litFace = Color(0xFFFFFDF9),
+        midFace = Color(0xFFFAF5EC),
+        shadeFace = Color(0xFFF1E9DC),
+        sideWallColor = Color(0xFFE6DDD0),
+        grainTint = Color(0xFFECE4D7),
+        miterSeam = Color(0xFFE0D7C8),
         ridgeHighlight = Color(0xFFFFFFFF),
     ),
+    // 2. 首尔磨砂清透亚克力磁吸块（Seoul Frosted Acrylic Block）
+    MATTE_EBONY(
+        pbrMaterialMode = MuseumFramePbrShader.MATERIAL_EBONY,
+        litFace = Color(0xF0F7FAFE),
+        midFace = Color(0xE6EEF4FB),
+        shadeFace = Color(0xD8E1EAF5),
+        sideWallColor = Color(0xFFD0DCEB),
+        grainTint = Color(0xFFE4ECF7),
+        miterSeam = Color(0xFFC5D2E3),
+        ridgeHighlight = Color(0xFFFFFFFF),
+    ),
+    // 3. 糖果奶油搪瓷圆角画卡（Seoul Pastel Enamel Frame）
     BRUSHED_BRONZE(
         pbrMaterialMode = MuseumFramePbrShader.MATERIAL_BRONZE,
-        litFace = Color(0xFFE8BEA8),
-        midFace = Color(0xFFD39D83),
-        shadeFace = Color(0xFFA9755C),
-        sideWallColor = Color(0xFF8C5D47),
-        grainTint = Color(0xFF9D6B53),
-        miterSeam = Color(0xFF754B38),
-        ridgeHighlight = Color(0xFFFAE2D4),
+        litFace = Color(0xFFFFF2C2),
+        midFace = Color(0xFFFFE7CB),
+        shadeFace = Color(0xFFFFDCD3),
+        sideWallColor = Color(0xFFF5C9BC),
+        grainTint = Color(0xFFFFEAD8),
+        miterSeam = Color(0xFFEAC0B3),
+        ridgeHighlight = Color(0xFFFFFDF8),
     ),
 }
 
@@ -528,12 +532,10 @@ fun MuseumArtworkFrame(
                     center = Offset.Zero,
                     radius = ambientRx,
                 )
-                val cachedCastBaseColor = Color(0xFF060709)
-                val cachedAoColor = Color(0xFF020204)
-                val cachedExtrudeEdgeColor = Color.Black.copy(alpha = 0.64f)
-                val cachedExtrudeEdgeStroke = 0.9.dp.toPx()
+                val cachedCastBaseColor = Color(0xFF7B6F63)
+                val cachedAoColor = Color(0xFF6E6256)
                 val cachedRarityGlowPad = 24.dp.toPx()
-                val cachedRarityGlowCorner = CornerRadius(24.dp.toPx(), 24.dp.toPx())
+                val cachedRarityGlowCorner = CornerRadius(26.dp.toPx(), 26.dp.toPx())
 
                 onDrawBehind {
                     val activeDynamicLight = enableDynamicLight && isCenterSlot
@@ -662,19 +664,20 @@ fun MuseumArtworkFrame(
                         }
 
                         val softLayers = shadowSpec.castSoftLayers.coerceAtLeast(1)
-                        val layerAlphaScale = (effectiveCastAlpha / 0.34f).coerceIn(0.35f, 1.35f)
+                        val layerAlphaScale = (effectiveCastAlpha / 0.34f).coerceIn(0.30f, 1.0f)
+                        val baseCardCornerPx = ArtworkFrameProportions.OUTER_CORNER_DP.dp.toPx()
                         for (layer in softLayers downTo 1) {
                             val t = layer / softLayers.toFloat()
                             val spreadX = t * castSpreadX
                             val spreadY = t * castSpreadY
                             val falloff = (1f - t) * (1f - t)
-                            val alpha = ((0.014f + falloff * 0.115f) * layerAlphaScale).coerceIn(0f, 0.16f)
-                            val corner = castCornerBasePx * (0.5f + t * 1.35f)
+                            val alpha = ((0.008f + falloff * 0.042f) * layerAlphaScale).coerceIn(0f, 0.06f)
+                            val corner = baseCardCornerPx + t * 8.dp.toPx()
                             drawRoundRect(
                                 color = cachedCastBaseColor.copy(alpha = alpha),
                                 topLeft = Offset(
                                     x = castShiftX * t - spreadX * 0.42f,
-                                    y = castShiftY * t - spreadY * 0.12f,
+                                    y = castShiftY * t + 3.dp.toPx() - spreadY * 0.12f,
                                 ),
                                 size = Size(w + spreadX * 0.84f, h + spreadY * 0.60f),
                                 cornerRadius = CornerRadius(corner, corner),
@@ -682,65 +685,20 @@ fun MuseumArtworkFrame(
                         }
 
                         drawRoundRect(
-                            color = cachedAoColor.copy(alpha = effectiveAoAlpha),
+                            color = cachedAoColor.copy(alpha = (effectiveAoAlpha * 0.22f).coerceIn(0f, 0.12f)),
                             topLeft = Offset(
-                                x = aoShiftX - aoSpread * 0.46f,
-                                y = aoShiftY - aoSpread * 0.22f,
+                                x = aoShiftX - aoSpread * 0.30f,
+                                y = aoShiftY + 2.dp.toPx(),
                             ),
                             size = Size(
-                                width = w + aoSpread * 0.96f,
-                                height = h + aoSpread * 0.92f,
+                                width = w + aoSpread * 0.60f,
+                                height = h + aoSpread * 0.55f,
                             ),
-                            cornerRadius = CornerRadius(aoCornerPx, aoCornerPx),
+                            cornerRadius = CornerRadius(baseCardCornerPx, baseCardCornerPx),
                         )
                     }
 
-                    // 2A. 实体 3D 外框厚度立面（右侧与底侧物理厚边挤压，随耦合主光与陀螺仪微调透视露边，复用 Path 零每帧分配）
-                    val extrudeRight = (3.6f - effectiveLightX * 1.1f).coerceIn(2.0f, 5.2f).dp.toPx()
-                    val extrudeBottom = (4.4f + effectiveLightY * 1.0f).coerceIn(2.8f, 6.0f).dp.toPx()
-                    rightThicknessPath.reset()
-                    rightThicknessPath.moveTo(w, 0f)
-                    rightThicknessPath.lineTo(w + extrudeRight, extrudeBottom * 0.72f)
-                    rightThicknessPath.lineTo(w + extrudeRight, h + extrudeBottom)
-                    rightThicknessPath.lineTo(w, h)
-                    rightThicknessPath.close()
-                    drawPath(
-                        path = rightThicknessPath,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                animatedShadeFace,
-                                animatedSideWall,
-                                Color(0xFF050507),
-                            ),
-                            startY = 0f,
-                            endY = h + extrudeBottom,
-                        ),
-                    )
-                    bottomThicknessPath.reset()
-                    bottomThicknessPath.moveTo(0f, h)
-                    bottomThicknessPath.lineTo(w, h)
-                    bottomThicknessPath.lineTo(w + extrudeRight, h + extrudeBottom)
-                    bottomThicknessPath.lineTo(extrudeRight * 0.72f, h + extrudeBottom)
-                    bottomThicknessPath.close()
-                    drawPath(
-                        path = bottomThicknessPath,
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                animatedSideWall,
-                                Color(0xFF070709),
-                                Color(0xFF030305),
-                            ),
-                            startX = 0f,
-                            endX = w + extrudeRight,
-                        ),
-                    )
-                    // 外框右下厚边折角微棱线
-                    drawLine(
-                        color = cachedExtrudeEdgeColor,
-                        start = Offset(w, h),
-                        end = Offset(w + extrudeRight, h + extrudeBottom),
-                        strokeWidth = cachedExtrudeEdgeStroke,
-                    )
+                    // 首尔圣水洞轻盈悬浮画卡：彻底摒弃旧版沉重黑边木框厚度立面，保留柔和彩透环境光晕
 
                     // 7 级稀有度画框背后极弱环境漫反射（神器 <= 0.12 / 史诗 <= 0.15 / 传说与神话 <= 0.17，零喧宾夺主）
                     if (animatedRarityGlowAlpha > 0.005f) {
@@ -778,7 +736,16 @@ fun MuseumArtworkFrame(
             }
             .then(frameClickModifier),
     ) {
-        // 层 2B–5：多阶梯 45° 斜接外框 + 香槟内衬线 + 无酸棉纸卡纸 + 深陷内槽 AO + 45° 斜切内窗倒角
+        // === 韩系潮流悬浮立体画卡本体（22.dp 大圆角实体材质：奶油拍立得厚卡 / 磨砂亚克力磁吸块 / 糖果奶油搪瓷画卡） ===
+        val washiAccentColor = remember(record?.id) {
+            val hash = (record?.id?.hashCode() ?: 0) and 0x7FFFFFFF
+            when (hash % 4) {
+                0 -> Color(0xBAFFE27A) // 黄油黄和纸胶带
+                1 -> Color(0xB58EE8CA) // 薄荷绿和纸胶带
+                2 -> Color(0xB5FF9E8D) // 软珊瑚和纸胶带
+                else -> Color(0xB58AC0FF) // 晴空蓝和纸胶带
+            }
+        }
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
@@ -791,470 +758,162 @@ fun MuseumArtworkFrame(
             )
             val effectiveLightX = coupledLight.lightX
             val effectiveLightY = coupledLight.lightY
+            val outerCornerPx = ArtworkFrameProportions.OUTER_CORNER_DP.dp.toPx()
+            val outerCorner = CornerRadius(outerCornerPx, outerCornerPx)
             val framePx = outerFrameDp.toPx()
-            val filletPx = brassFilletDp.toPx()
-            val matLeftPx = matSideDp.toPx()
-            val matTopPx = matTopDp.toPx()
-            val matBottomPx = matBottomDp.toPx()
-            val bevelPx = bevelDp.toPx()
 
-            // === 层 3：极细香槟金属内衬线（Gallery Inner Fillet） ===
-            val filletLeft = framePx
-            val filletTop = framePx
-            val filletW = w - framePx * 2f
-            val filletH = h - framePx * 2f
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color(0xFFEDE4D4),
-                        Color(0xFFD5C7B0),
-                        Color(0xFFBBA98E),
-                        Color(0xFFE7DEC9),
-                    ),
-                    start = Offset(filletLeft, filletTop),
-                    end = Offset(filletLeft + filletW, filletTop + filletH),
-                ),
-                topLeft = Offset(filletLeft, filletTop),
-                size = Size(filletW, filletH),
-            )
-
-            // === 层 4：博物馆无酸棉纸卡纸（AGSL PaperFiberShader 现代棉纸肌理，API 33 安全回退） ===
-            val matLeft = filletLeft + filletPx
-            val matTop = filletTop + filletPx
-            val matW = (filletW - filletPx * 2f).coerceAtLeast(1f)
-            val matH = (filletH - filletPx * 2f).coerceAtLeast(1f)
-            if (matPaperShader != null && matPaperBrush != null) {
-                val effectiveMatWarmth = (matWarmth + archivalMatTint.recommendedPaperWarmth * 0.35f)
-                    .coerceIn(0f, 1f)
-                matPaperShader.setFloatUniform("uResolution", matW, matH)
-                matPaperShader.setFloatUniform("uTilt", effectiveLightX, effectiveLightY)
-                matPaperShader.setFloatUniform("uWarmth", effectiveMatWarmth)
-                matPaperShader.setFloatUniform("uDeboss", 0.0f)
-                translate(left = matLeft, top = matTop) {
-                    drawRect(
-                        brush = matPaperBrush,
-                        size = Size(matW, matH),
-                    )
-                }
-                // 极克制无酸卡纸微色温柔纱，保留 AGSL 棉纸纤维同时呼应照片氛围冷暖
-                drawRect(
-                    color = animatedArchivalMatSurface.copy(alpha = 0.22f),
-                    topLeft = Offset(matLeft, matTop),
-                    size = Size(matW, matH),
-                )
-            } else {
-                drawRect(
-                    color = animatedArchivalMatSurface,
-                    topLeft = Offset(matLeft, matTop),
-                    size = Size(matW, matH),
-                )
-            }
-            if (matTintColor != null) {
-                drawRect(
-                    color = matTintColor.copy(alpha = 0.42f),
-                    topLeft = Offset(matLeft, matTop),
-                    size = Size(matW, matH),
-                )
-            }
-
-            // === 层 2B：物理 PBR 3D 铣削 45° 斜接实木/金属外框 + 物理内槽环境光遮蔽（rabbetAO） ===
+            // 1. 实体材质底卡（AGSL 实时材质着色器，API < 33 安全圆角回退）
             if (framePbrShader != null && framePbrBrush != null) {
-                framePbrShader.setFloatUniform("uResolution", w.coerceAtLeast(1f), h.coerceAtLeast(1f))
+                framePbrShader.setFloatUniform("uResolution", w.coerceAtLeast(2f), h.coerceAtLeast(2f))
                 framePbrShader.setFloatUniform("uFrameWidth", framePx)
                 framePbrShader.setFloatUniform("uTilt", effectiveLightX, effectiveLightY)
                 framePbrShader.setFloatUniform("uMaterialMode", frameStyle.pbrMaterialMode)
-                framePbrShader.setFloatUniform("uRabbetShadowWidth", 5.5.dp.toPx())
-                drawRect(brush = framePbrBrush)
+                framePbrShader.setFloatUniform("uRabbetShadowWidth", 4.dp.toPx())
+                drawRoundRect(
+                    brush = framePbrBrush,
+                    cornerRadius = outerCorner,
+                )
             } else {
-                // API 33 以下安全回退：矢量 45° 斜接外框与方向内槽阴影
-                val outerLipPx = framePx * 0.22f
-                val innerSlopeStart = framePx * 0.76f
-
-                topMiterPath.reset()
-                topMiterPath.moveTo(0f, 0f)
-                topMiterPath.lineTo(w, 0f)
-                topMiterPath.lineTo(w - framePx, framePx)
-                topMiterPath.lineTo(framePx, framePx)
-                topMiterPath.close()
-                bottomMiterPath.reset()
-                bottomMiterPath.moveTo(0f, h)
-                bottomMiterPath.lineTo(framePx, h - framePx)
-                bottomMiterPath.lineTo(w - framePx, h - framePx)
-                bottomMiterPath.lineTo(w, h)
-                bottomMiterPath.close()
-                leftMiterPath.reset()
-                leftMiterPath.moveTo(0f, 0f)
-                leftMiterPath.lineTo(framePx, framePx)
-                leftMiterPath.lineTo(framePx, h - framePx)
-                leftMiterPath.lineTo(0f, h)
-                leftMiterPath.close()
-                rightMiterPath.reset()
-                rightMiterPath.moveTo(w, 0f)
-                rightMiterPath.lineTo(w, h)
-                rightMiterPath.lineTo(w - framePx, h - framePx)
-                rightMiterPath.lineTo(w - framePx, framePx)
-                rightMiterPath.close()
-
-                val topMiter = topMiterPath
-                val bottomMiter = bottomMiterPath
-                val leftMiter = leftMiterPath
-                val rightMiter = rightMiterPath
-
-                drawPath(
-                    path = topMiter,
+                drawRoundRect(
                     brush = Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.00f to animatedRidgeHighlight.copy(alpha = 0.85f),
-                            0.18f to animatedLitFace,
-                            0.72f to animatedMidFace,
-                            1.00f to animatedShadeFace,
-                        ),
-                        startY = 0f,
-                        endY = framePx,
+                        colors = listOf(animatedLitFace, animatedMidFace, animatedShadeFace),
                     ),
-                )
-                drawPath(
-                    path = bottomMiter,
-                    brush = Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.00f to animatedLitFace,
-                            0.26f to animatedMidFace,
-                            0.78f to animatedShadeFace,
-                            1.00f to animatedSideWall,
-                        ),
-                        startY = h - framePx,
-                        endY = h,
-                    ),
-                )
-                drawPath(
-                    path = leftMiter,
-                    brush = Brush.horizontalGradient(
-                        colorStops = arrayOf(
-                            0.00f to animatedLitFace,
-                            0.22f to animatedLitFace,
-                            0.74f to animatedMidFace,
-                            1.00f to animatedShadeFace,
-                        ),
-                        startX = 0f,
-                        endX = framePx,
-                    ),
-                )
-                drawPath(
-                    path = rightMiter,
-                    brush = Brush.horizontalGradient(
-                        colorStops = arrayOf(
-                            0.00f to animatedLitFace.copy(alpha = 0.82f),
-                            0.24f to animatedMidFace,
-                            0.78f to animatedShadeFace,
-                            1.00f to animatedSideWall,
-                        ),
-                        startX = w - framePx,
-                        endX = w,
-                    ),
-                )
-
-                val grainColor = animatedGrainTint.copy(alpha = 0.24f)
-                val grainSteps = 5
-                for (i in 1..grainSteps) {
-                    val inset = outerLipPx + (innerSlopeStart - outerLipPx) * (i / (grainSteps + 1f))
-                    drawRect(
-                        color = grainColor,
-                        topLeft = Offset(inset, inset),
-                        size = Size(w - inset * 2f, h - inset * 2f),
-                        style = Stroke(width = 0.65.dp.toPx()),
-                    )
-                }
-
-                val seamStroke = 0.95.dp.toPx()
-                val seamDark = animatedMiterSeam.copy(alpha = 0.82f)
-                drawLine(seamDark, Offset(0f, 0f), Offset(framePx, framePx), seamStroke)
-                drawLine(seamDark, Offset(w, 0f), Offset(w - framePx, framePx), seamStroke)
-                drawLine(seamDark, Offset(0f, h), Offset(framePx, h - framePx), seamStroke)
-                drawLine(seamDark, Offset(w, h), Offset(w - framePx, h - framePx), seamStroke)
-
-                val topRabbetShadowPx = 4.5.dp.toPx()
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.00f to Color(0xFF0A0A0D).copy(alpha = 0.28f),
-                            0.38f to Color(0xFF141418).copy(alpha = 0.12f),
-                            1.00f to Color.Transparent,
-                        ),
-                        startY = matTop,
-                        endY = matTop + topRabbetShadowPx,
-                    ),
-                    topLeft = Offset(matLeft, matTop),
-                    size = Size(matW, topRabbetShadowPx),
-                )
-                val leftRabbetShadowPx = 3.2.dp.toPx()
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colorStops = arrayOf(
-                            0.00f to Color(0xFF0A0A0D).copy(alpha = 0.18f),
-                            0.42f to Color(0xFF141418).copy(alpha = 0.07f),
-                            1.00f to Color.Transparent,
-                        ),
-                        startX = matLeft,
-                        endX = matLeft + leftRabbetShadowPx,
-                    ),
-                    topLeft = Offset(matLeft, matTop),
-                    size = Size(leftRabbetShadowPx, matH),
+                    cornerRadius = outerCorner,
                 )
             }
 
-            // 外框内沿与香槟内衬交界极细接触暗缝
-            drawRect(
-                color = Color.Black.copy(alpha = 0.38f),
-                topLeft = Offset(filletLeft, filletTop),
-                size = Size(filletW, filletH),
-                style = Stroke(width = 0.75.dp.toPx()),
+            // 2. 外缘精致材质高光描边
+            val outerStrokeColor = when (frameStyle) {
+                MuseumFrameStyle.WALNUT -> Color(0xFFEAE2D5).copy(alpha = 0.88f)
+                MuseumFrameStyle.MATTE_EBONY -> Color(0xFFFFFFFF).copy(alpha = 0.92f)
+                MuseumFrameStyle.BRUSHED_BRONZE -> Color(0xFFFFFDF7).copy(alpha = 0.86f)
+            }
+            drawRoundRect(
+                color = outerStrokeColor,
+                cornerRadius = outerCorner,
+                style = Stroke(width = if (frameStyle == MuseumFrameStyle.MATTE_EBONY) 1.35.dp.toPx() else 1.0.dp.toPx()),
             )
-            // 7 级稀有度克制内衬微光细边（仅高级..神话生效，绝不遮挡照片画面）
+
+            // 3. 拍立得厚卡 1.dp 精致压印内框线 / 亚克力内圈折光线 / 糖果搪瓷柔润内边
+            val innerL = innerInsetSide.toPx()
+            val innerT = innerInsetTop.toPx()
+            val innerW = (w - innerInsetSide.toPx() * 2f).coerceAtLeast(1f)
+            val innerH = (h - innerInsetTop.toPx() - innerInsetBottom.toPx()).coerceAtLeast(1f)
+            val innerCornerPx = ArtworkFrameProportions.INNER_APERTURE_CORNER_DP.dp.toPx()
+            val debossPad = 1.dp.toPx()
+            drawRoundRect(
+                color = when (frameStyle) {
+                    MuseumFrameStyle.WALNUT -> Color(0xFFDAD1C3).copy(alpha = 0.72f)
+                    MuseumFrameStyle.MATTE_EBONY -> Color(0xFFFFFFFF).copy(alpha = 0.75f)
+                    MuseumFrameStyle.BRUSHED_BRONZE -> Color(0xFFEBC3B4).copy(alpha = 0.65f)
+                },
+                topLeft = Offset(innerL - debossPad, innerT - debossPad),
+                size = Size(innerW + debossPad * 2f, innerH + debossPad * 2f),
+                cornerRadius = CornerRadius(innerCornerPx + debossPad, innerCornerPx + debossPad),
+                style = Stroke(width = 1.dp.toPx()),
+            )
+
+            // 4. 材质专属首尔潮流实体点缀（纯几何、100% 零文字）
+            when (frameStyle) {
+                MuseumFrameStyle.WALNUT -> {
+                    // 奶油珠光拍立得厚卡：顶部边缘轻盈半透明韩系和纸胶带微装饰（纯几何零文字）
+                    val tapeW = (w * 0.19f).coerceIn(38.dp.toPx(), 58.dp.toPx())
+                    val tapeH = 12.dp.toPx()
+                    val tapeX = (w - tapeW) * 0.5f
+                    val tapeY = -tapeH * 0.36f
+                    withTransform({
+                        rotate(degrees = -2.2f, pivot = Offset(w * 0.5f, tapeY + tapeH * 0.5f))
+                    }) {
+                        drawRoundRect(
+                            color = washiAccentColor,
+                            topLeft = Offset(tapeX, tapeY),
+                            size = Size(tapeW, tapeH),
+                            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
+                        )
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = 0.28f),
+                            topLeft = Offset(tapeX, tapeY),
+                            size = Size(tapeW, tapeH * 0.38f),
+                            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
+                        )
+                    }
+                }
+                MuseumFrameStyle.MATTE_EBONY -> {
+                    // 首尔磨砂清透亚克力磁吸块：四角 4 颗精细拉丝银色圆磁吸钉（Magnetic Corner Pins）
+                    val pinInset = 10.5.dp.toPx()
+                    val pinR = 3.2.dp.toPx()
+                    val pinCenters = arrayOf(
+                        Offset(pinInset, pinInset),
+                        Offset(w - pinInset, pinInset),
+                        Offset(pinInset, h - pinInset),
+                        Offset(w - pinInset, h - pinInset),
+                    )
+                    for (center in pinCenters) {
+                        // 极轻接触影
+                        drawCircle(
+                            color = Color(0xFF6B778C).copy(alpha = 0.22f),
+                            radius = pinR + 0.8.dp.toPx(),
+                            center = Offset(center.x + 0.4.dp.toPx(), center.y + 0.8.dp.toPx()),
+                        )
+                        // 拉丝银色磁吸钉主体
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0xFFFFFFFF), Color(0xFFDCE2EC), Color(0xFFB8C1D1)),
+                                center = Offset(center.x - pinR * 0.28f, center.y - pinR * 0.28f),
+                                radius = pinR * 1.4f,
+                            ),
+                            radius = pinR,
+                            center = center,
+                        )
+                        // 金属微圈边框
+                        drawCircle(
+                            color = Color(0xFF9EA8BA).copy(alpha = 0.65f),
+                            radius = pinR,
+                            center = center,
+                            style = Stroke(width = 0.6.dp.toPx()),
+                        )
+                    }
+                }
+                MuseumFrameStyle.BRUSHED_BRONZE -> {
+                    // 糖果奶油搪瓷圆角画卡：顶部丝缎糖霜反光弧带
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.46f),
+                                Color.White.copy(alpha = 0.08f),
+                                Color.Transparent,
+                            ),
+                            startY = 1.dp.toPx(),
+                            endY = innerT * 1.25f,
+                        ),
+                        topLeft = Offset(4.dp.toPx(), 1.5.dp.toPx()),
+                        size = Size((w - 8.dp.toPx()).coerceAtLeast(1f), (innerT * 1.1f).coerceAtLeast(4f)),
+                        cornerRadius = CornerRadius(outerCornerPx * 0.85f, outerCornerPx * 0.85f),
+                    )
+                }
+            }
+
+            // 5. 稀有度微光外圈（仅高级..神话生效，适配 22.dp 大圆角画卡）
             val linerWidthDp = resolvedRarity?.innerLinerWidthDp ?: 0f
             if (linerWidthDp > 0.05f && animatedRarityLinerAlpha > 0.01f) {
                 val strokePx = linerWidthDp.dp.toPx()
-                val cycleSec = resolvedRarity?.sweepCycleSeconds ?: 0f
-                val linerBrush = if (cycleSec > 0f && resolvedRarity != null && isCenterSlot) {
-                    // 传说（6s/周绯红漆金）与神话（8s/周淡虹彩珍珠母贝）极慢速流光扫边
-                    val tSec = developTimeSecondsProvider()
-                    val angle = ((tSec % cycleSec) / cycleSec) * (2.0 * PI)
-                    val cx = filletLeft + filletW * 0.5f
-                    val cy = filletTop + filletH * 0.5f
-                    val r = maxOf(filletW, filletH) * 0.65f
-                    val dx = (cos(angle) * r).toFloat()
-                    val dy = (sin(angle) * r).toFloat()
-                    val shimmerColors = if (resolvedRarity == PhotoRarity.MYTHIC) {
-                        // 380nm–520nm 薄膜干涉珍珠母贝虹彩：结合时间相位与耦合主光水平偏移微移
-                        val basePhase = ((tSec % cycleSec) / cycleSec) + effectiveLightX * 0.14f
-                        listOf(0.0f, 0.25f, 0.50f, 0.75f, 1.0f).map { step ->
-                            PhotoRarity.sampleThinFilmIridescence(basePhase + step * 0.65f)
-                                .copy(alpha = animatedRarityLinerAlpha)
-                        }
-                    } else {
-                        listOf(
-                            animatedRarityPrimary.copy(alpha = animatedRarityLinerAlpha * 0.55f),
-                            animatedRaritySecondary.copy(alpha = animatedRarityLinerAlpha),
-                            animatedRarityPrimary.copy(alpha = animatedRarityLinerAlpha * 0.72f),
-                        )
-                    }
-                    Brush.linearGradient(
-                        colors = shimmerColors,
-                        start = Offset(cx - dx, cy - dy),
-                        end = Offset(cx + dx, cy + dy),
-                    )
-                } else {
-                    Brush.linearGradient(
-                        colors = listOf(
-                            animatedRarityPrimary.copy(alpha = animatedRarityLinerAlpha),
-                            animatedRaritySecondary.copy(alpha = animatedRarityLinerAlpha * 0.85f),
-                        ),
-                        start = Offset(filletLeft, filletTop),
-                        end = Offset(filletLeft + filletW, filletTop + filletH),
-                    )
-                }
-                drawRect(
-                    brush = linerBrush,
-                    topLeft = Offset(filletLeft + strokePx * 0.5f, filletTop + strokePx * 0.5f),
-                    size = Size(
-                        (filletW - strokePx).coerceAtLeast(1f),
-                        (filletH - strokePx).coerceAtLeast(1f),
+                val linerBrush = Brush.linearGradient(
+                    colors = listOf(
+                        animatedRarityPrimary.copy(alpha = animatedRarityLinerAlpha * 0.72f),
+                        animatedRaritySecondary.copy(alpha = animatedRarityLinerAlpha * 0.65f),
                     ),
+                    start = Offset(0f, 0f),
+                    end = Offset(w, h),
+                )
+                drawRoundRect(
+                    brush = linerBrush,
+                    topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),
+                    size = Size((w - strokePx).coerceAtLeast(1f), (h - strokePx).coerceAtLeast(1f)),
+                    cornerRadius = outerCorner,
                     style = Stroke(width = strokePx),
                 )
             }
-
-            // === 层 5：45° 斜切卡纸内窗倒角（真实卡纸厚度切面与锐利折角光影） ===
-            val winOutL = matLeft + matLeftPx
-            val winOutT = matTop + matTopPx
-            val winOutR = matLeft + matW - matLeftPx
-            val winOutB = matTop + matH - matBottomPx
-
-            val winInL = winOutL + bevelPx
-            val winInT = winOutT + bevelPx
-            val winInR = winOutR - bevelPx
-            val winInB = winOutB - bevelPx
-
-            // 上斜切面（背顶光，较深棉纸截面，复用 bevelPath 零每帧分配）
-            bevelPath.reset()
-            bevelPath.moveTo(winOutL, winOutT)
-            bevelPath.lineTo(winOutR, winOutT)
-            bevelPath.lineTo(winInR, winInT)
-            bevelPath.lineTo(winInL, winInT)
-            bevelPath.close()
-            drawPath(
-                path = bevelPath,
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFFD5D0C6), Color(0xFFC7C1B6)),
-                    startY = winOutT,
-                    endY = winInT,
-                ),
-            )
-            // 左斜切面（侧背光，柔和中灰棉纸截面）
-            bevelPath.reset()
-            bevelPath.moveTo(winOutL, winOutT)
-            bevelPath.lineTo(winInL, winInT)
-            bevelPath.lineTo(winInL, winInB)
-            bevelPath.lineTo(winOutL, winOutB)
-            bevelPath.close()
-            drawPath(
-                path = bevelPath,
-                color = Color(0xFFDFDBD2),
-            )
-            // 下斜切面（朝上承接顶灯直射，纯净高亮白边）
-            bevelPath.reset()
-            bevelPath.moveTo(winOutL, winOutB)
-            bevelPath.lineTo(winInL, winInB)
-            bevelPath.lineTo(winInR, winInB)
-            bevelPath.lineTo(winOutR, winOutB)
-            bevelPath.close()
-            drawPath(
-                path = bevelPath,
-                color = Color(0xFFFFFFFF),
-            )
-            // 右斜切面（次亮暖白截面）
-            bevelPath.reset()
-            bevelPath.moveTo(winOutR, winOutT)
-            bevelPath.lineTo(winOutR, winOutB)
-            bevelPath.lineTo(winInR, winInB)
-            bevelPath.lineTo(winInR, winInT)
-            bevelPath.close()
-            drawPath(
-                path = bevelPath,
-                color = Color(0xFFF7F5F0),
-            )
-            // 内窗外沿极细折角阴影线，让卡纸切口立体边界一目了然
-            drawRect(
-                color = Color(0xFF1A1816).copy(alpha = 0.14f),
-                topLeft = Offset(winOutL, winOutT),
-                size = Size(winOutR - winOutL, winOutB - winOutT),
-                style = Stroke(width = 0.65.dp.toPx()),
-            )
         }
-
-        // === 层 5B：drawWithCache 零分配 1.25.dp 45° 斜切无酸博物馆卡纸纸芯微工艺 ===
-        // 仅在画框尺寸变化时预构建四边 45° 梯形纸芯 Path，每帧仅读取耦合主光权重绘制暖象牙受光芯线与背光微嵌阴影
-        Spacer(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithCache {
-                    val w = size.width
-                    val h = size.height
-                    val coreWidthPx = MuseumLightingPhysicsContract.MAT_BEVEL_CORE_DP.dp.toPx()
-                    val innerL = innerInsetSide.toPx()
-                    val innerT = innerInsetTop.toPx()
-                    val innerR = (w - innerInsetSide.toPx()).coerceAtLeast(innerL)
-                    val innerB = (h - innerInsetBottom.toPx()).coerceAtLeast(innerT)
-                    val outerL = (innerL - coreWidthPx).coerceAtLeast(0f)
-                    val outerT = (innerT - coreWidthPx).coerceAtLeast(0f)
-                    val outerR = (innerR + coreWidthPx).coerceAtMost(w)
-                    val outerB = (innerB + coreWidthPx).coerceAtMost(h)
-
-                    val topCorePath = Path().apply {
-                        moveTo(outerL, outerT)
-                        lineTo(outerR, outerT)
-                        lineTo(innerR, innerT)
-                        lineTo(innerL, innerT)
-                        close()
-                    }
-                    val leftCorePath = Path().apply {
-                        moveTo(outerL, outerT)
-                        lineTo(innerL, innerT)
-                        lineTo(innerL, innerB)
-                        lineTo(outerL, outerB)
-                        close()
-                    }
-                    val bottomCorePath = Path().apply {
-                        moveTo(outerL, outerB)
-                        lineTo(innerL, innerB)
-                        lineTo(innerR, innerB)
-                        lineTo(outerR, outerB)
-                        close()
-                    }
-                    val rightCorePath = Path().apply {
-                        moveTo(outerR, outerT)
-                        lineTo(outerR, outerB)
-                        lineTo(innerR, innerB)
-                        lineTo(innerR, innerT)
-                        close()
-                    }
-                    val cornerStrokePx = 0.55.dp.toPx()
-                    val bevelWarmHighlight = Color(0xFFFFF8EC) // 3600K 暖白掠射光映照无酸棉纸切芯
-                    val bevelBacklitShade = Color(0xFF282522)  // 顶部朝下背光斜切面微暗影
-                    onDrawBehind {
-                        val activeDynamicLight = enableDynamicLight && isCenterSlot
-                        val coupledLight = MuseumLightingPhysicsContract.computeCoupledLightVector(
-                            gyroTiltX = if (activeDynamicLight) tiltXProvider() else 0f,
-                            gyroTiltY = if (activeDynamicLight) tiltYProvider() else 0f,
-                            cardRotationYDeg = cardRotationYDeg,
-                            enableDynamicLight = activeDynamicLight,
-                        )
-                        val bevelLight = MuseumLightingPhysicsContract.computeMatBevelLighting(
-                            lightVector = coupledLight,
-                        )
-                        val rabbetSpec = MuseumFramePhysicalShadowContract.computeMatRabbetShadowSpec(
-                            lightX = coupledLight.lightX,
-                            lightY = coupledLight.lightY,
-                            enableDynamicLight = activeDynamicLight,
-                        )
-                        val frameOptics = GalleryAmbientOpticsCohesionContract.resolveFrameOpticalResponse(
-                            frameStyle = latestFrameStyle,
-                            renderTier = latestRenderTier,
-                        )
-                        val bevelEdgeBoost = frameOptics.matBevelEdgeBoost
-                        val materialGrazingTint = Color(frameOptics.grazingHighlightArgb)
-                        val adaptiveCoreHighlight = latestBevelCoreHighlight
-                        val adaptiveCoreShadow = latestBevelCoreShadow
-
-                        // 顶部 45° 斜切面（朝下背离顶部 3600K 射灯 → 背光微暗面，形成真实立体凹槽感）
-                        drawPath(
-                            path = topCorePath,
-                            color = adaptiveCoreShadow.copy(alpha = (bevelLight.topHighlightAlpha * 0.24f).coerceIn(0.08f, 0.24f)),
-                        )
-                        drawPath(
-                            path = topCorePath,
-                            color = bevelBacklitShade.copy(alpha = rabbetSpec.topBevelShadeAlpha),
-                        )
-
-                        // 左/右 45° 斜切面（随顶光水平偏移与画框材质 3600K 光学响应微调棉纸受光层次）
-                        drawPath(
-                            path = leftCorePath,
-                            color = adaptiveCoreHighlight.copy(
-                                alpha = (rabbetSpec.leftBevelLightAlpha * 0.62f * bevelEdgeBoost).coerceIn(0f, 0.92f),
-                            ),
-                        )
-                        drawPath(
-                            path = rightCorePath,
-                            color = adaptiveCoreHighlight.copy(
-                                alpha = (rabbetSpec.rightBevelLightAlpha * 0.72f * bevelEdgeBoost).coerceIn(0f, 0.92f),
-                            ),
-                        )
-
-                        // 底部 45° 斜切面（朝上直迎顶部 3600K 轨道射灯 → 捕获暖白掠射高光，并与画框材质镜面温色协同）
-                        val bottomHighlightAlpha = (rabbetSpec.bottomBevelHighlightAlpha * bevelEdgeBoost).coerceIn(0f, 0.96f)
-                        drawPath(
-                            path = bottomCorePath,
-                            color = bevelWarmHighlight.copy(alpha = bottomHighlightAlpha),
-                        )
-                        drawPath(
-                            path = bottomCorePath,
-                            color = materialGrazingTint.copy(alpha = (bottomHighlightAlpha * 0.16f).coerceIn(0f, 0.18f)),
-                        )
-                        drawLine(
-                            color = Color(0xFFFFFBF2).copy(alpha = (bottomHighlightAlpha * 0.85f).coerceIn(0f, 0.94f)),
-                            start = Offset(innerL, innerB),
-                            end = Offset(innerR, innerB),
-                            strokeWidth = cornerStrokePx,
-                        )
-
-                        // 四角 45° 斜切拼角微棱线，强化无酸棉纸切口立体边界
-                        val cornerColor = Color(0xFF1A1816).copy(alpha = 0.22f)
-                        drawLine(cornerColor, Offset(outerL, outerT), Offset(innerL, innerT), cornerStrokePx)
-                        drawLine(cornerColor, Offset(outerR, outerT), Offset(innerR, innerT), cornerStrokePx)
-                        drawLine(cornerColor, Offset(outerL, outerB), Offset(innerL, innerB), cornerStrokePx)
-                        drawLine(cornerColor, Offset(outerR, outerB), Offset(innerR, innerB), cornerStrokePx)
-                    }
-                },
-        )
 
         // === 层 6：内窗实拍照片 / 亚麻空画布 + 真实卡纸内窗投射影 + 防眩光博物馆光学玻璃覆膜 ===
         // 严格使用内窗孔径圆角矩形裁切，确保像素针瀑布 AGSL RenderEffect 仅在 3D 画框内窗孔径内显影，绝不向外溢出
@@ -1272,7 +931,7 @@ fun MuseumArtworkFrame(
                 )
                 .clipToBounds()
                 .clip(innerApertureShape)
-                .background(Color(0xFF010102)),
+                .background(Color(0xFFF4EFE6)),
         ) {
             if (record != null) {
                 val frameContext = LocalContext.current

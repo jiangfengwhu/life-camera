@@ -42,10 +42,10 @@ class MuseumWallLightingContractTest {
         assertTrue("必须包含低频手工抹灰云纹 trowelPlasterFbm", src.contains("trowelPlasterFbm"))
         assertTrue("必须包含高频极细矿砂颗粒 fineMineralGrit", src.contains("fineMineralGrit"))
 
-        // 4. 亮暖奶油灰泥微水泥基底（#F2ECE2 ~ #FAF7F2）与自然天窗日光漫射
-        assertTrue("必须包含 #F2ECE2 墙角奶油灰泥基底", src.contains("creamCorner"))
-        assertTrue("必须包含 #FAF7F2 受光奶油灰泥基底", src.contains("creamLit"))
-        assertTrue("必须包含自然天窗日光色温 warmDaylight", src.contains("warmDaylight"))
+        // 4. 首尔圣水洞暖香草奶油哑光画纸基底（#FBF8F1 ~ #F5EFE4）与午后窗边自然日光
+        assertTrue("必须包含 #FBF8F1 香草奶油顶部受光色 vanillaTop", src.contains("vanillaTop"))
+        assertTrue("必须包含 #F5EFE4 暖奶油底部过渡色 vanillaBot", src.contains("vanillaBot"))
+        assertTrue("必须包含午后窗边柔光 windowBloom", src.contains("windowBloom"))
 
         // 5. 照片主色漫反射严格限制 <= 0.12、0.018 TPDF 抖动与 Premultiplied Alpha 输出
         assertEquals(0.12f, MuseumMicroCementWallShader.MAX_PHOTO_BOUNCE_RATIO, 1e-6f)

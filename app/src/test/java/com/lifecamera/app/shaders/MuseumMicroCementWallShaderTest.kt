@@ -47,13 +47,9 @@ class MuseumMicroCementWallShaderTest {
         assertTrue("必须声明 uSpotlightZOffset", src.contains("uniform float uSpotlightZOffset;"))
         assertTrue("必须声明 uThermalGuard", src.contains("uniform float uThermalGuard;"))
 
-        // 3D 掠射光 dot(N, L)、Oren-Nayar 粗糙漫反射、空间粗糙度 0.76..0.95 与 Cavity AO
-        assertTrue("必须计算 3D 掠射光 dot(N, L)", src.contains("dot(N, L)"))
-        assertTrue("必须实现 Oren-Nayar 粗糙漫反射", src.contains("orenNayar"))
-        assertTrue("必须包含空间变化粗糙度 0.76..0.95", src.contains("0.76") && src.contains("0.95") && src.contains("roughness"))
-        assertTrue("必须包含局部凹腔吸光 cavityAo", src.contains("cavityAo"))
-        assertTrue("必须包含颗粒掠射微自阴影 grainShadowFactor", src.contains("grainShadowFactor"))
-        assertTrue("必须包含自然天窗暖光色温 warmDaylight", src.contains("warmDaylight"))
+        // 首尔圣水洞暖香草奶油极细哑光画纸与午后窗边柔光
+        assertTrue("必须包含香草奶油纸面色调与午后柔和漫射光", src.contains("vanillaTop") && src.contains("windowBloom"))
+        assertTrue("必须包含极细纸纤维微起伏", src.contains("cementHeight"))
 
         // 红线守卫：<= 12% 漫反射、0.018 TPDF 抖动、Premultiplied Alpha、热降级路径
         assertTrue("必须将照片漫反射比例钳位至 <= 0.12", src.contains("clamp(uPhotoBounceStrength, 0.0, 0.12)"))

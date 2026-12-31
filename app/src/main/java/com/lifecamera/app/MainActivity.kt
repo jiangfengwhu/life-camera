@@ -1228,6 +1228,25 @@ fun LifeCameraRoot() {
         }
     }
 
+    // 系统状态栏/导航栏动态明暗适配：明亮奶油首页/抽屉/详情使用深炭灰图标，进入原版暗色硬件相机时自动切换为浅色图标
+    val isDarkCameraSurfaceActive by remember(cameraMode) {
+        derivedStateOf {
+            cameraMode == CameraFormMode.PRO_FULLSCREEN ||
+                proExpandAnim.value > 0.32f ||
+                (cameraMode == CameraFormMode.PICO_PORTABLE && picoOpenAnim.value > 0.55f)
+        }
+    }
+    LaunchedEffect(isDarkCameraSurfaceActive) {
+        val activity = context as? ComponentActivity ?: return@LaunchedEffect
+        val barAppearance = EdgeToEdgeInsetsContract.resolveSystemBarAppearance(
+            isDarkGallerySurface = isDarkCameraSurfaceActive,
+        )
+        WindowInsetsControllerCompat(activity.window, activity.window.decorView).apply {
+            isAppearanceLightStatusBars = !barAppearance.useLightStatusBarIcons
+            isAppearanceLightNavigationBars = !barAppearance.useLightNavigationBarIcons
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. 博物馆展墙 ↔ 展品详情页 Shared Element Transition 共享元素物理飞跃
         val activeExhibitIndex = GalleryScalabilityContract.resolveRecordIndexById(memoryIndexMap, selectedExhibitId)

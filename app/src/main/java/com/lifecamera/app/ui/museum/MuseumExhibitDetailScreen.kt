@@ -167,8 +167,8 @@ private val MicroChromeBorder = Color(0x40DCE4F2)
 private val MicroDrawerSurface = Color(0xF014151B)
 
 /**
- * 3D 实体画框与卡纸材质映射（与首页 3D 扇形卡组及持久化偏好同源同步）：
- * 黑胡桃木 / 阳极黑曜石 / 拉丝青铜。
+ * 3D 实体相卡载体材质映射（与首页首尔圣水洞轻盈悬浮相卡同源同步）：
+ * 拍立得厚卡 / 磨砂亚克力 / 糖果搪瓷。
  */
 enum class ExhibitMatTheme(
     val key: String,
@@ -183,36 +183,36 @@ enum class ExhibitMatTheme(
 ) {
     CREAM_OAK(
         key = MemoryRecord.MAT_THEME_CREAM_OAK,
-        displayLabel = "星夜胡桃木",
-        materialLabel = "黑胡桃木",
+        displayLabel = "奶油拍立得厚卡",
+        materialLabel = "拍立得厚卡",
         frameStyle = MuseumFrameStyle.WALNUT,
-        swatchColor = Color(0xFF8C6440),
-        matTint = Color(0xFF161417),
+        swatchColor = Color(0xFFFFFDF7),
+        matTint = Color(0xFFFAF6EE),
         matWarmth = 0.08f,
-        pageTint = Color(0xFF080709),
-        ribbonColors = listOf(Color(0xFFFF6B3D), Color(0xFFFFE4A8), Color(0xFFF2A2B4)),
+        pageTint = Color(0xFFFBF8F1),
+        ribbonColors = listOf(Color(0xFFFFDF6B), Color(0xFFFF7D6B), Color(0xFFF5EFE4)),
     ),
     PURE_MINIMAL(
         key = MemoryRecord.MAT_THEME_PURE_MINIMAL,
-        displayLabel = "极简冷白卡纸",
-        materialLabel = "阳极黑曜石",
+        displayLabel = "透亮磨砂亚克力",
+        materialLabel = "磨砂亚克力",
         frameStyle = MuseumFrameStyle.MATTE_EBONY,
-        swatchColor = Color(0xFF2B2D34),
-        matTint = Color(0xFFF2F5FA),
+        swatchColor = Color(0xFFE7EFFA),
+        matTint = Color(0xFFF4F8FE),
         matWarmth = 0.0f,
-        pageTint = Color(0xFF050507),
-        ribbonColors = listOf(Color(0xFFCFE4FF), Color(0xFF7FB2E5), Color(0xFF4BE3C1)),
+        pageTint = Color(0xFFF7F9FC),
+        ribbonColors = listOf(Color(0xFF569BFF), Color(0xFFCFE4FF), Color(0xFF8BE2C3)),
     ),
     MINT_SALT(
         key = MemoryRecord.MAT_THEME_MINT_SALT,
-        displayLabel = "月光薄荷",
-        materialLabel = "拉丝青铜",
+        displayLabel = "奶油糖果搪瓷",
+        materialLabel = "糖果搪瓷",
         frameStyle = MuseumFrameStyle.BRUSHED_BRONZE,
-        swatchColor = Color(0xFFBAA68A),
-        matTint = Color(0xFF10191B),
-        matWarmth = -0.02f,
-        pageTint = Color(0xFF040809),
-        ribbonColors = listOf(Color(0xFF4BE3C1), Color(0xFFCFE4FF), Color(0xFFFFE4A8)),
+        swatchColor = Color(0xFFFFE5A3),
+        matTint = Color(0xFFFFF8E8),
+        matWarmth = 0.04f,
+        pageTint = Color(0xFFFBF8F1),
+        ribbonColors = listOf(Color(0xFFFFDF6B), Color(0xFFFFB7A5), Color(0xFF8BE2C3)),
     );
 
     companion object {
@@ -1435,7 +1435,8 @@ fun MuseumExhibitDetailScreen(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    // 照片与手账画布严格同框等比缩放，保证归一化矢量坐标 100% 精准贴合照片
+                    // 照片与手账画布严格同框等比缩放，保证归一化矢量坐标 100% 精准贴合照片，呈现首尔圣水洞大圆角实体相卡悬浮观感
+                    val frontCardShape = RoundedCornerShape(if (isLoupeZoomed) 0.dp else 18.dp)
                     Box(
                         modifier = Modifier
                             .size(width = fittedWidthDp.dp, height = fittedHeightDp.dp)
@@ -1446,7 +1447,13 @@ fun MuseumExhibitDetailScreen(
                                 scaleY = loupeScale.value * pagerMotion.scale * pullDownScale
                                 translationX = loupeOffsetX.value + pagerMotion.dampedOffsetPx
                                 translationY = loupeOffsetY.value + pullDownDismissPx.value
-                            },
+                            }
+                            .clip(frontCardShape)
+                            .border(
+                                width = if (isLoupeZoomed) 0.dp else 1.25.dp,
+                                color = if (isLoupeZoomed) Color.Transparent else XiangsuChicPalette.PureCream.copy(alpha = 0.92f),
+                                shape = frontCardShape,
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         AsyncImage(

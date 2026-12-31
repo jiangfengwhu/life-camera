@@ -1923,12 +1923,12 @@ class LifeCameraUnitTest {
     fun photoDeckEdgeRubberBandDampingAndNarrowMatProportionsStayBounded() {
         val deck = com.lifecamera.app.ui.museum.PhotoDeckPhysics
 
-        // 1. 窄卡纸留白比例契约：左右/上/下卡纸均严格收窄在 4.dp..7.dp 紧凑精致区间，照片面积占比饱满 (>= 0.72)
+        // 1. 拍立得厚卡留白比例契约：左右/顶部紧凑精致 (4..7dp)，底部微宽留白 (10..18dp)，照片面积占比饱满 (>= 0.72)
         val props = com.lifecamera.app.ui.museum.ArtworkFrameProportions
-        assertTrue("左右卡纸宽度应在 4..7dp，实际=${props.MAT_SIDE_DP}", props.MAT_SIDE_DP in 4.0f..7.0f)
-        assertTrue("顶部卡纸宽度应在 4..7dp，实际=${props.MAT_TOP_DP}", props.MAT_TOP_DP in 4.0f..7.0f)
-        assertTrue("底部卡纸宽度应在 4..7dp，实际=${props.MAT_BOTTOM_DP}", props.MAT_BOTTOM_DP in 4.0f..7.0f)
-        assertTrue("收窄卡纸后照片面积占比应 >= 0.72，实际=${props.computePhotoAreaRatio()}", props.computePhotoAreaRatio() >= 0.72f)
+        assertTrue("左右留白宽度应在 4..7dp，实际=${props.MAT_SIDE_DP}", props.MAT_SIDE_DP in 4.0f..7.0f)
+        assertTrue("顶部留白宽度应在 4..7dp，实际=${props.MAT_TOP_DP}", props.MAT_TOP_DP in 4.0f..7.0f)
+        assertTrue("底部拍立得微宽留白应在 10..18dp，实际=${props.MAT_BOTTOM_DP}", props.MAT_BOTTOM_DP in 10.0f..18.0f)
+        assertTrue("照片面积占比应 >= 0.72，实际=${props.computePhotoAreaRatio()}", props.computePhotoAreaRatio() >= 0.72f)
 
         // 2. 边界橡皮筋阻尼：首尾越界时严格阻尼且绝不越过 MAX_OVERSCROLL_SLOTS
         assertEquals(0f, deck.applyDragDelta(0f, deltaX = 300f, dragStepPx = 600f, itemCount = 1), 0.0001f)
@@ -2755,15 +2755,12 @@ class LifeCameraUnitTest {
         assertTrue("应声明 uRabbetShadowWidth", src.contains("uniform float uRabbetShadowWidth;"))
         assertTrue("应定义 AGSL half4 main(float2", src.contains("half4 main(float2"))
 
-        // 2. 45° 斜接拼角、3D 铣削截面法线、GGX 微表面高光、三种 PBR 材质、物理内槽 AO 与防色带抖动
-        assertTrue("应包含 45° 斜接拼角逻辑 miter / miterSeam", src.contains("miter") && src.contains("miterSeam"))
-        assertTrue("应包含解析 3D 铣削截面法线 profileNormal", src.contains("profileNormal"))
-        assertTrue("应包含 GGX 微表面高光 ggx / ggxSpecular", src.contains("ggx") && src.contains("ggxSpecular"))
-        assertTrue("应包含黑胡桃实木程序化 PBR walnut", src.contains("walnut"))
-        assertTrue("应包含拉丝香槟青铜 PBR brushed", src.contains("brushed"))
-        assertTrue("应包含喷砂阳极氧化黑曜石 PBR anodized", src.contains("anodized"))
-        assertTrue("应包含物理内槽环境光遮蔽 rabbetAO", src.contains("rabbetAO"))
-        assertTrue("应包含 0.018 OLED 暗部三角形抖动防色带", src.contains("0.018"))
+        // 2. 首尔圣水洞大圆角相卡 SDF、三种潮玩材质（拍立得棉纸 / 磨砂亚克力 / 糖果搪瓷）与防色带抖动
+        assertTrue("应包含圆角相卡 SDF sdRoundBox", src.contains("sdRoundBox"))
+        assertTrue("应包含拍立得厚卡材质分支", src.contains("uMaterialMode < 0.5"))
+        assertTrue("应包含磨砂亚克力菲涅尔高光材质逻辑", src.contains("fresnelBevel") && src.contains("acrylicBase"))
+        assertTrue("应包含糖果搪瓷釉面材质分支", src.contains("uMaterialMode < 1.5"))
+        assertTrue("应包含 0.018 防色带三角形抖动", src.contains("0.018"))
 
         // 3. 严格遵守 Android 13+ AGSL 红线：零 dFdx/dFdy、严格 Premultiplied Alpha
         assertFalse("AGSL 严禁 dFdx", src.contains("dFdx"))
@@ -2928,7 +2925,7 @@ class LifeCameraUnitTest {
 
         val drawerSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
         assertTrue("暗房抽屉顶沿应使用 0.5dp 冷白高光渐变", drawerSrc.contains("SheetTopRimHighlight") && drawerSrc.contains("TOP_RIM_HIGHLIGHT_DP"))
-        assertTrue("底片网格单元应叠加 0.5dp 暗房胶片框描边", drawerSrc.contains("ContactSheetFilmFrameBorder") && drawerSrc.contains("alpha = 0.08f"))
+        assertTrue("相册网格单元应升级为 14dp 大圆角奶油悬浮相卡", drawerSrc.contains("ContactSheetFilmFrameBorder") && drawerSrc.contains("RoundedCornerShape(14.dp)"))
         assertTrue("暗房日期分组与计数应启用等宽数字 tnum", drawerSrc.contains("fontFeatureSettings = \"tnum\""))
 
         // 3. 展品详情页已切换为全屏整图 iOS Paper 手账创作架构（保留 0.5.dp 细边线与 tnum 等宽数字）
@@ -2999,7 +2996,7 @@ class LifeCameraUnitTest {
         // 3. 画廊主页联调与零分配缓存契约校验（第 69 轮已全面升级为深炭灰微水泥展墙 + 顶部轨道射灯，彻底停用星空顶）
         val gallerySrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
         assertFalse("第 69 轮后画廊主页严禁再渲染 starlightHeadlinerBackground", gallerySrc.contains(".starlightHeadlinerBackground("))
-        assertTrue("第 69 轮画廊主页应接入 museumMicroCementWallBackground 并传递滑动视差", gallerySrc.contains(".museumMicroCementWallBackground(") && gallerySrc.contains("swipeOffset = smoothWallSwipeOffset"))
+        assertTrue("画廊主页应接入 museumMicroCementWallBackground 并通过绘制期延迟 provider 传递滑动视差", gallerySrc.contains(".museumMicroCementWallBackground(") && gallerySrc.contains("swipeOffsetProvider = wallSwipeOffsetProvider"))
 
         val starlightFileSrc = File("src/main/java/com/lifecamera/app/shaders/StarlightHeadlinerShader.kt").readText()
         val auraFileSrc = File("src/main/java/com/lifecamera/app/shaders/PhotoAmbientAuraShader.kt").readText()
