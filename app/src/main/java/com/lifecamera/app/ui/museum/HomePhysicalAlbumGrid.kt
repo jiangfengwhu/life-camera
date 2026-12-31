@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -264,17 +265,23 @@ internal fun HomePhysicalAlbumGrid(
         val pageOffset = (pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction
         val turnTransform = HomeAlbumGridContract.computePageTurnTransform(pageOffset)
 
-        Box(
+        BoxWithConstraints(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
+            // 收敛整页相册纵横比至 ~0.80f，使 4×4 每枚插袋保持优雅约 3:4 实体冲印相纸比例，绝不纵向拉成细长竖条
+            val targetPageAspect = 0.80f
+            val availW = maxWidth
+            val availH = maxHeight
+            val pageW = if (availW / targetPageAspect <= availH) availW else availH * targetPageAspect
+            val pageH = pageW / targetPageAspect
+
             // 实体档案相册纸页容器（3D 翻页弯曲透视 + 摄影棚桌面接触影与软投影）
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.96f)
+                    .size(width = pageW, height = pageH)
                     .graphicsLayer {
                         cameraDistance = 18f * density.density
                         transformOrigin = TransformOrigin(
@@ -327,12 +334,12 @@ internal fun HomePhysicalAlbumGrid(
                     }
                 }
 
-                // 层 2：严格 4 列 × 4 行 = 16 枚半透明磨砂 PP 塑料插袋网格（左避让活页书脊、右避让叠纸厚边）
+                // 层 2：严格 4 列 × 4 行 = 16 枚半透明磨砂 PP 塑料插袋网格（左避让活页孔与书脊压槽、右避让多层叠纸厚边）
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 24.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
+                        .padding(start = 30.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
                 ) {
                     for (row in 0 until HomeAlbumGridContract.ROWS) {
                         Row(
@@ -474,19 +481,25 @@ private fun PhysicalAlbumPocketSlot(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 3.dp, vertical = 3.5.dp)
+                    .padding(horizontal = 2.8.dp, vertical = 3.2.dp)
                     .drawBehind {
-                        // 相片印样在袋腔内的极轻实体接触影
+                        // 相片印样在微凹插袋内的实体纸厚侧壁与内接触阴影
                         drawRoundRect(
-                            color = Color(0xFF3E352A).copy(alpha = 0.18f),
-                            topLeft = Offset(0.5.dp.toPx(), 1.2.dp.toPx()),
+                            color = Color(0xFF3E352A).copy(alpha = 0.22f),
+                            topLeft = Offset(0.8.dp.toPx(), 1.4.dp.toPx()),
+                            size = size,
+                            cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                        )
+                        drawRoundRect(
+                            color = Color(0xFFDCD3C4),
+                            topLeft = Offset(0.6.dp.toPx(), 0.9.dp.toPx()),
                             size = size,
                             cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
                         )
                     }
                     .clip(RoundedCornerShape(3.dp))
                     .background(Color(0xFFFFFDF9))
-                    .padding(start = 2.5.dp, end = 2.5.dp, top = 2.5.dp, bottom = 5.5.dp),
+                    .padding(start = 3.dp, end = 3.dp, top = 3.dp, bottom = 5.5.dp),
             ) {
                 AsyncImage(
                     model = thumbRequest,
@@ -500,33 +513,22 @@ private fun PhysicalAlbumPocketSlot(
             }
         }
 
-        // 3. 顶部透明 PP 塑料插袋开口亮边与热封微缝
+        // 3. 顶部透明 PP 塑料插袋开口极克制 1px 半透明塑料折口高光唇线（彻底删除单格内硬边假白斜条）
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
-            val h = size.height
-            // 顶部插袋开口 1px 半透明塑料折光亮线
             drawLine(
                 brush = Brush.horizontalGradient(
                     colors = listOf(
                         Color.Transparent,
-                        Color.White.copy(alpha = 0.85f),
-                        Color.White.copy(alpha = 0.55f),
+                        Color.White.copy(alpha = 0.56f),
+                        Color.White.copy(alpha = 0.34f),
                         Color.Transparent,
                     ),
                 ),
-                start = Offset(4.dp.toPx(), 2.dp.toPx()),
-                end = Offset(w - 4.dp.toPx(), 2.dp.toPx()),
-                strokeWidth = 1.dp.toPx(),
+                start = Offset(4.dp.toPx(), 1.5.dp.toPx()),
+                end = Offset(w - 4.dp.toPx(), 1.5.dp.toPx()),
+                strokeWidth = 1f,
             )
-            // 塑料薄膜斜向微反光（即使在空袋状态也保留真实透明塑料袋质感）
-            if (record == null) {
-                drawLine(
-                    color = Color.White.copy(alpha = 0.28f),
-                    start = Offset(w * 0.18f, h * 0.14f),
-                    end = Offset(w * 0.84f, h * 0.82f),
-                    strokeWidth = 8.dp.toPx(),
-                )
-            }
         }
     }
 }

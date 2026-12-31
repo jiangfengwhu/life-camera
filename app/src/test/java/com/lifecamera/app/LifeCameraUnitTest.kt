@@ -918,8 +918,8 @@ class LifeCameraUnitTest {
 
         val groups = ContactSheetContract.groupByDate(photos)
         assertEquals(2, groups.size)
-        assertEquals("2 FRAMES", ContactSheetContract.formatFramesLabel(groups[0].photos.size))
-        assertEquals("1 FRAME", ContactSheetContract.formatFramesLabel(groups[1].photos.size))
+        assertEquals("2 张", ContactSheetContract.formatFramesLabel(groups[0].photos.size))
+        assertEquals("1 张", ContactSheetContract.formatFramesLabel(groups[1].photos.size))
         assertTrue(groups[0].filmEdgeHeader.contains(" · "))
 
         val imported = setOf("content://media/2")

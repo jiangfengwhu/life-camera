@@ -300,9 +300,9 @@ class GalleryNavigationRhythmContractTest {
             bottomSectionSrc.contains("contentDescription = GalleryEmptyStateContract.BOTTOM_GUIDE_A11Y_DESCRIPTION"),
         )
 
-        // 3. 验证画框下方仅保留非文字极微小稀有度光点与无障碍语义
-        assertTrue(
-            "首页画框下方可保留非文字极微小光点 PhotoRarityMicroDot",
+        // 3. 验证首页画框下方彻底零孤立悬浮小圆点，保持纯净摄影棚桌面构图
+        assertFalse(
+            "首页单卡阴影下方严禁悬挂孤立的 PhotoRarityMicroDot（稀有度仅在详情背面展示）",
             gallerySrc.contains("PhotoRarityMicroDot("),
         )
         assertTrue(

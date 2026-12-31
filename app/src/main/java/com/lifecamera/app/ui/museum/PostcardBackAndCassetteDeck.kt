@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -87,6 +88,12 @@ internal fun FrontPhotoPageCurlHint(
     modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressDrop by animateDpAsState(
+        targetValue = if (isPressed) 2.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+        label = "front_flip_keycap_drop",
+    )
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -103,88 +110,116 @@ internal fun FrontPhotoPageCurlHint(
                 indication = null,
                 onClick = onFlipToBack,
             )
-            .padding(6.dp),
+            .padding(4.dp),
         contentAlignment = Alignment.BottomEnd,
     ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .shadow(
-                    elevation = 6.dp,
-                    shape = RoundedCornerShape(topStart = 18.dp, bottomEnd = 10.dp, topEnd = 6.dp, bottomStart = 6.dp),
-                    ambientColor = XiangsuChicPalette.AiryWarmShadow.copy(alpha = 0.24f),
-                    spotColor = XiangsuChicPalette.AiryWarmShadow.copy(alpha = 0.24f),
-                )
-                .clip(RoundedCornerShape(topStart = 18.dp, bottomEnd = 10.dp, topEnd = 6.dp, bottomStart = 6.dp))
-                .background(XiangsuChicPalette.PureCream.copy(alpha = 0.94f))
-                .border(
-                    width = 0.75.dp,
-                    color = XiangsuChicPalette.CreamBorder,
-                    shape = RoundedCornerShape(topStart = 18.dp, bottomEnd = 10.dp, topEnd = 6.dp, bottomStart = 6.dp),
+        // 3D 精工阳极铝/折角物理翻面键（与背面 TP-7 机械工业键帽同源：1px 暗缝 + 立体垂直侧壁 + 顶部亮倒角 + 按压行程）
+        Canvas(modifier = Modifier.size(46.dp)) {
+            val w = size.width
+            val h = size.height
+            val dy = pressDrop.toPx()
+            val wallH = 3.dp.toPx()
+            val keyH = h - wallH
+            val r = CornerRadius(12.dp.toPx(), 12.dp.toPx())
+
+            // 1. 桌面柔和投影
+            drawRoundRect(
+                color = Color(0xFF3E3428).copy(alpha = 0.22f),
+                topLeft = Offset(1.5.dp.toPx(), 4.5.dp.toPx()),
+                size = Size(w, keyH),
+                cornerRadius = r,
+            )
+            // 2. 1px 精密暗缝外框
+            drawRoundRect(
+                color = Color(0xFF2E2923).copy(alpha = 0.42f),
+                topLeft = Offset(-0.8.dp.toPx(), -0.8.dp.toPx()),
+                size = Size(w + 1.6.dp.toPx(), h + 1.2.dp.toPx()),
+                cornerRadius = CornerRadius(12.8.dp.toPx(), 12.8.dp.toPx()),
+            )
+            // 3. 3D 垂直机加工侧壁
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFFCFC6B7), Color(0xFFB5AA98)),
                 ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val curlPath = Path().apply {
-                    moveTo(w * 0.14f, h)
-                    lineTo(w, h * 0.14f)
-                    lineTo(w, h)
-                    close()
-                }
-                drawPath(
-                    path = curlPath,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            XiangsuChicPalette.WarmCreamMid.copy(alpha = 0.92f),
-                            XiangsuChicPalette.CreamBorder.copy(alpha = 0.65f),
-                        ),
-                        start = Offset(w * 0.2f, h * 0.8f),
-                        end = Offset(w, h),
-                    ),
+                topLeft = Offset(0f, wallH),
+                size = Size(w, keyH),
+                cornerRadius = r,
+            )
+            // 4. 阳极氧化奶油铝键帽顶面（随按压下沉 dy）
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFFFCF9F2), Color(0xFFEEE6D8)),
+                ),
+                topLeft = Offset(0f, dy),
+                size = Size(w, keyH),
+                cornerRadius = r,
+            )
+            // 5. 1px 顶部亮倒角高光
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.96f), Color.Transparent),
+                ),
+                topLeft = Offset(0.5.dp.toPx(), dy + 0.5.dp.toPx()),
+                size = Size(w - 1.dp.toPx(), keyH - 1.dp.toPx()),
+                cornerRadius = r,
+                style = Stroke(width = 1.dp.toPx()),
+            )
+            // 6. 键面右下极精致实体折角微阴影暗示翻面
+            val curlPath = Path().apply {
+                moveTo(w * 0.58f, dy + keyH)
+                lineTo(w, dy + keyH * 0.58f)
+                lineTo(w, dy + keyH)
+                close()
+            }
+            drawPath(
+                path = curlPath,
+                brush = Brush.linearGradient(
+                    colors = listOf(Color(0xFFDCD2C2).copy(alpha = 0.72f), Color(0xFFC4B8A5).copy(alpha = 0.50f)),
+                    start = Offset(w * 0.62f, dy + keyH * 0.62f),
+                    end = Offset(w, dy + keyH),
+                ),
+            )
+            // 7. 激光微蚀刻翻面弧线箭头图标
+            val arcCenter = Offset(w * 0.46f, dy + keyH * 0.48f)
+            val iconR = w * 0.17f
+            drawArc(
+                color = Color(0xFF3E3830).copy(alpha = 0.86f),
+                startAngle = 190f,
+                sweepAngle = 148f,
+                useCenter = false,
+                topLeft = Offset(arcCenter.x - iconR, arcCenter.y - iconR),
+                size = Size(iconR * 2f, iconR * 2f),
+                style = Stroke(width = 1.65.dp.toPx(), cap = StrokeCap.Round),
+            )
+            val tipX = arcCenter.x + iconR * 0.84f
+            val tipY = arcCenter.y - iconR * 0.24f
+            drawLine(
+                color = Color(0xFF3E3830).copy(alpha = 0.86f),
+                start = Offset(tipX - 3.4.dp.toPx(), tipY - 0.8.dp.toPx()),
+                end = Offset(tipX, tipY),
+                strokeWidth = 1.65.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = Color(0xFF3E3830).copy(alpha = 0.86f),
+                start = Offset(tipX - 0.6.dp.toPx(), tipY - 3.6.dp.toPx()),
+                end = Offset(tipX, tipY),
+                strokeWidth = 1.65.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            // 8. 若已有信件或留声，点亮一枚沉孔珊瑚红状态微灯
+            if (hasStoryOrVoice) {
+                val ledCenter = Offset(w * 0.78f, dy + keyH * 0.26f)
+                drawCircle(
+                    color = Color(0xFF2B241E).copy(alpha = 0.35f),
+                    radius = 3.4.dp.toPx(),
+                    center = ledCenter,
                 )
-                drawLine(
-                    color = Color.White.copy(alpha = 0.85f),
-                    start = Offset(w * 0.16f, h * 0.96f),
-                    end = Offset(w * 0.96f, h * 0.16f),
-                    strokeWidth = 1.4.dp.toPx(),
-                    cap = StrokeCap.Round,
+                drawCircle(
+                    color = XiangsuChicPalette.SoftCoral,
+                    radius = 2.7.dp.toPx(),
+                    center = ledCenter,
                 )
-                val arcCenter = Offset(w * 0.40f, h * 0.42f)
-                val r = w * 0.16f
-                drawArc(
-                    color = XiangsuChicPalette.WarmGraphite.copy(alpha = 0.78f),
-                    startAngle = 195f,
-                    sweepAngle = 140f,
-                    useCenter = false,
-                    topLeft = Offset(arcCenter.x - r, arcCenter.y - r),
-                    size = Size(r * 2f, r * 2f),
-                    style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round),
-                )
-                val tipX = arcCenter.x + r * 0.82f
-                val tipY = arcCenter.y - r * 0.32f
-                drawLine(
-                    color = XiangsuChicPalette.WarmGraphite.copy(alpha = 0.78f),
-                    start = Offset(tipX - 3.dp.toPx(), tipY - 1.dp.toPx()),
-                    end = Offset(tipX, tipY),
-                    strokeWidth = 1.5.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = XiangsuChicPalette.WarmGraphite.copy(alpha = 0.78f),
-                    start = Offset(tipX - 0.5.dp.toPx(), tipY - 3.5.dp.toPx()),
-                    end = Offset(tipX, tipY),
-                    strokeWidth = 1.5.dp.toPx(),
-                    cap = StrokeCap.Round,
-                )
-                if (hasStoryOrVoice) {
-                    drawCircle(
-                        color = XiangsuChicPalette.SoftCoral,
-                        radius = 3.2.dp.toPx(),
-                        center = Offset(w * 0.74f, h * 0.74f),
-                    )
-                }
             }
         }
     }
@@ -335,51 +370,67 @@ internal fun PostcardBackSurface(
                     .padding(horizontal = 20.dp),
             )
 
-            // 主连续相纸滚动内容区：上半部无框棉纸手写区 -> 下半部无缝嵌入 TP-7 阳极铝语音模块 -> 底缘整合材质色票与极简实体图标
-            Column(
+            // 主连续相纸黄金比例排版区：按整张明信片可用高度自然分配（舒展棉纸横线书写区 + 中下嵌合「像诉 · VOICE」模块 + 底缘材质色票与 3D 机械功能键），彻底消除底部 35% 尴尬留白
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .verticalScroll(scrollState)
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .weight(1f),
             ) {
-                // 1. 相纸上半部：极简无墨压印日期/地点行 + 无边框压痕横线棉纸手写区
-                UnifiedCottonWritingArea(
-                    postmarkDate = postmarkDate,
-                    postmarkLocation = postmarkLocation,
-                    rarity = resolvedRarity,
-                    storyDraft = storyDraft,
-                    isStorySaving = isStorySaving,
-                    onStoryChanged = onStoryChanged,
-                )
+                val viewportBodyHeight = maxHeight
+                val writingMinHeight = (viewportBodyHeight - 368.dp).coerceAtLeast(144.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState)
+                        .heightIn(min = viewportBodyHeight)
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    // 1. 相纸上半部：舒展无墨压痕横线棉纸手写区（按整卡高度自然舒展，充盈 6~8 行格线）
+                    UnifiedCottonWritingArea(
+                        postmarkDate = postmarkDate,
+                        postmarkLocation = postmarkLocation,
+                        rarity = resolvedRarity,
+                        storyDraft = storyDraft,
+                        isStorySaving = isStorySaving,
+                        minWritingFieldHeight = writingMinHeight,
+                        onStoryChanged = onStoryChanged,
+                    )
 
-                // 2. 相纸下半部：无缝嵌入的 Teenage Engineering TP-7 / Braun 微型阳极铝语音录制模块
-                Tp7EmbeddedVoiceRecorder(
-                    phase = cassettePhase,
-                    reelAngleDeg = reelAngleDeg,
-                    vuBars = vuBars,
-                    elapsedMs = elapsedMs,
-                    totalDurationMs = totalDurationMs,
-                    hasVoiceMemo = hasVoiceMemo,
-                    onToggleRecord = onToggleRecord,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onReRecordOrDeleteVoice = onReRecordOrDeleteVoice,
-                )
+                    Spacer(modifier = Modifier.height(16.dp))
 
-                // 3. 相纸最底缘整合区：极简 EXIF 参数 + 3 枚实体材质色票 + 存图/分享/删除物理蚀刻图标（绝无第 3 张独立卡片）
-                UnifiedCottonBottomEdgeControls(
-                    exifSnapshot = exifSnapshot,
-                    rarity = resolvedRarity,
-                    currentMatTheme = currentMatTheme,
-                    hasDeleteAction = hasDeleteAction,
-                    isExportingToGallery = isExportingToGallery,
-                    isPreparingShare = isPreparingShare,
-                    onSelectMatTheme = onSelectMatTheme,
-                    onSaveToGallery = onSaveToGallery,
-                    onSharePhoto = onSharePhoto,
-                    onDeleteExhibit = onDeleteExhibit,
-                )
+                    // 2. 相纸中下部：无缝嵌入的「像诉 · VOICE」阳极铝微型语音录制模块
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Tp7EmbeddedVoiceRecorder(
+                            phase = cassettePhase,
+                            reelAngleDeg = reelAngleDeg,
+                            vuBars = vuBars,
+                            elapsedMs = elapsedMs,
+                            totalDurationMs = totalDurationMs,
+                            hasVoiceMemo = hasVoiceMemo,
+                            onToggleRecord = onToggleRecord,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onReRecordOrDeleteVoice = onReRecordOrDeleteVoice,
+                        )
+
+                        // 3. 相纸最底缘整合区：极简 EXIF 参数 + 3 枚 3D 材质圆片色票 + 存图/分享/删除 3D 精工机械键
+                        UnifiedCottonBottomEdgeControls(
+                            exifSnapshot = exifSnapshot,
+                            rarity = resolvedRarity,
+                            currentMatTheme = currentMatTheme,
+                            hasDeleteAction = hasDeleteAction,
+                            isExportingToGallery = isExportingToGallery,
+                            isPreparingShare = isPreparingShare,
+                            onSelectMatTheme = onSelectMatTheme,
+                            onSaveToGallery = onSaveToGallery,
+                            onSharePhoto = onSharePhoto,
+                            onDeleteExhibit = onDeleteExhibit,
+                        )
+                    }
+                }
             }
         }
     }
@@ -413,8 +464,8 @@ private fun PostcardDebossedTopAction(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressDrop by animateDpAsState(
-        targetValue = if (isPressed) 1.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.75f, stiffness = 620f),
+        targetValue = if (isPressed) 1.8.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
         label = "postcard_top_action_drop",
     )
     Box(
@@ -431,34 +482,50 @@ private fun PostcardDebossedTopAction(
             ),
         contentAlignment = Alignment.Center,
     ) {
+        // 统一 TP-7 3D 精工机械键帽语言：1px 暗缝 + 2.2dp 垂直侧壁 + 顶部 1px 亮倒角 + 真实按压行程
         Row(
             modifier = Modifier
                 .drawBehind {
-                    val r = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                    val r = CornerRadius(9.dp.toPx(), 9.dp.toPx())
                     val dy = pressDrop.toPx()
+                    val wall = 2.2.dp.toPx()
+                    // 1px 深色机械装配暗缝
                     drawRoundRect(
-                        color = Color(0xFF8B7F6E).copy(alpha = 0.25f),
-                        topLeft = Offset(0f, 1.dp.toPx()),
+                        color = Color(0xFF2E2923).copy(alpha = 0.34f),
+                        topLeft = Offset(-0.8.dp.toPx(), -0.8.dp.toPx()),
+                        size = Size(size.width + 1.6.dp.toPx(), size.height + wall + 1.4.dp.toPx()),
+                        cornerRadius = CornerRadius(9.8.dp.toPx(), 9.8.dp.toPx()),
+                    )
+                    // 3D 垂直机加工侧壁
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color(0xFFCFC5B6), Color(0xFFB7AC9A)),
+                        ),
+                        topLeft = Offset(0f, wall),
                         size = size,
                         cornerRadius = r,
                     )
+                    // 拉丝奶白阳极铝键面
                     drawRoundRect(
                         brush = Brush.verticalGradient(
-                            colors = listOf(Color(0xFFFCF8F0), Color(0xFFF1EADC)),
+                            colors = listOf(Color(0xFFFCF9F2), Color(0xFFEDE5D7)),
                         ),
                         topLeft = Offset(0f, dy),
                         size = size,
                         cornerRadius = r,
                     )
+                    // 1px 顶部亮倒角高光
                     drawRoundRect(
-                        color = Color.White.copy(alpha = 0.85f),
-                        topLeft = Offset(0f, dy),
-                        size = size,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.94f), Color.Transparent),
+                        ),
+                        topLeft = Offset(0.4.dp.toPx(), dy + 0.4.dp.toPx()),
+                        size = Size(size.width - 0.8.dp.toPx(), size.height - 0.8.dp.toPx()),
                         cornerRadius = r,
-                        style = Stroke(width = 0.8.dp.toPx()),
+                        style = Stroke(width = 0.9.dp.toPx()),
                     )
                 }
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 13.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -492,6 +559,7 @@ private fun UnifiedCottonWritingArea(
     rarity: PhotoRarity,
     storyDraft: String,
     isStorySaving: Boolean,
+    minWritingFieldHeight: androidx.compose.ui.unit.Dp = 156.dp,
     onStoryChanged: (String) -> Unit,
 ) {
     Column(
@@ -545,11 +613,11 @@ private fun UnifiedCottonWritingArea(
             )
         }
 
-        // 直接印于重磅棉纸上的无墨压痕横线手写区（无外框白卡，浑然一体）
+        // 直接印于重磅棉纸上的无墨压痕横线手写区（按整卡高度自然舒展，消除底部空白）
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 116.dp),
+                .heightIn(min = minWritingFieldHeight),
         ) {
             Canvas(modifier = Modifier.matchParentSize()) {
                 val lineSpacing = 28.dp.toPx()
@@ -786,30 +854,30 @@ private fun Tp7EmbeddedVoiceRecorder(
                                     .background(statusDotColor),
                             )
                             Text(
-                                text = "TP-7 VOICE",
+                                text = "像诉 · VOICE",
                                 style = TextStyle(
                                     fontFamily = LifeFonts.TechMono,
                                     color = Color(0xFF5A5650),
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 1.2.sp,
+                                    letterSpacing = 1.1.sp,
                                 ),
                             )
                         }
                         Text(
                             text = when (phase) {
-                                CassetteDeckPhase.RECORDING -> "REC"
-                                CassetteDeckPhase.PLAYING -> "PLAY"
-                                CassetteDeckPhase.PAUSED -> "HOLD"
-                                CassetteDeckPhase.IDLE_RECORDED -> "READY"
-                                else -> "IDLE"
+                                CassetteDeckPhase.RECORDING -> "录音"
+                                CassetteDeckPhase.PLAYING -> "播放"
+                                CassetteDeckPhase.PAUSED -> "暂停"
+                                CassetteDeckPhase.IDLE_RECORDED -> "就绪"
+                                else -> "待机"
                             },
                             style = TextStyle(
                                 fontFamily = LifeFonts.TechMono,
                                 color = if (phase == CassetteDeckPhase.RECORDING) Color(0xFFD9442A) else Color(0xFF706B63),
-                                fontSize = 9.sp,
+                                fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                letterSpacing = 0.9.sp,
+                                letterSpacing = 0.8.sp,
                             ),
                         )
                     }
@@ -1244,25 +1312,88 @@ private fun UnifiedCottonBottomEdgeControls(
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Canvas(modifier = Modifier.size(26.dp)) {
+                        // 3D 金属凹槽外环 + 对应实体材质（棉纸纤维 / 亚克力光学折光 / 奶油陶瓷釉面）立体圆片
+                        Canvas(modifier = Modifier.size(30.dp)) {
                             val r = size.minDimension * 0.5f
-                            // 凹槽外环
+                            val innerR = r - 3.6.dp.toPx()
+                            // 1. 凹槽底唇 1px 受光回弹白环
                             drawCircle(
-                                color = Color.White.copy(alpha = 0.85f),
+                                color = Color.White.copy(alpha = 0.88f),
                                 radius = r,
-                                center = Offset(center.x, center.y + 0.8.dp.toPx()),
+                                center = Offset(center.x + 0.5.dp.toPx(), center.y + 0.9.dp.toPx()),
                             )
+                            // 2. 金属沉孔凹槽深环
                             drawCircle(
-                                color = if (isSelected) Color(0xFF473F35) else Color(0xFFBDB09C),
-                                radius = r,
+                                brush = Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(0xFF3E362D).copy(alpha = if (isSelected) 0.72f else 0.36f),
+                                        Color(0xFFACA08F).copy(alpha = 0.45f),
+                                    ),
+                                    start = Offset.Zero,
+                                    end = Offset(size.width, size.height),
+                                ),
+                                radius = r - 0.6.dp.toPx(),
                                 center = center,
-                                style = Stroke(width = if (isSelected) 1.8.dp.toPx() else 1.dp.toPx()),
                             )
+                            // 3. 3D 材质实体圆片
+                            val discBrush = when (theme.frameStyle) {
+                                MuseumFrameStyle.WALNUT -> Brush.radialGradient(
+                                    colors = listOf(Color(0xFFFFFDF8), Color(0xFFF3ECE0), Color(0xFFDED3C0)),
+                                    center = Offset(center.x - innerR * 0.32f, center.y - innerR * 0.32f),
+                                    radius = innerR * 1.45f,
+                                )
+                                MuseumFrameStyle.MATTE_EBONY -> Brush.linearGradient(
+                                    colors = listOf(Color(0xFFFFFFFF), Color(0xFFDCE8F6), Color(0xFFAABBD2)),
+                                    start = Offset(center.x - innerR, center.y - innerR),
+                                    end = Offset(center.x + innerR, center.y + innerR),
+                                )
+                                MuseumFrameStyle.BRUSHED_BRONZE -> Brush.radialGradient(
+                                    colors = listOf(Color(0xFFFFFBF2), Color(0xFFF2E2CC), Color(0xFFD6BCA0)),
+                                    center = Offset(center.x - innerR * 0.38f, center.y - innerR * 0.38f),
+                                    radius = innerR * 1.38f,
+                                )
+                            }
                             drawCircle(
-                                color = theme.swatchColor,
-                                radius = r - 3.dp.toPx(),
+                                brush = discBrush,
+                                radius = innerR,
                                 center = center,
                             )
+                            // 材质微观特征高光（亚克力斜向折光条 / 陶瓷釉面点高光 / 棉纸顶棱亮弧）
+                            when (theme.frameStyle) {
+                                MuseumFrameStyle.MATTE_EBONY -> {
+                                    drawLine(
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        start = Offset(center.x - innerR * 0.48f, center.y - innerR * 0.20f),
+                                        end = Offset(center.x + innerR * 0.20f, center.y - innerR * 0.52f),
+                                        strokeWidth = 1.6.dp.toPx(),
+                                        cap = StrokeCap.Round,
+                                    )
+                                }
+                                MuseumFrameStyle.BRUSHED_BRONZE -> {
+                                    drawCircle(
+                                        color = Color.White.copy(alpha = 0.82f),
+                                        radius = innerR * 0.26f,
+                                        center = Offset(center.x - innerR * 0.34f, center.y - innerR * 0.34f),
+                                    )
+                                }
+                                MuseumFrameStyle.WALNUT -> {
+                                    drawCircle(
+                                        color = Color.White.copy(alpha = 0.65f),
+                                        radius = innerR - 0.6.dp.toPx(),
+                                        center = center,
+                                        style = Stroke(width = 0.8.dp.toPx()),
+                                    )
+                                }
+                            }
+                            // 选中态精密金属外锁环
+                            if (isSelected) {
+                                drawCircle(
+                                    color = XiangsuChicPalette.SoftCoral,
+                                    radius = r - 0.6.dp.toPx(),
+                                    center = center,
+                                    style = Stroke(width = 1.8.dp.toPx()),
+                                )
+                            }
                         }
                     }
                 }
@@ -1317,7 +1448,7 @@ private fun CottonEdgeIconAction(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val dropDp by animateDpAsState(
-        targetValue = if (isPressed) 1.2.dp else 0.dp,
+        targetValue = if (isPressed) 1.8.dp else 0.dp,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
         label = "cotton_edge_icon_drop_$kind",
     )
@@ -1336,35 +1467,52 @@ private fun CottonEdgeIconAction(
                 onClick = onClick,
             ),
     ) {
-        Canvas(modifier = Modifier.size(34.dp)) {
+        // 统一 TP-7 3D 精工机械按键：1px 深暗机械缝 + 2.4dp 实体侧壁 + 顶部 1px 亮倒角 + 按压行程
+        Canvas(modifier = Modifier.size(36.dp)) {
             val w = size.width
             val h = size.height
             val dy = dropDp.toPx()
-            val r = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+            val wall = 2.4.dp.toPx()
+            val keyH = h - wall
+            val r = CornerRadius(9.dp.toPx(), 9.dp.toPx())
+            // 1px 深色机械装配暗缝
             drawRoundRect(
-                color = Color(0xFF8C806E).copy(alpha = 0.24f),
-                topLeft = Offset(0f, 1.2.dp.toPx()),
-                size = Size(w, h),
-                cornerRadius = r,
+                color = Color(0xFF2E2923).copy(alpha = 0.34f),
+                topLeft = Offset(-0.8.dp.toPx(), -0.8.dp.toPx()),
+                size = Size(w + 1.6.dp.toPx(), h + 1.4.dp.toPx()),
+                cornerRadius = CornerRadius(9.8.dp.toPx(), 9.8.dp.toPx()),
             )
+            // 3D 垂直机加工侧壁
             drawRoundRect(
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFFFCF8F0), Color(0xFFF0E8DA)),
+                    colors = listOf(Color(0xFFCFC5B6), Color(0xFFB7AC9A)),
                 ),
-                topLeft = Offset(0f, dy),
-                size = Size(w, h - 1.dp.toPx()),
+                topLeft = Offset(0f, wall),
+                size = Size(w, keyH),
                 cornerRadius = r,
             )
+            // 奶白阳极铝键面
             drawRoundRect(
-                color = Color.White.copy(alpha = 0.88f),
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFFFCF9F2), Color(0xFFEDE5D7)),
+                ),
                 topLeft = Offset(0f, dy),
-                size = Size(w, h - 1.dp.toPx()),
+                size = Size(w, keyH),
                 cornerRadius = r,
-                style = Stroke(width = 0.8.dp.toPx()),
+            )
+            // 1px 顶部亮倒角高光
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.94f), Color.Transparent),
+                ),
+                topLeft = Offset(0.4.dp.toPx(), dy + 0.4.dp.toPx()),
+                size = Size(w - 0.8.dp.toPx(), keyH - 0.8.dp.toPx()),
+                cornerRadius = r,
+                style = Stroke(width = 0.9.dp.toPx()),
             )
 
             val cx = w * 0.5f
-            val cy = dy + (h - 1.dp.toPx()) * 0.5f
+            val cy = dy + keyH * 0.5f
             val col = tint.copy(alpha = if (enabled) 0.90f else 0.35f)
             val stroke = 1.4.dp.toPx()
             when (kind) {

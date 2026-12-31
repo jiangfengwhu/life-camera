@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -88,6 +89,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -983,16 +985,32 @@ fun DarkroomContactSheetDrawer(
                 },
         )
 
-        // 顶部下拉暗房接触印相抽屉主体（底部 28dp 圆角 + 顶部状态栏安全区 + 底部金属拖拽把手 + AGSL 0.018 消色带）
+        // 顶部下拉「选片台」抽屉主体（严格锚定顶部 y = 0、动态高度展开，彻底杜绝半展开时标题栏被顶出屏幕与照片撞击状态栏）
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .height(sheetHeightDp)
+                .layout { measurable, constraints ->
+                    val currentFraction = sheetFractionAnim.value.coerceIn(0f, ContactSheetDrawerPhysics.FULL_SHEET_FRACTION)
+                    val minMeasuredFraction = 0.28f
+                    val targetHeightPx = (screenHeightPx * maxOf(currentFraction, minMeasuredFraction))
+                        .toInt()
+                        .coerceIn(1, constraints.maxHeight.coerceAtLeast(1))
+                    val placeable = measurable.measure(
+                        constraints.copy(minHeight = targetHeightPx, maxHeight = targetHeightPx),
+                    )
+                    layout(placeable.width, placeable.height) {
+                        placeable.place(0, 0)
+                    }
+                }
                 .graphicsLayer {
-                    val currentFraction = sheetFractionAnim.value.coerceIn(0f, 1f)
-                    translationY = -((ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - currentFraction) * screenHeightPx)
-                        .coerceAtLeast(0f)
+                    val currentFraction = sheetFractionAnim.value.coerceIn(0f, ContactSheetDrawerPhysics.FULL_SHEET_FRACTION)
+                    val minMeasuredFraction = 0.28f
+                    translationY = if (currentFraction < minMeasuredFraction) {
+                        -((minMeasuredFraction - currentFraction) * screenHeightPx)
+                    } else {
+                        0f
+                    }
                 }
                 .clip(SheetBottomRoundedShape)
                 .background(SheetSurfaceBg)
@@ -1001,18 +1019,29 @@ fun DarkroomContactSheetDrawer(
                     val h = size.height.coerceAtLeast(1f)
                     ditherShader?.setFloatUniform("uResolution", w, h)
                     val r = 28.dp.toPx()
-                    val rimTopLeft = Offset(0.5.dp.toPx(), -r)
-                    val rimSize = Size(w - 1.dp.toPx(), h + r - 0.5.dp.toPx())
+                    val rimTopLeft = Offset(0.6.dp.toPx(), -r)
+                    val rimSize = Size(w - 1.2.dp.toPx(), h + r - 0.6.dp.toPx())
                     val rimCorner = CornerRadius(r, r)
-                    val rimStroke = Stroke(width = DarkroomSurfaceDitherShader.TOP_RIM_HIGHLIGHT_DP.dp.toPx())
+                    val rimStroke = Stroke(width = 1.35.dp.toPx())
+                    // 3D 阳极氧化奶油铝外框厚度与底缘磨砂亚克力折射高光
                     val rimBrush = Brush.verticalGradient(
                         colorStops = arrayOf(
                             0.00f to Color.Transparent,
-                            0.84f to SheetTopRimHighlight.copy(alpha = 0.06f),
-                            0.965f to SheetTopRimColor,
-                            1.00f to SheetTopRimHighlight.copy(alpha = 0.42f),
+                            0.80f to Color(0xFFD7CEC0).copy(alpha = 0.26f),
+                            0.955f to Color(0xFFCBBFA9).copy(alpha = 0.72f),
+                            1.00f to Color.White.copy(alpha = 0.82f),
                         ),
                         startY = 0f,
+                        endY = h,
+                    )
+                    val bottomAcrylicRefractH = 14.dp.toPx()
+                    val bottomAcrylicRefractBrush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = 0.34f),
+                            Color(0xFFE7DEC9).copy(alpha = 0.45f),
+                        ),
+                        startY = (h - bottomAcrylicRefractH).coerceAtLeast(0f),
                         endY = h,
                     )
                     // 暗房顶部哑光黑曜石金属导轨与 2400K 暗房琥珀安全灯边缘微辉（严格 <= 0.085f，零每帧分配）
@@ -1066,7 +1095,12 @@ fun DarkroomContactSheetDrawer(
                                 strokeWidth = topRailStrokePx,
                             )
                         }
-                        // 0.5.dp 冷白高光底沿（顶部下拉抽屉底部圆角掠射高光）
+                        // 底缘磨砂亚克力光学折射带与 3D 奶油铝外框倒角高光
+                        drawRect(
+                            brush = bottomAcrylicRefractBrush,
+                            topLeft = Offset(0f, (h - bottomAcrylicRefractH).coerceAtLeast(0f)),
+                            size = Size(w, bottomAcrylicRefractH),
+                        )
                         drawRoundRect(
                             brush = rimBrush,
                             topLeft = rimTopLeft,
@@ -1507,12 +1541,14 @@ private fun DarkroomDrawerHeader(
     onDragDelta: (Float) -> Unit,
     onDragSettle: (Float) -> Unit,
 ) {
-    val safeTopInsetDp = statusBarTopDp.coerceAtLeast(0f) + 10f
+    val extraCutoutDp = (statusBarTopDp - with(LocalDensity.current) { WindowInsets.statusBars.getTop(this).toDp().value })
+        .coerceAtLeast(0f)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxWidth()
+            .statusBarsPadding()
             .pointerInput(screenHeightPx) {
                 var velocityY = 0f
                 detectVerticalDragGestures(
@@ -1532,7 +1568,7 @@ private fun DarkroomDrawerHeader(
                     },
                 )
             }
-            .padding(top = safeTopInsetDp.dp, bottom = 10.dp),
+            .padding(top = (extraCutoutDp + 12f).dp, bottom = 10.dp),
     ) {
 
         Row(
@@ -2258,19 +2294,48 @@ private fun ContactSheetPhotoTile(
                     val borderStroke = Stroke(width = borderStrokePx)
                     val slotDebossBrush = Brush.linearGradient(
                         colors = listOf(
-                            Color(0xFF7B6F5F).copy(alpha = 0.42f),
-                            Color(0xFFD5CBB8).copy(alpha = 0.16f),
-                            Color.White.copy(alpha = 0.90f),
+                            Color(0xFF6B5F4E).copy(alpha = 0.56f),
+                            Color(0xFFCBC0AD).copy(alpha = 0.18f),
+                            Color.White.copy(alpha = 0.94f),
                         ),
                         start = Offset.Zero,
                         end = Offset(w, h),
                     )
-                    val innerRimStroke = Stroke(width = 1.1.dp.toPx())
+                    val topRecessShadowH = 4.2.dp.toPx()
+                    val leftRecessShadowW = 3.6.dp.toPx()
+                    val topRecessBrush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF5D5244).copy(alpha = 0.34f),
+                            Color.Transparent,
+                        ),
+                        startY = 0f,
+                        endY = topRecessShadowH,
+                    )
+                    val leftRecessBrush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xFF5D5244).copy(alpha = 0.24f),
+                            Color.Transparent,
+                        ),
+                        startX = 0f,
+                        endX = leftRecessShadowW,
+                    )
+                    val innerRimStroke = Stroke(width = 1.25.dp.toPx())
                     onDrawBehind {
                         if (cellSpec.selectedScrimAlpha > 0.001f) {
                             drawRect(color = selectedScrimColor)
                         }
-                        // 外缘凹槽光影或选中态珊瑚橘高亮框
+                        // 观片台 3D 嵌入式凹槽顶部与左侧真实内阴影
+                        drawRect(
+                            brush = topRecessBrush,
+                            topLeft = Offset.Zero,
+                            size = Size(w, topRecessShadowH),
+                        )
+                        drawRect(
+                            brush = leftRecessBrush,
+                            topLeft = Offset.Zero,
+                            size = Size(leftRecessShadowW, h),
+                        )
+                        // 外缘凹槽倒角光影或选中态珊瑚橘高亮框
                         if (isSelected || isLoupeTarget) {
                             drawRoundRect(
                                 color = tileBorderColor,
@@ -2285,8 +2350,8 @@ private fun ContactSheetPhotoTile(
                         } else {
                             drawRoundRect(
                                 brush = slotDebossBrush,
-                                topLeft = Offset(0.5f, 0.5f),
-                                size = Size((w - 1f).coerceAtLeast(0f), (h - 1f).coerceAtLeast(0f)),
+                                topLeft = Offset(0.6f, 0.6f),
+                                size = Size((w - 1.2f).coerceAtLeast(0f), (h - 1.2f).coerceAtLeast(0f)),
                                 cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
                                 style = innerRimStroke,
                             )
