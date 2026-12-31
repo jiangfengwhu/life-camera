@@ -698,7 +698,24 @@ fun MuseumArtworkFrame(
                         )
                     }
 
-                    // 首尔圣水洞轻盈悬浮画卡：彻底摒弃旧版沉重黑边木框厚度立面，保留柔和彩透环境光晕
+                    // 亚克力光学块在阴影中投射的微弱暖白折射焦散微光（Caustics Hint）
+                    if (frameStyle == MuseumFrameStyle.MATTE_EBONY) {
+                        val causticPad = 6.dp.toPx()
+                        drawRoundRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color(0xFFF3F8FF).copy(alpha = 0.22f),
+                                    Color(0xFFFFFBF2).copy(alpha = 0.09f),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(w * 0.56f, h * 0.96f),
+                                radius = w * 0.62f,
+                            ),
+                            topLeft = Offset(-causticPad, h * 0.68f),
+                            size = Size(w + causticPad * 2f, h * 0.42f),
+                            cornerRadius = CornerRadius(ArtworkFrameProportions.OUTER_CORNER_DP.dp.toPx(), ArtworkFrameProportions.OUTER_CORNER_DP.dp.toPx()),
+                        )
+                    }
 
                     // 7 级稀有度画框背后极弱环境漫反射（神器 <= 0.12 / 史诗 <= 0.15 / 传说与神话 <= 0.17，零喧宾夺主）
                     if (animatedRarityGlowAlpha > 0.005f) {
@@ -736,16 +753,7 @@ fun MuseumArtworkFrame(
             }
             .then(frameClickModifier),
     ) {
-        // === 韩系潮流悬浮立体画卡本体（22.dp 大圆角实体材质：奶油拍立得厚卡 / 磨砂亚克力磁吸块 / 糖果奶油搪瓷画卡） ===
-        val washiAccentColor = remember(record?.id) {
-            val hash = (record?.id?.hashCode() ?: 0) and 0x7FFFFFFF
-            when (hash % 4) {
-                0 -> Color(0xBAFFE27A) // 黄油黄和纸胶带
-                1 -> Color(0xB58EE8CA) // 薄荷绿和纸胶带
-                2 -> Color(0xB5FF9E8D) // 软珊瑚和纸胶带
-                else -> Color(0xB58AC0FF) // 晴空蓝和纸胶带
-            }
-        }
+        // === 真实 3D 物理级实体相卡载体（重磅棉纸拍立得厚卡 / 光学亚克力磁吸块 / 奶油陶瓷釉面浮雕框，彻底零贴纸、零平面圆点） ===
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
@@ -762,138 +770,91 @@ fun MuseumArtworkFrame(
             val outerCorner = CornerRadius(outerCornerPx, outerCornerPx)
             val framePx = outerFrameDp.toPx()
 
-            // 1. 实体材质底卡（AGSL 实时材质着色器，API < 33 安全圆角回退）
+            // 1. 实体材质底卡（AGSL 实时物理 PBR 着色器：含 3.5dp 实体厚度挤压/亚克力全内反射与真 3D 沉孔磁吸钉/陶瓷曲面法线清漆）
             if (framePbrShader != null && framePbrBrush != null) {
                 framePbrShader.setFloatUniform("uResolution", w.coerceAtLeast(2f), h.coerceAtLeast(2f))
                 framePbrShader.setFloatUniform("uFrameWidth", framePx)
                 framePbrShader.setFloatUniform("uTilt", effectiveLightX, effectiveLightY)
                 framePbrShader.setFloatUniform("uMaterialMode", frameStyle.pbrMaterialMode)
-                framePbrShader.setFloatUniform("uRabbetShadowWidth", 4.dp.toPx())
+                framePbrShader.setFloatUniform("uRabbetShadowWidth", 5.5.dp.toPx())
                 drawRoundRect(
                     brush = framePbrBrush,
                     cornerRadius = outerCorner,
                 )
             } else {
+                // API < 33 物理级高保真回退：外层 3D 厚卡底部/右侧挤压边 + 正面受光面
+                val extPx = 3.2.dp.toPx()
+                drawRoundRect(
+                    color = animatedSideWall,
+                    cornerRadius = outerCorner,
+                )
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(animatedLitFace, animatedMidFace, animatedShadeFace),
                     ),
+                    topLeft = Offset.Zero,
+                    size = Size((w - extPx).coerceAtLeast(2f), (h - extPx).coerceAtLeast(2f)),
                     cornerRadius = outerCorner,
                 )
             }
 
-            // 2. 外缘精致材质高光描边
-            val outerStrokeColor = when (frameStyle) {
-                MuseumFrameStyle.WALNUT -> Color(0xFFEAE2D5).copy(alpha = 0.88f)
-                MuseumFrameStyle.MATTE_EBONY -> Color(0xFFFFFFFF).copy(alpha = 0.92f)
-                MuseumFrameStyle.BRUSHED_BRONZE -> Color(0xFFFFFDF7).copy(alpha = 0.86f)
+            // 2. 顶部与左侧 1px 精密物理切边高光 + 右下实体微暗收口
+            val topLeftHighlightColor = when (frameStyle) {
+                MuseumFrameStyle.WALNUT -> Color(0xFFFFFFFF).copy(alpha = 0.86f)
+                MuseumFrameStyle.MATTE_EBONY -> Color(0xFFFFFFFF).copy(alpha = 0.94f)
+                MuseumFrameStyle.BRUSHED_BRONZE -> Color(0xFFFFFEF9).copy(alpha = 0.90f)
+            }
+            val bottomRightRimColor = when (frameStyle) {
+                MuseumFrameStyle.WALNUT -> Color(0xFFBEB09B).copy(alpha = 0.72f)
+                MuseumFrameStyle.MATTE_EBONY -> Color(0xFF7B8CA4).copy(alpha = 0.56f)
+                MuseumFrameStyle.BRUSHED_BRONZE -> Color(0xFFC5AB90).copy(alpha = 0.68f)
             }
             drawRoundRect(
-                color = outerStrokeColor,
+                brush = Brush.linearGradient(
+                    colors = listOf(topLeftHighlightColor, Color.Transparent, bottomRightRimColor),
+                    start = Offset(0f, 0f),
+                    end = Offset(w, h),
+                ),
                 cornerRadius = outerCorner,
-                style = Stroke(width = if (frameStyle == MuseumFrameStyle.MATTE_EBONY) 1.35.dp.toPx() else 1.0.dp.toPx()),
+                style = Stroke(width = if (frameStyle == MuseumFrameStyle.MATTE_EBONY) 1.4.dp.toPx() else 1.0.dp.toPx()),
             )
 
-            // 3. 拍立得厚卡 1.dp 精致压印内框线 / 亚克力内圈折光线 / 糖果搪瓷柔润内边
+            // 3. 照片内嵌压痕凹槽（Debossed Photo Well）：左上内凹切口影 + 右下受光回弹唇线
             val innerL = innerInsetSide.toPx()
             val innerT = innerInsetTop.toPx()
             val innerW = (w - innerInsetSide.toPx() * 2f).coerceAtLeast(1f)
             val innerH = (h - innerInsetTop.toPx() - innerInsetBottom.toPx()).coerceAtLeast(1f)
             val innerCornerPx = ArtworkFrameProportions.INNER_APERTURE_CORNER_DP.dp.toPx()
-            val debossPad = 1.dp.toPx()
+            val debossPad = 1.1.dp.toPx()
             drawRoundRect(
-                color = when (frameStyle) {
-                    MuseumFrameStyle.WALNUT -> Color(0xFFDAD1C3).copy(alpha = 0.72f)
-                    MuseumFrameStyle.MATTE_EBONY -> Color(0xFFFFFFFF).copy(alpha = 0.75f)
-                    MuseumFrameStyle.BRUSHED_BRONZE -> Color(0xFFEBC3B4).copy(alpha = 0.65f)
-                },
+                brush = Brush.linearGradient(
+                    colors = when (frameStyle) {
+                        MuseumFrameStyle.WALNUT -> listOf(
+                            Color(0xFF9C8E79).copy(alpha = 0.58f),
+                            Color(0xFFD5C8B5).copy(alpha = 0.24f),
+                            Color(0xFFFFFFFF).copy(alpha = 0.84f),
+                        )
+                        MuseumFrameStyle.MATTE_EBONY -> listOf(
+                            Color(0xFF5D708A).copy(alpha = 0.42f),
+                            Color(0xFFDCE7F5).copy(alpha = 0.28f),
+                            Color(0xFFFFFFFF).copy(alpha = 0.92f),
+                        )
+                        MuseumFrameStyle.BRUSHED_BRONZE -> listOf(
+                            Color(0xFF9B8570).copy(alpha = 0.50f),
+                            Color(0xFFE7D7C2).copy(alpha = 0.22f),
+                            Color(0xFFFFFDF8).copy(alpha = 0.88f),
+                        )
+                    },
+                    start = Offset(innerL - debossPad, innerT - debossPad),
+                    end = Offset(innerL + innerW + debossPad, innerT + innerH + debossPad),
+                ),
                 topLeft = Offset(innerL - debossPad, innerT - debossPad),
                 size = Size(innerW + debossPad * 2f, innerH + debossPad * 2f),
                 cornerRadius = CornerRadius(innerCornerPx + debossPad, innerCornerPx + debossPad),
-                style = Stroke(width = 1.dp.toPx()),
+                style = Stroke(width = 1.25.dp.toPx()),
             )
 
-            // 4. 材质专属首尔潮流实体点缀（纯几何、100% 零文字）
-            when (frameStyle) {
-                MuseumFrameStyle.WALNUT -> {
-                    // 奶油珠光拍立得厚卡：顶部边缘轻盈半透明韩系和纸胶带微装饰（纯几何零文字）
-                    val tapeW = (w * 0.19f).coerceIn(38.dp.toPx(), 58.dp.toPx())
-                    val tapeH = 12.dp.toPx()
-                    val tapeX = (w - tapeW) * 0.5f
-                    val tapeY = -tapeH * 0.36f
-                    withTransform({
-                        rotate(degrees = -2.2f, pivot = Offset(w * 0.5f, tapeY + tapeH * 0.5f))
-                    }) {
-                        drawRoundRect(
-                            color = washiAccentColor,
-                            topLeft = Offset(tapeX, tapeY),
-                            size = Size(tapeW, tapeH),
-                            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
-                        )
-                        drawRoundRect(
-                            color = Color.White.copy(alpha = 0.28f),
-                            topLeft = Offset(tapeX, tapeY),
-                            size = Size(tapeW, tapeH * 0.38f),
-                            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
-                        )
-                    }
-                }
-                MuseumFrameStyle.MATTE_EBONY -> {
-                    // 首尔磨砂清透亚克力磁吸块：四角 4 颗精细拉丝银色圆磁吸钉（Magnetic Corner Pins）
-                    val pinInset = 10.5.dp.toPx()
-                    val pinR = 3.2.dp.toPx()
-                    val pinCenters = arrayOf(
-                        Offset(pinInset, pinInset),
-                        Offset(w - pinInset, pinInset),
-                        Offset(pinInset, h - pinInset),
-                        Offset(w - pinInset, h - pinInset),
-                    )
-                    for (center in pinCenters) {
-                        // 极轻接触影
-                        drawCircle(
-                            color = Color(0xFF6B778C).copy(alpha = 0.22f),
-                            radius = pinR + 0.8.dp.toPx(),
-                            center = Offset(center.x + 0.4.dp.toPx(), center.y + 0.8.dp.toPx()),
-                        )
-                        // 拉丝银色磁吸钉主体
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(Color(0xFFFFFFFF), Color(0xFFDCE2EC), Color(0xFFB8C1D1)),
-                                center = Offset(center.x - pinR * 0.28f, center.y - pinR * 0.28f),
-                                radius = pinR * 1.4f,
-                            ),
-                            radius = pinR,
-                            center = center,
-                        )
-                        // 金属微圈边框
-                        drawCircle(
-                            color = Color(0xFF9EA8BA).copy(alpha = 0.65f),
-                            radius = pinR,
-                            center = center,
-                            style = Stroke(width = 0.6.dp.toPx()),
-                        )
-                    }
-                }
-                MuseumFrameStyle.BRUSHED_BRONZE -> {
-                    // 糖果奶油搪瓷圆角画卡：顶部丝缎糖霜反光弧带
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.46f),
-                                Color.White.copy(alpha = 0.08f),
-                                Color.Transparent,
-                            ),
-                            startY = 1.dp.toPx(),
-                            endY = innerT * 1.25f,
-                        ),
-                        topLeft = Offset(4.dp.toPx(), 1.5.dp.toPx()),
-                        size = Size((w - 8.dp.toPx()).coerceAtLeast(1f), (innerT * 1.1f).coerceAtLeast(4f)),
-                        cornerRadius = CornerRadius(outerCornerPx * 0.85f, outerCornerPx * 0.85f),
-                    )
-                }
-            }
-
-            // 5. 稀有度微光外圈（仅高级..神话生效，适配 22.dp 大圆角画卡）
+            // 4. 稀有度微光外圈（仅高级..神话生效，适配 22.dp 大圆角画卡）
             val linerWidthDp = resolvedRarity?.innerLinerWidthDp ?: 0f
             if (linerWidthDp > 0.05f && animatedRarityLinerAlpha > 0.01f) {
                 val strokePx = linerWidthDp.dp.toPx()

@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -269,7 +270,16 @@ fun MuseumGalleryScreen(
         }
     }
 
-    // 3D 立体叠放扇形照片卡组连续滑动位置状态（0f .. memories.lastIndex）
+    // 3D 立体叠放扇形照片卡组连续滑动位置状态（0f .. memories.lastIndex）与 4×4 实体相册视图切换状态
+    var viewMode by remember { mutableStateOf(HomeGalleryViewMode.SINGLE_CARD) }
+    val albumPageCount = remember(memories.size) {
+        HomeAlbumGridContract.computePageCount(memories.size)
+    }
+    val albumPagerState = rememberPagerState(
+        initialPage = HomeAlbumGridContract.computePageIndexForPhoto(safeIndex, memories.size),
+        pageCount = { albumPageCount.coerceAtLeast(1) },
+    )
+    val latestViewMode by rememberUpdatedState(viewMode)
     val scrollPosition = remember { Animatable(safeIndex.toFloat()) }
     val singleOverscrollX = remember { Animatable(0f) }
     var activeSnapJob by remember { mutableStateOf<Job?>(null) }
@@ -697,7 +707,7 @@ fun MuseumGalleryScreen(
                                 dy = totalDy,
                                 touchSlopPx = touchSlop,
                                 currentLock = lockedAxis,
-                                allowHorizontal = startedInStage,
+                                allowHorizontal = startedInStage && latestViewMode == HomeGalleryViewMode.SINGLE_CARD,
                             )
                             if (resolved != GalleryGestureLock.UNDECIDED) {
                                 lockedAxis = resolved
@@ -923,6 +933,39 @@ fun MuseumGalleryScreen(
                         .padding(top = 4.dp),
                 )
 
+                // 右上角纯图标 CNC 阳极铝 / 奶油亚克力单卡 ↔ 4×4 实体相册切换拨杆（零文字、>= 48dp 热区）
+                if (memories.isNotEmpty()) {
+                    HomeViewModeMachinedToggle(
+                        viewMode = viewMode,
+                        onToggle = {
+                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.72f)
+                            val nextMode = HomeAlbumGridContract.toggleViewMode(viewMode)
+                            if (nextMode == HomeGalleryViewMode.ALBUM_GRID_4X4) {
+                                val targetPage = HomeAlbumGridContract.computePageIndexForPhoto(
+                                    photoIndex = focusedDeckIndex,
+                                    totalPhotos = memories.size,
+                                )
+                                scope.launch {
+                                    albumPagerState.scrollToPage(targetPage)
+                                }
+                            } else {
+                                val targetPhoto = HomeAlbumGridContract.computeFirstPhotoIndexOfPage(
+                                    pageIndex = albumPagerState.currentPage,
+                                    totalPhotos = memories.size,
+                                )
+                                onCurrentIndexChange(targetPhoto)
+                                scope.launch {
+                                    scrollPosition.snapTo(targetPhoto.toFloat())
+                                }
+                            }
+                            viewMode = nextMode
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(end = 10.dp),
+                    )
+                }
+
                 if (quickReturnAnnouncement.isNotEmpty()) {
                     Box(
                         modifier = Modifier
@@ -967,6 +1010,17 @@ fun MuseumGalleryScreen(
                         onOpenDarkroom = onTriggerPullUpAlbum,
                         frameWidthDp = baseResponsiveLayout.frameWidthDp.dp,
                         enableDynamicLight = effectiveEnableGyroParallax,
+                    )
+                } else if (viewMode == HomeGalleryViewMode.ALBUM_GRID_4X4) {
+                    // 4×4（每页 16 张）实体插袋相册页模式：保留上下滑动唤起选片台与相机，左右平滑 3D 翻页
+                    HomePhysicalAlbumGrid(
+                        memories = memories,
+                        pagerState = albumPagerState,
+                        tactile = tactile,
+                        tiltXProvider = effectiveTiltXProvider,
+                        tiltYProvider = effectiveTiltYProvider,
+                        enableDynamicLight = effectiveEnableGyroParallax,
+                        onSelectExhibit = onSelectExhibit,
                     )
                 } else {
                     val centerSlot = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
@@ -1324,11 +1378,20 @@ fun MuseumGalleryScreen(
                         translationY = bottomChromeAvoidance.translationYPx + pullDownOffsetYPxProvider()
                     },
             ) {
-                if (memories.size > 1) {
-                    val activeDotIndex = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)
+                val indicatorTotalCount = if (viewMode == HomeGalleryViewMode.ALBUM_GRID_4X4) {
+                    albumPageCount
+                } else {
+                    memories.size
+                }
+                val indicatorCurrentIndex = if (viewMode == HomeGalleryViewMode.ALBUM_GRID_4X4) {
+                    albumPagerState.currentPage.coerceIn(0, (albumPageCount - 1).coerceAtLeast(0))
+                } else {
+                    scrollPosition.value.roundToInt().coerceIn(0, (memories.size - 1).coerceAtLeast(0))
+                }
+                if (indicatorTotalCount > 1) {
                     MuseumBrassDotPagination(
-                        totalCount = memories.size,
-                        currentIndex = activeDotIndex,
+                        totalCount = indicatorTotalCount,
+                        currentIndex = indicatorCurrentIndex,
                         modifier = Modifier.padding(bottom = baseResponsiveLayout.paginationToRailGapDp.dp),
                     )
                 }
@@ -1834,33 +1897,28 @@ private fun MuseumBrassDotPagination(
     }
     if (indicatorWindow.isEmpty()) return
 
-    // 韩系灵动糖果色几何胶囊指示点（软珊瑚 / 黄油黄 / 晴空蓝按页优雅流转）
-    val activeCandyColor = remember(currentIndex) {
-        when (currentIndex.mod(3)) {
-            0 -> Color(0xFFFF7D6B) // 软珊瑚橘
-            1 -> Color(0xFFFFC93C) // 黄油奶黄
-            else -> Color(0xFF569BFF) // 晴空蓝
-        }
-    }
-    val inactiveDotColor = remember { Color(0xFFD5CCBE) }
+    // 单排精密压印物理指示凹槽（彻底告别糖果彩点与上下双排堆叠）
+    val activeGrooveBase = remember { Color(0xFF5A5146) }
+    val activeGrooveHighlight = remember { Color(0xFFFFFDF8) }
+    val inactiveGrooveColor = remember { Color(0xFFC2B7A6) }
     val dotMotionSpring = remember { spring<Dp>(dampingRatio = 0.72f, stiffness = 460f) }
     val alphaMotionSpring = remember { spring<Float>(dampingRatio = 0.82f, stiffness = 420f) }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
         modifier = modifier
             .padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         for (dot in indicatorWindow) {
             key(dot.itemIndex) {
                 val animatedWidth by animateDpAsState(
-                    targetValue = (if (dot.isActive) dot.widthDp + 3f else dot.widthDp + 1f).dp,
+                    targetValue = (if (dot.isActive) dot.widthDp + 4f else dot.widthDp + 0.5f).dp,
                     animationSpec = dotMotionSpring,
                     label = "gallery_rhythm_dot_w_${dot.itemIndex}",
                 )
                 val animatedHeight by animateDpAsState(
-                    targetValue = (if (dot.isActive) dot.heightDp + 1.5f else dot.heightDp + 1f).dp,
+                    targetValue = (if (dot.isActive) 3.5f else 3.5f).dp,
                     animationSpec = dotMotionSpring,
                     label = "gallery_rhythm_dot_h_${dot.itemIndex}",
                 )
@@ -1875,16 +1933,30 @@ private fun MuseumBrassDotPagination(
                         height = animatedHeight,
                     ),
                 ) {
+                    val alpha = animatedAlpha.coerceIn(0f, 1f)
+                    val r = size.height * 0.5f
                     if (dot.isActive) {
-                        val r = size.height * 0.5f
+                        // 底部 1px 受光回弹亮边（形成真实压印凹槽感）
                         drawRoundRect(
-                            color = activeCandyColor.copy(alpha = animatedAlpha.coerceIn(0f, 1f)),
+                            color = activeGrooveHighlight.copy(alpha = 0.78f * alpha),
+                            topLeft = Offset(0f, 0.8.dp.toPx()),
+                            size = size,
+                            cornerRadius = CornerRadius(r, r),
+                        )
+                        // 主压印阳极棕铜指示滑槽
+                        drawRoundRect(
+                            color = activeGrooveBase.copy(alpha = 0.88f * alpha),
                             cornerRadius = CornerRadius(r, r),
                         )
                     } else {
                         drawCircle(
-                            color = inactiveDotColor.copy(alpha = animatedAlpha.coerceIn(0f, 1f)),
+                            color = activeGrooveHighlight.copy(alpha = 0.55f * alpha),
                             radius = size.minDimension * 0.5f,
+                            center = Offset(center.x, center.y + 0.6.dp.toPx()),
+                        )
+                        drawCircle(
+                            color = inactiveGrooveColor.copy(alpha = 0.82f * alpha),
+                            radius = size.minDimension * 0.48f,
                         )
                     }
                 }
@@ -2038,14 +2110,19 @@ private fun MuseumEmptyGalleryWallStage(
                 style = Stroke(width = hairlinePx),
             )
 
-            // 5. 顶部轻盈半透明韩系黄油黄几何和纸胶带微装饰（纯几何零文字）
-            val tapeW = 44.dp.toPx()
-            val tapeH = 12.dp.toPx()
+            // 5. 压印厚卡顶部/左侧 1px 切纸亮边（彻底摒弃和纸胶带装饰）
             drawRoundRect(
-                color = Color(0xBAFFE27A),
-                topLeft = Offset((w - tapeW) * 0.5f, -tapeH * 0.35f),
-                size = Size(tapeW, tapeH),
-                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.85f),
+                        Color.Transparent,
+                        Color(0xFFC2B5A2).copy(alpha = 0.52f),
+                    ),
+                    start = Offset.Zero,
+                    end = Offset(w, h),
+                ),
+                cornerRadius = cornerR,
+                style = Stroke(width = 1.dp.toPx()),
             )
         }
 
