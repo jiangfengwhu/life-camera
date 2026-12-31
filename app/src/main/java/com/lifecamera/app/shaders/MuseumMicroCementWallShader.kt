@@ -59,14 +59,14 @@ object MuseumMicroCementWallShader {
     /** 展墙水平滑动视差归一化上限。 */
     const val MAX_SWIPE_OFFSET: Float = 1.0f
 
-    /** API 33 以下或异常回退时的暖奶油微水泥墙角基色（#F2ECE2）。 */
-    val FALLBACK_WALL_CORNER_COLOR: Color = Color(0xFFF2ECE2)
+    /** API 33 以下或异常回退时的首尔圣水洞暖香草奶油底角基色（#F5EFE4）。 */
+    val FALLBACK_WALL_CORNER_COLOR: Color = Color(0xFFF5EFE4)
 
-    /** API 33 以下或异常回退时的暖奶油微水泥中调基色（#FAF7F2）。 */
-    val FALLBACK_WALL_MID_COLOR: Color = Color(0xFFFAF7F2)
+    /** API 33 以下或异常回退时的首尔圣水洞香草奶油中调基色（#F9F5EC）。 */
+    val FALLBACK_WALL_MID_COLOR: Color = Color(0xFFF9F5EC)
 
-    /** API 33 以下或异常回退时的顶部自然天光受光区纯奶油基色（#FFFDF9）。 */
-    val FALLBACK_WALL_LIT_COLOR: Color = Color(0xFFFFFDF9)
+    /** API 33 以下或异常回退时的首尔圣水洞午后窗边柔亮奶油基色（#FBF8F1）。 */
+    val FALLBACK_WALL_LIT_COLOR: Color = Color(0xFFFBF8F1)
 
     @Language("AGSL")
     const val SOURCE: String = """
@@ -320,136 +320,55 @@ object MuseumMicroCementWallShader {
             float3 meso = mesoAggregateAndPores(wallPx);
             float3 mineral = fineMineralGrit(wallPx);
 
-            // 强物理凹凸法线（确保掠射光真正咬住矿砂颗粒与批刀横纹，告别光滑塑料平面）
-            float bumpScale = 3.45 * roughnessGain;
-            float2 extraGritGrad = mineral.yz * (0.28 * roughnessGain) + plaster.yz * (0.14 * roughnessGain);
+            // 首尔圣水洞细腻哑光美术纸与柔光磨砂亚克力微法线（轻柔丝滑，彻底告别粗糙水泥坑洼感）
+            float bumpScale = 0.58 * roughnessGain;
+            float2 extraGritGrad = mineral.yz * (0.06 * roughnessGain) + plaster.yz * (0.03 * roughnessGain);
             float3 N = normalize(float3(
                 -dhdx * bumpScale - extraGritGrad.x,
                 -dhdy * bumpScale - extraGritGrad.y,
                 1.0
             ));
 
-            // 局部凹腔遮蔽（Cavity AO）：浅色奶油灰泥克制吸光，保持轻盈明快空气感
-            float pitDepth = meso.y;
-            float quartzSpeck = meso.z;
-            float grooveConcavity = clamp(-laplacian * 9.0, 0.0, 1.0);
-            float cavityAo = clamp(
-                1.0 - pitDepth * 0.065 - grooveConcavity * 0.075 - (1.0 - mineral.x) * 0.032,
-                0.86,
-                1.0
-            );
+            // 极细腻纸面微纤维吸收（彻底消除粗糙气孔与脏灰感）
+            float paperFiberGrain = (mineral.x - 0.5) * 0.0085 * roughnessGain;
+            float softCloud = clamp(plaster.x * 0.55 + (hC - 0.12) * 0.20, 0.0, 1.0);
 
-            // 空间变化粗糙度（Roughness 0.76..0.95）：批刀抹平高点极轻柔干性微光，凹腔柔哑吸光
-            float burnishedHigh = smoothstep(0.48, 0.84, plaster.x) * (1.0 - pitDepth) * smoothstep(0.35, 0.80, mineral.x);
-            float roughness = clamp(
-                mix(0.95, 0.76, burnishedHigh * 0.80) + pitDepth * 0.06 + grooveConcavity * 0.06,
-                0.76,
-                0.95
-            );
+            // 2. 首尔圣水洞明亮平滑香草奶油底色（#FBF8F1 -> #F5EFE4）
+            float3 vanillaTop = float3(0.9843, 0.9725, 0.9451);   // #FBF8F1
+            float3 vanillaMid = float3(0.9765, 0.9608, 0.9255);   // #F9F5EC
+            float3 vanillaBot = float3(0.9608, 0.9373, 0.8941);   // #F5EFE4
 
-            // 2. 暖奶油灰泥微水泥哑光基底色（#F2ECE2 ~ #FAF7F2 ~ #FFFDF9 圣水洞画廊奶油灰泥区间）
-            float3 creamCorner = float3(0.9451, 0.9216, 0.8824); // #F1EBE1
-            float3 creamMid    = float3(0.9647, 0.9451, 0.9059); // #F6F1E7
-            float3 creamLit    = float3(0.9922, 0.9804, 0.9569); // #FCF9F3
+            float verticalGrad = smoothstep(0.0, 1.0, uv.y);
+            float3 wallAlbedo = mix(vanillaTop, vanillaBot, verticalGrad * 0.88);
+            wallAlbedo = mix(wallAlbedo, vanillaMid, smoothstep(0.25, 0.80, softCloud) * 0.22);
+            wallAlbedo += float3(paperFiberGrain);
 
-            // 手工批刀深浅奶油云斑（柔和自然哑光色差）
-            float plasterMottle = clamp(plaster.x * 0.76 + (hC - 0.18) * 0.46, 0.0, 1.0);
-            float3 wallAlbedo = mix(creamCorner, creamLit, smoothstep(0.18, 0.84, plasterMottle));
-            wallAlbedo = mix(wallAlbedo, creamMid, 0.26);
-
-            // 柔和矿砂明暗 + 稀疏亮奶油微骨料点 + 轻微气孔影
-            float gritAlbedoContrast = (mineral.x - 0.5) * (0.020 * roughnessGain);
-            float3 quartzColor = float3(0.998, 0.994, 0.986);
-            wallAlbedo += float3(gritAlbedoContrast);
-            wallAlbedo = mix(wallAlbedo, quartzColor, quartzSpeck * 0.22);
-            wallAlbedo *= mix(1.0, 0.972, pitDepth);
-
-            // 3. 顶部 3600K 轨道射灯大角度掠射光（Grazing Light）+ Oren-Nayar 粗糙漫反射
-            float2 lampUv = float2(0.50 + tilt.x * 0.042 - swipe * 0.024, -0.06 + tilt.y * 0.014);
-            float dy = max(uv.y - lampUv.y, 0.02);
-            float beamAxisX = lampUv.x + tilt.x * dy * 0.052;
-            float dx = abs(uv.x - beamAxisX);
-
-            // 椭圆洗墙光锥：中心聚焦中央 3D 画框区域，边缘自然平滑渐隐至深炭灰墙角
+            // 3. 午后窗边柔散漫射光晕（无顶部射灯硬光锥，全屏通透温柔）
             float focusSpread = clamp(uFocusSpreadScale, 0.88, 1.22);
             float focusY = clamp(uFocusCenterY, 0.40, 0.54);
-            float coneHalfWidth = (0.21 + dy * 0.43) * focusSpread;
-            float widePenumbraWidth = (0.35 + dy * 0.66) * focusSpread;
-            float innerWash = exp(-pow(dx / max(coneHalfWidth, 0.05), 2.05));
-            float outerWash = exp(-pow(dx / max(widePenumbraWidth, 0.08), 1.75)) * 0.46;
-            float verticalFalloff = smoothstep(-0.04, 0.14, uv.y) * (1.0 - smoothstep(0.54, 1.04, uv.y) * 0.80);
-            float trackCone = clamp((innerWash * 0.76 + outerWash * 0.42) * verticalFalloff, 0.0, 1.0);
+            float2 windowCenter = float2(0.36 + tilt.x * 0.032 - swipe * 0.022, 0.24 + tilt.y * 0.020);
+            float2 windowVec = (uv - windowCenter) * float2(1.0 / (0.78 * focusSpread), 1.0 / 0.68);
+            float windowBloom = exp(-dot(windowVec, windowVec) * 1.15);
 
-            // 画框正后方椭圆聚焦洗墙光池
-            float2 focusCenter = float2(0.50 + tilt.x * 0.024 - swipe * 0.028, focusY + tilt.y * 0.016);
-            float2 focusVec = (uv - focusCenter) * float2(1.0 / (0.42 * focusSpread), 1.0 / 0.36);
-            float focusPool = exp(-dot(focusVec, focusVec) * 1.48);
+            float2 focusCenter = float2(0.50 + tilt.x * 0.024 - swipe * 0.026, focusY + tilt.y * 0.016);
+            float2 focusVec = (uv - focusCenter) * float2(1.0 / (0.58 * focusSpread), 1.0 / 0.52);
+            float focusPool = exp(-dot(focusVec, focusVec) * 1.12);
 
-            // 极轻微顶部空气柔和漫射
-            float2 airVec = (uv - float2(0.50 + tilt.x * 0.028, 0.09)) * float2(1.22, 1.55);
-            float topAirDiffusion = exp(-dot(airVec, airVec) * 2.35) * 0.14;
+            float3 lightDir = normalize(float3(-0.22 + tilt.x * 0.16, -0.35 + tilt.y * 0.12, 0.90));
+            float ndotl = clamp(dot(N, lightDir), 0.0, 1.0);
+            float softPaperLit = 0.975 + 0.025 * ndotl;
 
-            // 构建从顶部轨道射灯（位于墙面正上方略偏前 zLight 处）斜射而下的真实 3D 入射光向量 L
-            float3 lightPos3D = float3(
-                (lampUv.x - 0.5) * aspect + tilt.x * 0.24,
-                lampUv.y - 0.14 + tilt.y * 0.12,
-                zLight
-            );
-            float3 fragPos3D = float3((uv.x - 0.5) * aspect, uv.y, 0.0);
-            float3 L = normalize(lightPos3D - fragPos3D);
-            float3 V = normalize(float3(tilt.x * 0.14, tilt.y * 0.10, 1.0));
-            float3 H = normalize(L + V);
+            float3 warmAfternoonSun = float3(1.000, 0.992, 0.968);
+            float3 litWall = wallAlbedo * softPaperLit + warmAfternoonSun * ((windowBloom * 0.018 + focusPool * 0.012) * spotGain);
 
-            // Oren-Nayar 粗糙漫反射（能量守恒、真实矿物哑光回落）
-            float sigma2 = roughness * roughness;
-            float onA = 1.0 - 0.5 * (sigma2 / (sigma2 + 0.33));
-            float onB = 0.45 * (sigma2 / (sigma2 + 0.09));
-            float NdotL = clamp(dot(N, L), 0.0, 1.0);
-            float NdotV = clamp(dot(N, V), 0.0, 1.0);
-            float NdotH = clamp(dot(N, H), 0.0, 1.0);
-            float flatNdotL = clamp(L.z, 0.05, 1.0);
-
-            float onS = dot(L, V) - NdotL * NdotV;
-            float onT = mix(1.0, max(NdotL, NdotV), step(0.0, onS));
-            float orenNayar = NdotL * (onA + onB * onS / max(onT, 0.001));
-
-            // 掠射光颗粒立体咬合（Grazing Relief）：
-            // 向光颗粒顶面（NdotL > flatNdotL）捕获 3600K 微暖光；背光底面（NdotL < flatNdotL）形成极微颗粒自阴影
-            float grazingDelta = (NdotL - flatNdotL) / max(flatNdotL, 0.18);
-            float microLitCrest = clamp(grazingDelta, 0.0, 1.25);
-            float microSelfShadow = clamp(-grazingDelta, 0.0, 1.0);
-            float grainShadowFactor = 1.0 - microSelfShadow * (0.10 * roughnessGain);
-
-            // 批刀抹平高点的极轻柔干性灰泥微光
-            float specExp = mix(7.0, 18.0, (0.95 - roughness) / 0.19);
-            float dryMineralSheen = pow(max(NdotH, 0.0001), specExp)
-                * (0.008 + 0.014 * burnishedHigh)
-                * (1.0 - pitDepth * 0.65)
-                * (0.65 + 0.35 * mineral.x);
-
-            // 柔和自然天光暖白漫射
-            float3 warmDaylight = float3(1.000, 0.986, 0.954);
-            float spotlightEnergy = clamp((trackCone * 0.68 + focusPool * 0.46 + topAirDiffusion) * spotGain, 0.0, 1.15);
-
-            // 暖奶油灰泥自然受光层次（通透明亮，墙角极轻柔和收边）
-            float cornerVignette = 1.0 - smoothstep(0.52, 1.26, length((uv - float2(0.50, 0.46)) * float2(1.10, 1.04))) * 0.048;
-            float ambientTerm = 0.948 * cornerVignette * cavityAo;
-            float directDiffuse = spotlightEnergy * (0.036 + 0.062 * orenNayar) * cavityAo * grainShadowFactor;
-
-            float3 litWall = wallAlbedo * clamp(ambientTerm + directDiffuse, 0.88, 1.03);
-            // 柔和掠射天光咬住批刀横纹与细砂顶面
-            float grazingHighlight = spotlightEnergy * (0.010 * orenNayar + 0.020 * microLitCrest * (0.55 + 0.45 * mineral.x) + dryMineralSheen) * cavityAo;
-            litWall += warmDaylight * grazingHighlight;
-
-            // 4. 照片主色墙面自然漫反射（严格 <= 12%，浅奶油墙面上呈通透柔粉彩反光、绝不脏灰）
+            // 4. 照片主色午后柔彩氛围光晕（严格 <= 12%，随照片主色呈现通透韩系粉彩呼吸感）
             float bounceStrength = clamp(uPhotoBounceStrength, 0.0, 0.12);
             if (bounceStrength > 0.0005) {
-                float2 bounceCenter = float2(0.50 - swipe * 0.036 + tilt.x * 0.018, focusY + 0.03 + tilt.y * 0.014);
-                float2 bounceVec = (uv - bounceCenter) * float2(1.0 / (0.44 * focusSpread), 1.0 / 0.34);
-                float bounceEnvelope = exp(-dot(bounceVec, bounceVec) * 1.55);
-                float wallBounceMask = bounceEnvelope * (0.45 + 0.55 * clamp(focusPool + trackCone * 0.5, 0.0, 1.0));
-                float3 safePhotoTint = clamp(uPhotoTintColor, 0.0, 1.0);
-                litWall = mix(litWall, safePhotoTint, bounceStrength * wallBounceMask);
+                float2 bounceCenter = float2(0.50 - swipe * 0.036 + tilt.x * 0.018, focusY + 0.02 + tilt.y * 0.014);
+                float2 bounceVec = (uv - bounceCenter) * float2(1.0 / (0.56 * focusSpread), 1.0 / 0.46);
+                float bounceEnvelope = exp(-dot(bounceVec, bounceVec) * 1.18);
+                float3 safePhotoTint = mix(float3(0.995, 0.985, 0.965), clamp(uPhotoTintColor, 0.0, 1.0), 0.85);
+                litWall = mix(litWall, safePhotoTint, bounceStrength * bounceEnvelope);
             }
 
             // 5. 下拉暗房 / 上滑相机时的柔和轻度压暗

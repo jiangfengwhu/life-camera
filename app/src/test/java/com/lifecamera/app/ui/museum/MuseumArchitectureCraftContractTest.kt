@@ -246,16 +246,15 @@ class MuseumArchitectureCraftContractTest {
         val frameSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
         val wallShaderSrc = MuseumMicroCementWallShader.SOURCE
 
-        // 1. 建筑工艺精雕接入校验
-        assertTrue(
-            "MuseumGalleryScreen 必须挂载 MuseumTopTrackLampApertureOverlay",
-            gallerySrc.contains("MuseumTopTrackLampApertureOverlay(") &&
-                gallerySrc.contains("MuseumArchitectureCraftContract.computeTrackLampApertureSpec("),
+        // 1. 首尔圣水洞轻盈重构：首页彻底移除旧版美术馆顶部轨道射灯调用（仅保留私有定义无任何挂载点）
+        assertEquals(
+            "MuseumGalleryScreen 首页已彻底移除旧版顶部轨道射灯挂载调用",
+            gallerySrc.indexOf("MuseumTopTrackLampApertureOverlay("),
+            gallerySrc.lastIndexOf("MuseumTopTrackLampApertureOverlay("),
         )
         assertTrue(
-            "顶部建筑射灯轨道必须使用 drawWithCache 零每帧分配",
-            gallerySrc.contains("private fun MuseumTopTrackLampApertureOverlay") &&
-                gallerySrc.contains(".drawWithCache {"),
+            "MuseumGalleryScreen 仍保持 drawWithCache 零每帧分配规范",
+            gallerySrc.contains(".drawWithCache {"),
         )
         assertTrue(
             "MuseumArtworkFrame 必须接入侧卡深度投影衰减",

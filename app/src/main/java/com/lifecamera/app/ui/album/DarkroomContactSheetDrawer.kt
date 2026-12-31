@@ -362,44 +362,45 @@ object DarkroomCopyContract {
     )
 }
 
-private val SheetSurfaceBg = Color(0xFFFAF7F2)
-private val SheetTopRimHighlight = Color(0xFFFFFDF9)
-private val SheetTopRimColor = Color(0xFFE5DFD5).copy(alpha = 0.85f)
-private val SheetHairline = Color(0xFFE5DFD5)
+private val SheetSurfaceBg = Color(0xFFFFFDF9)
+private val SheetTopRimHighlight = Color(0xFFFFFFFF)
+private val SheetTopRimColor = Color(0xFFE7DFD3).copy(alpha = 0.88f)
+private val SheetHairline = Color(0xFFE8E0D4)
 private val SheetTitleInk = Color(0xFF1F1D1B)
 private val SheetMutedInk = Color(0xFF6B655D)
-private val SheetChipBg = Color(0xFFF2ECE2)
-private val SheetChipActiveBg = Color(0xFF1F1D1B)
+private val SheetChipBg = Color(0xFFF5EFE4)
+private val SheetChipActiveBg = Color(0xFFFFDF6B)
+private val SheetChipActiveBorder = Color(0xFFEBC646)
 private val SheetGlassCardBg = Color(0xFFFFFDF9)
-private val SheetGlassCardRim = Color(0xFFE5DFD5).copy(alpha = 0.88f)
-private val ContactSheetFilmFrameBorder = Color(0xFF1F1D1B).copy(alpha = 0.08f)
-private val ContactSheetTileSlotBg = Color(0xFFEEE8DE)
-private val ContactSheetTileShape = RoundedCornerShape(4.dp)
+private val SheetGlassCardRim = Color(0xFFE7DFD3).copy(alpha = 0.90f)
+private val ContactSheetFilmFrameBorder = Color(0xFFFFFDF9).copy(alpha = 0.88f)
+private val ContactSheetTileSlotBg = Color(0xFFF3ECE1)
+private val ContactSheetTileShape = RoundedCornerShape(14.dp)
 private val SheetBottomRoundedShape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
 private val PillShape = RoundedCornerShape(999.dp)
-private val GlassCardShape = RoundedCornerShape(20.dp)
+private val GlassCardShape = RoundedCornerShape(22.dp)
 private val BucketChipSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 460f)
 private val BucketColorSpring = spring<Color>(dampingRatio = 0.86f, stiffness = 440f)
-private val BatchSelectionGold = Color(0xFFFF7E6B)
+private val BatchSelectionGold = Color(0xFFFF7D6B)
 private val BatchSelectionBadgeInk = Color(0xFFFFFDF9)
 private val BatchFloatingCapsuleBg = Color(0xFFFFFDF9).copy(alpha = 0.96f)
-private val BatchFloatingCapsuleRim = Color(0xFFFF7E6B).copy(alpha = 0.44f)
+private val BatchFloatingCapsuleRim = Color(0xFFFF7D6B).copy(alpha = 0.44f)
 private val BatchProgressTrackBg = Color(0xFFEAE3D8)
 private val BatchSelectionSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 460f)
 private val DateScrubberSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 480f)
 private val DateScrubberThumbIdleColor = Color(0xFF8C857C).copy(alpha = 0.72f)
-private val DateScrubberThumbActiveColor = Color(0xFFFF7E6B)
+private val DateScrubberThumbActiveColor = Color(0xFFFF7D6B)
 private val DateScrubberCapsuleBg = Color(0xFFFFFDF9).copy(alpha = 0.96f)
-private val DateScrubberCapsuleRim = Color(0xFFFF7E6B).copy(alpha = 0.48f)
+private val DateScrubberCapsuleRim = Color(0xFFFF7D6B).copy(alpha = 0.48f)
 private val LoupePeekSpring = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = Spring.StiffnessMediumLow,
 )
-private val LoupePreviewShape = RoundedCornerShape(10.dp)
-private val LoupeScrimBaseColor = Color(DarkroomLoupePeekContract.LOUPE_SCRIM_SURFACE_ARGB)
-private val LoupeFrameBorderColor = Color(0xFFFF7E6B).copy(alpha = 0.60f)
-private val LoupeActionCapsuleBg = Color(0xFF1F1D1B).copy(alpha = 0.94f)
-private val LoupeActionCapsuleRim = Color(0xFFFFE066).copy(alpha = 0.56f)
+private val LoupePreviewShape = RoundedCornerShape(20.dp)
+private val LoupeScrimBaseColor = Color(0xFFFBF8F1)
+private val LoupeFrameBorderColor = Color(0xFFFFFDF9).copy(alpha = 0.92f)
+private val LoupeActionCapsuleBg = Color(0xFFFF7D6B)
+private val LoupeActionCapsuleRim = Color(0xFFFFFDF9).copy(alpha = 0.65f)
 
 private fun selectionIdOf(photo: LocalAlbumPhoto): String =
     if (photo.mediaId > 0L) photo.mediaId.toString() else photo.contentUri
@@ -1723,17 +1724,17 @@ private fun DarkroomAlbumBucketBar(
                 label = "bucket_bg_${bucket.id}",
             )
             val borderCol by animateColorAsState(
-                targetValue = if (active) SheetChipActiveBg else SheetHairline,
+                targetValue = if (active) SheetChipActiveBorder else SheetHairline,
                 animationSpec = BucketColorSpring,
                 label = "bucket_border_${bucket.id}",
             )
             val textCol by animateColorAsState(
-                targetValue = if (active) Color(0xFFFFFDF9) else SheetMutedInk,
+                targetValue = if (active) SheetTitleInk else SheetMutedInk,
                 animationSpec = BucketColorSpring,
                 label = "bucket_text_${bucket.id}",
             )
             val countCol by animateColorAsState(
-                targetValue = if (active) Color(0xFFFFE066) else SheetMutedInk,
+                targetValue = if (active) Color(0xFFD95341) else SheetMutedInk,
                 animationSpec = BucketColorSpring,
                 label = "bucket_count_${bucket.id}",
             )
@@ -1852,7 +1853,7 @@ private fun DarkroomPartialAccessBanner(
 }
 
 /**
- * 极简暗房胶片光轨把手视觉组件（`36.dp × 3.dp` 微亮胶囊 + 左右各 2 颗极微弱胶片齿孔点）。
+ * 首尔圣水洞轻盈奶油胶囊把手视觉组件（暖灰奶油圆润胶囊 + 左右各 2 颗马卡龙装饰微点）。
  */
 @Composable
 fun DarkroomFilmRailHandleVisual(
@@ -1863,37 +1864,36 @@ fun DarkroomFilmRailHandleVisual(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier,
     ) {
-        // 左侧 2 颗极微弱胶片齿孔点
+        // 左侧 2 颗柔和韩系马卡龙微点
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            SprocketMicroDot(alpha = 0.24f)
-            SprocketMicroDot(alpha = 0.40f)
+            SprocketMicroDot(color = Color(0xFFFF7D6B), alpha = 0.55f)
+            SprocketMicroDot(color = Color(0xFFFFDF6B), alpha = 0.85f)
         }
 
-        // 中央 36.dp × 3.dp 微亮胶囊光轨
-        Canvas(modifier = Modifier.size(width = 36.dp, height = 3.dp)) {
+        // 中央 38.dp × 4.dp 温润奶油灰胶囊把手
+        Canvas(modifier = Modifier.size(width = 38.dp, height = 4.dp)) {
             val r = size.height * 0.5f
             drawRoundRect(
-                color = Color(0xFFD6DCE8).copy(alpha = 0.44f),
+                color = Color(0xFFCBBFB0).copy(alpha = 0.78f),
                 cornerRadius = CornerRadius(r, r),
             )
         }
 
-        // 右侧 2 颗极微弱胶片齿孔点
+        // 右侧 2 颗柔和韩系马卡龙微点
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            SprocketMicroDot(alpha = 0.40f)
-            SprocketMicroDot(alpha = 0.24f)
+            SprocketMicroDot(color = Color(0xFF569BFF), alpha = 0.60f)
+            SprocketMicroDot(color = Color(0xFF8BE2C3), alpha = 0.75f)
         }
     }
 }
 
 @Composable
-private fun SprocketMicroDot(alpha: Float) {
-    Canvas(modifier = Modifier.size(width = 3.dp, height = 2.dp)) {
-        val r = size.height * 0.5f
-        drawRoundRect(
-            color = Color(0xFF9EA6BA).copy(alpha = alpha),
-            cornerRadius = CornerRadius(r, r),
-        )
+private fun SprocketMicroDot(
+    color: Color = Color(0xFFCBBFB0),
+    alpha: Float,
+) {
+    Canvas(modifier = Modifier.size(width = 4.dp, height = 4.dp)) {
+        drawCircle(color = color.copy(alpha = alpha))
     }
 }
 
@@ -2133,62 +2133,25 @@ private fun ContactSheetPhotoTile(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        // 接触印相底片格物理微凹槽位接触 AO 压影、极细 0.5dp 哑光金属边框与暖金精密四角短角标（drawWithCache 零每帧分配）
+        // 轻盈圆角悬浮相片卡片：柔和奶油内亮边 + 选中态珊瑚橘细框（drawWithCache 零每帧分配）
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithCache {
                     val w = size.width.coerceAtLeast(1f)
                     val h = size.height.coerceAtLeast(1f)
-                    val aoInsetPx = cellSpec.recessAoInsetDp.dp.toPx().coerceAtMost(size.minDimension * 0.25f)
-                    val aoColor = Color(0xFF3E3830).copy(alpha = cellSpec.recessAoDepthAlpha * 0.42f)
-                    val topAoBrush = Brush.verticalGradient(
-                        colors = listOf(aoColor, Color.Transparent),
-                        startY = 0f,
-                        endY = aoInsetPx,
-                    )
-                    val bottomAoBrush = Brush.verticalGradient(
-                        colors = listOf(Color.Transparent, aoColor.copy(alpha = cellSpec.recessAoDepthAlpha * 0.72f)),
-                        startY = (h - aoInsetPx).coerceAtLeast(0f),
-                        endY = h,
-                    )
-                    val leftAoBrush = Brush.horizontalGradient(
-                        colors = listOf(aoColor.copy(alpha = cellSpec.recessAoDepthAlpha * 0.78f), Color.Transparent),
-                        startX = 0f,
-                        endX = aoInsetPx,
-                    )
-                    val rightAoBrush = Brush.horizontalGradient(
-                        colors = listOf(Color.Transparent, aoColor.copy(alpha = cellSpec.recessAoDepthAlpha * 0.78f)),
-                        startX = (w - aoInsetPx).coerceAtLeast(0f),
-                        endX = w,
-                    )
-                    val selectedScrimColor = Color(0xFF1F1D1B).copy(alpha = cellSpec.selectedScrimAlpha * 0.55f)
-                    val borderStrokePx = tileBorderWidthDp.toPx().coerceAtLeast(0.5f)
-                    val cornerRadiusPx = 4.dp.toPx()
+                    val selectedScrimColor = Color(0xFFFFFDF9).copy(alpha = cellSpec.selectedScrimAlpha * 0.28f)
+                    val borderStrokePx = (tileBorderWidthDp.toPx() * if (isSelected || isLoupeTarget) 1.35f else 1.2f)
+                        .coerceAtLeast(1.0f)
+                    val cornerRadiusPx = 14.dp.toPx()
                     val borderStroke = Stroke(width = borderStrokePx)
-                    val bracketAlpha = cellSpec.goldCornerBracketAlpha
-                    val bracketColor = BatchSelectionGold.copy(alpha = bracketAlpha)
-                    val bracketLenPx = cellSpec.goldCornerBracketLengthDp.dp.toPx()
-                    val bracketStrokePx = cellSpec.goldCornerBracketStrokeDp.dp.toPx()
-                    val bracketInsetPx = 1.25.dp.toPx()
+                    val innerSubtleRim = Color(0xFF8C7B68).copy(alpha = 0.10f)
+                    val innerRimStroke = Stroke(width = 0.75.dp.toPx())
                     onDrawBehind {
                         if (cellSpec.selectedScrimAlpha > 0.001f) {
                             drawRect(color = selectedScrimColor)
                         }
-                        // 四边物理微凹槽位接触 AO 压影
-                        drawRect(brush = topAoBrush, topLeft = Offset.Zero, size = Size(w, aoInsetPx))
-                        drawRect(
-                            brush = bottomAoBrush,
-                            topLeft = Offset(0f, (h - aoInsetPx).coerceAtLeast(0f)),
-                            size = Size(w, aoInsetPx),
-                        )
-                        drawRect(brush = leftAoBrush, topLeft = Offset.Zero, size = Size(aoInsetPx, h))
-                        drawRect(
-                            brush = rightAoBrush,
-                            topLeft = Offset((w - aoInsetPx).coerceAtLeast(0f), 0f),
-                            size = Size(aoInsetPx, h),
-                        )
-                        // 极细 0.5dp 哑光金属边框高光
+                        // 外缘清爽奶油白细框 / 选中态珊瑚橘高亮框
                         drawRoundRect(
                             color = tileBorderColor,
                             topLeft = Offset(borderStrokePx * 0.5f, borderStrokePx * 0.5f),
@@ -2199,24 +2162,15 @@ private fun ContactSheetPhotoTile(
                             cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
                             style = borderStroke,
                         )
-                        // 选中态或放大镜聚焦态四角精密暖金短角标
-                        if (bracketAlpha > 0.01f) {
-                            val l = bracketInsetPx
-                            val t = bracketInsetPx
-                            val rEdge = w - bracketInsetPx
-                            val bEdge = h - bracketInsetPx
-                            // 左上角
-                            drawLine(bracketColor, Offset(l, t), Offset(l + bracketLenPx, t), bracketStrokePx)
-                            drawLine(bracketColor, Offset(l, t), Offset(l, t + bracketLenPx), bracketStrokePx)
-                            // 右上角
-                            drawLine(bracketColor, Offset(rEdge, t), Offset(rEdge - bracketLenPx, t), bracketStrokePx)
-                            drawLine(bracketColor, Offset(rEdge, t), Offset(rEdge, t + bracketLenPx), bracketStrokePx)
-                            // 左下角
-                            drawLine(bracketColor, Offset(l, bEdge), Offset(l + bracketLenPx, bEdge), bracketStrokePx)
-                            drawLine(bracketColor, Offset(l, bEdge), Offset(l, bEdge - bracketLenPx), bracketStrokePx)
-                            // 右下角
-                            drawLine(bracketColor, Offset(rEdge, bEdge), Offset(rEdge - bracketLenPx, bEdge), bracketStrokePx)
-                            drawLine(bracketColor, Offset(rEdge, bEdge), Offset(rEdge, bEdge - bracketLenPx), bracketStrokePx)
+                        // 未选中态极轻盈日光边缘轮廓
+                        if (!isSelected && !isLoupeTarget) {
+                            drawRoundRect(
+                                color = innerSubtleRim,
+                                topLeft = Offset(0.5f, 0.5f),
+                                size = Size((w - 1f).coerceAtLeast(0f), (h - 1f).coerceAtLeast(0f)),
+                                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                                style = innerRimStroke,
+                            )
                         }
                     }
                 },
@@ -3173,7 +3127,7 @@ private fun DarkroomLoupePeekOverlay(
                     alpha = p
                 },
         ) {
-            // 未裁切原比例高清暗房检片框（0.5.dp 暖金微描边 + 深邃投影）
+            // 未裁切原比例高清悬浮奶油预览卡（大圆角 + 轻盈暖日光投影）
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -3182,15 +3136,15 @@ private fun DarkroomLoupePeekOverlay(
                         height = bounds.heightDp.dp,
                     )
                     .shadow(
-                        elevation = 28.dp,
+                        elevation = 20.dp,
                         shape = LoupePreviewShape,
-                        ambientColor = Color.Black,
-                        spotColor = Color.Black,
+                        ambientColor = Color(0xFF9A8B7A).copy(alpha = 0.24f),
+                        spotColor = Color(0xFF9A8B7A).copy(alpha = 0.26f),
                     )
                     .clip(LoupePreviewShape)
-                    .background(Color(0xFF0A0B0E))
+                    .background(Color(0xFFFFFDF9))
                     .pointerInput(activeState.photoId) {
-                        detectTapGestures { /* 轻点底片本体不误关检片浮层 */ }
+                        detectTapGestures { /* 轻点照片本体不误关检片浮层 */ }
                     },
             ) {
                 AsyncImage(
@@ -3203,7 +3157,7 @@ private fun DarkroomLoupePeekOverlay(
                     modifier = Modifier
                         .fillMaxSize()
                         .border(
-                            width = DarkroomLoupePeekContract.LOUPE_FRAME_BORDER_DP.dp,
+                            width = 1.5.dp,
                             color = LoupeFrameBorderColor,
                             shape = LoupePreviewShape,
                         ),
@@ -3214,7 +3168,7 @@ private fun DarkroomLoupePeekOverlay(
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
                     text = captionText,
-                    color = ContrastTypographyContract.GalleryTextSecondary,
+                    color = SheetMutedInk,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -3231,7 +3185,7 @@ private fun DarkroomLoupePeekOverlay(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 唯一极简动作微胶囊「选入画廊」（>= 48.dp 触控热区、WCAG AAA 对比度）
+            // 唯一极简动作微胶囊「选入画廊」（>= 48.dp 触控热区、鲜明珊瑚橘点缀）
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -3260,12 +3214,12 @@ private fun DarkroomLoupePeekOverlay(
                     modifier = Modifier
                         .clip(PillShape)
                         .background(LoupeActionCapsuleBg)
-                        .border(0.75.dp, LoupeActionCapsuleRim, PillShape)
-                        .padding(horizontal = 24.dp, vertical = 11.dp),
+                        .border(1.dp, LoupeActionCapsuleRim, PillShape)
+                        .padding(horizontal = 26.dp, vertical = 12.dp),
                 ) {
                     Text(
                         text = DarkroomLoupePeekContract.LOUPE_SELECT_ACTION_LABEL,
-                        color = ContrastTypographyContract.GalleryTextPrimary,
+                        color = Color(0xFFFFFDF9),
                         style = TextStyle(
                             fontFamily = LifeFonts.ModernSans,
                             fontWeight = FontWeight.SemiBold,

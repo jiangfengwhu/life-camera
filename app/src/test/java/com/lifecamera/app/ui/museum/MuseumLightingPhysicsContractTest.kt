@@ -271,7 +271,7 @@ class MuseumLightingPhysicsContractTest {
         assertTrue("MuseumArtworkFrame 必须保留 .clipToBounds() 硬件裁切红线", frameSource.contains(".clipToBounds()"))
         assertTrue("MuseumArtworkFrame 必须保留 graphicsLayer clip = true", frameSource.contains("clip = true"))
         assertTrue("MuseumArtworkFrame 必须保留 shape = RectangleShape", frameSource.contains("shape = RectangleShape"))
-        assertTrue("MuseumArtworkFrame 必须保留 #010102 黑曜石基底", frameSource.contains("Color(0xFF010102)"))
+        assertTrue("MuseumArtworkFrame 必须采用轻盈奶油基底 Color(0xFFFFFDF9)", frameSource.contains("Color(0xFFFFFDF9)"))
         assertTrue("MuseumArtworkFrame 必须使用 drawWithCache 零分配绘制 45° 卡纸芯层", frameSource.contains(".drawWithCache"))
         assertTrue("MuseumArtworkFrame 必须提供 cardRotationYDeg 可选参数", frameSource.contains("cardRotationYDeg: Float = 0f"))
         assertTrue("MuseumArtworkFrame 必须提供 enableDynamicLight 可选参数", frameSource.contains("enableDynamicLight: Boolean = true"))

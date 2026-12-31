@@ -72,33 +72,33 @@ object PicoAnodizedChassisShader {
             float2 uv = float2(fragCoord.x / res.x, clamp(localY / bodyH, 0.0, 1.0));
             float2 tilt = clamp(float2(uTiltX, uTiltY), float2(-1.0, -1.0), float2(1.0, 1.0));
 
-            // 1. 韩系精致银白/奶油喷砂基底（#FAF7F2 -> #F2EDE4 -> #E5DFD4）与缎面弧面光影衰减
-            float3 creamCore   = float3(0.957, 0.941, 0.914); // #F4F0E9
-            float3 creamTopLit = float3(0.996, 0.990, 0.976); // #FEFDF9
-            float3 creamDeep   = float3(0.890, 0.871, 0.835); // #E3DED5
+            // 1. 纯正朱红基底（#EA2823）与缎面弧面光影衰减
+            float3 vermilionCore   = float3(0.918, 0.157, 0.137); // #EA2823
+            float3 vermilionTopLit = float3(0.976, 0.220, 0.184); // #F9382F
+            float3 vermilionDeep   = float3(0.718, 0.114, 0.102); // #B71D1A
 
             // 左上柔光主灯 + 陀螺仪微倾角驱动的弧面漫反射衰减
             float2 keyCenter = float2(0.32 + tilt.x * 0.16, 0.16 + tilt.y * 0.10);
             float2 keyDelta = (uv - keyCenter) * float2(1.08, 0.88);
             float keyFalloff = exp(-dot(keyDelta, keyDelta) * 1.95);
 
-            // 顶部弧肩受光过渡至底部柔和曲率收光
-            float3 baseCol = mix(creamTopLit, creamCore, smoothstep(0.0, 0.42, uv.y));
-            baseCol = mix(baseCol, creamDeep, smoothstep(0.68, 1.0, uv.y) * 0.36);
-            baseCol += float3(0.032, 0.030, 0.025) * keyFalloff;
+            // 顶部弧肩受光过渡至底部自然曲率收暗
+            float3 baseCol = mix(vermilionTopLit, vermilionCore, smoothstep(0.0, 0.42, uv.y));
+            baseCol = mix(baseCol, vermilionDeep, smoothstep(0.68, 1.0, uv.y) * 0.42);
+            baseCol += float3(0.068, 0.036, 0.026) * keyFalloff;
 
             // 陀螺仪驱动的细腻缎面微扫光呼吸
             float2 centeredUv = uv - float2(0.5, 0.45);
-            float satinSweep = clamp(dot(centeredUv, normalize(float2(-0.45 + tilt.x * 0.5, -0.78 + tilt.y * 0.4))) * 0.045, -0.025, 0.030);
+            float satinSweep = clamp(dot(centeredUv, normalize(float2(-0.45 + tilt.x * 0.5, -0.78 + tilt.y * 0.4))) * 0.065, -0.035, 0.045);
             baseCol *= (1.0 + satinSweep);
 
             // 2. 高频微米级哑光细珠喷砂颗粒（microBeadGrain）
             float fineBead = hash21(floor(fragCoord * 0.96) + float2(7.3, 19.1)) - 0.5;
             float medBead = valueNoise(fragCoord * 0.22) - 0.5;
-            float microBeadGrain = (fineBead * 0.62 + medBead * 0.38) * 0.024;
-            baseCol += float3(microBeadGrain, microBeadGrain * 0.98, microBeadGrain * 0.95);
+            float microBeadGrain = (fineBead * 0.62 + medBead * 0.38) * 0.032;
+            baseCol += float3(microBeadGrain, microBeadGrain * 0.72, microBeadGrain * 0.68);
 
-            // 3. 四周外壳微倒角亮银捕光（bevelRimLight）
+            // 3. 四周外壳微倒角捕光（bevelRimLight）
             float2 boxHalf = float2(res.x * 0.5, bodyH * 0.5);
             float2 p = float2(fragCoord.x - boxHalf.x, localY - boxHalf.y);
             float cornerR = clamp(uCornerRadius, 0.0, min(boxHalf.x, boxHalf.y));
@@ -112,20 +112,20 @@ object PicoAnodizedChassisShader {
 
             float tiltRimBoost = clamp(1.0 - tilt.x * 0.18 - tilt.y * 0.14, 0.72, 1.28);
             float bevelRimLight = (outerBevelBand * (0.28 + 0.58 * topEdgeWeight + 0.35 * leftEdgeWeight) + topRimCurve * 0.45) * tiltRimBoost;
-            baseCol += float3(1.000, 0.996, 0.988) * (bevelRimLight * 0.12);
+            baseCol += float3(1.000, 0.855, 0.790) * (bevelRimLight * 0.24);
 
-            // 4. 顶部边缘柔和暖灰衔接微接触暗影（seamAO）
+            // 4. 顶部边缘暗梅黑衔接微接触暗影（seamAO）
             float topDist = max(localY, 0.0);
             float trayLipGrad = exp(-topDist / 16.0);
             float traySlotBand = exp(-max(topDist - 2.0, 0.0) / 4.2);
             float horizontalTrayMask = smoothstep(0.04, 0.18, uv.x) * smoothstep(0.96, 0.82, uv.x);
-            float seamAO = clamp(trayLipGrad * 0.14 + traySlotBand * 0.18 * (0.55 + 0.45 * horizontalTrayMask), 0.0, 0.30);
-            float3 warmSandShadow = float3(0.760, 0.735, 0.695);
-            baseCol = mix(baseCol, warmSandShadow, seamAO * 0.36);
+            float seamAO = clamp(trayLipGrad * 0.16 + traySlotBand * 0.22 * (0.55 + 0.45 * horizontalTrayMask), 0.0, 0.38);
+            float3 plumDarkShadow = float3(0.176, 0.110, 0.153); // #2D1C27 暗梅黑接触影色相
+            baseCol = mix(baseCol, plumDarkShadow, seamAO * 0.52);
 
-            // 左右外缘柔和曲率收光
+            // 左右外缘柔和曲率收光（避免边缘平直发硬）
             float sideCurvature = smoothstep(0.38, 0.50, abs(uv.x - 0.5));
-            baseCol *= (1.0 - sideCurvature * 0.045);
+            baseCol *= (1.0 - sideCurvature * 0.09);
 
             // 5. 0.018 OLED 三角形抖动防色带
             float n1 = hash21(floor(fragCoord) + float2(11.0, 29.0));
@@ -233,53 +233,53 @@ object PicoAnodizedChassisShader {
 
             if (uButtonKind < 0.5) {
                 // =============================================================
-                // 模式 0：3D 活力柔和珊瑚橘釉面球冠快门（Domed Soft Coral #FF7E6B）
+                // 模式 0：3D 橘橙釉面球冠快门（Domed Tangerine Ceramic/Resin）
                 // =============================================================
-                float3 coralTop  = float3(1.000, 0.608, 0.529); // #FF9B87
-                float3 coralMid  = float3(1.000, 0.494, 0.420); // #FF7E6B
-                float3 coralDeep = float3(0.843, 0.318, 0.251); // #D75140
+                float3 tangerineTop  = float3(1.000, 0.576, 0.125); // #FF9320
+                float3 tangerineMid  = float3(0.969, 0.463, 0.008); // #F77602
+                float3 tangerineDeep = float3(0.682, 0.235, 0.000); // #AE3C00
 
-                float3 albedo = mix(coralDeep, coralMid, smoothstep(0.05, 0.62, NdotL));
-                albedo = mix(albedo, coralTop, smoothstep(0.55, 0.98, NdotL) * 0.72);
+                float3 albedo = mix(tangerineDeep, tangerineMid, smoothstep(0.05, 0.62, NdotL));
+                albedo = mix(albedo, tangerineTop, smoothstep(0.55, 0.98, NdotL) * 0.72);
 
                 // 次表面暖光边缘透射（subsurfaceRim）
                 float wrapDiffuse = clamp((dot(domeNormal, lightDir) + 0.42) / 1.42, 0.0, 1.0);
                 float bottomBounce = clamp(dot(domeNormal, normalize(float3(0.20, 0.88, 0.42))), 0.0, 1.0);
                 float subsurfaceRim = fresnel * (0.45 + 0.55 * wrapDiffuse) + bottomBounce * smoothstep(0.35, 0.98, sqrt(r2)) * 0.36;
-                float3 sssColor = float3(1.000, 0.745, 0.620) * (subsurfaceRim * 0.44);
+                float3 sssColor = float3(1.000, 0.620, 0.180) * (subsurfaceRim * 0.48);
 
                 // Google Filament GGX Clearcoat 清漆镜面高光（左上清晰高光，随压感平滑位移）
                 float clearcoatRough = mix(0.14, 0.22, press);
                 float3 clearcoatSpec = ggxSpecular(domeNormal, viewDir, lightDir, clearcoatRough, float3(0.045)) * (NdotL * mix(1.25, 0.88, press));
                 float3 broadSpec = ggxSpecular(domeNormal, viewDir, lightDir, 0.38, float3(0.04)) * (NdotL * 0.35);
 
-                domeCol = albedo * (0.38 + 0.62 * wrapDiffuse) + sssColor + clearcoatSpec * float3(1.00, 0.98, 0.95) + broadSpec * float3(1.00, 0.88, 0.80);
+                domeCol = albedo * (0.34 + 0.66 * wrapDiffuse) + sssColor + clearcoatSpec * float3(1.00, 0.97, 0.92) + broadSpec * float3(1.00, 0.82, 0.58);
 
-                // 快门触发 +33ms 奶黄暖白频闪核心（#FFE066）
+                // 快门触发 +33ms 暖白频闪核心（#FFCE6B）
                 if (pulse > 0.01) {
                     float coreGlow = exp(-r2 * 2.6) * pulse;
-                    domeCol = mix(domeCol, float3(1.000, 0.965, 0.840), clamp(coreGlow * 0.88, 0.0, 0.92));
-                    domeCol += float3(1.000, 0.878, 0.400) * (exp(-r2 * 1.1) * pulse * 0.42);
+                    domeCol = mix(domeCol, float3(1.000, 0.955, 0.860), clamp(coreGlow * 0.88, 0.0, 0.92));
+                    domeCol += float3(1.000, 0.808, 0.420) * (exp(-r2 * 1.1) * pulse * 0.42);
                 }
 
-                // 球冠外缘轻柔接触边
-                float edgeSeatAo = smoothstep(0.84, 1.0, sqrt(r2)) * mix(0.14, 0.24, press);
+                // 球冠外缘与暗金属外环接触微暗边
+                float edgeSeatAo = smoothstep(0.84, 1.0, sqrt(r2)) * mix(0.22, 0.34, press);
                 domeCol *= (1.0 - edgeSeatAo);
             } else {
                 // =============================================================
-                // 模式 1：奶黄透光亚克力闪光灯（Translucent Butter Yellow Acrylic）
+                // 模式 1：橄榄透光亚克力闪光灯（Translucent Olive Acrylic）
                 // =============================================================
-                float3 butterCore  = float3(0.965, 0.843, 0.420); // #F6D76B
-                float3 butterEdge  = float3(0.835, 0.690, 0.243); // #D5B03E
-                float3 butterRim   = float3(1.000, 0.945, 0.725); // #FFF1B9
-                float3 warmAmber   = float3(1.000, 0.930, 0.620); // #FFED9E
-                float3 coolCoral   = float3(1.000, 0.494, 0.420); // #FF7E6B
+                float3 oliveCore  = float3(0.329, 0.275, 0.114); // #54461D
+                float3 oliveEdge  = float3(0.231, 0.192, 0.075); // #3B3113
+                float3 oliveRim   = float3(0.620, 0.549, 0.267); // #9E8C44
+                float3 warmAmber  = float3(1.000, 0.878, 0.510); // #FFE082
+                float3 coolCrims  = float3(0.620, 0.192, 0.129); // #9E3121
 
-                // 亚克力折射深度衰减
+                // 亚克力折射深度衰减（边缘厚重偏暗、中央通透）
                 float thickness = sqrt(max(1.0 - r2, 0.0));
-                float3 acrylicBase = mix(butterEdge, butterCore, smoothstep(0.15, 0.85, thickness));
+                float3 acrylicBase = mix(oliveEdge, oliveCore, smoothstep(0.15, 0.85, thickness));
 
-                // 内部折射焦散（acrylicCaustic）
+                // 橄榄亚克力内部折射焦散（acrylicCaustic）：光线穿入半球后在右下侧聚焦弧形焦散光斑
                 float2 causticFocus = float2(0.24 - tilt.x * 0.12, 0.28 - tilt.y * 0.12);
                 float causticDist = length(normXY - causticFocus);
                 float causticArc = exp(-causticDist * causticDist * 6.8) * smoothstep(0.18, 0.82, sqrt(r2));
@@ -290,30 +290,31 @@ object PicoAnodizedChassisShader {
                 float3 glassSpec = ggxSpecular(domeNormal, viewDir, lightDir, 0.13, float3(0.05)) * (NdotL * 1.15);
                 float subsurfaceRim = fresnel * (0.48 + 0.52 * active);
 
-                domeCol = acrylicBase * (0.58 + 0.42 * NdotL);
-                domeCol += mix(butterRim, warmAmber, active * 0.72) * (acrylicCaustic * (0.34 + 0.38 * active));
-                domeCol += mix(butterRim, warmAmber, active * 0.65) * (subsurfaceRim * 0.36);
-                domeCol += glassSpec * float3(1.00, 0.99, 0.94);
+                domeCol = acrylicBase * (0.42 + 0.58 * NdotL);
+                domeCol += mix(oliveRim, warmAmber, active * 0.72) * (acrylicCaustic * (0.36 + 0.42 * active));
+                domeCol += mix(oliveRim, warmAmber, active * 0.65) * (subsurfaceRim * 0.42);
+                domeCol += glassSpec * float3(1.00, 0.98, 0.90);
 
-                // 物理电容充能暖光微脉冲
+                // 物理电容充能暖光微脉冲（开启/切换闪光灯瞬间极克制地由内向外微亮回落）
                 if (chargePulse > 0.005) {
                     float chargeCore = exp(-r2 * 2.3) * chargePulse;
                     float chargeRim = smoothstep(0.22, 0.92, sqrt(r2)) * chargePulse;
-                    domeCol += warmAmber * (chargeCore * 0.40 + chargeRim * 0.15);
+                    domeCol += warmAmber * (chargeCore * 0.44 + chargeRim * 0.16);
                 }
 
-                // 开启态自内而外透出的暖白灯丝辉光
+                // 开启态自内而外透出的暖琥珀中心灯丝次表面辉光
                 if (active > 0.01) {
                     float filamentGlow = exp(-r2 * 2.8) * active;
                     float wideWarmSss = exp(-r2 * 1.05) * active;
-                    domeCol += warmAmber * (filamentGlow * 0.46 + wideWarmSss * 0.18);
+                    domeCol += warmAmber * (filamentGlow * 0.56 + wideWarmSss * 0.22);
 
+                    // 快门联动放电冷却三段变色
                     if (pulse > 0.5) {
                         float tFlash = clamp((pulse - 0.5) * 2.0, 0.0, 1.0);
-                        domeCol = mix(domeCol, float3(1.00, 0.98, 0.90), tFlash * (0.55 + 0.35 * thickness));
+                        domeCol = mix(domeCol, float3(1.00, 0.96, 0.82), tFlash * (0.55 + 0.35 * thickness));
                     } else if (pulse > 0.01) {
                         float tCool = clamp(pulse * 2.0, 0.0, 1.0);
-                        domeCol = mix(domeCol, coolCoral, tCool * 0.32 * thickness);
+                        domeCol = mix(domeCol, coolCrims, tCool * 0.45 * thickness);
                     }
                 }
             }
@@ -321,17 +322,16 @@ object PicoAnodizedChassisShader {
             // 按压时整体略收暗 7% 强化入槽深陷感
             domeCol *= (1.0 - 0.07 * press);
 
-            // 0.018 TPDF 三角形抖动防色带
+            // 0.018 OLED 三角形抖动防色带
             float n1 = hash21(floor(fragCoord) + float2(17.0, 31.0));
             float n2 = hash21(floor(fragCoord) + float2(43.0, 13.0));
             float dither = (n1 - n2) * (0.018 * 0.25);
             domeCol = clamp(domeCol + float3(dither), 0.0, 1.0);
 
-            // 严格 Premultiplied Alpha 合成（球冠叠于轻盈暖灰接触影之上）
-            float3 shadowRgb = float3(0.45, 0.41, 0.37);
-            float softShadowAlpha = contactShadowAlpha * 0.48;
-            float outAlpha = clamp(domeAlpha + softShadowAlpha * (1.0 - domeAlpha), 0.0, 1.0);
-            float3 premulRgb = domeCol * domeAlpha + shadowRgb * (softShadowAlpha * (1.0 - domeAlpha));
+            // 严格 Premultiplied Alpha 合成（球冠叠于深红接触影之上）
+            float3 shadowRgb = float3(0.420, 0.065, 0.055);
+            float outAlpha = clamp(domeAlpha + contactShadowAlpha * (1.0 - domeAlpha), 0.0, 1.0);
+            float3 premulRgb = domeCol * domeAlpha + shadowRgb * (contactShadowAlpha * (1.0 - domeAlpha));
             return half4(half3(clamp(premulRgb, 0.0, 1.0)), half(outAlpha));
         }
     """

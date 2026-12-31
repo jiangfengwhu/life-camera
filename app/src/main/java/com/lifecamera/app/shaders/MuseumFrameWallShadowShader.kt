@@ -93,85 +93,59 @@ object MuseumFrameWallShadowShader {
             float aboveTopEdgePx = max(-halfFrame.y - relPos.y, 0.0);
 
             // =========================================================================
-            // 第一级：紧贴画框底缘与背缘的接触闭塞影（Tight Contact AO）
-            // 顶边之上仅保留极细 1..2.5dp 贴墙接触暗缝，底边与左右下角扎实贴合微水泥墙面
+            // 首尔圣水洞午后自然光大圆角卡片双层空气悬浮柔影（匹配 22dp 大圆角画卡轮廓）
+            // 第一层：紧贴大圆角画卡底缘的柔和暖灰近景接触影（Contact Soft Shadow）
             // =========================================================================
-            float2 aoOffset = uContactAoParams.xy;
-            float aoSpread = max(uContactAoParams.z, 1.0);
-            float aoMaxAlpha = clamp(uContactAoParams.w, 0.0, 0.90);
+            float cardCornerPx = clamp(min(halfFrame.x, halfFrame.y) * 0.145, 16.0, 48.0);
+            float2 aoOffset = uContactAoParams.xy * 0.72 + float2(0.0, 3.0);
+            float aoSpread = max(uContactAoParams.z * 1.15, 2.5);
+            float aoMaxAlpha = clamp(uContactAoParams.w * 0.34, 0.0, 0.24);
 
             float2 pAo = relPos - aoOffset;
-            float dAo = sdRoundBox(pAo, halfFrame + float2(aoSpread * 0.12, aoSpread * 0.14), aoSpread * 0.42);
-            float aoFalloff = exp(-max(dAo, 0.0) / max(aoSpread * 0.42, 0.8));
-            float topCreviceMask = exp(-aboveTopEdgePx / max(aoSpread * 0.40, 1.0));
-            // 紧贴底边与左右下角自然加实，顶边压薄至极细暗缝 topEdgeRatio
-            float bottomAnchor = mix(topEdgeRatio, 1.0, smoothstep(-0.75, 0.35, relYNorm));
-            float cornerAnchor = 1.0 + 0.12 * smoothstep(0.60, 1.02, abs(relPos.x) / max(halfFrame.x, 1.0))
-                * smoothstep(0.28, 0.95, relYNorm);
-            float contactAoAlpha = clamp(aoFalloff * topCreviceMask * bottomAnchor * cornerAnchor * aoMaxAlpha, 0.0, 0.86);
+            float dAo = sdRoundBox(pAo, halfFrame, cardCornerPx);
+            float aoFalloff = exp(-max(dAo, 0.0) / max(aoSpread * 0.85, 2.0));
+            float topSoftMask = smoothstep(-1.12, -0.55, relYNorm);
+            float contactAoAlpha = clamp(aoFalloff * (0.28 + 0.72 * topSoftMask) * aoMaxAlpha, 0.0, 0.22);
 
             // =========================================================================
-            // 第二级：沿顶部 3600K 射灯向下投射的定向本影（Directional Umbra Core，10..18dp）
-            // 画框顶边之上严格归零，仅顺着顶光方向向下及左右下角自然外扩
+            // 第二层：宽大轻盈的午后自然光悬浮漫射影（Airy Floating Daylight Shadow）
             // =========================================================================
-            float2 umbraOffset = uUmbraParams.xy;
-            float umbraBlur = max(uUmbraParams.z, 1.5);
-            float umbraMaxAlpha = clamp(uUmbraParams.w, 0.0, 0.72);
+            float2 umbraOffset = uUmbraParams.xy * 0.82 + float2(0.0, 6.0);
+            float umbraBlur = max(uUmbraParams.z * 1.35, 8.0);
+            float umbraMaxAlpha = clamp(uUmbraParams.w * 0.32, 0.0, 0.18);
 
             float2 pUmbra = relPos - umbraOffset;
-            float umbraTrapezoid = 1.0 + trapezoidSpread * downFactor;
-            float2 umbraHalf = float2(halfFrame.x * umbraTrapezoid, halfFrame.y * (1.0 + trapezoidSpread * 0.22));
-            float dUmbra = sdRoundBox(pUmbra, umbraHalf, umbraBlur * 0.52);
-            // 近画框侧本影柔和紧凑，远离底缘向下延伸处顺滑柔化
-            float localUmbraBlur = umbraBlur * (0.78 + 0.48 * smoothstep(0.15, 1.20, downFactor));
-            float umbraCoverage = 1.0 - smoothstep(-localUmbraBlur * 0.30, localUmbraBlur * 1.18, dUmbra);
-            // 单向顶光遮罩：relYNorm <= -0.96（含画框顶边及以上全区域）严格归零，绝不向上溢出暗影
-            float umbraDirMask = smoothstep(-0.96, -0.28, relYNorm);
-            float umbraAlpha = clamp(umbraCoverage * umbraDirMask * umbraMaxAlpha, 0.0, 0.62);
+            float dUmbra = sdRoundBox(pUmbra, halfFrame * 0.99, cardCornerPx + 4.0);
+            float umbraCoverage = 1.0 - smoothstep(-umbraBlur * 0.35, umbraBlur * 1.45, dUmbra);
+            float umbraDirMask = smoothstep(-1.05, -0.25, relYNorm);
+            float umbraAlpha = clamp(umbraCoverage * umbraDirMask * umbraMaxAlpha, 0.0, 0.16);
 
             // =========================================================================
-            // 第三级：随离墙距离自然向下扩散的柔焦半影（Roughness-Modulated Penumbra Wash，22..38dp）
-            // 宽阔柔和顺滑二次-高斯消融进微水泥颗粒中，顶边之上严格归零
+            // 第三层：外围超柔广域空气透视柔光影（Feather Ambient Veil）
             // =========================================================================
-            float2 penumbraOffset = uPenumbraParams.xy;
-            float penumbraBlur = max(uPenumbraParams.z, 4.0);
-            float penumbraMaxAlpha = clamp(uPenumbraParams.w, 0.0, 0.48);
+            float2 penumbraOffset = uPenumbraParams.xy * 0.88 + float2(0.0, 10.0);
+            float penumbraBlur = max(uPenumbraParams.z * 1.35, 16.0);
+            float penumbraMaxAlpha = clamp(uPenumbraParams.w * 0.36, 0.0, 0.13);
 
             float2 pPenumbra = relPos - penumbraOffset;
-            float penumbraTrapezoid = 1.0 + trapezoidSpread * 1.45 * downFactor;
-            float2 penumbraHalf = float2(halfFrame.x * penumbraTrapezoid, halfFrame.y * (1.0 + trapezoidSpread * 0.36));
-            float dPenumbra = sdRoundBox(pPenumbra, penumbraHalf, penumbraBlur * 0.60);
-
-            // 宽广自然高斯-二次平滑衰减，外缘无缝融入微水泥展墙
-            float penNorm = clamp((dPenumbra + penumbraBlur * 0.24) / max(penumbraBlur * 1.45, 1.0), 0.0, 1.0);
+            float dPenumbra = sdRoundBox(pPenumbra, halfFrame * 0.98, cardCornerPx + 8.0);
+            float penNorm = clamp((dPenumbra + penumbraBlur * 0.28) / max(penumbraBlur * 1.60, 1.0), 0.0, 1.0);
             float penInv = 1.0 - penNorm;
             float penSmooth = penInv * penInv * (3.0 - 2.0 * penInv) * penInv;
-            // 单向顶光半影遮罩：顶边及以上严格归零，向下顺滑展开
-            float penumbraDirMask = smoothstep(-0.90, -0.15, relYNorm);
-            float penumbraBase = clamp(penSmooth * penumbraDirMask, 0.0, 1.0);
-
-            // 微水泥矿砂粗糙度对半影外缘的细微物理调制（仅作用于半影柔和过渡带，热降级时跳过采样）
-            float roughnessModFactor = 1.0;
-            if (thermalGuard < 0.5 && wallRoughnessMod > 0.01 && penumbraBase > 0.015 && penumbraBase < 0.88) {
-                float coarsePlaster = valueNoise(fragCoord * 0.085 + float2(7.3, 19.1));
-                float fineGrit = valueNoise(fragCoord * 0.34 + float2(29.7, 11.4));
-                float wallGrain = (coarsePlaster * 0.55 + fineGrit * 0.45) - 0.5;
-                float edgeBand = 4.0 * penumbraBase * (1.0 - penumbraBase);
-                roughnessModFactor = clamp(1.0 + wallGrain * (0.24 * wallRoughnessMod) * edgeBand, 0.82, 1.18);
-            }
-            float penumbraAlpha = clamp(penumbraBase * roughnessModFactor * penumbraMaxAlpha, 0.0, 0.42);
+            float penumbraDirMask = smoothstep(-1.00, -0.10, relYNorm);
+            float penumbraAlpha = clamp(penSmooth * penumbraDirMask * penumbraMaxAlpha, 0.0, 0.12);
 
             // =========================================================================
-            // 三级物理阴影能量合成与轻盈暖灰自然融合（适配暖奶油微水泥展墙，绝不发黑发脏）
+            // 午后自然光暖灰阴影合成（绝无脏黑生硬感，与 #FBF8F1 香草奶油背景和谐融为一体）
             // =========================================================================
-            float3 neutralBase = clamp(uCoolShadowColor, float3(0.02), float3(0.28));
-            float3 aoColor = neutralBase * float3(0.72, 0.68, 0.64);
-            float3 umbraColor = neutralBase * float3(0.88, 0.84, 0.80);
-            float3 penumbraColor = neutralBase * float3(1.00, 0.96, 0.92);
+            float3 warmTaupeShadow = float3(0.42, 0.37, 0.32);
+            float3 aoColor = warmTaupeShadow * float3(0.86, 0.84, 0.82);
+            float3 umbraColor = warmTaupeShadow * float3(0.95, 0.92, 0.89);
+            float3 penumbraColor = warmTaupeShadow * float3(1.02, 0.99, 0.95);
 
-            // 物理透射叠加（1 - (1-a1)(1-a2)(1-a3)），避免简单相加导致死黑断层
+            // 物理透射叠加（1 - (1-a1)(1-a2)(1-a3)）
             float combinedAlpha = 1.0 - (1.0 - contactAoAlpha) * (1.0 - umbraAlpha) * (1.0 - penumbraAlpha);
-            combinedAlpha = clamp(combinedAlpha * edgeFade, 0.0, 0.56);
+            combinedAlpha = clamp(combinedAlpha * edgeFade, 0.0, 0.32);
             if (combinedAlpha < 0.0015) {
                 return half4(0.0, 0.0, 0.0, 0.0);
             }
@@ -187,8 +161,8 @@ object MuseumFrameWallShadowShader {
             float tpdfA = hash21(floor(fragCoord) + float2(13.0, 41.0));
             float tpdfB = hash21(floor(fragCoord) + float2(67.0, 19.0));
             float dither = (tpdfA - tpdfB) * (0.018 * 0.25);
-            float ditheredAlpha = clamp(combinedAlpha + dither * smoothstep(0.0, 0.12, combinedAlpha), 0.0, 0.56);
-            shadowRgb = clamp(shadowRgb + float3(dither * 0.35), 0.0, 1.0);
+            float ditheredAlpha = clamp(combinedAlpha + dither * smoothstep(0.0, 0.12, combinedAlpha), 0.0, 0.32);
+            shadowRgb = clamp(shadowRgb + float3(dither * 0.25), 0.0, 1.0);
 
             // 严格 Premultiplied Alpha 输出
             float3 premulRgb = shadowRgb * ditheredAlpha;

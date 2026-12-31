@@ -148,7 +148,7 @@ internal object PhotoDeckPhysics {
     const val HIGH_VELOCITY_PROJECTION_THRESHOLD_PX: Float = 1850f
     const val LOW_VELOCITY_SWITCH_THRESHOLD: Float = 0.35f
 
-    val DEPTH_DIM_COLOR: Color = Color(0xFF010102)
+    val DEPTH_DIM_COLOR: Color = Color(0xFFF5EFE4)
 
     val SnapSpring = spring<Float>(
         dampingRatio = 0.80f,
