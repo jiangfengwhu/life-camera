@@ -486,12 +486,18 @@ fun MuseumGalleryScreen(
                                         .zIndex(PhotoDeckPhysics.computeZIndex(delta))
                                         .width(cardWidthDp)
                                         .graphicsLayer {
+                                            val allowTilt = isCenterCard &&
+                                                !isThisDeveloping &&
+                                                craftRenderBudget.tier != CraftRenderTier.THERMAL_GUARD
+                                            val gyroRotY = if (allowTilt) tiltXProvider().coerceIn(-1f, 1f) * 3.2f else 0f
+                                            val gyroRotX = if (allowTilt) -tiltYProvider().coerceIn(-1f, 1f) * 2.8f else 0f
                                             translationX = txPx
                                             translationY = tyPx
                                             scaleX = cardScale
                                             scaleY = cardScale
                                             rotationZ = rotZ
-                                            rotationY = rotY
+                                            rotationY = rotY + gyroRotY
+                                            rotationX = gyroRotX
                                             alpha = cardAlpha
                                             cameraDistance = 16f * density.density
                                         }

@@ -32,6 +32,7 @@ class PbrBakedAssetsContractTest {
         "pbr_album_pp_sheen_overlay.webp",
         "pbr_tp7_chassis.webp",
         "pbr_tp7_platter.webp",
+        "pbr_mdvinyl_tonearm.webp",
         "pbr_tp7_key_rec_up.webp",
         "pbr_tp7_key_rec_down.webp",
         "pbr_tp7_key_play_up.webp",
@@ -63,7 +64,7 @@ class PbrBakedAssetsContractTest {
         val drawableDir = File(appRoot, "src/main/res/drawable-nodpi")
         assertTrue("drawable-nodpi directory must exist at ${drawableDir.absolutePath}", drawableDir.isDirectory)
 
-        assertEquals("Expected exactly 28 baked PBR assets", 28, expectedPbrAssets.size)
+        assertEquals("Expected exactly 29 baked PBR assets", 29, expectedPbrAssets.size)
 
         var totalBytes = 0L
         expectedPbrAssets.forEach { fileName ->
@@ -124,6 +125,14 @@ class PbrBakedAssetsContractTest {
         assertValidRect("ALBUM_PAGE_IN_COVER", PbrAssetLayoutSpec.ALBUM_PAGE_IN_COVER)
         assertValidRect("TP7_OLED_WINDOW", PbrAssetLayoutSpec.TP7_OLED_WINDOW)
         assertValidRect("TP7_KEYS_ROW", PbrAssetLayoutSpec.TP7_KEYS_ROW)
+        assertTrue(
+            "MDVINYL_TONEARM_PIVOT_X must be in (0, 1)",
+            PbrAssetLayoutSpec.MDVINYL_TONEARM_PIVOT_X in 0.0f..1.0f,
+        )
+        assertTrue(
+            "MDVINYL_TONEARM_PIVOT_Y must be in (0, 1)",
+            PbrAssetLayoutSpec.MDVINYL_TONEARM_PIVOT_Y in 0.0f..1.0f,
+        )
     }
 
     @Test
