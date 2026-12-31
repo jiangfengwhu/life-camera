@@ -191,4 +191,25 @@ class HomeAlbumGridAndSkeuomorphicCraftContractTest {
         assertTrue("拍立得单卡必须加宽经典底部下巴留白", artworkFrameSrc.contains("POLAROID_EXTRA_CHIN_DP"))
         assertFalse("实体相卡外圈严禁叠加彩色稀有度描边导致左上角红棕脏边", artworkFrameSrc.contains("resolvedRarity?.innerLinerWidthDp"))
     }
+
+    @Test
+    fun siegeRound3_detailSoftShadowPrecisionFlipIconAndAlbumBinderRingsHold() {
+        val detailSrc = resolveProjectFile("app/src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
+        assertTrue(
+            "详情页正面必须复用与首页同源的 MuseumFrameWallShadowShader 多层次摄影棚软影",
+            detailSrc.contains("MuseumFrameWallShadowShader.createRuntimeShaderOrNull()"),
+        )
+        assertTrue(
+            "详情页正面翻面键帽必须使用统一 1.75.dp 圆头描边高精度几何蚀刻翻面图标",
+            detailSrc.contains("1.75.dp.toPx()") && detailSrc.contains("buildTangentArrowPath"),
+        )
+
+        val albumShaderSrc = PhysicalAlbumPageShader.PAGE_SOURCE
+        assertTrue("实体相册着色器必须包含 3D 拉丝亮银活页金属环", albumShaderSrc.contains("ringEndX") && albumShaderSrc.contains("castRingShadow"))
+        assertTrue("实体相册着色器必须包含右下角极克制物理翻页微翘光影", albumShaderSrc.contains("curlRidge") && albumShaderSrc.contains("curlHingeShade"))
+
+        val albumGridSrc = resolveProjectFile("app/src/main/java/com/lifecamera/app/ui/museum/HomePhysicalAlbumGrid.kt").readText()
+        assertFalse("首页 4×4 实体相册视图必须严格保持 100% 零可见文字", albumGridSrc.contains("Text("))
+        assertTrue("实体相册页底影必须包含右下角微翘径向底影层次", albumGridSrc.contains("curlCenter"))
+    }
 }

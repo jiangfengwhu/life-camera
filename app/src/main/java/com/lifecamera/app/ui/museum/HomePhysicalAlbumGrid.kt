@@ -297,19 +297,42 @@ internal fun HomePhysicalAlbumGrid(
                         val w = size.width
                         val h = size.height
                         val corner = CornerRadius(14.dp.toPx(), 14.dp.toPx())
-                        // 1. 摄影棚桌面柔和扩散投影
-                        drawRoundRect(
-                            color = Color(0xFF4A3E30).copy(alpha = 0.10f),
-                            topLeft = Offset(4.dp.toPx(), 10.dp.toPx()),
-                            size = Size(w + 2.dp.toPx(), h + 4.dp.toPx()),
-                            cornerRadius = CornerRadius(18.dp.toPx(), 18.dp.toPx()),
-                        )
+                        // 1. 多层次摄影棚桌面柔和漫射投影（近紧远柔，自然融于暖奶油台面）
+                        for (layer in 4 downTo 1) {
+                            val t = layer / 4f
+                            val spreadX = t * 10.dp.toPx()
+                            val spreadY = t * 14.dp.toPx()
+                            val falloff = (1f - t) * (1f - t)
+                            val alpha = 0.012f + falloff * 0.032f
+                            drawRoundRect(
+                                color = Color(0xFF4A3E30).copy(alpha = alpha),
+                                topLeft = Offset(3.5.dp.toPx() * t - spreadX * 0.30f, 10.dp.toPx() * t - spreadY * 0.15f),
+                                size = Size(w + spreadX * 0.65f, h + spreadY * 0.55f),
+                                cornerRadius = CornerRadius(14.dp.toPx() + t * 7.dp.toPx(), 14.dp.toPx() + t * 7.dp.toPx()),
+                            )
+                        }
                         // 2. 贴合纸页底缘的紧致接触阴影 AO
                         drawRoundRect(
-                            color = Color(0xFF2E261E).copy(alpha = 0.14f),
-                            topLeft = Offset(1.5.dp.toPx(), 3.dp.toPx()),
+                            color = Color(0xFF2E261E).copy(alpha = 0.11f),
+                            topLeft = Offset(1.2.dp.toPx(), 2.8.dp.toPx()),
                             size = Size(w, h),
                             cornerRadius = corner,
+                        )
+                        // 3. 右下角极克制物理翻页微翘的底影层次（局部柔和径向影，暗示纸角轻抬）
+                        val curlCenter = Offset(w - 10.dp.toPx(), h - 8.dp.toPx())
+                        val curlRadius = 38.dp.toPx()
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color(0xFF3A3024).copy(alpha = 0.14f),
+                                    Color(0xFF4A3E30).copy(alpha = 0.055f),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(curlCenter.x + 5.dp.toPx(), curlCenter.y + 6.dp.toPx()),
+                                radius = curlRadius,
+                            ),
+                            radius = curlRadius,
+                            center = Offset(curlCenter.x + 5.dp.toPx(), curlCenter.y + 6.dp.toPx()),
                         )
                     }
                     .clip(RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 14.dp, bottomEnd = 14.dp)),
@@ -330,6 +353,51 @@ internal fun HomePhysicalAlbumGrid(
                             brush = Brush.horizontalGradient(
                                 colors = listOf(Color(0xFFEBE3D5), Color(0xFFFAF6EE), Color(0xFFF1EADC)),
                             ),
+                        )
+                        // API 33 以下安全回退：左侧 3 枚拉丝亮银活页金属环与右下角极克制微翘受光
+                        val holeX = 0.033f * w
+                        val holeR = (w * 0.0175f).coerceIn(4.5f, 9.2f)
+                        val ringH = (holeR * 0.86f).coerceIn(4f, 8.2f)
+                        for (idx in 0..2) {
+                            val hy = (0.20f + idx * 0.30f) * h
+                            drawCircle(
+                                color = Color(0xFF7B7264),
+                                radius = holeR,
+                                center = Offset(holeX, hy),
+                            )
+                            drawRoundRect(
+                                color = Color(0xFF3E352A).copy(alpha = 0.20f),
+                                topLeft = Offset(0f, hy - ringH * 0.25f + 2.dp.toPx()),
+                                size = Size(holeX + holeR * 0.45f, ringH),
+                                cornerRadius = CornerRadius(ringH * 0.5f, ringH * 0.5f),
+                            )
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFFCBD0D6),
+                                        Color(0xFFFAFBFC),
+                                        Color(0xFF8B9098),
+                                        Color(0xFFD9D4C9),
+                                    ),
+                                    startY = hy - ringH * 0.5f,
+                                    endY = hy + ringH * 0.5f,
+                                ),
+                                topLeft = Offset(-ringH * 0.35f, hy - ringH * 0.5f),
+                                size = Size(holeX + holeR * 0.65f, ringH),
+                                cornerRadius = CornerRadius(ringH * 0.5f, ringH * 0.5f),
+                            )
+                        }
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.22f),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(w - 8.dp.toPx(), h - 8.dp.toPx()),
+                                radius = 32.dp.toPx(),
+                            ),
+                            radius = 32.dp.toPx(),
+                            center = Offset(w - 8.dp.toPx(), h - 8.dp.toPx()),
                         )
                     }
                 }

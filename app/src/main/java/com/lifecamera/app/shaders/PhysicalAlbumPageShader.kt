@@ -88,6 +88,60 @@ object PhysicalAlbumPageShader {
                 // 孔洞内壁右下受光微亮唇
                 float innerRimLip = exp(-pow((dist - holeR * 0.92) / max(holeR * 0.14, 0.8), 2.0)) * clamp(lightCatch, 0.0, 1.0);
                 color += float3(0.085, 0.080, 0.072) * innerRimLip;
+
+                // 4.5 3D 拉丝亮银活页金属环（Binder Ring）：从左装订边穿过压凹活页孔，带圆柱镜面高光、穿孔暗影与纸面弧形接触投影
+                float ringEndX = holeX + holeR * 0.30;
+                float ringHalfH = clamp(holeR * 0.43, 2.0, 4.1);
+                float ringXNorm = clamp(fragCoord.x / max(ringEndX, 1.0), 0.0, 1.0);
+                // 真实圆柱环纵向微弧拱起（中段贴近观察者，右端下沉穿入活页孔）
+                float ringArchY = -sin(ringXNorm * 3.1415926) * (ringHalfH * 0.24);
+                float ringCenterY = hy + ringArchY;
+
+                // (a) 投射在左侧棉麻纸页上的微弱弧形接触投影（右下偏置、柔和扩散、穿孔处加深）
+                float shadowOffsetX = ringHalfH * 0.65;
+                float shadowOffsetY = ringHalfH * 1.18 + sin(ringXNorm * 3.1415926) * ringHalfH * 0.32;
+                float shadowHorizMask = 1.0 - smoothstep(ringEndX + shadowOffsetX * 0.35, ringEndX + shadowOffsetX + ringHalfH * 1.15, fragCoord.x);
+                float shadowDistY = abs(fragCoord.y - (ringCenterY + shadowOffsetY));
+                float castRingShadow = exp(-pow(shadowDistY / max(ringHalfH * 1.28, 1.4), 2.0)) * shadowHorizMask * (1.0 - holeMask * 0.55);
+                color *= (1.0 - castRingShadow * 0.22);
+
+                // (b) 金属环穿入活页孔处的局部深影闭塞（让金属环真正“穿进孔内”而非浮于表面）
+                float entryDist = length((fragCoord - float2(ringEndX - ringHalfH * 0.18, hy + ringHalfH * 0.15)) * float2(1.0, 0.82));
+                float holeEntryAo = exp(-pow(entryDist / max(ringHalfH * 1.35, 1.5), 2.0)) * (0.55 + 0.45 * holeMask);
+                color *= (1.0 - holeEntryAo * 0.30);
+
+                // (c) 圆柱形拉丝亮银金属环本体（胶囊形有符号距离场：左缘延伸至 ringEndX，右端圆润穿孔）
+                float segStartX = -ringHalfH;
+                float segEndX = ringEndX - ringHalfH * 0.45;
+                float clampedX = clamp(fragCoord.x, segStartX, segEndX);
+                float2 ringDelta = float2(fragCoord.x - clampedX, fragCoord.y - ringCenterY);
+                float ringSdf = length(ringDelta) - ringHalfH;
+                float ringMask = 1.0 - smoothstep(-0.75, 0.75, ringSdf);
+                if (ringMask > 0.002) {
+                    float ny = clamp((fragCoord.y - ringCenterY) / max(ringHalfH, 1.0), -1.0, 1.0);
+                    float nz = sqrt(max(1.0 - ny * ny, 0.0));
+                    // 细腻金属拉丝微纹理
+                    float brushedGrain = (valueNoise(float2(fragCoord.x * 0.45, fragCoord.y * 3.2 + float(idx) * 7.0)) - 0.5) * 0.055;
+                    // 圆柱环境反射渐变：上侧镜面亮银带 + 中段冷暖精钢 + 下侧深灰暗部 + 底部暖棉纸回弹反光
+                    float specShift = -0.34 + tilt.y * 0.10;
+                    float specPrimary = exp(-pow((ny - specShift) / 0.21, 2.0));
+                    float specCrisp = exp(-pow((ny - (specShift - 0.06)) / 0.09, 2.0));
+                    float lowerBounce = smoothstep(0.45, 0.92, ny) * (1.0 - smoothstep(0.92, 1.0, ny));
+                    float archShade = 0.74 + 0.26 * sin(clamp(ringXNorm * 0.92 + 0.08, 0.0, 1.0) * 3.1415926);
+                    float tipPlunge = 1.0 - smoothstep(0.76, 1.0, ringXNorm) * 0.34;
+
+                    float3 metalBase = mix(float3(0.44, 0.46, 0.50), float3(0.84, 0.86, 0.89), clamp(nz * 0.82 - ny * 0.22 + 0.18, 0.0, 1.0));
+                    metalBase += float3(0.24, 0.25, 0.27) * specPrimary;
+                    metalBase += float3(0.18, 0.185, 0.195) * specCrisp;
+                    metalBase += float3(0.14, 0.125, 0.10) * lowerBounce; // 下缘承接暖米白纸页漫反光
+                    metalBase += float3(brushedGrain);
+                    metalBase *= archShade * tipPlunge;
+
+                    // 极细 1px 圆柱外缘轮廓防糊边
+                    float rimDarken = smoothstep(0.72, 1.0, abs(ny)) * 0.22;
+                    metalBase *= (1.0 - rimDarken);
+                    color = mix(color, clamp(metalBase, 0.0, 1.0), ringMask);
+                }
             }
 
             // 5. 右侧多页叠纸边缘立体厚度层理（模拟真实厚实体相册多页内页叠加）
@@ -100,6 +154,22 @@ object PhysicalAlbumPageShader {
                 stackEdgeColor -= float3(0.065, 0.060, 0.052) * crispLeafLine * (0.40 + 0.60 * stackT);
                 stackEdgeColor += float3(0.025, 0.023, 0.019) * sheetGrooves * (1.0 - stackT * 0.5);
                 color = mix(color, stackEdgeColor, smoothstep(0.08, 0.82, stackT));
+            }
+
+            // 5.5 右下角极克制的物理翻页微翘光影（柔光受光微棱 + 轻柔折曲底影，暗示实体纸张可翻阅生命力）
+            float2 brDelta = float2(1.0 - uv.x, 1.0 - uv.y);
+            float brDiag = brDelta.x * 0.92 + brDelta.y * 0.72;
+            if (brDiag < 0.145) {
+                // 纸角微抬后略微朝向左上柔光箱的细腻受光棱带
+                float curlRidge = exp(-pow((brDiag - 0.036) / 0.024, 2.0));
+                // 折曲内侧极克制的纸张弯曲柔和阴面（绝非生硬三角折耳）
+                float curlHingeShade = exp(-pow((brDiag - 0.088) / 0.032, 2.0));
+                // 最外侧右下微翘切纸亮唇
+                float curlTipSheen = (1.0 - smoothstep(0.0, 0.022, brDiag)) * 0.65;
+                float tiltBoost = 1.0 + clamp(-tilt.x * 0.25 - tilt.y * 0.20, -0.25, 0.30);
+                color *= (1.0 - curlHingeShade * 0.048);
+                color += float3(0.042, 0.039, 0.033) * curlRidge * tiltBoost;
+                color += float3(0.048, 0.044, 0.038) * curlTipSheen;
             }
 
             // 6. 顶部与左侧 1px 切纸亮边，底缘轻微压暗
