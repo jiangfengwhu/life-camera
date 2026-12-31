@@ -983,36 +983,36 @@ internal suspend fun playPicoShutterPulse(
 }
 
 /**
- * Pico Cam 实测像素色板（9×16 规范 + 频闪/放电色值）。
+ * Pico Cam 韩系奶油精工色板（银白奶油喷砂机身 + 活力珊瑚橘球冠快门 + 奶黄亚克力闪光灯）。
  */
 internal object PicoPalette {
-    val BodyVermilion = Color(0xFFEA2823)
-    val HighlightRed = Color(0xFFF9322C)
-    val SoftShadowRed = Color(0xFFB42220)
-    val DeepShadowRed = Color(0xFF961D1A)
-    val LipBottomRed = Color(0xFFC85052)
-    val BaseMidRed = Color(0xFFE72A2B)
-    val BaseBottomRed = Color(0xFFA3201C)
-    val ToggleRecessRed = Color(0xFFDF2420)
-    val DebossMaroon = Color(0xFF4A0E06)
+    val BodyVermilion = Color(0xFFF4F0E9)
+    val HighlightRed = Color(0xFFFFFDF9)
+    val SoftShadowRed = Color(0xFFE6DFD4)
+    val DeepShadowRed = Color(0xFFD6CEC2)
+    val LipBottomRed = Color(0xFFEAE3D7)
+    val BaseMidRed = Color(0xFFF2EDE4)
+    val BaseBottomRed = Color(0xFFE3DCD0)
+    val ToggleRecessRed = Color(0xFFEAE3D8)
+    val DebossMaroon = Color(0xFF4A453F)
 
-    val OpticalBlack = Color(0xFF000000)
+    val OpticalBlack = Color(0xFF141517)
 
-    val OliveCore = Color(0xFF54461D)
-    val OliveEdge = Color(0xFF3B3113)
-    val OliveRimOuter = Color(0xFF7A6A30)
-    val OliveRimHighlight = Color(0xFF9E8C44)
-    val OliveBoltEtch = Color(0xFF1D1708)
-    val FlashDischargeGold = Color(0xFFFFE082)
-    val FlashCooldownCrimson = Color(0xFF9E3121)
+    val OliveCore = Color(0xFFF6D76B)
+    val OliveEdge = Color(0xFFD9B643)
+    val OliveRimOuter = Color(0xFFFFEA99)
+    val OliveRimHighlight = Color(0xFFFFF5CC)
+    val OliveBoltEtch = Color(0xFF5A4918)
+    val FlashDischargeGold = Color(0xFFFFE066)
+    val FlashCooldownCrimson = Color(0xFFFF7E6B)
 
-    val AssemblySeam = Color(0xFF42280C)
-    val ShutterOrange = Color(0xFFF77602)
-    val ShutterOrangeTop = Color(0xFFFF8E1A)
-    val ShutterOrangeBottom = Color(0xFFE26700)
-    val ShutterStrobeWarmGold = Color(0xFFFFCE6B)
+    val AssemblySeam = Color(0xFFD4CBBF)
+    val ShutterOrange = Color(0xFFFF7E6B)
+    val ShutterOrangeTop = Color(0xFFFF9B87)
+    val ShutterOrangeBottom = Color(0xFFE8604C)
+    val ShutterStrobeWarmGold = Color(0xFFFFE066)
 
-    val PlumTrayDark = Color(0xFF2D1C27)
-    val PlumTrayInnerShadow = Color(0xFF170D14)
-    val PolaroidPaper = Color(0xFFF7F6F3)
+    val PlumTrayDark = Color(0xFFF8F4EC)
+    val PlumTrayInnerShadow = Color(0xFFE5DDD0)
+    val PolaroidPaper = Color(0xFFFFFDF9)
 }

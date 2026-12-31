@@ -31,8 +31,8 @@ class Milestone10FinalGraduationAuditTest {
     fun audit01_brandPurityAndZeroInternalRoundLeakInUserVisibleCopy() {
         val stringsXml = File("src/main/res/values/strings.xml").readText()
         assertTrue(
-            "strings.xml 中 app_name 必须严格为「无印相机」",
-            stringsXml.contains("""<string name="app_name">无印相机</string>"""),
+            "strings.xml 中 app_name 必须严格为「像诉」",
+            stringsXml.contains("""<string name="app_name">像诉</string>"""),
         )
 
         // 1. 严禁旧品牌名残留
@@ -248,15 +248,15 @@ class Milestone10FinalGraduationAuditTest {
 
     @Test
     fun audit05_exportPersistenceLowMemoryGuardsAndPixelNeedleApertureClipping() {
-        // 1. MediaStore 导出目录严格锁定 Pictures/无印相机
+        // 1. MediaStore 导出目录严格锁定 Pictures/像诉
         assertEquals(
-            "PhotoExportContract.ExportRelativePath 必须严格为 Pictures/无印相机",
-            "Pictures/无印相机",
+            "PhotoExportContract.ExportRelativePath 必须严格为 Pictures/像诉",
+            "Pictures/像诉",
             PhotoExportContract.ExportRelativePath,
         )
         assertEquals(
-            "MediaStoreExifAndMigrationIntegrityContract.CANONICAL_RELATIVE_PATH 必须严格为 Pictures/无印相机",
-            "Pictures/无印相机",
+            "MediaStoreExifAndMigrationIntegrityContract.CANONICAL_RELATIVE_PATH 必须严格为 Pictures/像诉",
+            "Pictures/像诉",
             MediaStoreExifAndMigrationIntegrityContract.CANONICAL_RELATIVE_PATH,
         )
 

@@ -70,10 +70,10 @@ class MuseumFramePhysicalShadowContractTest {
                     assertTrue("顶边接触闭塞比例应极薄（<= 0.15f）", spec.contactTopEdgeRatio in 0.04f..0.15f)
                     assertTrue("顶光投射必须带正向梯形扩张透视", spec.trapezoidPerspectiveSpread > 0f)
                     assertTrue(
-                        "阴影基色应为纯中性微暖炭黑（R >= G >= B 且无冷蓝偏色）",
+                        "阴影基色应为通透中性暖灰（R >= G >= B 且无冷蓝偏色）",
                         spec.coolShadowRed >= spec.coolShadowGreen &&
                             spec.coolShadowGreen >= spec.coolShadowBlue &&
-                            spec.coolShadowBlue <= 0.015f,
+                            spec.coolShadowBlue <= 0.16f,
                     )
                     // 阴影画布四周外扩留白必须充足，保证最大半影在到达画布边界前严格衰减归零（零矩形硬切）
                     assertTrue(

@@ -59,14 +59,14 @@ object MuseumMicroCementWallShader {
     /** 展墙水平滑动视差归一化上限。 */
     const val MAX_SWIPE_OFFSET: Float = 1.0f
 
-    /** API 33 以下或异常回退时的深炭灰微水泥墙角基色（#141517）。 */
-    val FALLBACK_WALL_CORNER_COLOR: Color = Color(0xFF141517)
+    /** API 33 以下或异常回退时的暖奶油微水泥墙角基色（#F2ECE2）。 */
+    val FALLBACK_WALL_CORNER_COLOR: Color = Color(0xFFF2ECE2)
 
-    /** API 33 以下或异常回退时的深炭灰微水泥中调基色（#181A1D）。 */
-    val FALLBACK_WALL_MID_COLOR: Color = Color(0xFF181A1D)
+    /** API 33 以下或异常回退时的暖奶油微水泥中调基色（#FAF7F2）。 */
+    val FALLBACK_WALL_MID_COLOR: Color = Color(0xFFFAF7F2)
 
-    /** API 33 以下或异常回退时的顶部射灯受光区炭灰基色（#222428）。 */
-    val FALLBACK_WALL_LIT_COLOR: Color = Color(0xFF222428)
+    /** API 33 以下或异常回退时的顶部自然天光受光区纯奶油基色（#FFFDF9）。 */
+    val FALLBACK_WALL_LIT_COLOR: Color = Color(0xFFFFFDF9)
 
     @Language("AGSL")
     const val SOURCE: String = """
@@ -329,17 +329,17 @@ object MuseumMicroCementWallShader {
                 1.0
             ));
 
-            // 局部凹腔遮蔽（Cavity AO）：气孔凹坑 + 砂槽凹度共同形成真实暗部吸光
+            // 局部凹腔遮蔽（Cavity AO）：浅色奶油灰泥克制吸光，保持轻盈明快空气感
             float pitDepth = meso.y;
             float quartzSpeck = meso.z;
-            float grooveConcavity = clamp(-laplacian * 11.5, 0.0, 1.0);
+            float grooveConcavity = clamp(-laplacian * 9.0, 0.0, 1.0);
             float cavityAo = clamp(
-                1.0 - pitDepth * 0.28 - grooveConcavity * 0.30 - (1.0 - mineral.x) * 0.14,
-                0.46,
+                1.0 - pitDepth * 0.065 - grooveConcavity * 0.075 - (1.0 - mineral.x) * 0.032,
+                0.86,
                 1.0
             );
 
-            // 空间变化粗糙度（Roughness 0.76..0.95）：批刀抹平高点极克制干性矿石微光，凹腔与砂槽强吸光
+            // 空间变化粗糙度（Roughness 0.76..0.95）：批刀抹平高点极轻柔干性微光，凹腔柔哑吸光
             float burnishedHigh = smoothstep(0.48, 0.84, plaster.x) * (1.0 - pitDepth) * smoothstep(0.35, 0.80, mineral.x);
             float roughness = clamp(
                 mix(0.95, 0.76, burnishedHigh * 0.80) + pitDepth * 0.06 + grooveConcavity * 0.06,
@@ -347,22 +347,22 @@ object MuseumMicroCementWallShader {
                 0.95
             );
 
-            // 2. 深炭灰微水泥哑光基底色（自然沉入 #141517 ~ #222428 真实矿灰区间，含批刀色斑与微骨料）
-            float3 charcoalCorner = float3(0.0784, 0.0824, 0.0902); // #141517
-            float3 charcoalMid    = float3(0.0960, 0.1008, 0.1110); // #181A1C
-            float3 charcoalLit    = float3(0.1333, 0.1412, 0.1569); // #222428
+            // 2. 暖奶油灰泥微水泥哑光基底色（#F2ECE2 ~ #FAF7F2 ~ #FFFDF9 圣水洞画廊奶油灰泥区间）
+            float3 creamCorner = float3(0.9451, 0.9216, 0.8824); // #F1EBE1
+            float3 creamMid    = float3(0.9647, 0.9451, 0.9059); // #F6F1E7
+            float3 creamLit    = float3(0.9922, 0.9804, 0.9569); // #FCF9F3
 
-            // 手工批刀深浅矿灰云斑（非均匀自然哑光色差）
+            // 手工批刀深浅奶油云斑（柔和自然哑光色差）
             float plasterMottle = clamp(plaster.x * 0.76 + (hC - 0.18) * 0.46, 0.0, 1.0);
-            float3 wallAlbedo = mix(charcoalCorner, charcoalLit, smoothstep(0.18, 0.84, plasterMottle));
-            wallAlbedo = mix(wallAlbedo, charcoalMid, 0.14);
+            float3 wallAlbedo = mix(creamCorner, creamLit, smoothstep(0.18, 0.84, plasterMottle));
+            wallAlbedo = mix(wallAlbedo, creamMid, 0.26);
 
-            // 矿砂颗粒明暗反差 + 稀疏浅色石英微骨料点 + 气孔微暗斑
-            float gritAlbedoContrast = (mineral.x - 0.5) * (0.044 * roughnessGain);
-            float3 quartzColor = float3(0.188, 0.194, 0.208);
+            // 柔和矿砂明暗 + 稀疏亮奶油微骨料点 + 轻微气孔影
+            float gritAlbedoContrast = (mineral.x - 0.5) * (0.020 * roughnessGain);
+            float3 quartzColor = float3(0.998, 0.994, 0.986);
             wallAlbedo += float3(gritAlbedoContrast);
-            wallAlbedo = mix(wallAlbedo, quartzColor, quartzSpeck * 0.30);
-            wallAlbedo *= mix(1.0, 0.85, pitDepth);
+            wallAlbedo = mix(wallAlbedo, quartzColor, quartzSpeck * 0.22);
+            wallAlbedo *= mix(1.0, 0.972, pitDepth);
 
             // 3. 顶部 3600K 轨道射灯大角度掠射光（Grazing Light）+ Oren-Nayar 粗糙漫反射
             float2 lampUv = float2(0.50 + tilt.x * 0.042 - swipe * 0.024, -0.06 + tilt.y * 0.014);
@@ -418,43 +418,43 @@ object MuseumMicroCementWallShader {
             float grazingDelta = (NdotL - flatNdotL) / max(flatNdotL, 0.18);
             float microLitCrest = clamp(grazingDelta, 0.0, 1.25);
             float microSelfShadow = clamp(-grazingDelta, 0.0, 1.0);
-            float grainShadowFactor = 1.0 - microSelfShadow * (0.42 * roughnessGain);
+            float grainShadowFactor = 1.0 - microSelfShadow * (0.10 * roughnessGain);
 
-            // 批刀抹平高点的极克制干性矿石微光（受粗糙度严格调制，绝不出现塑料高光）
+            // 批刀抹平高点的极轻柔干性灰泥微光
             float specExp = mix(7.0, 18.0, (0.95 - roughness) / 0.19);
             float dryMineralSheen = pow(max(NdotH, 0.0001), specExp)
-                * (0.014 + 0.022 * burnishedHigh)
-                * (1.0 - pitDepth * 0.75)
+                * (0.008 + 0.014 * burnishedHigh)
+                * (1.0 - pitDepth * 0.65)
                 * (0.65 + 0.35 * mineral.x);
 
-            // 3600K 暖白博物馆高显色轨道射灯（CRI 97+）
-            float3 warmTrack3600K = float3(1.000, 0.942, 0.858);
-            float spotlightEnergy = clamp((trackCone * 0.72 + focusPool * 0.44 + topAirDiffusion) * spotGain, 0.0, 1.18);
+            // 柔和自然天光暖白漫射
+            float3 warmDaylight = float3(1.000, 0.986, 0.954);
+            float spotlightEnergy = clamp((trackCone * 0.68 + focusPool * 0.46 + topAirDiffusion) * spotGain, 0.0, 1.15);
 
-            // 暗部自然沉入深炭灰哑光微水泥 + 顶部 3600K 掠射光洗墙立体层次
-            float cornerVignette = 1.0 - smoothstep(0.44, 1.18, length((uv - float2(0.50, 0.46)) * float2(1.12, 1.04))) * 0.32;
-            float ambientTerm = 0.72 * cornerVignette * cavityAo;
-            float directDiffuse = spotlightEnergy * (0.28 + 1.05 * orenNayar) * cavityAo * grainShadowFactor;
+            // 暖奶油灰泥自然受光层次（通透明亮，墙角极轻柔和收边）
+            float cornerVignette = 1.0 - smoothstep(0.52, 1.26, length((uv - float2(0.50, 0.46)) * float2(1.10, 1.04))) * 0.048;
+            float ambientTerm = 0.948 * cornerVignette * cavityAo;
+            float directDiffuse = spotlightEnergy * (0.036 + 0.062 * orenNayar) * cavityAo * grainShadowFactor;
 
-            float3 litWall = wallAlbedo * (ambientTerm + directDiffuse * 0.78);
-            // 3600K 掠射光咬住批刀横纹与矿砂向光顶面，赋予触手可及的真实微颗粒立体感
-            float grazingHighlight = spotlightEnergy * (0.024 * orenNayar + 0.056 * microLitCrest * (0.55 + 0.45 * mineral.x) + dryMineralSheen) * cavityAo;
-            litWall += warmTrack3600K * grazingHighlight;
+            float3 litWall = wallAlbedo * clamp(ambientTerm + directDiffuse, 0.88, 1.03);
+            // 柔和掠射天光咬住批刀横纹与细砂顶面
+            float grazingHighlight = spotlightEnergy * (0.010 * orenNayar + 0.020 * microLitCrest * (0.55 + 0.45 * mineral.x) + dryMineralSheen) * cavityAo;
+            litWall += warmDaylight * grazingHighlight;
 
-            // 4. 照片主色墙面自然漫反射（严格 <= 12%，仅柔和浸润画框四周受光微水泥区域）
+            // 4. 照片主色墙面自然漫反射（严格 <= 12%，浅奶油墙面上呈通透柔粉彩反光、绝不脏灰）
             float bounceStrength = clamp(uPhotoBounceStrength, 0.0, 0.12);
             if (bounceStrength > 0.0005) {
                 float2 bounceCenter = float2(0.50 - swipe * 0.036 + tilt.x * 0.018, focusY + 0.03 + tilt.y * 0.014);
                 float2 bounceVec = (uv - bounceCenter) * float2(1.0 / (0.44 * focusSpread), 1.0 / 0.34);
                 float bounceEnvelope = exp(-dot(bounceVec, bounceVec) * 1.55);
-                float wallBounceMask = bounceEnvelope * (0.45 + 0.55 * clamp(focusPool + trackCone * 0.5, 0.0, 1.0)) * cavityAo;
+                float wallBounceMask = bounceEnvelope * (0.45 + 0.55 * clamp(focusPool + trackCone * 0.5, 0.0, 1.0));
                 float3 safePhotoTint = clamp(uPhotoTintColor, 0.0, 1.0);
-                litWall = mix(litWall, litWall + safePhotoTint * (0.26 + 0.24 * orenNayar), bounceStrength * wallBounceMask);
+                litWall = mix(litWall, safePhotoTint, bounceStrength * wallBounceMask);
             }
 
-            // 5. 下拉暗房 / 上滑相机时的自然压暗
+            // 5. 下拉暗房 / 上滑相机时的柔和轻度压暗
             float dim = clamp(uDimAmount, 0.0, 0.65);
-            litWall *= (1.0 - dim);
+            litWall *= (1.0 - dim * 0.38);
 
             // 6. 标准 0.018 TPDF（三角形概率密度分布）OLED 暗部防色带抖动
             float tpdfA = hash21(floor(fragCoord) + float2(19.0, 37.0));
@@ -586,19 +586,21 @@ fun Modifier.museumMicroCementWallBackground(
         .drawWithCache {
             val instantTopGlowBrush = Brush.radialGradient(
                 colorStops = arrayOf(
-                    0.00f to Color(0xFF282521).copy(alpha = (0.58f * safeSpotlight).coerceIn(0f, 0.72f)),
-                    0.42f to MuseumMicroCementWallShader.FALLBACK_WALL_MID_COLOR.copy(alpha = 0.85f),
+                    0.00f to MuseumMicroCementWallShader.FALLBACK_WALL_LIT_COLOR.copy(
+                        alpha = (0.92f * safeSpotlight).coerceIn(0f, 1.0f),
+                    ),
+                    0.46f to MuseumMicroCementWallShader.FALLBACK_WALL_MID_COLOR.copy(alpha = 0.90f),
                     1.00f to MuseumMicroCementWallShader.FALLBACK_WALL_CORNER_COLOR,
                 ),
                 center = Offset(size.width * 0.50f, size.height * (safeFocusCenterY * 0.72f)),
-                radius = (size.maxDimension * 0.74f * safeFocusSpreadScale).coerceAtLeast(1f),
+                radius = (size.maxDimension * 0.76f * safeFocusSpreadScale).coerceAtLeast(1f),
             )
             val bounceCenter = Offset(size.width * 0.50f, size.height * (safeFocusCenterY + 0.03f))
             val bounceRadius = (size.maxDimension * 0.56f * safeFocusSpreadScale).coerceAtLeast(1f)
             val cachedSpotlightBreathBrush = Brush.radialGradient(
                 colorStops = arrayOf(
-                    0.00f to Color(0xFFFFF1DC),
-                    0.46f to Color(0xFFFFE9C7).copy(alpha = 0.42f),
+                    0.00f to Color(0xFFFFFDF4),
+                    0.46f to Color(0xFFFFF4D6).copy(alpha = 0.45f),
                     1.00f to Color.Transparent,
                 ),
                 center = Offset(size.width * 0.50f, size.height * (safeFocusCenterY * 0.72f)),
@@ -727,9 +729,9 @@ fun Modifier.museumMicroCementWallBackground(
                     }
                 }
 
-                // 暗房/相机展开压暗
+                // 暗房/相机展开时的轻柔暖灰半透明遮罩（保持浅奶油墙面透气感）
                 if (safeDim > 0.001f) {
-                    drawRect(color = Color.Black.copy(alpha = safeDim))
+                    drawRect(color = Color(0xFF1F1D1B).copy(alpha = safeDim * 0.42f))
                 }
             }
         }

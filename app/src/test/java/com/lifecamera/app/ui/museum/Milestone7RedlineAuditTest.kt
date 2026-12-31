@@ -134,11 +134,11 @@ class Milestone7RedlineAuditTest {
 
     @Test
     fun redline6_brandRenamedToWuyinCameraAndHomeGalleryMainPathIsZeroText() {
-        // 1. strings.xml 中 app_name 严格为「无印相机」
+        // 1. strings.xml 中 app_name 严格为「像诉」
         val stringsXml = File("src/main/res/values/strings.xml").readText()
         assertTrue(
-            "strings.xml 中 app_name 必须为「无印相机」",
-            stringsXml.contains("""<string name="app_name">无印相机</string>"""),
+            "strings.xml 中 app_name 必须为「像诉」",
+            stringsXml.contains("""<string name="app_name">像诉</string>"""),
         )
 
         // 2. 全仓主源码及资源中零残留旧称「人生相机」
@@ -180,7 +180,7 @@ class Milestone7RedlineAuditTest {
         assertTrue("首页画廊必须保留多图动态滑动窗呼吸微点", gallerySrc.contains("MuseumBrassDotPagination("))
         assertTrue("首页画廊必须保留纯几何手势微横杠", gallerySrc.contains("DarkroomFilmRailHandleVisual("))
         assertTrue("首页画廊必须保留空态几何挂画框", gallerySrc.contains("MuseumEmptyGalleryWallStage("))
-        assertTrue("首页画廊必须保留「无印相机」无障碍朗读语义", gallerySrc.contains("无印相机"))
+        assertTrue("首页画廊必须保留「像诉」无障碍朗读语义", gallerySrc.contains("像诉"))
         assertTrue("首页画廊必须保留顶部/空态/底部 semantics 无障碍描述", gallerySrc.contains("contentDescription ="))
     }
 

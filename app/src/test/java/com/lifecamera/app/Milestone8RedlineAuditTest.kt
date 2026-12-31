@@ -24,8 +24,8 @@ class Milestone8RedlineAuditTest {
     fun audit1_brandIsWuyinCameraWithZeroLegacyNameResidual() {
         val stringsXml = File("src/main/res/values/strings.xml").readText()
         assertTrue(
-            "strings.xml 中 app_name 必须为「无印相机」",
-            stringsXml.contains("""<string name="app_name">无印相机</string>"""),
+            "strings.xml 中 app_name 必须为「像诉」",
+            stringsXml.contains("""<string name="app_name">像诉</string>"""),
         )
 
         val legacyBrand = "人生" + "相机"

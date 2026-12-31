@@ -66,50 +66,50 @@ object CncChassisShader {
             float2 uv = fragCoord / res;
             float2 tilt = clamp(uTilt, float2(-1.0, -1.0), float2(1.0, 1.0));
 
-            // 1. 苹果/Leica 级 CNC 喷砂阳极氧化黑铝（#101114 核心 + 柔和顶光漫反射）
-            float3 topLit  = float3(0.125, 0.129, 0.145); // 柔和棚拍顶光泛灰黑铝
-            float3 midBody = float3(0.086, 0.090, 0.104); // 哑光黑曜石中调
-            float3 lowBody = float3(0.063, 0.067, 0.078); // #101114 喷砂黑曜石底色
+            // 1. 韩系精工银白/奶油 CNC 喷砂阳极铝（#F5F2EB -> #ECE8DF -> #E0DBD1）
+            float3 topLit  = float3(0.968, 0.956, 0.933); // #F7F4EE 柔和棚拍顶光银白奶油铝
+            float3 midBody = float3(0.929, 0.914, 0.882); // #EDE9E1 喷砂奶油银中调
+            float3 lowBody = float3(0.878, 0.863, 0.831); // #E0DCD4 底部柔和弧面收光
 
             float3 baseCol = mix(topLit, midBody, smoothstep(0.0, 0.50, uv.y));
             baseCol = mix(baseCol, lowBody, smoothstep(0.46, 1.0, uv.y));
 
-            // 顶部偏左柔和棚拍主光斑（随陀螺仪克制微移，增强阳极氧化铝实体存在感）
+            // 顶部偏左柔和自然光斑（随陀螺仪克制微移，增强喷砂金属实体存在感）
             float2 studioCenter = float2(0.40 + tilt.x * 0.10, 0.07 + tilt.y * 0.05);
             float2 studioDelta = (uv - studioCenter) * float2(1.12, 0.70);
             float studioFalloff = exp(-dot(studioDelta, studioDelta) * 2.1);
-            baseCol += float3(0.032, 0.033, 0.040) * studioFalloff;
+            baseCol += float3(0.028, 0.026, 0.022) * studioFalloff;
 
             // 陀螺仪极克制 ±2% 漫反射扫光呼吸（tiltBreath）
             float tiltBreath = clamp(dot(uv - float2(0.5, 0.5), tilt) * 0.04, -0.02, 0.02);
             baseCol *= (1.0 + tiltBreath);
 
-            // 边缘微暗角（模拟阳极氧化铝弧面自然收光）
+            // 边缘极柔和弧面收光
             float2 vigDelta = (uv - float2(0.50, 0.48)) * float2(1.25, 1.08);
-            float vig = smoothstep(0.42, 1.08, length(vigDelta));
-            baseCol *= (1.0 - vig * 0.16);
+            float vig = smoothstep(0.46, 1.12, length(vigDelta));
+            baseCol *= (1.0 - vig * 0.055);
 
             // 2. 双频喷砂微颗粒（beadBlastedGrain）+ 极细微机加工拉丝纹理方向
             float fineBead = hash21(floor(fragCoord * 0.94) + float2(5.1, 13.7)) - 0.5;
             float medBead = valueNoise(fragCoord * 0.20) - 0.5;
             float machinedBrush = (valueNoise(float2(fragCoord.x * 0.045, fragCoord.y * 0.55)) - 0.5) * 0.008;
-            float beadBlastedGrain = (fineBead * 0.64 + medBead * 0.36) * 0.026 + machinedBrush;
+            float beadBlastedGrain = (fineBead * 0.64 + medBead * 0.36) * 0.022 + machinedBrush;
             float beadGrain = beadBlastedGrain;
-            baseCol += float3(beadGrain, beadGrain * 0.99, beadGrain * 1.03);
+            baseCol += float3(beadGrain, beadGrain * 0.99, beadGrain * 0.97);
 
-            // 3. 机身边沿 45° 精密倒角捕光（chamferRim）
+            // 3. 机身边沿 45° 精密倒角亮银捕光（chamferRim）
             float edgeDistX = min(fragCoord.x, res.x - fragCoord.x);
             float edgeDistY = min(fragCoord.y, res.y - fragCoord.y);
             float edgeDist = min(edgeDistX, edgeDistY);
             float bevelBand = smoothstep(0.0, 1.4, edgeDist) * (1.0 - smoothstep(1.8, 5.2, edgeDist));
             float topLeftCatch = smoothstep(0.32, 0.0, uv.y) * 0.72 + smoothstep(0.18, 0.0, uv.x) * 0.45;
-            float bottomRightShade = smoothstep(0.75, 1.0, uv.y) * 0.35 + smoothstep(0.84, 1.0, uv.x) * 0.28;
+            float bottomRightShade = smoothstep(0.75, 1.0, uv.y) * 0.24 + smoothstep(0.84, 1.0, uv.x) * 0.20;
             float tiltRimMod = clamp(1.0 - tilt.x * 0.18 - tilt.y * 0.14, 0.72, 1.28);
             float chamferRim = bevelBand * clamp(0.24 + topLeftCatch, 0.0, 1.0) * tiltRimMod;
-            baseCol += float3(0.155, 0.162, 0.186) * (chamferRim * 0.58);
-            baseCol *= (1.0 - bevelBand * bottomRightShade * 0.28);
+            baseCol += float3(0.095, 0.094, 0.090) * (chamferRim * 0.62);
+            baseCol *= (1.0 - bevelBand * bottomRightShade * 0.14);
 
-            // 4. 右下琥珀滚轮真实屏幕矩形全局漫反射光晕（GI Bounce）与左侧体积暗影（castShadow）
+            // 4. 右下奶黄/琥珀滚轮真实屏幕矩形柔和漫反射光晕（GI Bounce）与左侧轻柔体积影（castShadow）
             if (uAmberWellRect.z > 1.0 && uAmberWellRect.w > 1.0 && uAmberGlowIntensity > 0.001) {
                 float2 wellMin = uAmberWellRect.xy;
                 float2 wellSize = uAmberWellRect.zw;
@@ -121,7 +121,6 @@ object CncChassisShader {
                 float minDim = max(min(wellSize.x, wellSize.y), 1.0);
                 float normDist = distToWell / minDim;
 
-                // 右侧与上下槽壁方向权重（琥珀金边向右与上下辐射 GI Bounce）
                 float rightWeight = smoothstep(-wellHalf.x * 0.30, wellHalf.x * 0.90, rel.x);
                 float verticalFlank = exp(-pow(rel.x / (wellSize.x * 0.85), 2.0)) *
                     smoothstep(wellHalf.y * 0.35, wellHalf.y * 1.15, abs(rel.y));
@@ -130,18 +129,18 @@ object CncChassisShader {
                 float nearBounce = exp(-normDist * 2.55) * bounceDir;
                 float wideBounce = exp(-normDist * 0.95) * bounceDir;
 
-                float3 amberCore = float3(1.000, 0.541, 0.031);  // #FF8A08
-                float3 amberWarm = float3(1.000, 0.722, 0.141);  // #FFB824
+                float3 butterCore = float3(1.000, 0.878, 0.400); // #FFE066 奶黄
+                float3 coralWarm  = float3(1.000, 0.640, 0.480); // 暖珊瑚柔光
                 float glowStrength = clamp(uAmberGlowIntensity, 0.0, 1.35);
 
-                baseCol += amberWarm * (nearBounce * 0.24 * glowStrength);
-                baseCol += amberCore * (wideBounce * 0.14 * glowStrength);
+                baseCol = mix(baseCol, butterCore, clamp(nearBounce * 0.18 * glowStrength, 0.0, 0.28));
+                baseCol = mix(baseCol, coralWarm, clamp(wideBounce * 0.08 * glowStrength, 0.0, 0.16));
 
-                // 滚轮左侧向快门方向投射的实体体积暗影
+                // 滚轮左侧轻柔实体体积影
                 float leftMask = smoothstep(wellHalf.x * 0.10, -wellHalf.x * 1.05, rel.x);
                 float vertBand = exp(-pow(rel.y / (wellSize.y * 0.72), 2.0));
                 float shadowFalloff = exp(-normDist * 1.85);
-                float castShadow = leftMask * vertBand * shadowFalloff * 0.44 * clamp(glowStrength + 0.35, 0.0, 1.0);
+                float castShadow = leftMask * vertBand * shadowFalloff * 0.16 * clamp(glowStrength + 0.35, 0.0, 1.0);
                 baseCol *= (1.0 - castShadow);
             }
 

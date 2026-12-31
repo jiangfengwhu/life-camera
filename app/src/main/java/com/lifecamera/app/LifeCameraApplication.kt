@@ -23,7 +23,7 @@ import com.lifecamera.app.ui.perf.MemoryTrimActionPlan
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 「无印相机」全局自定义 `Application` 入口：
+ * 「像诉」全局自定义 `Application` 入口：
  * 1. 启动时零同步磁盘 I/O，轻量化初始化 Rive 原生状态机运行时（失败时无缝回退至 AGSL/Canvas 物理渲染）；
  * 2. 实现 Coil [ImageLoaderFactory]，依据 [ImageCacheBudgetContract] 动态配置分层内存缓存与独立磁盘缓存（`coil_image_cache`），
  *    关闭冗余 HTTP 缓存头校验与默认淡入淡出，启用本地文件硬件位图解码并隔离像素采样路径；

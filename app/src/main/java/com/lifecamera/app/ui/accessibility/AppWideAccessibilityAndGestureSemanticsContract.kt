@@ -122,7 +122,7 @@ object AppAccessibilityLabelSpec {
 
     /** 构建首页空展墙（零作品态）的中文 TalkBack 语义（视觉 100% 零文字）。 */
     fun galleryEmptyStageSemantics(): AppAccessibilitySemanticSpec = AppAccessibilitySemanticSpec(
-        contentDescription = "无印相机空展厅，暂无展品，轻点画框或上滑开启相机拍摄第一张照片",
+        contentDescription = "像诉空展厅，暂无展品，轻点画框或上滑开启相机拍摄第一张照片",
         stateDescription = "空展墙",
         clickActionLabel = ACTION_OPEN_CAMERA,
     )
@@ -179,7 +179,7 @@ object AppAccessibilityLabelSpec {
         canQuickReturn: Boolean,
     ): AppAccessibilitySemanticSpec {
         val cleanSub = subLabel.trim()
-        val base = if (cleanSub.isNotEmpty()) "无印相机，$cleanSub" else "无印相机展厅"
+        val base = if (cleanSub.isNotEmpty()) "像诉，$cleanSub" else "像诉展厅"
         return if (canQuickReturn) {
             AppAccessibilitySemanticSpec(
                 contentDescription = "$base，双击$ACTION_RETURN_TO_LATEST",

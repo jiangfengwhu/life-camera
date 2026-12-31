@@ -128,45 +128,45 @@ object MachinedGraphiteCapShader {
             float ndotl = clamp(dot(capN, lightDir), 0.0, 1.0);
             float wrapDiffuse = clamp((dot(capN, lightDir) + 0.34) / 1.34, 0.0, 1.0);
 
-            // 精工石墨阳极金属基色（#524F57 -> #312F35）
-            float3 graphiteLit = float3(0.322, 0.312, 0.340);   // #524F57
-            float3 graphiteDark = float3(0.192, 0.184, 0.204);  // #312F35
-            float3 capCol = mix(graphiteDark, graphiteLit, clamp(0.24 + wrapDiffuse * 0.76, 0.0, 1.0));
+            // 精工拉丝银阳极铝基色（#EFF1F5 -> #D6DAE2）
+            float3 silverLit = float3(0.937, 0.945, 0.961);    // #EFF1F5
+            float3 silverDark = float3(0.820, 0.835, 0.863);   // #D1D5DC
+            float3 capCol = mix(silverDark, silverLit, clamp(0.26 + wrapDiffuse * 0.74, 0.0, 1.0));
 
             // 叠合同心车削微刀纹反照率起伏
-            capCol += float3(latheMicroGrooves * 0.036);
+            capCol += float3(latheMicroGrooves * 0.032);
 
             // Google Filament GGX 各向异性旋光高光（沿同心切线平滑、径向粗糙，自然形成车床旋光蝴蝶结）
             float roughT = clamp(0.19 + 0.05 * press, 0.14, 0.42);
             float roughB = clamp(0.56 + 0.08 * ringMask, 0.34, 0.78);
-            float3 f0Graphite = mix(float3(0.46, 0.45, 0.50), float3(0.68, 0.58, 0.36), highlight * 0.45);
-            float3 anisoRadialHighlight = ggxAnisotropic(capN, capT, capB, viewDir, lightDir, roughT, roughB, f0Graphite);
-            capCol += anisoRadialHighlight * float3(0.84, 0.85, 0.92) * (0.58 * (1.0 - 0.30 * press));
+            float3 f0Silver = mix(float3(0.80, 0.82, 0.86), float3(1.00, 0.62, 0.50), highlight * 0.45);
+            float3 anisoRadialHighlight = ggxAnisotropic(capN, capT, capB, viewDir, lightDir, roughT, roughB, f0Silver);
+            capCol += anisoRadialHighlight * float3(0.98, 0.98, 1.00) * (0.28 * (1.0 - 0.30 * press));
 
             // 顶部中心柔和棚拍漫反射与菲涅尔掠射微光
             float topSheen = pow(clamp(ndotl, 0.0, 1.0), 4.0) * (1.0 - 0.32 * press);
             float fresnel = pow(clamp(1.0 - max(dot(capN, viewDir), 0.0), 0.0, 1.0), 3.2);
-            capCol += float3(0.095, 0.094, 0.108) * topSheen;
-            capCol += float3(0.22, 0.23, 0.27) * (fresnel * 0.24 * (1.0 - 0.25 * press));
+            capCol += float3(0.065, 0.065, 0.070) * topSheen;
+            capCol += float3(0.12, 0.12, 0.14) * (fresnel * 0.22 * (1.0 - 0.25 * press));
 
-            // 精密 45° 外沿倒角冷银捕光（chamferRim，激活态切换为琥珀金边 #FCAF03）
+            // 精密 45° 外沿倒角亮银捕光（chamferRim，激活态切换为活力柔和珊瑚橘 #FF7E6B）
             float rimBand = smoothstep(capRadius - 2.4, capRadius - 1.05, r) *
                 (1.0 - smoothstep(capRadius - 0.45, capRadius + 0.65, r));
             float2 catchLightDir = normalize(float2(-0.36 + tilt.x * 0.22, -0.93 + tilt.y * 0.18));
             float topLeftArc = pow(clamp(dot(radialDir, catchLightDir), 0.0, 1.0), 1.35);
             float3 rimColor = mix(
-                float3(0.92, 0.93, 0.98),       // 冷银倒角捕光
-                float3(0.988, 0.686, 0.012),    // 激活态琥珀金边 #FCAF03
+                float3(1.00, 0.99, 0.98),       // 亮银白倒角捕光
+                float3(1.000, 0.494, 0.420),    // 激活态柔和珊瑚橘 #FF7E6B
                 highlight
             );
-            float chamferRim = rimBand * (0.32 + 0.62 * topLeftArc) * (1.0 - 0.26 * press);
-            capCol += rimColor * chamferRim;
+            float chamferRim = rimBand * (0.28 + 0.56 * topLeftArc) * (1.0 - 0.26 * press);
+            capCol = mix(capCol, rimColor, clamp(chamferRim * mix(0.55, 0.92, highlight), 0.0, 0.95));
 
-            // 底部装配槽接触环境光遮蔽（slotContactAO：边缘沉入 CNC 孔位且按压时收紧压暗）
+            // 底部装配槽轻柔接触环境光遮蔽（slotContactAO）
             float bottomSeatDir = clamp(dot(radialDir, normalize(float2(0.24, 0.97))), 0.0, 1.0);
             float edgeSeat = smoothstep(0.80, 1.0, normR);
-            float slotContactAO = clamp(edgeSeat * (0.28 + 0.44 * bottomSeatDir) * mix(0.75, 1.15, press), 0.0, 0.85);
-            capCol *= (1.0 - slotContactAO * 0.48);
+            float slotContactAO = clamp(edgeSeat * (0.22 + 0.34 * bottomSeatDir) * mix(0.75, 1.15, press), 0.0, 0.65);
+            capCol *= (1.0 - slotContactAO * 0.26);
 
             // 按压时整体略收暗 8% 增强入坑键程深度
             capCol *= (1.0 - 0.08 * press);

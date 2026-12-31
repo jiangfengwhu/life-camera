@@ -134,56 +134,56 @@ object MuseumFramePbrShader {
             float walnutPores = smoothstep(0.68, 0.90, vesselCombined) * (0.55 + 0.45 * (1.0 - walnutGrain));
             poreAbsorption = walnutPores;
 
-            // 真实北美黑胡桃心材色阶（深浓缩咖棕 → 温润烟草胡桃 → 柔和琥珀胡桃木丝）
-            float3 heartwoodDeep = float3(0.145, 0.084, 0.050);
-            float3 walnutMid     = float3(0.352, 0.218, 0.132);
-            float3 walnutWarm    = float3(0.495, 0.324, 0.202);
-            float3 poreCavity    = float3(0.068, 0.038, 0.022);
+            // 自然原木 / 白橡木心材色阶（温润浅橡 → 蜂蜜白桦 → 柔光木丝）
+            float3 heartwoodDeep = float3(0.565, 0.418, 0.276);
+            float3 walnutMid     = float3(0.752, 0.602, 0.432);
+            float3 walnutWarm    = float3(0.868, 0.745, 0.588);
+            float3 poreCavity    = float3(0.412, 0.296, 0.194);
 
             float3 albedo = mix(heartwoodDeep, walnutMid, walnutGrain);
             albedo = mix(albedo, walnutWarm, clamp(fineFiber * 0.36 + boardTone * 0.28, 0.0, 0.62));
-            // 微凹木孔吸光压暗，呈现真实开放式导管深度
-            albedo = mix(albedo, poreCavity, walnutPores * 0.58);
+            // 细微开放式木孔自然质感
+            albedo = mix(albedo, poreCavity, walnutPores * 0.36);
 
-            float microBump = (walnutGrain - 0.5) * 0.18 + (fineFiber - 0.5) * 0.13 - walnutPores * 0.38;
+            float microBump = (walnutGrain - 0.5) * 0.18 + (fineFiber - 0.5) * 0.13 - walnutPores * 0.32;
             return float4(albedo, microBump);
         }
 
-        // ambientCG 阳极黑曜石铝 PBR：精细微喷砂金属颗粒感 + 细腻哑光阳极氧化层
+        // 奶油烤漆 / 细腻拉丝银铝 PBR：柔和缎面陶瓷奶油微喷砂颗粒感 + 银白精密倒角
         float4 anodizedEbonySurface(float grainAlong, float grainAcross, float2 fragCoord, float barSeed) {
             float beadCoarse = valueNoise(float2(grainAlong * 0.52 + barSeed * 13.0, grainAcross * 0.52));
             float beadMid = valueNoise(float2(grainAlong * 1.15 + barSeed * 31.7, grainAcross * 1.15));
             float beadFine = hash21(floor(fragCoord * 0.98) + float2(barSeed * 17.0, 3.1));
             float anodizedGrain = (beadCoarse - 0.5) * 0.34 + (beadMid - 0.5) * 0.32 + (beadFine - 0.5) * 0.34;
 
-            float3 obsidianBase = float3(0.072, 0.076, 0.090);
-            float3 obsidianLit  = float3(0.138, 0.145, 0.168);
-            float3 albedo = mix(obsidianBase, obsidianLit, clamp(0.46 + anodizedGrain * 0.44, 0.0, 1.0));
-            return float4(albedo, anodizedGrain * 0.17);
+            float3 creamSilverBase = float3(0.848, 0.835, 0.812);
+            float3 creamSilverLit  = float3(0.958, 0.946, 0.925);
+            float3 albedo = mix(creamSilverBase, creamSilverLit, clamp(0.52 + anodizedGrain * 0.36, 0.0, 1.0));
+            return float4(albedo, anodizedGrain * 0.13);
         }
 
-        // ambientCG 拉丝青铜 PBR：细腻方向性拉丝微槽 + 边缘微妙包浆/微磨损变化
+        // 柔和陶土 / 香槟金属 PBR：细腻方向性拉丝微槽 + 温润陶土玫瑰香槟过渡
         float4 brushedBronzeSurface(float grainAlong, float grainAcross, float u, float barSeed, out float patinaWear) {
             float streakMain = valueNoise(float2(grainAlong * 0.028 + barSeed * 23.0, grainAcross * 1.75));
             float streakFine = valueNoise(float2(grainAlong * 0.088 + barSeed * 41.0, grainAcross * 3.40));
             float streakMicro = valueNoise(float2(grainAlong * 0.190 + barSeed * 59.0, grainAcross * 5.20));
             float brushedStreak = (streakMain * 0.42 + streakFine * 0.38 + streakMicro * 0.20) - 0.5;
 
-            // 边缘微妙包浆与微磨损：高凸脊线（外倒角 u≈0.15 与内肩 u≈0.76）略带自然磨亮暖铜色，凹槽略带沉稳氧化包浆
+            // 边缘微妙温润香槟微亮与陶土柔哑渐变
             float patinaNoise = fbm3(float2(grainAlong * 0.014 + barSeed * 7.7, grainAcross * 0.085));
             float ridgeWearMask = (exp(-pow((u - 0.16) / 0.08, 2.0)) + exp(-pow((u - 0.74) / 0.07, 2.0))) * 0.65;
             float recessPatina = smoothstep(0.76, 0.96, u) * (0.55 + 0.45 * patinaNoise);
-            patinaWear = clamp(ridgeWearMask * (0.65 + 0.35 * patinaNoise) - recessPatina * 0.55, -0.5, 0.8);
+            patinaWear = clamp(ridgeWearMask * (0.65 + 0.35 * patinaNoise) - recessPatina * 0.45, -0.4, 0.8);
 
-            float3 bronzePatina = float3(0.285, 0.232, 0.172);
-            float3 bronzeDeep   = float3(0.410, 0.336, 0.248);
-            float3 bronzeMid    = float3(0.635, 0.542, 0.426);
-            float3 bronzeRubbed = float3(0.810, 0.722, 0.588);
+            float3 terracottaPatina = float3(0.620, 0.432, 0.342);
+            float3 terracottaDeep   = float3(0.742, 0.538, 0.438);
+            float3 terracottaMid    = float3(0.858, 0.678, 0.578);
+            float3 champagneRubbed  = float3(0.952, 0.828, 0.742);
 
-            float3 albedo = mix(bronzeDeep, bronzeMid, clamp(0.54 + brushedStreak * 0.62, 0.0, 1.0));
-            albedo = mix(albedo, bronzeRubbed, clamp(smoothstep(0.12, 0.44, brushedStreak) * 0.42 + max(patinaWear, 0.0) * 0.32, 0.0, 0.65));
-            albedo = mix(albedo, bronzePatina, clamp(recessPatina * 0.48 + (1.0 - patinaNoise) * 0.14, 0.0, 0.52));
-            return float4(albedo, brushedStreak * 0.26);
+            float3 albedo = mix(terracottaDeep, terracottaMid, clamp(0.54 + brushedStreak * 0.54, 0.0, 1.0));
+            albedo = mix(albedo, champagneRubbed, clamp(smoothstep(0.12, 0.44, brushedStreak) * 0.38 + max(patinaWear, 0.0) * 0.30, 0.0, 0.62));
+            albedo = mix(albedo, terracottaPatina, clamp(recessPatina * 0.36 + (1.0 - patinaNoise) * 0.10, 0.0, 0.40));
+            return float4(albedo, brushedStreak * 0.22);
         }
 
         half4 main(float2 fragCoord) {
@@ -307,27 +307,27 @@ object MuseumFramePbrShader {
                 clearcoatRoughness = 0.36;
                 F0 = float3(0.032);
             } else if (uMaterialMode < 1.5) {
-                // 1: 阳极黑曜石铝 EBONY（精细微喷砂金属颗粒 + CNC 45° 内外微倒角亮边）
+                // 1: 奶油烤漆 / 拉丝银 EBONY（细腻微喷砂陶瓷银质感 + CNC 45° 柔白倒角亮边）
                 float4 eMat = anodizedEbonySurface(grainAlong, grainAcross, fragCoord, barSeed);
                 albedo = eMat.rgb;
                 microBump = eMat.a;
-                roughness = clamp(0.46 + abs(microBump) * 0.38, 0.36, 0.62);
-                metallic = 0.68;
-                clearcoatWeight = 0.04;
-                clearcoatRoughness = 0.28;
+                roughness = clamp(0.36 + abs(microBump) * 0.28, 0.28, 0.52);
+                metallic = 0.26;
+                clearcoatWeight = 0.14;
+                clearcoatRoughness = 0.24;
                 isAnodizedObsidian = 1.0;
-                F0 = mix(float3(0.04), albedo * 1.55, metallic);
+                F0 = mix(float3(0.045), float3(0.88, 0.87, 0.85), metallic);
             } else {
-                // 2: 拉丝青铜 BRONZE（方向性拉丝微槽 + 边缘包浆/微磨损 + 克制各向异性金属高光）
+                // 2: 柔和陶土 / 香槟金属 BRONZE（方向性细腻拉丝 + 温润香槟各向异性光泽）
                 float4 bMat = brushedBronzeSurface(grainAlong, grainAcross, u, barSeed, bronzePatinaWear);
                 albedo = bMat.rgb;
                 microBump = bMat.a;
-                roughness = clamp(0.34 - microBump * 0.18 - bronzePatinaWear * 0.08, 0.22, 0.52);
-                metallic = 0.86;
-                clearcoatWeight = 0.05;
-                clearcoatRoughness = 0.30;
+                roughness = clamp(0.36 - microBump * 0.16 - bronzePatinaWear * 0.08, 0.24, 0.52);
+                metallic = 0.52;
+                clearcoatWeight = 0.08;
+                clearcoatRoughness = 0.28;
                 isBrushedBronze = 1.0;
-                F0 = mix(float3(0.04), float3(0.84, 0.72, 0.55), metallic);
+                F0 = mix(float3(0.04), float3(0.92, 0.78, 0.68), metallic);
             }
 
             // 沿截面法向叠加微表面凹凸，得到完整 3D 铣削截面法线 profileNormal
@@ -362,10 +362,10 @@ object MuseumFramePbrShader {
                     * (NdotL * clearcoatWeight * 0.55) * keyLightColor;
             }
 
-            // 次级柔和偏冷展厅环境补光（与 3600K 暖主光形成冷暖立体反差，底边/右边背光面保留细腻层次）
+            // 柔和自然天光环境补光（浅色奶油展厅通透漫反射，保持 3D 立体明暗而非死黑）
             float3 fillDir = normalize(float3(0.52 - tilt.x * 0.20, 0.64 - tilt.y * 0.20, 0.56));
             float fillNdotL = max(dot(profileNormal, fillDir), 0.0);
-            float3 ambientTerm = albedo * (0.23 + 0.15 * profHeight) + albedo * (fillNdotL * 0.17) * float3(0.82, 0.87, 0.96);
+            float3 ambientTerm = albedo * (0.42 + 0.16 * profHeight) + albedo * (fillNdotL * 0.22) * float3(0.98, 0.96, 0.93);
 
             // 外缘倒角与内槽阶梯棱线捕光（Edge Rim Catch-Light）：
             // 阳极黑曜石铝启用犀利克制的 CNC 45° 内外微倒角受光亮边（随陀螺仪游移）
@@ -397,27 +397,28 @@ object MuseumFramePbrShader {
 
             float3 frameRgb = ambientTerm + diffuseTerm + specTerm + clearcoatSpec + rimCatch;
 
-            // 45° 四角榫接拼缝微凹 AO 细线（胡桃木更清晰立体的榫接深缝 + 受光侧极克制拼角微棱）
-            float seamDepth = mix(0.58, 0.44, metallic);
-            frameRgb *= (1.0 - miterSeam * seamDepth - miterGrooveAo * (1.0 - metallic * 0.4));
-            frameRgb += rimTint * (miterMicroCatch * NdotL * mix(0.11, 0.18, metallic));
+            // 45° 四角榫接拼缝微凹 AO 细线（自然精致，绝不发黑生硬）
+            float seamDepth = mix(0.32, 0.24, metallic);
+            frameRgb *= (1.0 - miterSeam * seamDepth - miterGrooveAo * 0.55 * (1.0 - metallic * 0.4));
+            frameRgb += rimTint * (miterMicroCatch * NdotL * mix(0.09, 0.14, metallic));
 
             // 外边框最外缘极细受光倒角高光与内槽接触微暗边
             float outerEdgeCatch = smoothstep(0.045, 0.0, u) * clamp(dot(profileNormal, lightDir), 0.0, 1.0) * mix(0.10, 0.16, metallic);
-            float innerLipAo = smoothstep(0.91, 1.0, u) * 0.28;
+            float innerLipAo = smoothstep(0.91, 1.0, u) * 0.16;
             frameRgb += rimTint * outerEdgeCatch;
             frameRgb *= (1.0 - innerLipAo);
 
-            // 6. 0.018 OLED 暗部三角形抖动防色带
+            // 6. 0.018 TPDF 三角形抖动防色带
             float n1 = hash21(floor(fragCoord) + float2(11.0, 29.0));
             float n2 = hash21(floor(fragCoord) + float2(53.0, 17.0));
             float dither = (n1 - n2) * (0.018 * 0.25);
             frameRgb = clamp(frameRgb + float3(dither), 0.0, 1.0);
 
-            // 7. 严格 Premultiplied Alpha 合成（外框实体叠于内槽 rabbetAO 之上）
-            float3 aoColor = float3(0.020, 0.018, 0.024);
-            float outAlpha = clamp(frameAlpha + rabbetAO * (1.0 - frameAlpha), 0.0, 1.0);
-            float3 premulRgb = frameRgb * frameAlpha + aoColor * (rabbetAO * (1.0 - frameAlpha));
+            // 7. 严格 Premultiplied Alpha 合成（外框实体叠于柔暖灰内槽 rabbetAO 之上）
+            float3 aoColor = float3(0.18, 0.16, 0.14);
+            float softRabbetAo = rabbetAO * 0.62;
+            float outAlpha = clamp(frameAlpha + softRabbetAo * (1.0 - frameAlpha), 0.0, 1.0);
+            float3 premulRgb = frameRgb * frameAlpha + aoColor * (softRabbetAo * (1.0 - frameAlpha));
             return half4(half3(clamp(premulRgb, 0.0, 1.0)), half(outAlpha));
         }
     """

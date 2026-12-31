@@ -362,44 +362,44 @@ object DarkroomCopyContract {
     )
 }
 
-private val SheetSurfaceBg = Color(0xFF0B0B0F)
-private val SheetTopRimHighlight = Color(0xFFF2F6FF)
-private val SheetTopRimColor = Color(0xFFE6EAF5).copy(alpha = 0.22f)
-private val SheetHairline = Color(0xFF23252E)
-private val SheetTitleInk = ContrastTypographyContract.GalleryTextPrimary
-private val SheetMutedInk = ContrastTypographyContract.GalleryTextMuted
-private val SheetChipBg = Color(0xFF15161D)
-private val SheetChipActiveBg = Color(0xFF252936)
-private val SheetGlassCardBg = Color(0xFF12141B)
-private val SheetGlassCardRim = Color(0xFFE6EAF5).copy(alpha = 0.14f)
-private val ContactSheetFilmFrameBorder = Color.White.copy(alpha = 0.08f)
-private val ContactSheetTileSlotBg = Color(0xFF14151B)
+private val SheetSurfaceBg = Color(0xFFFAF7F2)
+private val SheetTopRimHighlight = Color(0xFFFFFDF9)
+private val SheetTopRimColor = Color(0xFFE5DFD5).copy(alpha = 0.85f)
+private val SheetHairline = Color(0xFFE5DFD5)
+private val SheetTitleInk = Color(0xFF1F1D1B)
+private val SheetMutedInk = Color(0xFF6B655D)
+private val SheetChipBg = Color(0xFFF2ECE2)
+private val SheetChipActiveBg = Color(0xFF1F1D1B)
+private val SheetGlassCardBg = Color(0xFFFFFDF9)
+private val SheetGlassCardRim = Color(0xFFE5DFD5).copy(alpha = 0.88f)
+private val ContactSheetFilmFrameBorder = Color(0xFF1F1D1B).copy(alpha = 0.08f)
+private val ContactSheetTileSlotBg = Color(0xFFEEE8DE)
 private val ContactSheetTileShape = RoundedCornerShape(4.dp)
 private val SheetBottomRoundedShape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
 private val PillShape = RoundedCornerShape(999.dp)
 private val GlassCardShape = RoundedCornerShape(20.dp)
 private val BucketChipSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 460f)
 private val BucketColorSpring = spring<Color>(dampingRatio = 0.86f, stiffness = 440f)
-private val BatchSelectionGold = ContrastTypographyContract.BrassPlaqueText
-private val BatchSelectionBadgeInk = Color(ContrastTypographyContract.DARKROOM_SURFACE_ARGB)
-private val BatchFloatingCapsuleBg = Color(0xFF12141B).copy(alpha = 0.96f)
-private val BatchFloatingCapsuleRim = ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.44f)
-private val BatchProgressTrackBg = Color(0xFF232632)
+private val BatchSelectionGold = Color(0xFFFF7E6B)
+private val BatchSelectionBadgeInk = Color(0xFFFFFDF9)
+private val BatchFloatingCapsuleBg = Color(0xFFFFFDF9).copy(alpha = 0.96f)
+private val BatchFloatingCapsuleRim = Color(0xFFFF7E6B).copy(alpha = 0.44f)
+private val BatchProgressTrackBg = Color(0xFFEAE3D8)
 private val BatchSelectionSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 460f)
 private val DateScrubberSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 480f)
-private val DateScrubberThumbIdleColor = Color(0xFFD2D8E6).copy(alpha = 0.72f)
-private val DateScrubberThumbActiveColor = ContrastTypographyContract.BrassPlaqueText
-private val DateScrubberCapsuleBg = Color(DarkroomDateScrubberContract.CAPSULE_SURFACE_ARGB).copy(alpha = 0.96f)
-private val DateScrubberCapsuleRim = ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.48f)
+private val DateScrubberThumbIdleColor = Color(0xFF8C857C).copy(alpha = 0.72f)
+private val DateScrubberThumbActiveColor = Color(0xFFFF7E6B)
+private val DateScrubberCapsuleBg = Color(0xFFFFFDF9).copy(alpha = 0.96f)
+private val DateScrubberCapsuleRim = Color(0xFFFF7E6B).copy(alpha = 0.48f)
 private val LoupePeekSpring = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = Spring.StiffnessMediumLow,
 )
 private val LoupePreviewShape = RoundedCornerShape(10.dp)
 private val LoupeScrimBaseColor = Color(DarkroomLoupePeekContract.LOUPE_SCRIM_SURFACE_ARGB)
-private val LoupeFrameBorderColor = ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.52f)
-private val LoupeActionCapsuleBg = Color(DarkroomLoupePeekContract.LOUPE_ACTION_CAPSULE_BG_ARGB).copy(alpha = 0.96f)
-private val LoupeActionCapsuleRim = ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.54f)
+private val LoupeFrameBorderColor = Color(0xFFFF7E6B).copy(alpha = 0.60f)
+private val LoupeActionCapsuleBg = Color(0xFF1F1D1B).copy(alpha = 0.94f)
+private val LoupeActionCapsuleRim = Color(0xFFFFE066).copy(alpha = 0.56f)
 
 private fun selectionIdOf(photo: LocalAlbumPhoto): String =
     if (photo.mediaId > 0L) photo.mediaId.toString() else photo.contentUri
@@ -428,20 +428,20 @@ internal object DarkroomSurfaceDitherShader {
         half4 main(float2 fragCoord) {
             float2 res = max(uResolution, float2(1.0, 1.0));
             float2 uv = fragCoord / res;
-            float3 baseTop = float3(0.062, 0.066, 0.084);
-            float3 baseBot = float3(0.036, 0.037, 0.049);
+            float3 baseTop = float3(0.996, 0.988, 0.973); // #FEFBF8 顶部亮奶油磨砂亚克力
+            float3 baseBot = float3(0.973, 0.957, 0.929); // #F8F4ED 底部温润奶油底色
             float3 col = mix(baseTop, baseBot, smoothstep(0.0, 1.0, uv.y));
-            // 顶缘自上而下微弱环境漫射衰减（暗房磨砂黑曜石玻璃顶边呼吸光感）
-            float topDiffuseGlow = exp(-uv.y * 9.5) * 0.034;
-            float edgeVignette = 1.0 - 0.18 * pow(abs(uv.x - 0.5) * 2.0, 2.0);
-            col += float3(0.76, 0.84, 1.0) * (topDiffuseGlow * edgeVignette);
-            // 微颗粒暗房磨砂质感 + 0.018 OLED 暗部消色带微抖动
+            // 顶缘自上而下柔亮自然光漫射（亚克力灯箱顶边清透呼吸感）
+            float topDiffuseGlow = exp(-uv.y * 8.5) * 0.024;
+            float edgeVignette = 1.0 - 0.14 * pow(abs(uv.x - 0.5) * 2.0, 2.0);
+            col += float3(1.00, 0.99, 0.96) * (topDiffuseGlow * edgeVignette);
+            // 细腻亚克力磨砂微颗粒 + 0.018 TPDF 防色带微抖动
             float n1 = hash21(floor(fragCoord) + float2(19.0, 37.0));
             float n2 = hash21(floor(fragCoord) + float2(83.0, 11.0));
-            float darkroomMicroGrain = (hash21(floor(fragCoord * 0.5) + float2(41.0, 73.0)) - 0.5) * 0.008;
+            float darkroomMicroGrain = (hash21(floor(fragCoord * 0.5) + float2(41.0, 73.0)) - 0.5) * 0.006;
             float dither = (n1 - n2) * (0.018 * 0.25);
             float3 finalRgb = clamp(col + float3(darkroomMicroGrain + dither), 0.0, 1.0);
-            float alpha = 1.0;
+            float alpha = 0.94;
             float3 premulRgb = finalRgb * alpha;
             return half4(half3(premulRgb), half(alpha));
         }
@@ -1723,17 +1723,17 @@ private fun DarkroomAlbumBucketBar(
                 label = "bucket_bg_${bucket.id}",
             )
             val borderCol by animateColorAsState(
-                targetValue = if (active) SheetTopRimHighlight.copy(alpha = 0.36f) else SheetHairline,
+                targetValue = if (active) SheetChipActiveBg else SheetHairline,
                 animationSpec = BucketColorSpring,
                 label = "bucket_border_${bucket.id}",
             )
             val textCol by animateColorAsState(
-                targetValue = if (active) SheetTitleInk else SheetMutedInk,
+                targetValue = if (active) Color(0xFFFFFDF9) else SheetMutedInk,
                 animationSpec = BucketColorSpring,
                 label = "bucket_text_${bucket.id}",
             )
             val countCol by animateColorAsState(
-                targetValue = if (active) ContrastTypographyContract.GalleryTextPrimary else ContrastTypographyContract.GalleryTextMuted,
+                targetValue = if (active) Color(0xFFFFE066) else SheetMutedInk,
                 animationSpec = BucketColorSpring,
                 label = "bucket_count_${bucket.id}",
             )
@@ -1948,9 +1948,9 @@ private fun GridDensityToggleChip(
 
 private val DateHeaderDividerBrush = Brush.horizontalGradient(
     colors = listOf(
-        Color(0xFF333847).copy(alpha = 0.72f),
-        Color(0xFF282B36).copy(alpha = 0.90f),
-        Color(0xFF333847).copy(alpha = 0.45f),
+        Color(0xFFE5DFD5).copy(alpha = 0.72f),
+        Color(0xFFDCD5C9).copy(alpha = 0.90f),
+        Color(0xFFE5DFD5).copy(alpha = 0.45f),
     ),
 )
 
@@ -1968,7 +1968,7 @@ private fun ContactSheetDateHeaderRow(
     ) {
         Text(
             text = filmEdgeHeader,
-            color = ContrastTypographyContract.GalleryTextSecondary,
+            color = SheetTitleInk.copy(alpha = 0.86f),
             style = TextStyle(
                 fontFamily = LifeFonts.TechMono,
                 fontWeight = FontWeight.Medium,
@@ -1985,7 +1985,7 @@ private fun ContactSheetDateHeaderRow(
         )
         Text(
             text = framesLabel,
-            color = ContrastTypographyContract.GalleryTextMuted,
+            color = SheetMutedInk,
             style = MuseumTypographyTokens.microMonoMetaStyle.copy(
                 fontWeight = FontWeight.Normal,
                 letterSpacing = 0.95.sp,
@@ -2141,7 +2141,7 @@ private fun ContactSheetPhotoTile(
                     val w = size.width.coerceAtLeast(1f)
                     val h = size.height.coerceAtLeast(1f)
                     val aoInsetPx = cellSpec.recessAoInsetDp.dp.toPx().coerceAtMost(size.minDimension * 0.25f)
-                    val aoColor = Color(0xFF040507).copy(alpha = cellSpec.recessAoDepthAlpha)
+                    val aoColor = Color(0xFF3E3830).copy(alpha = cellSpec.recessAoDepthAlpha * 0.42f)
                     val topAoBrush = Brush.verticalGradient(
                         colors = listOf(aoColor, Color.Transparent),
                         startY = 0f,
@@ -2162,7 +2162,7 @@ private fun ContactSheetPhotoTile(
                         startX = (w - aoInsetPx).coerceAtLeast(0f),
                         endX = w,
                     )
-                    val selectedScrimColor = Color(0xFF0B0B0F).copy(alpha = cellSpec.selectedScrimAlpha)
+                    val selectedScrimColor = Color(0xFF1F1D1B).copy(alpha = cellSpec.selectedScrimAlpha * 0.55f)
                     val borderStrokePx = tileBorderWidthDp.toPx().coerceAtLeast(0.5f)
                     val cornerRadiusPx = 4.dp.toPx()
                     val borderStroke = Stroke(width = borderStrokePx)
@@ -2378,8 +2378,8 @@ private fun DarkroomBatchActionCapsule(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .clip(PillShape)
-                    .background(Color(0xFF15161D).copy(alpha = 0.94f))
-                    .border(0.5.dp, BatchSelectionGold.copy(alpha = 0.36f), PillShape)
+                    .background(Color(0xFFFFFDF9).copy(alpha = 0.96f))
+                    .border(0.5.dp, BatchSelectionGold.copy(alpha = 0.42f), PillShape)
                     .padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
                 Text(
@@ -2891,7 +2891,7 @@ private fun DarkroomPermissionPrompt(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .clip(PillShape)
-                    .background(Color(0xFFF2F4FA))
+                    .background(Color(0xFF1F1D1B))
                     .semantics(mergeDescendants = true) {
                         role = Role.Button
                         contentDescription = primaryCtaText
@@ -2909,7 +2909,7 @@ private fun DarkroomPermissionPrompt(
             ) {
                 Text(
                     text = primaryCtaText,
-                    color = Color(DualCameraResilienceContract.GALLERY_CARD_BG_HEX),
+                    color = Color(0xFFFFFDF9),
                     fontFamily = FontFamily.SansSerif,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.5.sp,
@@ -3003,7 +3003,7 @@ private fun DarkroomEmptyAlbumState(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(PillShape)
-                        .background(Color(0xFFF2F4FA))
+                        .background(Color(0xFF1F1D1B))
                         .semantics(mergeDescendants = true) {
                             role = Role.Button
                             contentDescription = DarkroomCopyContract.EMPTY_SHOW_ALL_CTA
@@ -3019,7 +3019,7 @@ private fun DarkroomEmptyAlbumState(
                 ) {
                     Text(
                         text = DarkroomCopyContract.EMPTY_SHOW_ALL_CTA,
-                        color = Color(0xFF0B0B0F),
+                        color = Color(0xFFFFFDF9),
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,

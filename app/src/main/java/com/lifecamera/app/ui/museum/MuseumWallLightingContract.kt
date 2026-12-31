@@ -126,12 +126,12 @@ object MuseumWallLightingContract {
     const val BOUNCE_OKLAB_CHROMA_SCALE: Float = 0.40f
     const val MAX_BOUNCE_OKLAB_CHROMA: Float = 0.068f
 
-    /** OKLab 墙面漫反射明度安全区间（防止纯白泛白或纯黑发脏）。 */
-    const val MIN_BOUNCE_OKLAB_LIGHTNESS: Float = 0.24f
-    const val MAX_BOUNCE_OKLAB_LIGHTNESS: Float = 0.54f
+    /** OKLab 墙面漫反射明度安全区间（浅奶油展墙高明度透亮区间，绝不发灰脏污）。 */
+    const val MIN_BOUNCE_OKLAB_LIGHTNESS: Float = 0.78f
+    const val MAX_BOUNCE_OKLAB_LIGHTNESS: Float = 0.96f
 
-    /** 无照片或中性画廊空墙默认暖炭灰回退色（#1C1D20）。 */
-    const val NEUTRAL_WALL_BOUNCE_ARGB: Int = 0xFF1C1D20.toInt()
+    /** 无照片或中性画廊空墙默认暖奶油回退色（#FAF7F2）。 */
+    const val NEUTRAL_WALL_BOUNCE_ARGB: Int = 0xFFFAF7F2.toInt()
 
     /** 微水泥展墙表面粗糙度增益安全范围与默认值（正常态 / THERMAL_GUARD 热降级态）。 */
     const val MIN_SURFACE_ROUGHNESS_GAIN: Float = 0.55f

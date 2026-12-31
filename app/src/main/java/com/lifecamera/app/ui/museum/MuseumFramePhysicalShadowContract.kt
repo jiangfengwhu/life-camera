@@ -109,24 +109,24 @@ object MuseumFramePhysicalShadowContract {
     /** 3D 卡组旋转倾角安全钳位上限（度）。 */
     const val MAX_DECK_TILT_DEGREES: Float = 45f
 
-    /** 第一级：紧贴接触闭塞影（Tight Contact AO）物理边界（2..6dp，顶边仅保留 1..2.5dp 极细贴墙暗缝）。 */
+    /** 第一级：紧贴接触闭塞影（Tight Contact AO）物理边界（2..6dp，暖奶油墙面轻盈空气感强度）。 */
     const val MAX_CONTACT_AO_OFFSET_X_DP: Float = 2.4f
     const val MIN_CONTACT_AO_OFFSET_Y_DP: Float = 2.0f
     const val MAX_CONTACT_AO_OFFSET_Y_DP: Float = 6.0f
     const val MIN_CONTACT_AO_SPREAD_DP: Float = 2.0f
     const val MAX_CONTACT_AO_SPREAD_DP: Float = 6.0f
-    const val MIN_CONTACT_AO_ALPHA: Float = 0.28f
-    const val MAX_CONTACT_AO_ALPHA: Float = 0.88f
+    const val MIN_CONTACT_AO_ALPHA: Float = 0.14f
+    const val MAX_CONTACT_AO_ALPHA: Float = 0.42f
     const val CONTACT_TOP_EDGE_RATIO: Float = 0.10f
 
-    /** 第二级：定向本影（Directional Umbra Core）物理边界（10..18dp 垂直下移）。 */
+    /** 第二级：定向本影（Directional Umbra Core）物理边界（10..18dp 垂直下移，柔和空气感）。 */
     const val MAX_UMBRA_OFFSET_X_DP: Float = 9.5f
     const val MIN_UMBRA_OFFSET_Y_DP: Float = 10.0f
     const val MAX_UMBRA_OFFSET_Y_DP: Float = 18.0f
     const val MIN_UMBRA_BLUR_DP: Float = 6.5f
     const val MAX_UMBRA_BLUR_DP: Float = 15.0f
-    const val MIN_UMBRA_ALPHA: Float = 0.16f
-    const val MAX_UMBRA_ALPHA: Float = 0.52f
+    const val MIN_UMBRA_ALPHA: Float = 0.08f
+    const val MAX_UMBRA_ALPHA: Float = 0.24f
     const val MIN_TRAPEZOID_SPREAD: Float = 0.022f
     const val MAX_TRAPEZOID_SPREAD: Float = 0.072f
 
@@ -136,14 +136,14 @@ object MuseumFramePhysicalShadowContract {
     const val MAX_PENUMBRA_OFFSET_Y_DP: Float = 38.0f
     const val MIN_PENUMBRA_BLUR_DP: Float = 20.0f
     const val MAX_PENUMBRA_BLUR_DP: Float = 40.0f
-    const val MIN_PENUMBRA_ALPHA: Float = 0.08f
-    const val MAX_PENUMBRA_ALPHA: Float = 0.30f
+    const val MIN_PENUMBRA_ALPHA: Float = 0.03f
+    const val MAX_PENUMBRA_ALPHA: Float = 0.13f
     const val DEFAULT_WALL_ROUGHNESS_MODULATION: Float = 0.62f
 
-    /** 与深炭灰微水泥展墙自然融合的纯中性微暖炭黑阴影基色（R >= G >= B，彻底消除冷蓝/青灰偏色）。 */
-    const val NEUTRAL_WARM_CHARCOAL_RED: Float = 0.0090f
-    const val NEUTRAL_WARM_CHARCOAL_GREEN: Float = 0.0085f
-    const val NEUTRAL_WARM_CHARCOAL_BLUE: Float = 0.0080f
+    /** 与暖奶油微水泥展墙自然融合的轻盈暖灰投影基色（R >= G >= B，柔和清透无死黑脏灰）。 */
+    const val NEUTRAL_WARM_CHARCOAL_RED: Float = 0.145f
+    const val NEUTRAL_WARM_CHARCOAL_GREEN: Float = 0.132f
+    const val NEUTRAL_WARM_CHARCOAL_BLUE: Float = 0.120f
 
     /** 向后兼容常量别名，指向纯中性微暖炭黑阴影基色。 */
     const val COOL_SHADOW_RED: Float = NEUTRAL_WARM_CHARCOAL_RED
@@ -251,17 +251,17 @@ object MuseumFramePhysicalShadowContract {
             .coerceIn(MIN_CONTACT_AO_OFFSET_Y_DP, MAX_CONTACT_AO_OFFSET_Y_DP)
         val contactAoSpreadDp = ((3.1f + deckAbs * 0.85f) * (1f + (1f - depthFactor) * 0.28f))
             .coerceIn(MIN_CONTACT_AO_SPREAD_DP, MAX_CONTACT_AO_SPREAD_DP)
-        val contactAoAlpha = ((0.80f - deckAbs * 0.08f) * depthFactor)
+        val contactAoAlpha = ((0.35f - deckAbs * 0.04f) * depthFactor)
             .coerceIn(MIN_CONTACT_AO_ALPHA, MAX_CONTACT_AO_ALPHA)
 
-        // 第二级：沿顶部 3600K 射灯向下投射的定向本影（Directional Umbra Core，10..18dp，带梯形扩张透视）
+        // 第二级：沿柔和自然天光向下投射的定向本影（Directional Umbra Core，10..18dp，带梯形扩张透视）
         val umbraOffsetXDp = (horizontalDriver * 8.4f)
             .coerceIn(-MAX_UMBRA_OFFSET_X_DP, MAX_UMBRA_OFFSET_X_DP)
         val umbraOffsetYDp = (10.6f + sinAngle * 6.2f + safeTiltY * 2.6f + deckAbs * 1.1f)
             .coerceIn(MIN_UMBRA_OFFSET_Y_DP, MAX_UMBRA_OFFSET_Y_DP)
         val umbraBlurDp = ((7.4f + (1f - cosAngle) * 3.8f + deckAbs * 2.2f) * sideCardBlurBoost)
             .coerceIn(MIN_UMBRA_BLUR_DP, MAX_UMBRA_BLUR_DP)
-        val umbraAlpha = ((0.48f - deckAbs * 0.06f) * depthFactor)
+        val umbraAlpha = ((0.19f - deckAbs * 0.025f) * depthFactor)
             .coerceIn(MIN_UMBRA_ALPHA, MAX_UMBRA_ALPHA)
         val trapezoidSpread = (0.036f + sinAngle * 0.028f + deckAbs * 0.012f)
             .coerceIn(MIN_TRAPEZOID_SPREAD, MAX_TRAPEZOID_SPREAD)
@@ -273,7 +273,7 @@ object MuseumFramePhysicalShadowContract {
             .coerceIn(MIN_PENUMBRA_OFFSET_Y_DP, MAX_PENUMBRA_OFFSET_Y_DP)
         val penumbraBlurDp = ((22.5f + (1f - cosAngle) * 7.5f + deckAbs * 4.0f) * sideCardBlurBoost)
             .coerceIn(MIN_PENUMBRA_BLUR_DP, MAX_PENUMBRA_BLUR_DP)
-        val penumbraAlpha = ((0.28f - deckAbs * 0.04f) * depthFactor)
+        val penumbraAlpha = ((0.10f - deckAbs * 0.015f) * depthFactor)
             .coerceIn(MIN_PENUMBRA_ALPHA, MAX_PENUMBRA_ALPHA)
         val wallRoughnessMod = (DEFAULT_WALL_ROUGHNESS_MODULATION * (0.65f + 0.35f * depthFactor))
             .coerceIn(0f, 1f)
@@ -394,7 +394,7 @@ object MuseumFramePhysicalShadowContract {
                 .coerceIn(MIN_CONTACT_AO_OFFSET_Y_DP, MAX_CONTACT_AO_OFFSET_Y_DP),
             contactAoSpreadDp = (3.1f * (1f + (1f - sideCardDepthFactor) * 0.28f))
                 .coerceIn(MIN_CONTACT_AO_SPREAD_DP, MAX_CONTACT_AO_SPREAD_DP),
-            contactAoAlpha = (0.80f * sideCardDepthFactor)
+            contactAoAlpha = (0.35f * sideCardDepthFactor)
                 .coerceIn(MIN_CONTACT_AO_ALPHA, MAX_CONTACT_AO_ALPHA),
             contactTopEdgeRatio = CONTACT_TOP_EDGE_RATIO,
             umbraOffsetXDp = 0f,
@@ -402,7 +402,7 @@ object MuseumFramePhysicalShadowContract {
                 .coerceIn(MIN_UMBRA_OFFSET_Y_DP, MAX_UMBRA_OFFSET_Y_DP),
             umbraBlurDp = ((7.4f + (1f - cosAngle) * 3.8f) * blurBoost)
                 .coerceIn(MIN_UMBRA_BLUR_DP, MAX_UMBRA_BLUR_DP),
-            umbraAlpha = (0.48f * sideCardDepthFactor)
+            umbraAlpha = (0.19f * sideCardDepthFactor)
                 .coerceIn(MIN_UMBRA_ALPHA, MAX_UMBRA_ALPHA),
             trapezoidPerspectiveSpread = (0.036f + sinAngle * 0.028f)
                 .coerceIn(MIN_TRAPEZOID_SPREAD, MAX_TRAPEZOID_SPREAD),
@@ -411,7 +411,7 @@ object MuseumFramePhysicalShadowContract {
                 .coerceIn(MIN_PENUMBRA_OFFSET_Y_DP, MAX_PENUMBRA_OFFSET_Y_DP),
             penumbraBlurDp = ((22.5f + (1f - cosAngle) * 7.5f) * blurBoost)
                 .coerceIn(MIN_PENUMBRA_BLUR_DP, MAX_PENUMBRA_BLUR_DP),
-            penumbraAlpha = (0.28f * sideCardDepthFactor)
+            penumbraAlpha = (0.10f * sideCardDepthFactor)
                 .coerceIn(MIN_PENUMBRA_ALPHA, MAX_PENUMBRA_ALPHA),
             wallRoughnessModulation = 0f,
             canvasPadHorizontalDp = DEFAULT_CANVAS_PAD_HORIZONTAL_DP,

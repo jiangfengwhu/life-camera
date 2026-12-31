@@ -2928,7 +2928,7 @@ class LifeCameraUnitTest {
 
         val drawerSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
         assertTrue("暗房抽屉顶沿应使用 0.5dp 冷白高光渐变", drawerSrc.contains("SheetTopRimHighlight") && drawerSrc.contains("TOP_RIM_HIGHLIGHT_DP"))
-        assertTrue("底片网格单元应叠加 0.5dp rgba(255,255,255,0.08) 暗房胶片框描边", drawerSrc.contains("ContactSheetFilmFrameBorder") && drawerSrc.contains("Color.White.copy(alpha = 0.08f)"))
+        assertTrue("底片网格单元应叠加 0.5dp 暗房胶片框描边", drawerSrc.contains("ContactSheetFilmFrameBorder") && drawerSrc.contains("alpha = 0.08f"))
         assertTrue("暗房日期分组与计数应启用等宽数字 tnum", drawerSrc.contains("fontFeatureSettings = \"tnum\""))
 
         // 3. 展品详情页已切换为全屏整图 iOS Paper 手账创作架构（保留 0.5.dp 细边线与 tnum 等宽数字）
@@ -4591,7 +4591,7 @@ class LifeCameraUnitTest {
         val exportContract = com.lifecamera.app.data.PhotoExportContract
 
         // 1. 导出目录与 MIME 契约常量校验
-        assertEquals("Pictures/无印相机", exportContract.ExportRelativePath)
+        assertEquals("Pictures/像诉", exportContract.ExportRelativePath)
         assertEquals("image/jpeg", exportContract.ExportMimeType)
         assertEquals("shared_photos", exportContract.SHARED_PHOTOS_CACHE_DIR)
 
@@ -5529,8 +5529,8 @@ class LifeCameraUnitTest {
             manifestSrc.contains("android:name=\".LifeCameraApplication\""),
         )
         assertTrue(
-            "themes.xml 冷启动 windowBackground 必须为纯黑 #010102 防白闪",
-            themesSrc.contains("android:windowBackground") && themesSrc.contains("#010102"),
+            "themes.xml 冷启动 windowBackground 必须为亮暖奶油色 #FAF7F2 防闪屏",
+            themesSrc.contains("android:windowBackground") && themesSrc.contains("#FAF7F2"),
         )
         assertTrue(
             "LifeCameraApplication 必须实现 ImageLoaderFactory 并接入 ImageCacheBudgetContract、onTrimMemory 与 onLowMemory",
@@ -5924,8 +5924,8 @@ class LifeCameraUnitTest {
 
         assertTrue("EdgeToEdgeInsetsContract.kt 必须存在", contractFile.exists())
 
-        // MainActivity & themes.xml：强锁定暗色透明系统栏、禁用导航栏对比度遮罩与挖孔区铺满
-        assertTrue("MainActivity 需配置 SystemBarStyle.dark", mainActivitySrc.contains("SystemBarStyle.dark"))
+        // MainActivity & themes.xml：强锁定亮色透明系统栏、禁用导航栏对比度遮罩与挖孔区铺满
+        assertTrue("MainActivity 需配置 SystemBarStyle.light", mainActivitySrc.contains("SystemBarStyle.light"))
         assertTrue("MainActivity 需配置 isNavigationBarContrastEnforced", mainActivitySrc.contains("isNavigationBarContrastEnforced"))
         assertTrue("MainActivity 需配置 LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES", mainActivitySrc.contains("LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES"))
         assertTrue("MainActivity 需接入 EdgeToEdgeInsetsContract.resolveSystemBarAppearance", mainActivitySrc.contains("EdgeToEdgeInsetsContract.resolveSystemBarAppearance"))
@@ -6365,19 +6365,19 @@ class LifeCameraUnitTest {
             assertFalse("strings.xml 严禁包含禁用词 '$term'", stringsXml.contains(term))
         }
 
-        // 3. 主题纯黑 #010102、LifeCameraApplication 注册、Edge-to-Edge 深色系统栏锁定与 MainActivity 状态机接线
+        // 3. 亮暖奶油主题 #FAF7F2、LifeCameraApplication 注册、Edge-to-Edge 亮色系统栏锁定与 MainActivity 状态机接线
         val themeSrc = File("src/main/java/com/lifecamera/app/ui/theme/Theme.kt").readText()
         val themesXml = File("src/main/res/values/themes.xml").readText()
         val manifestXml = File("src/main/AndroidManifest.xml").readText()
         val mainActivitySrc = File("src/main/java/com/lifecamera/app/MainActivity.kt").readText()
 
-        assertTrue("Theme.kt 必须锁定纯黑 StarlightVoid = Color(0xFF010102)", themeSrc.contains("0xFF010102"))
-        assertTrue("themes.xml 必须锁定冷启动纯黑窗口背景 #010102", themesXml.contains("#010102"))
-        assertTrue("themes.xml 必须锁定深色状态栏（浅色图标）", themesXml.contains("windowLightStatusBar\">false"))
-        assertTrue("themes.xml 必须锁定深色导航栏（浅色图标）", themesXml.contains("windowLightNavigationBar\">false"))
+        assertTrue("Theme.kt 必须定义亮暖奶油主墙色 WarmCreamWall = Color(0xFFFAF7F2)", themeSrc.contains("0xFFFAF7F2"))
+        assertTrue("themes.xml 必须锁定冷启动亮暖奶油窗口背景 #FAF7F2", themesXml.contains("#FAF7F2"))
+        assertTrue("themes.xml 必须锁定亮色状态栏（深色图标）", themesXml.contains("windowLightStatusBar\">true"))
+        assertTrue("themes.xml 必须锁定亮色导航栏（深色图标）", themesXml.contains("windowLightNavigationBar\">true"))
         assertTrue("themes.xml 必须禁用三键导航栏对比度遮罩", themesXml.contains("enforceNavigationBarContrast\">false"))
         assertTrue("AndroidManifest.xml 必须注册 LifeCameraApplication", manifestXml.contains("android:name=\".LifeCameraApplication\""))
-        assertTrue("MainActivity 必须锁定 SystemBarStyle.dark Edge-to-Edge", mainActivitySrc.contains("SystemBarStyle.dark("))
+        assertTrue("MainActivity 必须锁定 SystemBarStyle.light Edge-to-Edge", mainActivitySrc.contains("SystemBarStyle.light("))
         assertTrue("MainActivity 必须禁用导航栏对比度遮罩", mainActivitySrc.contains("isNavigationBarContrastEnforced"))
         assertTrue("MainActivity 必须开启 SHORT_EDGES 挖孔屏延展", mainActivitySrc.contains("LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES"))
         assertTrue("MainActivity 必须接入 LifeCameraUiStateContract", mainActivitySrc.contains("LifeCameraUiStateContract"))
