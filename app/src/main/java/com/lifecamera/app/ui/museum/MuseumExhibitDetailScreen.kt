@@ -187,9 +187,9 @@ enum class ExhibitMatTheme(
  * 统一展品详情页（单图展示 + 详情写信合二为一，严格 1:1 复刻 `fomz_08_photo_back_letter.jpg`）：
  * - 背景：深邃哑光暗房炭黑底色（`PbrFomzDarkroomBackground`，`#141414` 带极细微哑光颗粒）；
  * - 支持 `HorizontalPager` 左右滑动平滑切换相邻照片；
- * - 支持点击/按钮 3D 翻面查看背面写信与留声：
+ * - 支持点击/按钮 3D `rotationY` 翻面查看背面写信与留声：
  *   - 正面：居中展示高清照片与 5 种 Fomz 相框风格，支持涂鸦手账；
- *   - 背面：双层微倾叠影结构（原照片在后、微倾纯白圆角信笺卡在前）、卡内金黄顶栏与 4 枚金黄底栏图标、
+ *   - 背面：完全端正居中（`rotationZ = 0f`、无后层叠影）的 `18.dp` 大圆角纯白/风格信笺卡、卡内金黄顶栏与 4 枚金黄底栏图标、
  *     无横线纯净中文衬线正文区、右下 `DATE:` / `FILM:` 等宽暗印及优雅折叠的迷你 TP-7 留声微件；
  * - 屏幕最底部：1:1 复刻 5 枚圆角风格缩略图条，点击实时切换正反面相框与纸品气质。
  */
@@ -702,7 +702,7 @@ fun MuseumExhibitDetailScreen(
                             },
                         )
                     } else {
-                        // 背面写信卡片（镜像校正 180°，严格 1:1 复刻 fomz_08_photo_back_letter.jpg）
+                        // 背面写信卡片（镜像校正 180°，完全端正居中呈现真实 Fomz App 写信界面）
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
