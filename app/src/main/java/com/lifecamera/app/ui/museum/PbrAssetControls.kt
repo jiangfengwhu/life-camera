@@ -1,0 +1,310 @@
+package com.lifecamera.app.ui.museum
+
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.lifecamera.app.R
+
+/**
+ * 与离线 3D PBR 烘焙脚本 `scripts/generate_pbr_ui_assets.py` 严格 1:1 同步的归一化 UV 坐标与资源映射。
+ *
+ * 所有相框窗孔、4×4 插袋网格、TP-7 旋转唱片盘/OLED/三颗键槽都按以下归一化比例与烘焙 WebP 资产精准对齐，
+ * 确保在任意屏幕密度与分辨率下实现零偏移、零黑边、零裁切的物理契合。
+ */
+object PbrAssetLayoutSpec {
+
+    data class NormalizedRect(
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
+    ) {
+        val widthFraction: Float get() = right - left
+        val heightFraction: Float get() = bottom - top
+    }
+
+    // --- 3 大物理相片载体 (900 x 1120) ---
+    val POLAROID_PHOTO_WELL = NormalizedRect(left = 0.135f, top = 0.105f, right = 0.865f, bottom = 0.745f)
+    val ACRYLIC_PHOTO_WELL = NormalizedRect(left = 0.145f, top = 0.115f, right = 0.855f, bottom = 0.855f)
+    val CERAMIC_PHOTO_WELL = NormalizedRect(left = 0.165f, top = 0.135f, right = 0.835f, bottom = 0.835f)
+
+    // --- 4×4 实体插袋相册纸页 (840 x 1320) ---
+    val ALBUM_GRID_RECT = NormalizedRect(left = 0.135f, top = 0.055f, right = 0.945f, bottom = 0.945f)
+    const val ALBUM_GRID_GAP_X: Float = 0.020f
+    const val ALBUM_GRID_GAP_Y: Float = 0.018f
+
+    // --- 翻页纸页相对硬壳底衬的对齐区域 (900 x 1400 -> 840 x 1320) ---
+    val ALBUM_PAGE_IN_COVER = NormalizedRect(left = 0.058f, top = 0.036f, right = 0.902f, bottom = 0.936f)
+
+    // --- TP-7 阳极氧化铝机身 (960 x 440) ---
+    const val TP7_ASPECT_RATIO: Float = 960f / 440f
+    const val TP7_PLATTER_CENTER_X: Float = 0.245f
+    const val TP7_PLATTER_CENTER_Y: Float = 0.49f
+    const val TP7_PLATTER_DIAMETER_HEIGHT_FRAC: Float = 0.775f
+    val TP7_OLED_WINDOW = NormalizedRect(left = 0.475f, top = 0.14f, right = 0.935f, bottom = 0.52f)
+    val TP7_KEYS_ROW = NormalizedRect(left = 0.475f, top = 0.60f, right = 0.935f, bottom = 0.88f)
+
+    fun photoWellForTheme(theme: ExhibitMatTheme): NormalizedRect = when (theme) {
+        ExhibitMatTheme.CREAM_OAK -> POLAROID_PHOTO_WELL
+        ExhibitMatTheme.PURE_MINIMAL -> ACRYLIC_PHOTO_WELL
+        ExhibitMatTheme.MINT_SALT -> CERAMIC_PHOTO_WELL
+    }
+
+    @DrawableRes
+    fun carrierBaseDrawable(theme: ExhibitMatTheme): Int = when (theme) {
+        ExhibitMatTheme.CREAM_OAK -> R.drawable.pbr_carrier_polaroid_base
+        ExhibitMatTheme.PURE_MINIMAL -> R.drawable.pbr_carrier_acrylic_base
+        ExhibitMatTheme.MINT_SALT -> R.drawable.pbr_carrier_ceramic_base
+    }
+
+    @DrawableRes
+    fun carrierOverlayDrawable(theme: ExhibitMatTheme): Int = when (theme) {
+        ExhibitMatTheme.CREAM_OAK -> R.drawable.pbr_carrier_polaroid_overlay
+        ExhibitMatTheme.PURE_MINIMAL -> R.drawable.pbr_carrier_acrylic_overlay
+        ExhibitMatTheme.MINT_SALT -> R.drawable.pbr_carrier_ceramic_overlay
+    }
+
+    @DrawableRes
+    fun swatchDrawable(theme: ExhibitMatTheme): Int = when (theme) {
+        ExhibitMatTheme.CREAM_OAK -> R.drawable.pbr_swatch_polaroid
+        ExhibitMatTheme.PURE_MINIMAL -> R.drawable.pbr_swatch_acrylic
+        ExhibitMatTheme.MINT_SALT -> R.drawable.pbr_swatch_ceramic
+    }
+}
+
+/**
+ * 摄影棚自然光奶油洞石桌台背景资产层。
+ */
+@Composable
+fun PbrStudioDeskBackground(
+    modifier: Modifier = Modifier,
+    alpha: Float = 0.94f,
+) {
+    Image(
+        painter = painterResource(id = R.drawable.pbr_studio_desk_bg),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer { this.alpha = alpha },
+    )
+}
+
+/**
+ * 通用 3D PBR 烘焙圆形实体按键（`pbr_btn_circle_up` / `pbr_btn_circle_down`）。
+ *
+ * 按下瞬间切换至凹陷态资产并伴随微幅物理键程阻尼回弹，零 `Canvas` 绘制、零闪烁。
+ */
+@Composable
+fun PbrCircleActionButton(
+    onClick: () -> Unit,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+    isActive: Boolean = false,
+    enabled: Boolean = true,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressedOrActive = isPressed || isActive
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.78f,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "pbrCirclePressScale",
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+                alpha = if (enabled) 1f else 0.48f
+            }
+            .semantics {
+                this.contentDescription = contentDescription
+                this.selected = isActive
+            }
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+    ) {
+        Image(
+            painter = painterResource(
+                id = if (pressedOrActive) R.drawable.pbr_btn_circle_down else R.drawable.pbr_btn_circle_up,
+            ),
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = if (pressedOrActive) 0.8.dp.toPx() else 0f
+                },
+            content = content,
+        )
+    }
+}
+
+/**
+ * 通用 3D PBR 烘焙长条胶囊实体按钮（`pbr_btn_pill_up` / `pbr_btn_pill_down`）。
+ */
+@Composable
+fun PbrPillActionButton(
+    onClick: () -> Unit,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    height: Dp = 40.dp,
+    minWidth: Dp = 84.dp,
+    isActive: Boolean = false,
+    enabled: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp),
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressedOrActive = isPressed || isActive
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.965f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.80f,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "pbrPillPressScale",
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(height)
+            .widthIn(min = minWidth)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+                alpha = if (enabled) 1f else 0.48f
+            }
+            .semantics {
+                this.contentDescription = contentDescription
+                this.selected = isActive
+            }
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+    ) {
+        Image(
+            painter = painterResource(
+                id = if (pressedOrActive) R.drawable.pbr_btn_pill_down else R.drawable.pbr_btn_pill_up,
+            ),
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier.matchParentSize(),
+        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .padding(contentPadding)
+                .graphicsLayer {
+                    translationY = if (pressedOrActive) 0.7.dp.toPx() else 0f
+                },
+            content = content,
+        )
+    }
+}
+
+/**
+ * 3D PBR 烘焙微缩材质圆粒（拍立得厚卡 / 磨砂亚克力 / 糖果搪瓷）。
+ */
+@Composable
+fun PbrMaterialSwatchButton(
+    theme: ExhibitMatTheme,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = when {
+            isPressed -> 0.92f
+            selected -> 1.07f
+            else -> 0.95f
+        },
+        animationSpec = spring(
+            dampingRatio = 0.76f,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "pbrSwatchScale",
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (selected) 1f else 0.78f
+            }
+            .semantics {
+                this.contentDescription = theme.materialLabel
+                this.selected = selected
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.RadioButton,
+                onClick = onClick,
+            ),
+    ) {
+        Image(
+            painter = painterResource(id = PbrAssetLayoutSpec.swatchDrawable(theme)),
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
