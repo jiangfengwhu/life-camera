@@ -351,4 +351,60 @@ class PostcardRackGestureContractTest {
         )
         assertEquals(RackGestureRoute.PULL_UP_CAMERA, bottomZoneDirect)
     }
+
+    @Test
+    fun cornerRodsWeldSeamlesslyToRotatingBaseAndSplitFrontBackByZDepthAcross360Degrees() {
+        val prismRadiusPx = 115f
+        val cameraDistanceZPx = prismRadiusPx * 4.5f
+        val frontNormScale = (cameraDistanceZPx - prismRadiusPx) / cameraDistanceZPx
+        val baseCenterYPx = 920f
+
+        // 遍历 0°..355° 任意旋转角，校验底框外边端点与四角立柱底端完全重合且前后分层严格成立
+        for (deg in 0 until 360 step 15) {
+            val yaw = deg.toFloat()
+            val corners = PostcardRackContract.computeCornerProjections(
+                effectiveYawDeg = yaw,
+                prismRadiusPx = prismRadiusPx,
+                cameraDistanceZPx = cameraDistanceZPx,
+                frontNormScale = frontNormScale,
+                baseCenterYPx = baseCenterYPx,
+            )
+            assertEquals("必须投影 4 根角立柱", 4, corners.size)
+
+            val segments = PostcardRackContract.computeRotatingBaseSegments(corners, baseCenterYPx)
+            val outerEdges = segments.filter { !it.isCrossStrut }
+            val crossStruts = segments.filter { it.isCrossStrut }
+            assertEquals("方形底框必须有 4 条外边", 4, outerEdges.size)
+            assertEquals("方形底框必须有 4 条十字半幅拉杆", 4, crossStruts.size)
+
+            // 每条外边的起止端点必须与对应角立柱底部顶点严格重合（零像素悬空/偏移）
+            val orderedCorners = corners.sortedBy { it.cornerIndex }
+            outerEdges.forEach { edge ->
+                val c0 = orderedCorners[edge.segmentIndex]
+                val c1 = orderedCorners[(edge.segmentIndex + 1) % 4]
+                assertEquals("yaw=$yaw 边 ${edge.segmentIndex} 起点 X 必须与角立柱焊接重合", c0.screenX, edge.x0, 1e-3f)
+                assertEquals("yaw=$yaw 边 ${edge.segmentIndex} 起点 Y 必须与角立柱焊接重合", c0.baseScreenY, edge.y0, 1e-3f)
+                assertEquals("yaw=$yaw 边 ${edge.segmentIndex} 终点 X 必须与角立柱焊接重合", c1.screenX, edge.x1, 1e-3f)
+                assertEquals("yaw=$yaw 边 ${edge.segmentIndex} 终点 Y 必须与角立柱焊接重合", c1.baseScreenY, edge.y1, 1e-3f)
+            }
+
+            // 至少存在位于中央主轴后方的边（midZ < 0）与位于中央主轴前方的边（midZ >= 0）
+            assertTrue("yaw=$yaw 必须存在中央钢柱后方的底框外边", outerEdges.any { !it.isFrontOfPole })
+            assertTrue("yaw=$yaw 必须存在中央钢柱前方的底框外边", outerEdges.any { it.isFrontOfPole })
+        }
+
+        // 校验 0° 静止正面：最前方横杆（315° -> 45°，edge 3）在主轴前方，最后方横杆（135° -> 225°，edge 1）在主轴后方
+        val cornersAt0 = PostcardRackContract.computeCornerProjections(0f, prismRadiusPx, cameraDistanceZPx, frontNormScale, baseCenterYPx)
+        val edgesAt0 = PostcardRackContract.computeRotatingBaseSegments(cornersAt0, baseCenterYPx).filter { !it.isCrossStrut }
+        val backEdgeAt0 = edgesAt0.first { it.segmentIndex == 1 }
+        val frontEdgeAt0 = edgesAt0.first { it.segmentIndex == 3 }
+        assertFalse("0° 时后侧横杆必须在中央钢柱后方", backEdgeAt0.isFrontOfPole)
+        assertTrue("0° 时前侧横杆必须在中央钢柱前方", frontEdgeAt0.isFrontOfPole)
+        assertTrue("0° 时前侧横杆屏幕 Y 应低于后侧横杆（真实俯视透视）", frontEdgeAt0.y0 > backEdgeAt0.y0)
+
+        // 校验 Wave 2 几何常量契约
+        assertTrue("前排卡片微缩系数应在 5%~6% 范围内", PostcardRackContract.CARD_WIDTH_SHRINK_FACTOR in 0.94f..0.95f)
+        assertTrue("侧翼 U 形托篮外扩应在 8~10dp 范围内", PostcardRackContract.SIDE_BASKET_OUTWARD_EXTRA_DP in 8f..10f)
+        assertEquals("上下滚动羽化高度应为 20dp", 20f, PostcardRackContract.SCROLL_EDGE_FEATHER_DP, 1e-4f)
+    }
 }

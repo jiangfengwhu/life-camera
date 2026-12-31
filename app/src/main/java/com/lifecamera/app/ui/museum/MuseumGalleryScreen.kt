@@ -775,15 +775,15 @@ fun MuseumGalleryScreen(
             }
         }
 
-        // 5. 底部居中极纤细暖褐上滑相机指示微条（32dp x 3dp，低饱和不抢眼）
+        // 5. 底部居中极克制暖陶土红上滑相机指示微胶囊（28dp x 3.5dp，#C84336 55% alpha，微妙暗示底藏红色复古相机）
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = navBarBottomDp + 12.dp)
-                .width(32.dp)
-                .height(3.dp)
-                .clip(RoundedCornerShape(1.5.dp))
-                .background(Color(0xFF6B5744).copy(alpha = 0.42f))
+                .width(28.dp)
+                .height(3.5.dp)
+                .clip(RoundedCornerShape(1.75.dp))
+                .background(Color(0xFFC84336).copy(alpha = 0.55f))
                 .semantics {
                     contentDescription = "向上滑动打开相机"
                 }
