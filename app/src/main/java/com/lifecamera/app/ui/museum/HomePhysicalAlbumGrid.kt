@@ -1,5 +1,6 @@
 package com.lifecamera.app.ui.museum
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -159,16 +161,40 @@ internal fun HomePhysicalAlbumGrid(
     modifier: Modifier = Modifier,
     heroSlotIndex: Int = -1,
     heroSlotAlpha: Float = 1f,
+    nonTargetSlotReveal: Float = 1f,
+    swayTriggerKey: Any = Unit,
 ) {
     var lastSettledPage by remember { mutableIntStateOf(pagerState.currentPage) }
-    LaunchedEffect(pagerState.currentPage) {
-        if (pagerState.currentPage != lastSettledPage) {
+    val ribbonSwayDeg = remember { Animatable(0f) }
+    LaunchedEffect(pagerState.currentPage, swayTriggerKey) {
+        val pageDelta = pagerState.currentPage - lastSettledPage
+        if (pageDelta != 0) {
             lastSettledPage = pagerState.currentPage
             tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.72f)
         }
+        // 切换页面/视图时驱动右下丝绸书签带 ±2.5° 弹性阻尼微摆
+        val swayImpulseDeg = if (pageDelta < 0) -2.5f else 2.5f
+        ribbonSwayDeg.snapTo(swayImpulseDeg)
+        ribbonSwayDeg.animateTo(
+            targetValue = 0f,
+            animationSpec = spring(
+                dampingRatio = 0.42f,
+                stiffness = 190f,
+            ),
+        )
     }
 
     val density = LocalDensity.current
+    val ribbonSwallowtailShape = remember {
+        GenericShape { size, _ ->
+            moveTo(0f, 0f)
+            lineTo(size.width, 0f)
+            lineTo(size.width, size.height)
+            lineTo(size.width * 0.5f, size.height * 0.76f)
+            lineTo(0f, size.height)
+            close()
+        }
+    }
 
     BoxWithConstraints(
         contentAlignment = Alignment.Center,
@@ -190,7 +216,50 @@ internal fun HomePhysicalAlbumGrid(
         val ringsW = pageW * (240f / 840f)
 
         Box(modifier = Modifier.size(width = bookW, height = bookH)) {
-            // 层 1：静止精装布纹硬壳底衬 + 右侧叠纸厚边 + 摄影棚软影
+            // 层 1A：右下底边丝绸书签带（纯 Compose 零 Canvas，切换页面/视图时做 ±2.5° 弹簧阻尼微摆）
+            val ribbonW = bookW * 0.047f
+            val ribbonH = bookH * 0.052f
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset(x = bookW * 0.695f, y = bookH * 0.926f)
+                    .size(width = ribbonW, height = ribbonH)
+                    .graphicsLayer {
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                        rotationZ = ribbonSwayDeg.value
+                        clip = false
+                    }
+                    .shadow(
+                        elevation = 2.dp,
+                        shape = ribbonSwallowtailShape,
+                        ambientColor = Color(0xFF483A2E).copy(alpha = 0.24f),
+                        spotColor = Color(0xFF483A2E).copy(alpha = 0.28f),
+                    )
+                    .clip(ribbonSwallowtailShape)
+                    .background(
+                        Brush.horizontalGradient(
+                            0.0f to Color(0xFFD8B9A8),
+                            0.24f to Color(0xFFE7CFC2),
+                            0.62f to Color(0xFFC7A492),
+                            1.0f to Color(0xFFA6816E),
+                        ),
+                    ),
+            ) {
+                // 书签带根部从书页底缝伸出的微压暗接触影
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.20f)
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color(0xFF5C4A3E).copy(alpha = 0.34f),
+                                1.0f to Color.Transparent,
+                            ),
+                        ),
+                )
+            }
+
+            // 层 1B：静止精装亚麻布纹硬壳底衬 + 右侧叠纸厚边 + 摄影棚软影
             Image(
                 painter = painterResource(id = R.drawable.pbr_album_hardcover_base),
                 contentDescription = null,
@@ -235,6 +304,7 @@ internal fun HomePhysicalAlbumGrid(
                         enableDynamicLight = enableDynamicLight,
                         heroSlotIndex = heroSlotIndex,
                         heroSlotAlpha = heroSlotAlpha,
+                        nonTargetSlotReveal = nonTargetSlotReveal,
                         onSelectExhibit = { record ->
                             tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
                             onSelectExhibit(record)
@@ -284,6 +354,7 @@ private fun PhysicalAlbumPbrPage(
     enableDynamicLight: Boolean,
     heroSlotIndex: Int,
     heroSlotAlpha: Float,
+    nonTargetSlotReveal: Float,
     onSelectExhibit: (MemoryRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -326,12 +397,18 @@ private fun PhysicalAlbumPbrPage(
                         val slotInPage = row * HomeAlbumGridContract.COLUMNS + col
                         val globalSlotIndex = pageIndex * HomeAlbumGridContract.PHOTOS_PER_PAGE + slotInPage
                         val record = memories.getOrNull(globalSlotIndex)
-                        val slotAlpha = if (globalSlotIndex == heroSlotIndex) heroSlotAlpha else 1f
+                        val isTargetHeroSlot = globalSlotIndex == heroSlotIndex
+                        val slotAlpha = if (isTargetHeroSlot) heroSlotAlpha else nonTargetSlotReveal.coerceIn(0f, 1f)
+                        val slotRevealScale = if (isTargetHeroSlot) 1f else (0.96f + 0.04f * nonTargetSlotReveal.coerceIn(0f, 1f))
+                        // 仅在紧邻已填照片的下一个待填槽呈现极淡 `+` 凹印，其余更远空槽保持纯净半透明磨砂 PP 插袋
+                        val isNextEmptySlot = record == null && globalSlotIndex == memories.size
                         AlbumPocketPhotoTile(
                             record = record,
                             globalSlotIndex = globalSlotIndex,
+                            isNextEmptySlot = isNextEmptySlot,
                             tactile = tactile,
                             tileAlpha = slotAlpha,
+                            revealScale = slotRevealScale,
                             onSelectExhibit = onSelectExhibit,
                             modifier = Modifier
                                 .weight(1f)
@@ -369,8 +446,10 @@ private fun PhysicalAlbumPbrPage(
 private fun AlbumPocketPhotoTile(
     record: MemoryRecord?,
     globalSlotIndex: Int,
+    isNextEmptySlot: Boolean,
     tactile: TactileEngine,
     tileAlpha: Float,
+    revealScale: Float,
     onSelectExhibit: (MemoryRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -387,14 +466,16 @@ private fun AlbumPocketPhotoTile(
     )
 
     if (record == null) {
-        // 空插袋：中心极淡无字压印 `+` 暗纹（纯 Box 零 Canvas 零文字）+ 轻按微凹触感反馈
+        // 空 PVC 插袋：仅紧邻已填照片的下一个待填槽呈现极淡 `+` 凹印，其余更远空槽保持纯净磨砂 PP 插袋（零文字）
         val emptyShape = RoundedCornerShape(3.5.dp)
         Box(
             contentAlignment = Alignment.Center,
             modifier = modifier
                 .graphicsLayer {
-                    scaleX = pressScale
-                    scaleY = pressScale
+                    val s = pressScale * revealScale
+                    scaleX = s
+                    scaleY = s
+                    alpha = tileAlpha
                 }
                 .clip(emptyShape)
                 .background(
@@ -406,24 +487,26 @@ private fun AlbumPocketPhotoTile(
                     onClick = { tactile.haptic(HapticCue.TICK) },
                 ),
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.size(14.dp),
-            ) {
-                // 横向压印微槽
+            if (isNextEmptySlot) {
                 Box(
-                    modifier = Modifier
-                        .size(width = 11.dp, height = 1.2.dp)
-                        .clip(RoundedCornerShape(1.dp))
-                        .background(Color(0xFF9E9283).copy(alpha = if (isPressed) 0.36f else 0.22f)),
-                )
-                // 纵向压印微槽
-                Box(
-                    modifier = Modifier
-                        .size(width = 1.2.dp, height = 11.dp)
-                        .clip(RoundedCornerShape(1.dp))
-                        .background(Color(0xFF9E9283).copy(alpha = if (isPressed) 0.36f else 0.22f)),
-                )
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(14.dp),
+                ) {
+                    // 横向压印微槽
+                    Box(
+                        modifier = Modifier
+                            .size(width = 11.dp, height = 1.2.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                            .background(Color(0xFF9E9283).copy(alpha = if (isPressed) 0.36f else 0.20f)),
+                    )
+                    // 纵向压印微槽
+                    Box(
+                        modifier = Modifier
+                            .size(width = 1.2.dp, height = 11.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                            .background(Color(0xFF9E9283).copy(alpha = if (isPressed) 0.36f else 0.20f)),
+                    )
+                }
             }
         }
         return
@@ -441,8 +524,9 @@ private fun AlbumPocketPhotoTile(
     Box(
         modifier = modifier
             .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
+                val s = pressScale * revealScale
+                scaleX = s
+                scaleY = s
                 alpha = tileAlpha
             }
             .shadow(

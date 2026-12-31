@@ -292,10 +292,28 @@ fun MuseumGalleryScreen(
     val viewModeProgress by animateFloatAsState(
         targetValue = if (viewMode == HomeGalleryViewMode.ALBUM_GRID_4X4) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = 260f,
+            dampingRatio = 0.86f,
+            stiffness = 340f,
         ),
         label = "homeViewModeSpring",
+    )
+    var nonTargetSlotsVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(viewMode) {
+        if (viewMode == HomeGalleryViewMode.ALBUM_GRID_4X4) {
+            // 4×4 非目标槽位延迟 60ms 后微展开显现，避免在 Hero 飞行中段发生视觉重叠
+            delay(60L)
+            nonTargetSlotsVisible = true
+        } else {
+            nonTargetSlotsVisible = false
+        }
+    }
+    val nonTargetSlotReveal by animateFloatAsState(
+        targetValue = if (nonTargetSlotsVisible) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.86f,
+            stiffness = 340f,
+        ),
+        label = "homeAlbumNonTargetReveal",
     )
 
     val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
@@ -524,15 +542,51 @@ fun MuseumGalleryScreen(
             val heroDeltaXPx = with(density) { (tileCenterX - stageW * 0.5f).toPx() }
             val heroDeltaYPx = with(density) { (tileCenterY - stageH * 0.5f).toPx() }
 
-            // 飞行期间（< 0.92f）隐藏 4×4 对应目标槽位原图，>= 0.92f 无缝交叉接管，彻底消灭半透明双影叠压
-            val heroHandoffProgress = ((viewModeProgress - 0.92f) / 0.08f).coerceIn(0f, 1f)
-            val heroSlotAlpha = if (viewModeProgress < 0.92f) 0f else heroHandoffProgress
+            val clampedProgress = viewModeProgress.coerceIn(0f, 1f)
+            // 精确同帧交接：飞行进度 < 0.995f 时飞行 Hero 全程保持 alpha=1f 且目标槽 alpha=0f；
+            // 到达 >= 0.995f 精确重合的同一帧瞬间将目标槽置为 alpha=1f 并卸载飞行 Hero，实现 0 叠影、0 空槽眨眼
+            val isHeroInFlight = clampedProgress < 0.995f
+            val heroSlotAlpha = if (isHeroInFlight) 0f else 1f
 
-            // 3A. 单张 3D 实体相卡扇形堆叠视图（中心卡按精确槽位坐标平滑缩放落入 4×4 对应插袋）
-            if (viewModeProgress < 0.998f) {
+            // 3B. 4×4 实体活页插袋相册视图（置于飞行 Hero 下方 zIndex=1f，非目标槽位延迟 60ms 弹簧微展开）
+            if (clampedProgress > 0.005f) {
+                val albumScale = 0.96f + clampedProgress * 0.04f
+                val albumShiftYPx = with(density) { (8f * (1f - clampedProgress)).dp.toPx() }
+                Box(
+                    modifier = Modifier
+                        .zIndex(1f)
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = albumScale
+                            scaleY = albumScale
+                            translationY = albumShiftYPx
+                            alpha = (clampedProgress * 1.15f).coerceIn(0f, 1f)
+                            clip = false
+                        },
+                ) {
+                    HomePhysicalAlbumGrid(
+                        memories = memories,
+                        pagerState = albumPagerState,
+                        tactile = tactile,
+                        tiltXProvider = tiltXProvider,
+                        tiltYProvider = tiltYProvider,
+                        enableDynamicLight = craftRenderBudget.tier != CraftRenderTier.THERMAL_GUARD,
+                        heroSlotIndex = if (memories.isNotEmpty()) safeIndex else -1,
+                        heroSlotAlpha = heroSlotAlpha,
+                        nonTargetSlotReveal = nonTargetSlotReveal,
+                        swayTriggerKey = viewMode,
+                        onSelectExhibit = onSelectExhibit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+
+            // 3A. 单张 3D 实体相卡扇形堆叠与飞行 Hero 覆层（zIndex=10f 始终位于 4×4 网格之上，飞行全程 alpha=1f）
+            if (isHeroInFlight) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .zIndex(10f)
                         .fillMaxSize()
                         .graphicsLayer { clip = false },
                 ) {
@@ -548,15 +602,15 @@ fun MuseumGalleryScreen(
                             modifier = Modifier
                                 .width(emptyW)
                                 .graphicsLayer {
-                                    val s = 1f - viewModeProgress * 0.28f
+                                    val s = 1f - clampedProgress * 0.28f
                                     scaleX = s
                                     scaleY = s
-                                    translationY = opticalLiftYPx * (1f - viewModeProgress)
-                                    alpha = (1f - viewModeProgress * 1.3f).coerceIn(0f, 1f)
+                                    translationY = opticalLiftYPx * (1f - clampedProgress)
+                                    alpha = (1f - clampedProgress * 1.3f).coerceIn(0f, 1f)
                                     clip = false
                                 }
                                 .semantics {
-                                    contentDescription = "轻触打开相机拍摄第一张照片"
+                                    contentDescription = "轻触打开相机拍摄照片"
                                     role = Role.Button
                                 }
                                 .clickable(
@@ -579,7 +633,7 @@ fun MuseumGalleryScreen(
                         val bodyRect = PbrAssetLayoutSpec.CARRIER_CARD_BODY
                         val bodyRightMarginDp = cardWidthDp * (1f - bodyRect.right)
                         val bodyBottomMarginDp = cardHeightDp * (1f - bodyRect.bottom)
-                        // 独立插值 X/Y 缩放比以精准匹配 4×4 目标槽位的长宽比
+                        // 独立插值 X/Y 缩放比以精准匹配 4×4 目标槽位的实际屏幕矩形
                         val heroTargetScaleX = (tileW / (cardWidthDp * bodyRect.widthFraction)).coerceIn(0.14f, 0.52f)
                         val heroTargetScaleY = (tileH / (cardHeightDp * bodyRect.heightFraction)).coerceIn(0.14f, 0.52f)
 
@@ -604,32 +658,32 @@ fun MuseumGalleryScreen(
                                     VoiceMemoStorage.hasVoiceMemoSync(context, record.id)
                                 }
 
-                                // 中心卡按 Hero Morph 落入目标 4×4 槽位（同步插值长宽比）；侧卡顺滑收拢隐去
+                                // 中心卡按 Hero Morph 落入目标 4×4 槽位（全程保持 alpha=1f 实色）；侧卡顺滑收拢隐去
                                 val morphedScaleX = if (isCenterCard) {
-                                    cardScale * (1f + (heroTargetScaleX - 1f) * viewModeProgress)
+                                    cardScale * (1f + (heroTargetScaleX - 1f) * clampedProgress)
                                 } else {
-                                    cardScale * (1f - viewModeProgress * 0.22f)
+                                    cardScale * (1f - clampedProgress * 0.22f)
                                 }
                                 val morphedScaleY = if (isCenterCard) {
-                                    cardScale * (1f + (heroTargetScaleY - 1f) * viewModeProgress)
+                                    cardScale * (1f + (heroTargetScaleY - 1f) * clampedProgress)
                                 } else {
-                                    cardScale * (1f - viewModeProgress * 0.22f)
+                                    cardScale * (1f - clampedProgress * 0.22f)
                                 }
                                 val morphedTx = if (isCenterCard) {
-                                    txPx * (1f - viewModeProgress) + heroDeltaXPx * viewModeProgress
+                                    txPx * (1f - clampedProgress) + heroDeltaXPx * clampedProgress
                                 } else {
-                                    txPx * (1f - viewModeProgress * 0.45f)
+                                    txPx * (1f - clampedProgress * 0.45f)
                                 }
                                 val morphedTy = if (isCenterCard) {
-                                    (tyPx + opticalLiftYPx) * (1f - viewModeProgress) + heroDeltaYPx * viewModeProgress
+                                    (tyPx + opticalLiftYPx) * (1f - clampedProgress) + heroDeltaYPx * clampedProgress
                                 } else {
-                                    tyPx + opticalLiftYPx * (1f - viewModeProgress)
+                                    tyPx + opticalLiftYPx * (1f - clampedProgress)
                                 }
                                 val morphedAlpha = if (isCenterCard) {
-                                    // 飞行期 (< 0.92f) 保持 100% 实色，>= 0.92f 与目标槽位无缝交叉接管
-                                    cardAlpha * (1f - heroHandoffProgress)
+                                    // 飞行 Hero 覆层全程严格保持 alpha = 1f（不半透明淡出），彻底根治第 2 帧叠影
+                                    1f
                                 } else {
-                                    cardAlpha * (1f - viewModeProgress * 2.4f).coerceIn(0f, 1f)
+                                    cardAlpha * (1f - clampedProgress * 2.8f).coerceIn(0f, 1f)
                                 }
                                 // 身后叠放次卡增加自然 1.6° 桌面手账微倾角；中心卡叠加 ±2.5° 跟手横向滑动微倾角
                                 val secondaryRestTiltDeg = if (isCenterCard) {
@@ -640,12 +694,12 @@ fun MuseumGalleryScreen(
 
                                 Box(
                                     modifier = Modifier
-                                        .zIndex(if (isCenterCard && viewModeProgress > 0.01f) 30f else PhotoDeckPhysics.computeZIndex(delta))
+                                        .zIndex(if (isCenterCard && clampedProgress > 0.01f) 30f else PhotoDeckPhysics.computeZIndex(delta))
                                         .width(cardWidthDp)
                                         .graphicsLayer {
                                             val allowTilt = isCenterCard &&
                                                 !isThisDeveloping &&
-                                                viewModeProgress < 0.05f &&
+                                                clampedProgress < 0.05f &&
                                                 craftRenderBudget.tier != CraftRenderTier.THERMAL_GUARD
                                             val gyroRotY = if (allowTilt) tiltXProvider().coerceIn(-1f, 1f) * 3.2f else 0f
                                             val gyroRotX = if (allowTilt) -tiltYProvider().coerceIn(-1f, 1f) * 2.8f else 0f
@@ -653,9 +707,9 @@ fun MuseumGalleryScreen(
                                             translationY = morphedTy
                                             scaleX = morphedScaleX
                                             scaleY = morphedScaleY
-                                            rotationZ = (rotZ + secondaryRestTiltDeg) * (1f - viewModeProgress)
-                                            rotationY = (rotY + gyroRotY) * (1f - viewModeProgress)
-                                            rotationX = gyroRotX * (1f - viewModeProgress)
+                                            rotationZ = (rotZ + secondaryRestTiltDeg) * (1f - clampedProgress)
+                                            rotationY = (rotY + gyroRotY) * (1f - clampedProgress)
+                                            rotationX = gyroRotX * (1f - clampedProgress)
                                             alpha = morphedAlpha
                                             cameraDistance = 16f * density.density
                                             clip = false
@@ -694,13 +748,13 @@ fun MuseumGalleryScreen(
                                         journalDocument = journalDoc,
                                         sharedTransitionScope = if (isCenterCard) sharedTransitionScope else null,
                                         animatedVisibilityScope = if (isCenterCard) animatedVisibilityScope else null,
-                                        morphToAlbumTileProgress = if (isCenterCard) viewModeProgress else 0f,
+                                        morphToAlbumTileProgress = if (isCenterCard) clampedProgress else 0f,
                                         modifier = Modifier.fillMaxWidth(),
                                     )
 
                                     // 首页第 1 秒零文字爆款钩子：已录音拍立得宽下巴右下角内嵌零文字拉丝香槟金黑胶+声波徽章
-                                    if (hasVoiceMemo && !isThisDeveloping && viewModeProgress < 0.25f) {
-                                        val badgeAlpha = (1f - viewModeProgress * 4f).coerceIn(0f, 1f)
+                                    if (hasVoiceMemo && !isThisDeveloping && clampedProgress < 0.25f) {
+                                        val badgeAlpha = (1f - clampedProgress * 4f).coerceIn(0f, 1f)
                                         PolaroidVoiceVinylBadge(
                                             contentDescription = "此拍立得包含语音留声，轻触进入聆听",
                                             onClick = if (isCenterCard) {
@@ -724,36 +778,6 @@ fun MuseumGalleryScreen(
                             }
                         }
                     }
-                }
-            }
-
-            // 3B. 4×4 实体活页插袋相册视图（scale 0.92f -> 1.0f + alpha 舒展展开，飞行期间隐藏目标槽位防双影）
-            if (viewModeProgress > 0.005f) {
-                val albumScale = 0.92f + viewModeProgress * 0.08f
-                val albumShiftYPx = with(density) { (12f * (1f - viewModeProgress)).dp.toPx() }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = albumScale
-                            scaleY = albumScale
-                            translationY = albumShiftYPx
-                            alpha = viewModeProgress
-                            clip = false
-                        },
-                ) {
-                    HomePhysicalAlbumGrid(
-                        memories = memories,
-                        pagerState = albumPagerState,
-                        tactile = tactile,
-                        tiltXProvider = tiltXProvider,
-                        tiltYProvider = tiltYProvider,
-                        enableDynamicLight = craftRenderBudget.tier != CraftRenderTier.THERMAL_GUARD,
-                        heroSlotIndex = if (memories.isNotEmpty()) safeIndex else -1,
-                        heroSlotAlpha = heroSlotAlpha,
-                        onSelectExhibit = onSelectExhibit,
-                        modifier = Modifier.fillMaxSize(),
-                    )
                 }
             }
         }

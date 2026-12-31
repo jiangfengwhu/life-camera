@@ -401,12 +401,12 @@ internal fun Tp7EmbeddedVoiceRecorder(
                     .graphicsLayer { rotationZ = platterAngleDeg },
             )
             if (enableGyroOptics) {
-                // 盘面 45° 双高光带随旋转角速度做 ±4° 正弦偏心光影呼吸（静止归中，旋转与惯性滑行随速度动态衰减）
+                // 盘面 45° 双高光扇区随旋转角速度做 ±6° 正弦偏心光影摆动（静止归中，停止录音/播放后随惯性滑行平滑衰减）
                 val speedFactor = (platterAngularVelocity / 200f).coerceIn(0f, 1f)
                 val angleRad = platterAngleDeg * (PI.toFloat() / 180f)
-                val wobbleAmp = 0.03f + 0.11f * speedFactor
+                val wobbleAmp = 0.04f + 0.22f * speedFactor
                 val eccentricX = 0.14f + sin(angleRad) * wobbleAmp
-                val eccentricY = -0.10f + cos(angleRad) * (wobbleAmp * 0.72f)
+                val eccentricY = -0.10f + cos(angleRad) * (wobbleAmp * 0.78f)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

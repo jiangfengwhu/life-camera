@@ -721,15 +721,17 @@ fun DarkroomContactSheetDrawer(
             }
         }
 
-        // 顶部状态栏安全区暖白不透明固定遮罩：保证选片抽屉下拉或滚动时底部缩略图绝不透出至系统时间/信号字下方
-        Box(
+        // 顶部状态栏安全区暖白不透明固定遮罩：与抽屉顶边向下重叠 2.dp，彻底消除下拉初帧状态栏下方 1px 灰缝
+        Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .zIndex(12f)
-                .background(Color(0xFFF6F2EB))
-                .statusBarsPadding(),
-        )
+                .background(Color(0xFFFCF9F4)),
+        ) {
+            Spacer(modifier = Modifier.statusBarsPadding())
+            Spacer(modifier = Modifier.height(2.dp))
+        }
     }
 }
 
@@ -744,6 +746,14 @@ private fun LightboxPhotoTile(
     val isChecked = selectionOrder != null
     val shape = RoundedCornerShape(6.dp)
     var isImageReady by remember(photo.contentUri) { mutableStateOf(false) }
+    val selectedScale by animateFloatAsState(
+        targetValue = if (isChecked) 0.965f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.78f,
+            stiffness = 420f,
+        ),
+        label = "lightboxTileSelectScale",
+    )
     val badgeAlpha by animateFloatAsState(
         targetValue = if (isImageReady) 1f else 0f,
         animationSpec = tween(durationMillis = 180),
@@ -776,17 +786,21 @@ private fun LightboxPhotoTile(
     Box(
         modifier = Modifier
             .aspectRatio(1f)
+            .graphicsLayer {
+                scaleX = selectedScale
+                scaleY = selectedScale
+            }
             .clip(shape)
             .background(
-                if (isImageReady) {
-                    Color(0xFFEDE7DC)
-                } else {
-                    Color(0xFFECE5D9)
+                when {
+                    isChecked -> Color(0xFFFFFEFB)
+                    isImageReady -> Color(0xFFEDE7DC)
+                    else -> Color(0xFFECE5D9)
                 },
             )
             .border(
-                width = if (isChecked) 2.5.dp else 1.5.dp,
-                color = if (isChecked) Color(0xFFB85242) else Color(0xFFFDFBF7),
+                width = 1.5.dp,
+                color = if (isChecked) Color(0xFFD06040) else Color(0xFFFDFBF7),
                 shape = shape,
             )
             .clickable(onClick = onClick),
@@ -804,17 +818,26 @@ private fun LightboxPhotoTile(
                     ),
             )
         }
-        AsyncImage(
-            model = request,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            onSuccess = { isImageReady = true },
-            onError = { isImageReady = true },
+        // 选中态呈现 1.5dp 暖白拍立得内边框浮起质感
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(1.5.dp)
-                .clip(RoundedCornerShape(4.5.dp)),
-        )
+                .padding(if (isChecked) 3.dp else 1.5.dp)
+                .clip(RoundedCornerShape(4.5.dp))
+                .background(if (isChecked) Color(0xFFFFFEFB) else Color.Transparent),
+        ) {
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                onSuccess = { isImageReady = true },
+                onError = { isImageReady = true },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(if (isChecked) 1.5.dp else 0.dp)
+                    .clip(RoundedCornerShape(3.5.dp)),
+            )
+        }
 
         if (selectionOrder != null && badgeAlpha > 0.01f) {
             Box(
@@ -825,7 +848,7 @@ private fun LightboxPhotoTile(
                     .size(20.dp)
                     .graphicsLayer { alpha = badgeAlpha }
                     .clip(CircleShape)
-                    .background(Color(0xFFB85242))
+                    .background(Color(0xFFD06040))
                     .border(1.2.dp, Color(0xFFFFFEFB), CircleShape),
             ) {
                 Text(

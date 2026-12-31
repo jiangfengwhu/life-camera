@@ -327,6 +327,37 @@ def bake_studio_desk_bg() -> Tuple[str, Image.Image]:
     window_beam = window_beam.filter(ImageFilter.GaussianBlur(135))
     base = Image.alpha_composite(base, window_beam)
 
+    # 中上部极克制斜射窗边日光柔光斑与微弱自然光晕（提升开屏画廊大片氛围，严守零文字/零 Logo）
+    sun_dapple = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    dsun = ImageDraw.Draw(sun_dapple)
+    # 主斜射窗格柔光斑（左上向中右缓倾）
+    dsun.polygon(
+        [
+            (int(w * 0.06), int(h * 0.08)),
+            (int(w * 0.66), int(h * 0.02)),
+            (int(w * 0.94), int(h * 0.34)),
+            (int(w * 0.30), int(h * 0.42)),
+        ],
+        fill=(255, 253, 247, 36),
+    )
+    # 次斜射窗格柔光斑（微弱分离形成自然百叶/窗棂日光层次）
+    dsun.polygon(
+        [
+            (int(w * 0.18), int(h * 0.36)),
+            (int(w * 0.78), int(h * 0.28)),
+            (int(w * 1.02), int(h * 0.56)),
+            (int(w * 0.42), int(h * 0.64)),
+        ],
+        fill=(255, 252, 244, 24),
+    )
+    # 中上部微弱自然日光漫反射光晕
+    dsun.ellipse(
+        (int(w * 0.08), int(h * 0.12), int(w * 0.92), int(h * 0.56)),
+        fill=(255, 254, 249, 22),
+    )
+    sun_dapple = sun_dapple.filter(ImageFilter.GaussianBlur(95))
+    base = Image.alpha_composite(base, sun_dapple)
+
     # 右下柔和窗光衰减暗角（克制暖调，衬托居中白色拍立得立体浮感）
     falloff = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     df = ImageDraw.Draw(falloff)
@@ -418,25 +449,43 @@ def bake_carrier_polaroid() -> List[Tuple[str, Image.Image]]:
     card_layer.paste(card_grad, (0, 0), card_mask)
     base = Image.alpha_composite(base, card_layer)
 
-    # 移除外缘 1px 双重淡灰矢量描边，改为顶部 1dp 暖白受光倒角 + 底部 1dp 压暗切边（350gsm 厚卡纸实感）
+    # 沿完整 RoundRect 圆角路径连续绘制顶部 1dp 暖白受光切面与底部 1dp 暗部裁纸边，彻底消除左右圆角截断接缝
     top_chamfer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     ImageDraw.Draw(top_chamfer).rounded_rectangle(
-        (c_box[0], c_box[1], c_box[2], c_box[1] + 5 * SS),
+        c_box,
         radius=c_rad,
-        fill=(255, 254, 251, 220),
+        outline=(255, 254, 251, 228),
+        width=3 * SS,
     )
+    top_grad = make_linear_gradient_rgba(w, h, (255, 255, 255, 255), (255, 255, 255, 0), angle_deg=90.0)
+    # 沿顶边与左右上圆角平滑衰减，避免任何硬截断线
+    top_mask_strip = Image.new("L", (1, h), 0)
+    tpx = top_mask_strip.load()
+    y_top_end = c_box[1] + c_rad + 14 * SS
+    for y_idx in range(c_box[1], min(h, y_top_end)):
+        t = (y_idx - c_box[1]) / max(float(y_top_end - c_box[1]), 1.0)
+        tpx[0, y_idx] = clamp255(255.0 * math.pow(1.0 - t, 1.65))
+    top_falloff = top_mask_strip.resize((w, h), Image.Resampling.NEAREST)
     top_chamfer = top_chamfer.filter(ImageFilter.GaussianBlur(0.8 * SS))
-    top_chamfer.putalpha(ImageChops.multiply(top_chamfer.split()[3], card_mask))
+    top_chamfer.putalpha(ImageChops.multiply(ImageChops.multiply(top_chamfer.split()[3], top_falloff), card_mask))
     base = Image.alpha_composite(base, top_chamfer)
 
     bot_cut = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     ImageDraw.Draw(bot_cut).rounded_rectangle(
-        (c_box[0], c_box[3] - 4 * SS, c_box[2], c_box[3]),
+        c_box,
         radius=c_rad,
-        fill=(136, 122, 106, 74),
+        outline=(136, 122, 106, 82),
+        width=3 * SS,
     )
+    bot_mask_strip = Image.new("L", (1, h), 0)
+    bpx = bot_mask_strip.load()
+    y_bot_start = max(0, c_box[3] - c_rad - 14 * SS)
+    for y_idx in range(y_bot_start, min(h, c_box[3] + 1)):
+        t = (c_box[3] - y_idx) / max(float(c_box[3] - y_bot_start), 1.0)
+        bpx[0, y_idx] = clamp255(255.0 * math.pow(1.0 - t, 1.65))
+    bot_falloff = bot_mask_strip.resize((w, h), Image.Resampling.NEAREST)
     bot_cut = bot_cut.filter(ImageFilter.GaussianBlur(0.9 * SS))
-    bot_cut.putalpha(ImageChops.multiply(bot_cut.split()[3], card_mask))
+    bot_cut.putalpha(ImageChops.multiply(ImageChops.multiply(bot_cut.split()[3], bot_falloff), card_mask))
     base = Image.alpha_composite(base, bot_cut)
 
     # 照片内槽极浅暖底（未加载图片时过渡自然）
@@ -444,32 +493,34 @@ def bake_carrier_polaroid() -> List[Tuple[str, Image.Image]]:
     well_fill = Image.new("RGBA", (w, h), hex_rgba("#EAE3D8", 255))
     base.paste(well_fill, (0, 0), well_mask)
 
-    # --- OVERLAY (照片内窗 1.5dp 物理压槽内阴影 + 3.5% 光面相纸斜向环境微反光 + 下右缘压切纸棱微光) ---
+    # --- OVERLAY (照片内窗 1.5dp 物理压槽内阴影 + 30° 宽幅低对比相纸镜面柔光带 + 下右缘压切纸棱微光) ---
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    # 0. 相片视窗表面极克制的 3.5% 斜向光面相纸环境微反光（仅裁切于照片内窗，赋予真实富士相纸釉感）
+    # 0. 相片视窗表面极柔和的 30° 宽幅低对比光面相纸镜面柔光带（严格裁切于照片内窗，增强光面相纸与哑光棉卡层次）
     gloss_sheen = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     dgl = ImageDraw.Draw(gloss_sheen)
     pw_px = p_box[2] - p_box[0]
     ph_px = p_box[3] - p_box[1]
+    # 30° 宽幅主镜面柔光带（tan(30°) ≈ 0.577）
     dgl.polygon(
         [
-            (p_box[0] + int(pw_px * 0.04), p_box[1]),
-            (p_box[0] + int(pw_px * 0.52), p_box[1]),
-            (p_box[0] + int(pw_px * 0.14), p_box[1] + int(ph_px * 0.68)),
-            (p_box[0], p_box[1] + int(ph_px * 0.44)),
-        ],
-        fill=(255, 254, 251, 9),  # ~3.5% alpha
-    )
-    dgl.polygon(
-        [
+            (p_box[0] + int(pw_px * 0.08), p_box[1]),
             (p_box[0] + int(pw_px * 0.62), p_box[1]),
-            (p_box[0] + int(pw_px * 0.78), p_box[1]),
-            (p_box[0] + int(pw_px * 0.34), p_box[3]),
-            (p_box[0] + int(pw_px * 0.20), p_box[3]),
+            (p_box[0] + int(pw_px * 0.24), p_box[3]),
+            (p_box[0], p_box[1] + int(ph_px * 0.52)),
         ],
-        fill=(255, 254, 251, 8),  # ~3.1% alpha
+        fill=(255, 254, 251, 14),
     )
-    gloss_sheen = gloss_sheen.filter(ImageFilter.GaussianBlur(18 * SS))
+    # 30° 平行次级细柔光丝带（增强真实富士光面相纸漫反射质感）
+    dgl.polygon(
+        [
+            (p_box[0] + int(pw_px * 0.72), p_box[1]),
+            (p_box[0] + int(pw_px * 0.88), p_box[1]),
+            (p_box[0] + int(pw_px * 0.52), p_box[3]),
+            (p_box[0] + int(pw_px * 0.38), p_box[3]),
+        ],
+        fill=(255, 254, 251, 10),
+    )
+    gloss_sheen = gloss_sheen.filter(ImageFilter.GaussianBlur(24 * SS))
     gloss_sheen.putalpha(ImageChops.multiply(gloss_sheen.split()[3], well_mask))
     overlay = Image.alpha_composite(overlay, gloss_sheen)
 
@@ -757,50 +808,43 @@ def bake_album_assets() -> List[Tuple[str, Image.Image]]:
     cov_layer.paste(cov_grad, (0, 0), cov_mask)
     hc = Image.alpha_composite(hc, cov_layer)
 
-    # 左侧硬壳书脊折痕压暗（立体装订折槽）
+    # 左侧硬壳书脊精装布纹与柔和折痕暗槽（保留清晰高频亚麻织纹与微法线，彻底消除光滑塑料感）
+    sp_x = cover_box[0] + int((cover_box[2] - cover_box[0]) * 0.058)
+    spine_cloth = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    # 书脊底色略深于封面以呈现自然圆弧背阴，同时叠加与封面同源的高频亚麻织纹
+    spine_tint = make_linear_gradient_rgba(
+        w, h, hex_rgba("#EAE2D5", 255), hex_rgba("#DDD3C4", 255), angle_deg=150.0
+    )
+    sr_, sg_, sb_, sa_ = spine_tint.split()
+    spine_tint = Image.merge(
+        "RGBA",
+        (
+            ImageChops.add(sr_, linen_full, offset=-128),
+            ImageChops.add(sg_, linen_full, offset=-128),
+            ImageChops.add(sb_, linen_full, offset=-128),
+            sa_,
+        ),
+    )
+    spine_tint = add_subtle_paper_grain(spine_tint, strength=3.0, seed=313)
+    spine_strip_mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(spine_strip_mask).rectangle((cover_box[0], cover_box[1], sp_x, cover_box[3]), fill=255)
+    spine_strip_mask = ImageChops.multiply(spine_strip_mask, cov_mask)
+    spine_cloth.paste(spine_tint, (0, 0), spine_strip_mask)
+    hc = Image.alpha_composite(hc, spine_cloth)
+
+    # 书脊柔和折痕暗槽与微亮折棱（不遮盖布纹肌理）
     hc_spine = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     dhs = ImageDraw.Draw(hc_spine)
-    sp_x = cover_box[0] + int((cover_box[2] - cover_box[0]) * 0.055)
-    dhs.rectangle((cover_box[0], cover_box[1], sp_x, cover_box[3]), fill=(128, 114, 98, 42))
-    dhs.line((sp_x, cover_box[1], sp_x, cover_box[3]), fill=(104, 90, 74, 72), width=3 * SS)
-    dhs.line((sp_x + 3 * SS, cover_box[1], sp_x + 3 * SS, cover_box[3]), fill=(255, 253, 248, 128), width=2 * SS)
-    hc_spine = hc_spine.filter(ImageFilter.GaussianBlur(2.0 * SS))
+    dhs.line((sp_x - 2 * SS, cover_box[1], sp_x - 2 * SS, cover_box[3]), fill=(116, 102, 86, 56), width=3 * SS)
+    dhs.line((sp_x + 1 * SS, cover_box[1], sp_x + 1 * SS, cover_box[3]), fill=(92, 78, 64, 92), width=2 * SS)
+    dhs.line((sp_x + 4 * SS, cover_box[1], sp_x + 4 * SS, cover_box[3]), fill=(255, 253, 248, 138), width=2 * SS)
+    hc_spine = hc_spine.filter(ImageFilter.GaussianBlur(1.6 * SS))
     hc_spine.putalpha(ImageChops.multiply(hc_spine.split()[3], cov_mask))
     hc = Image.alpha_composite(hc, hc_spine)
 
     hc = apply_3d_bevel_highlights(hc, cover_box, c_rad, top_highlight_alpha=185, bottom_shade_alpha=46, bevel_width=3 * SS)
 
-    # 书页底边露出一小截温润低饱和丝绸书签带（纯视觉实物彩蛋，零文字，严格留出底缘 4px 零 alpha 缓冲）
-    rib_x0 = int(w * 0.695)
-    rib_x1 = int(w * 0.742)
-    rib_y0 = int(h * 0.928)
-    rib_y1 = int(h * 0.976)  # 距画布底缘约 33px，远离 4px 零 alpha 检测带
-    rib_mid_x = (rib_x0 + rib_x1) // 2
-    rib_notch_y = rib_y1 - int(11 * SS)
-    rib_poly = [
-        (rib_x0, rib_y0),
-        (rib_x1, rib_y0),
-        (rib_x1, rib_y1),
-        (rib_mid_x, rib_notch_y),
-        (rib_x0, rib_y1),
-    ]
-    rib_sh = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ImageDraw.Draw(rib_sh).polygon(
-        [(x + 3 * SS, y + 4 * SS) for (x, y) in rib_poly],
-        fill=(72, 58, 46, 56),
-    )
-    rib_sh = rib_sh.filter(ImageFilter.GaussianBlur(4 * SS))
-    hc = Image.alpha_composite(hc, rib_sh)
-
-    rib_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    drib = ImageDraw.Draw(rib_layer)
-    # 温润低饱和暖陶丝绸色 (#C7A492) + 丝绸纵纹高光
-    drib.polygon(rib_poly, fill=hex_rgba("#C7A492", 255))
-    drib.line((rib_x0 + 4 * SS, rib_y0, rib_x0 + 4 * SS, rib_y1 - 3 * SS), fill=(242, 224, 214, 140), width=2 * SS)
-    drib.line((rib_x1 - 3 * SS, rib_y0, rib_x1 - 3 * SS, rib_y1 - 3 * SS), fill=(152, 118, 102, 130), width=2 * SS)
-    # 书签带根部从书页底缝伸出的微压暗接触影
-    drib.rectangle((rib_x0, rib_y0, rib_x1, rib_y0 + 7 * SS), fill=(92, 74, 62, 72))
-    hc = Image.alpha_composite(hc, rib_layer)
+    # 注：右下丝绸书签带改由 HomePhysicalAlbumGrid.kt 动态层承载以支持翻页/切视图 ±2.5° 弹性微摆
 
     # 右侧真实 3 层微叠页纸厚层次（Popsa 实体书质感）
     d_hc = ImageDraw.Draw(hc)
@@ -858,18 +902,18 @@ def bake_album_assets() -> List[Tuple[str, Image.Image]]:
     for gy in (0.19, 0.50, 0.81):
         for dy_frac in (-0.026, 0.026):
             hy = int(sh * (gy + dy_frac))
-            # 纸孔深色内壁 AO 环
+            # 纸孔深色内壁 AO 环（加深孔内接触 AO，承接暖香槟金活页环插孔）
             dp.ellipse(
                 (hole_x - hole_r, hy - hole_r, hole_x + hole_r, hy + hole_r),
-                fill=hex_rgba("#9B8F7F", 255),
-                outline=hex_rgba("#877B6C", 230),
+                fill=hex_rgba("#7C6E5E", 255),
+                outline=hex_rgba("#6A5D4F", 242),
                 width=SS,
             )
             # 内孔深槽（向右偏移形成纸厚内壁立体遮挡）
-            inner_r = int(hole_r * 0.78)
+            inner_r = int(hole_r * 0.76)
             dp.ellipse(
                 (hole_x - inner_r + 1 * SS, hy - inner_r + 1 * SS, hole_x + inner_r + 1 * SS, hy + inner_r + 1 * SS),
-                fill=hex_rgba("#CFC6B8", 255),
+                fill=hex_rgba("#A89B8B", 255),
             )
             # 纸孔右下半缘反光高光
             dp.arc(
@@ -934,24 +978,30 @@ def bake_album_assets() -> List[Tuple[str, Image.Image]]:
     page = apply_3d_bevel_highlights(page, page_box, p_rad, top_highlight_alpha=180, bottom_shade_alpha=28, bevel_width=2 * SS)
     results.append(("pbr_album_page_sheet.webp", downsample(page, pw, ph)))
 
-    # --- 3. True 3D Curved Warm-Champagne & Cool-Chrome Twin Rings (240 x 1320) ---
-    # 真实向下弯曲伸入纸孔的 3D 弧形金属活页环：
-    # 融合冷铬高对比暗部反射带与暖香槟钛金高光，去掉左端生硬平直圆盖，强化纸孔接触 AO，保持与第一列照片安全呼吸间距
+    # --- 3. True 3D Curved Brushed Warm-Champagne / Titanium Twin Rings (240 x 1320) ---
+    # 精准几何校正：
+    # - 书页穿孔中心在 page_sheet 的 x = 0.056 * pageW；
+    # - HomePhysicalAlbumGrid 中环图宽 ringsW = pageW * (240/840)，左偏 0.28 * ringsW；
+    # - 因此穿孔洞心严格位于环图 u = 0.28 + 0.056 * (840 / 240) = 0.476！
+    # - 左外弧微收贴近硬壳边沿（u = 0.205），右端收口精准锚定并裁切插入纸孔洞心内部（u <= 0.492），
+    #   绝对不越过纸孔悬停在右侧白纸上；材质统一为与声波徽章同源的拉丝暖雾香槟金/钛金。
     rw, rh = 240, 1320
     rsw, rsh = rw * SS, rh * SS
     rings = Image.new("RGBA", (rsw, rsh), (0, 0, 0, 0))
     ring_sh = Image.new("RGBA", (rsw, rsh), (0, 0, 0, 0))
     drs = ImageDraw.Draw(ring_sh)
 
-    def _ring_arc_points(rx0: float, rx1: float, cy: float, arch_lift: float, y_offset: float = 0.0, steps: int = 22) -> List[Tuple[float, float]]:
+    hole_center_u = 0.476
+    ring_clip_right_x = int(rsw * (hole_center_u + 0.016))  # 严格位于纸孔内缘左侧，杜绝任何像素越过纸孔
+
+    def _ring_arc_points(rx0: float, rx1: float, cy: float, arch_lift: float, y_offset: float = 0.0, steps: int = 24) -> List[Tuple[float, float]]:
         pts: List[Tuple[float, float]] = []
         for s in range(steps + 1):
             t = s / float(steps)
-            # 左端自书脊背后自然弯曲升起，中段形成 3D 拱峰，右端向下弯折深入纸孔
             px_val = rx0 + (rx1 - rx0) * t
-            # 非对称 3D 拱弧：t=0.36 处达拱顶，t=1.0 向下扎入纸孔 (+2.5*SS)
-            arch = math.sin(math.pow(t, 0.82) * math.pi) * arch_lift
-            plunge = (t * t) * 4.5 * SS
+            # 非对称 3D 拱弧：左端贴合硬壳外沿弧起，中段形成 3D 拱峰，右端向下弯折精准扎入纸孔洞心
+            arch = math.sin(math.pow(t, 0.80) * math.pi) * arch_lift
+            plunge = (t * t) * 4.0 * SS
             py_val = cy - arch + plunge + y_offset
             pts.append((px_val, py_val))
         return pts
@@ -959,58 +1009,66 @@ def bake_album_assets() -> List[Tuple[str, Image.Image]]:
     for gy in (0.19, 0.50, 0.81):
         for dy_frac in (-0.026, 0.026):
             cy = float(rsh * (gy + dy_frac))
-            rx0, rx1 = float(rsw * 0.16), float(rsw * 0.635)
-            thick = int(10.5 * SS)
-            # 弧形环下方的远距柔和落影
-            sh_pts = _ring_arc_points(rx0 + 4 * SS, rx1 + 4 * SS, cy + 9 * SS, arch_lift=7.5 * SS)
-            drs.line(sh_pts, fill=(58, 56, 54, 62), width=thick, joint="curve")
-            # 右端伸入纸孔处的强化接触 AO 阴影
-            hole_y = cy + 4.5 * SS
+            rx0, rx1 = float(rsw * 0.205), float(rsw * hole_center_u)
+            thick = int(9.5 * SS)
+            # 弧形环下方的暖调柔和落影
+            sh_pts = _ring_arc_points(rx0 + 3 * SS, rx1 + 1 * SS, cy + 8 * SS, arch_lift=6.8 * SS)
+            drs.line(sh_pts, fill=(64, 52, 40, 66), width=thick, joint="curve")
+            # 右端伸入纸孔洞心处的强化接触 AO 阴影（严格收束于纸孔内部）
+            hole_y = cy + 3.2 * SS
             drs.ellipse(
-                (rx1 - 9 * SS, hole_y - thick * 0.62, rx1 + 8 * SS, hole_y + thick * 0.72),
-                fill=(46, 44, 42, 128),
+                (rx1 - 8 * SS, hole_y - thick * 0.65, rx1 + 5 * SS, hole_y + thick * 0.72),
+                fill=(42, 34, 26, 172),
             )
-    ring_sh = ring_sh.filter(ImageFilter.GaussianBlur(4.6 * SS))
+    ring_sh = ring_sh.filter(ImageFilter.GaussianBlur(3.8 * SS))
     rings = Image.alpha_composite(rings, ring_sh)
 
-    # 绘制 3D 弧形暖香槟冷铬金属管（多层偏置曲线模拟圆柱法线反射带，零平直左圆盖）
-    dr = ImageDraw.Draw(rings)
+    # 绘制 3D 弧形拉丝暖雾香槟金/钛金金属管（与声波徽章同源色温）
+    tube_layer = Image.new("RGBA", (rsw, rsh), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(tube_layer)
     for gy in (0.19, 0.50, 0.81):
         for dy_frac in (-0.026, 0.026):
             cy = float(rsh * (gy + dy_frac))
-            rx0, rx1 = float(rsw * 0.16), float(rsw * 0.635)
-            thick = int(10.5 * SS)
-            arch_lift = 10.5 * SS
+            rx0, rx1 = float(rsw * 0.205), float(rsw * hole_center_u)
+            thick = int(9.5 * SS)
+            arch_lift = 9.5 * SS
 
-            # 1. 底层冷铬基底弧管 (#BFC5CC)
+            # 1. 底层拉丝暖雾香槟钛金基底弧管 (#D5C3A8)
             base_pts = _ring_arc_points(rx0, rx1, cy, arch_lift=arch_lift)
-            dr.line(base_pts, fill=hex_rgba("#BFC5CC", 255), width=thick, joint="curve")
-            # 左端柔和圆弧包边（自然绕向书背，无硬圆盖线）
+            dr.line(base_pts, fill=hex_rgba("#D5C3A8", 255), width=thick, joint="curve")
+            # 左端柔和圆弧包边（贴合硬壳边沿绕向书背）
             lx, ly = base_pts[0]
-            dr.ellipse((lx - thick * 0.48, ly - thick * 0.48, lx + thick * 0.48, ly + thick * 0.48), fill=hex_rgba("#B8BEC6", 255))
+            dr.ellipse((lx - thick * 0.48, ly - thick * 0.48, lx + thick * 0.48, ly + thick * 0.48), fill=hex_rgba("#C8B496", 255))
 
-            # 2. 上半段暖香槟钛金反射带 (#F3EAE0)
-            hi_pts = _ring_arc_points(rx0 + 2 * SS, rx1 - 2 * SS, cy, arch_lift=arch_lift, y_offset=-1.8 * SS)
-            dr.line(hi_pts, fill=hex_rgba("#F3EAE0", 255), width=int(thick * 0.56), joint="curve")
+            # 2. 上半段暖香槟柔亮反射带 (#F2E6D2)
+            hi_pts = _ring_arc_points(rx0 + 2 * SS, rx1 - 1 * SS, cy, arch_lift=arch_lift, y_offset=-1.7 * SS)
+            dr.line(hi_pts, fill=hex_rgba("#F2E6D2", 255), width=int(thick * 0.54), joint="curve")
 
-            # 3. 顶部锐利镜面暖白钛金高光丝 (#FFFDF9)
-            spec_pts = _ring_arc_points(rx0 + 5 * SS, rx1 - 5 * SS, cy, arch_lift=arch_lift, y_offset=-3.0 * SS)
-            dr.line(spec_pts, fill=(255, 253, 249, 248), width=max(2, int(2.2 * SS)), joint="curve")
+            # 3. 顶部锐利镜面暖白香槟高光丝 (#FFFDF8)
+            spec_pts = _ring_arc_points(rx0 + 4 * SS, rx1 - 3 * SS, cy, arch_lift=arch_lift, y_offset=-2.8 * SS)
+            dr.line(spec_pts, fill=(255, 253, 248, 248), width=max(2, int(2.0 * SS)), joint="curve")
 
-            # 4. 中腹高对比冷铬深暗环境反射带 (#565E6A) — 赋予真实金属弯管立体感
-            dark_pts = _ring_arc_points(rx0 + 2 * SS, rx1 - 1 * SS, cy, arch_lift=arch_lift, y_offset=2.0 * SS)
-            dr.line(dark_pts, fill=hex_rgba("#565E6A", 224), width=max(2, int(2.4 * SS)), joint="curve")
+            # 4. 中腹深暖青铜钛金环境反射暗带 (#6F5D48) — 赋予真实金属弯管圆柱体积感
+            dark_pts = _ring_arc_points(rx0 + 2 * SS, rx1, cy, arch_lift=arch_lift, y_offset=1.9 * SS)
+            dr.line(dark_pts, fill=hex_rgba("#6F5D48", 220), width=max(2, int(2.2 * SS)), joint="curve")
 
-            # 5. 下缘二次暖香槟漫反光带 (#D9CEBE)
-            bounce_pts = _ring_arc_points(rx0 + 4 * SS, rx1 - 3 * SS, cy, arch_lift=arch_lift, y_offset=3.8 * SS)
-            dr.line(bounce_pts, fill=hex_rgba("#D9CEBE", 205), width=max(2, int(1.6 * SS)), joint="curve")
+            # 5. 下缘二次暖香槟金漫反光带 (#DECAA9)
+            bounce_pts = _ring_arc_points(rx0 + 3 * SS, rx1 - 2 * SS, cy, arch_lift=arch_lift, y_offset=3.4 * SS)
+            dr.line(bounce_pts, fill=hex_rgba("#DECAA9", 210), width=max(2, int(1.5 * SS)), joint="curve")
 
-            # 6. 右端弯折扎入纸孔的深压暗收口 AO
+            # 6. 右端弯折扎入纸孔洞心的深压暗收口 AO
             ex, ey = base_pts[-1]
             dr.ellipse(
-                (ex - 5 * SS, ey - thick * 0.48, ex + 3 * SS, ey + thick * 0.48),
-                fill=(62, 64, 70, 148),
+                (ex - 5 * SS, ey - thick * 0.46, ex + 2 * SS, ey + thick * 0.46),
+                fill=(52, 42, 32, 185),
             )
+
+    # 严格裁切右侧收口，确保活页环在纸孔洞心内部终止，绝对不越过纸孔悬停在右侧白纸上
+    plunge_clip = Image.new("L", (rsw, rsh), 0)
+    ImageDraw.Draw(plunge_clip).rectangle((0, 0, ring_clip_right_x, rsh), fill=255)
+    plunge_clip = plunge_clip.filter(ImageFilter.GaussianBlur(0.8 * SS))
+    tube_layer.putalpha(ImageChops.multiply(tube_layer.split()[3], plunge_clip))
+    rings = Image.alpha_composite(rings, tube_layer)
     results.append(("pbr_album_chrome_rings.webp", downsample(rings, rw, rh)))
 
     # --- 4. Unified 35° Full-Page PP Protective Sleeve Sheen Overlay (840 x 1320) ---
@@ -1098,31 +1156,28 @@ def bake_lightbox_tray() -> Tuple[str, Image.Image]:
     top_refract.putalpha(ImageChops.multiply(top_refract.split()[3], mask))
     out = Image.alpha_composite(out, top_refract)
 
-    # 底部厚亚克力透光唇边（厚边内部暖白透光折射带 + 底部轻盈透明倒角）
-    lip = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    dlip = ImageDraw.Draw(lip)
-    # 厚亚克力内层柔和透光折射带
-    dlip.rounded_rectangle(
-        (2 * SS, box[3] - 20 * SS, w - 3 * SS, box[3] - 2 * SS),
-        radius=rad - 2 * SS,
-        outline=(255, 254, 252, 215),
-        width=6 * SS,
-    )
-    lip = lip.filter(ImageFilter.GaussianBlur(2.4 * SS))
-    lip.putalpha(ImageChops.multiply(lip.split()[3], mask))
-    out = Image.alpha_composite(out, lip)
-
-    # 底部外缘极细透明亚克力折射切线（下缘暖白高光 + 外侧极轻暖灰折边）
-    edge = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    dedge = ImageDraw.Draw(edge)
-    dedge.rounded_rectangle(
-        (1 * SS, -rad, w - 2 * SS, box[3] - 3 * SS),
+    # 底部净化：彻底移除 3 道冷灰横条，改为纯净奶白磨砂亚克力底面 + 仅 1 道极克制 1px 暖白内折射微高光
+    inner_refract = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(inner_refract).rounded_rectangle(
+        (1 * SS, -rad, w - 2 * SS, box[3] - 1 * SS),
         radius=rad - 1 * SS,
-        outline=(255, 255, 253, 210),
-        width=2 * SS,
+        outline=(255, 254, 251, 138),
+        width=1 * SS,
     )
-    dedge.rounded_rectangle(box, radius=rad, outline=(212, 204, 192, 152), width=2 * SS)
-    out = Image.alpha_composite(out, edge)
+    # 仅保留底缘附近 1px 暖白内折射微高光，让居中内凹拉手独立落于纯净奶白唇边
+    bot_refract_strip = Image.new("L", (1, h), 0)
+    brpx = bot_refract_strip.load()
+    br_start = max(0, box[3] - rad - 8 * SS)
+    for y_idx in range(br_start, min(h, box[3] + 1)):
+        t = (box[3] - y_idx) / max(float(box[3] - br_start), 1.0)
+        brpx[0, y_idx] = clamp255(255.0 * math.pow(1.0 - t, 1.4))
+    inner_refract.putalpha(
+        ImageChops.multiply(
+            ImageChops.multiply(inner_refract.split()[3], bot_refract_strip.resize((w, h), Image.Resampling.NEAREST)),
+            mask,
+        )
+    )
+    out = Image.alpha_composite(out, inner_refract)
 
     return "pbr_lightbox_tray.webp", downsample(out, tw, th)
 
@@ -1164,18 +1219,18 @@ def bake_postcard_linen_back() -> Tuple[str, Image.Image]:
 
     d = ImageDraw.Draw(out)
 
-    # 上半区精致横线书写区（5 条活版凹压 Letterpress 信线：主压痕线 + 0.5px 底部暖白微高光，与 PbrAssetLayoutSpec 1:1 对齐）
+    # 上半区精致横线书写区（5 条活版凹压 Letterpress 信线：主压痕线 + 清晰 0.5px 暖白压凹高光，与 PbrAssetLayoutSpec 1:1 对齐）
     line_x0, line_x1 = int(w * 0.115), int(w * 0.885)
     for i in range(5):
         ly = int(h * (0.220 + i * 0.0635))
-        d.line((line_x0, ly, line_x1, ly), fill=hex_rgba("#DDD2C4", 188), width=SS + 1)
-        # 活版凹压 0.5px（2× 超采样下 1px）底部暖白微高光
-        d.line((line_x0, ly + SS + 1, line_x1, ly + SS + 1), fill=(255, 254, 250, 195), width=1)
+        d.line((line_x0, ly, line_x1, ly), fill=hex_rgba("#D4C7B7", 204), width=SS + 1)
+        # 活版凹压 0.5px（2× 超采样下 1px）高清晰暖白压凹高光
+        d.line((line_x0, ly + SS + 1, line_x1, ly + SS + 1), fill=(255, 255, 252, 248), width=1)
 
-    # 右上留白区完整复古邮戳圆环 + 微型压印刻字（POST XIANGSU MEMOIR）与细密波纹邮线（叠加极细微印泥不均肌理）
+    # 右上留白区完整复古邮戳圆环 + 微型压印刻字（POST XIANGSU MEMOIR）与细密波纹邮线（暖棕灰墨色浓度 +15% + 橡胶印章不均印泥颗粒质感）
     pm_cx, pm_cy = int(w * 0.805), int(h * 0.108)
-    pm_col = hex_rgba("#B6A48C", 132)
-    pm_ink_soft = hex_rgba("#B09E87", 114)
+    pm_col = hex_rgba("#A69177", 154)
+    pm_ink_soft = hex_rgba("#A08C73", 134)
     stamp_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     ds_stamp = ImageDraw.Draw(stamp_layer)
     ds_stamp.ellipse((pm_cx - 46 * SS, pm_cy - 46 * SS, pm_cx + 46 * SS, pm_cy + 46 * SS), outline=pm_col, width=2 * SS)
@@ -1199,9 +1254,9 @@ def bake_postcard_linen_back() -> Tuple[str, Image.Image]:
 
     font_main = _load_stamp_font(9 * SS)
     font_sub = _load_stamp_font(7 * SS)
-    ds_stamp.text((pm_cx, pm_cy), "XIANGSU", fill=hex_rgba("#A8967D", 128), font=font_main, anchor="mm")
-    ds_stamp.text((pm_cx, pm_cy - 22 * SS), "POST", fill=hex_rgba("#B2A089", 112), font=font_sub, anchor="mm")
-    ds_stamp.text((pm_cx, pm_cy + 22 * SS), "MEMOIR", fill=hex_rgba("#B2A089", 106), font=font_sub, anchor="mm")
+    ds_stamp.text((pm_cx, pm_cy), "XIANGSU", fill=hex_rgba("#99846B", 152), font=font_main, anchor="mm")
+    ds_stamp.text((pm_cx, pm_cy - 22 * SS), "POST", fill=hex_rgba("#A28D74", 134), font=font_sub, anchor="mm")
+    ds_stamp.text((pm_cx, pm_cy + 22 * SS), "MEMOIR", fill=hex_rgba("#A28D74", 128), font=font_sub, anchor="mm")
     for sx in (-39 * SS, 39 * SS):
         ds_stamp.ellipse((pm_cx + sx - 2 * SS, pm_cy - 2 * SS, pm_cx + sx + 2 * SS, pm_cy + 2 * SS), fill=pm_ink_soft)
 
@@ -1214,17 +1269,19 @@ def bake_postcard_linen_back() -> Tuple[str, Image.Image]:
             wx = int(pm_cx - 98 * SS + t * 48 * SS)
             wy = int(base_y + math.sin(t * math.pi * 4.0) * 2.4 * SS)
             pts.append((wx, wy))
-        ds_stamp.line(pts, fill=hex_rgba("#BAA78E", 102), width=SS + 1, joint="curve")
+        ds_stamp.line(pts, fill=hex_rgba("#AA967C", 120), width=SS + 1, joint="curve")
 
-    # 邮戳印泥不均微斑驳肌理（真实手工盖章纤维吸墨感）
+    # 橡胶印章不均印泥颗粒肌理（真实手工盖章纤维吸墨 + 轻微露白斑点）
     ink_tile = Image.new("L", (64, 64), 220)
     rng_ink = random.Random(419)
     ipx = ink_tile.load()
     for ty in range(64):
         for tx in range(64):
-            mottle = 212.0 + math.sin(tx * 0.42 + ty * 0.28) * 24.0 + (rng_ink.random() - 0.5) * 56.0
-            ipx[tx, ty] = clamp255(max(138.0, min(255.0, mottle)))
-    ink_tile = ink_tile.filter(ImageFilter.GaussianBlur(0.8))
+            grain = (rng_ink.random() - 0.5) * 86.0
+            pinhole = -62.0 if rng_ink.random() < 0.065 else 0.0
+            mottle = 208.0 + math.sin(tx * 0.45 + ty * 0.31) * 28.0 + grain + pinhole
+            ipx[tx, ty] = clamp255(max(108.0, min(255.0, mottle)))
+    ink_tile = ink_tile.filter(ImageFilter.GaussianBlur(0.55))
     ink_mask = Image.new("L", (w, h), 255)
     sx0, sy0 = max(0, pm_cx - 110 * SS), max(0, pm_cy - 60 * SS)
     sx1, sy1 = min(w, pm_cx + 60 * SS), min(h, pm_cy + 60 * SS)
@@ -1416,9 +1473,9 @@ def bake_mdvinyl_and_tp7_assets() -> List[Tuple[str, Image.Image]]:
             elif r > label_r * 1.11:
                 # 黑胶唱片沟槽区：深缎面黑胶 + 多频同心微纹 + 2 道极细同心哑光音轨分隔带 + 经典对角双扇面高光
                 ang = math.atan2(dy, dx)
-                # 双对称扇面反光（左上与右下高光扇）
-                aniso = math.pow(abs(math.cos(ang * 2.0 - 0.88)), 5.0)
-                secondary = math.pow(abs(math.cos(ang * 2.0 + 0.65)), 10.0) * 0.35
+                # 双对称 45° 高光扇面反光（左上与右下高光扇，对比度强化约 30%）
+                aniso = math.pow(abs(math.cos(ang * 2.0 - 0.88)), 4.5)
+                secondary = math.pow(abs(math.cos(ang * 2.0 + 0.65)), 9.0) * 0.38
                 # 高频同心微纹
                 groove = 0.5 + 0.5 * math.sin(r * 0.92) * 0.6 + 0.25 * math.sin(r * 0.28 + 1.1)
                 # 2 道极细同心哑光音轨分隔带（死蜡静音带）
@@ -1432,7 +1489,7 @@ def bake_mdvinyl_and_tp7_assets() -> List[Tuple[str, Image.Image]]:
                     track_band = 1.0
                     groove_mod = 1.0
                     divider_matte = 0.0
-                spec = (aniso * 60.0 + secondary * 28.0) * (0.55 + 0.45 * groove * groove_mod) * track_band
+                spec = (aniso * 78.0 + secondary * 36.0) * (0.55 + 0.45 * groove * groove_mod) * track_band
                 # 唱片外缘轻微倒角提亮
                 rim_boost = 20.0 * max(0.0, 1.0 - (vinyl_r - r) / (5.0 * SS))
                 base_v = 23.0 + groove * 8.0 * groove_mod + spec + rim_boost + divider_matte
@@ -1713,18 +1770,27 @@ def bake_common_buttons_and_swatches() -> List[Tuple[str, Image.Image]]:
         if not is_down:
             img = draw_dual_daylight_shadow(
                 img, box, radius=rad,
-                contact_dy=3 * SS, contact_blur=5 * SS, contact_alpha=44,
-                cast_dx=2 * SS, cast_dy=8 * SS, cast_blur=10 * SS, cast_alpha=30,
-                shadow_rgb=(82, 70, 56),
+                contact_dy=2 * SS, contact_blur=4 * SS, contact_alpha=28,
+                cast_dx=1 * SS, cast_dy=6 * SS, cast_blur=9 * SS, cast_alpha=20,
+                shadow_rgb=(112, 96, 78),
             )
-        c_top = "#EAE3D8" if is_down else "#FFFEFB"
-        c_bot = "#E0D8CA" if is_down else "#F3EEE5"
+        c_top = "#EDE6DB" if is_down else "#FFFEFB"
+        c_bot = "#E4DBCE" if is_down else "#F6F1E8"
         grad = make_linear_gradient_rgba(psw, psh, hex_rgba(c_top, 255), hex_rgba(c_bot, 255), angle_deg=150.0)
         mask = rounded_rect_mask(psw, psh, box, rad)
         layer = Image.new("RGBA", (psw, psh), (0, 0, 0, 0))
         layer.paste(grad, (0, 0), mask)
         img = Image.alpha_composite(img, layer)
-        img = apply_3d_bevel_highlights(img, box, rad, top_highlight_alpha=125 if is_down else 235, bottom_shade_alpha=42, bevel_width=2 * SS)
+        # 温润暖羊皮纸柔化描边（替代冷灰描边，与奶白光桌顶栏和谐共融）
+        parchment_rim = Image.new("RGBA", (psw, psh), (0, 0, 0, 0))
+        ImageDraw.Draw(parchment_rim).rounded_rectangle(
+            box,
+            radius=rad,
+            outline=hex_rgba("#DFD3C2", 148 if not is_down else 172),
+            width=1 * SS,
+        )
+        img = Image.alpha_composite(img, parchment_rim)
+        img = apply_3d_bevel_highlights(img, box, rad, top_highlight_alpha=125 if is_down else 220, bottom_shade_alpha=22, bevel_width=2 * SS)
         results.append((f"pbr_btn_pill_{state}.webp", downsample(img, pw, ph)))
 
     # 3. Carrier Material Swatches (120 x 120)
@@ -1763,7 +1829,7 @@ def bake_common_buttons_and_swatches() -> List[Tuple[str, Image.Image]]:
         img = apply_3d_bevel_highlights(img, box, rad, top_highlight_alpha=235, bottom_shade_alpha=44, bevel_width=2 * SS)
         results.append((f"pbr_swatch_{name}.webp", downsample(img, sw_size, sw_size)))
 
-    # 4. Detail Floating Dock Base (640 x 148) — 喷砂暖奶白陶瓷胶囊底座 + 1.5dp 顶部高光倒角
+    # 4. Detail Floating Dock Base (640 x 148) — 单层温润暖雾陶瓷磨砂胶囊（直接承载 1.5dp 无框线性图标，完整圆角连续倒角）
     dw, dh = 640, 148
     dsw, dsh = dw * SS, dh * SS
     dock = Image.new("RGBA", (dsw, dsh), (0, 0, 0, 0))
@@ -1771,100 +1837,69 @@ def bake_common_buttons_and_swatches() -> List[Tuple[str, Image.Image]]:
     drad = (dbox[3] - dbox[1]) // 2
     dock = draw_dual_daylight_shadow(
         dock, dbox, radius=drad,
-        contact_dy=4 * SS, contact_blur=6 * SS, contact_alpha=42,
-        cast_dx=0, cast_dy=10 * SS, cast_blur=14 * SS, cast_alpha=30,
-        shadow_rgb=(78, 68, 56),
+        contact_dy=4 * SS, contact_blur=6 * SS, contact_alpha=38,
+        cast_dx=0, cast_dy=10 * SS, cast_blur=14 * SS, cast_alpha=26,
+        shadow_rgb=(84, 72, 58),
         feather_fraction=0.16,
     )
-    dock_grad = make_linear_gradient_rgba(dsw, dsh, hex_rgba("#FDFBF7", 246), hex_rgba("#EFEAE0", 244), angle_deg=165.0)
-    dock_grad = add_subtle_paper_grain(dock_grad, strength=3.4, seed=701)
+    dock_grad = make_linear_gradient_rgba(dsw, dsh, hex_rgba("#FDFBF7", 248), hex_rgba("#F1ECE2", 246), angle_deg=165.0)
+    dock_grad = add_subtle_paper_grain(dock_grad, strength=2.8, seed=701)
     dmask = rounded_rect_mask(dsw, dsh, dbox, drad)
     dlayer = Image.new("RGBA", (dsw, dsh), (0, 0, 0, 0))
     dlayer.paste(dock_grad, (0, 0), dmask)
     dock = Image.alpha_composite(dock, dlayer)
-    dock = apply_3d_bevel_highlights(dock, dbox, drad, top_highlight_alpha=245, bottom_shade_alpha=54, bevel_width=3 * SS)
-    # 1.5dp 顶部细亮陶瓷倒角高光带
-    dock_rim = Image.new("RGBA", (dsw, dsh), (0, 0, 0, 0))
-    ImageDraw.Draw(dock_rim).rounded_rectangle(
-        (dbox[0] + 2 * SS, dbox[1] + 2 * SS, dbox[2] - 2 * SS, dbox[1] + 10 * SS),
-        radius=drad - 2 * SS,
-        fill=(255, 255, 253, 86),
-    )
-    dock_rim = dock_rim.filter(ImageFilter.GaussianBlur(2.0 * SS))
-    dock_rim.putalpha(ImageChops.multiply(dock_rim.split()[3], dmask))
-    dock = Image.alpha_composite(dock, dock_rim)
+    dock = apply_3d_bevel_highlights(dock, dbox, drad, top_highlight_alpha=235, bottom_shade_alpha=42, bevel_width=3 * SS)
     results.append(("pbr_detail_dock_base.webp", downsample(dock, dw, dh)))
 
-    # 5. Detail Dock Key Well + Minimalist Frameless Concave Ceramic Keycap (112 x 112, up & down)
-    # 极柔无框浅压痕键窝：收敛厚重外双环描边，兼顾 3D 实体触感与日韩极简轻盈通透美学
+    # 5. Detail Dock Pressed / Active Warm-Sand Concave Well (112 x 112, up & down)
+    # 极浅温润内凹暖沙圆槽（仅在按压态或背面锁定态呈现，取消未激活态外圈双圆环嵌套）
     dkw = 112
     dks = dkw * SS
     for state in ("up", "down"):
         is_down = state == "down"
         kimg = Image.new("RGBA", (dks, dks), (0, 0, 0, 0))
-        # 极柔无框浅压痕键窝（柔和模糊内凹微影，零生硬外描边圆环）
-        well_box = (11 * SS, 11 * SS, dks - 11 * SS, dks - 11 * SS)
-        well_soft = Image.new("RGBA", (dks, dks), (0, 0, 0, 0))
-        ImageDraw.Draw(well_soft).ellipse(
-            well_box,
-            fill=(166, 154, 138, 48 if is_down else 26),
-        )
-        well_soft = well_soft.filter(ImageFilter.GaussianBlur(4.2 * SS))
-        kimg = Image.alpha_composite(kimg, well_soft)
-
-        # 键帽本体（轻盈微凹暖白陶瓷，按下时下沉 2px）
-        dy_shift = 2 * SS if is_down else 0
-        cap_pad = 14 * SS
-        cap_box = (cap_pad, cap_pad + dy_shift, dks - cap_pad, dks - cap_pad + dy_shift)
-        cap_rad = (cap_box[2] - cap_box[0]) // 2
-        if not is_down:
-            cap_sh = Image.new("RGBA", (dks, dks), (0, 0, 0, 0))
-            ImageDraw.Draw(cap_sh).ellipse(
-                (cap_box[0], cap_box[1] + 2 * SS, cap_box[2], cap_box[3] + 3 * SS),
-                fill=(82, 72, 60, 32),
-            )
-            cap_sh = cap_sh.filter(ImageFilter.GaussianBlur(3.6 * SS))
-            kimg = Image.alpha_composite(kimg, cap_sh)
-
-        c0 = "#ECE6DC" if is_down else "#FFFEFC"
-        c1 = "#E3DCD0" if is_down else "#F6F2EA"
-        cap_grad = make_linear_gradient_rgba(dks, dks, hex_rgba(c0, 242), hex_rgba(c1, 238), angle_deg=148.0)
-        cap_grad = add_subtle_paper_grain(cap_grad, strength=1.8, seed=710 + (1 if is_down else 0))
-        cap_mask = rounded_rect_mask(dks, dks, cap_box, cap_rad)
-        cap_layer = Image.new("RGBA", (dks, dks), (0, 0, 0, 0))
-        cap_layer.paste(cap_grad, (0, 0), cap_mask)
-        kimg = Image.alpha_composite(kimg, cap_layer)
-
-        # 微凹球面指腹凹陷 (subtle concave dish)
-        dish = Image.new("RGBA", (dks, dks), (0, 0, 0, 0))
-        dd = ImageDraw.Draw(dish)
-        ccx = (cap_box[0] + cap_box[2]) // 2
-        ccy = (cap_box[1] + cap_box[3]) // 2
-        cr = int((cap_box[2] - cap_box[0]) * 0.36)
-        dd.ellipse((ccx - cr, ccy - cr - 2 * SS, ccx + cr, ccy + cr - 2 * SS), fill=(138, 128, 114, 34 if is_down else 18))
-        dd.ellipse((ccx - int(cr * 0.8), ccy - int(cr * 0.5) + 4 * SS, ccx + int(cr * 0.8), ccy + int(cr * 0.9) + 4 * SS), fill=(255, 254, 251, 28 if is_down else 42))
-        dish = dish.filter(ImageFilter.GaussianBlur(5.5 * SS))
-        dish.putalpha(ImageChops.multiply(dish.split()[3], cap_mask))
-        kimg = Image.alpha_composite(kimg, dish)
-
-        # 按压态柔和下沉内影
         if is_down:
+            cap_pad = 15 * SS
+            cap_box = (cap_pad, cap_pad, dks - cap_pad, dks - cap_pad)
+            cap_rad = (cap_box[2] - cap_box[0]) // 2
+            cap_mask = rounded_rect_mask(dks, dks, cap_box, cap_rad)
+            # 极浅温润暖沙内凹圆槽 (#EBE3D6 → #F3EDE3)
+            well_grad = make_linear_gradient_rgba(
+                dks, dks, hex_rgba("#E7DFD2", 215), hex_rgba("#F4EFE6", 190), angle_deg=155.0
+            )
+            well_layer = Image.new("RGBA", (dks, dks), (0, 0, 0, 0))
+            well_layer.paste(well_grad, (0, 0), cap_mask)
+            kimg = Image.alpha_composite(kimg, well_layer)
+
+            # 顶部极浅内凹柔影 + 底缘极微暖白回光
             in_sh = Image.new("RGBA", (dks, dks), (0, 0, 0, 0))
             ImageDraw.Draw(in_sh).ellipse(
-                (cap_box[0] - SS, cap_box[1] - SS, cap_box[2] + 3 * SS, cap_box[3] + 3 * SS),
-                outline=(78, 68, 56, 86),
-                width=4 * SS,
+                (cap_box[0] - 1 * SS, cap_box[1] - 1 * SS, cap_box[2] + 2 * SS, cap_box[3] + 2 * SS),
+                outline=(128, 114, 96, 72),
+                width=3 * SS,
             )
-            in_sh = in_sh.filter(ImageFilter.GaussianBlur(2.6 * SS))
+            in_sh = in_sh.filter(ImageFilter.GaussianBlur(2.8 * SS))
             in_sh.putalpha(ImageChops.multiply(in_sh.split()[3], cap_mask))
             kimg = Image.alpha_composite(kimg, in_sh)
 
-        kimg = apply_3d_bevel_highlights(
-            kimg, cap_box, cap_rad,
-            top_highlight_alpha=88 if is_down else 210,
-            bottom_shade_alpha=46 if is_down else 26,
-            bevel_width=2 * SS,
-        )
+            bot_hi = Image.new("RGBA", (dks, dks), (0, 0, 0, 0))
+            ImageDraw.Draw(bot_hi).arc(
+                (cap_box[0] + SS, cap_box[1] + SS, cap_box[2] - SS, cap_box[3] - SS),
+                start=25,
+                end=155,
+                fill=(255, 254, 251, 145),
+                width=2 * SS,
+            )
+            bot_hi = bot_hi.filter(ImageFilter.GaussianBlur(1.4 * SS))
+            kimg = Image.alpha_composite(kimg, bot_hi)
+        else:
+            # 未激活态保留超轻隐形柔和微晕（保留 32 张 PBR 资产完整性，详情页未激活态直接无框呈现）
+            cap_pad = 16 * SS
+            cap_box = (cap_pad, cap_pad, dks - cap_pad, dks - cap_pad)
+            soft_halo = Image.new("RGBA", (dks, dks), (0, 0, 0, 0))
+            ImageDraw.Draw(soft_halo).ellipse(cap_box, fill=(255, 254, 251, 14))
+            soft_halo = soft_halo.filter(ImageFilter.GaussianBlur(4.0 * SS))
+            kimg = Image.alpha_composite(kimg, soft_halo)
         results.append((f"pbr_dock_key_{state}.webp", downsample(kimg, dkw, dkw)))
 
     return results
@@ -1903,7 +1938,7 @@ def generate_preview_sheet(assets: dict[str, Image.Image]) -> None:
     paste_fit(assets["pbr_album_page_sheet.webp"], px, py, pw, ph)
     paste_fit(assets["pbr_album_pp_sheen_overlay.webp"], px, py, pw, ph)
     rw = int(pw * (240 / 840))
-    paste_fit(assets["pbr_album_chrome_rings.webp"], px - int(rw * 0.30), py, rw, ph)
+    paste_fit(assets["pbr_album_chrome_rings.webp"], px - int(rw * 0.28), py, rw, ph)
 
     # 左下：明信片棉纸背面
     paste_fit(assets["pbr_postcard_linen_back.webp"], 40, 495, 410, 600)
