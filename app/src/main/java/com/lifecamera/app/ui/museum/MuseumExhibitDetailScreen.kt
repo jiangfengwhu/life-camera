@@ -819,9 +819,10 @@ fun MuseumExhibitDetailScreen(
                     }
                 }
 
-                // 90° 过中点：暖白纸芯侧边厚度（2dp）+ 纸面微扫光（增强厚卡纸翻面的实体感，纯 Box 零 Canvas）
-                if (midFlipProgress > 0.35f) {
-                    val edgeAlpha = ((midFlipProgress - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                // 75°~105° 侧切区：暖白厚纸芯（2dp）与约 10% 暖白边缘高光扫面（specular sheen）精准联动
+                val distFrom90Deg = abs(flipRotationY.coerceIn(0f, 180f) - 90f)
+                val crestZoneProgress = ((15f - distFrom90Deg) / 15f).coerceIn(0f, 1f)
+                if (crestZoneProgress > 0.01f) {
                     val edgeAlignment = if (flipRotationY <= 90f) Alignment.CenterEnd else Alignment.CenterStart
                     Box(
                         modifier = Modifier
@@ -829,13 +830,15 @@ fun MuseumExhibitDetailScreen(
                             .padding(vertical = 22.dp, horizontal = 22.dp)
                             .width(2.dp)
                             .fillMaxHeight(0.88f)
-                            .graphicsLayer { alpha = edgeAlpha }
+                            .graphicsLayer { alpha = crestZoneProgress }
                             .clip(RoundedCornerShape(1.dp))
                             .background(Color(0xFFF6F1E7))
                             .border(0.5.dp, Color(0xFFD6CCBC).copy(alpha = 0.72f), RoundedCornerShape(1.dp)),
                     )
-                }
-                if (flipRenderState.edgeSheenAlpha > 0.01f) {
+                    // 约 10% 暖白边缘高光扫面（specular sheen），随过顶角度平滑横扫
+                    val sheenAlpha = crestZoneProgress * 0.105f
+                    val sweepBias = ((flipRotationY.coerceIn(75f, 105f) - 75f) / 30f).coerceIn(0f, 1f)
+                    val bandCenter = (0.32f + sweepBias * 0.36f).coerceIn(0.20f, 0.80f)
                     Box(
                         modifier = Modifier
                             .matchParentSize()
@@ -844,8 +847,9 @@ fun MuseumExhibitDetailScreen(
                             .background(
                                 Brush.linearGradient(
                                     0.0f to Color.Transparent,
-                                    0.42f to Color(0xFFFFFDF8).copy(alpha = flipRenderState.edgeSheenAlpha * 0.85f),
-                                    0.58f to Color(0xFFFFFEFA).copy(alpha = flipRenderState.edgeSheenAlpha),
+                                    (bandCenter - 0.18f).coerceAtLeast(0.05f) to Color(0xFFFFFDF8).copy(alpha = sheenAlpha * 0.75f),
+                                    bandCenter to Color(0xFFFFFEFA).copy(alpha = sheenAlpha),
+                                    (bandCenter + 0.18f).coerceAtMost(0.95f) to Color(0xFFFFFDF8).copy(alpha = sheenAlpha * 0.75f),
                                     1.0f to Color.Transparent,
                                 ),
                             ),
@@ -1024,10 +1028,10 @@ fun MuseumExhibitDetailScreen(
                     },
                 )
 
-                // 5. 删除照片（低饱和暖陶灰红 #B46A5E）
+                // 5. 删除照片（克制低明度陶土砖红 #A66358）
                 DetailFloatingBarAction(
                     icon = MuseumVectorIcons.Delete,
-                    tint = Color(0xFFB46A5E),
+                    tint = Color(0xFFA66358),
                     contentDescription = "删除照片",
                     onClick = {
                         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.80f)
@@ -1060,9 +1064,9 @@ fun MuseumExhibitDetailScreen(
 }
 
 /**
- * 详情页单层暖奶白悬浮 Dock 实体键帽按钮：
- * - 底层由离线 3D PBR 烘焙的浅下陷键槽 + 微凹暖白陶瓷键帽（`pbr_dock_key_up` / `pbr_dock_key_down`）驱动；
- * - 顶层保留 1.5dp 纤细线性 `MuseumVectorIcons` 图标，按压态触发真实物理下沉与内凹阴影。
+ * 详情页单层暖雾陶瓷悬浮 Dock 无框轻盈按钮：
+ * - 未激活态直接由单层暖雾陶瓷磨砂胶囊承载 1.5dp 无框线性图标（彻底取消双圆环嵌套）；
+ * - 仅在按压态或背面锁定态呈现极浅温润内凹暖沙圆槽（`pbr_dock_key_down`）并伴随微幅下沉触感。
  */
 @Composable
 private fun DetailFloatingBarAction(
@@ -1084,6 +1088,14 @@ private fun DetailFloatingBarAction(
             stiffness = Spring.StiffnessHigh,
         ),
         label = "detailFloatingActionScale",
+    )
+    val wellAlpha by animateFloatAsState(
+        targetValue = if (pressedOrActive) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.84f,
+            stiffness = 420f,
+        ),
+        label = "detailFloatingWellAlpha",
     )
 
     Box(
@@ -1108,14 +1120,16 @@ private fun DetailFloatingBarAction(
                 onClick = onClick,
             ),
     ) {
-        Image(
-            painter = painterResource(
-                id = if (pressedOrActive) R.drawable.pbr_dock_key_down else R.drawable.pbr_dock_key_up,
-            ),
-            contentDescription = null,
-            contentScale = ContentScale.FillBounds,
-            modifier = Modifier.fillMaxSize(),
-        )
+        if (wellAlpha > 0.01f) {
+            Image(
+                painter = painterResource(id = R.drawable.pbr_dock_key_down),
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = wellAlpha },
+            )
+        }
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier

@@ -103,15 +103,15 @@ half4 main(float2 fragCoord) {
         sheenCol = float3(0.975, 0.99, 1.0);
         sheenAlpha = windowSheen * microRipple * 0.12 * uIntensity;
     } else {
-        // 4: TP-7 旋转唱片盘各向异性拉丝金属十字高光（随陀螺仪微移）
+        // 4: TP-7 旋转唱片盘各向异性 45° 高光扇区（对比度强化约 30%，随角速度 ±6° 摆动）
         float2 p = centered / max(min(halfBox.x, halfBox.y), 1.0);
         float rNorm = length(p);
         float discMask = smoothstep(1.0, 0.96, rNorm) * smoothstep(0.20, 0.26, rNorm);
         float angle = atan(p.y, p.x);
         float shift = tilt.x * 0.65 - tilt.y * 0.45;
-        float aniso = pow(abs(cos(angle * 2.0 - 0.78 + shift)), 6.0);
+        float aniso = pow(abs(cos(angle * 2.0 - 0.78 + shift)), 5.5);
         sheenCol = float3(0.99, 0.995, 1.0);
-        sheenAlpha = aniso * discMask * 0.17 * uIntensity;
+        sheenAlpha = aniso * discMask * 0.22 * uIntensity;
     }
 
     float outAlpha = clamp((sheenAlpha + dither * sheenAlpha * 0.5) * mask, 0.0, 0.42);
