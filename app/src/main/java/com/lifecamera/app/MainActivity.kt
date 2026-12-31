@@ -467,12 +467,12 @@ fun LifeCameraRoot() {
     val isAlbumDrawerOpen by remember { derivedStateOf { albumDrawerAnim.value > 0.02f } }
     val dimAmountProvider = remember { { picoOpenAnim.value.coerceIn(0f, 1f) * 0.24f } }
 
-    // Android 15/16 Edge-to-Edge 全局深邃星空暗主题：始终锁定浅色系统栏图标并禁用三键导航栏对比度遮罩
+    // Android 15/16 Edge-to-Edge 暖奶油美术馆浅色默认外观：初始化锁定深炭灰系统栏图标并禁用三键导航栏对比度遮罩
     val hostView = LocalView.current
     DisposableEffect(hostView) {
         val window = hostView.context.findActivity()?.window
         if (window != null) {
-            val appearance = EdgeToEdgeInsetsContract.resolveSystemBarAppearance(isDarkGallerySurface = true)
+            val appearance = EdgeToEdgeInsetsContract.resolveSystemBarAppearance(isDarkGallerySurface = false)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 window.isNavigationBarContrastEnforced = appearance.isNavigationBarContrastEnforced
             }
@@ -1228,12 +1228,15 @@ fun LifeCameraRoot() {
         }
     }
 
-    // 系统状态栏/导航栏动态明暗适配：明亮奶油首页/抽屉/详情使用深炭灰图标，进入原版暗色硬件相机时自动切换为浅色图标
+    // 系统状态栏/导航栏动态明暗适配：
+    // 明亮奶油首页 / 4×4 相册 / 选片台 / 详情页 / 底部半屏 Pico 相机展开时，屏幕顶部状态栏下方仍为暖奶油亮底，状态栏图标保持深炭灰清晰可读；
+    // 仅当全屏深色 Pro 相机展开（或其深色机身扩张覆盖顶部状态栏区域）时，才切换为浅色（白色）状态栏图标。
     val isDarkCameraSurfaceActive by remember(cameraMode) {
         derivedStateOf {
-            cameraMode == CameraFormMode.PRO_FULLSCREEN ||
-                proExpandAnim.value > 0.32f ||
-                (cameraMode == CameraFormMode.PICO_PORTABLE && picoOpenAnim.value > 0.55f)
+            resolveDarkCameraStatusBarActive(
+                cameraMode = cameraMode,
+                proExpandProgress = proExpandAnim.value,
+            )
         }
     }
     LaunchedEffect(isDarkCameraSurfaceActive) {
@@ -1547,6 +1550,22 @@ fun LifeCameraRoot() {
             )
         }
     }
+}
+
+internal const val PRO_CAMERA_STATUS_BAR_DARK_THRESHOLD: Float = 0.68f
+
+/**
+ * 判定顶部系统状态栏是否被深色专业相机机身覆盖：
+ * - 仅当全屏深色 [CameraFormMode.PRO_FULLSCREEN] 展开，或上拉形变进度 [proExpandProgress] 超过 [PRO_CAMERA_STATUS_BAR_DARK_THRESHOLD]
+ *   使深色 Pro 机身接近/覆盖顶部状态栏时返回 `true`（切浅色/白色状态栏图标）；
+ * - 底部半屏 [CameraFormMode.PICO_PORTABLE] 展开时，屏幕上半部仍露出暖奶油亮色画廊/相册，严格返回 `false`（保持深色清晰可读状态栏图标）。
+ */
+internal fun resolveDarkCameraStatusBarActive(
+    cameraMode: CameraFormMode,
+    proExpandProgress: Float,
+): Boolean {
+    if (cameraMode == CameraFormMode.PRO_FULLSCREEN) return true
+    return proExpandProgress.isFinite() && proExpandProgress > PRO_CAMERA_STATUS_BAR_DARK_THRESHOLD
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

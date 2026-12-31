@@ -11,6 +11,7 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -24,6 +25,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -62,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -69,11 +72,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -113,6 +119,7 @@ import com.lifecamera.app.data.PhotoExportOutcome
 import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.data.VoiceMemoStorage
+import com.lifecamera.app.shaders.MuseumFrameWallShadowShader
 import com.lifecamera.app.shaders.museumMicroCementWallBackground
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
@@ -164,7 +171,10 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 private val PaperCanvasBackdrop = XiangsuChicPalette.WarmCreamWall
 private val MicroChromeSurface = Color(0xCC121318)
@@ -1487,6 +1497,14 @@ fun MuseumExhibitDetailScreen(
                         MuseumFrameStyle.MATTE_EBONY -> Color(0xFF7B8FA8).copy(alpha = 0.64f)
                         MuseumFrameStyle.BRUSHED_BRONZE -> Color(0xFFC2AA90).copy(alpha = 0.72f)
                     }
+                    val detailWallShadowShader = remember { MuseumFrameWallShadowShader.createRuntimeShaderOrNull() }
+                    val detailWallShadowBrush = remember(detailWallShadowShader) {
+                        detailWallShadowShader?.let(::ShaderBrush)
+                    }
+                    val detailAmbientShadowStops = remember { ArtworkFrameShadowSpec.buildAmbientColorStops() }
+                    val detailLastShadowUniformKey = remember { FloatArray(5) { Float.NaN } }
+                    val enableDetailDynamicShadow =
+                        craftRenderBudget.tier != CraftRenderTier.THERMAL_GUARD && !motionPolicy.isReducedMotion
 
                     Box(
                         modifier = Modifier
@@ -1504,32 +1522,146 @@ fun MuseumExhibitDetailScreen(
                                     Modifier
                                 } else {
                                     Modifier
-                                        .drawBehind {
+                                        .drawWithCache {
                                             val w = size.width
                                             val h = size.height
                                             val corner = CornerRadius(20.dp.toPx(), 20.dp.toPx())
-                                            // 1. 摄影棚桌面柔和主投影
-                                            drawRoundRect(
-                                                color = Color(0xFF473B2D).copy(alpha = 0.16f),
-                                                topLeft = Offset(5.dp.toPx(), 14.dp.toPx()),
-                                                size = Size(w + 2.dp.toPx(), h + 4.dp.toPx()),
-                                                cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
+                                            val ambientRx = (w * 0.68f).coerceAtLeast(1f)
+                                            val ambientRy = (h * 0.66f).coerceAtLeast(1f)
+                                            val ambientScaleY = ambientRy / ambientRx
+                                            val cachedAmbientBrush = Brush.radialGradient(
+                                                colorStops = detailAmbientShadowStops,
+                                                center = Offset.Zero,
+                                                radius = ambientRx,
                                             )
-                                            // 2. 紧贴卡片底缘的接触影 AO
-                                            drawRoundRect(
-                                                color = Color(0xFF2B231A).copy(alpha = 0.18f),
-                                                topLeft = Offset(1.5.dp.toPx(), 3.8.dp.toPx()),
-                                                size = Size(w, h),
-                                                cornerRadius = corner,
-                                            )
-                                            // 3. 4dp 真实 3D 实体纸边/框体挤出厚度
-                                            val ext = 4.dp.toPx()
-                                            drawRoundRect(
-                                                color = cardSideWallColor,
-                                                topLeft = Offset(ext, ext),
-                                                size = Size(w - ext * 0.35f, h - ext * 0.35f),
-                                                cornerRadius = corner,
-                                            )
+                                            val warmTaupeShadow = Color(0xFF5A4E41)
+                                            val contactAoColor = Color(0xFF3A3026)
+
+                                            onDrawBehind {
+                                                val currentTiltX = if (enableDetailDynamicShadow) tiltXProvider() else 0f
+                                                val currentTiltY = if (enableDetailDynamicShadow) tiltYProvider() else 0f
+
+                                                if (detailWallShadowShader != null && detailWallShadowBrush != null) {
+                                                    // 与首页单卡同源的多层次摄影棚软影 AGSL 路径（紧实 Contact AO + 定向本影 + 广域柔光半影）
+                                                    val physShadow = MuseumFramePhysicalShadowContract.computePhysicalWallShadowSpec(
+                                                        gyroTiltX = currentTiltX,
+                                                        gyroTiltY = currentTiltY,
+                                                        deckTiltDegrees = 0f,
+                                                        deckSlotOffset = 0f,
+                                                        enableDynamicLight = enableDetailDynamicShadow,
+                                                    )
+                                                    val padH = physShadow.canvasPadHorizontalDp.dp.toPx()
+                                                    val padTop = physShadow.canvasPadTopDp.dp.toPx()
+                                                    val padBottom = physShadow.canvasPadBottomDp.dp.toPx()
+                                                    val shadowCanvasW = (w + padH * 2f).coerceAtLeast(1f)
+                                                    val shadowCanvasH = (h + padTop + padBottom).coerceAtLeast(1f)
+                                                    val thermalFlag = if (physShadow.isThermalGuard) 1f else 0f
+
+                                                    val uniformsChanged =
+                                                        detailLastShadowUniformKey[0] != shadowCanvasW ||
+                                                            detailLastShadowUniformKey[1] != shadowCanvasH ||
+                                                            detailLastShadowUniformKey[2] != currentTiltX ||
+                                                            detailLastShadowUniformKey[3] != currentTiltY ||
+                                                            detailLastShadowUniformKey[4] != thermalFlag
+                                                    if (uniformsChanged) {
+                                                        detailLastShadowUniformKey[0] = shadowCanvasW
+                                                        detailLastShadowUniformKey[1] = shadowCanvasH
+                                                        detailLastShadowUniformKey[2] = currentTiltX
+                                                        detailLastShadowUniformKey[3] = currentTiltY
+                                                        detailLastShadowUniformKey[4] = thermalFlag
+                                                        detailWallShadowShader.setFloatUniform("uCanvasSize", shadowCanvasW, shadowCanvasH)
+                                                        detailWallShadowShader.setFloatUniform("uFrameOrigin", padH, padTop)
+                                                        detailWallShadowShader.setFloatUniform("uFrameSize", w.coerceAtLeast(2f), h.coerceAtLeast(2f))
+                                                        detailWallShadowShader.setFloatUniform(
+                                                            "uContactAoParams",
+                                                            physShadow.contactAoOffsetXDp.dp.toPx(),
+                                                            physShadow.contactAoOffsetYDp.dp.toPx(),
+                                                            physShadow.contactAoSpreadDp.dp.toPx(),
+                                                            physShadow.contactAoAlpha,
+                                                        )
+                                                        detailWallShadowShader.setFloatUniform(
+                                                            "uUmbraParams",
+                                                            physShadow.umbraOffsetXDp.dp.toPx(),
+                                                            physShadow.umbraOffsetYDp.dp.toPx(),
+                                                            physShadow.umbraBlurDp.dp.toPx(),
+                                                            physShadow.umbraAlpha,
+                                                        )
+                                                        detailWallShadowShader.setFloatUniform(
+                                                            "uPenumbraParams",
+                                                            physShadow.penumbraOffsetXDp.dp.toPx(),
+                                                            physShadow.penumbraOffsetYDp.dp.toPx(),
+                                                            physShadow.penumbraBlurDp.dp.toPx(),
+                                                            physShadow.penumbraAlpha,
+                                                        )
+                                                        detailWallShadowShader.setFloatUniform(
+                                                            "uShadowMeta",
+                                                            physShadow.contactTopEdgeRatio,
+                                                            physShadow.trapezoidPerspectiveSpread,
+                                                            physShadow.wallRoughnessModulation,
+                                                            thermalFlag,
+                                                        )
+                                                        detailWallShadowShader.setFloatUniform(
+                                                            "uCoolShadowColor",
+                                                            physShadow.coolShadowRed,
+                                                            physShadow.coolShadowGreen,
+                                                            physShadow.coolShadowBlue,
+                                                        )
+                                                    }
+                                                    translate(left = -padH, top = -padTop) {
+                                                        drawRect(
+                                                            brush = detailWallShadowBrush,
+                                                            size = Size(shadowCanvasW, shadowCanvasH),
+                                                        )
+                                                    }
+                                                } else {
+                                                    // API 33 以下安全回退：多层次衰减摄影棚漫射柔影 + 近端紧实 Contact AO（绝无硬边单一灰块）
+                                                    val ambientShiftX = 4.dp.toPx()
+                                                    val ambientShiftY = 12.dp.toPx()
+                                                    withTransform({
+                                                        translate(left = w * 0.5f + ambientShiftX, top = h * 0.55f + ambientShiftY)
+                                                        scale(scaleX = 1.06f, scaleY = ambientScaleY * 1.08f, pivot = Offset.Zero)
+                                                    }) {
+                                                        drawCircle(
+                                                            brush = cachedAmbientBrush,
+                                                            radius = ambientRx,
+                                                            center = Offset.Zero,
+                                                        )
+                                                    }
+                                                    val softLayers = 8
+                                                    for (layer in softLayers downTo 1) {
+                                                        val t = layer / softLayers.toFloat()
+                                                        val falloff = (1f - t) * (1f - t)
+                                                        val layerAlpha = (0.006f + falloff * 0.032f).coerceIn(0f, 0.045f)
+                                                        val spreadX = t * 18.dp.toPx()
+                                                        val spreadY = t * 24.dp.toPx()
+                                                        val layerCorner = 20.dp.toPx() + t * 10.dp.toPx()
+                                                        drawRoundRect(
+                                                            color = warmTaupeShadow.copy(alpha = layerAlpha),
+                                                            topLeft = Offset(
+                                                                x = 4.dp.toPx() * t - spreadX * 0.42f,
+                                                                y = 14.dp.toPx() * t + 2.dp.toPx() - spreadY * 0.14f,
+                                                            ),
+                                                            size = Size(w + spreadX * 0.84f, h + spreadY * 0.58f),
+                                                            cornerRadius = CornerRadius(layerCorner, layerCorner),
+                                                        )
+                                                    }
+                                                    drawRoundRect(
+                                                        color = contactAoColor.copy(alpha = 0.09f),
+                                                        topLeft = Offset(1.dp.toPx(), 3.dp.toPx()),
+                                                        size = Size(w + 1.5.dp.toPx(), h + 2.dp.toPx()),
+                                                        cornerRadius = CornerRadius(21.dp.toPx(), 21.dp.toPx()),
+                                                    )
+                                                }
+
+                                                // 实体 4dp 3D 纸边/框体挤出厚度
+                                                val ext = 4.dp.toPx()
+                                                drawRoundRect(
+                                                    color = cardSideWallColor,
+                                                    topLeft = Offset(ext, ext),
+                                                    size = Size(w - ext * 0.35f, h - ext * 0.35f),
+                                                    cornerRadius = corner,
+                                                )
+                                            }
                                         }
                                         .clip(frontCardShape)
                                         .background(Brush.linearGradient(colors = cardSurfaceColors))
@@ -1674,6 +1806,7 @@ fun MuseumExhibitDetailScreen(
                         FrontPhotoPageCurlHint(
                             hasStoryOrVoice = storyDraft.isNotBlank() || hasVoiceMemo,
                             onFlipToBack = { flipTo(back = true) },
+                            precisionEtchedIcon = true,
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(
@@ -2814,6 +2947,216 @@ private fun InlineTextNoteEditorBar(
                 maxLines = 3,
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+    }
+}
+
+/**
+ * 详情页正面右下角 3D 精工阳极铝翻面键帽（与背面 TP-7 机械键帽同源工业精度，>= 48dp 触控热区）：
+ * - 柔和多层摄影棚底影 + 1px 暗缝 + 立体垂直侧壁 + 顶部亮倒角 + 按压物理行程；
+ * - 中央采用高精度几何等宽精工蚀刻双圆弧翻面图标（平滑对称圆弧 + 精确切线对称箭镞，统一 `1.75.dp` 圆头描边与微妙内凹压印高光）；
+ * - 若该照片已写信或已留声，在右上角点亮一枚沉孔珊瑚红状态微灯。
+ */
+@Composable
+private fun FrontPhotoPageCurlHint(
+    hasStoryOrVoice: Boolean,
+    onFlipToBack: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") precisionEtchedIcon: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressDrop by animateDpAsState(
+        targetValue = if (isPressed) 2.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+        label = "front_precision_flip_keycap_drop",
+    )
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = if (hasStoryOrVoice) {
+                    "翻面查看明信片信件与留声模块"
+                } else {
+                    "翻面写信与留声"
+                }
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onFlipToBack,
+            )
+            .padding(4.dp),
+        contentAlignment = Alignment.BottomEnd,
+    ) {
+        Canvas(modifier = Modifier.size(46.dp)) {
+            val w = size.width
+            val h = size.height
+            val dy = pressDrop.toPx()
+            val wallH = 3.dp.toPx()
+            val keyH = h - wallH
+            val r = CornerRadius(12.dp.toPx(), 12.dp.toPx())
+
+            // 1. 柔和双层摄影棚台面投影（广域软影 + 近端接触 AO）
+            drawRoundRect(
+                color = Color(0xFF473B2D).copy(alpha = 0.09f),
+                topLeft = Offset(2.2.dp.toPx(), 6.8.dp.toPx()),
+                size = Size(w + 1.5.dp.toPx(), keyH + 2.dp.toPx()),
+                cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+            )
+            drawRoundRect(
+                color = Color(0xFF33291F).copy(alpha = 0.16f),
+                topLeft = Offset(1.0.dp.toPx(), 3.8.dp.toPx()),
+                size = Size(w, keyH + 0.5.dp.toPx()),
+                cornerRadius = r,
+            )
+            // 2. 1px 精密暗缝外框
+            drawRoundRect(
+                color = Color(0xFF2E2923).copy(alpha = 0.42f),
+                topLeft = Offset(-0.8.dp.toPx(), -0.8.dp.toPx()),
+                size = Size(w + 1.6.dp.toPx(), h + 1.2.dp.toPx()),
+                cornerRadius = CornerRadius(12.8.dp.toPx(), 12.8.dp.toPx()),
+            )
+            // 3. 3D 垂直机加工侧壁
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFFCFC6B7), Color(0xFFB5AA98)),
+                ),
+                topLeft = Offset(0f, wallH),
+                size = Size(w, keyH),
+                cornerRadius = r,
+            )
+            // 4. 阳极氧化奶油铝键帽顶面（随按压下沉 dy）
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFFFCF9F2), Color(0xFFEEE6D8)),
+                ),
+                topLeft = Offset(0f, dy),
+                size = Size(w, keyH),
+                cornerRadius = r,
+            )
+            // 5. 1px 顶部亮倒角高光
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.96f), Color.Transparent),
+                ),
+                topLeft = Offset(0.5.dp.toPx(), dy + 0.5.dp.toPx()),
+                size = Size(w - 1.dp.toPx(), keyH - 1.dp.toPx()),
+                cornerRadius = r,
+                style = Stroke(width = 1.dp.toPx()),
+            )
+            // 6. 键面右下极精致实体折角微阴影暗示翻面
+            val curlPath = Path().apply {
+                moveTo(w * 0.62f, dy + keyH)
+                lineTo(w, dy + keyH * 0.62f)
+                lineTo(w, dy + keyH)
+                close()
+            }
+            drawPath(
+                path = curlPath,
+                brush = Brush.linearGradient(
+                    colors = listOf(Color(0xFFDCD2C2).copy(alpha = 0.68f), Color(0xFFC4B8A5).copy(alpha = 0.46f)),
+                    start = Offset(w * 0.66f, dy + keyH * 0.66f),
+                    end = Offset(w, dy + keyH),
+                ),
+            )
+            // 7. 高精度几何等宽精工蚀刻翻面图标（平滑对称双圆弧 + 精准切线对称箭镞，统一 1.75.dp 圆头描边 + 微妙内凹压印高光）
+            val center = Offset(w * 0.48f, dy + keyH * 0.49f)
+            val iconR = 8.4.dp.toPx()
+            val strokePx = 1.75.dp.toPx()
+            val etchStroke = Stroke(
+                width = strokePx,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            )
+            val arrowLen = 3.5.dp.toPx()
+            val wingAngleRad = (38.0 * PI / 180.0).toFloat()
+            val cosW = cos(wingAngleRad)
+            val sinW = sin(wingAngleRad)
+
+            fun buildTangentArrowPath(endAngleDeg: Float, offsetY: Float): Path {
+                val rad = (endAngleDeg * PI / 180.0).toFloat()
+                val cosA = cos(rad)
+                val sinA = sin(rad)
+                val tipX = center.x + iconR * cosA
+                val tipY = center.y + offsetY + iconR * sinA
+                // 顺时针圆弧终点切向量 t = (-sinA, cosA)，外法向量 n = (cosA, sinA)
+                val tx = -sinA
+                val ty = cosA
+                val nx = cosA
+                val ny = sinA
+                val w1x = tipX - arrowLen * (cosW * tx - sinW * nx)
+                val w1y = tipY - arrowLen * (cosW * ty - sinW * ny)
+                val w2x = tipX - arrowLen * (cosW * tx + sinW * nx)
+                val w2y = tipY - arrowLen * (cosW * ty + sinW * ny)
+                return Path().apply {
+                    moveTo(w1x, w1y)
+                    lineTo(tipX, tipY)
+                    lineTo(w2x, w2y)
+                }
+            }
+
+            fun drawPrecisionEtchedFlipGlyph(color: Color, offsetY: Float) {
+                val arcTopLeft = Offset(center.x - iconR, center.y + offsetY - iconR)
+                val arcSize = Size(iconR * 2f, iconR * 2f)
+                // 上半对称圆弧（208° -> 332°，顺时针 124°）
+                drawArc(
+                    color = color,
+                    startAngle = 208f,
+                    sweepAngle = 124f,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = etchStroke,
+                )
+                drawPath(
+                    path = buildTangentArrowPath(endAngleDeg = 332f, offsetY = offsetY),
+                    color = color,
+                    style = etchStroke,
+                )
+                // 下半对称圆弧（28° -> 152°，顺时针 124°）
+                drawArc(
+                    color = color,
+                    startAngle = 28f,
+                    sweepAngle = 124f,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = etchStroke,
+                )
+                drawPath(
+                    path = buildTangentArrowPath(endAngleDeg = 152f, offsetY = offsetY),
+                    color = color,
+                    style = etchStroke,
+                )
+            }
+
+            // 7a. 激光蚀刻凹槽底唇微妙内凹压印高光（+0.85dp 受光微边）
+            drawPrecisionEtchedFlipGlyph(
+                color = Color.White.copy(alpha = 0.72f),
+                offsetY = 0.85.dp.toPx(),
+            )
+            // 7b. 主体精密等宽阳极深炭蚀刻描边
+            drawPrecisionEtchedFlipGlyph(
+                color = Color(0xFF3A342C).copy(alpha = 0.88f),
+                offsetY = 0f,
+            )
+
+            // 8. 若已有信件或留声，点亮一枚沉孔珊瑚红状态微灯
+            if (hasStoryOrVoice) {
+                val ledCenter = Offset(w * 0.80f, dy + keyH * 0.22f)
+                drawCircle(
+                    color = Color(0xFF2B241E).copy(alpha = 0.35f),
+                    radius = 3.2.dp.toPx(),
+                    center = ledCenter,
+                )
+                drawCircle(
+                    color = XiangsuChicPalette.SoftCoral,
+                    radius = 2.5.dp.toPx(),
+                    center = ledCenter,
+                )
+            }
         }
     }
 }

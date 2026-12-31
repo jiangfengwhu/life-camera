@@ -3,6 +3,7 @@ package com.lifecamera.app
 import com.lifecamera.app.shaders.CncChassisShader
 import com.lifecamera.app.shaders.MachinedGraphiteCapShader
 import com.lifecamera.app.shaders.PicoAnodizedChassisShader
+import com.lifecamera.app.ui.camera.CameraFormMode
 import com.lifecamera.app.ui.museum.ArtworkFrameProportions
 import com.lifecamera.app.ui.museum.ExhibitMatTheme
 import org.junit.Assert.assertEquals
@@ -80,5 +81,21 @@ class SeoulRedesignAndCameraRestoreContractTest {
         // 3. 详情页 3 种首尔圣水洞相卡载体材质
         val labels = ExhibitMatTheme.entries.map { it.materialLabel }
         assertEquals(listOf("拍立得厚卡", "磨砂亚克力", "糖果搪瓷"), labels)
+    }
+
+    @Test
+    fun picoHalfScreenCameraKeepsDarkReadableStatusBarIconsAndOnlyProSwitchesToLight() {
+        // 首页/相册关闭态：暖奶油亮底，状态栏必须保持深色图标（false）
+        assertFalse(resolveDarkCameraStatusBarActive(CameraFormMode.CLOSED, proExpandProgress = 0f))
+        // 半屏 Pico 相机展开态：屏幕上半部仍为暖奶油亮色画廊/相册，严禁切为白色状态栏图标
+        assertFalse(resolveDarkCameraStatusBarActive(CameraFormMode.PICO_PORTABLE, proExpandProgress = 0f))
+        assertFalse(resolveDarkCameraStatusBarActive(CameraFormMode.PICO_PORTABLE, proExpandProgress = 0.45f))
+        assertFalse(resolveDarkCameraStatusBarActive(CameraFormMode.PICO_PORTABLE, proExpandProgress = 0.68f))
+        // 异常 NaN 输入安全回退为深色图标
+        assertFalse(resolveDarkCameraStatusBarActive(CameraFormMode.PICO_PORTABLE, proExpandProgress = Float.NaN))
+        // 仅当深色 Pro 机身扩张覆盖顶部状态栏区域或全屏 Pro 相机展开时，才切换为浅色（白色）状态栏图标
+        assertTrue(resolveDarkCameraStatusBarActive(CameraFormMode.PICO_PORTABLE, proExpandProgress = 0.75f))
+        assertTrue(resolveDarkCameraStatusBarActive(CameraFormMode.PRO_FULLSCREEN, proExpandProgress = 0f))
+        assertTrue(resolveDarkCameraStatusBarActive(CameraFormMode.PRO_FULLSCREEN, proExpandProgress = 1f))
     }
 }
