@@ -12,6 +12,7 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,15 +21,20 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -49,12 +55,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -65,6 +74,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
+import com.lifecamera.app.R
 import com.lifecamera.app.audio.CassetteAudioController
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
@@ -496,7 +506,7 @@ fun MuseumExhibitDetailScreen(
             }
         }
 
-        // 3. 中央 3D 翻面实体相卡 / 净版棉麻明信片 + TP-7 录音机（正反等高锚点对齐 + Z 轴微抬 1.0 → 1.035 → 1.0）
+        // 3. 中央 3D 翻面实体相卡 / 净版棉麻明信片 + TP-7 录音机（正反等高锚点对齐 + Z 轴微抬 1.0 → 1.045 → 1.0 + 90° 纸面微扫光）
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -517,11 +527,23 @@ fun MuseumExhibitDetailScreen(
                         scaleX = flipRenderState.liftScale
                         scaleY = flipRenderState.liftScale
                         cameraDistance = PostcardFlipAndCassetteContract.CAMERA_DISTANCE_FACTOR * density.density
+                        clip = false
                     },
             ) {
                 if (!flipRenderState.isBackVisible) {
-                    // 正面：纯净无遮挡实体相卡展示 + 拍立得宽下巴右下角迷你黑胶有声诱饵
-                    Box(contentAlignment = Alignment.Center) {
+                    // 正面：纯净无遮挡实体相卡展示 + 拍立得宽下巴内部右下角暖金拉丝微雕黑胶小铭牌
+                    BoxWithConstraints(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(ArtworkFrameProportions.CARRIER_ASPECT_RATIO),
+                    ) {
+                        val cardW = maxWidth
+                        val cardH = maxHeight
+                        val bodyRect = PbrAssetLayoutSpec.CARRIER_CARD_BODY
+                        val bodyRightMarginDp = cardW * (1f - bodyRect.right)
+                        val bodyBottomMarginDp = cardH * (1f - bodyRect.bottom)
+
                         MuseumArtworkFrame(
                             record = record,
                             frameStyle = frameStyle,
@@ -532,20 +554,43 @@ fun MuseumExhibitDetailScreen(
                             sharedTransitionScope = sharedTransitionScope,
                             animatedVisibilityScope = animatedVisibilityScope,
                             matThemeOverride = currentMatTheme,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxSize(),
                         )
 
                         if (hasVoiceMemo && !isJournalEditing) {
-                            // 正面拍立得宽下巴右下角低饱和迷你黑胶/声波小印记（点击直接触发 3D 翻面播放）
+                            // 完整收进拍立得宽下巴内部右下角（距卡纸右边/底边各 15dp），暖金拉丝金属微雕小铭牌质感
+                            val badgeShape = RoundedCornerShape(10.dp)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.5.dp),
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
-                                    .padding(end = 30.dp, bottom = 24.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0xD9F5F0E6))
-                                    .border(0.8.dp, Color(0xFFDCD3C5), RoundedCornerShape(14.dp))
+                                    .padding(
+                                        end = bodyRightMarginDp + 15.dp,
+                                        bottom = bodyBottomMarginDp + 15.dp,
+                                    )
+                                    .shadow(
+                                        elevation = 2.dp,
+                                        shape = badgeShape,
+                                        ambientColor = Color(0xFF5A4933).copy(alpha = 0.22f),
+                                        spotColor = Color(0xFF5A4933).copy(alpha = 0.26f),
+                                    )
+                                    .clip(badgeShape)
+                                    .background(
+                                        Brush.linearGradient(
+                                            0.0f to Color(0xFFF3E8D3),
+                                            0.48f to Color(0xFFE5D2B2),
+                                            1.0f to Color(0xFFD8BE96),
+                                        ),
+                                    )
+                                    .border(
+                                        width = 0.85.dp,
+                                        brush = Brush.verticalGradient(
+                                            0.0f to Color(0xFFFFFDF8).copy(alpha = 0.88f),
+                                            1.0f to Color(0xFFB3986F).copy(alpha = 0.72f),
+                                        ),
+                                        shape = badgeShape,
+                                    )
                                     .clickable {
                                         tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
                                         isFlippedToBack = true
@@ -559,8 +604,8 @@ fun MuseumExhibitDetailScreen(
                                 Icon(
                                     imageVector = MuseumVectorIcons.MiniVinyl,
                                     contentDescription = null,
-                                    tint = Color(0xFF5A5147),
-                                    modifier = Modifier.size(14.dp),
+                                    tint = Color(0xFF4E3F2C),
+                                    modifier = Modifier.size(13.5.dp),
                                 )
                                 // 3 根低饱和微声波竖条（纯 Box，零 Canvas）
                                 Row(
@@ -569,21 +614,21 @@ fun MuseumExhibitDetailScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(width = 1.5.dp, height = 5.dp)
+                                            .size(width = 1.5.dp, height = 4.5.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFFB85242).copy(alpha = 0.72f)),
+                                            .background(Color(0xFF9C4B38).copy(alpha = 0.78f)),
                                     )
                                     Box(
                                         modifier = Modifier
-                                            .size(width = 1.5.dp, height = 9.dp)
+                                            .size(width = 1.5.dp, height = 8.5.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFFB85242).copy(alpha = 0.85f)),
+                                            .background(Color(0xFF9C4B38).copy(alpha = 0.92f)),
                                     )
                                     Box(
                                         modifier = Modifier
-                                            .size(width = 1.5.dp, height = 6.dp)
+                                            .size(width = 1.5.dp, height = 5.5.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFFB85242).copy(alpha = 0.72f)),
+                                            .background(Color(0xFF9C4B38).copy(alpha = 0.78f)),
                                     )
                                 }
                             }
@@ -614,7 +659,10 @@ fun MuseumExhibitDetailScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .graphicsLayer { rotationY = 180f },
+                            .graphicsLayer {
+                                rotationY = 180f
+                                clip = false
+                            },
                     ) {
                         PostcardBackSurface(
                             record = record,
@@ -796,6 +844,24 @@ fun MuseumExhibitDetailScreen(
                         )
                     }
                 }
+
+                // 90° 过中点纸面微扫光（增强厚卡纸翻面的真实日光折射感，纯 Box 零 Canvas）
+                if (flipRenderState.edgeSheenAlpha > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .padding(horizontal = 24.dp, vertical = 20.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    0.0f to Color.Transparent,
+                                    0.42f to Color(0xFFFFFDF8).copy(alpha = flipRenderState.edgeSheenAlpha * 0.85f),
+                                    0.58f to Color(0xFFFFFEFA).copy(alpha = flipRenderState.edgeSheenAlpha),
+                                    1.0f to Color.Transparent,
+                                ),
+                            ),
+                    )
+                }
             }
         }
 
@@ -837,31 +903,33 @@ fun MuseumExhibitDetailScreen(
                     .zIndex(30f),
             )
         } else {
-            // 单层温润暖奶白半透磨砂胶囊（Color(0xEBFCFAF6) + 1dp #EAE4D9 + 轻盈柔和投影，正面/背面共用平滑联动）
-            val barShape = RoundedCornerShape(28.dp)
+            // 单层暖奶白喷砂陶瓷悬浮胶囊底座（pbr_detail_dock_base + 5 枚浅下陷键槽微凹陶瓷键帽）
             val barFlipScale = 1f - 0.025f * midFlipProgress
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = navBarBottomDp + 16.dp)
+                    .padding(bottom = navBarBottomDp + 8.dp)
                     .zIndex(20f)
+                    .width(276.dp)
+                    .height(68.dp)
                     .graphicsLayer {
                         scaleX = barFlipScale
                         scaleY = barFlipScale
-                    }
-                    .shadow(
-                        elevation = 10.dp,
-                        shape = barShape,
-                        ambientColor = Color(0xFF5A4E40).copy(alpha = 0.14f),
-                        spotColor = Color(0xFF5A4E40).copy(alpha = 0.18f),
-                    )
-                    .clip(barShape)
-                    .background(Color(0xEBFCFAF6))
-                    .border(1.dp, Color(0xFFEAE4D9), barShape)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                        clip = false
+                    },
             ) {
+                Image(
+                    painter = painterResource(id = R.drawable.pbr_detail_dock_base),
+                    contentDescription = null,
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
                 // 1. 翻转正反面
                 val hasStoryOrVoice = storyDraft.isNotBlank() || hasVoiceMemo
                 DetailFloatingBarAction(
@@ -977,6 +1045,7 @@ fun MuseumExhibitDetailScreen(
                         onDeleteRecord(record)
                     },
                 )
+                }
             }
         }
 
@@ -1002,7 +1071,9 @@ fun MuseumExhibitDetailScreen(
 }
 
 /**
- * 详情页单层暖奶白悬浮底栏内部纤细矢量图标按钮（带微凹按压反馈，告别双层圆钮套娃）。
+ * 详情页单层暖奶白悬浮 Dock 实体键帽按钮：
+ * - 底层由离线 3D PBR 烘焙的浅下陷键槽 + 微凹暖白陶瓷键帽（`pbr_dock_key_up` / `pbr_dock_key_down`）驱动；
+ * - 顶层保留 1.5dp 纤细线性 `MuseumVectorIcons` 图标，按压态触发真实物理下沉与内凹阴影。
  */
 @Composable
 private fun DetailFloatingBarAction(
@@ -1016,31 +1087,26 @@ private fun DetailFloatingBarAction(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    val pressedOrActive = isPressed || isActive
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.91f else 1f,
+        targetValue = if (isPressed) 0.93f else 1f,
         animationSpec = spring(
             dampingRatio = 0.78f,
             stiffness = Spring.StiffnessHigh,
         ),
         label = "detailFloatingActionScale",
     )
-    val recessedTint = when {
-        isPressed -> Color(0xFF3E3830).copy(alpha = 0.10f)
-        isActive -> Color(0xFF3E3830).copy(alpha = 0.07f)
-        else -> Color.Transparent
-    }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(42.dp)
+            .size(44.dp)
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
                 alpha = if (enabled) 1f else 0.44f
+                clip = false
             }
-            .clip(CircleShape)
-            .background(recessedTint)
             .semantics {
                 this.contentDescription = contentDescription
                 this.selected = isActive
@@ -1053,19 +1119,27 @@ private fun DetailFloatingBarAction(
                 onClick = onClick,
             ),
     ) {
+        Image(
+            painter = painterResource(
+                id = if (pressedOrActive) R.drawable.pbr_dock_key_down else R.drawable.pbr_dock_key_up,
+            ),
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier.fillMaxSize(),
+        )
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .size(22.dp)
                 .graphicsLayer {
-                    translationY = if (isPressed) 0.8.dp.toPx() else 0f
+                    translationY = if (pressedOrActive) 1.0.dp.toPx() else 0f
                 },
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = tint,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(19.dp),
             )
             if (showBadgeDot) {
                 Box(

@@ -55,12 +55,12 @@ object PostcardFlipAndCassetteContract {
     /** 3D 透视相机距离倍数（乘以 `density`）。 */
     const val CAMERA_DISTANCE_FACTOR: Float = 16f
 
-    /** 纸张翻面微超调物理阻尼弹簧参数。 */
+    /** 纸张翻面微超调物理阻尼弹簧参数（约 520ms 舒展厚卡纸翻面曲线）。 */
     const val FLIP_SPRING_DAMPING: Float = 0.76f
-    const val FLIP_SPRING_STIFFNESS: Float = 240f
+    const val FLIP_SPRING_STIFFNESS: Float = 220f
 
-    /** 3D 翻面中段 Z 轴微抬最大缩放比（1.0 → 1.035 → 1.0）。 */
-    const val FLIP_MID_LIFT_SCALE_BOOST: Float = 0.035f
+    /** 3D 翻面中段 Z 轴微抬最大缩放比（1.0 → 1.045 → 1.0）。 */
+    const val FLIP_MID_LIFT_SCALE_BOOST: Float = 0.045f
 
     /** 黑胶唱盘 33.3 RPM 目标角速度（33.333 / 60 * 360 = 200°/s）与启停扭矩惯性时长。 */
     const val VINYL_TARGET_RPM: Float = 33.3f

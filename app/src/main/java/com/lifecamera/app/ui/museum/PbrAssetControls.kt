@@ -51,9 +51,17 @@ object PbrAssetLayoutSpec {
     }
 
     // --- 3 大物理相片载体 (900 x 1120) ---
+    /** 相卡实体外轮廓区域（用于精确约束 AGSL 陀螺仪流光与正面铭牌，彻底杜绝透明阴影外缘的 90° 硬直角底块）。 */
+    val CARRIER_CARD_BODY = NormalizedRect(left = 0.075f, top = 0.048f, right = 0.925f, bottom = 0.918f)
     val POLAROID_PHOTO_WELL = NormalizedRect(left = 0.130f, top = 0.098f, right = 0.870f, bottom = 0.742f)
     val ACRYLIC_PHOTO_WELL = NormalizedRect(left = 0.145f, top = 0.115f, right = 0.855f, bottom = 0.855f)
     val CERAMIC_PHOTO_WELL = NormalizedRect(left = 0.160f, top = 0.130f, right = 0.840f, bottom = 0.835f)
+
+    // --- 详情页背面棉纸明信片 5 条信笺横线精确 UV (900 x 1120) ---
+    const val POSTCARD_LINE_LEFT: Float = 0.115f
+    const val POSTCARD_LINE_RIGHT: Float = 0.885f
+    const val POSTCARD_FIRST_LINE_Y: Float = 0.220f
+    const val POSTCARD_LINE_STEP_Y: Float = 0.0635f
 
     // --- 4×4 实体插袋相册纸页 (840 x 1320) ---
     val ALBUM_GRID_RECT = NormalizedRect(left = 0.135f, top = 0.055f, right = 0.945f, bottom = 0.945f)
