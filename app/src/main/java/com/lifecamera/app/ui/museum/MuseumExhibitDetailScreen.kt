@@ -61,7 +61,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
@@ -1435,8 +1437,9 @@ fun MuseumExhibitDetailScreen(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    // 照片与手账画布严格同框等比缩放，保证归一化矢量坐标 100% 精准贴合照片，呈现首尔圣水洞大圆角实体相卡悬浮观感
+                    // 照片与手账画布严格同框等比缩放，保证归一化矢量坐标 100% 精准贴合照片，呈现实体厚相纸悬浮观感
                     val frontCardShape = RoundedCornerShape(if (isLoupeZoomed) 0.dp else 18.dp)
+                    val innerPhotoShape = RoundedCornerShape(if (isLoupeZoomed) 0.dp else 14.dp)
                     Box(
                         modifier = Modifier
                             .size(width = fittedWidthDp.dp, height = fittedHeightDp.dp)
@@ -1448,12 +1451,42 @@ fun MuseumExhibitDetailScreen(
                                 translationX = loupeOffsetX.value + pagerMotion.dampedOffsetPx
                                 translationY = loupeOffsetY.value + pullDownDismissPx.value
                             }
-                            .clip(frontCardShape)
-                            .border(
-                                width = if (isLoupeZoomed) 0.dp else 1.25.dp,
-                                color = if (isLoupeZoomed) Color.Transparent else XiangsuChicPalette.PureCream.copy(alpha = 0.92f),
-                                shape = frontCardShape,
-                            ),
+                            .then(
+                                if (isLoupeZoomed) {
+                                    Modifier
+                                } else {
+                                    Modifier
+                                        .shadow(
+                                            elevation = 16.dp,
+                                            shape = frontCardShape,
+                                            ambientColor = Color(0xFF6B5D4D).copy(alpha = 0.24f),
+                                            spotColor = Color(0xFF5D5041).copy(alpha = 0.30f),
+                                        )
+                                        .clip(frontCardShape)
+                                        .background(
+                                            Brush.linearGradient(
+                                                colors = listOf(
+                                                    Color(0xFFFFFEFB),
+                                                    Color(0xFFFAF5EC),
+                                                    Color(0xFFF3ECE0),
+                                                ),
+                                            ),
+                                        )
+                                        .border(
+                                            width = 1.4.dp,
+                                            brush = Brush.linearGradient(
+                                                colors = listOf(
+                                                    Color(0xFFFFFFFF).copy(alpha = 0.96f),
+                                                    XiangsuChicPalette.CreamBorder.copy(alpha = 0.72f),
+                                                    Color(0xFFC5B8A5).copy(alpha = 0.80f),
+                                                ),
+                                            ),
+                                            shape = frontCardShape,
+                                        )
+                                        .padding(4.dp)
+                                },
+                            )
+                            .clip(innerPhotoShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         AsyncImage(
