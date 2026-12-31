@@ -55,9 +55,18 @@ object PostcardFlipAndCassetteContract {
     /** 3D 透视相机距离倍数（乘以 `density`）。 */
     const val CAMERA_DISTANCE_FACTOR: Float = 16f
 
-    /** 纸张翻面物理阻尼弹簧参数。 */
-    const val FLIP_SPRING_DAMPING: Float = 0.80f
-    const val FLIP_SPRING_STIFFNESS: Float = 260f
+    /** 纸张翻面微超调物理阻尼弹簧参数。 */
+    const val FLIP_SPRING_DAMPING: Float = 0.76f
+    const val FLIP_SPRING_STIFFNESS: Float = 240f
+
+    /** 3D 翻面中段 Z 轴微抬最大缩放比（1.0 → 1.035 → 1.0）。 */
+    const val FLIP_MID_LIFT_SCALE_BOOST: Float = 0.035f
+
+    /** 黑胶唱盘 33.3 RPM 目标角速度（33.333 / 60 * 360 = 200°/s）与启停扭矩惯性时长。 */
+    const val VINYL_TARGET_RPM: Float = 33.3f
+    const val VINYL_33_RPM_DEG_PER_SEC: Float = 200f
+    const val VINYL_SPIN_UP_MS: Long = 650L
+    const val VINYL_COAST_DOWN_MS: Long = 900L
 
     /** 明信片写信自动原子保存防抖延迟（ms）。 */
     const val STORY_AUTOSAVE_DEBOUNCE_MS: Long = 350L
@@ -82,7 +91,8 @@ object PostcardFlipAndCassetteContract {
     /**
      * 计算给定 `rotationYDeg`（`0°..180°`）下的 3D 翻卡渲染状态：
      * - 当 `reduceMotion == true` 时，忽略中间角，直接按 `>= 90°` 瞬时落位 `180°` 或 `0°`；
-     * - 严格在 `90°` 处硬切正反可见性（`1f` / `0f`），绝不产生交叉渐隐。
+     * - 严格在 `90°` 处硬切正反可见性（`1f` / `0f`），绝不产生交叉渐隐；
+     * - 翻面过程叠加 Z 轴微抬缩放（`1.0f → 1.035f → 1.0f`），增强物理悬空质感。
      */
     fun computeFlipRenderState(
         rotationYDeg: Float,
@@ -102,7 +112,7 @@ object PostcardFlipAndCassetteContract {
             )
         }
         val midProgress = 1f - abs(safeDeg - 90f) / 90f // 0 at 0°/180°, 1 at 90°
-        val liftScale = (1f - 0.045f * midProgress).coerceIn(0.94f, 1f)
+        val liftScale = (1f + FLIP_MID_LIFT_SCALE_BOOST * midProgress).coerceIn(1f, 1f + FLIP_MID_LIFT_SCALE_BOOST)
         val edgeSheenAlpha = (midProgress * 0.28f).coerceIn(0f, 0.28f)
         return PostcardFlipRenderState(
             rotationYDeg = safeDeg,

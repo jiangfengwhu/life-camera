@@ -13,7 +13,11 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -43,14 +48,20 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
@@ -79,9 +90,11 @@ import com.lifecamera.app.ui.layout.SafeAreaInsetsDp
 import com.lifecamera.app.ui.perf.CraftRenderBudget
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.perf.ThermalAndBatteryCraftContract
+import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * 实体相片载体材质主题（与持久化 `frameStyle` / `matTheme` 严格兼容）：
@@ -247,6 +260,7 @@ fun MuseumExhibitDetailScreen(
         mutableStateOf(if (hasVoiceMemo) CassetteDeckPhase.IDLE_RECORDED else CassetteDeckPhase.IDLE_EMPTY)
     }
     var platterAngleDeg by remember(record.id) { mutableFloatStateOf(0f) }
+    var platterAngularVelocity by remember(record.id) { mutableFloatStateOf(0f) }
     var elapsedMs by remember(record.id) { mutableLongStateOf(0L) }
     var totalDurationMs by remember(record.id) { mutableLongStateOf(0L) }
     var vuBars by remember(record.id) { mutableStateOf(List(14) { 0.12f }) }
@@ -257,6 +271,25 @@ fun MuseumExhibitDetailScreen(
         scope.launch {
             delay(2200L)
             if (toastMessage == msg) toastMessage = null
+        }
+    }
+
+    fun startPlaybackIfAvailable() {
+        if (cassettePhase == CassetteDeckPhase.RECORDING || !hasVoiceMemo) return
+        if (cassettePhase == CassetteDeckPhase.PLAYING) return
+        val started = audioController.startOrResumePlayback(
+            photoId = record.id,
+            onCompletion = {
+                cassettePhase = CassetteDeckPhase.IDLE_RECORDED
+                elapsedMs = 0L
+            },
+            onError = {
+                cassettePhase = CassetteDeckPhase.IDLE_RECORDED
+                showToast("播放语音失败")
+            },
+        )
+        if (started) {
+            cassettePhase = CassetteDeckPhase.PLAYING
         }
     }
 
@@ -293,18 +326,36 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
-    // 60fps 转盘与电平表驱动
+    // 60fps 黑胶唱盘扭矩惯性驱动（650ms 启动加速至 33.3 RPM + 900ms 停止惯性滑行）与电平表更新
+    val isPlatterPowered = cassettePhase == CassetteDeckPhase.RECORDING || cassettePhase == CassetteDeckPhase.PLAYING
     LaunchedEffect(cassettePhase) {
-        if (cassettePhase != CassetteDeckPhase.RECORDING && cassettePhase != CassetteDeckPhase.PLAYING) {
+        if (!isPlatterPowered && platterAngularVelocity <= 0.5f) {
+            platterAngularVelocity = 0f
             return@LaunchedEffect
         }
+        val targetVel = if (isPlatterPowered) PostcardFlipAndCassetteContract.VINYL_33_RPM_DEG_PER_SEC else 0f
+        val spinUpAccel = PostcardFlipAndCassetteContract.VINYL_33_RPM_DEG_PER_SEC /
+            (PostcardFlipAndCassetteContract.VINYL_SPIN_UP_MS / 1000f)
+        val coastDownDecel = PostcardFlipAndCassetteContract.VINYL_33_RPM_DEG_PER_SEC /
+            (PostcardFlipAndCassetteContract.VINYL_COAST_DOWN_MS / 1000f)
+
         var lastNanos = withFrameNanos { it }
-        while (true) {
+        while (isPlatterPowered || platterAngularVelocity > 0.5f) {
             withFrameNanos { now ->
                 val dtSec = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 lastNanos = now
-                val degPerSec = if (cassettePhase == CassetteDeckPhase.RECORDING) 54f else 42f
-                platterAngleDeg = (platterAngleDeg + degPerSec * dtSec) % 360f
+                platterAngularVelocity = if (isPlatterPowered) {
+                    val remaining = (targetVel - platterAngularVelocity).coerceAtLeast(0f)
+                    // 启动扭矩曲线：初段扭矩强劲、末段柔顺收敛至 33.3 RPM
+                    val step = (spinUpAccel * dtSec * (0.55f + 0.9f * (remaining / targetVel))).coerceAtLeast(spinUpAccel * 0.25f * dtSec)
+                    (platterAngularVelocity + step).coerceAtMost(targetVel)
+                } else {
+                    // 停止惯性滑行：900ms 阻尼衰减至静止
+                    val ratio = (platterAngularVelocity / PostcardFlipAndCassetteContract.VINYL_33_RPM_DEG_PER_SEC).coerceIn(0f, 1f)
+                    val decelStep = (coastDownDecel * dtSec * (0.45f + 0.95f * ratio)).coerceAtLeast(coastDownDecel * 0.22f * dtSec)
+                    (platterAngularVelocity - decelStep).coerceAtLeast(0f)
+                }
+                platterAngleDeg = (platterAngleDeg + platterAngularVelocity * dtSec) % 360f
 
                 if (cassettePhase == CassetteDeckPhase.RECORDING) {
                     elapsedMs = (SystemClock.elapsedRealtime() - recordStartElapsedMs).coerceAtLeast(0L)
@@ -319,6 +370,7 @@ fun MuseumExhibitDetailScreen(
                 }
             }
         }
+        platterAngularVelocity = 0f
     }
 
     // 文案自动防抖落盘
@@ -345,11 +397,16 @@ fun MuseumExhibitDetailScreen(
     val flipRotationY by animateFloatAsState(
         targetValue = if (isFlippedToBack) 180f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.82f,
-            stiffness = Spring.StiffnessMediumLow,
+            dampingRatio = PostcardFlipAndCassetteContract.FLIP_SPRING_DAMPING,
+            stiffness = PostcardFlipAndCassetteContract.FLIP_SPRING_STIFFNESS,
         ),
         label = "detailCard3dFlip",
     )
+    val flipRenderState = PostcardFlipAndCassetteContract.computeFlipRenderState(
+        rotationYDeg = flipRotationY,
+        reduceMotion = motionPolicy.useInstantDeckSnap,
+    )
+    val midFlipProgress = 1f - abs(flipRotationY.coerceIn(0f, 180f) - 90f) / 90f
 
     val currentIndexInList = remember(records, record.id) {
         records.indexOfFirst { it.id == record.id }.coerceAtLeast(0)
@@ -380,7 +437,7 @@ fun MuseumExhibitDetailScreen(
         // 1. 全屏自然光洞石摄影棚桌面背景
         PbrStudioDeskBackground(alpha = 1f)
 
-        // 2. 顶部 3D PBR 圆形实体操作栏
+        // 2. 顶部 3D PBR 圆形实体操作栏（纤细 1.5dp 定制矢量图标 + 杂志风等宽页码 01 / 06）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -401,20 +458,21 @@ fun MuseumExhibitDetailScreen(
                 contentDescription = if (isJournalEditing) "完成手账编辑" else "返回相册桌面",
                 size = 44.dp,
             ) {
-                Text(
-                    text = if (isJournalEditing) "✓" else "←",
-                    color = Color(0xFF3E3830),
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Medium,
+                Icon(
+                    imageVector = if (isJournalEditing) MuseumVectorIcons.Check else MuseumVectorIcons.Back,
+                    contentDescription = null,
+                    tint = Color(0xFF3A342C),
+                    modifier = Modifier.size(20.dp),
                 )
             }
 
             if (totalExhibitCount > 1) {
                 Text(
-                    text = "$exhibitNumber / $totalExhibitCount",
-                    color = Color(0xFF5A5147).copy(alpha = 0.78f),
+                    text = "%02d / %02d".format(exhibitNumber, totalExhibitCount),
+                    color = Color(0xFF5A5147).copy(alpha = 0.84f),
                     fontSize = 12.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = LifeFonts.TechMono,
+                    letterSpacing = 0.08.em,
                     fontWeight = FontWeight.Medium,
                 )
             }
@@ -429,22 +487,23 @@ fun MuseumExhibitDetailScreen(
                 size = 44.dp,
                 isActive = isJournalEditing,
             ) {
-                Text(
-                    text = "✎",
-                    color = Color(0xFF3E3830),
-                    fontSize = 16.sp,
+                Icon(
+                    imageVector = MuseumVectorIcons.Doodle,
+                    contentDescription = null,
+                    tint = Color(0xFF3A342C),
+                    modifier = Modifier.size(19.dp),
                 )
             }
         }
 
-        // 3. 中央 3D 翻面实体相卡 / 重磅棉麻明信片 + TP-7 录音机
+        // 3. 中央 3D 翻面实体相卡 / 净版棉麻明信片 + TP-7 录音机（正反等高锚点对齐 + Z 轴微抬 1.0 → 1.035 → 1.0）
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
                     top = statusBarTopDp + 64.dp,
-                    bottom = navBarBottomDp + if (isJournalEditing) 118.dp else 76.dp,
+                    bottom = navBarBottomDp + if (isJournalEditing) 118.dp else 88.dp,
                     start = 18.dp,
                     end = 18.dp,
                 ),
@@ -455,11 +514,13 @@ fun MuseumExhibitDetailScreen(
                     .fillMaxWidth()
                     .graphicsLayer {
                         rotationY = flipRotationY
+                        scaleX = flipRenderState.liftScale
+                        scaleY = flipRenderState.liftScale
                         cameraDistance = PostcardFlipAndCassetteContract.CAMERA_DISTANCE_FACTOR * density.density
                     },
             ) {
-                if (flipRotationY <= 90f) {
-                    // 正面：100% 纯净无遮挡实体相卡展示（底部操作移至下方极简悬浮图标胶囊，绝不遮挡画面）
+                if (!flipRenderState.isBackVisible) {
+                    // 正面：纯净无遮挡实体相卡展示 + 拍立得宽下巴右下角迷你黑胶有声诱饵
                     Box(contentAlignment = Alignment.Center) {
                         MuseumArtworkFrame(
                             record = record,
@@ -473,6 +534,60 @@ fun MuseumExhibitDetailScreen(
                             matThemeOverride = currentMatTheme,
                             modifier = Modifier.fillMaxWidth(),
                         )
+
+                        if (hasVoiceMemo && !isJournalEditing) {
+                            // 正面拍立得宽下巴右下角低饱和迷你黑胶/声波小印记（点击直接触发 3D 翻面播放）
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 30.dp, bottom = 24.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xD9F5F0E6))
+                                    .border(0.8.dp, Color(0xFFDCD3C5), RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                        isFlippedToBack = true
+                                        startPlaybackIfAvailable()
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .semantics {
+                                        contentDescription = "翻面播放此照片的语音留声"
+                                    },
+                            ) {
+                                Icon(
+                                    imageVector = MuseumVectorIcons.MiniVinyl,
+                                    contentDescription = null,
+                                    tint = Color(0xFF5A5147),
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                // 3 根低饱和微声波竖条（纯 Box，零 Canvas）
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 1.5.dp, height = 5.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFB85242).copy(alpha = 0.72f)),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 1.5.dp, height = 9.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFB85242).copy(alpha = 0.85f)),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 1.5.dp, height = 6.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFB85242).copy(alpha = 0.72f)),
+                                    )
+                                }
+                            }
+                        }
 
                         if (isJournalEditing) {
                             val activeInkArgb = journalUiState.activeInk.argb
@@ -684,7 +799,7 @@ fun MuseumExhibitDetailScreen(
             }
         }
 
-        // 4. 底部实体材质色票切换栏（正面态）或手账画笔工具盘（涂鸦态）
+        // 4. 底部统一单层暖奶白悬浮底栏（正面与背面共用，翻面平滑联动不硬切）或手账画笔工具盘（涂鸦态）
         if (isJournalEditing) {
             PaperToolTray(
                 uiState = journalUiState,
@@ -721,52 +836,55 @@ fun MuseumExhibitDetailScreen(
                     .padding(bottom = navBarBottomDp + 8.dp)
                     .zIndex(30f),
             )
-        } else if (!isFlippedToBack) {
-            // 底部极简悬浮图标胶囊（翻面写信/留声、切换画框材质、保存、分享、删除，绝不遮挡画面）
+        } else {
+            // 单层温润暖奶白半透磨砂胶囊（Color(0xEBFCFAF6) + 1dp #EAE4D9 + 轻盈柔和投影，正面/背面共用平滑联动）
+            val barShape = RoundedCornerShape(28.dp)
+            val barFlipScale = 1f - 0.025f * midFlipProgress
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBarBottomDp + 16.dp)
                     .zIndex(20f)
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(Color(0xEEFFFEFB))
+                    .graphicsLayer {
+                        scaleX = barFlipScale
+                        scaleY = barFlipScale
+                    }
+                    .shadow(
+                        elevation = 10.dp,
+                        shape = barShape,
+                        ambientColor = Color(0xFF5A4E40).copy(alpha = 0.14f),
+                        spotColor = Color(0xFF5A4E40).copy(alpha = 0.18f),
+                    )
+                    .clip(barShape)
+                    .background(Color(0xEBFCFAF6))
+                    .border(1.dp, Color(0xFFEAE4D9), barShape)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             ) {
-                // 1. 翻面写信/留声
+                // 1. 翻转正反面
                 val hasStoryOrVoice = storyDraft.isNotBlank() || hasVoiceMemo
-                PbrCircleActionButton(
+                DetailFloatingBarAction(
+                    icon = MuseumVectorIcons.FlipCard,
+                    tint = Color(0xFF3A342C),
+                    contentDescription = when {
+                        isFlippedToBack -> "翻回照片正面"
+                        hasStoryOrVoice -> "翻面查看明信片信件与留声机"
+                        else -> "翻面写信与留声"
+                    },
+                    isActive = isFlippedToBack,
+                    showBadgeDot = hasStoryOrVoice && !isFlippedToBack,
                     onClick = {
                         tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
-                        isFlippedToBack = true
+                        isFlippedToBack = !isFlippedToBack
                     },
-                    contentDescription = if (hasStoryOrVoice) "翻面查看明信片信件与留声机" else "翻面写信与留声",
-                    size = 42.dp,
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(22.dp)) {
-                        Text(
-                            text = "↻",
-                            color = Color(0xFF3A342C),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        if (hasStoryOrVoice) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFDF442E)),
-                            )
-                        }
-                    }
-                }
+                )
 
-                // 2. 切换画框材质（拍立得 / 亚克力 / 釉面陶瓷循环切换）
-                PbrMaterialSwatchButton(
-                    theme = currentMatTheme,
-                    selected = true,
+                // 2. 切换画框材质（精致画框矢量图标，点击循环切换拍立得 / 亚克力 / 釉面陶瓷）
+                DetailFloatingBarAction(
+                    icon = MuseumVectorIcons.FrameMaterial,
+                    tint = Color(0xFF3A342C),
+                    contentDescription = "切换相框材质（当前：${currentMatTheme.materialLabel}）",
                     onClick = {
                         val allThemes = ExhibitMatTheme.entries
                         val nextTheme = allThemes[(allThemes.indexOf(currentMatTheme) + 1) % allThemes.size]
@@ -779,13 +897,16 @@ fun MuseumExhibitDetailScreen(
                         )
                         showToast("已切换至${nextTheme.displayLabel}")
                     },
-                    size = 42.dp,
                 )
 
                 // 3. 保存到系统相册
-                PbrCircleActionButton(
+                DetailFloatingBarAction(
+                    icon = MuseumVectorIcons.SaveDownload,
+                    tint = Color(0xFF3A342C),
+                    contentDescription = "保存到系统相册",
+                    enabled = !isExportingToGallery,
                     onClick = {
-                        if (isExportingToGallery) return@PbrCircleActionButton
+                        if (isExportingToGallery) return@DetailFloatingBarAction
                         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
                         isExportingToGallery = true
                         scope.launch {
@@ -804,22 +925,16 @@ fun MuseumExhibitDetailScreen(
                             showToast(msg)
                         }
                     },
-                    contentDescription = "保存到系统相册",
-                    size = 42.dp,
-                    enabled = !isExportingToGallery,
-                ) {
-                    Text(
-                        text = if (isExportingToGallery) "…" else "↓",
-                        color = Color(0xFF3A342C),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
+                )
 
                 // 4. 分享明信片
-                PbrCircleActionButton(
+                DetailFloatingBarAction(
+                    icon = MuseumVectorIcons.Share,
+                    tint = Color(0xFF3A342C),
+                    contentDescription = "分享明信片",
+                    enabled = !isPreparingShare,
                     onClick = {
-                        if (isPreparingShare) return@PbrCircleActionButton
+                        if (isPreparingShare) return@DetailFloatingBarAction
                         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
                         isPreparingShare = true
                         scope.launch {
@@ -850,34 +965,18 @@ fun MuseumExhibitDetailScreen(
                             }
                         }
                     },
-                    contentDescription = "分享明信片",
-                    size = 42.dp,
-                    enabled = !isPreparingShare,
-                ) {
-                    Text(
-                        text = if (isPreparingShare) "…" else "↗",
-                        color = Color(0xFF3A342C),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
+                )
 
-                // 5. 删除照片
-                PbrCircleActionButton(
+                // 5. 删除照片（低饱和赤陶红 #B85242）
+                DetailFloatingBarAction(
+                    icon = MuseumVectorIcons.Delete,
+                    tint = Color(0xFFB85242),
+                    contentDescription = "删除照片",
                     onClick = {
                         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.80f)
                         onDeleteRecord(record)
                     },
-                    contentDescription = "删除照片",
-                    size = 42.dp,
-                ) {
-                    Text(
-                        text = "×",
-                        color = Color(0xFFDF442E),
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
+                )
             }
         }
 
@@ -896,6 +995,85 @@ fun MuseumExhibitDetailScreen(
                     text = toastMessage.orEmpty(),
                     color = Color(0xFFF8F3EA),
                     fontSize = 12.5.sp,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 详情页单层暖奶白悬浮底栏内部纤细矢量图标按钮（带微凹按压反馈，告别双层圆钮套娃）。
+ */
+@Composable
+private fun DetailFloatingBarAction(
+    icon: ImageVector,
+    tint: Color,
+    contentDescription: String,
+    onClick: () -> Unit,
+    isActive: Boolean = false,
+    showBadgeDot: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.91f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.78f,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "detailFloatingActionScale",
+    )
+    val recessedTint = when {
+        isPressed -> Color(0xFF3E3830).copy(alpha = 0.10f)
+        isActive -> Color(0xFF3E3830).copy(alpha = 0.07f)
+        else -> Color.Transparent
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(42.dp)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+                alpha = if (enabled) 1f else 0.44f
+            }
+            .clip(CircleShape)
+            .background(recessedTint)
+            .semantics {
+                this.contentDescription = contentDescription
+                this.selected = isActive
+            }
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(22.dp)
+                .graphicsLayer {
+                    translationY = if (isPressed) 0.8.dp.toPx() else 0f
+                },
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(20.dp),
+            )
+            if (showBadgeDot) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(5.5.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFB85242)),
                 )
             }
         }

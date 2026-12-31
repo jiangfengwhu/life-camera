@@ -10,7 +10,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +41,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,7 +54,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -76,6 +81,7 @@ import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.LocalAlbumRepository
 import com.lifecamera.app.ui.darkroom.BatchImportProgress
+import com.lifecamera.app.ui.museum.MuseumVectorIcons
 import com.lifecamera.app.ui.museum.PbrPillActionButton
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import kotlinx.coroutines.launch
@@ -85,11 +91,11 @@ import kotlinx.coroutines.launch
  */
 object ContactSheetDrawerPhysics {
     const val CLOSED_FRACTION: Float = 0f
-    const val HALF_SHEET_FRACTION: Float = 0.58f
+    const val HALF_SHEET_FRACTION: Float = 0.80f
     const val FULL_SHEET_FRACTION: Float = 0.92f
     const val GALLERY_MIN_SCALE: Float = 0.94f
     const val GALLERY_MAX_SHIFT_UP_DP: Float = 32f
-    const val SPRING_DAMPING_RATIO: Float = 0.88f
+    const val SPRING_DAMPING_RATIO: Float = 0.85f
     const val SPRING_STIFFNESS: Float = 380f
     const val FLING_VELOCITY_THRESHOLD_PX: Float = 680f
     const val BASE_HEADER_TOP_PADDING_DP: Float = 10f
@@ -130,7 +136,7 @@ object ContactSheetDrawerPhysics {
     }
 
     fun computeScrimAlpha(sheetFraction: Float): Float {
-        return (sheetFraction / FULL_SHEET_FRACTION).coerceIn(0f, 1f) * 0.52f
+        return (sheetFraction / FULL_SHEET_FRACTION).coerceIn(0f, 1f) * 0.24f
     }
 
     fun resolveSnapFraction(currentFraction: Float, velocityYPxPerSec: Float): Float {
@@ -146,7 +152,7 @@ object ContactSheetDrawerPhysics {
                 }
             }
             currentFraction < 0.24f -> CLOSED_FRACTION
-            currentFraction < 0.75f -> HALF_SHEET_FRACTION
+            currentFraction < 0.86f -> HALF_SHEET_FRACTION
             else -> FULL_SHEET_FRACTION
         }
     }
@@ -280,13 +286,25 @@ fun DarkroomContactSheetDrawer(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val screenHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
-        val trayHeightDp = maxHeight * sheetFraction.coerceAtLeast(0.05f)
+        // 统一将顶部状态栏区域并入抽屉容器做整体弹簧平移，彻底根除收起瞬间顶部残留白条穿帮
+        val baseFraction = ContactSheetDrawerPhysics.HALF_SHEET_FRACTION
+        val resolvedFraction = sheetFraction.coerceAtLeast(baseFraction)
+        val trayHeightDp = maxHeight * resolvedFraction
+        val trayHeightPx = with(density) { trayHeightDp.toPx() }
+        val revealProgress = (sheetFraction / baseFraction).coerceIn(0f, 1f)
+        val drawerTranslationYPx = -trayHeightPx * (1f - revealProgress)
 
-        // 外部柔暗遮罩（轻触收起抽屉）
+        // 外部温润暖雾轻遮罩（告别压抑脏灰，轻触收起抽屉）
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF1A1612).copy(alpha = scrimAlpha))
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color(0xFF4A4035).copy(alpha = scrimAlpha * 0.88f),
+                        0.75f to Color(0xFF3E352B).copy(alpha = scrimAlpha),
+                        1.0f to Color(0xFF5A4E40).copy(alpha = scrimAlpha * 0.72f),
+                    ),
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -294,12 +312,15 @@ fun DarkroomContactSheetDrawer(
                 ),
         )
 
-        // 顶部锚定 Popsa 亮色奶白圆角选片抽屉（#FAF8F5）
+        // 顶部锚定 Popsa 亮色奶白圆角选片抽屉（#FAF8F5，展开至 80%，状态栏随容器整体弹簧平移）
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .height(trayHeightDp)
+                .graphicsLayer {
+                    translationY = drawerTranslationYPx
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -314,25 +335,25 @@ fun DarkroomContactSheetDrawer(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // 2. Darkroom 风格高效率选片顶栏与 4 列照片网格
+            // 2. 温润纸感轻盈顶栏与 4 列照片网格
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp),
+                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 12.dp),
             ) {
-                // Darkroom 顶栏：左「清除/关闭」 + 中亮色相册筛选胶囊 + 右高辨识度「导入 (N)」主操作键
-                Row(
+                // 顶栏（使用 Box 确保「全部照片 ▾」绝对水平居中；与下方网格保持 >= 16dp 呼吸间距）
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(bottom = 16.dp),
                 ) {
-                    // 左侧：清除 / 关闭
+                    // 左侧：与「系统选图」等高（32dp）的轻盈「关闭 / 清除」胶囊
                     Box(
-                        contentAlignment = Alignment.CenterStart,
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .height(32.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .clickable {
                                 tactile.haptic(HapticCue.TICK)
@@ -342,7 +363,7 @@ fun DarkroomContactSheetDrawer(
                                     onDismiss()
                                 }
                             }
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp)
                             .semantics {
                                 contentDescription = if (selectedUris.isNotEmpty()) "清除已选照片" else "关闭选片抽屉"
                                 role = Role.Button
@@ -350,13 +371,13 @@ fun DarkroomContactSheetDrawer(
                     ) {
                         Text(
                             text = if (selectedUris.isNotEmpty()) "清除" else "关闭",
-                            color = Color(0xFF4A433B),
-                            fontSize = 14.sp,
+                            color = Color(0xFF3A3632),
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                         )
                     }
 
-                    // 中间：亮色圆角相册筛选胶囊
+                    // 中间：绝对水平居中的温润纸感相册筛选胶囊「全部照片 ▾」
                     PbrPillActionButton(
                         onClick = {
                             tactile.haptic(HapticCue.TICK)
@@ -365,37 +386,48 @@ fun DarkroomContactSheetDrawer(
                             }
                         },
                         contentDescription = "切换相册筛选",
-                        height = 34.dp,
-                        minWidth = 92.dp,
+                        height = 32.dp,
+                        minWidth = 96.dp,
                         isActive = showBucketBar,
-                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        contentPadding = PaddingValues(horizontal = 13.dp),
+                        modifier = Modifier.align(Alignment.Center),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
                                 text = selectedBucket ?: "全部照片",
-                                color = Color(0xFF28231E),
+                                color = Color(0xFF3A3632),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
-                            Text(
-                                text = if (showBucketBar) "▴" else "▾",
-                                color = Color(0xFF7A7167),
-                                fontSize = 11.sp,
+                            Icon(
+                                imageVector = if (showBucketBar) MuseumVectorIcons.ChevronUp else MuseumVectorIcons.ChevronDown,
+                                contentDescription = null,
+                                tint = Color(0xFF6E665D),
+                                modifier = Modifier.size(14.dp),
                             )
                         }
                     }
 
-                    // 右侧：高辨识度朱红/暖黑主操作按钮「导入 (N)」或「系统选图」
+                    // 右侧：与「关闭」等高（32dp）的轻盈暖灰细边胶囊「系统选图」（#F4F0E8 + 1dp #DDD6C8）或选中态「导入 (N)」
                     val hasSelection = selectedUris.isNotEmpty()
+                    val pillShape = RoundedCornerShape(16.dp)
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(17.dp))
-                            .background(if (hasSelection) Color(0xFFDF442E) else Color(0xFF23201D))
+                            .align(Alignment.CenterEnd)
+                            .height(32.dp)
+                            .clip(pillShape)
+                            .background(if (hasSelection) Color(0xFFB85242) else Color(0xFFF4F0E8))
+                            .then(
+                                if (hasSelection) {
+                                    Modifier
+                                } else {
+                                    Modifier.border(1.dp, Color(0xFFDDD6C8), pillShape)
+                                },
+                            )
                             .clickable {
                                 if (hasSelection) {
                                     tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.80f)
@@ -421,7 +453,7 @@ fun DarkroomContactSheetDrawer(
                                     )
                                 }
                             }
-                            .padding(horizontal = 14.dp)
+                            .padding(horizontal = 12.dp)
                             .semantics {
                                 contentDescription = if (hasSelection) "导入已选的 ${selectedUris.size} 张照片" else "打开系统照片选择器"
                                 role = Role.Button
@@ -429,9 +461,9 @@ fun DarkroomContactSheetDrawer(
                     ) {
                         Text(
                             text = if (hasSelection) "导入 (${selectedUris.size})" else "系统选图",
-                            color = Color(0xFFFFFEFB),
+                            color = if (hasSelection) Color(0xFFFFFEFB) else Color(0xFF3A3632),
                             fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                         )
                     }
                 }
@@ -563,36 +595,55 @@ fun DarkroomContactSheetDrawer(
                         }
                     }
                 } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(4),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        contentPadding = PaddingValues(bottom = 10.dp),
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
                     ) {
-                        items(
-                            items = visiblePhotos,
-                            key = { it.contentUri.toString() },
-                        ) { photo ->
-                            val uriStr = photo.contentUri.toString()
-                            val isImported = uriStr in importedSourceUris
-                            val selectionIndex = selectedUris.indexOf(uriStr)
-                            LightboxPhotoTile(
-                                photo = photo,
-                                isImported = isImported,
-                                selectionOrder = if (selectionIndex >= 0) selectionIndex + 1 else null,
-                                onClick = {
-                                    tactile.haptic(HapticCue.TICK)
-                                    if (selectionIndex >= 0) {
-                                        selectedUris.removeAt(selectionIndex)
-                                    } else {
-                                        selectedUris.add(uriStr)
-                                    }
-                                },
-                            )
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(4),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            contentPadding = PaddingValues(bottom = 26.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(
+                                items = visiblePhotos,
+                                key = { it.contentUri.toString() },
+                            ) { photo ->
+                                val uriStr = photo.contentUri.toString()
+                                val isImported = uriStr in importedSourceUris
+                                val selectionIndex = selectedUris.indexOf(uriStr)
+                                LightboxPhotoTile(
+                                    photo = photo,
+                                    isImported = isImported,
+                                    selectionOrder = if (selectionIndex >= 0) selectionIndex + 1 else null,
+                                    onClick = {
+                                        tactile.haptic(HapticCue.TICK)
+                                        if (selectionIndex >= 0) {
+                                            selectedUris.removeAt(selectionIndex)
+                                        } else {
+                                            selectedUris.add(uriStr)
+                                        }
+                                    },
+                                )
+                            }
                         }
+
+                        // 底部 24dp 暖奶白透明→实色渐隐边缘，彻底消灭最后一行缩略图硬截断露残边
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(24.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.0f to Color(0x00F6F3EE),
+                                        0.65f to Color(0xCCF6F3EE),
+                                        1.0f to Color(0xFFF6F3EE),
+                                    ),
+                                ),
+                        )
                     }
                 }
 
@@ -657,12 +708,18 @@ private fun LightboxPhotoTile(
     val context = LocalContext.current
     val isChecked = selectionOrder != null
     val shape = RoundedCornerShape(6.dp)
+    var isImageReady by remember(photo.contentUri) { mutableStateOf(false) }
+    val badgeAlpha by animateFloatAsState(
+        targetValue = if (isImageReady) 1f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "lightboxTileBadgeAlpha",
+    )
     val request = remember(photo.contentUri) {
         ImageRequest.Builder(context)
             .data(photo.contentUri)
             .size(280)
             .precision(Precision.INEXACT)
-            .crossfade(false)
+            .crossfade(180)
             .build()
     }
 
@@ -670,10 +727,10 @@ private fun LightboxPhotoTile(
         modifier = Modifier
             .aspectRatio(1f)
             .clip(shape)
-            .background(Color(0xFFECE6DC))
+            .background(Color(0xFFEDE7DC))
             .then(
                 if (isChecked) {
-                    Modifier.border(2.5.dp, Color(0xFFDF442E), shape)
+                    Modifier.border(2.5.dp, Color(0xFFB85242), shape)
                 } else {
                     Modifier
                 },
@@ -684,44 +741,47 @@ private fun LightboxPhotoTile(
             model = request,
             contentDescription = null,
             contentScale = ContentScale.Crop,
+            onSuccess = { isImageReady = true },
+            onError = { isImageReady = true },
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (selectionOrder != null) {
-            // Darkroom 同款高反差右上角序号徽章
+        if (selectionOrder != null && badgeAlpha > 0.01f) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(5.dp)
                     .size(20.dp)
+                    .graphicsLayer { alpha = badgeAlpha }
                     .clip(CircleShape)
-                    .background(Color(0xFFDF442E))
-                    .border(1.2.dp, Color.White, CircleShape),
+                    .background(Color(0xFFB85242))
+                    .border(1.2.dp, Color(0xFFFFFEFB), CircleShape),
             ) {
                 Text(
                     text = selectionOrder.toString(),
-                    color = Color.White,
+                    color = Color(0xFFFFFEFB),
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                 )
             }
-        } else if (isImported) {
+        } else if (isImported && badgeAlpha > 0.01f) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(5.dp)
                     .size(18.dp)
+                    .graphicsLayer { alpha = badgeAlpha }
                     .clip(CircleShape)
-                    .background(Color(0xCC23201D)),
+                    .background(Color(0xCC3A3632)),
             ) {
-                Text(
-                    text = "✓",
-                    color = Color(0xFFFFFEFB),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
+                Icon(
+                    imageVector = MuseumVectorIcons.Check,
+                    contentDescription = null,
+                    tint = Color(0xFFFFFEFB),
+                    modifier = Modifier.size(11.dp),
                 )
             }
         }

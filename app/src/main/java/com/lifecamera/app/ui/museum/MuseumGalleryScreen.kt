@@ -234,8 +234,8 @@ fun MuseumGalleryScreen(
     val viewModeProgress by animateFloatAsState(
         targetValue = if (viewMode == HomeGalleryViewMode.ALBUM_GRID_4X4) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.84f,
-            stiffness = Spring.StiffnessMediumLow,
+            dampingRatio = 0.82f,
+            stiffness = 320f,
         ),
         label = "homeViewModeSpring",
     )
@@ -416,10 +416,17 @@ fun MuseumGalleryScreen(
             val stageW = maxWidth
             val stageH = maxHeight
 
-            // 3A. 单张 3D 实体相卡扇形堆叠视图
+            // 3A. 单张 3D 实体相卡扇形堆叠视图（平滑缩放并位移落入对应 4×4 相册槽位）
             if (viewModeProgress < 0.995f) {
-                val deckScale = 1f - viewModeProgress * 0.14f
-                val deckAlpha = (1f - viewModeProgress * 1.15f).coerceIn(0f, 1f)
+                val slotInPage = safeIndex % HomeAlbumGridContract.PHOTOS_PER_PAGE
+                val targetCol = slotInPage % HomeAlbumGridContract.COLUMNS
+                val targetRow = slotInPage / HomeAlbumGridContract.COLUMNS
+                val targetOffsetXFrac = (targetCol - 1.5f) * 0.17f
+                val targetOffsetYFrac = (targetRow - 1.5f) * 0.18f
+                val stageWPx = with(density) { stageW.toPx() }
+                val stageHPx = with(density) { stageH.toPx() }
+                val deckScale = 1f - viewModeProgress * 0.42f
+                val deckAlpha = (1f - viewModeProgress * 1.25f).coerceIn(0f, 1f)
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -427,6 +434,8 @@ fun MuseumGalleryScreen(
                         .graphicsLayer {
                             scaleX = deckScale
                             scaleY = deckScale
+                            translationX = stageWPx * targetOffsetXFrac * viewModeProgress
+                            translationY = stageHPx * targetOffsetYFrac * viewModeProgress
                             alpha = deckAlpha
                         },
                 ) {
@@ -461,7 +470,6 @@ fun MuseumGalleryScreen(
                         val cardWidthDp = (stageW * 0.84f)
                             .coerceAtMost(stageH * ArtworkFrameProportions.CARRIER_ASPECT_RATIO * 0.90f)
                         val cardWidthPx = with(density) { cardWidthDp.toPx() }
-                        val styles = MuseumFrameStyle.entries
 
                         // 由远到近绘制，保证中心卡始终在最上层
                         val sortedIndices = visibleRange.sortedByDescending { abs(it - centerSlot) }
@@ -522,9 +530,10 @@ fun MuseumGalleryScreen(
                                             )
                                         },
                                 ) {
+                                    // 首页统一默认暖奶白拍立得边框色温，消除右侧下一张卡片冷灰蓝偏色与塑料反光条
                                     MuseumArtworkFrame(
                                         record = record,
-                                        frameStyle = styles[idx % styles.size],
+                                        frameStyle = MuseumFrameStyle.WALNUT,
                                         tiltXProvider = if (isCenterCard) tiltXProvider else ({ 0f }),
                                         tiltYProvider = if (isCenterCard) tiltYProvider else ({ 0f }),
                                         developProgressProvider = if (isThisDeveloping) developProgressProvider else ({ 1f }),
@@ -543,15 +552,17 @@ fun MuseumGalleryScreen(
                 }
             }
 
-            // 3B. 4×4 实体活页插袋相册视图
+            // 3B. 4×4 实体活页插袋相册视图（共享缩放与位移弹簧平滑浮现）
             if (viewModeProgress > 0.005f) {
-                val albumScale = 0.90f + viewModeProgress * 0.10f
+                val albumScale = 0.88f + viewModeProgress * 0.12f
+                val albumShiftYPx = with(density) { (18f * (1f - viewModeProgress)).dp.toPx() }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
                             scaleX = albumScale
                             scaleY = albumScale
+                            translationY = albumShiftYPx
                             alpha = viewModeProgress
                         },
                 ) {
@@ -569,13 +580,12 @@ fun MuseumGalleryScreen(
             }
         }
 
-        // 4. 底部极简相机手势光轨（100% 零文字，轻触或上滑唤起 Pico / Pro 相机）
+        // 4. 底部无视觉噪点相机轻触/上滑热区（彻底移除与系统导航条冲突的灰色短横条，保持 100% 洁净无文字）
         Box(
-            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = navBarBottomDp + 10.dp)
-                .size(width = 96.dp, height = 34.dp)
+                .padding(bottom = navBarBottomDp + 6.dp)
+                .size(width = 112.dp, height = 32.dp)
                 .semantics {
                     contentDescription = "上滑或轻触打开相机"
                     role = Role.Button
@@ -588,15 +598,7 @@ fun MuseumGalleryScreen(
                         onTriggerPullDownCamera()
                     },
                 ),
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(44.dp)
-                    .height(4.5.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF4F473E).copy(alpha = 0.36f)),
-            )
-        }
+        )
 
         // 5. 暗幕层（仅在相机/抽屉覆盖时柔化桌面）
         val dimAlpha = dimAmountProvider().coerceIn(0f, 0.72f)

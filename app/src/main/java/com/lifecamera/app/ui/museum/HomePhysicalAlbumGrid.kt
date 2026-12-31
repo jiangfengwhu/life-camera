@@ -76,6 +76,14 @@ internal fun HomeViewModeMachinedToggle(
         HomeAlbumGridContract.toggleButtonContentDescription(viewMode)
     }
     val iconColor = Color(0xFF453F37).copy(alpha = 0.86f)
+    val morphProgress by animateFloatAsState(
+        targetValue = if (viewMode == HomeGalleryViewMode.ALBUM_GRID_4X4) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.82f,
+            stiffness = 320f,
+        ),
+        label = "homeToggleIconMorph",
+    )
 
     PbrCircleActionButton(
         onClick = onToggle,
@@ -83,37 +91,61 @@ internal fun HomeViewModeMachinedToggle(
         size = 44.dp,
         modifier = modifier,
     ) {
-        if (viewMode == HomeGalleryViewMode.SINGLE_CARD) {
-            // 2×2 网格几何图标（纯 Box 组合，零 Canvas）
-            Column(
-                verticalArrangement = Arrangement.spacedBy(2.5.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                repeat(2) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp)) {
-                        repeat(2) {
-                            Box(
-                                modifier = Modifier
-                                    .size(5.5.dp)
-                                    .border(1.3.dp, iconColor, RoundedCornerShape(1.5.dp)),
-                            )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.graphicsLayer {
+                rotationZ = morphProgress * 90f
+            },
+        ) {
+            // 2×2 网格几何图标（随切换微旋并平滑缩隐）
+            val gridAlpha = (1f - morphProgress * 1.45f).coerceIn(0f, 1f)
+            if (gridAlpha > 0.01f) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.graphicsLayer {
+                        val s = 1f - morphProgress * 0.28f
+                        scaleX = s
+                        scaleY = s
+                        alpha = gridAlpha
+                    },
+                ) {
+                    repeat(2) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                            repeat(2) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.5.dp)
+                                        .border(1.3.dp, iconColor, RoundedCornerShape(1.5.dp)),
+                                )
+                            }
                         }
                     }
                 }
             }
-        } else {
-            // 单张拍立得画框几何图标（纯 Box 组合，零 Canvas）
-            Box(
-                modifier = Modifier
-                    .size(width = 12.dp, height = 14.dp)
-                    .border(1.35.dp, iconColor, RoundedCornerShape(2.2.dp))
-                    .padding(start = 2.dp, top = 2.dp, end = 2.dp, bottom = 4.dp),
-            ) {
+
+            // 单张拍立得画框几何图标（随切换反向微旋并平滑放大显现）
+            val cardAlpha = ((morphProgress - 0.30f) / 0.70f).coerceIn(0f, 1f)
+            if (cardAlpha > 0.01f) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .border(0.9.dp, iconColor.copy(alpha = 0.55f), RoundedCornerShape(1.dp)),
-                )
+                        .graphicsLayer {
+                            rotationZ = -90f
+                            val s = 0.72f + morphProgress * 0.28f
+                            scaleX = s
+                            scaleY = s
+                            alpha = cardAlpha
+                        }
+                        .size(width = 12.dp, height = 14.dp)
+                        .border(1.35.dp, iconColor, RoundedCornerShape(2.2.dp))
+                        .padding(start = 2.dp, top = 2.dp, end = 2.dp, bottom = 4.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .border(0.9.dp, iconColor.copy(alpha = 0.55f), RoundedCornerShape(1.dp)),
+                    )
+                }
             }
         }
     }
@@ -234,14 +266,14 @@ internal fun HomePhysicalAlbumGrid(
                 }
             }
 
-            // 层 3：顶层恒定静止的 3D 镜面镀铬双环活页铁丝（纸页从金属环下方真实翻过）
+            // 层 3：顶层恒定静止的 3D 暖香槟钛金双环活页铁丝（内收贴合书脊，纸页从金属环下方真实翻过）
             Image(
                 painter = painterResource(id = R.drawable.pbr_album_chrome_rings),
                 contentDescription = null,
                 contentScale = ContentScale.FillBounds,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset(x = pageLeftDp - ringsW * 0.30f, y = pageTopDp)
+                    .offset(x = pageLeftDp - ringsW * 0.24f, y = pageTopDp)
                     .size(width = ringsW, height = pageH),
             )
         }
