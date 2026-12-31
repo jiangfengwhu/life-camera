@@ -1,6 +1,9 @@
 package com.lifecamera.app.ui.museum
 
+import android.Manifest
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -92,6 +95,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.lifecamera.app.LifeCameraApplication
+import com.lifecamera.app.audio.CassetteAudioController
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
@@ -103,8 +107,13 @@ import com.lifecamera.app.data.PhotoExifSnapshot
 import com.lifecamera.app.data.PhotoExportOutcome
 import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.PhotoStorage
+import com.lifecamera.app.data.VoiceMemoStorage
 import com.lifecamera.app.shaders.museumMicroCementWallBackground
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
+import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
+import com.lifecamera.app.ui.accessibility.ReducedMotionPolicy
+import com.lifecamera.app.ui.detail.CassetteDeckPhase
+import com.lifecamera.app.ui.detail.PostcardFlipAndCassetteContract
 import com.lifecamera.app.ui.exhibit.ExhibitPagerAction
 import com.lifecamera.app.ui.exhibit.ExhibitPagerGestureContract
 import com.lifecamera.app.ui.journal.JournalStickerItem
@@ -139,9 +148,11 @@ import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.perf.ThermalAndBatteryCraftContract
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.MuseumTypographyTokens
+import com.lifecamera.app.ui.theme.XiangsuChicPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -150,7 +161,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
-private val PaperCanvasBackdrop = Color(0xFF010102)
+private val PaperCanvasBackdrop = XiangsuChicPalette.WarmCreamWall
 private val MicroChromeSurface = Color(0xCC121318)
 private val MicroChromeBorder = Color(0x40DCE4F2)
 private val MicroDrawerSurface = Color(0xF014151B)
@@ -356,6 +367,9 @@ fun MuseumExhibitDetailScreen(
     craftRenderBudget: CraftRenderBudget = ThermalAndBatteryCraftContract.budgetFor(CraftRenderTier.ULTRA),
     tiltXProvider: () -> Float = { tiltX },
     tiltYProvider: () -> Float = { tiltY },
+    motionPolicy: ReducedMotionPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(
+        ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
+    ),
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -380,8 +394,8 @@ fun MuseumExhibitDetailScreen(
         mutableStateOf(ExhibitMatTheme.resolveForRecord(record, frameStyle))
     }
 
-    // iOS Paper 手账创作状态机与统一有界撤销/重做栈（笔迹 + 贴纸/和纸胶带 + 自由文字便签）
-    var journalUiState by remember(record.id) { mutableStateOf(PaperJournalUiState()) }
+    // 默认以 100% 纯净全屏照片正面进入；手账工具托盘收起（可从背面「手账画笔」轻量入口随时展开编辑旧版手账）
+    var journalUiState by remember(record.id) { mutableStateOf(PaperJournalUiState(isTrayExpanded = false)) }
     val undoStack = remember(record.id) { PaperJournalUndoStack() }
     var committedStrokes by remember(record.id) { mutableStateOf<List<JournalStroke>>(emptyList()) }
     var committedStickers by remember(record.id) { mutableStateOf<List<JournalStickerItem>>(emptyList()) }
@@ -500,12 +514,255 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
-    // 切后台（ON_PAUSE / ON_STOP）即时非阻塞后台刷盘，绝不丢笔迹
+    // 3D 翻面明信片状态（「像」正面 0° ↔「诉」背面 180°，支持系统减弱动效瞬时落位）
+    var isFlippedToBack by remember(record.id) { mutableStateOf(false) }
+    val flipRotationY = remember(record.id) { Animatable(0f) }
+    val flipRenderState = PostcardFlipAndCassetteContract.computeFlipRenderState(
+        rotationYDeg = flipRotationY.value,
+        reduceMotion = motionPolicy.isReducedMotion,
+    )
+
+    // 正面下拉弹性返回首页位移状态
+    val pullDownDismissPx = remember(record.id) { Animatable(0f) }
+
+    // 背面明信片写信草稿（100% 复用 MemoryRecord.note，350ms 防抖原子持久化）
+    var storyDraft by remember(record.id) {
+        mutableStateOf(PostcardFlipAndCassetteContract.sanitizeStoryText(record.note))
+    }
+    var lastPersistedStory by remember(record.id) {
+        mutableStateOf(PostcardFlipAndCassetteContract.sanitizeStoryText(record.note))
+    }
+    var isStorySaving by remember(record.id) { mutableStateOf(false) }
+    val latestRecord by rememberUpdatedState(record)
+    val latestStoryDraft by rememberUpdatedState(storyDraft)
+    val latestLastPersistedStory by rememberUpdatedState(lastPersistedStory)
+    val latestOnSaveRecord by rememberUpdatedState(onSaveRecord)
+
+    fun flushDirtyStoryNow() {
+        val sanitized = PostcardFlipAndCassetteContract.sanitizeStoryText(latestStoryDraft)
+        if (sanitized == latestLastPersistedStory) return
+        lastPersistedStory = sanitized
+        isStorySaving = false
+        latestOnSaveRecord(latestRecord.copy(note = sanitized))
+    }
+
+    LaunchedEffect(record.id, storyDraft) {
+        val sanitized = PostcardFlipAndCassetteContract.sanitizeStoryText(storyDraft)
+        if (sanitized == lastPersistedStory) {
+            isStorySaving = false
+            return@LaunchedEffect
+        }
+        isStorySaving = true
+        delay(PostcardFlipAndCassetteContract.STORY_AUTOSAVE_DEBOUNCE_MS)
+        lastPersistedStory = sanitized
+        isStorySaving = false
+        onSaveRecord(record.copy(note = sanitized))
+    }
+
+    // 背面拟物微型磁带录音机控制器与状态
+    val audioController = remember(context) { CassetteAudioController(context) }
+    var cassettePhase by remember(record.id) { mutableStateOf(CassetteDeckPhase.IDLE_EMPTY) }
+    var hasVoiceMemo by remember(record.id) { mutableStateOf(false) }
+    var voiceDurationMs by remember(record.id) { mutableStateOf(0L) }
+    var cassetteElapsedMs by remember(record.id) { mutableStateOf(0L) }
+    var recordingStartWallMs by remember(record.id) { mutableStateOf(0L) }
+    var reelAngleDeg by remember(record.id) { mutableFloatStateOf(0f) }
+    var vuBars by remember(record.id) {
+        mutableStateOf(List(PostcardFlipAndCassetteContract.DEFAULT_VU_BAR_COUNT) { 0.06f })
+    }
+    var pendingRecordAfterPermission by remember(record.id) { mutableStateOf(false) }
+
+    LaunchedEffect(record.id) {
+        val exists = withContext(Dispatchers.IO) {
+            VoiceMemoStorage.hasVoiceMemoSync(context, record.id)
+        }
+        hasVoiceMemo = exists
+        voiceDurationMs = if (exists) {
+            VoiceMemoStorage.readVoiceMemoDurationMs(context, record.id)
+        } else {
+            0L
+        }
+        cassetteElapsedMs = 0L
+        cassettePhase = if (exists) CassetteDeckPhase.IDLE_RECORDED else CassetteDeckPhase.IDLE_EMPTY
+    }
+
+    fun startCassetteRecordingInternal() {
+        if (!audioController.hasMicrophoneHardware()) {
+            tactile.haptic(HapticCue.TICK)
+            cassettePhase = CassetteDeckPhase.MIC_UNAVAILABLE
+            return
+        }
+        val started = audioController.startRecording(record.id)
+        if (started) {
+            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.80f)
+            recordingStartWallMs = System.currentTimeMillis()
+            cassetteElapsedMs = 0L
+            cassettePhase = CassetteDeckPhase.RECORDING
+        } else {
+            tactile.haptic(HapticCue.TICK)
+            cassettePhase = CassetteDeckPhase.ERROR
+        }
+    }
+
+    fun stopCassetteRecordingInternal(commit: Boolean = true) {
+        val committed = audioController.stopRecording(commit = commit)
+        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.76f)
+        if (committed != null) {
+            hasVoiceMemo = true
+            cassetteElapsedMs = 0L
+            cassettePhase = CassetteDeckPhase.IDLE_RECORDED
+            scope.launch {
+                voiceDurationMs = VoiceMemoStorage.readVoiceMemoDurationMs(context, record.id)
+            }
+        } else {
+            val stillHas = VoiceMemoStorage.hasVoiceMemoSync(context, record.id)
+            hasVoiceMemo = stillHas
+            cassetteElapsedMs = 0L
+            cassettePhase = if (stillHas) CassetteDeckPhase.IDLE_RECORDED else CassetteDeckPhase.IDLE_EMPTY
+        }
+    }
+
+    fun releaseCassetteHardwareSafely() {
+        val wasRecording = audioController.isRecording
+        val committed = audioController.stopAndReleaseAll(commitActiveRecording = true)
+        if (wasRecording && committed != null) {
+            hasVoiceMemo = true
+            cassettePhase = CassetteDeckPhase.IDLE_RECORDED
+        } else if (cassettePhase == CassetteDeckPhase.RECORDING ||
+            cassettePhase == CassetteDeckPhase.PLAYING ||
+            cassettePhase == CassetteDeckPhase.PAUSED
+        ) {
+            cassettePhase = if (hasVoiceMemo) CassetteDeckPhase.IDLE_RECORDED else CassetteDeckPhase.IDLE_EMPTY
+        }
+        cassetteElapsedMs = 0L
+        vuBars = List(PostcardFlipAndCassetteContract.DEFAULT_VU_BAR_COUNT) { 0.06f }
+    }
+
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val shouldStart = pendingRecordAfterPermission
+        pendingRecordAfterPermission = false
+        if (granted && shouldStart) {
+            startCassetteRecordingInternal()
+        } else if (!granted) {
+            tactile.haptic(HapticCue.TICK)
+            cassettePhase = CassetteDeckPhase.PERMISSION_DENIED
+        }
+    }
+
+    fun handleToggleRecord() {
+        if (cassettePhase == CassetteDeckPhase.RECORDING) {
+            stopCassetteRecordingInternal(commit = true)
+            return
+        }
+        if (!audioController.hasMicrophoneHardware()) {
+            tactile.haptic(HapticCue.TICK)
+            cassettePhase = CassetteDeckPhase.MIC_UNAVAILABLE
+            return
+        }
+        if (!audioController.hasRecordAudioPermission()) {
+            pendingRecordAfterPermission = true
+            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        startCassetteRecordingInternal()
+    }
+
+    fun handleTogglePlayPause() {
+        if (cassettePhase == CassetteDeckPhase.PLAYING) {
+            audioController.pausePlayback()
+            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.72f)
+            cassettePhase = CassetteDeckPhase.PAUSED
+            return
+        }
+        val started = audioController.startOrResumePlayback(
+            photoId = record.id,
+            onCompletion = {
+                scope.launch {
+                    cassetteElapsedMs = 0L
+                    cassettePhase = if (hasVoiceMemo) CassetteDeckPhase.IDLE_RECORDED else CassetteDeckPhase.IDLE_EMPTY
+                }
+            },
+            onError = {
+                scope.launch {
+                    cassetteElapsedMs = 0L
+                    cassettePhase = CassetteDeckPhase.ERROR
+                }
+            },
+        )
+        if (started) {
+            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.78f)
+            val playerDuration = audioController.currentPlaybackDurationMs()
+            if (playerDuration > 0L) voiceDurationMs = playerDuration
+            cassettePhase = CassetteDeckPhase.PLAYING
+        } else {
+            tactile.haptic(HapticCue.TICK)
+            cassettePhase = CassetteDeckPhase.ERROR
+        }
+    }
+
+    fun handleReRecordOrDeleteVoice() {
+        audioController.stopAndReleaseAll(commitActiveRecording = false)
+        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK, volume = 0.72f)
+        scope.launch {
+            VoiceMemoStorage.deleteVoiceMemo(context, record.id)
+            hasVoiceMemo = false
+            voiceDurationMs = 0L
+            cassetteElapsedMs = 0L
+            cassettePhase = CassetteDeckPhase.IDLE_EMPTY
+        }
+    }
+
+    // 实时驱动磁带双卷轴旋转与 12 段 VU LED 电平跳动
+    LaunchedEffect(record.id, cassettePhase, motionPolicy.isReducedMotion) {
+        if (cassettePhase != CassetteDeckPhase.RECORDING && cassettePhase != CassetteDeckPhase.PLAYING) {
+            vuBars = List(PostcardFlipAndCassetteContract.DEFAULT_VU_BAR_COUNT) { 0.06f }
+            return@LaunchedEffect
+        }
+        val tickMs = 50L
+        var elapsedSec = 0f
+        while (isActive) {
+            delay(tickMs)
+            elapsedSec += tickMs / 1000f
+            val speedDegPerSec = PostcardFlipAndCassetteContract.computeReelRotationSpeedDegPerSec(cassettePhase)
+            if (!motionPolicy.isReducedMotion && speedDegPerSec > 0f) {
+                reelAngleDeg = (reelAngleDeg + speedDegPerSec * (tickMs / 1000f)) % 360f
+            }
+            if (cassettePhase == CassetteDeckPhase.RECORDING) {
+                val nowElapsed = (System.currentTimeMillis() - recordingStartWallMs).coerceAtLeast(0L)
+                cassetteElapsedMs = nowElapsed
+                val amp = audioController.pollRecordingAmplitude()
+                vuBars = PostcardFlipAndCassetteContract.normalizeAmplitudeToVuBars(
+                    rawAmplitude = amp,
+                    phaseSeconds = elapsedSec,
+                )
+                if (nowElapsed >= PostcardFlipAndCassetteContract.MAX_RECORDING_DURATION_MS) {
+                    stopCassetteRecordingInternal(commit = true)
+                    break
+                }
+            } else if (cassettePhase == CassetteDeckPhase.PLAYING) {
+                val posMs = audioController.currentPlaybackPositionMs()
+                cassetteElapsedMs = posMs
+                vuBars = PostcardFlipAndCassetteContract.synthesizePlaybackVuBars(elapsedMs = posMs)
+            }
+        }
+    }
+
+    // 切后台（ON_PAUSE / ON_STOP）即时非阻塞后台刷盘并确定性释放录音/播放硬件资源
     DisposableEffect(lifecycleOwner) {
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> flushDirtyJournalAsync(PaperJournalAutosaveTrigger.LIFECYCLE_PAUSE)
-                Lifecycle.Event.ON_STOP -> flushDirtyJournalAsync(PaperJournalAutosaveTrigger.LIFECYCLE_STOP)
+                Lifecycle.Event.ON_PAUSE -> {
+                    flushDirtyJournalAsync(PaperJournalAutosaveTrigger.LIFECYCLE_PAUSE)
+                    flushDirtyStoryNow()
+                    releaseCassetteHardwareSafely()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    flushDirtyJournalAsync(PaperJournalAutosaveTrigger.LIFECYCLE_STOP)
+                    flushDirtyStoryNow()
+                    releaseCassetteHardwareSafely()
+                }
                 else -> Unit
             }
         }
@@ -515,10 +772,12 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
-    // 离场或切换照片（EXIT_DETAIL）时即时非阻塞后台刷盘，绝不丢失
+    // 离场或切换照片（EXIT_DETAIL）时即时刷盘并彻底释放磁带录音/播放硬件
     DisposableEffect(record.id) {
         onDispose {
             flushDirtyJournalAsync(PaperJournalAutosaveTrigger.EXIT_DETAIL)
+            flushDirtyStoryNow()
+            audioController.stopAndReleaseAll(commitActiveRecording = true)
         }
     }
 
@@ -712,14 +971,48 @@ fun MuseumExhibitDetailScreen(
         deleteCallback(record)
     }
 
+    fun flipTo(back: Boolean, expandLegacyJournalAfterFlip: Boolean = false) {
+        if (isFlippedToBack == back && !expandLegacyJournalAfterFlip) return
+        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.80f)
+        if (back) {
+            isMetadataPillExpanded = false
+            journalUiState = journalUiState.setTrayExpanded(false).closeInfoDrawer().selectLayer(null)
+            if (isLoupeZoomed) resetLoupe()
+        } else {
+            flushDirtyStoryNow()
+            releaseCassetteHardwareSafely()
+            if (expandLegacyJournalAfterFlip) {
+                journalUiState = journalUiState.setTrayExpanded(true)
+            }
+        }
+        isFlippedToBack = back
+        val targetDeg = if (back) 180f else 0f
+        scope.launch {
+            if (motionPolicy.isReducedMotion) {
+                flipRotationY.snapTo(targetDeg)
+            } else {
+                flipRotationY.animateTo(
+                    targetValue = targetDeg,
+                    animationSpec = spring(
+                        dampingRatio = PostcardFlipAndCassetteContract.FLIP_SPRING_DAMPING,
+                        stiffness = PostcardFlipAndCassetteContract.FLIP_SPRING_STIFFNESS,
+                    ),
+                )
+            }
+        }
+    }
+
     BackHandler(
-        enabled = journalUiState.editingTextNoteId != null ||
+        enabled = isFlippedToBack ||
+            journalUiState.editingTextNoteId != null ||
             isMetadataPillExpanded ||
             journalUiState.isInfoDrawerOpen ||
             journalUiState.selectedLayerId != null ||
+            journalUiState.isTrayExpanded ||
             isLoupeZoomed,
     ) {
         when {
+            isFlippedToBack -> flipTo(back = false)
             journalUiState.editingTextNoteId != null -> {
                 tactile.haptic(HapticCue.TICK)
                 journalUiState = journalUiState.setEditingTextNote(null)
@@ -735,6 +1028,10 @@ fun MuseumExhibitDetailScreen(
             journalUiState.selectedLayerId != null -> {
                 tactile.haptic(HapticCue.TICK)
                 journalUiState = journalUiState.selectLayer(null)
+            }
+            journalUiState.isTrayExpanded -> {
+                tactile.haptic(HapticCue.TICK)
+                journalUiState = journalUiState.setTrayExpanded(false)
             }
             isLoupeZoomed -> {
                 tactile.haptic(HapticCue.TICK)
@@ -824,8 +1121,8 @@ fun MuseumExhibitDetailScreen(
             .background(PaperCanvasBackdrop)
             .museumMicroCementWallBackground(
                 swipeOffset = (pagerMotion.dampedOffsetPx / pagerViewportWidthPx.coerceAtLeast(1f)).coerceIn(-1f, 1f),
-                dimAmount = 0.45f,
-                spotlightIntensity = 0.25f,
+                dimAmount = 0.06f,
+                spotlightIntensity = 0.14f,
                 isThermalGuard = isThermalGuard,
                 materialSpec = detailWallMaterialSpec,
                 gyroTiltXProvider = tiltXProvider,
@@ -884,298 +1181,406 @@ fun MuseumExhibitDetailScreen(
             fittedWidthDp = (viewportHeightDp * safePhotoAspect).coerceAtLeast(1f)
         }
 
-        // 1. 全屏整张照片 + 叠加的非破坏性手账矢量画布
+        // 1. 3D 物理翻卡主舞台（0° 正面「像」纯净全屏照片 ↔ 180° 背面「诉」棉纸明信片 + 拟物磁带机）
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                // 双指缩放与平移手势（托盘展开/收起态均支持双指捏合缩放）
-                .pointerInput(record.id) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        var didTransform = false
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val pressedCount = event.changes.count { it.pressed }
-                            if (pressedCount == 0) {
-                                if (didTransform) {
-                                    val snap = ExhibitLoupeContract.computeReleaseSnapTarget(
-                                        scale = loupeScale.value,
-                                        offsetX = loupeOffsetX.value,
-                                        offsetY = loupeOffsetY.value,
-                                        contentWidth = stageSizePx.width.toFloat(),
-                                        contentHeight = stageSizePx.height.toFloat(),
-                                    )
-                                    animateLoupeTo(snap)
-                                }
-                                break
-                            }
-                            val anyConsumed = event.changes.any { it.isConsumed }
-                            val allowPanOrZoom = !anyConsumed &&
-                                !latestIsRewindActive &&
-                                latestSelectedLayerId == null &&
-                                (
-                                    pressedCount >= 2 ||
-                                        (!latestTrayExpanded && loupeScale.value > ExhibitLoupeContract.ZOOM_ACTIVE_THRESHOLD)
-                                    )
-                            if (allowPanOrZoom) {
-                                val zoomChange = event.calculateZoom()
-                                val panChange = event.calculatePan()
-                                val centroid = event.calculateCentroid(useCurrent = false)
-                                if (abs(zoomChange - 1f) > 0.002f || panChange != Offset.Zero) {
-                                    didTransform = true
-                                    val updated = ExhibitLoupeContract.computePinchUpdate(
-                                        currentScale = loupeScale.value,
-                                        currentOffsetX = loupeOffsetX.value,
-                                        currentOffsetY = loupeOffsetY.value,
-                                        zoomChange = zoomChange,
-                                        panX = panChange.x,
-                                        panY = panChange.y,
-                                        centroidX = centroid.x,
-                                        centroidY = centroid.y,
-                                        contentWidth = stageSizePx.width.toFloat(),
-                                        contentHeight = stageSizePx.height.toFloat(),
-                                    )
-                                    scope.launch {
-                                        loupeScale.snapTo(updated.scale)
-                                        loupeOffsetX.snapTo(updated.offsetX)
-                                        loupeOffsetY.snapTo(updated.offsetY)
-                                    }
-                                    event.changes.forEach { it.consume() }
-                                }
-                            }
-                        }
-                    }
-                }
-                // 工具托盘收起时：支持单指轻触重新展开托盘、双击缩放
-                .pointerInput(record.id, journalUiState.isTrayExpanded) {
-                    if (journalUiState.isTrayExpanded) return@pointerInput
-                    detectTapGestures(
-                        onTap = {
-                            if (latestMetadataPillOpen) {
-                                isMetadataPillExpanded = false
-                            } else if (latestInfoOpen) {
-                                journalUiState = journalUiState.closeInfoDrawer()
-                            } else {
-                                tactile.playPaperJournalCue(PaperTactileCue.TRAY_TOGGLE, craftRenderBudget.tier)
-                                journalUiState = journalUiState.setTrayExpanded(true)
-                            }
-                        },
-                        onDoubleTap = { tapOffset ->
-                            tactile.haptic(HapticCue.TICK)
-                            val target = ExhibitLoupeContract.computeDoubleTapTarget(
-                                tapX = tapOffset.x,
-                                tapY = tapOffset.y,
-                                contentWidth = stageSizePx.width.toFloat(),
-                                contentHeight = stageSizePx.height.toFloat(),
-                                currentScale = loupeScale.value,
-                            )
-                            animateLoupeTo(target)
-                        },
-                    )
-                }
-                // 工具托盘收起且未放大时：支持左右滑切换相邻展品
-                .pointerInput(
-                    record.id,
-                    journalUiState.isTrayExpanded,
-                    currentExhibitIndex,
-                    safeTotalExhibitCount,
-                    onNavigateExhibit,
-                ) {
-                    if (journalUiState.isTrayExpanded || onNavigateExhibit == null) return@pointerInput
-                    val touchSlop = viewConfiguration.touchSlop
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        if (latestIsRewindActive || !ExhibitPagerGestureContract.canStartHorizontalSwipe(
-                                loupeScale = loupeScale.value,
-                                isEditingNote = latestTrayExpanded,
-                                isFramePickerOpen = latestInfoOpen || latestMetadataPillOpen,
-                                exhibitCount = safeTotalExhibitCount,
-                            )
-                        ) {
-                            return@awaitEachGesture
-                        }
-
-                        var accumX = 0f
-                        var accumY = 0f
-                        var rawDragX = 0f
-                        var lockedHorizontal = false
-                        val velocityTracker = VelocityTracker()
-                        velocityTracker.addPosition(down.uptimeMillis, down.position)
-
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val pressedChanges = event.changes.filter { it.pressed }
-                            if (pressedChanges.size >= 2) {
-                                break
-                            }
-                            if (pressedChanges.isEmpty()) {
-                                if (lockedHorizontal) {
-                                    val velocityX = velocityTracker.calculateVelocity().x
-                                    val action = ExhibitPagerGestureContract.decideSwipeAction(
-                                        dragOffsetPx = pagerOffsetPx.value,
-                                        velocityPxPerSec = velocityX,
-                                        viewportWidthPx = pagerViewportWidthPx,
-                                        currentIndex = currentExhibitIndex,
-                                        totalCount = safeTotalExhibitCount,
-                                    )
-                                    when (action) {
-                                        ExhibitPagerAction.PREVIOUS -> {
-                                            val nextIdx = ExhibitPagerGestureContract.resolveNextIndex(
-                                                currentIndex = currentExhibitIndex,
-                                                totalCount = safeTotalExhibitCount,
-                                                action = action,
-                                            )
-                                            navigateToAdjacentExhibit(nextIdx, entryDirectionSign = -1f)
-                                        }
-                                        ExhibitPagerAction.NEXT -> {
-                                            val nextIdx = ExhibitPagerGestureContract.resolveNextIndex(
-                                                currentIndex = currentExhibitIndex,
-                                                totalCount = safeTotalExhibitCount,
-                                                action = action,
-                                            )
-                                            navigateToAdjacentExhibit(nextIdx, entryDirectionSign = 1f)
-                                        }
-                                        ExhibitPagerAction.STAY -> {
-                                            if (isPagerEdgeDamped) tactile.haptic(HapticCue.TICK)
-                                            isPagerEdgeDamped = false
-                                            pagerSettleJob?.cancel()
-                                            pagerSettleJob = scope.launch {
-                                                pagerOffsetPx.animateTo(
-                                                    targetValue = 0f,
-                                                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                break
-                            }
-                            val change = pressedChanges.first()
-                            val delta = change.position - change.previousPosition
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            if (!lockedHorizontal) {
-                                accumX += delta.x
-                                accumY += delta.y
-                                if (abs(accumX) > touchSlop && abs(accumX) > abs(accumY) * 1.25f) {
-                                    lockedHorizontal = true
-                                } else if (abs(accumY) > touchSlop && abs(accumY) > abs(accumX) * 1.25f) {
-                                    break
-                                }
-                            }
-                            if (lockedHorizontal) {
-                                rawDragX += delta.x
-                                val isEdge = (currentExhibitIndex == 0 && rawDragX > 0f) ||
-                                    (currentExhibitIndex == safeTotalExhibitCount - 1 && rawDragX < 0f)
-                                isPagerEdgeDamped = isEdge
-                                val damped = if (isEdge) {
-                                    ExhibitPagerGestureContract.computeRubberBandOffset(
-                                        rawDragPx = rawDragX,
-                                        currentIndex = currentExhibitIndex,
-                                        totalCount = safeTotalExhibitCount,
-                                        viewportWidthPx = pagerViewportWidthPx,
-                                    )
-                                } else {
-                                    rawDragX
-                                }
-                                scope.launch { pagerOffsetPx.snapTo(damped) }
-                                change.consume()
-                            }
-                        }
-                    }
+                .graphicsLayer {
+                    cameraDistance = PostcardFlipAndCassetteContract.CAMERA_DISTANCE_FACTOR * this.density
+                    rotationY = flipRenderState.rotationYDeg
+                    scaleX = flipRenderState.liftScale
+                    scaleY = flipRenderState.liftScale
                 },
             contentAlignment = Alignment.Center,
         ) {
-            // 照片与手账画布严格同框等比缩放，保证归一化矢量坐标 100% 精准贴合照片
-            Box(
-                modifier = Modifier
-                    .size(width = fittedWidthDp.dp, height = fittedHeightDp.dp)
-                    .then(sharedPhotoModifier)
-                    .graphicsLayer {
-                        transformOrigin = TransformOrigin.Center
-                        scaleX = loupeScale.value * pagerMotion.scale
-                        scaleY = loupeScale.value * pagerMotion.scale
-                        translationX = loupeOffsetX.value + pagerMotion.dampedOffsetPx
-                        translationY = loupeOffsetY.value
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                AsyncImage(
-                    model = imageRequest,
-                    contentDescription = record.title.ifBlank { "全屏展品照片" },
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
+            if (!flipRenderState.isBackVisible) {
+                val pullDownProgress = (pullDownDismissPx.value / with(density) { 260.dp.toPx() }).coerceIn(0f, 1f)
+                val pullDownScale = (1f - 0.12f * pullDownProgress).coerceIn(0.86f, 1f)
 
-                PaperJournalCanvasOverlay(
-                    strokes = committedStrokes,
-                    activeTool = journalUiState.activeTool,
-                    activeInkColorArgb = journalUiState.activeInk.argb,
-                    isDrawingEnabled = journalUiState.isTrayExpanded &&
-                        !journalUiState.isInfoDrawerOpen &&
-                        !isMetadataPillExpanded &&
-                        journalUiState.editingTextNoteId == null,
-                    onStrokeCommitted = { newStroke ->
-                        committedStrokes = undoStack.pushStroke(newStroke)
-                        dirtyRevision++
-                    },
-                    stickers = committedStickers,
-                    textNotes = committedTextNotes,
-                    defaultDateLabel = defaultStampDate,
-                    selectedLayerId = journalUiState.selectedLayerId,
-                    onSelectLayer = { layerId ->
-                        journalUiState = journalUiState.selectLayer(layerId)
-                    },
-                    onStickerTransformCommitted = { updatedSticker ->
-                        applyCanvasSnapshot(undoStack.updateSticker(updatedSticker))
-                    },
-                    onTextNoteTransformCommitted = { updatedNote ->
-                        applyCanvasSnapshot(undoStack.updateTextNote(updatedNote))
-                    },
-                    onRequestEditTextNote = { note ->
-                        tactile.haptic(HapticCue.TICK)
-                        journalUiState = journalUiState.setEditingTextNote(note.id)
-                    },
-                    onDeleteSelectedLayer = { layerId ->
-                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK, volume = 0.65f)
-                        val nextSnapshot = if (committedStickers.any { it.id == layerId }) {
-                            undoStack.removeSticker(layerId)
-                        } else {
-                            undoStack.removeTextNote(layerId)
+                // 正面「像」：100% 纯净全屏照片 + 双指捏合缩放 + 双击缩放 + 左右滑切 + 下拉弹性返回首页
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // 双指缩放与平移手势（托盘展开/收起态均支持双指捏合缩放）
+                        .pointerInput(record.id) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var didTransform = false
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount == 0) {
+                                        if (didTransform) {
+                                            val snap = ExhibitLoupeContract.computeReleaseSnapTarget(
+                                                scale = loupeScale.value,
+                                                offsetX = loupeOffsetX.value,
+                                                offsetY = loupeOffsetY.value,
+                                                contentWidth = stageSizePx.width.toFloat(),
+                                                contentHeight = stageSizePx.height.toFloat(),
+                                            )
+                                            animateLoupeTo(snap)
+                                        }
+                                        break
+                                    }
+                                    val anyConsumed = event.changes.any { it.isConsumed }
+                                    val allowPanOrZoom = !anyConsumed &&
+                                        !latestIsRewindActive &&
+                                        latestSelectedLayerId == null &&
+                                        (
+                                            pressedCount >= 2 ||
+                                                (!latestTrayExpanded && loupeScale.value > ExhibitLoupeContract.ZOOM_ACTIVE_THRESHOLD)
+                                            )
+                                    if (allowPanOrZoom) {
+                                        val zoomChange = event.calculateZoom()
+                                        val panChange = event.calculatePan()
+                                        val centroid = event.calculateCentroid(useCurrent = false)
+                                        if (abs(zoomChange - 1f) > 0.002f || panChange != Offset.Zero) {
+                                            didTransform = true
+                                            val updated = ExhibitLoupeContract.computePinchUpdate(
+                                                currentScale = loupeScale.value,
+                                                currentOffsetX = loupeOffsetX.value,
+                                                currentOffsetY = loupeOffsetY.value,
+                                                zoomChange = zoomChange,
+                                                panX = panChange.x,
+                                                panY = panChange.y,
+                                                centroidX = centroid.x,
+                                                centroidY = centroid.y,
+                                                contentWidth = stageSizePx.width.toFloat(),
+                                                contentHeight = stageSizePx.height.toFloat(),
+                                            )
+                                            scope.launch {
+                                                loupeScale.snapTo(updated.scale)
+                                                loupeOffsetX.snapTo(updated.offsetX)
+                                                loupeOffsetY.snapTo(updated.offsetY)
+                                            }
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        applyCanvasSnapshot(nextSnapshot)
-                        journalUiState = journalUiState.selectLayer(null)
-                    },
-                    canvasScale = loupeScale.value,
-                    canUndo = undoStack.canUndo,
-                    canRedo = undoStack.canRedo,
-                    undoDepth = undoStack.undoDepth,
-                    redoDepth = undoStack.redoDepth,
-                    onRewindUndo = {
-                        if (undoStack.canUndo) {
-                            applyCanvasSnapshot(undoStack.undoSnapshot())
-                            journalUiState = journalUiState.selectLayer(null)
-                            tactile.playPaperJournalCue(PaperTactileCue.REWIND_STEP, craftRenderBudget.tier)
+                        // 双击缩放（1.0× ↔ 2.25×）；单指轻触仅关闭可能展开的浮层，绝不打扰纯净照片
+                        .pointerInput(record.id, journalUiState.isTrayExpanded) {
+                            if (journalUiState.isTrayExpanded) return@pointerInput
+                            detectTapGestures(
+                                onTap = {
+                                    if (latestMetadataPillOpen) {
+                                        isMetadataPillExpanded = false
+                                    } else if (latestInfoOpen) {
+                                        journalUiState = journalUiState.closeInfoDrawer()
+                                    }
+                                },
+                                onDoubleTap = { tapOffset ->
+                                    tactile.haptic(HapticCue.TICK)
+                                    val target = ExhibitLoupeContract.computeDoubleTapTarget(
+                                        tapX = tapOffset.x,
+                                        tapY = tapOffset.y,
+                                        contentWidth = stageSizePx.width.toFloat(),
+                                        contentHeight = stageSizePx.height.toFloat(),
+                                        currentScale = loupeScale.value,
+                                    )
+                                    animateLoupeTo(target)
+                                },
+                            )
                         }
+                        // 工具托盘收起且未放大时：支持左右滑切相邻展品 + 向下拖拽弹性返回首页
+                        .pointerInput(
+                            record.id,
+                            journalUiState.isTrayExpanded,
+                            currentExhibitIndex,
+                            safeTotalExhibitCount,
+                            onNavigateExhibit,
+                        ) {
+                            if (journalUiState.isTrayExpanded) return@pointerInput
+                            val touchSlop = viewConfiguration.touchSlop
+                            val dismissThresholdPx = PostcardFlipAndCassetteContract.PULL_DOWN_DISMISS_THRESHOLD_DP.dp.toPx()
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                if (latestIsRewindActive ||
+                                    loupeScale.value > ExhibitLoupeContract.ZOOM_ACTIVE_THRESHOLD ||
+                                    latestInfoOpen ||
+                                    latestMetadataPillOpen
+                                ) {
+                                    return@awaitEachGesture
+                                }
+
+                                var accumX = 0f
+                                var accumY = 0f
+                                var rawDragX = 0f
+                                var rawDragY = 0f
+                                var lockedAxis = 0 // 0=none, 1=horizontal, 2=vertical-down
+                                val velocityTracker = VelocityTracker()
+                                velocityTracker.addPosition(down.uptimeMillis, down.position)
+
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressedChanges = event.changes.filter { it.pressed }
+                                    if (pressedChanges.size >= 2) {
+                                        if (lockedAxis == 2) {
+                                            scope.launch {
+                                                pullDownDismissPx.animateTo(
+                                                    0f,
+                                                    spring(dampingRatio = 0.82f, stiffness = 420f),
+                                                )
+                                            }
+                                        }
+                                        break
+                                    }
+                                    if (pressedChanges.isEmpty()) {
+                                        if (lockedAxis == 1 && onNavigateExhibit != null) {
+                                            val velocityX = velocityTracker.calculateVelocity().x
+                                            val action = ExhibitPagerGestureContract.decideSwipeAction(
+                                                dragOffsetPx = pagerOffsetPx.value,
+                                                velocityPxPerSec = velocityX,
+                                                viewportWidthPx = pagerViewportWidthPx,
+                                                currentIndex = currentExhibitIndex,
+                                                totalCount = safeTotalExhibitCount,
+                                            )
+                                            when (action) {
+                                                ExhibitPagerAction.PREVIOUS -> {
+                                                    val nextIdx = ExhibitPagerGestureContract.resolveNextIndex(
+                                                        currentIndex = currentExhibitIndex,
+                                                        totalCount = safeTotalExhibitCount,
+                                                        action = action,
+                                                    )
+                                                    navigateToAdjacentExhibit(nextIdx, entryDirectionSign = -1f)
+                                                }
+                                                ExhibitPagerAction.NEXT -> {
+                                                    val nextIdx = ExhibitPagerGestureContract.resolveNextIndex(
+                                                        currentIndex = currentExhibitIndex,
+                                                        totalCount = safeTotalExhibitCount,
+                                                        action = action,
+                                                    )
+                                                    navigateToAdjacentExhibit(nextIdx, entryDirectionSign = 1f)
+                                                }
+                                                ExhibitPagerAction.STAY -> {
+                                                    if (isPagerEdgeDamped) tactile.haptic(HapticCue.TICK)
+                                                    isPagerEdgeDamped = false
+                                                    pagerSettleJob?.cancel()
+                                                    pagerSettleJob = scope.launch {
+                                                        pagerOffsetPx.animateTo(
+                                                            targetValue = 0f,
+                                                            animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        } else if (lockedAxis == 2) {
+                                            val velocityY = velocityTracker.calculateVelocity().y
+                                            if (pullDownDismissPx.value >= dismissThresholdPx ||
+                                                velocityY >= PostcardFlipAndCassetteContract.PULL_DOWN_DISMISS_VELOCITY_PX_PER_SEC
+                                            ) {
+                                                tactile.haptic(HapticCue.TICK)
+                                                onBack()
+                                            } else {
+                                                scope.launch {
+                                                    pullDownDismissPx.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        break
+                                    }
+                                    val change = pressedChanges.first()
+                                    val delta = change.position - change.previousPosition
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    if (lockedAxis == 0) {
+                                        accumX += delta.x
+                                        accumY += delta.y
+                                        val allowHorizontalSwipe = onNavigateExhibit != null &&
+                                            ExhibitPagerGestureContract.canStartHorizontalSwipe(
+                                                loupeScale = loupeScale.value,
+                                                isEditingNote = latestTrayExpanded,
+                                                isFramePickerOpen = latestInfoOpen || latestMetadataPillOpen,
+                                                exhibitCount = safeTotalExhibitCount,
+                                            )
+                                        if (allowHorizontalSwipe &&
+                                            abs(accumX) > touchSlop &&
+                                            abs(accumX) > abs(accumY) * 1.25f
+                                        ) {
+                                            lockedAxis = 1
+                                        } else if (accumY > touchSlop && accumY > abs(accumX) * 1.25f) {
+                                            lockedAxis = 2
+                                        } else if (abs(accumY) > touchSlop && accumY < 0f) {
+                                            break
+                                        }
+                                    }
+                                    if (lockedAxis == 1) {
+                                        rawDragX += delta.x
+                                        val isEdge = (currentExhibitIndex == 0 && rawDragX > 0f) ||
+                                            (currentExhibitIndex == safeTotalExhibitCount - 1 && rawDragX < 0f)
+                                        isPagerEdgeDamped = isEdge
+                                        val damped = if (isEdge) {
+                                            ExhibitPagerGestureContract.computeRubberBandOffset(
+                                                rawDragPx = rawDragX,
+                                                currentIndex = currentExhibitIndex,
+                                                totalCount = safeTotalExhibitCount,
+                                                viewportWidthPx = pagerViewportWidthPx,
+                                            )
+                                        } else {
+                                            rawDragX
+                                        }
+                                        scope.launch { pagerOffsetPx.snapTo(damped) }
+                                        change.consume()
+                                    } else if (lockedAxis == 2) {
+                                        rawDragY = (rawDragY + delta.y).coerceAtLeast(0f)
+                                        val rubberY = rawDragY * 0.72f
+                                        scope.launch { pullDownDismissPx.snapTo(rubberY) }
+                                        change.consume()
+                                    }
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // 照片与手账画布严格同框等比缩放，保证归一化矢量坐标 100% 精准贴合照片
+                    Box(
+                        modifier = Modifier
+                            .size(width = fittedWidthDp.dp, height = fittedHeightDp.dp)
+                            .then(sharedPhotoModifier)
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin.Center
+                                scaleX = loupeScale.value * pagerMotion.scale * pullDownScale
+                                scaleY = loupeScale.value * pagerMotion.scale * pullDownScale
+                                translationX = loupeOffsetX.value + pagerMotion.dampedOffsetPx
+                                translationY = loupeOffsetY.value + pullDownDismissPx.value
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AsyncImage(
+                            model = imageRequest,
+                            contentDescription = record.title.ifBlank { "全屏展品照片" },
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+
+                        PaperJournalCanvasOverlay(
+                            strokes = committedStrokes,
+                            activeTool = journalUiState.activeTool,
+                            activeInkColorArgb = journalUiState.activeInk.argb,
+                            isDrawingEnabled = journalUiState.isTrayExpanded &&
+                                !journalUiState.isInfoDrawerOpen &&
+                                !isMetadataPillExpanded &&
+                                journalUiState.editingTextNoteId == null,
+                            onStrokeCommitted = { newStroke ->
+                                committedStrokes = undoStack.pushStroke(newStroke)
+                                dirtyRevision++
+                            },
+                            stickers = committedStickers,
+                            textNotes = committedTextNotes,
+                            defaultDateLabel = defaultStampDate,
+                            selectedLayerId = journalUiState.selectedLayerId,
+                            onSelectLayer = { layerId ->
+                                journalUiState = journalUiState.selectLayer(layerId)
+                            },
+                            onStickerTransformCommitted = { updatedSticker ->
+                                applyCanvasSnapshot(undoStack.updateSticker(updatedSticker))
+                            },
+                            onTextNoteTransformCommitted = { updatedNote ->
+                                applyCanvasSnapshot(undoStack.updateTextNote(updatedNote))
+                            },
+                            onRequestEditTextNote = { note ->
+                                tactile.haptic(HapticCue.TICK)
+                                journalUiState = journalUiState.setEditingTextNote(note.id)
+                            },
+                            onDeleteSelectedLayer = { layerId ->
+                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK, volume = 0.65f)
+                                val nextSnapshot = if (committedStickers.any { it.id == layerId }) {
+                                    undoStack.removeSticker(layerId)
+                                } else {
+                                    undoStack.removeTextNote(layerId)
+                                }
+                                applyCanvasSnapshot(nextSnapshot)
+                                journalUiState = journalUiState.selectLayer(null)
+                            },
+                            canvasScale = loupeScale.value,
+                            canUndo = undoStack.canUndo,
+                            canRedo = undoStack.canRedo,
+                            undoDepth = undoStack.undoDepth,
+                            redoDepth = undoStack.redoDepth,
+                            onRewindUndo = {
+                                if (undoStack.canUndo) {
+                                    applyCanvasSnapshot(undoStack.undoSnapshot())
+                                    journalUiState = journalUiState.selectLayer(null)
+                                    tactile.playPaperJournalCue(PaperTactileCue.REWIND_STEP, craftRenderBudget.tier)
+                                }
+                            },
+                            onRewindRedo = {
+                                if (undoStack.canRedo) {
+                                    applyCanvasSnapshot(undoStack.redoSnapshot())
+                                    journalUiState = journalUiState.selectLayer(null)
+                                    tactile.playPaperJournalCue(PaperTactileCue.REWIND_STEP, craftRenderBudget.tier)
+                                }
+                            },
+                            onRewindActiveChanged = { active ->
+                                isRewindActive = active
+                            },
+                            strokeWeightPreset = journalUiState.strokeWeightPreset,
+                            renderTier = craftRenderBudget.tier,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+
+                    // 正面右下角极克制「折角翻面」提示（仅在未展开旧版手账工具栏且未缩放时呈现）
+                    if (!journalUiState.isTrayExpanded && !isLoupeZoomed) {
+                        FrontPhotoPageCurlHint(
+                            hasStoryOrVoice = storyDraft.isNotBlank() || hasVoiceMemo,
+                            onFlipToBack = { flipTo(back = true) },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(
+                                    end = (safeArea.endDp + 14f).dp,
+                                    bottom = (safeArea.bottomDp + 14f).dp,
+                                ),
+                        )
+                    }
+                }
+            } else {
+                // 背面「诉」：反向旋转 180° 校正镜像，呈现暖奶油实体明信片 + 韩系精致拟物微型磁带机
+                PostcardBackSurface(
+                    record = record,
+                    storyDraft = storyDraft,
+                    isStorySaving = isStorySaving,
+                    onStoryChanged = { next ->
+                        storyDraft = PostcardFlipAndCassetteContract.sanitizeStoryText(next)
                     },
-                    onRewindRedo = {
-                        if (undoStack.canRedo) {
-                            applyCanvasSnapshot(undoStack.redoSnapshot())
-                            journalUiState = journalUiState.selectLayer(null)
-                            tactile.playPaperJournalCue(PaperTactileCue.REWIND_STEP, craftRenderBudget.tier)
-                        }
-                    },
-                    onRewindActiveChanged = { active ->
-                        isRewindActive = active
-                    },
-                    strokeWeightPreset = journalUiState.strokeWeightPreset,
+                    cassettePhase = cassettePhase,
+                    reelAngleDeg = reelAngleDeg,
+                    vuBars = vuBars,
+                    elapsedMs = cassetteElapsedMs,
+                    totalDurationMs = voiceDurationMs,
+                    hasVoiceMemo = hasVoiceMemo,
+                    onToggleRecord = { handleToggleRecord() },
+                    onTogglePlayPause = { handleTogglePlayPause() },
+                    onReRecordOrDeleteVoice = { handleReRecordOrDeleteVoice() },
+                    exifSnapshot = exifSnapshot,
+                    resolvedRarity = resolvedRarity,
+                    currentMatTheme = currentMatTheme,
+                    hasJournalContent = hasAnyJournalContent,
+                    hasDeleteAction = onDeleteRecord != null,
+                    isExportingToGallery = isExportingToGallery,
+                    isPreparingShare = isPreparingShare,
+                    safeArea = safeArea,
                     renderTier = craftRenderBudget.tier,
-                    modifier = Modifier.fillMaxSize(),
+                    onFlipToFront = { flipTo(back = false) },
+                    onOpenLegacyJournal = { flipTo(back = false, expandLegacyJournalAfterFlip = true) },
+                    onSelectMatTheme = { theme -> switchMatTheme(theme) },
+                    onSaveToGallery = { handleSaveToGallery() },
+                    onSharePhoto = { handleSharePhoto() },
+                    onDeleteExhibit = { handleDeleteExhibit() },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            rotationY = 180f
+                        },
                 )
             }
         }
 
         // 1.5 外侧透明点击收起层：当微胶囊浮层或右上角菜单展开时，轻点外侧任意位置立即收起
-        if (isMetadataPillExpanded || journalUiState.isInfoDrawerOpen) {
+        if (!flipRenderState.isBackVisible && (isMetadataPillExpanded || journalUiState.isInfoDrawerOpen)) {
             val outsideInteraction = remember { MutableInteractionSource() }
             Box(
                 modifier = Modifier
@@ -1191,80 +1596,82 @@ fun MuseumExhibitDetailScreen(
             )
         }
 
-        // 2. 顶部极克制角落微图标 + EXIF/稀有度微胶囊（Edge-to-Edge 安全区避让，默认绝不遮挡整张照片）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .padding(
-                    start = journalLayout.topChromeStartPaddingDp.dp,
-                    end = journalLayout.topChromeEndPaddingDp.dp,
-                    top = journalLayout.topChromeTopPaddingDp.dp,
-                ),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        // 2. 顶部角落微图标（仅在旧版手账编辑模式展开时显示，确保默认正面 100% 纯净无冗余按钮）
+        if (!flipRenderState.isBackVisible && journalUiState.isTrayExpanded) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(
+                        start = journalLayout.topChromeStartPaddingDp.dp,
+                        end = journalLayout.topChromeEndPaddingDp.dp,
+                        top = journalLayout.topChromeTopPaddingDp.dp,
+                    ),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CornerMicroCircleButton(
-                    semanticLabel = PaperJournalAccessibilitySpec.backToGallerySemantics(),
-                    isActive = false,
-                    onClick = {
-                        tactile.haptic(HapticCue.TICK)
-                        onBack()
-                    },
-                ) { tint ->
-                    BackArrowMicroIcon(tint = tint)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CornerMicroCircleButton(
+                        semanticLabel = PaperJournalAccessibilitySpec.backToGallerySemantics(),
+                        isActive = false,
+                        onClick = {
+                            tactile.haptic(HapticCue.TICK)
+                            onBack()
+                        },
+                    ) { tint ->
+                        BackArrowMicroIcon(tint = tint)
+                    }
+
+                    PaperCornerMetadataPillButton(
+                        visible = isMetadataPillVisible,
+                        isExpanded = isMetadataPillExpanded,
+                        model = metadataPillModel,
+                        onClick = {
+                            tactile.playPaperJournalCue(PaperTactileCue.INK_SELECT, craftRenderBudget.tier)
+                            val nextExpanded = !isMetadataPillExpanded
+                            isMetadataPillExpanded = nextExpanded
+                            if (nextExpanded) {
+                                journalUiState = journalUiState.closeInfoDrawer().closeStickerPicker()
+                            }
+                        },
+                    )
                 }
 
-                PaperCornerMetadataPillButton(
-                    visible = isMetadataPillVisible,
-                    isExpanded = isMetadataPillExpanded,
-                    model = metadataPillModel,
-                    onClick = {
-                        tactile.playPaperJournalCue(PaperTactileCue.INK_SELECT, craftRenderBudget.tier)
-                        val nextExpanded = !isMetadataPillExpanded
-                        isMetadataPillExpanded = nextExpanded
-                        if (nextExpanded) {
-                            journalUiState = journalUiState.closeInfoDrawer().closeStickerPicker()
-                        }
-                    },
-                )
-            }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CornerMicroCircleButton(
+                        semanticLabel = PaperJournalAccessibilitySpec.trayToggleSemantics(
+                            isExpanded = journalUiState.isTrayExpanded,
+                        ),
+                        isActive = journalUiState.isTrayExpanded,
+                        onClick = {
+                            val nextExpanded = !journalUiState.isTrayExpanded
+                            isMetadataPillExpanded = false
+                            tactile.playPaperJournalCue(PaperTactileCue.TRAY_TOGGLE, craftRenderBudget.tier)
+                            journalUiState = journalUiState.setTrayExpanded(nextExpanded)
+                        },
+                    ) { tint ->
+                        PenNibMicroIcon(tint = tint)
+                    }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CornerMicroCircleButton(
-                    semanticLabel = PaperJournalAccessibilitySpec.trayToggleSemantics(
-                        isExpanded = journalUiState.isTrayExpanded,
-                    ),
-                    isActive = journalUiState.isTrayExpanded,
-                    onClick = {
-                        val nextExpanded = !journalUiState.isTrayExpanded
-                        isMetadataPillExpanded = false
-                        tactile.playPaperJournalCue(PaperTactileCue.TRAY_TOGGLE, craftRenderBudget.tier)
-                        journalUiState = journalUiState.setTrayExpanded(nextExpanded)
-                    },
-                ) { tint ->
-                    PenNibMicroIcon(tint = tint)
-                }
-
-                CornerMicroCircleButton(
-                    semanticLabel = PaperJournalAccessibilitySpec.infoDrawerToggleSemantics(
-                        isOpen = journalUiState.isInfoDrawerOpen,
-                    ),
-                    isActive = journalUiState.isInfoDrawerOpen,
-                    onClick = {
-                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.68f)
-                        isMetadataPillExpanded = false
-                        journalUiState = journalUiState.toggleInfoDrawer()
-                    },
-                ) { tint ->
-                    MoreDotsMicroIcon(tint = tint)
+                    CornerMicroCircleButton(
+                        semanticLabel = PaperJournalAccessibilitySpec.infoDrawerToggleSemantics(
+                            isOpen = journalUiState.isInfoDrawerOpen,
+                        ),
+                        isActive = journalUiState.isInfoDrawerOpen,
+                        onClick = {
+                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.68f)
+                            isMetadataPillExpanded = false
+                            journalUiState = journalUiState.toggleInfoDrawer()
+                        },
+                    ) { tint ->
+                        MoreDotsMicroIcon(tint = tint)
+                    }
                 }
             }
         }
