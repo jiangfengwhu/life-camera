@@ -42,6 +42,25 @@ data class RackSideRenderPose(
 )
 
 /**
+ * 3D 书架局部坐标系顶点（+x 朝右侧面、+y 朝下、+z 朝正前方）。
+ */
+data class RackPoint3D(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+)
+
+/**
+ * 经统一 3D 透视投影后的屏幕二维点与深度缩放信息。
+ */
+data class RackProjectedPoint(
+    val x: Float,
+    val y: Float,
+    val zRotated: Float,
+    val scale: Float,
+)
+
+/**
  * 3D 四面旋转镀铬金属明信片架核心几何、槽位映射与状态文案契约（纯 Kotlin，支持 JVM 单测）。
  *
  * 严格对标 `docs/书架.mp4`：
@@ -65,6 +84,40 @@ object PostcardRackContract {
 
     /** 旋转惯性甩动后磁吸至最近 90° 面的速度预测时间窗（秒）。 */
     private const val FLING_PROJECTION_SEC: Float = 0.14f
+
+    /** 统一 3D 透视轻微俯视倾角系数（使底框前低后高，与 `docs/书架.mp4` 机位一致）。 */
+    const val RACK_PITCH_TILT_SINE: Float = 0.18f
+
+    /**
+     * 使用同一套 3D 透视顶点投影数学将架体局部坐标 `(x, y, z)` 映射至屏幕二维坐标，
+     * 保证 4 根垂直角丝、3 层水平横丝框、外探 U 形镀铬托篮与 3D 方形底框在任意旋转角下严丝合缝焊接。
+     */
+    fun projectRackPoint(
+        point: RackPoint3D,
+        yawDegrees: Float,
+        centerX: Float,
+        centerY: Float,
+        cameraDistanceZ: Float,
+        frontNormScale: Float,
+        pitchTiltSine: Float = RACK_PITCH_TILT_SINE,
+    ): RackProjectedPoint {
+        val rad = Math.toRadians(yawDegrees.toDouble())
+        val cosY = cos(rad).toFloat()
+        val sinY = sin(rad).toFloat()
+        val rx = point.x * cosY - point.z * sinY
+        val rz = point.x * sinY + point.z * cosY
+        val safeCamDist = cameraDistanceZ.coerceAtLeast(1f)
+        val denom = (safeCamDist - rz).coerceAtLeast(safeCamDist * 0.25f)
+        val perspScale = (safeCamDist / denom) * frontNormScale
+        val sx = centerX + rx * perspScale
+        val sy = centerY + (point.y + rz * pitchTiltSine) * perspScale
+        return RackProjectedPoint(
+            x = sx,
+            y = sy,
+            zRotated = rz,
+            scale = perspScale,
+        )
+    }
 
     /**
      * 计算明信片架总层数：最少 3 层（24 格），超过 24 张时每 8 张递增 1 层。
@@ -184,9 +237,10 @@ object PostcardRackContract {
     }
 
     /**
-     * 格式化首页主标题正下方的状态胶囊文案：
-     * - 默认精简显示 `{N} 张明信片 · 第 {side} / 4 面`；
-     * - 仅当照片 > 24 张且当前滚动离开第 1 层或正在滚动时，平滑补充 `· 第 {a}-{b} 层`。
+     * 格式化首页主标题正下方的状态胶囊文案（去 AI 味克制格式）：
+     * - 若只有 1 面（<= 6 张）：直接显示 `{N} 张`；
+     * - 否则显示 `{N} 张 · {side}/4`；
+     * - 超过 24 张且离开第 1 层或滚动中时补充 `· {a}-{b}层`。
      */
     fun formatGalleryStatusCapsule(
         totalPhotos: Int,
@@ -196,25 +250,47 @@ object PostcardRackContract {
         bottomVisibleTierOneBased: Int = DEFAULT_TIERS,
         isScrolling: Boolean = false,
     ): String {
+        val safeCount = totalPhotos.coerceAtLeast(0)
+        if (safeCount <= DEFAULT_SLOTS_PER_SIDE) {
+            return "$safeCount 张"
+        }
         val sideOneBased = (((currentSideZeroBased % SIDES) + SIDES) % SIDES) + 1
-        val base = "$totalPhotos 张明信片 · 第 $sideOneBased / $SIDES 面"
+        val base = "$safeCount 张 · $sideOneBased/$SIDES"
         val shouldShowTiers = tierCount > DEFAULT_TIERS && (topVisibleTierOneBased > 1 || isScrolling)
         return if (shouldShowTiers) {
             val safeTop = topVisibleTierOneBased.coerceIn(1, tierCount)
             val safeBottom = bottomVisibleTierOneBased.coerceIn(safeTop, tierCount)
-            "$base · 第 $safeTop-$safeBottom 层"
+            "$base · $safeTop-${safeBottom}层"
         } else {
             base
         }
     }
 
     /**
-     * 格式化详情页顶部状态胶囊文案：`{日期} · 正面` / `{日期} · 背面留声`。
+     * 格式化详情页顶部状态胶囊文案：`12月31日 · 正面` / `12月31日 · 背面`。
      */
     fun formatDetailStatusCapsule(timestampMillis: Long, isFlippedToBack: Boolean): String {
-        val dateText = formatChineseShortDate(timestampMillis)
-        val faceText = if (isFlippedToBack) "背面留声" else "正面"
+        val dateText = formatMonthDayChinese(timestampMillis)
+        val faceText = if (isFlippedToBack) "背面" else "正面"
         return "$dateText · $faceText"
+    }
+
+    /**
+     * 格式化月日中文短日期（如 `12月31日`）。
+     */
+    fun formatMonthDayChinese(timestampMillis: Long): String {
+        val safeMillis = if (timestampMillis > 0L) timestampMillis else System.currentTimeMillis()
+        val fmt = SimpleDateFormat("M月d日", Locale.CHINA)
+        return fmt.format(Date(safeMillis))
+    }
+
+    /**
+     * 格式化明信片背面点分日期（如 `2026.12.31`）。
+     */
+    fun formatDotDate(timestampMillis: Long): String {
+        val safeMillis = if (timestampMillis > 0L) timestampMillis else System.currentTimeMillis()
+        val fmt = SimpleDateFormat("yyyy.MM.dd", Locale.US)
+        return fmt.format(Date(safeMillis))
     }
 
     /**

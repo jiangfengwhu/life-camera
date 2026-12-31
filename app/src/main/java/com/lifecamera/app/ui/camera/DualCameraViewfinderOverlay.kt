@@ -636,21 +636,13 @@ internal fun DualSecondaryPipWindow(
         isThermalGuard = isThermalGuard,
         dragLiftProgress = dragLiftProgress,
     )
-    val ambientElevationDp: Dp by animateDpAsState(
-        targetValue = latestOpticsSpec.ambientShadowElevationDp.dp,
+    val pipShadowElevationDp: Dp by animateDpAsState(
+        targetValue = (6f + 8f * dragLiftProgress).dp,
         animationSpec = spring(
             dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
             stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
         ),
-        label = "pip_ambient_elevation",
-    )
-    val contactElevationDp: Dp by animateDpAsState(
-        targetValue = latestOpticsSpec.contactShadowElevationDp.dp,
-        animationSpec = spring(
-            dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
-            stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
-        ),
-        label = "pip_contact_elevation",
+        label = "pip_unified_elevation",
     )
 
     Box(
@@ -670,62 +662,12 @@ internal fun DualSecondaryPipWindow(
                 rotationY = animatedTiltYDeg
                 cameraDistance = 12f * density.density
             }
-            // drawWithCache 零每帧分配绘制双层物理海拔投影（静止短距接触影 vs 拖拽抬升扩散柔焦投射影）
-            .drawWithCache {
-                val ambientColor = Color(0xFF030408)
-                val contactColor = Color(0xFF020205)
-                onDrawBehind {
-                    val optics = DualCameraOpticalBezelContract.computePipFloatingOpticsSpec(
-                        isDragging = isDragging,
-                        velocityPxPerSec = dragVelocityPxPerSec,
-                        gyroTiltX = gyroTiltXProvider(),
-                        gyroTiltY = gyroTiltYProvider(),
-                        isThermalGuard = isThermalGuard,
-                        dragLiftProgress = dragLiftProgress,
-                    )
-                    val cornerPx = dynamicCornerRadiusPx.coerceAtLeast(0f)
-                    val ambientSpreadPx = optics.ambientShadowSpreadDp.dp.toPx()
-                    val ambientOffsetYPx = optics.ambientShadowOffsetYDp.dp.toPx()
-                    val contactSpreadPx = optics.contactShadowSpreadDp.dp.toPx()
-                    val contactOffsetYPx = optics.contactShadowOffsetYDp.dp.toPx()
-
-                    // 外层扩散柔焦投射影（两阶羽化，零额外对象分配）
-                    drawRoundRect(
-                        color = ambientColor,
-                        topLeft = Offset(-ambientSpreadPx, -ambientSpreadPx * 0.25f + ambientOffsetYPx),
-                        size = Size(size.width + ambientSpreadPx * 2f, size.height + ambientSpreadPx * 1.45f),
-                        cornerRadius = CornerRadius(cornerPx + ambientSpreadPx * 0.55f, cornerPx + ambientSpreadPx * 0.55f),
-                        alpha = (optics.ambientShadowAlpha * 0.48f).coerceIn(0f, 1f),
-                    )
-                    drawRoundRect(
-                        color = ambientColor,
-                        topLeft = Offset(-ambientSpreadPx * 0.52f, ambientOffsetYPx * 0.62f),
-                        size = Size(size.width + ambientSpreadPx * 1.04f, size.height + ambientSpreadPx * 0.85f),
-                        cornerRadius = CornerRadius(cornerPx + ambientSpreadPx * 0.30f, cornerPx + ambientSpreadPx * 0.30f),
-                        alpha = (optics.ambientShadowAlpha * 0.72f).coerceIn(0f, 1f),
-                    )
-                    // 近场短距接触影（静止紧贴镜框底缘，拖起时随海拔柔和散开）
-                    drawRoundRect(
-                        color = contactColor,
-                        topLeft = Offset(-contactSpreadPx * 0.45f, contactOffsetYPx),
-                        size = Size(size.width + contactSpreadPx * 0.90f, size.height + contactSpreadPx * 0.65f),
-                        cornerRadius = CornerRadius(cornerPx + contactSpreadPx * 0.25f, cornerPx + contactSpreadPx * 0.25f),
-                        alpha = optics.contactShadowAlpha.coerceIn(0f, 1f),
-                    )
-                }
-            }
-            // 双层真实光学硬件阴影辅助景深（随海拔进度平滑插值）
+            // 单层柔和硬件阴影（静止 6dp -> 拖拽 14dp），彻底消除叠加假阴影产生的硬边发黑外圈
             .shadow(
-                elevation = ambientElevationDp,
+                elevation = pipShadowElevationDp,
                 shape = pipShape,
-                ambientColor = Color.Black.copy(alpha = 0.56f + 0.14f * dragLiftProgress),
-                spotColor = Color.Black.copy(alpha = 0.68f + 0.14f * dragLiftProgress),
-            )
-            .shadow(
-                elevation = contactElevationDp,
-                shape = pipShape,
-                ambientColor = Color.Black.copy(alpha = 0.78f),
-                spotColor = Color.Black.copy(alpha = 0.90f),
+                ambientColor = Color.Black.copy(alpha = 0.36f + 0.08f * dragLiftProgress),
+                spotColor = Color.Black.copy(alpha = 0.40f + 0.08f * dragLiftProgress),
             )
             .clip(pipShape)
             .semantics(mergeDescendants = true) {

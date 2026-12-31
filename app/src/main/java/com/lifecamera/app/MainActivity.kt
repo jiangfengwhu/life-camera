@@ -886,10 +886,10 @@ fun LifeCameraRoot() {
             )
             applyPersistedStore(repository.addMemoryAsync(newRecord))
             dispatchUiEvent(RootUiEvent.SelectDeckIndex(0))
-            // 同享主页 3D 画框内两幕式 35mm 胶片显影入框动效
+            // 同享主页 3D 明信片架原地像素针瀑布显影动效
             triggerInFrameDevelop(recordId)
             tactile.playDarkroomDrawerLatch(expanded = false)
-            closeAlbumDrawer()
+            closeAllCameraForms()
 
             // 后台静默触发照片评级（透传真实 EXIF 等效焦段与拍摄时段）
             val hour = Calendar.getInstance().apply { timeInMillis = importedMeta.timestampMillis }
@@ -1018,7 +1018,7 @@ fun LifeCameraRoot() {
                     // 仅对最新导入的一张触发单次平滑展示，避免叠加多次并发显影动画
                     triggerInFrameDevelop(focusRecord.id)
                     tactile.playDarkroomDrawerLatch(expanded = false)
-                    closeAlbumDrawer()
+                    closeAllCameraForms()
                 }
             }
         }
@@ -1285,35 +1285,9 @@ fun LifeCameraRoot() {
                             enterExhibitDetail(record)
                         },
                         onTriggerPullDownCamera = { openPicoCamera() },
-                        onPullDownDragDelta = { deltaPx ->
-                            if (cameraMode == CameraFormMode.CLOSED && !isPullingDown && !rootUiState.isDeveloping) {
-                                val next = (albumDrawerAnim.value + deltaPx / screenHeightPx)
-                                    .coerceIn(0f, ContactSheetDrawerPhysics.FULL_SHEET_FRACTION)
-                                scope.launch { albumDrawerAnim.snapTo(next) }
-                            }
-                        },
-                        onPullDownDragEnd = { velocityY ->
-                            if (cameraMode == CameraFormMode.CLOSED && !isPullingDown && !rootUiState.isDeveloping) {
-                                val target = ContactSheetDrawerPhysics.resolveSnapFraction(
-                                    currentFraction = albumDrawerAnim.value,
-                                    velocityYPxPerSec = velocityY,
-                                )
-                                if (target > 0f) {
-                                    dispatchUiEvent(RootUiEvent.OpenDarkroom)
-                                    val isExpandedLatch = target >= ContactSheetDrawerPhysics.FULL_SHEET_FRACTION - 0.05f
-                                    tactile.playDarkroomDrawerLatch(expanded = isExpandedLatch)
-                                } else {
-                                    dispatchUiEvent(RootUiEvent.CloseDarkroom)
-                                }
-                                scope.launch {
-                                    albumDrawerAnim.animateTo(
-                                        targetValue = target,
-                                        animationSpec = ContactSheetDrawerPhysics.DrawerSpring,
-                                    )
-                                }
-                            }
-                        },
-                        onTriggerPullUpAlbum = { openAlbumDrawer() },
+                        onPullDownDragDelta = { _ -> },
+                        onPullDownDragEnd = { _ -> },
+                        onTriggerPullUpAlbum = { },
                         onPullUpDragDelta = { deltaPx ->
                             if (cameraMode == CameraFormMode.CLOSED && !isAlbumDrawerOpen) {
                                 val upwardDeltaPx = -deltaPx
@@ -1503,32 +1477,17 @@ fun LifeCameraRoot() {
                 onCameraPreferenceChanged = { transform ->
                     persistCameraPreferenceSilently(transform)
                 },
-            )
-        }
-
-        // 3. 底部上滑暗房接触印相抽屉（Darkroom Contact Sheet Drawer）本地相册单张/多选批量导入
-        val showAlbumDrawer by remember { derivedStateOf { albumDrawerAnim.value > 0.005f } }
-        if (showAlbumDrawer) {
-            DarkroomContactSheetDrawer(
-                sheetFractionAnim = albumDrawerAnim,
                 importedSourceUris = importedSourceUris,
-                importedPhotoIdsBySourceUri = importedPhotoIdsBySourceUri,
-                tactile = tactile,
-                onSelectPhoto = { uri, dateTakenMillis ->
+                batchImportProgress = batchImportProgress,
+                onSelectAlbumPhoto = { uri, dateTakenMillis ->
                     handleAlbumPhotoSelected(uri, dateTakenMillis)
                 },
-                onDismiss = {
-                    cancelBatchImport()
-                    closeAlbumDrawer()
-                },
-                batchImportProgress = batchImportProgress,
-                onBatchImportPhotos = { selectedPhotos ->
+                onBatchImportAlbumPhotos = { selectedPhotos ->
                     handleBatchAlbumPhotosSelected(selectedPhotos)
                 },
                 onCancelBatchImport = {
                     cancelBatchImport()
                 },
-                renderTier = craftRenderBudget.tier,
             )
         }
 

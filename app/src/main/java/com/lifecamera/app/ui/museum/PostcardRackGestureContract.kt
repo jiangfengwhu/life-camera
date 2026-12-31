@@ -3,19 +3,19 @@ package com.lifecamera.app.ui.museum
 import kotlin.math.abs
 
 /**
- * 首页屏幕三区手势热区划分。
+ * 首页屏幕手势热区划分（已移除顶部下拉相册入口，相册统一集成于 Pico Cam 左右切换页）。
  */
 enum class RackTouchZone {
-    /** 顶部 0% ~ 22%（覆盖抬头区）：向下滑无条件路由给系统相册抽屉。 */
+    /** 顶部 0% ~ 22%（覆盖抬头区）：仅允许水平旋转，绝不下拉呼出独立相册抽屉。 */
     TOP_ALBUM,
-    /** 中部 22% ~ 84%（3D 明信片架主舞台）：方向锁区分左右旋转 / 上下滚动 / 边界接力。 */
+    /** 中部 22% ~ 84%（3D 明信片架主舞台）：方向锁区分左右旋转 / 上下滚动 / 底部边界接力相机。 */
     MIDDLE_RACK,
-    /** 底部 84% ~ 100%（约底边 120dp）：向上滑无条件路由给底部相机（支持二段上拉）。 */
+    /** 底部 84% ~ 100%（约底边 120dp）：向上滑无条件路由给底部 Pico Cam（支持二段上拉专业模式）。 */
     BOTTOM_CAMERA,
 }
 
 /**
- * 三者零冲突手势路由目标。
+ * 首页手势路由目标。
  */
 enum class RackGestureRoute {
     /** 尚未超过触控阈值或仍在边界缓冲内。 */
@@ -24,7 +24,7 @@ enum class RackGestureRoute {
     RACK_ROTATE_HORIZONTAL,
     /** 驱动 > 24 张明信片架流畅上下惯性滚动。 */
     RACK_SCROLL_VERTICAL,
-    /** 路由给顶部下拉系统相册抽屉（DarkroomContactSheetDrawer）。 */
+    /** 已废弃的顶部下拉相册路由（保留枚举项以兼容旧引用，首页不再路由至此）。 */
     PULL_DOWN_ALBUM,
     /** 路由给底部上滑相机（Pico Cam / Pro Camera 二段上拉）。 */
     PULL_UP_CAMERA,
@@ -131,13 +131,13 @@ object PostcardRackGestureContract {
             return RackGestureRoute.UNDECIDED
         }
 
-        // Zone 1：顶部热区向下滑动无条件路由给系统相册抽屉（不受触顶冷却锁影响）
+        // Zone 1：顶部热区不再下拉呼出独立相册抽屉，仅响应水平旋转（相册已集成到 Pico Cam 内左右切换）
         if (zone == RackTouchZone.TOP_ALBUM) {
-            if (totalDyDp >= AXIS_LOCK_THRESHOLD_DP && absDy >= absDx) {
-                return RackGestureRoute.PULL_DOWN_ALBUM
-            }
             if (absDx >= AXIS_LOCK_THRESHOLD_DP && absDx >= absDy * HORIZONTAL_DOMINANCE_FACTOR) {
                 return RackGestureRoute.RACK_ROTATE_HORIZONTAL
+            }
+            if (totalDyDp >= AXIS_LOCK_THRESHOLD_DP && absDy >= absDx && canScrollVertically) {
+                return RackGestureRoute.RACK_SCROLL_VERTICAL
             }
             return RackGestureRoute.UNDECIDED
         }
@@ -161,21 +161,9 @@ object PostcardRackGestureContract {
         // 纵向主导
         val isDraggingDown = totalDyDp > 0f
         if (isDraggingDown) {
-            // 起手时未处于顶部，或当前未处于顶部：整次触摸会话锁死为架体纵向滚动
-            if (canScrollVertically && (!startedAtTopEdge || !isAtTopEdge)) {
-                return RackGestureRoute.RACK_SCROLL_VERTICAL
-            }
-            // 220ms 触顶冷却锁内：防止连续快滑回顶时下一指误拉相册抽屉
-            if (topEdgeCooldownActive) {
-                return if (canScrollVertically) {
-                    RackGestureRoute.RACK_SCROLL_VERTICAL
-                } else {
-                    RackGestureRoute.UNDECIDED
-                }
-            }
-            // 起手已触顶（或 <= 24 张无需滚动）且无冷却锁，继续下拉超 18dp 平滑接力系统相册抽屉
-            return if (totalDyDp >= BOUNDARY_HANDOFF_THRESHOLD_DP) {
-                RackGestureRoute.PULL_DOWN_ALBUM
+            // 首页不再存在顶部下拉相册入口：可滚动时始终归属架体纵向滚动（含顶部弹性过冲），不可滚动时保持 UNDECIDED
+            return if (canScrollVertically) {
+                RackGestureRoute.RACK_SCROLL_VERTICAL
             } else {
                 RackGestureRoute.UNDECIDED
             }
