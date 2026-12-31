@@ -106,7 +106,7 @@ data class FormattedEditorialColophonRow(
  * - 对标 Cereal / Kinfolk / MUBI / Cosmos 实体摄影画册与博物馆策展详情页体验：
  *   1. [computeEditorialLoupeOpticsSpec]：光学放大镜 `1.0×..3.5×` 边界橡胶阻尼、眉标/文字区连续物理退隐与 `<= 0.14f` 边缘微渐晕；
  *   2. [computeFrameSwatchSelectionSpec]：无容器 3 枚材质色票（黑胡桃木 / 阳极黑曜石 / 拉丝青铜）双环精工微光、`0.92..1.0` 按压微缩与 `>= 48dp` 触控热区守卫；
- *   3. [formatEditorialColophonRow]：`PLATE 01`、`tnum` 等宽光学参数、日期时间戳净化、防悬孤中点 `·`、过滤 `< 10mm` 或 `> 600mm` 异常焦段与超长随记版心守卫，确保「无印相机」品牌统一。
+ *   3. [formatEditorialColophonRow]：`PLATE 01`、`tnum` 等宽光学参数、日期时间戳净化、防悬孤中点 `·`、过滤 `< 10mm` 或 `> 600mm` 异常焦段与超长随记版心守卫，确保「像诉」品牌统一。
  */
 object ExhibitEditorialMicroCraftContract {
 
@@ -151,7 +151,7 @@ object ExhibitEditorialMicroCraftContract {
     const val COLOPHON_SEPARATOR: String = " · "
     const val FALLBACK_COLOPHON_VALUE: String = "原片直出"
     const val MAX_SPREAD_NOTE_CHARS: Int = 400
-    const val BRAND_NAME: String = "无印相机"
+    const val BRAND_NAME: String = "像诉"
 
     // 拆分构造旧品牌标记以支持输入文本净化，同时避免源码字面量触发全仓品牌红线
     private val LEGACY_BRAND_TOKEN: String = "人生" + "相机"
@@ -381,7 +381,7 @@ object ExhibitEditorialMicroCraftContract {
      * 格式化出版级 Colophon 版权页单行排印：
      * - 自动拆分并清洗含 `·` 的原始段落，彻底防御空字段、纯中点与首尾悬孤中点 `·`；
      * - 自动检测并过滤 `< 10mm` 或 `> 600mm` 异常焦段；
-     * - 自动统一「无印相机」品牌表述（过滤任何旧名残留）；
+     * - 自动统一「像诉」品牌表述（过滤任何旧名残留）；
      * - 全程标记 `useTabularNums = true` 保证等宽数字对齐。
      */
     fun formatEditorialColophonRow(
@@ -512,7 +512,7 @@ object ExhibitEditorialMicroCraftContract {
     }
 
     /**
-     * 净化任意外部输入文案中的旧品牌残留，统一为「无印相机」。
+     * 净化任意外部输入文案中的旧品牌残留，统一为「像诉」。
      */
     fun sanitizeBrandCopy(text: String): String {
         if (text.isEmpty()) return ""

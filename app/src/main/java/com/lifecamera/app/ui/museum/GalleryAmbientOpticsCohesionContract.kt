@@ -90,16 +90,16 @@ object GalleryAmbientOpticsCohesionContract {
     /** 微水泥展墙默认照片主色漫反射权重（温和克制的 9.5%）。 */
     const val DEFAULT_WALL_BOUNCE_WEIGHT: Float = MuseumWallLightingContract.DEFAULT_WALL_BOUNCE_RATIO
 
-    /** 干净深暖炭灰展墙基底色（#1E1D1B，极端低饱和/空态/热降级静态安全收敛目标）。 */
-    const val WARM_CHARCOAL_BASE_ARGB: Int = 0xFF1E1D1B.toInt()
+    /** 干净暖奶油微水泥展墙基底色（#FAF7F2，极端低饱和/空态/热降级静态安全收敛目标）。 */
+    const val WARM_CHARCOAL_BASE_ARGB: Int = 0xFFFAF7F2.toInt()
 
-    /** OKLab 墙面漫反射彩度衰减倍率与硬上限（防高饱和荧光污染深炭灰展墙）。 */
-    const val WALL_OKLAB_CHROMA_ATTENUATION: Float = 0.40f
-    const val MAX_WALL_OKLAB_CHROMA: Float = 0.068f
+    /** OKLab 墙面漫反射彩度衰减倍率与硬上限（在浅奶油展墙上呈柔粉彩反光、绝不发灰脏污）。 */
+    const val WALL_OKLAB_CHROMA_ATTENUATION: Float = 0.38f
+    const val MAX_WALL_OKLAB_CHROMA: Float = 0.064f
 
-    /** OKLab 墙面漫反射感知明度安全区间（防止纯白泛白或纯黑发脏）。 */
-    const val MIN_WALL_OKLAB_LIGHTNESS: Float = 0.23f
-    const val MAX_WALL_OKLAB_LIGHTNESS: Float = 0.52f
+    /** OKLab 墙面漫反射感知明度安全区间（浅奶油展墙高明度透亮区间，绝不沉暗发脏）。 */
+    const val MIN_WALL_OKLAB_LIGHTNESS: Float = 0.78f
+    const val MAX_WALL_OKLAB_LIGHTNESS: Float = 0.96f
 
     /** 低彩度向暖炭灰基底平滑收敛阈值区间。 */
     private const val LOW_CHROMA_CONVERGE_LOW: Float = 0.008f
@@ -112,10 +112,10 @@ object GalleryAmbientOpticsCohesionContract {
     /** 最低合法不透明通道阈值（低于此值视为透明/非法 ARGB 并回退暖炭灰基底）。 */
     private const val MIN_VALID_ALPHA: Int = 16
 
-    /** 三种实体画框在 3600K 顶光下的掠射高光主色（ARGB）。 */
-    const val WALNUT_3600K_HIGHLIGHT_ARGB: Int = 0xFFE8C496.toInt()
-    const val EBONY_3600K_HIGHLIGHT_ARGB: Int = 0xFFC2CAD8.toInt()
-    const val BRONZE_3600K_HIGHLIGHT_ARGB: Int = 0xFFF2DCB4.toInt()
+    /** 三种实体画框在柔和自然光下的掠射高光主色（原木白橡暖蜜光 / 奶油烤漆拉丝银柔白 / 柔和陶土香槟玫瑰金）。 */
+    const val WALNUT_3600K_HIGHLIGHT_ARGB: Int = 0xFFF5DFC0.toInt()
+    const val EBONY_3600K_HIGHLIGHT_ARGB: Int = 0xFFF4F6FA.toInt()
+    const val BRONZE_3600K_HIGHLIGHT_ARGB: Int = 0xFFF7D6C4.toInt()
 
     /** 射灯强度输入安全钳位范围。 */
     const val MIN_SPOTLIGHT_INTENSITY: Float = 0.50f

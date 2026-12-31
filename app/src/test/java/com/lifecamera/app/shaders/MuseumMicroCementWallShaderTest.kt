@@ -53,7 +53,7 @@ class MuseumMicroCementWallShaderTest {
         assertTrue("必须包含空间变化粗糙度 0.76..0.95", src.contains("0.76") && src.contains("0.95") && src.contains("roughness"))
         assertTrue("必须包含局部凹腔吸光 cavityAo", src.contains("cavityAo"))
         assertTrue("必须包含颗粒掠射微自阴影 grainShadowFactor", src.contains("grainShadowFactor"))
-        assertTrue("必须包含 3600K 轨道射灯色温 warmTrack3600K", src.contains("warmTrack3600K"))
+        assertTrue("必须包含自然天窗暖光色温 warmDaylight", src.contains("warmDaylight"))
 
         // 红线守卫：<= 12% 漫反射、0.018 TPDF 抖动、Premultiplied Alpha、热降级路径
         assertTrue("必须将照片漫反射比例钳位至 <= 0.12", src.contains("clamp(uPhotoBounceStrength, 0.0, 0.12)"))

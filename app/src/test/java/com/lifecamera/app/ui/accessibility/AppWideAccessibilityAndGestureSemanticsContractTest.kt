@@ -52,7 +52,7 @@ class AppWideAccessibilityAndGestureSemanticsContractTest {
 
         assertEquals(emptySpec, zeroSpec)
         assertEquals(emptySpec, negativeSpec)
-        assertTrue(emptySpec.contentDescription.contains("无印相机"))
+        assertTrue(emptySpec.contentDescription.contains("像诉"))
         assertTrue(emptySpec.contentDescription.contains("空展厅"))
         assertEquals(AppAccessibilityLabelSpec.ACTION_OPEN_CAMERA, emptySpec.clickActionLabel)
     }
@@ -111,9 +111,9 @@ class AppWideAccessibilityAndGestureSemanticsContractTest {
 
         assertTrue(topHandle.contentDescription.contains("暗房底片库"))
         assertTrue(bottomHandle.contentDescription.contains("相机"))
-        assertTrue(anchorWithReturn.contentDescription.contains("无印相机"))
+        assertTrue(anchorWithReturn.contentDescription.contains("像诉"))
         assertTrue(anchorWithReturn.contentDescription.contains("回到最新展品"))
-        assertTrue(anchorStatic.contentDescription.contains("无印相机"))
+        assertTrue(anchorStatic.contentDescription.contains("像诉"))
     }
 
     // -------------------------------------------------------------------------

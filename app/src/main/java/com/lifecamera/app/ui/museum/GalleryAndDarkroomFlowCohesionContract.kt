@@ -87,14 +87,14 @@ object GalleryAndDarkroomFlowCohesionContract {
     /** 暗房底片格右下角暖象牙手工墨点直径（dp）。 */
     const val DARKROOM_INK_DOT_DIAMETER_DP: Float = 4.0f
 
-    /** 暗房手账墨点暖象牙色（与 iOS Paper 手账默认暖象牙墨水同源）。 */
-    const val DARKROOM_INK_DOT_WARM_IVORY_ARGB: Long = 0xFFF5EFE4L
+    /** 暗房手账墨点活力柔和珊瑚橘（在明亮奶油灯箱底片上清晰精致）。 */
+    const val DARKROOM_INK_DOT_WARM_IVORY_ARGB: Long = 0xFFFF7E6BL
 
-    /** 暗房手账墨点外围极克制暖象牙微光晕。 */
-    const val DARKROOM_INK_DOT_HALO_ARGB: Long = 0x66FFF6E5L
+    /** 暗房手账墨点外围暖奶油微光晕。 */
+    const val DARKROOM_INK_DOT_HALO_ARGB: Long = 0x80FFE066L
 
-    /** 暗房手账墨点底衬极轻暗影（保证亮色底片右下角同样清晰克制）。 */
-    const val DARKROOM_INK_DOT_SHADOW_ARGB: Long = 0x80040508L
+    /** 暗房手账墨点底衬极轻暖白描边影（保证明暗底片右下角均清晰可辨）。 */
+    const val DARKROOM_INK_DOT_SHADOW_ARGB: Long = 0x99FFFDF9L
 
     /** 暗房手账墨点距离底片右下角内边距（dp）。 */
     const val DARKROOM_INK_DOT_CORNER_PADDING_DP: Float = 5.0f

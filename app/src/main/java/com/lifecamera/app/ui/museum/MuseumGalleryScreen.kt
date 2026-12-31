@@ -135,7 +135,7 @@ import kotlin.math.sin
  *   顶部 3600K 暖白博物馆轨道射灯 + 经 OKLab 物理衰减 `<= 12%` 的焦点照片主色墙面自然漫反射）；
  * - 顶部栏区（全屏零文字）：
  *   - 顶部居中：纯几何暗房拉手微横杠，支持点击或向下拖拽 1:1 跟手唤起暗房底片库；
- *   - 顶部左上隐形热区：零可见字符，保留「无印相机」TalkBack 无障碍朗读与一键回溯最新展品能力；
+ *   - 顶部左上隐形热区：零可见字符，保留「像诉」TalkBack 无障碍朗读与一键回溯最新展品能力；
  * - 底部安全区上方：极简手势光轨把手，支持上滑或轻触唤起迷你朱红 Pico Cam
  * - 中央展品区：3D 立体叠放扇形照片卡组（`PhotoDeckPhysics`），背后挂载贴墙 AO 接触影 + 柔焦投射影
  *   - 画框外底边正下方 10.dp 居中呈现克制 7 级稀有度微色点（画框下方严格零文字）；
@@ -1989,17 +1989,17 @@ private fun MuseumEmptyGalleryWallStage(
             val cornerR = CornerRadius(6.dp.toPx(), 6.dp.toPx())
             val hairlinePx = GalleryEmptyStateContract.FRAME_HAIRLINE_DP.dp.toPx()
 
-            // 1. 随顶部轨道射灯落下的轻柔挂画位投射影与贴墙 AO
+            // 1. 随自然天光落下的轻盈暖灰挂画位投射影与贴墙 AO
             val castShiftX = emptyShadowSpec.castOffsetXDp.dp.toPx() * 0.65f
             val castShiftY = emptyShadowSpec.castOffsetYDp.dp.toPx() * 0.65f
             drawRoundRect(
-                color = Color(0xFF050608).copy(alpha = 0.34f),
+                color = Color(0xFF6B6054).copy(alpha = 0.10f),
                 topLeft = Offset(castShiftX - 4.dp.toPx(), castShiftY - 1.dp.toPx()),
                 size = Size(w + 8.dp.toPx(), h + 8.dp.toPx()),
                 cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
             )
             drawRoundRect(
-                color = Color(0xFF020204).copy(alpha = emptyShadowSpec.aoAlpha * 0.52f),
+                color = Color(0xFF5A5046).copy(alpha = emptyShadowSpec.aoAlpha * 0.24f),
                 topLeft = Offset(
                     emptyShadowSpec.aoOffsetXDp.dp.toPx() - 1.dp.toPx(),
                     emptyShadowSpec.aoOffsetYDp.dp.toPx(),
@@ -2008,26 +2008,26 @@ private fun MuseumEmptyGalleryWallStage(
                 cornerRadius = cornerR,
             )
 
-            // 2. 深炭灰微水泥空挂画内槽底色（与 #141517 ~ #1B1C1F 展墙温润一体）
+            // 2. 暖奶油微水泥空挂画内槽底色（纯奶油画纸质感，轻盈通透）
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF1A1B1F).copy(alpha = 0.64f),
-                        Color(0xFF151619).copy(alpha = 0.72f),
-                        Color(0xFF111215).copy(alpha = 0.78f),
+                        Color(0xFFFFFDF9).copy(alpha = 0.88f),
+                        Color(0xFFF7F2E9).copy(alpha = 0.90f),
+                        Color(0xFFF2EBE0).copy(alpha = 0.92f),
                     ),
                 ),
                 cornerRadius = cornerR,
             )
 
-            // 3. 顶部 3600K 暖白射灯微弱掠射斜光（克制透明度 <= 0.06）
+            // 3. 顶部自然天光微弱掠射斜光
             val sheenShift = clampedTiltX * w * 0.14f
             drawRoundRect(
                 brush = Brush.linearGradient(
                     colors = listOf(
                         Color.Transparent,
-                        Color(0xFFFFF1DC).copy(alpha = 0.040f + 0.014f * breathPulse),
-                        Color(0xFFDCE3EE).copy(alpha = 0.022f + 0.008f * breathPulse),
+                        Color(0xFFFFFFFF).copy(alpha = 0.26f + 0.08f * breathPulse),
+                        Color(0xFFFFF6DC).copy(alpha = 0.14f + 0.05f * breathPulse),
                         Color.Transparent,
                     ),
                     start = Offset(w * 0.10f + sheenShift, 0f),
@@ -2036,12 +2036,12 @@ private fun MuseumEmptyGalleryWallStage(
                 cornerRadius = cornerR,
             )
 
-            // 4. 顶缘柔暗内槽景深
+            // 4. 顶缘柔和内槽景深
             val insetShadowPx = 10.dp.toPx()
             drawRoundRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF000000).copy(alpha = 0.36f),
+                        Color(0xFF7B6F62).copy(alpha = 0.09f),
                         Color.Transparent,
                     ),
                     startY = 0f,
@@ -2050,14 +2050,14 @@ private fun MuseumEmptyGalleryWallStage(
                 cornerRadius = cornerR,
             )
 
-            // 5. 0.5dp 精密香槟暖金/哑光银建筑边线（呼应顶部 3600K 轨道射灯）
+            // 5. 0.5dp 精密香槟橡木/暖砂建筑边线
             drawRoundRect(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color(0xFFE8D8BE).copy(alpha = 0.48f + 0.14f * breathPulse),
-                        Color(0xFFC8CED8).copy(alpha = 0.36f + 0.10f * breathPulse),
-                        Color(0xFF474A52).copy(alpha = 0.32f),
-                        Color(0xFFD5C7B0).copy(alpha = 0.38f),
+                        Color(0xFFD9C7AE).copy(alpha = 0.78f + 0.14f * breathPulse),
+                        Color(0xFFE7DAC6).copy(alpha = 0.64f + 0.10f * breathPulse),
+                        Color(0xFFCBBBA4).copy(alpha = 0.58f),
+                        Color(0xFFDDCBB4).copy(alpha = 0.70f),
                     ),
                     start = Offset(w * (0.12f + clampedTiltX * 0.10f), 0f),
                     end = Offset(w * (0.90f + clampedTiltX * 0.10f), h),
@@ -2074,7 +2074,7 @@ private fun MuseumEmptyGalleryWallStage(
             )
             val innerR = CornerRadius(3.dp.toPx(), 3.dp.toPx())
             drawRoundRect(
-                color = Color(0xFFE6CFA8).copy(alpha = 0.15f + 0.04f * breathPulse),
+                color = Color(0xFFC8B69E).copy(alpha = 0.36f + 0.08f * breathPulse),
                 topLeft = Offset(matInset, matInset),
                 size = innerSize,
                 cornerRadius = innerR,
@@ -2083,7 +2083,7 @@ private fun MuseumEmptyGalleryWallStage(
 
             val tickLen = 7.dp.toPx()
             val tickStroke = 0.75.dp.toPx()
-            val tickColor = Color(0xFFE6D8C2).copy(alpha = 0.42f + 0.12f * breathPulse)
+            val tickColor = Color(0xFFB59F84).copy(alpha = 0.62f + 0.16f * breathPulse)
             val left = matInset
             val top = matInset
             val right = w - matInset
@@ -2109,7 +2109,7 @@ private fun MuseumEmptyGalleryWallStage(
             val cy = size.height * 0.5f
             val ringR = size.minDimension * 0.36f
             val strokePx = 0.75.dp.toPx()
-            val accentColor = Color(0xFFE6CFA8).copy(alpha = 0.56f + 0.24f * breathPulse)
+            val accentColor = Color(0xFFFF7E6B).copy(alpha = 0.68f + 0.22f * breathPulse)
             drawCircle(
                 color = accentColor,
                 radius = ringR,
@@ -2123,7 +2123,7 @@ private fun MuseumEmptyGalleryWallStage(
             drawLine(accentColor, Offset(cx - gap - arm, cy), Offset(cx - gap, cy), strokeWidth = strokePx, cap = StrokeCap.Round)
             drawLine(accentColor, Offset(cx + gap, cy), Offset(cx + gap + arm, cy), strokeWidth = strokePx, cap = StrokeCap.Round)
             drawCircle(
-                color = Color(0xFFF3F6FD).copy(alpha = 0.65f + 0.30f * breathPulse),
+                color = Color(0xFF1F1D1B).copy(alpha = 0.56f + 0.28f * breathPulse),
                 radius = 1.4.dp.toPx(),
                 center = Offset(cx, cy),
             )
@@ -2180,7 +2180,7 @@ private fun MuseumTopPullHandle(
             }
             val r = size.height * 0.5f
             drawRoundRect(
-                color = Color(0xFF565A66).copy(alpha = if (isEmptyGallery) 0.72f + 0.22f * breathPulse else 0.88f),
+                color = Color(0xFFC7BFB3).copy(alpha = if (isEmptyGallery) 0.78f + 0.18f * breathPulse else 0.90f),
                 cornerRadius = CornerRadius(r, r),
             )
         }

@@ -55,7 +55,7 @@ import kotlin.math.sin
  * 架构与安全保证：
  * - 无任何手账创作（无笔迹、无贴纸、无文字便签）时，直接快速直通 [PhotoStorage] 原图导出，零二次重编码画质损耗；
  * - 有手账创作时，在 [Dispatchers.Default] 离线完成「底图防 OOM 降采样解码 + EXIF 旋正 + 离屏笔迹（含橡皮擦 CLEAR）+ 贴纸/和纸胶带 + 自由排版文字便签」高清等比合成；
- * - 磁盘与系统相册写入严格运行于 [Dispatchers.IO]（`Pictures/无印相机` + `MediaStore IS_PENDING` 原子提交，分享走 `cacheDir/shared_photos/` + `FileProvider`）；
+ * - 磁盘与系统相册写入严格运行于 [Dispatchers.IO]（`Pictures/像诉` + `MediaStore IS_PENDING` 原子提交，分享走 `cacheDir/shared_photos/` + `FileProvider`）；
  * - 全部中间与合成 `Bitmap` 均在 `try / finally` 中确定性回收，严防高分导出 OOM。
  */
 object PaperJournalExporter {
@@ -63,7 +63,7 @@ object PaperJournalExporter {
     private const val MAX_SHARED_JOURNAL_CACHE_FILES: Int = 12
 
     /**
-     * 一键保存手账成品至系统相册（`Pictures/无印相机`）。
+     * 一键保存手账成品至系统相册（`Pictures/像诉`）。
      * 无手账创作时自动走原图零损快速直通导出。
      */
     suspend fun exportToSystemGallery(

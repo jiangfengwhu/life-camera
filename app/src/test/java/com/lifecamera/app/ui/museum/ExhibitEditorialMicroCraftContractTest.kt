@@ -226,7 +226,7 @@ class ExhibitEditorialMicroCraftContractTest {
         val clampedNote = contract.clampEditorialNoteForSpread(overlongNote, maxChars = 120)
         assertTrue("超长随记必须被安全截断至 <= 120 字符", clampedNote.length <= 120)
         assertTrue("截断后应以省略号优雅收尾", clampedNote.endsWith("…"))
-        assertTrue("必须统一为无印相机", clampedNote.startsWith("无印相机"))
+        assertTrue("必须统一为像诉", clampedNote.startsWith("像诉"))
         assertFalse("严禁残留旧品牌名", clampedNote.contains(legacyToken))
     }
 
@@ -329,7 +329,7 @@ class ExhibitEditorialMicroCraftContractTest {
         val legacyBrand = "人生" + "相机"
         assertFalse("ExhibitEditorialMicroCraftContract.kt 严禁残留旧品牌字面量", contractSrc.contains(legacyBrand))
         assertFalse("MuseumExhibitDetailScreen.kt 严禁残留旧品牌字面量", detailSrc.contains(legacyBrand))
-        assertTrue("品牌常量必须为无印相机", contract.BRAND_NAME == "无印相机")
+        assertTrue("品牌常量必须为像诉", contract.BRAND_NAME == "像诉")
         assertFalse("首页画廊严禁渲染 MuseumBrassPlaque", gallerySrc.contains("MuseumBrassPlaque("))
     }
 }

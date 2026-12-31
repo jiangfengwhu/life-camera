@@ -219,15 +219,15 @@ internal fun rememberPhotoNaturalDimensions(photoPath: String?): PhotoNaturalDim
  */
 object ArtworkFrameShadowSpec {
     val ambientAlphaStops: List<Pair<Float, Float>> = listOf(
-        0.00f to 0.34f,
-        0.35f to 0.21f,
-        0.62f to 0.085f,
-        0.82f to 0.018f,
+        0.00f to 0.18f,
+        0.35f to 0.11f,
+        0.62f to 0.045f,
+        0.82f to 0.010f,
         0.94f to 0.0f,
         1.00f to 0.0f,
     )
 
-    val ambientShadowBaseColor: Color = Color(0xFF020204)
+    val ambientShadowBaseColor: Color = Color(0xFF4A423A)
 
     fun buildAmbientColorStops(): Array<Pair<Float, Color>> =
         ambientAlphaStops.map { (pos, alpha) ->
@@ -236,7 +236,8 @@ object ArtworkFrameShadowSpec {
 }
 
 /**
- * 博物馆级实体画框材质变体（胡桃实木 / 哑光黑曜乌木 / 拉丝古铜香槟）。
+ * 博物馆级实体画框材质变体（自然原木白橡 / 奶油烤漆拉丝银 / 柔和陶土香槟）。
+ * 保持枚举名称向后兼容既有持久化数据。
  */
 enum class MuseumFrameStyle(
     val pbrMaterialMode: Float,
@@ -250,33 +251,33 @@ enum class MuseumFrameStyle(
 ) {
     WALNUT(
         pbrMaterialMode = MuseumFramePbrShader.MATERIAL_WALNUT,
-        litFace = Color(0xFF966B4B),
-        midFace = Color(0xFF6B4930),
-        shadeFace = Color(0xFF3E2819),
-        sideWallColor = Color(0xFF26170E),
-        grainTint = Color(0xFF2A190E),
-        miterSeam = Color(0xFF1F1209),
-        ridgeHighlight = Color(0xFFD6B28D),
+        litFace = Color(0xFFDFC19C),
+        midFace = Color(0xFFC49E72),
+        shadeFace = Color(0xFF97744E),
+        sideWallColor = Color(0xFF7D5D3B),
+        grainTint = Color(0xFF8B6944),
+        miterSeam = Color(0xFF6B4F32),
+        ridgeHighlight = Color(0xFFF6E6CF),
     ),
     MATTE_EBONY(
         pbrMaterialMode = MuseumFramePbrShader.MATERIAL_EBONY,
-        litFace = Color(0xFF3B3C42),
-        midFace = Color(0xFF232429),
-        shadeFace = Color(0xFF121317),
-        sideWallColor = Color(0xFF090A0D),
-        grainTint = Color(0xFF0C0D11),
-        miterSeam = Color(0xFF060709),
-        ridgeHighlight = Color(0xFF8C8E98),
+        litFace = Color(0xFFF8F5EF),
+        midFace = Color(0xFFEAE5DC),
+        shadeFace = Color(0xFFCFC8BC),
+        sideWallColor = Color(0xFFB5AEA2),
+        grainTint = Color(0xFFDAD4C9),
+        miterSeam = Color(0xFF9F988C),
+        ridgeHighlight = Color(0xFFFFFFFF),
     ),
     BRUSHED_BRONZE(
         pbrMaterialMode = MuseumFramePbrShader.MATERIAL_BRONZE,
-        litFace = Color(0xFFBAA68A),
-        midFace = Color(0xFF8C7A62),
-        shadeFace = Color(0xFF594C3C),
-        sideWallColor = Color(0xFF352D23),
-        grainTint = Color(0xFF3B3126),
-        miterSeam = Color(0xFF29221A),
-        ridgeHighlight = Color(0xFFEADBC4),
+        litFace = Color(0xFFE8BEA8),
+        midFace = Color(0xFFD39D83),
+        shadeFace = Color(0xFFA9755C),
+        sideWallColor = Color(0xFF8C5D47),
+        grainTint = Color(0xFF9D6B53),
+        miterSeam = Color(0xFF754B38),
+        ridgeHighlight = Color(0xFFFAE2D4),
     ),
 }
 

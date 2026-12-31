@@ -162,16 +162,16 @@ object MuseumFrameWallShadowShader {
             float penumbraAlpha = clamp(penumbraBase * roughnessModFactor * penumbraMaxAlpha, 0.0, 0.42);
 
             // =========================================================================
-            // 三级物理阴影能量合成与纯中性暖炭黑融合（零冷蓝/青灰偏色，自然叠暗微水泥墙面）
+            // 三级物理阴影能量合成与轻盈暖灰自然融合（适配暖奶油微水泥展墙，绝不发黑发脏）
             // =========================================================================
-            float3 neutralBase = clamp(uCoolShadowColor, float3(0.002), float3(0.025));
-            float3 aoColor = neutralBase * float3(0.52, 0.50, 0.48);
-            float3 umbraColor = neutralBase * float3(0.76, 0.73, 0.70);
-            float3 penumbraColor = neutralBase * float3(0.92, 0.88, 0.84);
+            float3 neutralBase = clamp(uCoolShadowColor, float3(0.02), float3(0.28));
+            float3 aoColor = neutralBase * float3(0.72, 0.68, 0.64);
+            float3 umbraColor = neutralBase * float3(0.88, 0.84, 0.80);
+            float3 penumbraColor = neutralBase * float3(1.00, 0.96, 0.92);
 
             // 物理透射叠加（1 - (1-a1)(1-a2)(1-a3)），避免简单相加导致死黑断层
             float combinedAlpha = 1.0 - (1.0 - contactAoAlpha) * (1.0 - umbraAlpha) * (1.0 - penumbraAlpha);
-            combinedAlpha = clamp(combinedAlpha * edgeFade, 0.0, 0.90);
+            combinedAlpha = clamp(combinedAlpha * edgeFade, 0.0, 0.56);
             if (combinedAlpha < 0.0015) {
                 return half4(0.0, 0.0, 0.0, 0.0);
             }
@@ -183,11 +183,11 @@ object MuseumFrameWallShadowShader {
                 penumbraColor * penumbraAlpha
             ) / weightSum;
 
-            // 标准 0.018 TPDF（三角形概率密度分布）OLED 暗部防色带抖动
+            // 标准 0.018 TPDF（三角形概率密度分布）防色带抖动
             float tpdfA = hash21(floor(fragCoord) + float2(13.0, 41.0));
             float tpdfB = hash21(floor(fragCoord) + float2(67.0, 19.0));
             float dither = (tpdfA - tpdfB) * (0.018 * 0.25);
-            float ditheredAlpha = clamp(combinedAlpha + dither * smoothstep(0.0, 0.12, combinedAlpha), 0.0, 0.90);
+            float ditheredAlpha = clamp(combinedAlpha + dither * smoothstep(0.0, 0.12, combinedAlpha), 0.0, 0.56);
             shadowRgb = clamp(shadowRgb + float3(dither * 0.35), 0.0, 1.0);
 
             // 严格 Premultiplied Alpha 输出

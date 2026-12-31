@@ -2,7 +2,7 @@ package com.lifecamera.app.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -45,13 +45,65 @@ object LifeFonts {
 }
 
 /**
- * 劳斯莱斯星空顶（Rolls-Royce Starlight Headliner）旗舰纯黑暗色色板：
- * - 极深纯黑 / 黑曜石基底（#010102 → #040407）与克制炭黑玻璃面板（#0B0B0F / #101116）
- * - 高对比度清晰星光文字（主标题星光白 #F6F7FB，次级银灰 #A5AEBE）
- * - 点缀活力电光珊瑚橙（#FF6B3D）与星光薄荷青（#4BE3C1），与朱红 Pico Cam 及黑曜石专业相机天然融合
+ * 「像诉」轻盈明快暖奶油 · 韩系精致（Seongsu / Hannam）设计色板：
+ * - 基底：暖奶油微水泥（#FAF7F2）、纯奶油纸白（#FFFDF9）、半透明亚克力白（rgba(255,253,249,0.86)）
+ * - 元气点缀：奶黄（#FFE066）、柔和珊瑚橘（#FF7E6B）、克莱因/晴空蓝（#4A8CFF）、薄荷绿（#5CE1B8）、拉丝银（#E5E7EB）
+ * - 墨水与边界：暖石墨深灰主墨（#1F1D1B）、温柔暖灰次墨（#6E6862）、浅奶油细线（#EAE3D7）
+ */
+object XiangsuChicPalette {
+    // 暖奶油基底体系
+    val WarmCreamWall = Color(0xFFFAF7F2)
+    val WarmCreamMid = Color(0xFFF6F1E7)
+    val PureCream = Color(0xFFFFFDF9)
+    val SoftButterCream = Color(0xFFF8F3EA)
+    val FrostedAcrylicWhite = Color(0xDBFFFDF9) // rgba(255, 253, 249, 0.86)
+    val FrostedAcrylicElevated = Color(0xECFFFDF9) // rgba(255, 253, 249, 0.925)
+    val FrostedAcrylicCard = Color(0xF5FFFDF9)
+
+    // 柔和轮廓与分界
+    val CreamHairline = Color(0xFFEAE3D7)
+    val CreamBorder = Color(0xFFE3DACB)
+    val WarmSandRecess = Color(0xFFF1EAE0)
+
+    // 暖石墨墨水与高可读文字
+    val WarmGraphite = Color(0xFF1F1D1B)
+    val WarmGraphiteBody = Color(0xFF3E3A36)
+    val WarmGraphiteMuted = Color(0xFF6E6862)
+    val WarmGraphiteSubtle = Color(0xFF9A9289)
+
+    // 韩系多巴胺元气点缀色
+    val ButterYellow = Color(0xFFFFE066)
+    val ButterYellowSoft = Color(0xFFFFF6CC)
+    val ButterYellowDeep = Color(0xFFE5B82A)
+
+    val SoftCoral = Color(0xFFFF7E6B)
+    val SoftCoralDeep = Color(0xFFE8604C)
+    val SoftCoralSoft = Color(0xFFFFEAE6)
+
+    val SkyKleinBlue = Color(0xFF4A8CFF)
+    val SkyKleinBlueDeep = Color(0xFF2D6FE6)
+    val SkyKleinBlueSoft = Color(0xFFE8F1FF)
+
+    val MintFresh = Color(0xFF5CE1B8)
+    val MintFreshDeep = Color(0xFF2AB88D)
+    val MintFreshSoft = Color(0xFFE4FAF2)
+
+    // 精工硬件金属（拉丝银 / 奶油阳极铝）
+    val BrushedSilver = Color(0xFFE5E7EB)
+    val BrushedSilverBright = Color(0xFFF4F5F7)
+    val BrushedSilverMid = Color(0xFFD5D8DF)
+    val BrushedSilverDark = Color(0xFFB8BDC7)
+    val CreamAnodizedChassis = Color(0xFFF6F2EA)
+
+    // 轻盈暖灰空气感阴影基色
+    val AiryWarmShadow = Color(0xFF685E54)
+}
+
+/**
+ * 兼容旧引用槽位的全仓色板（保留原有常量名，底色与点缀保持平滑兼容）。
  */
 object LifeColors {
-    // 劳斯莱斯星空顶核心纯黑 / 黑曜石暗色体系
+    // 兼容旧星空/暗色语义槽位
     val StarlightVoid = Color(0xFF010102)
     val StarlightMidnight = Color(0xFF040407)
     val StarlightSurface = Color(0xFF0B0B0F)
@@ -63,112 +115,120 @@ object LifeColors {
     val StarlightBody = Color(0xFFD6DAE2)
     val StarlightSilver = Color(0xFFA5AEBE)
     val StarlightMuted = ContrastTypographyContract.GalleryTextMuted
-    val StarlightCoral = Color(0xFFFF6B3D)
-    val StarlightMint = Color(0xFF4BE3C1)
+    val StarlightCoral = XiangsuChicPalette.SoftCoral
+    val StarlightMint = XiangsuChicPalette.MintFresh
     val StarlightWarmStar = Color(0xFFFFF9EE)
     val StarlightIceBlue = Color(0xFFEEF4FF)
-    val StarlightChampagne = Color(0xFFF6DFB0)
+    val StarlightChampagne = XiangsuChicPalette.ButterYellow
 
     // 保留旧语义槽位以保持全仓组件兼容
-    val StudioSunCream = Color(0xFFFFF5E6)
-    val StudioWarmApricot = Color(0xFFFBEAD2)
-    val StudioWarmHoney = Color(0xFFF2D8B5)
-    val CeramicShell = StarlightSurface
-    val MuseumTrayStone = StarlightMidnight
-    val MuseumWellBoard = StarlightVoid
-    val PorcelainWhite = StarlightVoid
-    val WarmLinen = StarlightMidnight
-    val PureGalleryWhite = StarlightSurface
-    val StoneHairline = StarlightBorder
-    val DockHairline = StarlightHairline
-    val TrayRecess = StarlightVoid
+    val StudioSunCream = XiangsuChicPalette.WarmCreamWall
+    val StudioWarmApricot = XiangsuChicPalette.WarmCreamMid
+    val StudioWarmHoney = XiangsuChicPalette.ButterYellowSoft
+    val CeramicShell = XiangsuChicPalette.PureCream
+    val MuseumTrayStone = XiangsuChicPalette.WarmCreamMid
+    val MuseumWellBoard = XiangsuChicPalette.WarmCreamWall
+    val PorcelainWhite = XiangsuChicPalette.PureCream
+    val WarmLinen = XiangsuChicPalette.WarmCreamMid
+    val PureGalleryWhite = XiangsuChicPalette.PureCream
+    val StoneHairline = XiangsuChicPalette.CreamBorder
+    val DockHairline = XiangsuChicPalette.CreamHairline
+    val TrayRecess = XiangsuChicPalette.WarmSandRecess
 
-    // 精密 CNC 硬件与暗色光学材质
-    val IvoryChassis = Color(0xFFF6F4EE)
-    val AnodizedSilverLight = Color(0xFFF4F2ED)
-    val MatteAluminum = Color(0xFFE2DFD8)
-    val AluminumRing = Color(0xFFE8E5DE)
-    val HardwareBorder = StarlightBorder
+    // 精密 CNC 硬件与浅色光学材质
+    val IvoryChassis = XiangsuChicPalette.CreamAnodizedChassis
+    val AnodizedSilverLight = XiangsuChicPalette.BrushedSilverBright
+    val MatteAluminum = XiangsuChicPalette.BrushedSilver
+    val AluminumRing = XiangsuChicPalette.BrushedSilverMid
+    val HardwareBorder = XiangsuChicPalette.CreamBorder
     val OpticalBlack = Color(0xFF141517)
-    val InkCharcoal = StarlightWhite
+    val InkCharcoal = XiangsuChicPalette.WarmGraphite
     val DarkKeycap = Color(0xFF1E2434)
-    val InkMuted = StarlightSilver
-    val WarmShadow = Color(0xFF02040A)
+    val InkMuted = XiangsuChicPalette.WarmGraphiteMuted
+    val WarmShadow = XiangsuChicPalette.AiryWarmShadow
 
     // 多巴胺高定实体器物色
-    val ElectricOrange = Color(0xFFFF6B3D)
-    val ElectricOrangeDeep = Color(0xFFE04819)
-    val ElectricOrangeWall = Color(0xFFB62D04)
-    val ElectricOrangeSoft = Color(0xFF2B1815)
+    val ElectricOrange = XiangsuChicPalette.SoftCoral
+    val ElectricOrangeDeep = XiangsuChicPalette.SoftCoralDeep
+    val ElectricOrangeWall = Color(0xFFC94632)
+    val ElectricOrangeSoft = XiangsuChicPalette.SoftCoralSoft
 
-    val KleinBlue = Color(0xFF2563EB)
-    val KleinBlueDeep = Color(0xFF1D4ED8)
-    val KleinBlueSoft = Color(0xFF14213D)
+    val KleinBlue = XiangsuChicPalette.SkyKleinBlue
+    val KleinBlueDeep = XiangsuChicPalette.SkyKleinBlueDeep
+    val KleinBlueSoft = XiangsuChicPalette.SkyKleinBlueSoft
 
-    val SunflowerYellow = Color(0xFFFFB703)
-    val SunflowerBright = Color(0xFFFFD166)
-    val SunflowerDeep = Color(0xFFD98A00)
-    val SunflowerWall = Color(0xFFC67A00)
-    val TangerineWheel = Color(0xFFE69517)
+    val SunflowerYellow = XiangsuChicPalette.ButterYellow
+    val SunflowerBright = Color(0xFFFFEA8A)
+    val SunflowerDeep = XiangsuChicPalette.ButterYellowDeep
+    val SunflowerWall = Color(0xFFCBA01E)
+    val TangerineWheel = Color(0xFFF09D38)
 
     // 薄荷绿陶瓷键帽色
-    val MintKeycapTop = Color(0xFF10B981)
-    val MintKeycapHighlight = Color(0xFF34D399)
-    val MintKeycapWall = Color(0xFF067A54)
+    val MintKeycapTop = XiangsuChicPalette.MintFresh
+    val MintKeycapHighlight = Color(0xFF7BEBC9)
+    val MintKeycapWall = XiangsuChicPalette.MintFreshDeep
 
     // 棉纸相纸材质
-    val CottonPaper = Color(0xFFFFFEFB)
-    val CottonPaperEdge = Color(0xFFE7E2D8)
+    val CottonPaper = XiangsuChicPalette.PureCream
+    val CottonPaperEdge = XiangsuChicPalette.CreamHairline
 
     // 兼容语义色槽
-    val StudioCream = StarlightVoid
-    val SunlitIvory = StarlightMidnight
-    val AlmondWood = StarlightElevated
-    val PeachGlow = Color(0xFF1E1A22)
-    val AnodizedCream = StarlightSurface
-    val InkNavy = StarlightWhite
+    val StudioCream = XiangsuChicPalette.WarmCreamWall
+    val SunlitIvory = XiangsuChicPalette.PureCream
+    val AlmondWood = XiangsuChicPalette.WarmCreamMid
+    val PeachGlow = XiangsuChicPalette.SoftCoralSoft
+    val AnodizedCream = XiangsuChicPalette.CreamAnodizedChassis
+    val InkNavy = XiangsuChicPalette.WarmGraphite
 
-    val MintEmerald = Color(0xFF10B981)
-    val MintJade = StarlightMint
-    val MintLight = Color(0xFF4BE3C1)
-    val MintSoft = Color(0xFF112627)
-    val CoralCandy = Color(0xFFFF6B8B)
-    val CoralSoft = Color(0xFF2A1822)
+    val MintEmerald = XiangsuChicPalette.MintFreshDeep
+    val MintJade = XiangsuChicPalette.MintFresh
+    val MintLight = Color(0xFF7BEBC9)
+    val MintSoft = XiangsuChicPalette.MintFreshSoft
+    val CoralCandy = XiangsuChicPalette.SoftCoral
+    val CoralSoft = XiangsuChicPalette.SoftCoralSoft
 
-    val WalnutDeep = StarlightVoid
-    val WalnutMid = StarlightMidnight
-    val WalnutWarm = StarlightSurface
+    val WalnutDeep = XiangsuChicPalette.WarmCreamWall
+    val WalnutMid = XiangsuChicPalette.WarmCreamMid
+    val WalnutWarm = XiangsuChicPalette.PureCream
 
-    val BrassBright = SunflowerBright
-    val BrassMid = SunflowerYellow
-    val BrassDark = StarlightWhite
+    val BrassBright = XiangsuChicPalette.ButterYellow
+    val BrassMid = XiangsuChicPalette.ButterYellowDeep
+    val BrassDark = XiangsuChicPalette.WarmGraphite
 
-    val ObsidianChassis = StarlightSurface
-    val GunmetalSurface = StarlightElevated
+    val ObsidianChassis = XiangsuChicPalette.CreamAnodizedChassis
+    val GunmetalSurface = XiangsuChicPalette.BrushedSilver
     val AmberWheel = TangerineWheel
     val AmberWheelDark = Color(0xFFC2780A)
 
-    val VelvetDeep = StarlightVoid
-    val VelvetRecess = StarlightMidnight
-    val DarkroomRed = ElectricOrange
+    val VelvetDeep = XiangsuChicPalette.WarmCreamWall
+    val VelvetRecess = XiangsuChicPalette.WarmCreamMid
+    val DarkroomRed = XiangsuChicPalette.SoftCoral
 
-    val WarmIvory = StarlightWhite
-    val WarmIvoryMuted = StarlightSilver
+    val WarmIvory = XiangsuChicPalette.PureCream
+    val WarmIvoryMuted = XiangsuChicPalette.WarmGraphiteMuted
 }
 
-private val LifeStarlightColorScheme = darkColorScheme(
-    primary = LifeColors.StarlightCoral,
+private val XiangsuCreamLightColorScheme = lightColorScheme(
+    primary = XiangsuChicPalette.SoftCoral,
     onPrimary = Color.White,
-    secondary = LifeColors.StarlightMint,
-    onSecondary = LifeColors.StarlightVoid,
-    tertiary = LifeColors.StarlightChampagne,
-    onTertiary = LifeColors.StarlightVoid,
-    background = LifeColors.StarlightVoid,
-    onBackground = LifeColors.StarlightWhite,
-    surface = LifeColors.StarlightSurface,
-    onSurface = LifeColors.StarlightWhite,
-    surfaceVariant = LifeColors.StarlightMidnight,
-    onSurfaceVariant = LifeColors.StarlightSilver,
+    primaryContainer = XiangsuChicPalette.SoftCoralSoft,
+    onPrimaryContainer = XiangsuChicPalette.WarmGraphite,
+    secondary = XiangsuChicPalette.SkyKleinBlue,
+    onSecondary = Color.White,
+    secondaryContainer = XiangsuChicPalette.SkyKleinBlueSoft,
+    onSecondaryContainer = XiangsuChicPalette.WarmGraphite,
+    tertiary = XiangsuChicPalette.ButterYellow,
+    onTertiary = XiangsuChicPalette.WarmGraphite,
+    tertiaryContainer = XiangsuChicPalette.ButterYellowSoft,
+    onTertiaryContainer = XiangsuChicPalette.WarmGraphite,
+    background = XiangsuChicPalette.WarmCreamWall,
+    onBackground = XiangsuChicPalette.WarmGraphite,
+    surface = XiangsuChicPalette.PureCream,
+    onSurface = XiangsuChicPalette.WarmGraphite,
+    surfaceVariant = XiangsuChicPalette.WarmCreamMid,
+    onSurfaceVariant = XiangsuChicPalette.WarmGraphiteMuted,
+    outline = XiangsuChicPalette.CreamBorder,
+    outlineVariant = XiangsuChicPalette.CreamHairline,
 )
 
 val LifeCameraTypography = Typography(
@@ -219,7 +279,7 @@ val LifeCameraTypography = Typography(
 @Composable
 fun LifeCameraTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = LifeStarlightColorScheme,
+        colorScheme = XiangsuCreamLightColorScheme,
         typography = LifeCameraTypography,
         content = content,
     )

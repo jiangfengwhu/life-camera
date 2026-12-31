@@ -306,16 +306,16 @@ object MicroCementWallTextureCacheContract {
         val focusSpread = focusSpreadScale.coerceIn(0.88f, 1.22f)
         val bumpScale = 3.45f * roughnessGain
 
-        // 深炭灰微水泥哑光基底色（#141517 ~ #222428）与 3600K 博物馆轨道射灯
-        val cornerR = 0.0784f
-        val cornerG = 0.0824f
-        val cornerB = 0.0902f
-        val midR = 0.0960f
-        val midG = 0.1008f
-        val midB = 0.1110f
-        val litR = 0.1333f
-        val litG = 0.1412f
-        val litB = 0.1569f
+        // 暖奶油灰泥微水泥哑光基底色（#F2ECE2 ~ #FAF7F2 ~ #FFFDF9）与柔和自然天光
+        val cornerR = 0.9451f
+        val cornerG = 0.9216f
+        val cornerB = 0.8824f
+        val midR = 0.9647f
+        val midG = 0.9451f
+        val midB = 0.9059f
+        val litR = 0.9922f
+        val litG = 0.9804f
+        val litB = 0.9569f
 
         val lampU = 0.50f
         val lampV = -0.06f
@@ -329,12 +329,12 @@ object MicroCementWallTextureCacheContract {
         for (y in rowStart until rowEnd) {
             val uvY = (y + 0.5f) * invH
             val dy = max(uvY - lampV, 0.02f)
-            val coneHalfW = max((0.21f + dy * 0.43f) * focusSpread, 0.05f)
-            val widePenumbraW = max((0.35f + dy * 0.66f) * focusSpread, 0.08f)
+            val coneHalfW = max((0.26f + dy * 0.48f) * focusSpread, 0.05f)
+            val widePenumbraW = max((0.42f + dy * 0.72f) * focusSpread, 0.08f)
             val verticalFalloff =
-                smoothstep(-0.04f, 0.14f, uvY) * (1.0f - smoothstep(0.54f, 1.04f, uvY) * 0.80f)
-            val focusDy = (uvY - focusY) / 0.36f
-            val airDy = (uvY - 0.09f) * 1.55f
+                smoothstep(-0.04f, 0.14f, uvY) * (1.0f - smoothstep(0.58f, 1.06f, uvY) * 0.65f)
+            val focusDy = (uvY - focusY) / 0.40f
+            val airDy = (uvY - 0.09f) * 1.45f
             val vigDy = (uvY - 0.46f) * 1.04f
             val yUp = if (y > 0) y - 1 else 0
             val yDown = if (y < lastY) y + 1 else lastY
@@ -370,14 +370,14 @@ object MicroCementWallTextureCacheContract {
                 val pitDepth = pitMap[idx]
                 val mineralX = gritMap[idx]
 
-                // 稀疏浅色石英微骨料点
+                // 稀疏亮奶油石英微骨料点
                 val quartzNoise = hash21(floor(x * 0.36f) + 41.2f, floor(fy * 0.36f) + 83.6f)
                 val quartzSpeck = smoothstep(0.968f, 0.996f, quartzNoise)
 
-                // 局部凹腔遮蔽（Cavity AO）与空间变化粗糙度（0.76..0.95）
-                val grooveConcavity = (-laplacian * 11.5f).coerceIn(0f, 1f)
-                val cavityAo = (1f - pitDepth * 0.28f - grooveConcavity * 0.30f - (1f - mineralX) * 0.14f)
-                    .coerceIn(0.46f, 1f)
+                // 浅色奶油灰泥轻盈凹腔遮蔽（Cavity AO，绝不发脏发灰）与空间变化粗糙度（0.76..0.95）
+                val grooveConcavity = (-laplacian * 9.0f).coerceIn(0f, 1f)
+                val cavityAo = (1f - pitDepth * 0.065f - grooveConcavity * 0.075f - (1f - mineralX) * 0.032f)
+                    .coerceIn(0.86f, 1f)
                 val burnishedHigh = smoothstep(0.48f, 0.84f, plasterX) *
                     (1f - pitDepth) *
                     smoothstep(0.35f, 0.80f, mineralX)
@@ -387,33 +387,33 @@ object MicroCementWallTextureCacheContract {
                         grooveConcavity * 0.06f
                     ).coerceIn(0.76f, 0.95f)
 
-                // 深炭灰微水泥哑光基底色 + 手工批刀色斑 + 矿砂明暗 + 石英微骨料
+                // 暖奶油灰泥哑光基底色 + 手工批刀云纹 + 柔和矿砂质感 + 亮奶油微骨料
                 val plasterMottle = (plasterX * 0.76f + (hC - 0.18f) * 0.46f).coerceIn(0f, 1f)
                 val mottleT = smoothstep(0.18f, 0.84f, plasterMottle)
-                val gritContrast = (mineralX - 0.5f) * (0.044f * roughnessGain)
-                val pitShade = mix(1f, 0.85f, pitDepth)
-                val qMix = quartzSpeck * 0.30f
+                val gritContrast = (mineralX - 0.5f) * (0.020f * roughnessGain)
+                val pitShade = mix(1f, 0.972f, pitDepth)
+                val qMix = quartzSpeck * 0.22f
 
-                var albR = mix(mix(cornerR, litR, mottleT), midR, 0.14f) + gritContrast
-                var albG = mix(mix(cornerG, litG, mottleT), midG, 0.14f) + gritContrast
-                var albB = mix(mix(cornerB, litB, mottleT), midB, 0.14f) + gritContrast
-                albR = mix(albR, 0.188f, qMix) * pitShade
-                albG = mix(albG, 0.194f, qMix) * pitShade
-                albB = mix(albB, 0.208f, qMix) * pitShade
+                var albR = mix(mix(cornerR, litR, mottleT), midR, 0.26f) + gritContrast
+                var albG = mix(mix(cornerG, litG, mottleT), midG, 0.26f) + gritContrast
+                var albB = mix(mix(cornerB, litB, mottleT), midB, 0.26f) + gritContrast
+                albR = mix(albR, 0.998f, qMix) * pitShade
+                albG = mix(albG, 0.994f, qMix) * pitShade
+                albB = mix(albB, 0.986f, qMix) * pitShade
 
-                // 顶部 3600K 轨道射灯椭圆洗墙光锥 + 3D 掠射入射光向量 L
+                // 顶部柔和自然天光椭圆漫射 + 3D 掠射入射光向量 L
                 val uvX = (x + 0.5f) * invW
                 val dx = abs(uvX - lampU)
                 val innerRatio = dx / coneHalfW
                 val outerRatio = dx / widePenumbraW
                 val innerWash = exp(-(innerRatio * innerRatio).toDouble()).toFloat()
-                val outerWash = exp(-(outerRatio.toDouble().pow(1.75))).toFloat() * 0.46f
-                val trackCone = ((innerWash * 0.76f + outerWash * 0.42f) * verticalFalloff).coerceIn(0f, 1f)
+                val outerWash = exp(-(outerRatio.toDouble().pow(1.75))).toFloat() * 0.52f
+                val trackCone = ((innerWash * 0.72f + outerWash * 0.46f) * verticalFalloff).coerceIn(0f, 1f)
 
-                val focusDx = (uvX - 0.50f) / (0.42f * focusSpread)
-                val focusPool = exp(-((focusDx * focusDx + focusDy * focusDy) * 1.48f).toDouble()).toFloat()
-                val airDx = (uvX - 0.50f) * 1.22f
-                val topAirDiffusion = exp(-((airDx * airDx + airDy * airDy) * 2.35f).toDouble()).toFloat() * 0.14f
+                val focusDx = (uvX - 0.50f) / (0.46f * focusSpread)
+                val focusPool = exp(-((focusDx * focusDx + focusDy * focusDy) * 1.32f).toDouble()).toFloat()
+                val airDx = (uvX - 0.50f) * 1.15f
+                val topAirDiffusion = exp(-((airDx * airDx + airDy * airDy) * 2.05f).toDouble()).toFloat() * 0.20f
 
                 val lVecX = lightPosX - (uvX - 0.5f) * aspect
                 val lVecY = lightPosY - uvY
@@ -443,44 +443,44 @@ object MicroCementWallTextureCacheContract {
                 val onT = if (onS >= 0f) max(nDotL, nDotV) else 1f
                 val orenNayar = nDotL * (onA + onB * onS / max(onT, 0.001f))
 
-                // 掠射光颗粒立体咬合（向光顶面微暖光 + 背光底面微自阴影）
+                // 柔和自然天光掠射颗粒立体感（暖白亮面 + 极轻暖灰微影）
                 val grazingDelta = (nDotL - flatNdotL) / max(flatNdotL, 0.18f)
-                val microLitCrest = grazingDelta.coerceIn(0f, 1.25f)
+                val microLitCrest = grazingDelta.coerceIn(0f, 1.10f)
                 val microSelfShadow = (-grazingDelta).coerceIn(0f, 1f)
-                val grainShadowFactor = 1f - microSelfShadow * (0.42f * roughnessGain)
+                val grainShadowFactor = 1f - microSelfShadow * (0.10f * roughnessGain)
 
-                // 批刀抹平高点极克制干性矿石微光
+                // 批刀抹平高点极轻柔干性灰泥微光
                 val specExp = mix(7f, 18f, (0.95f - roughness) / 0.19f)
                 val dryMineralSheen =
                     max(nDotH, 0.0001f).toDouble().pow(specExp.toDouble()).toFloat() *
-                        (0.014f + 0.022f * burnishedHigh) *
-                        (1f - pitDepth * 0.75f) *
+                        (0.008f + 0.014f * burnishedHigh) *
+                        (1f - pitDepth * 0.65f) *
                         (0.65f + 0.35f * mineralX)
 
-                val spotlightEnergy = ((trackCone * 0.72f + focusPool * 0.44f + topAirDiffusion) * spotGain)
-                    .coerceIn(0f, 1.18f)
+                val spotlightEnergy = ((trackCone * 0.68f + focusPool * 0.46f + topAirDiffusion) * spotGain)
+                    .coerceIn(0f, 1.15f)
 
-                val vigDx = (uvX - 0.50f) * 1.12f
+                val vigDx = (uvX - 0.50f) * 1.10f
                 val vigLen = sqrt(vigDx * vigDx + vigDy * vigDy)
-                val cornerVignette = 1f - smoothstep(0.44f, 1.18f, vigLen) * 0.32f
-                val ambientTerm = 0.72f * cornerVignette * cavityAo
-                val directDiffuse = spotlightEnergy * (0.28f + 1.05f * orenNayar) * cavityAo * grainShadowFactor
-                val energyFactor = ambientTerm + directDiffuse * 0.78f
+                val cornerVignette = 1f - smoothstep(0.52f, 1.26f, vigLen) * 0.048f
+                val ambientTerm = 0.948f * cornerVignette * cavityAo
+                val directDiffuse = spotlightEnergy * (0.036f + 0.062f * orenNayar) * cavityAo * grainShadowFactor
+                val energyFactor = (ambientTerm + directDiffuse).coerceIn(0.88f, 1.03f)
 
                 val grazingHighlight = spotlightEnergy * (
-                    0.024f * orenNayar +
-                        0.056f * microLitCrest * (0.55f + 0.45f * mineralX) +
+                    0.010f * orenNayar +
+                        0.020f * microLitCrest * (0.55f + 0.45f * mineralX) +
                         dryMineralSheen
                     ) * cavityAo
 
-                // 0.018 TPDF OLED 暗部防色带抖动
+                // 0.018 TPDF 防色带抖动
                 val tpdfA = hash21(x + 19f, fy + 37f)
                 val tpdfB = hash21(x + 71f, fy + 23f)
                 val dither = (tpdfA - tpdfB) * (0.018f * 0.25f)
 
                 val outR = (albR * energyFactor + 1.000f * grazingHighlight + dither).coerceIn(0f, 1f)
-                val outG = (albG * energyFactor + 0.942f * grazingHighlight + dither).coerceIn(0f, 1f)
-                val outB = (albB * energyFactor + 0.858f * grazingHighlight + dither).coerceIn(0f, 1f)
+                val outG = (albG * energyFactor + 0.986f * grazingHighlight + dither).coerceIn(0f, 1f)
+                val outB = (albB * energyFactor + 0.954f * grazingHighlight + dither).coerceIn(0f, 1f)
 
                 val rInt = (outR * 255f + 0.5f).toInt().coerceIn(0, 255)
                 val gInt = (outG * 255f + 0.5f).toInt().coerceIn(0, 255)

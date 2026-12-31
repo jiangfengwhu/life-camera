@@ -129,11 +129,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+            ),
         )
-        // 锁定纯黑星空画廊深色系统栏外观，彻底免疫系统浅色/深色主题切换与三键导航栏半透明灰白条
-        val barAppearance = EdgeToEdgeInsetsContract.resolveSystemBarAppearance(isDarkGallerySurface = true)
+        // 锁定「像诉」暖奶油美术馆浅色系统栏外观（深炭灰图标 + 透明栏），免疫三键导航栏灰白遮罩
+        val barAppearance = EdgeToEdgeInsetsContract.resolveSystemBarAppearance(isDarkGallerySurface = false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = barAppearance.isNavigationBarContrastEnforced
         }

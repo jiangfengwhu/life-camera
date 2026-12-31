@@ -72,11 +72,11 @@ object GalleryNavigationRhythmContract {
     /** 窗口两端哨兵边缘点收敛不透明度。 */
     const val SENTINEL_EDGE_DOT_ALPHA: Float = 0.28f
 
-    /** 活跃展品极克制暖象牙色（`#F4EFE6`）。 */
-    const val WARM_IVORY_PILL_ARGB: Int = 0xFFF4EFE6.toInt()
+    /** 活跃展品暖石墨细胶囊色（`#2B2825`，在暖奶油展墙上高对比度且极克制）。 */
+    const val WARM_IVORY_PILL_ARGB: Int = 0xFF2B2825.toInt()
 
-    /** 非活跃微圆点柔光暖灰白（`#DAD5CC`）。 */
-    const val INACTIVE_DOT_ARGB: Int = 0xFFDAD5CC.toInt()
+    /** 非活跃微圆点柔暖砂灰（`#C8BFB2`）。 */
+    const val INACTIVE_DOT_ARGB: Int = 0xFFC8BFB2.toInt()
 
     /** 触发一键回溯最新展品的最小浏览索引（`>= 2`，即第 3 张及以后）。 */
     const val QUICK_RETURN_MIN_INDEX: Int = 2

@@ -2922,48 +2922,48 @@ internal fun OpticalFocusReticle(
 }
 
 /**
- * (Not Boring) Camera 实测像素色板（9×16 规范）。
+ * 「像诉」专业形态（Pro）银白/奶油微喷砂 CNC 金属机身与活力高对比刻度色板。
  */
 internal object ProPalette {
-    val ObsidianBody = Color(0xFF101114)
-    val CncWellDeep = Color(0xFF020003)
-    val CncWellShadow = Color(0xFF050004)
+    val ObsidianBody = Color(0xFFF3EFE8)
+    val CncWellDeep = Color(0xFFE5DFD5)
+    val CncWellShadow = Color(0xFFD6CFC4)
 
-    val GraphiteBase = Color(0xFF49464A)
-    val GraphiteTop = Color(0xFF4F4C50)
-    val TopIconLight = Color(0xFFECE9ED)
-    val ModeLetterLight = Color(0xFFEAE7EB)
+    val GraphiteBase = Color(0xFFDDD8CF)
+    val GraphiteTop = Color(0xFFECE8E0)
+    val TopIconLight = Color(0xFF2B2825)
+    val ModeLetterLight = Color(0xFF2B2825)
 
-    val LutWellDark = Color(0xFF020005)
-    val LutRidgeMid = Color(0xFF4C0FA9)
-    val LutRidgeBright = Color(0xFF6816C4)
-    val LutValleyDeep = Color(0xFF160066)
-    val LutValleyMid = Color(0xFF280086)
-    val LutEdgeDark = Color(0xFF200084)
+    val LutWellDark = Color(0xFFE4DED4)
+    val LutRidgeMid = Color(0xFF4A8CFF)
+    val LutRidgeBright = Color(0xFF6DA4FF)
+    val LutValleyDeep = Color(0xFF2B5FC4)
+    val LutValleyMid = Color(0xFF3A73DE)
+    val LutEdgeDark = Color(0xFF2550A6)
 
-    val FlashTrackOff = Color(0xFF0B090D)
-    val FlashFlameGlow = Color(0xFFFF4916)
-    val FlashFlameWall = Color(0xFFFF4603)
-    val FlashFlameHighlight = Color(0xFFFFD8BA)
-    val KnobMatteDark = Color(0xFF3D3A3E)
+    val FlashTrackOff = Color(0xFFE2DCD2)
+    val FlashFlameGlow = Color(0xFFFF7E6B)
+    val FlashFlameWall = Color(0xFFFF6652)
+    val FlashFlameHighlight = Color(0xFFFFE5D9)
+    val KnobMatteDark = Color(0xFFD4CFC7)
 
-    val GridLine = Color(0xFF5E5B5F)
-    val AmberGoldHud = Color(0xFFFCAF03)
-    val CoralFocusRing = Color(0xFFF86E75)
+    val GridLine = Color(0xFF8C857C)
+    val AmberGoldHud = Color(0xFFFFE066)
+    val CoralFocusRing = Color(0xFFFF7E6B)
 
-    val ZoomSlotBg = Color(0xFF1A171B)
-    val ZoomDotLight = Color(0xFFB5B2B6)
+    val ZoomSlotBg = Color(0xFFEAE4DA)
+    val ZoomDotLight = Color(0xFF6B655D)
 
-    val CeramicHighlight = Color(0xFFF9F3F8)
-    val CeramicMain = Color(0xFFE7E4E8)
-    val CeramicBottom = Color(0xFFDAD7DB)
-    val CeramicCrosshair = Color(0xFF4B484C)
+    val CeramicHighlight = Color(0xFFFFFDF9)
+    val CeramicMain = Color(0xFFF7F4EE)
+    val CeramicBottom = Color(0xFFEAE5DC)
+    val CeramicCrosshair = Color(0xFF2B2825)
 
-    val AmberWellDark = Color(0xFF040001)
-    val AmberRidgeBright = Color(0xFFFFBA03)
-    val AmberMid = Color(0xFFFEB402)
-    val AmberValley = Color(0xFFC44D00)
-    val AmberAmbientGlow = Color(0x47FF8E0A) // rgba(255, 142, 10, 0.28)
+    val AmberWellDark = Color(0xFFE5DFD5)
+    val AmberRidgeBright = Color(0xFFFFE066)
+    val AmberMid = Color(0xFFFFD23F)
+    val AmberValley = Color(0xFFE0A42E)
+    val AmberAmbientGlow = Color(0x47FFE066) // 柔和奶油黄反射晕染
 }
 
 /**

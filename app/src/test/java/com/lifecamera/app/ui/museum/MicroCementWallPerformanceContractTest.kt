@@ -133,11 +133,11 @@ class MicroCementWallPerformanceContractTest {
         val topCenterMean = (topCenterLumaSum / topCenterCount).toFloat()
         val bottomCornerMean = (bottomCornerLumaSum / bottomCornerCount).toFloat()
 
-        assertTrue("微水泥墙面必须呈现真实颗粒与批刀明暗起伏而非纯平色块 (range=${maxLuma - minLuma})", (maxLuma - minLuma) > 0.04f)
-        assertTrue("微水泥展墙必须保持深炭灰高级暗调区间 (maxLuma=$maxLuma)", maxLuma < 0.45f)
+        assertTrue("微水泥墙面必须呈现真实颗粒与批刀明暗起伏而非纯平色块 (range=${maxLuma - minLuma})", (maxLuma - minLuma) > 0.03f)
+        assertTrue("微水泥展墙必须保持亮暖奶油微水泥高亮区间 (maxLuma=$maxLuma, minLuma=$minLuma)", maxLuma > 0.85f && minLuma > 0.72f)
         assertTrue(
-            "顶部 3600K 射灯受光区 ($topCenterMean) 必须明显亮于深炭灰墙角 ($bottomCornerMean)",
-            topCenterMean > bottomCornerMean * 1.15f,
+            "顶部自然日光受光区 ($topCenterMean) 必须亮于墙角 ($bottomCornerMean)",
+            topCenterMean > bottomCornerMean,
         )
     }
 

@@ -200,7 +200,7 @@ class MediaStoreExifAndMigrationIntegrityContractTest {
             collisionSalt = "salt_a",
             timeZone = utc,
         )
-        assertEquals("Pictures/无印相机", jpegDesc.relativePath)
+        assertEquals("Pictures/像诉", jpegDesc.relativePath)
         assertEquals("image/jpeg", jpegDesc.mimeType)
         assertTrue(jpegDesc.displayName.endsWith(".jpg"))
         assertEquals(1, jpegDesc.initialPendingFlag)
@@ -218,7 +218,7 @@ class MediaStoreExifAndMigrationIntegrityContractTest {
             collisionSalt = "salt_b",
             timeZone = utc,
         )
-        assertEquals("Pictures/无印相机", pngDesc.relativePath)
+        assertEquals("Pictures/像诉", pngDesc.relativePath)
         assertEquals("image/png", pngDesc.mimeType)
         assertTrue(pngDesc.displayName.endsWith(".png"))
         assertTrue(MediaStoreExifAndMigrationIntegrityContract.isSafeExportDisplayName(pngDesc.displayName))

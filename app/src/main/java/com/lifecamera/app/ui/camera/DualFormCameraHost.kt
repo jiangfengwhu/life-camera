@@ -1587,7 +1587,7 @@ fun DualFormCameraHost(
                     val insetX = (layer * 1.6f).dp.toPx()
                     val alpha = (0.14f * (1.15f - t * 0.78f) * shadowVis).coerceIn(0f, 0.22f)
                     drawRoundRect(
-                        color = Color(0xFF0A0302).copy(alpha = alpha),
+                        color = Color(0xFF3B352E).copy(alpha = alpha * 0.72f),
                         topLeft = Offset(insetX, (bodyTop - dy).coerceAtLeast(0f)),
                         size = Size((size.width - insetX * 2f).coerceAtLeast(1f), bodyH + dy),
                         cornerRadius = CornerRadius(cornerPx, cornerPx),
@@ -1692,8 +1692,8 @@ fun DualFormCameraHost(
                                 colorStops = arrayOf(
                                     0.00f to Color.Transparent,
                                     0.55f to PicoPalette.DeepShadowRed.copy(alpha = 0.14f * picoFinishAlpha),
-                                    0.88f to Color(0xFF6E1109).copy(alpha = 0.32f * picoFinishAlpha),
-                                    1.00f to Color(0xFF450804).copy(alpha = 0.44f * picoFinishAlpha),
+                                    0.88f to Color(0xFFD6CEC2).copy(alpha = 0.30f * picoFinishAlpha),
+                                    1.00f to Color(0xFFC7BFB3).copy(alpha = 0.42f * picoFinishAlpha),
                                 ),
                                 startY = lipTop,
                                 endY = size.height,
@@ -1716,16 +1716,16 @@ fun DualFormCameraHost(
                         val grazingHighlightBrush = Brush.horizontalGradient(
                             colorStops = arrayOf(
                                 0.00f to Color.Transparent,
-                                0.22f to Color(0xFFFFD8C8).copy(alpha = 0.56f),
-                                0.50f to Color(0xFFFFEFE6),
-                                0.78f to Color(0xFFFFD8C8).copy(alpha = 0.56f),
+                                0.22f to Color(0xFFFFFDF9).copy(alpha = 0.68f),
+                                0.50f to Color(0xFFFFFFFF),
+                                0.78f to Color(0xFFFFFDF9).copy(alpha = 0.68f),
                                 1.00f to Color.Transparent,
                             ),
                         )
                         val shoulderBevelBrush = Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.00f to Color(0xFFFFD8C8),
-                                0.16f to Color(0xFFFFB9A2).copy(alpha = 0.42f),
+                                0.00f to Color(0xFFFFFFFF),
+                                0.16f to Color(0xFFF6F1E7).copy(alpha = 0.52f),
                                 0.45f to Color.Transparent,
                                 1.00f to Color.Transparent,
                             ),
@@ -1888,14 +1888,14 @@ fun DualFormCameraHost(
 
                             val wellCavityBrush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xFF6B1008).copy(alpha = 0.78f),
-                                    Color(0xFF9E1F13).copy(alpha = 0.64f),
-                                    Color(0xFFC52C1C).copy(alpha = 0.46f),
+                                    Color(0xFFDED7CC).copy(alpha = 0.78f),
+                                    Color(0xFFE9E3D9).copy(alpha = 0.64f),
+                                    Color(0xFFF4EFE6).copy(alpha = 0.50f),
                                 ),
                             )
                             val topInnerAoBrush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xFF3E0703).copy(alpha = 0.56f),
+                                    Color(0xFFBDB5A8).copy(alpha = 0.48f),
                                     Color.Transparent,
                                 ),
                                 startY = 0f,
@@ -1905,17 +1905,17 @@ fun DualFormCameraHost(
                             val bottomContactAoBrush = Brush.verticalGradient(
                                 colors = listOf(
                                     Color.Transparent,
-                                    Color(0xFF360502).copy(alpha = 0.52f),
-                                    Color(0xFF230301).copy(alpha = 0.76f),
+                                    Color(0xFFB8B0A3).copy(alpha = 0.36f),
+                                    Color(0xFFA69E92).copy(alpha = 0.52f),
                                 ),
                                 startY = size.height * 0.58f,
                                 endY = size.height,
                             )
                             val wellRimBrush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xFF420804).copy(alpha = 0.68f),
+                                    Color(0xFFC2BAB0).copy(alpha = 0.62f),
                                     PicoPalette.DebossMaroon.copy(alpha = 0.24f),
-                                    Color(0xFFFFD8C6).copy(alpha = 0.40f),
+                                    Color(0xFFFFFDF9).copy(alpha = 0.80f),
                                 ),
                             )
 
@@ -1941,9 +1941,9 @@ fun DualFormCameraHost(
                                 val rad = pocketRadii[i]
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color(0xFF4D0A05).copy(alpha = 0.84f),
-                                        Color(0xFF8C190F).copy(alpha = 0.68f),
-                                        Color(0xFFB52617).copy(alpha = 0.52f),
+                                        Color(0xFFD2CBC0).copy(alpha = 0.82f),
+                                        Color(0xFFE3DDD3).copy(alpha = 0.68f),
+                                        Color(0xFFF2ECE2).copy(alpha = 0.54f),
                                     ),
                                     startY = c.y - rad,
                                     endY = c.y + rad,
@@ -1954,9 +1954,9 @@ fun DualFormCameraHost(
                                 val rad = pocketRadii[i]
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        Color(0xFF2E0402).copy(alpha = 0.78f),
-                                        Color(0xFF6B1008).copy(alpha = 0.26f),
-                                        Color(0xFFFFD6C2).copy(alpha = 0.44f),
+                                        Color(0xFFB5ADA1).copy(alpha = 0.72f),
+                                        Color(0xFFD2CBC0).copy(alpha = 0.28f),
+                                        Color(0xFFFFFDF9).copy(alpha = 0.84f),
                                     ),
                                     startY = c.y - rad,
                                     endY = c.y + rad,
@@ -2784,9 +2784,9 @@ fun DualFormCameraHost(
                     drawRoundRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(
-                                Color(0xFF3A0502).copy(alpha = 0.82f * redShadowAlpha),
-                                Color(0xFF560A06).copy(alpha = 0.62f * redShadowAlpha),
-                                Color(0xFF2B0302).copy(alpha = 0.72f * redShadowAlpha),
+                                Color(0xFFB5ADA0).copy(alpha = 0.68f * redShadowAlpha),
+                                Color(0xFFD6CFC4).copy(alpha = 0.52f * redShadowAlpha),
+                                Color(0xFFA89F92).copy(alpha = 0.62f * redShadowAlpha),
                             ),
                             startY = top - seamPad,
                             endY = top + outerH + seamPad,

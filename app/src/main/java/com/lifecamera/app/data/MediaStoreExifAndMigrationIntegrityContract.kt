@@ -98,7 +98,7 @@ enum class MediaStoreExportFormat(
 }
 
 /**
- * `Pictures/无印相机` MediaStore 原子导出规范。
+ * `Pictures/像诉` MediaStore 原子导出规范。
  */
 data class MediaStoreExportSpec(
     val relativePath: String = MediaStoreExifAndMigrationIntegrityContract.CANONICAL_RELATIVE_PATH,
@@ -125,7 +125,7 @@ data class MediaStoreExportSpec(
 }
 
 /**
- * 不可变 MediaStore 导出描述符：固定目录 `Pictures/无印相机`、防碰撞安全文件名、MIME 与 `IS_PENDING` 标志。
+ * 不可变 MediaStore 导出描述符：固定目录 `Pictures/像诉`、防碰撞安全文件名、MIME 与 `IS_PENDING` 标志。
  */
 data class MediaStoreExportDescriptor(
     val relativePath: String,
@@ -247,12 +247,12 @@ data class PaperJournalMigrationResult(
 )
 
 /**
- * 第 99 轮：全链路照片 EXIF 光学元数据保真、`Pictures/无印相机` MediaStore 原子导出与跨版本数据迁移自愈契约。
+ * 第 99 轮：全链路照片 EXIF 光学元数据保真、`Pictures/像诉` MediaStore 原子导出与跨版本数据迁移自愈契约。
  *
  * 架构职责：
  * 1. **EXIF 方向与光学元数据净护**：将 `1..8` 及非法 EXIF 方向值安全映射为旋转角与水平镜像标志，
  *    并拦截模拟器 `1mm` 假焦段、`<= 0`、`NaN`/`Infinity` 及超大异常值，杜绝悬孤中点 `·` 污染；
- * 2. **MediaStore 原子发布状态机**：锁定 `Pictures/无印相机` 导出目录、防穿越/防碰撞文件名、JPEG/PNG MIME
+ * 2. **MediaStore 原子发布状态机**：锁定 `Pictures/像诉` 导出目录、防穿越/防碰撞文件名、JPEG/PNG MIME
  *    以及 `IS_PENDING = 1 -> 写入校验字节 > 0 -> IS_PENDING = 0`（失败自动 `delete` 清理半成品）的原子闭环；
  * 3. **跨版本 Schema 迁移与坏账隔离**：无损向上兼容旧版与前向容错未知未来版本的照片记录/手账 JSON，
  *    单条损坏或截断记录仅被隔离并记录可观测 [MigrationReport]，绝不抛出未捕获异常拖垮整个相册库。
@@ -270,7 +270,7 @@ object MediaStoreExifAndMigrationIntegrityContract {
     const val EXIF_ORIENTATION_TRANSVERSE: Int = 7
     const val EXIF_ORIENTATION_ROTATE_270: Int = 8
 
-    /** 系统相册固定相对路径：`Pictures/无印相机`。 */
+    /** 系统相册固定相对路径：`Pictures/像诉`。 */
     const val CANONICAL_RELATIVE_PATH: String = PhotoExportContract.ExportRelativePath
 
     /** 默认导出文件名前缀。 */
@@ -565,12 +565,12 @@ object MediaStoreExifAndMigrationIntegrityContract {
     }
 
     // =========================================================================
-    // 2. MediaStore `Pictures/无印相机` 原子发布规范
+    // 2. MediaStore `Pictures/像诉` 原子发布规范
     // =========================================================================
 
     /**
      * 构建安全防碰撞的 MediaStore 导出描述符：
-     * - 导出相对目录严格固定为 `Pictures/无印相机`；
+     * - 导出相对目录严格固定为 `Pictures/像诉`；
      * - 文件名格式：`<prefix>_yyyyMMdd_HHmmss_<shortId>_<collisionHash>.<ext>`；
      * - 彻底剥离 `..`、`/`、`\`、控制字符及非法文件系统字符，杜绝路径穿越与同秒覆盖碰撞。
      */
@@ -609,7 +609,7 @@ object MediaStoreExifAndMigrationIntegrityContract {
         )
     }
 
-    /** 校验导出相对目录是否为规范 `Pictures/无印相机` 且零穿越字符。 */
+    /** 校验导出相对目录是否为规范 `Pictures/像诉` 且零穿越字符。 */
     fun isCanonicalRelativePath(relativePath: String): Boolean {
         val trimmed = relativePath.trim()
         if (trimmed != CANONICAL_RELATIVE_PATH) return false

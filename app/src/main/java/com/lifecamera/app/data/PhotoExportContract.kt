@@ -35,8 +35,8 @@ sealed interface PhotoExportOutcome {
  */
 object PhotoExportContract {
 
-    /** 系统相册导出相对目录（Pictures/无印相机） */
-    const val ExportRelativePath: String = "Pictures/无印相机"
+    /** 系统相册导出相对目录（Pictures/像诉） */
+    const val ExportRelativePath: String = "Pictures/像诉"
 
     /** 导出与分享统一 JPEG MIME 类型 */
     const val ExportMimeType: String = "image/jpeg"
