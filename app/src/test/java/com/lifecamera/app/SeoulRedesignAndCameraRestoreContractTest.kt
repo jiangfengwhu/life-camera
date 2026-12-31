@@ -81,4 +81,51 @@ class SeoulRedesignAndCameraRestoreContractTest {
         val labels = ExhibitMatTheme.entries.map { it.materialLabel }
         assertEquals(listOf("拍立得厚卡", "磨砂亚克力", "糖果搪瓷"), labels)
     }
+
+    @Test
+    fun fullAppUltraSkeuomorphicMaterialAndCraftContractsHold() {
+        // 1. 首页展台 AGSL 着色器包含棉麻经纬纤维法线、午后窗光与陀螺仪动态反光，且零屏幕偏导
+        val wallShaderSrc = File("src/main/java/com/lifecamera/app/shaders/MuseumMicroCementWallShader.kt").readText()
+        assertTrue(
+            "首页展台必须包含棉麻经纬肌理与法线着色",
+            wallShaderSrc.contains("warpThread") && wallShaderSrc.contains("cachedGyroWindowSheenBrush"),
+        )
+        assertFalse("首页展台 AGSL 严禁包含 dFdx", wallShaderSrc.contains("dFdx"))
+        assertFalse("首页展台 AGSL 严禁包含 dFdy", wallShaderSrc.contains("dFdy"))
+
+        // 2. 首页相卡载体具备 3D 物理厚度、亚克力折射/磁吸螺丝、搪瓷凸面清漆高光与锯齿和纸胶带
+        val frameShaderSrc = File("src/main/java/com/lifecamera/app/shaders/MuseumFramePbrShader.kt").readText()
+        val frameUiSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
+        assertTrue(
+            "相卡 PBR 着色器必须具备亚克力 Fresnel 折射与糖果搪瓷清漆高光",
+            frameShaderSrc.contains("fresnel") && frameShaderSrc.contains("clearcoat"),
+        )
+        assertTrue(
+            "相卡 UI 必须具备 3D 实体侧边厚度、锯齿和纸胶带与四角机加工一字螺丝",
+            frameUiSrc.contains("bottomThicknessPath") && frameUiSrc.contains("zigTooth"),
+        )
+
+        // 3. 顶部下拉相册抽屉具备磨砂亚克力看片台导光边与压凹实体相纸整理盘凹槽
+        val drawerSrc = File("src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
+        assertTrue(
+            "相册抽屉着色器必须具备亚克力厚板导光折射边",
+            drawerSrc.contains("sidePiping") && drawerSrc.contains("bottomPiping"),
+        )
+        assertTrue(
+            "相册抽屉照片格必须采用整理盘压凹槽 + 实体厚白边相纸卡",
+            drawerSrc.contains("slotBgBrush") && drawerSrc.contains("cardCutEdgeBrush"),
+        )
+
+        // 4. 详情页背面棉麻明信片与 Walkman 实体磁带录音机具备纤维起伏、拉丝机身、四角螺丝与物理下沉机械键
+        val postcardShaderSrc = File("src/main/java/com/lifecamera/app/shaders/PostcardCottonPaperShader.kt").readText()
+        val cassetteSrc = File("src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt").readText()
+        assertTrue(
+            "明信片棉麻着色器必须具备立体纤维法线与压边倒角受光",
+            postcardShaderSrc.contains("topLeftCatch") && postcardShaderSrc.contains("botRightShade"),
+        )
+        assertTrue(
+            "实体磁带录音机必须具备四角机加工螺丝、导带轮与物理按压下沉机械开关",
+            cassetteSrc.contains("screwCenters") && cassetteSrc.contains("isDepressed") && cassetteSrc.contains("underShadowPath"),
+        )
+    }
 }

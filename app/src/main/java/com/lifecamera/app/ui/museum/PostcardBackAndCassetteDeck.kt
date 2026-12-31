@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,10 +26,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -41,6 +44,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -101,29 +105,62 @@ internal fun FrontPhotoPageCurlHint(
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(48.dp)
                 .shadow(
-                    elevation = 6.dp,
-                    shape = RoundedCornerShape(topStart = 18.dp, bottomEnd = 10.dp, topEnd = 6.dp, bottomStart = 6.dp),
-                    ambientColor = XiangsuChicPalette.AiryWarmShadow.copy(alpha = 0.24f),
-                    spotColor = XiangsuChicPalette.AiryWarmShadow.copy(alpha = 0.24f),
+                    elevation = 8.dp,
+                    shape = RoundedCornerShape(topStart = 20.dp, bottomEnd = 10.dp, topEnd = 6.dp, bottomStart = 6.dp),
+                    ambientColor = XiangsuChicPalette.AiryWarmShadow.copy(alpha = 0.28f),
+                    spotColor = XiangsuChicPalette.AiryWarmShadow.copy(alpha = 0.30f),
                 )
-                .clip(RoundedCornerShape(topStart = 18.dp, bottomEnd = 10.dp, topEnd = 6.dp, bottomStart = 6.dp))
-                .background(XiangsuChicPalette.PureCream.copy(alpha = 0.94f))
+                .clip(RoundedCornerShape(topStart = 20.dp, bottomEnd = 10.dp, topEnd = 6.dp, bottomStart = 6.dp))
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFFFFFEFB),
+                            Color(0xFFF6EFE3),
+                            Color(0xFFE7DCCA),
+                        ),
+                    ),
+                )
                 .border(
-                    width = 0.75.dp,
-                    color = XiangsuChicPalette.CreamBorder,
-                    shape = RoundedCornerShape(topStart = 18.dp, bottomEnd = 10.dp, topEnd = 6.dp, bottomStart = 6.dp),
+                    width = 0.9.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.95f),
+                            XiangsuChicPalette.CreamBorder,
+                            Color(0xFFC7B9A4),
+                        ),
+                    ),
+                    shape = RoundedCornerShape(topStart = 20.dp, bottomEnd = 10.dp, topEnd = 6.dp, bottomStart = 6.dp),
                 ),
             contentAlignment = Alignment.Center,
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                // 纸张折痕对角阴影
+                // 1. 卷起纸角下方投射的深暖灰三角暗影
+                val underShadowPath = Path().apply {
+                    moveTo(w * 0.08f, h)
+                    lineTo(w, h * 0.08f)
+                    lineTo(w, h)
+                    close()
+                }
+                drawPath(
+                    path = underShadowPath,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF5D5042).copy(alpha = 0.26f),
+                            Color(0xFF8C7B68).copy(alpha = 0.14f),
+                            Color(0xFFEFE8DC).copy(alpha = 0.72f),
+                        ),
+                        start = Offset(w * 0.12f, h * 0.88f),
+                        end = Offset(w, h),
+                    ),
+                )
+                // 2. 实体相纸卷曲折角本体（带圆柱曲率高光带）
                 val curlPath = Path().apply {
-                    moveTo(w * 0.14f, h)
-                    lineTo(w, h * 0.14f)
+                    moveTo(w * 0.16f, h)
+                    quadraticTo(w * 0.42f, h * 0.42f, w, h * 0.16f)
                     lineTo(w, h)
                     close()
                 }
@@ -131,26 +168,28 @@ internal fun FrontPhotoPageCurlHint(
                     path = curlPath,
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            XiangsuChicPalette.WarmCreamMid.copy(alpha = 0.92f),
-                            XiangsuChicPalette.CreamBorder.copy(alpha = 0.65f),
+                            Color(0xFFFCF7EE),
+                            Color(0xFFFFFFFF),
+                            Color(0xFFEAE1D2),
+                            Color(0xFFD4C7B3),
                         ),
-                        start = Offset(w * 0.2f, h * 0.8f),
+                        start = Offset(w * 0.22f, h * 0.78f),
                         end = Offset(w, h),
                     ),
                 )
-                // 折角高光脊线
+                // 3. 卷角曲面高光脊线
                 drawLine(
-                    color = Color.White.copy(alpha = 0.85f),
-                    start = Offset(w * 0.16f, h * 0.96f),
-                    end = Offset(w * 0.96f, h * 0.16f),
-                    strokeWidth = 1.4.dp.toPx(),
+                    color = Color.White.copy(alpha = 0.92f),
+                    start = Offset(w * 0.18f, h * 0.95f),
+                    end = Offset(w * 0.95f, h * 0.18f),
+                    strokeWidth = 1.6.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
                 // 极简翻页弯弧图标
-                val arcCenter = Offset(w * 0.40f, h * 0.42f)
-                val r = w * 0.16f
+                val arcCenter = Offset(w * 0.38f, h * 0.38f)
+                val r = w * 0.15f
                 drawArc(
-                    color = XiangsuChicPalette.WarmGraphite.copy(alpha = 0.78f),
+                    color = XiangsuChicPalette.WarmGraphite.copy(alpha = 0.80f),
                     startAngle = 195f,
                     sweepAngle = 140f,
                     useCenter = false,
@@ -162,24 +201,32 @@ internal fun FrontPhotoPageCurlHint(
                 val tipX = arcCenter.x + r * 0.82f
                 val tipY = arcCenter.y - r * 0.32f
                 drawLine(
-                    color = XiangsuChicPalette.WarmGraphite.copy(alpha = 0.78f),
+                    color = XiangsuChicPalette.WarmGraphite.copy(alpha = 0.80f),
                     start = Offset(tipX - 3.dp.toPx(), tipY - 1.dp.toPx()),
                     end = Offset(tipX, tipY),
                     strokeWidth = 1.5.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
                 drawLine(
-                    color = XiangsuChicPalette.WarmGraphite.copy(alpha = 0.78f),
+                    color = XiangsuChicPalette.WarmGraphite.copy(alpha = 0.80f),
                     start = Offset(tipX - 0.5.dp.toPx(), tipY - 3.5.dp.toPx()),
                     end = Offset(tipX, tipY),
                     strokeWidth = 1.5.dp.toPx(),
                     cap = StrokeCap.Round,
                 )
-                // 若已有信件或留声，点亮一枚克制珊瑚橘圆点
+                // 若已有信件或留声，点亮一枚立体糖果珊瑚橘釉面圆点
                 if (hasStoryOrVoice) {
                     drawCircle(
-                        color = XiangsuChicPalette.SoftCoral,
-                        radius = 3.2.dp.toPx(),
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFFFFB2A6),
+                                XiangsuChicPalette.SoftCoral,
+                                Color(0xFFD65341),
+                            ),
+                            center = Offset(w * 0.72f, h * 0.72f),
+                            radius = 4.dp.toPx(),
+                        ),
+                        radius = 3.4.dp.toPx(),
                         center = Offset(w * 0.74f, h * 0.74f),
                     )
                 }
@@ -252,16 +299,26 @@ internal fun PostcardBackSurface(
             modifier = Modifier
                 .fillMaxSize()
                 .shadow(
-                    elevation = 16.dp,
+                    elevation = 18.dp,
                     shape = cardShape,
-                    ambientColor = XiangsuChicPalette.AiryWarmShadow.copy(alpha = 0.16f),
-                    spotColor = XiangsuChicPalette.AiryWarmShadow.copy(alpha = 0.18f),
+                    ambientColor = XiangsuChicPalette.AiryWarmShadow.copy(alpha = 0.22f),
+                    spotColor = XiangsuChicPalette.AiryWarmShadow.copy(alpha = 0.26f),
                 )
                 .clip(cardShape)
                 .postcardCottonPaperBackground(
-                    warmth = 0.25f,
+                    warmth = 0.30f,
                 )
-                .border(1.dp, XiangsuChicPalette.CreamBorder, cardShape),
+                .border(
+                    width = 1.35.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.96f),
+                            XiangsuChicPalette.CreamBorder.copy(alpha = 0.76f),
+                            Color(0xFFC5B8A5).copy(alpha = 0.84f),
+                        ),
+                    ),
+                    shape = cardShape,
+                ),
         ) {
             // 顶部极简翻面与旧版手账轻量入口条
             Row(
@@ -449,14 +506,32 @@ private fun PostcardWritingSection(
             PerforatedPostageStamp(rarity = rarity)
         }
 
-        // 横线信纸多行输入区（复刻棉纸明信片手写空间）
+        // 横线信纸压凹书写槽（复刻棉麻明信片实体凹版压框手写空间）
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 124.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(XiangsuChicPalette.PureCream.copy(alpha = 0.72f))
-                .border(0.75.dp, XiangsuChicPalette.CreamHairline, RoundedCornerShape(14.dp)),
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFFF3ECE0).copy(alpha = 0.78f),
+                            Color(0xFFFAF6EE).copy(alpha = 0.82f),
+                            Color(0xFFFFFDF9).copy(alpha = 0.88f),
+                        ),
+                    ),
+                )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF9C8D7B).copy(alpha = 0.28f),
+                            XiangsuChicPalette.CreamHairline.copy(alpha = 0.55f),
+                            Color.White.copy(alpha = 0.92f),
+                        ),
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                ),
         ) {
             // 淡奶油信纸横线
             Canvas(modifier = Modifier.matchParentSize()) {
@@ -533,8 +608,16 @@ private fun PostmarkStampEmblem(dateText: String) {
         val center = Offset(size.width / 2f, size.height / 2f)
         val outerR = size.minDimension * 0.45f
         val innerR = size.minDimension * 0.33f
+        val embossOffset = Offset(0.7.dp.toPx(), 0.7.dp.toPx())
+        // 压凹纸面反光底印（活版印刷压痕质感）
+        drawCircle(
+            color = Color.White.copy(alpha = 0.72f),
+            radius = outerR,
+            center = center + embossOffset,
+            style = Stroke(width = 1.4.dp.toPx()),
+        )
         // 首尔独立文创风格：活泼晴空蓝几何邮戳 + 珊瑚橘日期圆点
-        val skyInk = XiangsuChicPalette.SkyKleinBlue.copy(alpha = 0.76f)
+        val skyInk = XiangsuChicPalette.SkyKleinBlue.copy(alpha = 0.78f)
         drawCircle(
             color = skyInk,
             radius = outerR,
@@ -542,16 +625,23 @@ private fun PostmarkStampEmblem(dateText: String) {
             style = Stroke(width = 1.4.dp.toPx()),
         )
         drawCircle(
-            color = skyInk.copy(alpha = 0.48f),
+            color = skyInk.copy(alpha = 0.50f),
             radius = innerR,
             center = center,
             style = Stroke(width = 0.85.dp.toPx()),
         )
-        // 三道细邮戳波浪线
+        // 三道细邮戳波浪线（带轻微活版压痕）
         for (i in -1..1) {
             val y = center.y + i * 3.8.dp.toPx()
             drawLine(
-                color = skyInk.copy(alpha = 0.65f),
+                color = Color.White.copy(alpha = 0.65f),
+                start = Offset(center.x - innerR * 0.74f, y) + embossOffset,
+                end = Offset(center.x + innerR * 0.74f, y) + embossOffset,
+                strokeWidth = 1.0.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            drawLine(
+                color = skyInk.copy(alpha = 0.68f),
                 start = Offset(center.x - innerR * 0.74f, y),
                 end = Offset(center.x + innerR * 0.74f, y),
                 strokeWidth = 1.0.dp.toPx(),
@@ -574,9 +664,25 @@ private fun PerforatedPostageStamp(rarity: PhotoRarity) {
     Box(
         modifier = Modifier
             .size(width = 52.dp, height = 62.dp)
+            .shadow(
+                elevation = 3.5.dp,
+                shape = RoundedCornerShape(6.dp),
+                ambientColor = Color(0xFF6B5D4D).copy(alpha = 0.22f),
+                spotColor = Color(0xFF6B5D4D).copy(alpha = 0.26f),
+            )
             .clip(RoundedCornerShape(6.dp))
             .background(XiangsuChicPalette.PureCream)
-            .border(1.dp, XiangsuChicPalette.CreamBorder, RoundedCornerShape(6.dp)),
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.95f),
+                        XiangsuChicPalette.CreamBorder,
+                        Color(0xFFCBBFA9),
+                    ),
+                ),
+                shape = RoundedCornerShape(6.dp),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -694,27 +800,94 @@ private fun MicroCassetteDeckCard(
         PostcardFlipAndCassetteContract.computeUnavailableHint(phase)
     }
 
+    // 极致拟物 Walkman 实体拉丝金属机身（横向精工拉丝微纹 + 四角机加工一字微螺丝 + 倒角高光）
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .shadow(
-                elevation = 8.dp,
+                elevation = 10.dp,
                 shape = chassisShape,
-                ambientColor = XiangsuChicPalette.AiryWarmShadow.copy(alpha = 0.14f),
-                spotColor = XiangsuChicPalette.AiryWarmShadow.copy(alpha = 0.16f),
+                ambientColor = Color(0xFF5D5245).copy(alpha = 0.24f),
+                spotColor = Color(0xFF4F453B).copy(alpha = 0.28f),
             )
             .clip(chassisShape)
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
+                        Color(0xFFF6F5F2),
                         XiangsuChicPalette.BrushedSilverBright,
                         XiangsuChicPalette.CreamAnodizedChassis,
-                        XiangsuChicPalette.BrushedSilver.copy(alpha = 0.90f),
+                        Color(0xFFD5D0C7),
                     ),
                 ),
             )
-            .border(1.dp, Color.White.copy(alpha = 0.85f), chassisShape)
-            .padding(14.dp),
+            .drawBehind {
+                // 精工横向金属拉丝微纹
+                val stepPx = 2.2.dp.toPx()
+                var y = stepPx
+                var idx = 0
+                while (y < size.height) {
+                    val isBright = (idx % 3) == 0
+                    drawLine(
+                        color = if (isBright) Color.White.copy(alpha = 0.16f) else Color(0xFF7B746B).copy(alpha = 0.055f),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = 0.65.dp.toPx(),
+                    )
+                    y += stepPx
+                    idx++
+                }
+                // 四角机加工拉丝银一字微螺丝（带沉孔接触 AO 与高光）
+                val screwInset = 9.dp.toPx()
+                val screwR = 2.9.dp.toPx()
+                val screwCenters = listOf(
+                    Offset(screwInset, screwInset),
+                    Offset(size.width - screwInset, screwInset),
+                    Offset(screwInset, size.height - screwInset),
+                    Offset(size.width - screwInset, size.height - screwInset),
+                )
+                screwCenters.forEachIndexed { sIdx, c ->
+                    // 沉孔接触阴影
+                    drawCircle(
+                        color = Color(0xFF3E3832).copy(alpha = 0.30f),
+                        radius = screwR * 1.18f,
+                        center = Offset(c.x + 0.4.dp.toPx(), c.y + 0.6.dp.toPx()),
+                    )
+                    // 螺丝拉丝顶帽
+                    drawCircle(
+                        brush = Brush.linearGradient(
+                            colors = listOf(Color(0xFFFFFFFF), Color(0xFFC8C3BC), Color(0xFF8C8780)),
+                            start = Offset(c.x - screwR, c.y - screwR),
+                            end = Offset(c.x + screwR, c.y + screwR),
+                        ),
+                        radius = screwR,
+                        center = c,
+                    )
+                    // 一字螺丝槽（每颗角度微错更真实）
+                    val slotAngle = if (sIdx % 2 == 0) 0.52 else -0.68
+                    val dx = (cos(slotAngle) * screwR * 0.66f).toFloat()
+                    val dy = (sin(slotAngle) * screwR * 0.66f).toFloat()
+                    drawLine(
+                        color = Color(0xFF383430).copy(alpha = 0.72f),
+                        start = Offset(c.x - dx, c.y - dy),
+                        end = Offset(c.x + dx, c.y + dy),
+                        strokeWidth = 0.85.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+            .border(
+                width = 1.25.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.96f),
+                        Color(0xFFDAD5CE).copy(alpha = 0.72f),
+                        Color(0xFFA29B91).copy(alpha = 0.85f),
+                    ),
+                ),
+                shape = chassisShape,
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // 机身顶部铭牌与等宽 tnum 计时器
@@ -766,21 +939,32 @@ private fun MicroCassetteDeckCard(
             }
         }
 
-        // 透明磨砂亚克力 × 亮银金属 × 奶油黄/晴空蓝双色卷轴 Walkman 磁带窗
+        // 透明磨砂亚克力舱门 × 深凹磁带腔体 × 双色旋转卷轴 Walkman 磁带窗
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(86.dp)
+                .height(90.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFFF6F2EA),
+                            Color(0xFFE1D9CD),
                             Color(0xFFECE5DA),
+                            Color(0xFFF6F2EA),
                         ),
                     ),
                 )
-                .border(1.2.dp, Color.White.copy(alpha = 0.92f), RoundedCornerShape(16.dp)),
+                .border(
+                    width = 1.4.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF7B7268).copy(alpha = 0.44f),
+                            Color(0xFFB5ACA0).copy(alpha = 0.25f),
+                            Color.White.copy(alpha = 0.94f),
+                        ),
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                ),
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
@@ -792,48 +976,102 @@ private fun MicroCassetteDeckCard(
                 val rightTapeR = maxReelR * spoolRadii.rightRadiusFraction
                 val hubR = maxReelR * 0.40f
 
-                // 内部透亮磨砂亚克力底衬 + 顶部微蓝反射光带
+                // 内部深凹磁带腔体底衬 + 顶部深度投影
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFFFAF8F4),
-                            Color(0xFFEDE8DF),
+                            Color(0xFFDAD2C6),
+                            Color(0xFFEDE7DD),
+                            Color(0xFFF7F3EC),
                         ),
                     ),
                     cornerRadius = CornerRadius(16.dp.toPx()),
                 )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF4A4036).copy(alpha = 0.16f),
+                            Color.Transparent,
+                        ),
+                        startY = 0f,
+                        endY = 14.dp.toPx(),
+                    ),
+                )
 
-                // 上下连接磁带条（半透明焦糖棕磁带）
+                // 上下连接磁带条（半透明焦糖棕磁带 + 微反光）
                 drawLine(
-                    color = Color(0xFF6B584A).copy(alpha = 0.75f),
+                    color = Color(0xFF5D4B3E).copy(alpha = 0.82f),
                     start = Offset(leftCenter.x, leftCenter.y - leftTapeR * 0.90f),
                     end = Offset(rightCenter.x, rightCenter.y - rightTapeR * 0.90f),
-                    strokeWidth = 2.dp.toPx(),
+                    strokeWidth = 2.2.dp.toPx(),
                 )
                 drawLine(
-                    color = Color(0xFF6B584A).copy(alpha = 0.75f),
+                    color = Color(0xFF5D4B3E).copy(alpha = 0.82f),
                     start = Offset(leftCenter.x, leftCenter.y + leftTapeR * 0.90f),
                     end = Offset(rightCenter.x, rightCenter.y + rightTapeR * 0.90f),
-                    strokeWidth = 2.dp.toPx(),
+                    strokeWidth = 2.2.dp.toPx(),
                 )
 
-                // 绘制左右韩系潮玩双色卷轴（左奶油黄 + 右晴空蓝，录音态珊瑚橘高亮）
-                fun drawReel(center: Offset, tapeR: Float, angle: Float, hubAccent: Color) {
-                    // 温暖焦糖磁带卷盘
+                // 左右两颗金属导带轮 / 压带导柱
+                val guideY = h * 0.82f
+                listOf(w * 0.12f, w * 0.88f).forEach { gx ->
                     drawCircle(
-                        color = Color(0xFF4A3D35),
+                        color = Color(0xFF473E36).copy(alpha = 0.25f),
+                        radius = 4.2.dp.toPx(),
+                        center = Offset(gx + 0.5.dp.toPx(), guideY + 0.8.dp.toPx()),
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color.White, Color(0xFFC5BEB4), Color(0xFF8A837A)),
+                            center = Offset(gx - 1.dp.toPx(), guideY - 1.dp.toPx()),
+                            radius = 4.5.dp.toPx(),
+                        ),
+                        radius = 3.6.dp.toPx(),
+                        center = Offset(gx, guideY),
+                    )
+                }
+
+                // 绘制左右实体 3D 层次双色卷轴（带投影、磁带圈纹、金属轴环与旋转棘爪）
+                fun drawReel(center: Offset, tapeR: Float, angle: Float, hubAccent: Color) {
+                    // 卷轴下方立体投影
+                    drawCircle(
+                        color = Color(0xFF3E342C).copy(alpha = 0.22f),
+                        radius = tapeR * 1.03f,
+                        center = Offset(center.x + 1.dp.toPx(), center.y + 2.dp.toPx()),
+                    )
+                    // 温暖焦糖磁带卷盘 + 同心带圈纹理
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFF382D26), Color(0xFF524339), Color(0xFF3D3129)),
+                            center = center,
+                            radius = tapeR,
+                        ),
                         radius = tapeR,
                         center = center,
                     )
                     drawCircle(
-                        color = Color(0xFF6A584C).copy(alpha = 0.55f),
-                        radius = tapeR * 0.80f,
+                        color = Color(0xFF7B6759).copy(alpha = 0.48f),
+                        radius = tapeR * 0.82f,
                         center = center,
                         style = Stroke(width = 1.dp.toPx()),
                     )
-                    // 鲜明韩系糖果色轴心轮盘
                     drawCircle(
-                        color = hubAccent,
+                        color = Color(0xFF6B584B).copy(alpha = 0.35f),
+                        radius = tapeR * 0.64f,
+                        center = center,
+                        style = Stroke(width = 0.8.dp.toPx()),
+                    )
+                    // 鲜明韩系糖果色轴心轮盘（带曲面立体渐变）
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.65f),
+                                hubAccent,
+                                hubAccent.copy(alpha = 0.82f),
+                            ),
+                            center = Offset(center.x - hubR * 0.25f, center.y - hubR * 0.25f),
+                            radius = hubR * 1.25f,
+                        ),
                         radius = hubR,
                         center = center,
                     )
@@ -842,23 +1080,33 @@ private fun MicroCassetteDeckCard(
                         radius = hubR * 0.52f,
                         center = center,
                     )
-                    // 3 枚旋转亮银棘爪
+                    // 3 枚旋转精工棘爪
                     rotate(degrees = angle, pivot = center) {
                         for (k in 0 until 3) {
                             val rad = (k * 120.0) * PI / 180.0
-                            val sx = center.x + (hubR * 0.48f * cos(rad)).toFloat()
-                            val sy = center.y + (hubR * 0.48f * sin(rad)).toFloat()
+                            val sx = center.x + (hubR * 0.46f * cos(rad)).toFloat()
+                            val sy = center.y + (hubR * 0.46f * sin(rad)).toFloat()
                             val ex = center.x + (hubR * 0.96f * cos(rad)).toFloat()
                             val ey = center.y + (hubR * 0.96f * sin(rad)).toFloat()
                             drawLine(
                                 color = XiangsuChicPalette.WarmGraphite,
                                 start = Offset(sx, sy),
                                 end = Offset(ex, ey),
-                                strokeWidth = 2.3.dp.toPx(),
+                                strokeWidth = 2.4.dp.toPx(),
                                 cap = StrokeCap.Round,
                             )
                         }
                     }
+                    // 中央金属驱动轴芯
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color.White, Color(0xFFB8B2A8)),
+                            center = Offset(center.x - 1.dp.toPx(), center.y - 1.dp.toPx()),
+                            radius = hubR * 0.30f,
+                        ),
+                        radius = hubR * 0.24f,
+                        center = center,
+                    )
                 }
 
                 val leftAccent = if (phase == CassetteDeckPhase.RECORDING) {
@@ -879,21 +1127,23 @@ private fun MicroCassetteDeckCard(
                 for (tick in -2..2) {
                     val tx = midX + tick * 7.dp.toPx()
                     drawLine(
-                        color = XiangsuChicPalette.WarmGraphiteMuted.copy(alpha = 0.35f),
+                        color = XiangsuChicPalette.WarmGraphiteMuted.copy(alpha = 0.42f),
                         start = Offset(tx, h * 0.78f),
-                        end = Offset(tx, h * 0.88f),
+                        end = Offset(tx, h * 0.89f),
                         strokeWidth = 1.dp.toPx(),
                         cap = StrokeCap.Round,
                     )
                 }
 
-                // 磨砂亚克力顶面柔亮高光斜带
+                // 磨砂透明亚克力舱盖斜向玻璃反光带
                 drawRect(
                     brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.52f),
-                            Color.Transparent,
-                            Color(0xFFD8E9FF).copy(alpha = 0.20f),
+                        colorStops = arrayOf(
+                            0.00f to Color.White.copy(alpha = 0.48f),
+                            0.28f to Color.White.copy(alpha = 0.14f),
+                            0.46f to Color.Transparent,
+                            0.68f to Color.White.copy(alpha = 0.22f),
+                            1.00f to Color(0xFFD8E9FF).copy(alpha = 0.18f),
                         ),
                         start = Offset(0f, 0f),
                         end = Offset(w, h),
@@ -902,43 +1152,77 @@ private fun MicroCassetteDeckCard(
             }
         }
 
-        // 12 段实时 VU LED 响度电平表
-        Row(
+        // 12 段内嵌熏黑玻璃 VU LED 响度电平表
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(22.dp)
+                .height(24.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF1F1E1C))
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            val safeBars = if (vuBars.isEmpty()) {
-                List(PostcardFlipAndCassetteContract.DEFAULT_VU_BAR_COUNT) { 0.06f }
-            } else {
-                vuBars
-            }
-            safeBars.forEachIndexed { idx, level ->
-                val clamped = level.coerceIn(0.06f, 1f)
-                val barColor = when {
-                    idx >= safeBars.size - 2 -> XiangsuChicPalette.SoftCoral
-                    idx >= safeBars.size - 5 -> XiangsuChicPalette.ButterYellow
-                    else -> XiangsuChicPalette.MintFresh
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height((14f * clamped).dp.coerceAtLeast(2.dp))
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(
-                            if (phase == CassetteDeckPhase.RECORDING || phase == CassetteDeckPhase.PLAYING) {
-                                barColor
-                            } else {
-                                barColor.copy(alpha = 0.25f)
-                            },
-                        ),
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xFF151412), Color(0xFF23211E)),
+                    ),
                 )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF0A0908).copy(alpha = 0.85f),
+                            Color(0xFF5A554E).copy(alpha = 0.45f),
+                            Color.White.copy(alpha = 0.65f),
+                        ),
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                ),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                val safeBars = if (vuBars.isEmpty()) {
+                    List(PostcardFlipAndCassetteContract.DEFAULT_VU_BAR_COUNT) { 0.06f }
+                } else {
+                    vuBars
+                }
+                safeBars.forEachIndexed { idx, level ->
+                    val clamped = level.coerceIn(0.06f, 1f)
+                    val barColor = when {
+                        idx >= safeBars.size - 2 -> XiangsuChicPalette.SoftCoral
+                        idx >= safeBars.size - 5 -> XiangsuChicPalette.ButterYellow
+                        else -> XiangsuChicPalette.MintFresh
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height((15f * clamped).dp.coerceAtLeast(2.dp))
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(
+                                if (phase == CassetteDeckPhase.RECORDING || phase == CassetteDeckPhase.PLAYING) {
+                                    barColor
+                                } else {
+                                    barColor.copy(alpha = 0.25f)
+                                },
+                            ),
+                    )
+                }
             }
+            // 电平表顶部玻璃微反光条
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.14f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
         }
 
         // 物理机械按键组（录音 / 播放暂停 / 重录清除，全部 >= 48dp 触控热区）
@@ -1004,7 +1288,12 @@ private fun CassetteMechanicalKey(
     modifier: Modifier = Modifier,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val keyShape = RoundedCornerShape(12.dp)
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val isDepressed = isActive || (isPressed && isEnabled)
+    val wellShape = RoundedCornerShape(13.dp)
+    val keyShape = RoundedCornerShape(11.dp)
+
+    // 实体机械开关凹槽底座（按键按下/激活时物理下沉 2dp 落入键槽）
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -1019,54 +1308,110 @@ private fun CassetteMechanicalKey(
                 indication = null,
                 onClick = onClick,
             )
-            .clip(keyShape)
-            .background(
-                when {
-                    isActive -> accentColor
-                    isEnabled -> XiangsuChicPalette.PureCream
-                    else -> XiangsuChicPalette.WarmCreamMid.copy(alpha = 0.7f)
-                },
-            )
-            .border(
-                width = if (isActive) 1.dp else 0.9.dp,
-                color = when {
-                    isActive -> accentColor
-                    isEnabled -> XiangsuChicPalette.BrushedSilverDark
-                    else -> XiangsuChicPalette.CreamHairline
-                },
-                shape = keyShape,
-            )
-            .padding(vertical = 11.dp, horizontal = 8.dp),
+            .clip(wellShape)
+            .background(Color(0xFF9F988E).copy(alpha = 0.55f))
+            .padding(
+                start = 1.5.dp,
+                end = 1.5.dp,
+                top = if (isDepressed) 2.5.dp else 1.dp,
+                bottom = if (isDepressed) 1.dp else 3.5.dp,
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        val keyFaceBrush = when {
+            isActive -> Brush.verticalGradient(
+                colors = listOf(
+                    accentColor.copy(alpha = 0.90f),
+                    accentColor,
+                ),
+            )
+            isEnabled -> Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFFFFFEFB),
+                    Color(0xFFF6F1E8),
+                    Color(0xFFE7DFD2),
+                ),
+            )
+            else -> Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFFEFEAE1),
+                    Color(0xFFE4DDD1),
+                ),
+            )
+        }
+        val keyRimBrush = when {
+            isActive -> Brush.verticalGradient(
+                colors = listOf(
+                    Color.Black.copy(alpha = 0.25f),
+                    Color.White.copy(alpha = 0.35f),
+                ),
+            )
+            isEnabled -> Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.96f),
+                    XiangsuChicPalette.BrushedSilverDark.copy(alpha = 0.72f),
+                ),
+            )
+            else -> Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.55f),
+                    XiangsuChicPalette.CreamHairline,
+                ),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationY = if (isDepressed) 1.dp.toPx() else 0f
+                }
+                .shadow(
+                    elevation = if (isDepressed) 0.5.dp else 3.dp,
+                    shape = keyShape,
+                    ambientColor = Color(0xFF4A4239).copy(alpha = 0.26f),
+                    spotColor = Color(0xFF4A4239).copy(alpha = 0.32f),
+                )
+                .clip(keyShape)
+                .background(keyFaceBrush)
+                .border(width = 1.dp, brush = keyRimBrush, shape = keyShape)
+                .padding(vertical = 10.dp, horizontal = 8.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            isActive -> XiangsuChicPalette.PureCream
-                            isEnabled -> accentColor
-                            else -> XiangsuChicPalette.WarmGraphiteSubtle.copy(alpha = 0.45f)
-                        },
-                    ),
-            )
-            Text(
-                text = label,
-                color = when {
-                    isActive -> XiangsuChicPalette.PureCream
-                    isEnabled -> XiangsuChicPalette.WarmGraphite
-                    else -> XiangsuChicPalette.WarmGraphiteSubtle
-                },
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                // 嵌入式指示灯珠（带微发光高光）
+                Box(
+                    modifier = Modifier
+                        .size(7.5.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isActive -> Color(0xFFFFFDF9)
+                                isEnabled -> accentColor
+                                else -> XiangsuChicPalette.WarmGraphiteSubtle.copy(alpha = 0.42f)
+                            },
+                        )
+                        .border(
+                            width = 0.6.dp,
+                            color = if (isActive) Color.White else Color.Black.copy(alpha = 0.16f),
+                            shape = CircleShape,
+                        ),
+                )
+                Text(
+                    text = label,
+                    color = when {
+                        isActive -> XiangsuChicPalette.PureCream
+                        isEnabled -> XiangsuChicPalette.WarmGraphite
+                        else -> XiangsuChicPalette.WarmGraphiteSubtle
+                    },
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

@@ -75,25 +75,28 @@ object PostcardCottonPaperShader {
             float hxNeg = cottonLinenGrain(fragCoord - float2(eps, 0.0), uv);
             float hyPos = cottonLinenGrain(fragCoord + float2(0.0, eps), uv);
             float hyNeg = cottonLinenGrain(fragCoord - float2(0.0, eps), uv);
-            float3 normal = normalize(float3((hxNeg - hxPos) * 1.15, (hyNeg - hyPos) * 1.15, 1.0));
+            float3 normal = normalize(float3((hxNeg - hxPos) * 1.85, (hyNeg - hyPos) * 1.85, 1.0));
 
-            float3 lightDir = normalize(float3(-0.32 + tilt.x * 0.25, -0.42 + tilt.y * 0.25, 1.0));
-            float wrapDiffuse = clamp((dot(normal, lightDir) + 0.55) / 1.55, 0.0, 1.0);
+            float3 lightDir = normalize(float3(-0.34 + tilt.x * 0.25, -0.44 + tilt.y * 0.25, 1.0));
+            float wrapDiffuse = clamp((dot(normal, lightDir) + 0.50) / 1.50, 0.0, 1.0);
 
-            // 暖奶油白 #FFFDF8 <-> #FAF6EE
+            // 暖奶油手造棉麻纸 #FFFDF8 <-> #F7F1E5
             float3 paperBright = float3(1.000, 0.992, 0.973); // #FFFDF8
-            float3 paperWarm   = float3(0.980, 0.965, 0.933); // #FAF6EE
+            float3 paperWarm   = float3(0.969, 0.945, 0.898); // #F7F1E5
             float3 baseCol = mix(paperBright, paperWarm, clamp(uWarmth, 0.0, 1.0));
 
-            // 细腻纤维起伏与边缘极轻微自然暗角
-            float grainDelta = (h - 0.5) * 0.026;
-            float3 col = baseCol * (0.978 + 0.022 * wrapDiffuse)
-                + float3(grainDelta, grainDelta * 0.96, grainDelta * 0.90);
+            // 清晰可见的棉麻经纬纤维起伏与自然纸面漫射
+            float grainDelta = (h - 0.5) * 0.042;
+            float3 col = baseCol * (0.966 + 0.034 * wrapDiffuse)
+                + float3(grainDelta, grainDelta * 0.95, grainDelta * 0.88);
 
-            // 四边极柔和纸张压边收口
+            // 四边厚棉卡压边倒角受光与底缘阴影
             float edgePx = min(min(fragCoord.x, res.x - fragCoord.x), min(fragCoord.y, res.y - fragCoord.y));
-            float rimShade = smoothstep(8.0, 0.0, edgePx) * 0.022;
-            col -= float3(rimShade * 0.9, rimShade * 0.95, rimShade);
+            float topLeftCatch = smoothstep(9.0, 1.0, min(fragCoord.x, fragCoord.y)) * 0.024;
+            float botRightShade = smoothstep(10.0, 0.0, min(res.x - fragCoord.x, res.y - fragCoord.y)) * 0.036;
+            float rimShade = smoothstep(7.0, 0.0, edgePx) * 0.018;
+            col += float3(topLeftCatch) - float3(botRightShade * 0.92, botRightShade * 0.96, botRightShade)
+                - float3(rimShade * 0.9, rimShade * 0.95, rimShade);
 
             // 0.018 TPDF 防色带抖动
             float tpdfA = hash21(floor(fragCoord) + float2(17.0, 43.0));

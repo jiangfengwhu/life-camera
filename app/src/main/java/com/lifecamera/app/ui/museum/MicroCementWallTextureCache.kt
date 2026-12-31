@@ -306,16 +306,22 @@ object MicroCementWallTextureCacheContract {
         val focusSpread = focusSpreadScale.coerceIn(0.88f, 1.22f)
         val bumpScale = 3.45f * roughnessGain
 
-        // 首尔圣水洞平滑明亮香草奶油基底色（#FBF8F1 -> #F9F5EC -> #F5EFE4）与极细腻哑光美术纸质感
-        val topR = 0.9843f
-        val topG = 0.9725f
-        val topB = 0.9451f
-        val midR = 0.9765f
-        val midG = 0.9608f
-        val midB = 0.9255f
-        val botR = 0.9608f
-        val botG = 0.9373f
-        val botB = 0.8941f
+        // 圣水洞温润奶白棉麻裱褙 / 细腻哑光亚克力实体展台色阶（受光面 #FDFBF5 -> 中调 #F5EFE3 -> 展台柔影 #EAE1D2）
+        val topR = 0.9922f
+        val topG = 0.9843f
+        val topB = 0.9608f
+        val midR = 0.9647f
+        val midG = 0.9412f
+        val midB = 0.8941f
+        val botR = 0.9255f
+        val botG = 0.8941f
+        val botB = 0.8353f
+
+        // 午后斜射窗光主方向（左上方自然窗光，咬住棉麻经纬微凸纹理）
+        val lx = -0.38f
+        val ly = -0.46f
+        val lz = 0.802f
+        val linenNormalGain = 1.45f * roughnessGain
 
         val lastX = widthPx - 1
         val lastY = heightPx - 1
@@ -323,42 +329,66 @@ object MicroCementWallTextureCacheContract {
         for (y in rowStart until rowEnd) {
             val uvY = (y + 0.5f) * invH
             val verticalGrad = smoothstep(0.0f, 1.0f, uvY)
-            val windowDy = (uvY - 0.24f) / 0.68f
+            val windowDy = (uvY - 0.22f) / 0.70f
             val focusDy = (uvY - focusY) / 0.52f
             val rowOffset = y * widthPx
+            val upRowOffset = (if (y > 0) y - 1 else 0) * widthPx
+            val downRowOffset = (if (y < lastY) y + 1 else lastY) * widthPx
             val fy = y.toFloat()
 
             for (x in 0 until widthPx) {
                 val idx = rowOffset + x
                 val uvX = (x + 0.5f) * invW
                 val hC = heightMap[idx]
+                val hL = heightMap[rowOffset + if (x > 0) x - 1 else 0]
+                val hR = heightMap[rowOffset + if (x < lastX) x + 1 else lastX]
+                val hU = heightMap[upRowOffset + x]
+                val hD = heightMap[downRowOffset + x]
                 val plasterX = plasterMap[idx]
                 val mineralX = gritMap[idx]
 
-                // 极细腻哑光美术纸纤维微纹理（绝无粗糙水泥坑洼与重灰块）
-                val softCloud = (plasterX * 0.55f + (hC - 0.12f) * 0.20f).coerceIn(0f, 1f)
-                val cloudT = smoothstep(0.25f, 0.80f, softCloud) * 0.20f
-                val paperFiber = (mineralX - 0.5f) * (0.0085f * roughnessGain)
+                // 实体经纬棉麻裱褙织纹（水平纬线 + 垂直经线细密交织，1080p/2K 屏幕一眼可辨触感）
+                val fx = x.toFloat()
+                val warpThread = valueNoise(fx * 0.62f + 3.1f, fy * 0.14f + 11.7f) - 0.5f
+                val weftThread = valueNoise(fx * 0.14f + 19.3f, fy * 0.62f + 5.9f) - 0.5f
+                val linenWeave = warpThread * 0.54f + weftThread * 0.46f
 
-                var albR = mix(mix(topR, botR, verticalGrad * 0.88f), midR, cloudT) + paperFiber
-                var albG = mix(mix(topG, botG, verticalGrad * 0.88f), midG, cloudT) + paperFiber
-                var albB = mix(mix(topB, botB, verticalGrad * 0.88f), midB, cloudT) + paperFiber
+                // 4-tap 有限差分物理法线 + 午后自然窗光斜射漫反射
+                val nxRaw = -(hR - hL) * linenNormalGain - warpThread * 0.22f
+                val nyRaw = -(hD - hU) * linenNormalGain - weftThread * 0.22f
+                val invLen = 1.0f / sqrt(nxRaw * nxRaw + nyRaw * nyRaw + 1.0f)
+                val ndotl = ((nxRaw * lx + nyRaw * ly + lz) * invLen).coerceIn(0f, 1f)
+                val linenLighting = 0.942f + 0.058f * ndotl
 
-                // 午后窗边柔散漫射光晕（通透明亮、无顶部硬射灯锥）
-                val windowDx = (uvX - 0.36f) / (0.78f * focusSpread)
-                val windowBloom = exp(-((windowDx * windowDx + windowDy * windowDy) * 1.15f).toDouble()).toFloat()
+                val softCloud = (plasterX * 0.58f + (hC - 0.12f) * 0.22f).coerceIn(0f, 1f)
+                val cloudT = smoothstep(0.22f, 0.82f, softCloud) * 0.26f
+                val fiberDelta = (linenWeave * 0.026f + (mineralX - 0.5f) * 0.015f) * roughnessGain
+
+                val baseR = mix(mix(topR, botR, verticalGrad * 0.86f), midR, cloudT) + fiberDelta
+                val baseG = mix(mix(topG, botG, verticalGrad * 0.86f), midG, cloudT) + fiberDelta * 0.96f
+                val baseB = mix(mix(topB, botB, verticalGrad * 0.86f), midB, cloudT) + fiberDelta * 0.88f
+
+                // 午后窗边斜射阳光光带 + 展台四边自然实体暗角（立体有层次，绝非扁平白底）
+                val diagBand = (uvX * 0.72f + uvY * 0.56f) - 0.46f
+                val windowBeam = exp(-((diagBand / (0.34f * focusSpread)) * (diagBand / (0.34f * focusSpread))).toDouble()).toFloat()
+                val windowDx = (uvX - 0.32f) / (0.80f * focusSpread)
+                val windowBloom = exp(-((windowDx * windowDx + windowDy * windowDy) * 1.12f).toDouble()).toFloat()
                 val focusDx = (uvX - 0.50f) / (0.58f * focusSpread)
-                val focusPool = exp(-((focusDx * focusDx + focusDy * focusDy) * 1.12f).toDouble()).toFloat()
-                val warmSunLift = (windowBloom * 0.016f + focusPool * 0.011f) * spotGain
+                val focusPool = exp(-((focusDx * focusDx + focusDy * focusDy) * 1.15f).toDouble()).toFloat()
+                val warmSunLift = (windowBeam * 0.036f + windowBloom * 0.022f + focusPool * 0.015f) * spotGain
+
+                val edgeDx = (uvX - 0.50f) * 1.12f
+                val edgeDy = (uvY - 0.48f) * 1.04f
+                val edgeVignette = (1.0f - (edgeDx * edgeDx + edgeDy * edgeDy) * 0.14f).coerceIn(0.88f, 1.0f)
 
                 // 0.018 TPDF 防色带抖动
                 val tpdfA = hash21(x + 19f, fy + 37f)
                 val tpdfB = hash21(x + 71f, fy + 23f)
                 val dither = (tpdfA - tpdfB) * (0.018f * 0.25f)
 
-                val outR = (albR + 1.000f * warmSunLift + dither).coerceIn(0f, 1f)
-                val outG = (albG + 0.992f * warmSunLift + dither).coerceIn(0f, 1f)
-                val outB = (albB + 0.968f * warmSunLift + dither).coerceIn(0f, 1f)
+                val outR = (baseR * linenLighting * edgeVignette + 1.000f * warmSunLift + dither).coerceIn(0f, 1f)
+                val outG = (baseG * linenLighting * edgeVignette + 0.990f * warmSunLift + dither).coerceIn(0f, 1f)
+                val outB = (baseB * linenLighting * edgeVignette + 0.958f * warmSunLift + dither).coerceIn(0f, 1f)
 
                 val rInt = (outR * 255f + 0.5f).toInt().coerceIn(0, 255)
                 val gInt = (outG * 255f + 0.5f).toInt().coerceIn(0, 255)

@@ -83,6 +83,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -429,20 +430,28 @@ internal object DarkroomSurfaceDitherShader {
         half4 main(float2 fragCoord) {
             float2 res = max(uResolution, float2(1.0, 1.0));
             float2 uv = fragCoord / res;
-            float3 baseTop = float3(0.996, 0.988, 0.973); // #FEFBF8 顶部亮奶油磨砂亚克力
-            float3 baseBot = float3(0.973, 0.957, 0.929); // #F8F4ED 底部温润奶油底色
+            float3 baseTop = float3(0.996, 0.988, 0.975); // #FEFBF9 顶部亮白磨砂亚克力看片台
+            float3 baseBot = float3(0.968, 0.951, 0.922); // #F7F2EB 底部温润亚克力厚板底色
             float3 col = mix(baseTop, baseBot, smoothstep(0.0, 1.0, uv.y));
-            // 顶缘自上而下柔亮自然光漫射（亚克力灯箱顶边清透呼吸感）
-            float topDiffuseGlow = exp(-uv.y * 8.5) * 0.024;
-            float edgeVignette = 1.0 - 0.14 * pow(abs(uv.x - 0.5) * 2.0, 2.0);
-            col += float3(1.00, 0.99, 0.96) * (topDiffuseGlow * edgeVignette);
-            // 细腻亚克力磨砂微颗粒 + 0.018 TPDF 防色带微抖动
+            // 顶缘自上而下柔亮自然光漫射（看片台柔和内部灯箱漫光）
+            float topDiffuseGlow = exp(-uv.y * 7.2) * 0.032;
+            float centerLight = 1.0 - 0.16 * pow(abs(uv.x - 0.5) * 2.0, 2.0);
+            col += float3(1.00, 0.99, 0.96) * (topDiffuseGlow * centerLight);
+            // 亚克力厚板四周导光折射微亮边（左/右/底边缘 Fresnel 内导光）
+            float edgeDistX = min(uv.x, 1.0 - uv.x);
+            float edgeDistBot = 1.0 - uv.y;
+            float sidePiping = smoothstep(0.045, 0.0, edgeDistX) * 0.026;
+            float bottomPiping = smoothstep(0.032, 0.0, edgeDistBot) * 0.038;
+            col += float3(1.00, 0.995, 0.98) * (sidePiping + bottomPiping);
+            // 细腻喷砂亚克力微颗粒 + 0.018 TPDF 防色带微抖动
             float n1 = hash21(floor(fragCoord) + float2(19.0, 37.0));
             float n2 = hash21(floor(fragCoord) + float2(83.0, 11.0));
-            float darkroomMicroGrain = (hash21(floor(fragCoord * 0.5) + float2(41.0, 73.0)) - 0.5) * 0.006;
+            float frostCoarse = (hash21(floor(fragCoord * 0.5) + float2(41.0, 73.0)) - 0.5) * 0.011;
+            float frostFine = (hash21(floor(fragCoord) + float2(13.0, 59.0)) - 0.5) * 0.007;
+            float darkroomMicroGrain = frostCoarse + frostFine;
             float dither = (n1 - n2) * (0.018 * 0.25);
             float3 finalRgb = clamp(col + float3(darkroomMicroGrain + dither), 0.0, 1.0);
-            float alpha = 0.94;
+            float alpha = 0.955;
             float3 premulRgb = finalRgb * alpha;
             return half4(half3(premulRgb), half(alpha));
         }
@@ -1058,6 +1067,14 @@ fun DarkroomContactSheetDrawer(
                                 strokeWidth = topRailStrokePx,
                             )
                         }
+                        // 3.dp 亮白磨砂亚克力看片台底部实体折射厚沿
+                        val acrylicLipPx = 3.dp.toPx()
+                        drawRoundRect(
+                            color = Color(0xFFD9CFC1).copy(alpha = 0.52f),
+                            topLeft = Offset(0f, (h - acrylicLipPx).coerceAtLeast(0f)),
+                            size = Size(w, acrylicLipPx),
+                            cornerRadius = rimCorner,
+                        )
                         // 0.5.dp 冷白高光底沿（顶部下拉抽屉底部圆角掠射高光）
                         drawRoundRect(
                             brush = rimBrush,
@@ -1065,6 +1082,14 @@ fun DarkroomContactSheetDrawer(
                             size = rimSize,
                             cornerRadius = rimCorner,
                             style = rimStroke,
+                        )
+                        // 底部内侧亚克力导光亮带
+                        drawLine(
+                            color = Color(0xFFFFFFFF).copy(alpha = 0.82f),
+                            start = Offset(24.dp.toPx(), (h - 2.dp.toPx()).coerceAtLeast(0f)),
+                            end = Offset((w - 24.dp.toPx()).coerceAtLeast(24.dp.toPx()), (h - 2.dp.toPx()).coerceAtLeast(0f)),
+                            strokeWidth = 1.dp.toPx(),
+                            cap = StrokeCap.Round,
                         )
                     }
                 }
@@ -1757,6 +1782,43 @@ private fun DarkroomAlbumBucketBar(
                         detectTapGestures { onSelectBucket(bucket.id) }
                     },
             ) {
+                val chipBrush = remember(active, bg) {
+                    if (active) {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFF34312E),
+                                Color(0xFF1F1D1B),
+                                Color(0xFF151412),
+                            ),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFFFFFEFB),
+                                Color(0xFFF6F1E8),
+                                Color(0xFFEDE6DA),
+                            ),
+                        )
+                    }
+                }
+                val chipRimBrush = remember(active, borderCol) {
+                    if (active) {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFFFFFFFF).copy(alpha = 0.24f),
+                                Color(0xFF000000).copy(alpha = 0.45f),
+                            ),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xFFFFFFFF).copy(alpha = 0.92f),
+                                borderCol,
+                                Color(0xFFCBBFA9).copy(alpha = 0.72f),
+                            ),
+                        )
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1764,10 +1826,17 @@ private fun DarkroomAlbumBucketBar(
                         .graphicsLayer {
                             scaleX = chipScale
                             scaleY = chipScale
+                            translationY = if (active) 0.5.dp.toPx() else 0f
                         }
+                        .shadow(
+                            elevation = if (active) 1.dp else 2.5.dp,
+                            shape = PillShape,
+                            ambientColor = Color(0xFF6B5E4E).copy(alpha = 0.20f),
+                            spotColor = Color(0xFF6B5E4E).copy(alpha = 0.24f),
+                        )
                         .clip(PillShape)
-                        .background(bg)
-                        .border(if (active) 0.75.dp else 0.5.dp, borderCol, PillShape)
+                        .background(chipBrush)
+                        .border(if (active) 0.85.dp else 0.75.dp, chipRimBrush, PillShape)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Text(
@@ -1853,7 +1922,7 @@ private fun DarkroomPartialAccessBanner(
 }
 
 /**
- * 首尔圣水洞轻盈奶油胶囊把手视觉组件（暖灰奶油圆润胶囊 + 左右各 2 颗马卡龙装饰微点）。
+ * 首尔圣水洞实体整理盘拉手视觉组件（嵌入式拉丝金属扣槽把手 + 左右各 2 颗带金属底座的马卡龙搪瓷微铆钉）。
  */
 @Composable
 fun DarkroomFilmRailHandleVisual(
@@ -1861,28 +1930,59 @@ fun DarkroomFilmRailHandleVisual(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
         modifier = modifier,
     ) {
-        // 左侧 2 颗柔和韩系马卡龙微点
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            SprocketMicroDot(color = Color(0xFFFF7D6B), alpha = 0.55f)
-            SprocketMicroDot(color = Color(0xFFFFDF6B), alpha = 0.85f)
+        // 左侧 2 颗嵌入式马卡龙搪瓷微铆钉
+        Row(horizontalArrangement = Arrangement.spacedBy(4.5.dp)) {
+            SprocketMicroDot(color = Color(0xFFFF7D6B), alpha = 0.88f)
+            SprocketMicroDot(color = Color(0xFFFFD84D), alpha = 0.94f)
         }
 
-        // 中央 38.dp × 4.dp 温润奶油灰胶囊把手
-        Canvas(modifier = Modifier.size(width = 38.dp, height = 4.dp)) {
-            val r = size.height * 0.5f
+        // 中央 44.dp × 6.dp 压凹槽 + 精工拉丝银金属把手
+        Canvas(modifier = Modifier.size(width = 44.dp, height = 6.dp)) {
+            val outerR = size.height * 0.5f
+            // 压凹槽底影 + 下沿反光
             drawRoundRect(
-                color = Color(0xFFCBBFB0).copy(alpha = 0.78f),
-                cornerRadius = CornerRadius(r, r),
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF9E9283).copy(alpha = 0.36f),
+                        Color(0xFFEAE3D7).copy(alpha = 0.52f),
+                    ),
+                ),
+                cornerRadius = CornerRadius(outerR, outerR),
+            )
+            val insetX = 1.8.dp.toPx()
+            val insetY = 1.dp.toPx()
+            val barW = (size.width - insetX * 2f).coerceAtLeast(1f)
+            val barH = (size.height - insetY * 2f).coerceAtLeast(1f)
+            val barR = barH * 0.5f
+            // 精工拉丝银金属横柱
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFF6F2EC),
+                        Color(0xFFD0C7B9),
+                        Color(0xFFAFA596),
+                    ),
+                ),
+                topLeft = Offset(insetX, insetY),
+                size = Size(barW, barH),
+                cornerRadius = CornerRadius(barR, barR),
+            )
+            drawLine(
+                color = Color(0xFFFFFFFF).copy(alpha = 0.82f),
+                start = Offset(insetX + barR, insetY + 0.55.dp.toPx()),
+                end = Offset(insetX + barW - barR, insetY + 0.55.dp.toPx()),
+                strokeWidth = 0.6.dp.toPx(),
+                cap = StrokeCap.Round,
             )
         }
 
-        // 右侧 2 颗柔和韩系马卡龙微点
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            SprocketMicroDot(color = Color(0xFF569BFF), alpha = 0.60f)
-            SprocketMicroDot(color = Color(0xFF8BE2C3), alpha = 0.75f)
+        // 右侧 2 颗嵌入式马卡龙搪瓷微铆钉
+        Row(horizontalArrangement = Arrangement.spacedBy(4.5.dp)) {
+            SprocketMicroDot(color = Color(0xFF569BFF), alpha = 0.88f)
+            SprocketMicroDot(color = Color(0xFF6DD4B1), alpha = 0.92f)
         }
     }
 }
@@ -1892,8 +1992,28 @@ private fun SprocketMicroDot(
     color: Color = Color(0xFFCBBFB0),
     alpha: Float,
 ) {
-    Canvas(modifier = Modifier.size(width = 4.dp, height = 4.dp)) {
-        drawCircle(color = color.copy(alpha = alpha))
+    Canvas(modifier = Modifier.size(width = 5.5.dp, height = 5.5.dp)) {
+        val c = Offset(size.width * 0.5f, size.height * 0.5f)
+        val r = size.minDimension * 0.5f
+        // 外圈微压凹接触影 + 亮边金属底座
+        drawCircle(
+            color = Color(0xFF7B6D5D).copy(alpha = 0.22f),
+            radius = r,
+            center = Offset(c.x, c.y + 0.45.dp.toPx()),
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFFFFF).copy(alpha = 0.95f),
+                    color.copy(alpha = alpha),
+                    color.copy(alpha = (alpha * 0.72f).coerceIn(0f, 1f)),
+                ),
+                center = Offset(c.x - r * 0.30f, c.y - r * 0.32f),
+                radius = r * 1.15f,
+            ),
+            radius = r * 0.82f,
+            center = c,
+        )
     }
 }
 
@@ -1926,9 +2046,33 @@ private fun GridDensityToggleChip(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
+                .shadow(
+                    elevation = 2.dp,
+                    shape = PillShape,
+                    ambientColor = Color(0xFF6B5E4E).copy(alpha = 0.18f),
+                    spotColor = Color(0xFF6B5E4E).copy(alpha = 0.22f),
+                )
                 .clip(PillShape)
-                .background(SheetChipBg)
-                .border(0.75.dp, SheetHairline, PillShape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFFFFFEFB),
+                            Color(0xFFF5EFE6),
+                            Color(0xFFEBE3D7),
+                        ),
+                    ),
+                )
+                .border(
+                    width = 0.75.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFFFFFFFF).copy(alpha = 0.92f),
+                            SheetHairline,
+                            Color(0xFFC8BCA8).copy(alpha = 0.70f),
+                        ),
+                    ),
+                    shape = PillShape,
+                )
                 .padding(horizontal = 12.dp, vertical = 7.dp),
         ) {
             Text(
@@ -2080,17 +2224,50 @@ private fun ContactSheetPhotoTile(
         )
     }
 
+    // 实体相纸整理盘凹槽外盒（柔和压凹槽底影 + 下右亮沿）+ 内部可按压实体厚相纸卡
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(3f / 4f)
-            .graphicsLayer {
-                val s = pressScale.value * selectedScale
-                scaleX = s
-                scaleY = s
+            .drawWithCache {
+                val w = size.width.coerceAtLeast(1f)
+                val h = size.height.coerceAtLeast(1f)
+                val slotCorner = CornerRadius(15.dp.toPx(), 15.dp.toPx())
+                val slotBgBrush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFE4DDD1),
+                        Color(0xFFEEE8DD),
+                        Color(0xFFF6F1E9),
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(w, h),
+                )
+                val slotBevelBrush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF8C7E6D).copy(alpha = 0.28f),
+                        Color(0xFFBFB4A4).copy(alpha = 0.14f),
+                        Color(0xFFFFFFFF).copy(alpha = 0.88f),
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(w, h),
+                )
+                val slotStroke = Stroke(width = 1.dp.toPx())
+                onDrawBehind {
+                    // 整理盘压凹槽底面与内壁明暗
+                    drawRoundRect(
+                        brush = slotBgBrush,
+                        cornerRadius = slotCorner,
+                    )
+                    drawRoundRect(
+                        brush = slotBevelBrush,
+                        topLeft = Offset(0.5.dp.toPx(), 0.5.dp.toPx()),
+                        size = Size((w - 1.dp.toPx()).coerceAtLeast(0f), (h - 1.dp.toPx()).coerceAtLeast(0f)),
+                        cornerRadius = slotCorner,
+                        style = slotStroke,
+                    )
+                }
             }
-            .clip(ContactSheetTileShape)
-            .background(ContactSheetTileSlotBg)
+            .padding(2.5.dp)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = tileAccessibilityDesc
@@ -2110,7 +2287,7 @@ private fun ContactSheetPhotoTile(
                     onPress = {
                         if (!currentIsBatchImporting) {
                             scope.launch {
-                                pressScale.animateTo(0.965f, spring(dampingRatio = 0.78f, stiffness = 900f))
+                                pressScale.animateTo(0.955f, spring(dampingRatio = 0.78f, stiffness = 900f))
                             }
                             tryAwaitRelease()
                             scope.launch {
@@ -2127,47 +2304,96 @@ private fun ContactSheetPhotoTile(
                 )
             },
     ) {
-        AsyncImage(
-            model = request,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-        // 轻盈圆角悬浮相片卡片：柔和奶油内亮边 + 选中态珊瑚橘细框（drawWithCache 零每帧分配）
+        // 实体厚白边相纸卡（带微投影、奶油白相纸留边与压感下沉）
+        val cardInnerShape = remember { RoundedCornerShape(12.dp) }
+        val photoClipShape = remember { RoundedCornerShape(9.5.dp) }
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    val s = pressScale.value * selectedScale
+                    scaleX = s
+                    scaleY = s
+                    translationY = (1f - pressScale.value) * 26f
+                }
+                .shadow(
+                    elevation = if (isSelected) 1.5.dp else 3.dp,
+                    shape = cardInnerShape,
+                    ambientColor = Color(0xFF6B5D4D).copy(alpha = 0.24f),
+                    spotColor = Color(0xFF6B5D4D).copy(alpha = 0.28f),
+                )
+                .clip(cardInnerShape)
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFFFFFEFB),
+                            Color(0xFFFAF5EC),
+                        ),
+                    ),
+                )
+                .padding(2.5.dp),
+        ) {
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(photoClipShape),
+            )
+        }
+        // 实体相纸卡边缘切光 + 选中态珊瑚橘高亮框（drawWithCache 零每帧分配）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val s = pressScale.value * selectedScale
+                    scaleX = s
+                    scaleY = s
+                    translationY = (1f - pressScale.value) * 26f
+                }
                 .drawWithCache {
                     val w = size.width.coerceAtLeast(1f)
                     val h = size.height.coerceAtLeast(1f)
-                    val selectedScrimColor = Color(0xFFFFFDF9).copy(alpha = cellSpec.selectedScrimAlpha * 0.28f)
-                    val borderStrokePx = (tileBorderWidthDp.toPx() * if (isSelected || isLoupeTarget) 1.35f else 1.2f)
+                    val selectedScrimColor = Color(0xFFFFFDF9).copy(alpha = cellSpec.selectedScrimAlpha * 0.24f)
+                    val borderStrokePx = (tileBorderWidthDp.toPx() * if (isSelected || isLoupeTarget) 1.55f else 1.0f)
                         .coerceAtLeast(1.0f)
-                    val cornerRadiusPx = 14.dp.toPx()
+                    val cornerRadiusPx = 12.dp.toPx()
                     val borderStroke = Stroke(width = borderStrokePx)
-                    val innerSubtleRim = Color(0xFF8C7B68).copy(alpha = 0.10f)
-                    val innerRimStroke = Stroke(width = 0.75.dp.toPx())
+                    val cardCutEdgeBrush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFFFFFFFF).copy(alpha = 0.92f),
+                            Color(0xFFE7DFD2).copy(alpha = 0.40f),
+                            Color(0xFFBFB3A1).copy(alpha = 0.55f),
+                        ),
+                        start = Offset(0f, 0f),
+                        end = Offset(w, h),
+                    )
+                    val innerRimStroke = Stroke(width = 0.85.dp.toPx())
                     onDrawBehind {
                         if (cellSpec.selectedScrimAlpha > 0.001f) {
-                            drawRect(color = selectedScrimColor)
-                        }
-                        // 外缘清爽奶油白细框 / 选中态珊瑚橘高亮框
-                        drawRoundRect(
-                            color = tileBorderColor,
-                            topLeft = Offset(borderStrokePx * 0.5f, borderStrokePx * 0.5f),
-                            size = Size(
-                                (w - borderStrokePx).coerceAtLeast(0f),
-                                (h - borderStrokePx).coerceAtLeast(0f),
-                            ),
-                            cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-                            style = borderStroke,
-                        )
-                        // 未选中态极轻盈日光边缘轮廓
-                        if (!isSelected && !isLoupeTarget) {
                             drawRoundRect(
-                                color = innerSubtleRim,
-                                topLeft = Offset(0.5f, 0.5f),
-                                size = Size((w - 1f).coerceAtLeast(0f), (h - 1f).coerceAtLeast(0f)),
+                                color = selectedScrimColor,
+                                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                            )
+                        }
+                        if (isSelected || isLoupeTarget) {
+                            drawRoundRect(
+                                color = tileBorderColor,
+                                topLeft = Offset(borderStrokePx * 0.5f, borderStrokePx * 0.5f),
+                                size = Size(
+                                    (w - borderStrokePx).coerceAtLeast(0f),
+                                    (h - borderStrokePx).coerceAtLeast(0f),
+                                ),
+                                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                                style = borderStroke,
+                            )
+                        } else {
+                            // 未选中态实体相纸切边高光与底缘阴影
+                            drawRoundRect(
+                                brush = cardCutEdgeBrush,
+                                topLeft = Offset(0.45.dp.toPx(), 0.45.dp.toPx()),
+                                size = Size((w - 0.9.dp.toPx()).coerceAtLeast(0f), (h - 0.9.dp.toPx()).coerceAtLeast(0f)),
                                 cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
                                 style = innerRimStroke,
                             )

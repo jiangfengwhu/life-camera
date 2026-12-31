@@ -1875,16 +1875,51 @@ private fun MuseumBrassDotPagination(
                         height = animatedHeight,
                     ),
                 ) {
+                    val a = animatedAlpha.coerceIn(0f, 1f)
                     if (dot.isActive) {
                         val r = size.height * 0.5f
+                        // 糖果釉面微凸胶囊（底影 + 釉面渐变 + 顶部清漆亮线）
                         drawRoundRect(
-                            color = activeCandyColor.copy(alpha = animatedAlpha.coerceIn(0f, 1f)),
+                            color = Color(0xFF5A4E40).copy(alpha = 0.18f * a),
+                            topLeft = Offset(0f, 1.0.dp.toPx()),
+                            size = size,
                             cornerRadius = CornerRadius(r, r),
                         )
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    activeCandyColor.copy(alpha = a),
+                                    activeCandyColor.copy(
+                                        red = (activeCandyColor.red * 0.88f).coerceIn(0f, 1f),
+                                        green = (activeCandyColor.green * 0.86f).coerceIn(0f, 1f),
+                                        blue = (activeCandyColor.blue * 0.86f).coerceIn(0f, 1f),
+                                        alpha = a,
+                                    ),
+                                ),
+                            ),
+                            cornerRadius = CornerRadius(r, r),
+                        )
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.62f * a),
+                            start = Offset(r * 0.85f, size.height * 0.28f),
+                            end = Offset((size.width - r * 0.85f).coerceAtLeast(r * 0.85f), size.height * 0.28f),
+                            strokeWidth = 0.8.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        )
                     } else {
+                        // 微凹实体陶瓷小圆坑（上暗下亮凹陷质感）
+                        val radius = size.minDimension * 0.5f
                         drawCircle(
-                            color = inactiveDotColor.copy(alpha = animatedAlpha.coerceIn(0f, 1f)),
-                            radius = size.minDimension * 0.5f,
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFFB7AC9D).copy(alpha = a),
+                                    inactiveDotColor.copy(alpha = a),
+                                    Color(0xFFFFFDF9).copy(alpha = 0.85f * a),
+                                ),
+                                start = Offset.Zero,
+                                end = Offset(size.width, size.height),
+                            ),
+                            radius = radius,
                         )
                     }
                 }
@@ -1982,41 +2017,63 @@ private fun MuseumEmptyGalleryWallStage(
             val cornerR = CornerRadius(22.dp.toPx(), 22.dp.toPx())
             val hairlinePx = 1.dp.toPx()
 
-            // 1. 午后自然光双层空气悬浮柔影
+            // 1. 午后自然光双层空气悬浮柔影（近景接触 AO + 远景暖灰投影）
             val castShiftX = emptyShadowSpec.castOffsetXDp.dp.toPx() * 0.55f
-            val castShiftY = emptyShadowSpec.castOffsetYDp.dp.toPx() * 0.65f + 6.dp.toPx()
+            val castShiftY = emptyShadowSpec.castOffsetYDp.dp.toPx() * 0.65f + 7.dp.toPx()
             drawRoundRect(
-                color = Color(0xFF8B7D6E).copy(alpha = 0.08f),
+                color = Color(0xFF8B7D6E).copy(alpha = 0.09f),
                 topLeft = Offset(castShiftX - 6.dp.toPx(), castShiftY),
                 size = Size(w + 12.dp.toPx(), h + 10.dp.toPx()),
                 cornerRadius = CornerRadius(26.dp.toPx(), 26.dp.toPx()),
             )
             drawRoundRect(
-                color = Color(0xFF7B6E60).copy(alpha = 0.09f),
-                topLeft = Offset(0f, 3.dp.toPx()),
+                color = Color(0xFF6F6254).copy(alpha = 0.13f),
+                topLeft = Offset(0.5.dp.toPx(), 4.dp.toPx()),
                 size = Size(w, h),
                 cornerRadius = cornerR,
             )
 
-            // 2. 首尔圣水洞奶油拍立得空白厚卡（纯奶油棉纸底色）
+            // 1.5. 实体 3D 纸板侧边厚度（3.5dp 立体压层底边）
+            val cardThicknessPx = 3.5.dp.toPx()
             drawRoundRect(
                 brush = Brush.verticalGradient(
+                    colors = listOf(Color(0xFFE7DFD1), Color(0xFFD5CABA)),
+                ),
+                topLeft = Offset(0f, cardThicknessPx),
+                size = Size(w, h),
+                cornerRadius = cornerR,
+            )
+
+            // 2. 首尔圣水洞奶油拍立得空白厚卡（纯奶油棉纸底色 + 左上受光渐变）
+            drawRoundRect(
+                brush = Brush.linearGradient(
                     colors = listOf(
-                        Color(0xFFFFFDF9),
-                        Color(0xFFFCF8F0),
+                        Color(0xFFFFFEFB),
+                        Color(0xFFFCF7EE),
+                        Color(0xFFF6EFE2),
                     ),
+                    start = Offset(0f, 0f),
+                    end = Offset(w, h),
                 ),
                 cornerRadius = cornerR,
             )
 
-            // 3. 顶部微光珠光边缘
+            // 3. 方向性切边高光与底缘阴影
             drawRoundRect(
-                color = Color(0xFFE7DFD2).copy(alpha = 0.85f),
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFFFFFFF).copy(alpha = 0.96f),
+                        Color(0xFFE7DFD2).copy(alpha = 0.55f),
+                        Color(0xFFCBBFA9).copy(alpha = 0.62f),
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(w, h),
+                ),
                 cornerRadius = cornerR,
-                style = Stroke(width = hairlinePx),
+                style = Stroke(width = 1.25.dp.toPx()),
             )
 
-            // 4. 拍立得大圆角内相框凹槽（顶部/左右 14.dp，底部略宽 30.dp 经典拍立得留白）
+            // 4. 拍立得大圆角内相框压凹槽（顶部/左右 14.dp，底部略宽 32.dp 经典拍立得留白）
             val sideInset = 14.dp.toPx()
             val bottomInset = 32.dp.toPx()
             val innerSize = Size(
@@ -2025,27 +2082,95 @@ private fun MuseumEmptyGalleryWallStage(
             )
             val innerR = CornerRadius(14.dp.toPx(), 14.dp.toPx())
             drawRoundRect(
-                color = Color(0xFFF6F1E7),
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFEDE6DA),
+                        Color(0xFFF5EFE5),
+                        Color(0xFFFAF6EE),
+                    ),
+                    start = Offset(sideInset, sideInset),
+                    end = Offset(sideInset + innerSize.width, sideInset + innerSize.height),
+                ),
                 topLeft = Offset(sideInset, sideInset),
                 size = innerSize,
                 cornerRadius = innerR,
             )
+            // 压凹内槽上左投影 + 下右受光亮边
             drawRoundRect(
-                color = Color(0xFFE5DDD0).copy(alpha = 0.72f + 0.14f * breathPulse),
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFF7B6D5D).copy(alpha = 0.24f + 0.06f * breathPulse),
+                        Color(0xFFB3A694).copy(alpha = 0.14f),
+                        Color(0xFFFFFFFF).copy(alpha = 0.85f),
+                    ),
+                    start = Offset(sideInset, sideInset),
+                    end = Offset(sideInset + innerSize.width, sideInset + innerSize.height),
+                ),
                 topLeft = Offset(sideInset, sideInset),
                 size = innerSize,
                 cornerRadius = innerR,
-                style = Stroke(width = hairlinePx),
+                style = Stroke(width = 1.3.dp.toPx()),
             )
 
-            // 5. 顶部轻盈半透明韩系黄油黄几何和纸胶带微装饰（纯几何零文字）
-            val tapeW = 44.dp.toPx()
-            val tapeH = 12.dp.toPx()
-            drawRoundRect(
-                color = Color(0xBAFFE27A),
-                topLeft = Offset((w - tapeW) * 0.5f, -tapeH * 0.35f),
-                size = Size(tapeW, tapeH),
-                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+            // 5. 顶部手撕锯齿半透明黄油黄和纸胶带（带接触阴影与折痕微光，纯几何零文字）
+            val tapeW = 48.dp.toPx()
+            val tapeH = 14.dp.toPx()
+            val tapeLeft = (w - tapeW) * 0.5f
+            val tapeTop = -tapeH * 0.36f
+            val toothW = 2.4.dp.toPx()
+            val tapePath = androidx.compose.ui.graphics.Path().apply {
+                moveTo(tapeLeft, tapeTop)
+                lineTo(tapeLeft + tapeW, tapeTop)
+                val teethCount = 4
+                val stepY = tapeH / teethCount
+                for (i in 0 until teethCount) {
+                    val yMid = tapeTop + (i + 0.5f) * stepY
+                    val yEnd = tapeTop + (i + 1f) * stepY
+                    lineTo(tapeLeft + tapeW - toothW, yMid)
+                    lineTo(tapeLeft + tapeW, yEnd)
+                }
+                lineTo(tapeLeft, tapeTop + tapeH)
+                for (i in teethCount - 1 downTo 0) {
+                    val yMid = tapeTop + (i + 0.5f) * stepY
+                    val yStart = tapeTop + i * stepY
+                    lineTo(tapeLeft + toothW, yMid)
+                    lineTo(tapeLeft, yStart)
+                }
+                close()
+            }
+            // 胶带接触阴影
+            val shadowPath = androidx.compose.ui.graphics.Path().apply {
+                addPath(tapePath, Offset(0.5.dp.toPx(), 1.8.dp.toPx()))
+            }
+            drawPath(
+                path = shadowPath,
+                color = Color(0xFF7D6A4E).copy(alpha = 0.16f),
+            )
+            // 半透明和纸本体
+            drawPath(
+                path = tapePath,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xC8FFE78A),
+                        Color(0xBAFFDF6B),
+                        Color(0xC2FFE57F),
+                    ),
+                    start = Offset(tapeLeft, tapeTop),
+                    end = Offset(tapeLeft + tapeW, tapeTop + tapeH),
+                ),
+            )
+            // 纸张细微斜折痕反光
+            drawLine(
+                color = Color(0xFFFFFFFF).copy(alpha = 0.42f),
+                start = Offset(tapeLeft + tapeW * 0.28f, tapeTop + 1.dp.toPx()),
+                end = Offset(tapeLeft + tapeW * 0.42f, tapeTop + tapeH - 1.dp.toPx()),
+                strokeWidth = 0.85.dp.toPx(),
+            )
+            drawLine(
+                color = Color(0xFFB59B4E).copy(alpha = 0.18f),
+                start = Offset(tapeLeft + tapeW * 0.64f, tapeTop + 1.dp.toPx()),
+                end = Offset(tapeLeft + tapeW * 0.56f, tapeTop + tapeH - 1.dp.toPx()),
+                strokeWidth = 0.75.dp.toPx(),
             )
         }
 
@@ -2108,10 +2233,10 @@ private fun MuseumTopPullHandle(
             }
             .padding(horizontal = 24.dp, vertical = 10.dp),
     ) {
-        // 纯几何哑光星银下拉微横杠（零文字、零装饰图标，呼吸偏移仅在绘制阶段读取）
+        // 实体展台顶部嵌入式精工拉丝金属下拉扣槽（零文字、零装饰图标，呼吸偏移仅在绘制阶段读取）
         Canvas(
             modifier = Modifier
-                .size(width = 34.dp, height = 3.5.dp)
+                .size(width = 42.dp, height = 6.dp)
                 .graphicsLayer {
                     translationY = if (isEmptyGallery) {
                         GalleryEmptyStateContract.computeTopGuideOffsetDp(timeSecondsProvider()).dp.toPx()
@@ -2125,10 +2250,49 @@ private fun MuseumTopPullHandle(
             } else {
                 0.5f
             }
-            val r = size.height * 0.5f
+            val outerR = size.height * 0.5f
+            // 1. 展台表面压凹槽底影 + 下缘亮边
             drawRoundRect(
-                color = Color(0xFFC7BFB3).copy(alpha = if (isEmptyGallery) 0.78f + 0.18f * breathPulse else 0.90f),
-                cornerRadius = CornerRadius(r, r),
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF9F9485).copy(alpha = 0.34f),
+                        Color(0xFFE4DDD1).copy(alpha = 0.45f),
+                    ),
+                ),
+                cornerRadius = CornerRadius(outerR, outerR),
+            )
+            drawRoundRect(
+                color = Color(0xFFFFFFFF).copy(alpha = 0.72f),
+                topLeft = Offset(0.5.dp.toPx(), 1.dp.toPx()),
+                size = Size(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()),
+                cornerRadius = CornerRadius(outerR, outerR),
+                style = Stroke(width = 0.65.dp.toPx()),
+            )
+            // 2. 内嵌拉丝金属微柱（顶部高光 + 底部微阴影）
+            val insetX = 2.dp.toPx()
+            val insetY = 1.1.dp.toPx()
+            val barW = (size.width - insetX * 2f).coerceAtLeast(1f)
+            val barH = (size.height - insetY * 2f).coerceAtLeast(1f)
+            val barR = barH * 0.5f
+            val alphaBoost = if (isEmptyGallery) 0.84f + 0.14f * breathPulse else 0.94f
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFF3EFE8).copy(alpha = alphaBoost),
+                        Color(0xFFC8BFAF).copy(alpha = alphaBoost),
+                        Color(0xFFA99F90).copy(alpha = alphaBoost),
+                    ),
+                ),
+                topLeft = Offset(insetX, insetY),
+                size = Size(barW, barH),
+                cornerRadius = CornerRadius(barR, barR),
+            )
+            drawLine(
+                color = Color(0xFFFFFFFF).copy(alpha = 0.78f * alphaBoost),
+                start = Offset(insetX + barR, insetY + 0.6.dp.toPx()),
+                end = Offset(insetX + barW - barR, insetY + 0.6.dp.toPx()),
+                strokeWidth = 0.6.dp.toPx(),
+                cap = StrokeCap.Round,
             )
         }
     }

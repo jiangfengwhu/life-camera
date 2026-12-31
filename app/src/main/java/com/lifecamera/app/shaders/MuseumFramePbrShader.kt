@@ -73,68 +73,111 @@ object MuseumFramePbrShader {
 
             // 边缘距离与圆角倒角归一化参数（0 = 外沿，1 = 向内深入）
             float edgeDist = max(-dOuter, 0.0);
-            float bevelSpan = clamp(uFrameWidth * 0.95, 5.0, 16.0);
+            float bevelSpan = clamp(uFrameWidth * 1.15, 6.0, 18.0);
             float bevelT = clamp(edgeDist / bevelSpan, 0.0, 1.0);
-            float rimBand = exp(-pow((edgeDist - 1.4) / 1.8, 2.0));
+            float rimBand = exp(-pow((edgeDist - 1.5) / 1.7, 2.0));
+            float innerRefractBand = exp(-pow((edgeDist - bevelSpan * 0.62) / 2.4, 2.0));
 
-            // 午后柔光方向向量与柔和微倾高光
-            float2 lightAxis = normalize(float2(-0.42 + tilt.x * 0.36, -0.82 + tilt.y * 0.28));
+            // 午后柔光方向向量、视角半程向量与三维倒角解析法线
+            float2 lightAxis = normalize(float2(-0.46 + tilt.x * 0.38, -0.80 + tilt.y * 0.30));
             float2 radialDir = normalize(p / max(halfRes, float2(1.0, 1.0)) + float2(0.0001, 0.0001));
             float topLeftCatch = clamp(dot(radialDir, lightAxis) * 0.5 + 0.5, 0.0, 1.0);
-            float diagSheenCoord = dot(uv - float2(0.5, 0.5), float2(0.62, 0.78)) - (tilt.x * 0.14 + tilt.y * 0.10);
-            float softSheen = exp(-pow((diagSheenCoord + 0.18) / 0.36, 2.0));
+            float diagSheenCoord = dot(uv - float2(0.5, 0.5), float2(0.62, 0.78)) - (tilt.x * 0.16 + tilt.y * 0.12);
+            float softSheen = exp(-pow((diagSheenCoord + 0.16) / 0.32, 2.0));
 
-            // 极细腻棉纸/表面微纹理
-            float fiberA = valueNoise(fragCoord * 0.28 + float2(7.3, 19.1));
-            float fiberB = valueNoise(fragCoord * 0.74 + float2(31.4, 11.8));
-            float microPaper = (fiberA * 0.55 + fiberB * 0.45) - 0.5;
+            float3 lightDir3 = normalize(float3(lightAxis.x * 0.58, lightAxis.y * 0.58, 0.80));
+            float3 viewDir3 = normalize(float3(tilt.x * 0.22, tilt.y * 0.22, 1.0));
+            float3 halfVec3 = normalize(lightDir3 + viewDir3);
+
+            // 清晰可触摸棉纸/微磨砂纹理（经纬纸纤维 + 细腻纸浆肌理）
+            float fiberH = valueNoise(float2(fragCoord.x * 0.58, fragCoord.y * 0.16) + float2(7.3, 19.1));
+            float fiberV = valueNoise(float2(fragCoord.x * 0.16, fragCoord.y * 0.58) + float2(31.4, 11.8));
+            float fiberFine = valueNoise(fragCoord * 0.82 + float2(13.2, 47.9));
+            float microPaper = (fiberH * 0.38 + fiberV * 0.34 + fiberFine * 0.28) - 0.5;
 
             float3 outRgb = float3(1.0, 0.992, 0.976);
             float outAlpha = cardAlpha;
 
             if (uMaterialMode < 0.5) {
-                // 0: 奶油珠光拍立得厚卡（Cream Polaroid Cotton Card）
-                float3 creamTop = float3(1.000, 0.992, 0.976);   // #FFFDF9
-                float3 creamBot = float3(0.980, 0.961, 0.925);   // #FAF5EC
-                outRgb = mix(creamTop, creamBot, smoothstep(0.0, 1.0, uv.y) * 0.78);
-                outRgb += float3(microPaper * 0.011);
+                // 0: 奶油珠光拍立得厚卡（Cream Polaroid Cotton Card：厚卡纸切边高光 + 经纬棉纸纤维 + 下缘厚度暗唇）
+                float3 creamTop = float3(1.000, 0.992, 0.974);   // #FFFDF8
+                float3 creamBot = float3(0.968, 0.945, 0.902);   // #F7F1E6
+                outRgb = mix(creamTop, creamBot, smoothstep(0.0, 1.0, uv.y) * 0.82);
+                outRgb += float3(microPaper * 0.024, microPaper * 0.022, microPaper * 0.019);
 
-                float pearlEdge = rimBand * (0.28 + 0.52 * topLeftCatch);
-                outRgb += float3(0.032, 0.028, 0.022) * softSheen;
-                outRgb = mix(outRgb, float3(1.000, 0.998, 0.992), pearlEdge * 0.55);
-                float bottomLip = (1.0 - bevelT) * smoothstep(0.45, 0.95, uv.y);
-                outRgb *= (1.0 - bottomLip * 0.035);
+                // 卡纸外沿倒角法线：左上切边捕获午后暖白光，右下厚切边微沉呈现纸板厚度
+                float bevelSlope = (1.0 - bevelT) * 0.55;
+                float3 paperN = normalize(float3(
+                    radialDir.x * bevelSlope + (fiberH - 0.5) * 0.10,
+                    radialDir.y * bevelSlope + (fiberV - 0.5) * 0.10,
+                    1.0
+                ));
+                float paperDiff = clamp(dot(paperN, lightDir3), 0.0, 1.0);
+                outRgb *= (0.955 + 0.055 * paperDiff);
+
+                float pearlEdge = rimBand * (0.34 + 0.62 * topLeftCatch);
+                outRgb += float3(0.042, 0.038, 0.030) * softSheen;
+                outRgb = mix(outRgb, float3(1.000, 0.998, 0.992), clamp(pearlEdge * 0.68, 0.0, 0.85));
+                float bottomLip = (1.0 - bevelT) * smoothstep(0.35, 0.95, (1.0 - topLeftCatch));
+                outRgb *= (1.0 - bottomLip * 0.068);
             } else if (uMaterialMode < 1.5) {
-                // 1: 首尔磨砂清透亚克力磁吸块（Seoul Frosted Acrylic Block）
-                float frostNoise = (valueNoise(fragCoord * 0.52 + float2(13.7, 29.3)) - 0.5) * 0.016;
+                // 1: 首尔磨砂清透亚克力磁吸块（AGSL 真实亚克力厚度折射边缘 + 双层 Fresnel 玻璃切面亮边）
+                float frostNoise = (valueNoise(fragCoord * 0.64 + float2(13.7, 29.3)) - 0.5) * 0.024;
                 float3 acrylicBase = mix(
-                    float3(0.968, 0.980, 0.996),
-                    float3(0.930, 0.952, 0.982),
-                    smoothstep(0.0, 1.0, uv.y) * 0.65
+                    float3(0.960, 0.978, 0.998),
+                    float3(0.905, 0.938, 0.976),
+                    smoothstep(0.0, 1.0, uv.y) * 0.72
                 ) + float3(frostNoise);
 
-                float fresnelBevel = pow(clamp(1.0 - bevelT, 0.0, 1.0), 2.1);
-                float iridPhase = uv.x * 0.55 + uv.y * 0.45 + tilt.x * 0.18 + tilt.y * 0.12;
+                // 亚克力厚切面外斜倒角法线与 Fresnel 掠射反光
+                float3 acrylicN = normalize(float3(
+                    radialDir.x * (1.0 - bevelT) * 0.82,
+                    radialDir.y * (1.0 - bevelT) * 0.82,
+                    0.56 + 0.44 * bevelT
+                ));
+                float ndotv = clamp(dot(acrylicN, viewDir3), 0.0, 1.0);
+                float fresnel = pow(1.0 - ndotv, 2.4);
+                float acrylicSpec = pow(clamp(dot(acrylicN, halfVec3), 0.0, 1.0), 26.0);
+
+                float fresnelBevel = pow(clamp(1.0 - bevelT, 0.0, 1.0), 1.85);
+                float iridPhase = uv.x * 0.55 + uv.y * 0.45 + tilt.x * 0.22 + tilt.y * 0.16;
                 float3 iridEdge = subtleAcrylicIridescence(iridPhase);
 
+                // 内部厚度折射亮带（模拟 8mm 亚克力切面内部导光折射边）
+                float3 glassTintEdge = float3(0.84, 0.94, 0.96);
                 outRgb = acrylicBase;
-                outRgb = mix(outRgb, iridEdge, fresnelBevel * 0.42);
-                outRgb += float3(0.095, 0.105, 0.120) * (softSheen * 0.68);
-                float glassSpec = rimBand * (0.45 + 0.55 * topLeftCatch);
-                outRgb = mix(outRgb, float3(1.0, 1.0, 1.0), clamp(glassSpec * 0.78 + fresnelBevel * 0.25, 0.0, 0.92));
-                outAlpha = cardAlpha * mix(0.95, 0.84, smoothstep(0.0, 1.0, bevelT));
+                outRgb = mix(outRgb, glassTintEdge, innerRefractBand * 0.42);
+                outRgb = mix(outRgb, iridEdge, clamp(fresnelBevel * 0.48 + fresnel * 0.26, 0.0, 0.72));
+                outRgb += float3(0.115, 0.128, 0.145) * (softSheen * 0.74 + acrylicSpec * 0.65);
+
+                float glassCutRim = rimBand * (0.55 + 0.45 * topLeftCatch) + innerRefractBand * (0.28 + 0.36 * topLeftCatch);
+                outRgb = mix(outRgb, float3(1.0, 1.0, 1.0), clamp(glassCutRim * 0.84 + fresnel * 0.28, 0.0, 0.96));
+                outAlpha = cardAlpha * mix(0.97, 0.82, smoothstep(0.0, 1.0, bevelT));
             } else {
-                // 2: 糖果奶油搪瓷圆角画卡（Seoul Pastel Enamel Frame）
-                float3 butterEnamel = float3(1.000, 0.945, 0.737);  // #FFF1BC 柔黄油奶油
-                float3 peachEnamel  = float3(1.000, 0.875, 0.835);  // #FFDFD5 柔蜜桃珊瑚
+                // 2: 糖果奶油搪瓷圆角画卡（真实釉面微凸曲面法线 + Clearcoat 清漆镜面高光 + 立体倒角厚度）
+                float3 butterEnamel = float3(1.000, 0.935, 0.695);  // #FFEFB1 柔黄油奶油釉
+                float3 peachEnamel  = float3(1.000, 0.855, 0.808);  // #FFDACE 柔蜜桃珊瑚釉
                 float blendDir = clamp(uv.x * 0.42 + uv.y * 0.58 + tilt.x * 0.08, 0.0, 1.0);
                 outRgb = mix(butterEnamel, peachEnamel, smoothstep(0.08, 0.92, blendDir));
 
+                // 蓬松微凸搪瓷圆拱法线与高光清漆（Clearcoat）
                 float puffyArch = sin(clamp(bevelT, 0.0, 1.0) * 1.5707963);
-                float domeSheen = pow(clamp(topLeftCatch, 0.0, 1.0), 1.8) * (0.35 + 0.65 * (1.0 - bevelT));
-                outRgb += float3(0.09, 0.08, 0.07) * (softSheen * 0.65 + domeSheen * 0.55);
-                outRgb = mix(outRgb, float3(1.000, 0.996, 0.985), rimBand * (0.36 + 0.48 * topLeftCatch));
-                outRgb *= mix(0.94, 1.01, puffyArch);
+                float domeSlope = cos(clamp(bevelT, 0.0, 1.0) * 1.5707963) * 0.78;
+                float3 enamelN = normalize(float3(
+                    radialDir.x * domeSlope,
+                    radialDir.y * domeSlope,
+                    0.62 + 0.38 * puffyArch
+                ));
+                float enamelDiff = clamp(dot(enamelN, lightDir3), 0.0, 1.0);
+                float clearcoatSpec = pow(clamp(dot(enamelN, halfVec3), 0.0, 1.0), 34.0);
+                float broadGlaze = pow(clamp(dot(enamelN, halfVec3), 0.0, 1.0), 8.0);
+
+                outRgb *= (0.90 + 0.12 * enamelDiff);
+                outRgb += float3(0.11, 0.095, 0.085) * (softSheen * 0.55 + broadGlaze * 0.38);
+                outRgb = mix(outRgb, float3(1.000, 0.996, 0.988), clamp(clearcoatSpec * 0.82 + rimBand * (0.42 + 0.52 * topLeftCatch), 0.0, 0.92));
+                // 右下倒角背光厚度收暗，强化立体釉面起伏
+                float undersideShade = (1.0 - puffyArch) * smoothstep(0.32, 0.95, 1.0 - topLeftCatch);
+                outRgb *= (1.0 - undersideShade * 0.11);
             }
 
             // 标准 0.018 TPDF（三角形概率密度分布）防色带抖动
