@@ -306,25 +306,24 @@ object MicroCementWallTextureCacheContract {
         val focusSpread = focusSpreadScale.coerceIn(0.88f, 1.22f)
         val bumpScale = 3.45f * roughnessGain
 
-        // 首尔圣水洞平滑明亮香草奶油基底色（#FBF8F1 -> #F9F5EC -> #F5EFE4）与极细腻哑光美术纸质感
-        val topR = 0.9843f
-        val topG = 0.9725f
-        val topB = 0.9451f
-        val midR = 0.9765f
-        val midG = 0.9608f
-        val midB = 0.9255f
-        val botR = 0.9608f
-        val botG = 0.9373f
-        val botB = 0.8941f
+        // 摄影棚自然日光石膏画布桌面底色（#F7F3EB -> #F2ECE1 -> #ECE5D8）与极细腻石膏纸纹
+        val topR = 0.9686f
+        val topG = 0.9529f
+        val topB = 0.9216f
+        val midR = 0.9490f
+        val midG = 0.9255f
+        val midB = 0.8824f
+        val botR = 0.9255f
+        val botG = 0.8980f
+        val botB = 0.8471f
 
         val lastX = widthPx - 1
         val lastY = heightPx - 1
 
         for (y in rowStart until rowEnd) {
             val uvY = (y + 0.5f) * invH
-            val verticalGrad = smoothstep(0.0f, 1.0f, uvY)
-            val windowDy = (uvY - 0.24f) / 0.68f
-            val focusDy = (uvY - focusY) / 0.52f
+            val windowDy = (uvY - 0.18f) / 0.74f
+            val focusDy = (uvY - focusY) / 0.54f
             val rowOffset = y * widthPx
             val fy = y.toFloat()
 
@@ -335,30 +334,44 @@ object MicroCementWallTextureCacheContract {
                 val plasterX = plasterMap[idx]
                 val mineralX = gritMap[idx]
 
-                // 极细腻哑光美术纸纤维微纹理（绝无粗糙水泥坑洼与重灰块）
-                val softCloud = (plasterX * 0.55f + (hC - 0.12f) * 0.20f).coerceIn(0f, 1f)
-                val cloudT = smoothstep(0.25f, 0.80f, softCloud) * 0.20f
-                val paperFiber = (mineralX - 0.5f) * (0.0085f * roughnessGain)
+                // 极细腻石膏画布/重磅棉纸微纤维起伏
+                val diagFalloff = (uvX * 0.42f + uvY * 0.68f).coerceIn(0f, 1f)
+                val verticalGrad = smoothstep(0.0f, 1.0f, diagFalloff)
+                val softCloud = (plasterX * 0.55f + (hC - 0.12f) * 0.22f).coerceIn(0f, 1f)
+                val cloudT = smoothstep(0.24f, 0.82f, softCloud) * 0.24f
+                val paperFiber = (mineralX - 0.5f) * (0.0115f * roughnessGain)
 
-                var albR = mix(mix(topR, botR, verticalGrad * 0.88f), midR, cloudT) + paperFiber
-                var albG = mix(mix(topG, botG, verticalGrad * 0.88f), midG, cloudT) + paperFiber
-                var albB = mix(mix(topB, botB, verticalGrad * 0.88f), midB, cloudT) + paperFiber
+                var albR = mix(mix(topR, botR, verticalGrad * 0.94f), midR, cloudT) + paperFiber
+                var albG = mix(mix(topG, botG, verticalGrad * 0.94f), midG, cloudT) + paperFiber
+                var albB = mix(mix(topB, botB, verticalGrad * 0.94f), midB, cloudT) + paperFiber
 
-                // 午后窗边柔散漫射光晕（通透明亮、无顶部硬射灯锥）
-                val windowDx = (uvX - 0.36f) / (0.78f * focusSpread)
-                val windowBloom = exp(-((windowDx * windowDx + windowDy * windowDy) * 1.15f).toDouble()).toFloat()
-                val focusDx = (uvX - 0.50f) / (0.58f * focusSpread)
-                val focusPool = exp(-((focusDx * focusDx + focusDy * focusDy) * 1.12f).toDouble()).toFloat()
-                val warmSunLift = (windowBloom * 0.016f + focusPool * 0.011f) * spotGain
+                // 左上角柔光箱 + 极柔和斜向百叶窗天光衰减
+                val windowDx = (uvX - 0.24f) / (0.86f * focusSpread)
+                val windowBloom = exp(-((windowDx * windowDx + windowDy * windowDy) * 1.08f).toDouble()).toFloat()
+                val focusDx = (uvX - 0.50f) / (0.60f * focusSpread)
+                val focusPool = exp(-((focusDx * focusDx + focusDy * focusDy) * 1.15f).toDouble()).toFloat()
+                val blindAxis = (uvX * 0.62f + uvY * 0.78f) * 10.5f
+                val blindSoftWave = 0.5f + 0.5f * kotlin.math.sin(blindAxis)
+                val bDx = (uvX - 0.28f) * 1.15f
+                val bDy = (uvY - 0.26f) * 0.95f
+                val blindAtten = exp(-(kotlin.math.sqrt(bDx * bDx + bDy * bDy) * 1.45f).toDouble()).toFloat()
+                val blindLight = (blindSoftWave - 0.5f) * 0.015f * blindAtten
+                val warmSunLift = (windowBloom * 0.026f + focusPool * 0.013f + blindLight) * spotGain
+
+                // 边缘自然微压暗收口
+                val vDx = (uvX - 0.48f) * 1.05f
+                val vDy = (uvY - 0.46f) * 0.95f
+                val vignette = smoothstep(0.45f, 1.18f, kotlin.math.sqrt(vDx * vDx + vDy * vDy))
+                val vigMul = 1.0f - vignette * 0.032f
 
                 // 0.018 TPDF 防色带抖动
                 val tpdfA = hash21(x + 19f, fy + 37f)
                 val tpdfB = hash21(x + 71f, fy + 23f)
                 val dither = (tpdfA - tpdfB) * (0.018f * 0.25f)
 
-                val outR = (albR + 1.000f * warmSunLift + dither).coerceIn(0f, 1f)
-                val outG = (albG + 0.992f * warmSunLift + dither).coerceIn(0f, 1f)
-                val outB = (albB + 0.968f * warmSunLift + dither).coerceIn(0f, 1f)
+                val outR = (albR * vigMul + 1.000f * warmSunLift + dither).coerceIn(0f, 1f)
+                val outG = (albG * vigMul + 0.990f * warmSunLift + dither).coerceIn(0f, 1f)
+                val outB = (albB * vigMul + 0.962f * warmSunLift + dither).coerceIn(0f, 1f)
 
                 val rInt = (outR * 255f + 0.5f).toInt().coerceIn(0, 255)
                 val gInt = (outG * 255f + 0.5f).toInt().coerceIn(0, 255)

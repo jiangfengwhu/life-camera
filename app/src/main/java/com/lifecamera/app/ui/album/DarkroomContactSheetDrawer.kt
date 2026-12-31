@@ -329,19 +329,19 @@ object DarkroomNestedScrollContract {
  * 暗房抽屉灵动年轻中文文案契约（支持 JVM 单测全量红线扫描，严守零古风/老人味词、零禁用词）。
  */
 object DarkroomCopyContract {
-    const val DRAWER_TITLE: String = "暗房底片库"
+    const val DRAWER_TITLE: String = "选片台"
     const val SYSTEM_PICKER_SHORT: String = "系统选图"
-    const val PERMISSION_TITLE: String = "打开相册底片库"
-    const val PERMISSION_BODY: String = "授权后就能按日期胶片印样快速挑片，轻点直接显影进画框。"
-    const val PERMISSION_PRIMARY_CTA: String = "开启相册底片库"
+    const val PERMISSION_TITLE: String = "开启相册选片台"
+    const val PERMISSION_BODY: String = "授权后就能在柔光观片台上按日期快速挑片，轻点直接显影进画框。"
+    const val PERMISSION_PRIMARY_CTA: String = "开启相册选片台"
     const val PERMISSION_SECONDARY_CTA: String = "直接从系统相册挑"
-    const val PARTIAL_ACCESS_HINT: String = "已选部分底片 · 可继续补充"
+    const val PARTIAL_ACCESS_HINT: String = "已选部分照片 · 可继续补充"
     const val PARTIAL_ACCESS_ACTION: String = "增选照片"
-    const val EMPTY_ALL_TITLE: String = "底片槽还是空的"
+    const val EMPTY_ALL_TITLE: String = "观片台还是空的"
     const val EMPTY_ALL_BODY: String = "拍下眼前这一刻，或者从系统相册挑一张喜欢的照片装框吧。"
     const val EMPTY_BUCKET_TITLE: String = "这个相册里暂时空空的"
     const val EMPTY_BUCKET_BODY: String = "换个相册分桶看看，或直接从系统相册挑一张。"
-    const val EMPTY_SHOW_ALL_CTA: String = "切回全部底片"
+    const val EMPTY_SHOW_ALL_CTA: String = "切回全部照片"
     const val EMPTY_PICKER_CTA: String = "从系统相册挑一张"
 
     fun allUiTexts(): List<String> = listOf(
@@ -406,10 +406,10 @@ private fun selectionIdOf(photo: LocalAlbumPhoto): String =
     if (photo.mediaId > 0L) photo.mediaId.toString() else photo.contentUri
 
 /**
- * 暗房接触印相抽屉磨砂黑曜石玻璃着色器（AGSL）：
- * - 顶缘微弱自上而下环境漫射衰减（`topDiffuseGlow`，消除死板纯色矩形弹窗感）；
- * - 微颗粒暗房磨砂质感（`darkroomMicroGrain`）；
- * - OLED 暗部 8-bit 消色带高频微抖动（系数 `0.018`、零 dFdx/dFdy、Premultiplied Alpha）。
+ * 选片台奶油阳极铝框 + 磨砂背光观片玻璃托盘着色器（AGSL）：
+ * - 外圈 CNC 奶油阳极氧化铝倒角边框，内嵌微发光暖白均光背光磨砂观片台（`topDiffuseGlow` + 柔光漫散均匀背光）；
+ * - 微颗粒磨砂玻璃质感（`darkroomMicroGrain`）；
+ * - 8-bit 消色带高频微抖动（系数 `0.018`、零屏幕偏导函数、严格 Premultiplied Alpha）。
  */
 internal object DarkroomSurfaceDitherShader {
     const val DITHER_AMPLITUDE: Float = 0.018f
@@ -429,20 +429,28 @@ internal object DarkroomSurfaceDitherShader {
         half4 main(float2 fragCoord) {
             float2 res = max(uResolution, float2(1.0, 1.0));
             float2 uv = fragCoord / res;
-            float3 baseTop = float3(0.996, 0.988, 0.973); // #FEFBF8 顶部亮奶油磨砂亚克力
-            float3 baseBot = float3(0.973, 0.957, 0.929); // #F8F4ED 底部温润奶油底色
-            float3 col = mix(baseTop, baseBot, smoothstep(0.0, 1.0, uv.y));
-            // 顶缘自上而下柔亮自然光漫射（亚克力灯箱顶边清透呼吸感）
-            float topDiffuseGlow = exp(-uv.y * 8.5) * 0.024;
-            float edgeVignette = 1.0 - 0.14 * pow(abs(uv.x - 0.5) * 2.0, 2.0);
-            col += float3(1.00, 0.99, 0.96) * (topDiffuseGlow * edgeVignette);
-            // 细腻亚克力磨砂微颗粒 + 0.018 TPDF 防色带微抖动
+
+            // 1. 奶油阳极氧化铝外框基色与内部柔光磨砂观片玻璃背光盘
+            float3 aluTop = float3(0.9608, 0.9451, 0.9176); // #F5F1EA 奶油阳极铝
+            float3 aluBot = float3(0.9216, 0.8980, 0.8588); // #EBE5DB
+            float3 col = mix(aluTop, aluBot, smoothstep(0.0, 1.0, uv.y));
+
+            // 2. 观片玻璃暖白背光均光场（中央通透柔亮、四周微弱铝框凹槽压暗）
+            float2 centerVec = (uv - float2(0.50, 0.54)) * float2(1.35, 1.15);
+            float backlightGlow = exp(-dot(centerVec, centerVec) * 0.85);
+            float topDiffuseGlow = exp(-uv.y * 7.5) * 0.026;
+            float sideInsetShadow = (1.0 - smoothstep(0.0, 0.032, uv.x)) + (1.0 - smoothstep(0.0, 0.032, 1.0 - uv.x));
+            col += float3(1.00, 0.992, 0.968) * (backlightGlow * 0.048 + topDiffuseGlow);
+            col *= (1.0 - sideInsetShadow * 0.055);
+
+            // 3. 细腻磨砂玻璃微颗粒 + 阳极铝水平微拉丝 + 0.018 TPDF 防色带抖动
             float n1 = hash21(floor(fragCoord) + float2(19.0, 37.0));
             float n2 = hash21(floor(fragCoord) + float2(83.0, 11.0));
-            float darkroomMicroGrain = (hash21(floor(fragCoord * 0.5) + float2(41.0, 73.0)) - 0.5) * 0.006;
+            float darkroomMicroGrain = (hash21(floor(fragCoord * 0.5) + float2(41.0, 73.0)) - 0.5) * 0.008;
+            float fineBrush = (hash21(float2(floor(fragCoord.x * 0.08), floor(fragCoord.y))) - 0.5) * 0.004;
             float dither = (n1 - n2) * (0.018 * 0.25);
-            float3 finalRgb = clamp(col + float3(darkroomMicroGrain + dither), 0.0, 1.0);
-            float alpha = 0.94;
+            float3 finalRgb = clamp(col + float3(darkroomMicroGrain + fineBrush + dither), 0.0, 1.0);
+            float alpha = 0.97;
             float3 premulRgb = finalRgb * alpha;
             return half4(half3(premulRgb), half(alpha));
         }
@@ -1547,16 +1555,16 @@ private fun DarkroomDrawerHeader(
                 Text(
                     text = when {
                         isMultiSelectMode ->
-                            "MULTI-SELECT · $selectedCount / ${DarkroomBatchImportContract.MAX_BATCH_SELECTION}"
+                            "已选 $selectedCount / ${DarkroomBatchImportContract.MAX_BATCH_SELECTION} 张"
                         canReadPhotos && !totalPhotosEmpty ->
-                            "CONTACT SHEET · ${ContactSheetContract.formatFramesLabel(filteredPhotoCount)}"
-                        else -> "CONTACT SHEET · 35MM"
+                            "柔光观片台 · 共 $filteredPhotoCount 张"
+                        else -> "柔光观片台"
                     },
                     color = if (isMultiSelectMode) BatchSelectionGold else SheetMutedInk,
                     style = TextStyle(
                         fontFamily = LifeFonts.TechMono,
-                        fontSize = 9.5.sp,
-                        letterSpacing = 0.95.sp,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.65.sp,
                         fontFeatureSettings = ContrastTypographyContract.TabularNumFeature,
                     ),
                 )
@@ -1602,14 +1610,40 @@ private fun DarkroomDrawerHeader(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .clip(PillShape)
-                                .background(SheetChipBg)
-                                .border(0.75.dp, SheetHairline, PillShape)
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                .drawBehind {
+                                    val r = CornerRadius(9.dp.toPx(), 9.dp.toPx())
+                                    // 1px 机械暗缝 + 1.6dp 实体键帽底壁
+                                    drawRoundRect(
+                                        color = Color(0xFF473F35).copy(alpha = 0.24f),
+                                        topLeft = Offset(-0.8.dp.toPx(), -0.8.dp.toPx()),
+                                        size = Size(size.width + 1.6.dp.toPx(), size.height + 2.8.dp.toPx()),
+                                        cornerRadius = CornerRadius(9.8.dp.toPx(), 9.8.dp.toPx()),
+                                    )
+                                    drawRoundRect(
+                                        color = Color(0xFFD2C8B8),
+                                        topLeft = Offset(0f, 1.5.dp.toPx()),
+                                        size = size,
+                                        cornerRadius = r,
+                                    )
+                                    drawRoundRect(
+                                        brush = Brush.verticalGradient(
+                                            colors = listOf(Color(0xFFFCF9F2), Color(0xFFF0E9DC)),
+                                        ),
+                                        cornerRadius = r,
+                                    )
+                                    drawRoundRect(
+                                        brush = Brush.verticalGradient(
+                                            colors = listOf(Color.White.copy(alpha = 0.92f), Color.Transparent),
+                                        ),
+                                        cornerRadius = r,
+                                        style = Stroke(width = 0.9.dp.toPx()),
+                                    )
+                                }
+                                .padding(horizontal = 11.dp, vertical = 6.5.dp),
                         ) {
                             Text(
                                 text = DarkroomCopyContract.SYSTEM_PICKER_SHORT,
-                                color = SheetTitleInk.copy(alpha = 0.88f),
+                                color = SheetTitleInk.copy(alpha = 0.90f),
                                 fontWeight = FontWeight.Medium,
                                 fontSize = 11.sp,
                                 letterSpacing = 0.3.sp,
@@ -1674,10 +1708,42 @@ private fun MultiSelectToggleChip(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .clip(PillShape)
-                .background(bgColor)
-                .border(0.75.dp, borderColor, PillShape)
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+                .drawBehind {
+                    val r = CornerRadius(9.dp.toPx(), 9.dp.toPx())
+                    val pressedDrop = if (isMultiSelectMode) 1.2.dp.toPx() else 0f
+                    drawRoundRect(
+                        color = Color(0xFF473F35).copy(alpha = 0.24f),
+                        topLeft = Offset(-0.8.dp.toPx(), -0.8.dp.toPx()),
+                        size = Size(size.width + 1.6.dp.toPx(), size.height + 2.8.dp.toPx()),
+                        cornerRadius = CornerRadius(9.8.dp.toPx(), 9.8.dp.toPx()),
+                    )
+                    drawRoundRect(
+                        color = if (isMultiSelectMode) Color(0xFFCBBBA2) else Color(0xFFD2C8B8),
+                        topLeft = Offset(0f, 1.5.dp.toPx()),
+                        size = size,
+                        cornerRadius = r,
+                    )
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = if (isMultiSelectMode) {
+                                listOf(Color(0xFFEDE4D4), Color(0xFFF6F0E5))
+                            } else {
+                                listOf(Color(0xFFFCF9F2), Color(0xFFF0E9DC))
+                            },
+                        ),
+                        topLeft = Offset(0f, pressedDrop),
+                        size = size,
+                        cornerRadius = r,
+                    )
+                    drawRoundRect(
+                        color = if (isMultiSelectMode) borderColor else Color.White.copy(alpha = 0.88f),
+                        topLeft = Offset(0f, pressedDrop),
+                        size = size,
+                        cornerRadius = r,
+                        style = Stroke(width = 0.9.dp.toPx()),
+                    )
+                }
+                .padding(horizontal = 11.dp, vertical = 6.5.dp),
         ) {
             Text(
                 text = label,
@@ -1764,10 +1830,38 @@ private fun DarkroomAlbumBucketBar(
                         .graphicsLayer {
                             scaleX = chipScale
                             scaleY = chipScale
+                            translationY = if (active) 1.dp.toPx() else 0f
                         }
-                        .clip(PillShape)
-                        .background(bg)
-                        .border(if (active) 0.75.dp else 0.5.dp, borderCol, PillShape)
+                        .drawBehind {
+                            val r = CornerRadius(9.dp.toPx(), 9.dp.toPx())
+                            drawRoundRect(
+                                color = Color(0xFF473F35).copy(alpha = 0.22f),
+                                topLeft = Offset(-0.7.dp.toPx(), -0.7.dp.toPx()),
+                                size = Size(size.width + 1.4.dp.toPx(), size.height + 2.4.dp.toPx()),
+                                cornerRadius = CornerRadius(9.7.dp.toPx(), 9.7.dp.toPx()),
+                            )
+                            drawRoundRect(
+                                color = if (active) Color(0xFFCBBBA4) else Color(0xFFD5CBBB),
+                                topLeft = Offset(0f, if (active) 0.8.dp.toPx() else 1.5.dp.toPx()),
+                                size = size,
+                                cornerRadius = r,
+                            )
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    colors = if (active) {
+                                        listOf(Color(0xFFEDE4D4), Color(0xFFF6F1E7))
+                                    } else {
+                                        listOf(Color(0xFFFCF9F2), Color(0xFFF1EADE))
+                                    },
+                                ),
+                                cornerRadius = r,
+                            )
+                            drawRoundRect(
+                                color = if (active) BatchSelectionGold.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.88f),
+                                cornerRadius = r,
+                                style = Stroke(width = 0.85.dp.toPx()),
+                            )
+                        }
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Text(
@@ -1853,47 +1947,31 @@ private fun DarkroomPartialAccessBanner(
 }
 
 /**
- * 首尔圣水洞轻盈奶油胶囊把手视觉组件（暖灰奶油圆润胶囊 + 左右各 2 颗马卡龙装饰微点）。
+ * 精密物理压印单条拉手凹槽视觉组件（彻底摒弃旧版四颗马卡龙装饰彩点，消除与页码指示排的双排堆叠感）。
  */
 @Composable
 fun DarkroomFilmRailHandleVisual(
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = modifier,
-    ) {
-        // 左侧 2 颗柔和韩系马卡龙微点
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            SprocketMicroDot(color = Color(0xFFFF7D6B), alpha = 0.55f)
-            SprocketMicroDot(color = Color(0xFFFFDF6B), alpha = 0.85f)
-        }
-
-        // 中央 38.dp × 4.dp 温润奶油灰胶囊把手
-        Canvas(modifier = Modifier.size(width = 38.dp, height = 4.dp)) {
-            val r = size.height * 0.5f
-            drawRoundRect(
-                color = Color(0xFFCBBFB0).copy(alpha = 0.78f),
-                cornerRadius = CornerRadius(r, r),
-            )
-        }
-
-        // 右侧 2 颗柔和韩系马卡龙微点
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            SprocketMicroDot(color = Color(0xFF569BFF), alpha = 0.60f)
-            SprocketMicroDot(color = Color(0xFF8BE2C3), alpha = 0.75f)
-        }
-    }
-}
-
-@Composable
-private fun SprocketMicroDot(
-    color: Color = Color(0xFFCBBFB0),
-    alpha: Float,
-) {
-    Canvas(modifier = Modifier.size(width = 4.dp, height = 4.dp)) {
-        drawCircle(color = color.copy(alpha = alpha))
+    Canvas(modifier = modifier.size(width = 40.dp, height = 4.dp)) {
+        val r = size.height * 0.5f
+        // 底部 1px 受光回弹亮线（压印物理拉槽下唇）
+        drawRoundRect(
+            color = Color(0xFFFFFDF8).copy(alpha = 0.82f),
+            topLeft = Offset(0f, 0.9.dp.toPx()),
+            size = size,
+            cornerRadius = CornerRadius(r, r),
+        )
+        // 主压印哑光金属微槽
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFF9F9483).copy(alpha = 0.78f),
+                    Color(0xFFC2B7A6).copy(alpha = 0.86f),
+                ),
+            ),
+            cornerRadius = CornerRadius(r, r),
+        )
     }
 }
 
@@ -1926,14 +2004,39 @@ private fun GridDensityToggleChip(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .clip(PillShape)
-                .background(SheetChipBg)
-                .border(0.75.dp, SheetHairline, PillShape)
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+                .drawBehind {
+                    val r = CornerRadius(9.dp.toPx(), 9.dp.toPx())
+                    drawRoundRect(
+                        color = Color(0xFF473F35).copy(alpha = 0.24f),
+                        topLeft = Offset(-0.8.dp.toPx(), -0.8.dp.toPx()),
+                        size = Size(size.width + 1.6.dp.toPx(), size.height + 2.8.dp.toPx()),
+                        cornerRadius = CornerRadius(9.8.dp.toPx(), 9.8.dp.toPx()),
+                    )
+                    drawRoundRect(
+                        color = Color(0xFFD2C8B8),
+                        topLeft = Offset(0f, 1.5.dp.toPx()),
+                        size = size,
+                        cornerRadius = r,
+                    )
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color(0xFFFCF9F2), Color(0xFFF0E9DC)),
+                        ),
+                        cornerRadius = r,
+                    )
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.92f), Color.Transparent),
+                        ),
+                        cornerRadius = r,
+                        style = Stroke(width = 0.9.dp.toPx()),
+                    )
+                }
+                .padding(horizontal = 11.dp, vertical = 6.5.dp),
         ) {
             Text(
                 text = if (columnCount == 3) "3 列" else "4 列",
-                color = SheetMutedInk,
+                color = SheetTitleInk.copy(alpha = 0.84f),
                 style = TextStyle(
                     fontFamily = LifeFonts.TechMono,
                     fontWeight = FontWeight.Medium,
@@ -2127,13 +2230,21 @@ private fun ContactSheetPhotoTile(
                 )
             },
     ) {
-        AsyncImage(
-            model = request,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-        // 轻盈圆角悬浮相片卡片：柔和奶油内亮边 + 选中态珊瑚橘细框（drawWithCache 零每帧分配）
+        // 内嵌于背光观片凹槽中的实体相片印样（四边 2.dp 微凹光槽）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(2.dp)
+                .clip(RoundedCornerShape(10.dp)),
+        ) {
+            AsyncImage(
+                model = request,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        // 观片台内凹光槽阴影 + 选中态珊瑚橘指示框（drawWithCache 零每帧分配）
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2141,31 +2252,39 @@ private fun ContactSheetPhotoTile(
                     val w = size.width.coerceAtLeast(1f)
                     val h = size.height.coerceAtLeast(1f)
                     val selectedScrimColor = Color(0xFFFFFDF9).copy(alpha = cellSpec.selectedScrimAlpha * 0.28f)
-                    val borderStrokePx = (tileBorderWidthDp.toPx() * if (isSelected || isLoupeTarget) 1.35f else 1.2f)
+                    val borderStrokePx = (tileBorderWidthDp.toPx() * if (isSelected || isLoupeTarget) 1.55f else 1.25f)
                         .coerceAtLeast(1.0f)
-                    val cornerRadiusPx = 14.dp.toPx()
+                    val cornerRadiusPx = 12.dp.toPx()
                     val borderStroke = Stroke(width = borderStrokePx)
-                    val innerSubtleRim = Color(0xFF8C7B68).copy(alpha = 0.10f)
-                    val innerRimStroke = Stroke(width = 0.75.dp.toPx())
+                    val slotDebossBrush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF7B6F5F).copy(alpha = 0.42f),
+                            Color(0xFFD5CBB8).copy(alpha = 0.16f),
+                            Color.White.copy(alpha = 0.90f),
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(w, h),
+                    )
+                    val innerRimStroke = Stroke(width = 1.1.dp.toPx())
                     onDrawBehind {
                         if (cellSpec.selectedScrimAlpha > 0.001f) {
                             drawRect(color = selectedScrimColor)
                         }
-                        // 外缘清爽奶油白细框 / 选中态珊瑚橘高亮框
-                        drawRoundRect(
-                            color = tileBorderColor,
-                            topLeft = Offset(borderStrokePx * 0.5f, borderStrokePx * 0.5f),
-                            size = Size(
-                                (w - borderStrokePx).coerceAtLeast(0f),
-                                (h - borderStrokePx).coerceAtLeast(0f),
-                            ),
-                            cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-                            style = borderStroke,
-                        )
-                        // 未选中态极轻盈日光边缘轮廓
-                        if (!isSelected && !isLoupeTarget) {
+                        // 外缘凹槽光影或选中态珊瑚橘高亮框
+                        if (isSelected || isLoupeTarget) {
                             drawRoundRect(
-                                color = innerSubtleRim,
+                                color = tileBorderColor,
+                                topLeft = Offset(borderStrokePx * 0.5f, borderStrokePx * 0.5f),
+                                size = Size(
+                                    (w - borderStrokePx).coerceAtLeast(0f),
+                                    (h - borderStrokePx).coerceAtLeast(0f),
+                                ),
+                                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                                style = borderStroke,
+                            )
+                        } else {
+                            drawRoundRect(
+                                brush = slotDebossBrush,
                                 topLeft = Offset(0.5f, 0.5f),
                                 size = Size((w - 1f).coerceAtLeast(0f), (h - 1f).coerceAtLeast(0f)),
                                 cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
