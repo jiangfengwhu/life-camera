@@ -80,8 +80,8 @@ internal fun HomeViewModeMachinedToggle(
     val morphProgress by animateFloatAsState(
         targetValue = if (viewMode == HomeGalleryViewMode.ALBUM_GRID_4X4) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.82f,
-            stiffness = 300f,
+            dampingRatio = 0.78f,
+            stiffness = 260f,
         ),
         label = "homeToggleIconMorph",
     )
@@ -157,6 +157,8 @@ internal fun HomePhysicalAlbumGrid(
     enableDynamicLight: Boolean,
     onSelectExhibit: (MemoryRecord) -> Unit,
     modifier: Modifier = Modifier,
+    heroSlotIndex: Int = -1,
+    heroSlotAlpha: Float = 1f,
 ) {
     var lastSettledPage by remember { mutableIntStateOf(pagerState.currentPage) }
     LaunchedEffect(pagerState.currentPage) {
@@ -172,7 +174,7 @@ internal fun HomePhysicalAlbumGrid(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 7.dp, vertical = 8.dp),
     ) {
         val coverAspect = 900f / 1400f
         val availW = maxWidth
@@ -227,9 +229,12 @@ internal fun HomePhysicalAlbumGrid(
                     PhysicalAlbumPbrPage(
                         memories = memories,
                         pageIndex = pageIndex,
+                        tactile = tactile,
                         tiltXProvider = tiltXProvider,
                         tiltYProvider = tiltYProvider,
                         enableDynamicLight = enableDynamicLight,
+                        heroSlotIndex = heroSlotIndex,
+                        heroSlotAlpha = heroSlotAlpha,
                         onSelectExhibit = { record ->
                             tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
                             onSelectExhibit(record)
@@ -273,9 +278,12 @@ internal fun HomePhysicalAlbumGrid(
 private fun PhysicalAlbumPbrPage(
     memories: List<MemoryRecord>,
     pageIndex: Int,
+    tactile: TactileEngine,
     tiltXProvider: () -> Float,
     tiltYProvider: () -> Float,
     enableDynamicLight: Boolean,
+    heroSlotIndex: Int,
+    heroSlotAlpha: Float,
     onSelectExhibit: (MemoryRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -318,9 +326,12 @@ private fun PhysicalAlbumPbrPage(
                         val slotInPage = row * HomeAlbumGridContract.COLUMNS + col
                         val globalSlotIndex = pageIndex * HomeAlbumGridContract.PHOTOS_PER_PAGE + slotInPage
                         val record = memories.getOrNull(globalSlotIndex)
+                        val slotAlpha = if (globalSlotIndex == heroSlotIndex) heroSlotAlpha else 1f
                         AlbumPocketPhotoTile(
                             record = record,
                             globalSlotIndex = globalSlotIndex,
+                            tactile = tactile,
+                            tileAlpha = slotAlpha,
                             onSelectExhibit = onSelectExhibit,
                             modifier = Modifier
                                 .weight(1f)
@@ -358,6 +369,8 @@ private fun PhysicalAlbumPbrPage(
 private fun AlbumPocketPhotoTile(
     record: MemoryRecord?,
     globalSlotIndex: Int,
+    tactile: TactileEngine,
+    tileAlpha: Float,
     onSelectExhibit: (MemoryRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -365,7 +378,7 @@ private fun AlbumPocketPhotoTile(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.95f else 1f,
+        targetValue = if (isPressed) 0.955f else 1f,
         animationSpec = spring(
             dampingRatio = 0.78f,
             stiffness = Spring.StiffnessHigh,
@@ -374,7 +387,45 @@ private fun AlbumPocketPhotoTile(
     )
 
     if (record == null) {
-        Spacer(modifier = modifier)
+        // 空插袋：中心极淡无字压印 `+` 暗纹（纯 Box 零 Canvas 零文字）+ 轻按微凹触感反馈
+        val emptyShape = RoundedCornerShape(3.5.dp)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .clip(emptyShape)
+                .background(
+                    if (isPressed) Color(0xFF7D7060).copy(alpha = 0.08f) else Color.Transparent,
+                )
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = { tactile.haptic(HapticCue.TICK) },
+                ),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(14.dp),
+            ) {
+                // 横向压印微槽
+                Box(
+                    modifier = Modifier
+                        .size(width = 11.dp, height = 1.2.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(Color(0xFF9E9283).copy(alpha = if (isPressed) 0.36f else 0.22f)),
+                )
+                // 纵向压印微槽
+                Box(
+                    modifier = Modifier
+                        .size(width = 1.2.dp, height = 11.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(Color(0xFF9E9283).copy(alpha = if (isPressed) 0.36f else 0.22f)),
+                )
+            }
+        }
         return
     }
 
@@ -392,6 +443,7 @@ private fun AlbumPocketPhotoTile(
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
+                alpha = tileAlpha
             }
             .shadow(
                 elevation = 2.dp,
@@ -401,8 +453,8 @@ private fun AlbumPocketPhotoTile(
             )
             .clip(tileShape)
             .background(Color(0xFFFFFEFB))
-            .padding(start = 2.2.dp, top = 2.2.dp, end = 2.2.dp, bottom = 4.8.dp)
-            .clip(RoundedCornerShape(1.8.dp))
+            .padding(1.5.dp)
+            .clip(RoundedCornerShape(2.dp))
             .semantics(mergeDescendants = true) {
                 contentDescription = a11yDesc
                 role = Role.Button

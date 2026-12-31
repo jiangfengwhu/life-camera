@@ -5,22 +5,33 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -63,10 +74,10 @@ object PbrAssetLayoutSpec {
     const val POSTCARD_FIRST_LINE_Y: Float = 0.220f
     const val POSTCARD_LINE_STEP_Y: Float = 0.0635f
 
-    // --- 4×4 实体插袋相册纸页 (840 x 1320) ---
-    val ALBUM_GRID_RECT = NormalizedRect(left = 0.135f, top = 0.055f, right = 0.945f, bottom = 0.945f)
-    const val ALBUM_GRID_GAP_X: Float = 0.020f
-    const val ALBUM_GRID_GAP_Y: Float = 0.018f
+    // --- 4×4 实体插袋相册纸页 (840 x 1320，微缩外边距与列间距略微拓宽单格风景画幅) ---
+    val ALBUM_GRID_RECT = NormalizedRect(left = 0.128f, top = 0.052f, right = 0.954f, bottom = 0.948f)
+    const val ALBUM_GRID_GAP_X: Float = 0.015f
+    const val ALBUM_GRID_GAP_Y: Float = 0.015f
 
     // --- 翻页纸页相对硬壳底衬的对齐区域 (900 x 1400 -> 840 x 1320) ---
     val ALBUM_PAGE_IN_COVER = NormalizedRect(left = 0.058f, top = 0.036f, right = 0.902f, bottom = 0.936f)
@@ -319,5 +330,93 @@ fun PbrMaterialSwatchButton(
             contentScale = ContentScale.FillBounds,
             modifier = Modifier.fillMaxSize(),
         )
+    }
+}
+
+/**
+ * 零文字拉丝香槟金黑胶+声波微雕铭牌（同时用于首页已录音拍立得宽下巴右下角与详情页正面右下角）：
+ * - 100% 零文字、零 Compose Canvas 绘制，由 `MuseumVectorIcons.MiniVinyl` 与 3 根圆角声波竖条组成；
+ * - 让用户打开 App 第 1 秒即可一眼识别「会发声的拍立得」。
+ */
+@Composable
+internal fun PolaroidVoiceVinylBadge(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    contentDescription: String = "此照片包含语音留声",
+) {
+    val badgeShape = RoundedCornerShape(10.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.5.dp),
+        modifier = modifier
+            .shadow(
+                elevation = 2.dp,
+                shape = badgeShape,
+                ambientColor = Color(0xFF5A4933).copy(alpha = 0.22f),
+                spotColor = Color(0xFF5A4933).copy(alpha = 0.26f),
+            )
+            .clip(badgeShape)
+            .background(
+                Brush.linearGradient(
+                    0.0f to Color(0xFFF3E8D3),
+                    0.48f to Color(0xFFE5D2B2),
+                    1.0f to Color(0xFFD8BE96),
+                ),
+            )
+            .border(
+                width = 0.85.dp,
+                brush = Brush.verticalGradient(
+                    0.0f to Color(0xFFFFFDF8).copy(alpha = 0.88f),
+                    1.0f to Color(0xFFB3986F).copy(alpha = 0.72f),
+                ),
+                shape = badgeShape,
+            )
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .semantics {
+                this.contentDescription = contentDescription
+            },
+    ) {
+        Icon(
+            imageVector = MuseumVectorIcons.MiniVinyl,
+            contentDescription = null,
+            tint = Color(0xFF4E3F2C),
+            modifier = Modifier.size(13.5.dp),
+        )
+        // 3 根低饱和微声波竖条（纯 Box，零 Canvas）
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 1.5.dp, height = 4.5.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF9C4B38).copy(alpha = 0.78f)),
+            )
+            Box(
+                modifier = Modifier
+                    .size(width = 1.5.dp, height = 8.5.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF9C4B38).copy(alpha = 0.92f)),
+            )
+            Box(
+                modifier = Modifier
+                    .size(width = 1.5.dp, height = 5.5.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF9C4B38).copy(alpha = 0.78f)),
+            )
+        }
     }
 }

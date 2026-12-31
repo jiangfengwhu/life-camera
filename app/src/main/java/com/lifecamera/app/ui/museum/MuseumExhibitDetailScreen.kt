@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -69,6 +71,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -506,8 +509,8 @@ fun MuseumExhibitDetailScreen(
             }
         }
 
-        // 3. 中央 3D 翻面实体相卡 / 净版棉麻明信片 + TP-7 录音机（正反等高锚点对齐 + Z 轴微抬 1.0 → 1.045 → 1.0 + 90° 纸面微扫光）
-        Box(
+        // 3. 中央 3D 翻面实体相卡 / 净版棉麻明信片 + TP-7 录音机（视觉光学重心微提 1.5% + 正反等高锚点对齐 + Z 轴微抬 + 90° 纸芯侧边与微扫光）
+        BoxWithConstraints(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
@@ -518,11 +521,13 @@ fun MuseumExhibitDetailScreen(
                     end = 18.dp,
                 ),
         ) {
+            val opticalCenterLiftY = -maxHeight * 0.015f
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer {
+                        translationY = opticalCenterLiftY.toPx()
                         rotationY = flipRotationY
                         scaleX = flipRenderState.liftScale
                         scaleY = flipRenderState.liftScale
@@ -531,7 +536,7 @@ fun MuseumExhibitDetailScreen(
                     },
             ) {
                 if (!flipRenderState.isBackVisible) {
-                    // 正面：纯净无遮挡实体相卡展示 + 拍立得宽下巴内部右下角暖金拉丝微雕黑胶小铭牌
+                    // 正面：纯净无遮挡实体相卡展示 + 拍立得宽下巴内部「左字右徽」（左下日期/首行文案，右下暖金黑胶微雕铭牌）
                     BoxWithConstraints(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -541,8 +546,15 @@ fun MuseumExhibitDetailScreen(
                         val cardW = maxWidth
                         val cardH = maxHeight
                         val bodyRect = PbrAssetLayoutSpec.CARRIER_CARD_BODY
+                        val bodyLeftMarginDp = cardW * bodyRect.left
                         val bodyRightMarginDp = cardW * (1f - bodyRect.right)
                         val bodyBottomMarginDp = cardH * (1f - bodyRect.bottom)
+                        val storyFirstLine = remember(storyDraft) {
+                            storyDraft.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+                        }
+                        val frontChinCaption = remember(storyFirstLine, record.timestampMillis) {
+                            storyFirstLine ?: PostcardFlipAndCassetteContract.formatPostmarkDate(record.timestampMillis)
+                        }
 
                         MuseumArtworkFrame(
                             record = record,
@@ -557,81 +569,42 @@ fun MuseumExhibitDetailScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
 
+                        if (!isJournalEditing) {
+                            // 宽下巴左下角：复古等宽拍摄日期或明信片首行文案（左字右徽视觉平衡）
+                            Text(
+                                text = frontChinCaption,
+                                color = Color(0xFF6E665D),
+                                fontSize = if (storyFirstLine != null) 11.5.sp else 11.sp,
+                                fontFamily = if (storyFirstLine != null) LifeFonts.DisplaySerif else LifeFonts.TechMono,
+                                letterSpacing = if (storyFirstLine != null) 0.02.em else 0.08.em,
+                                fontWeight = if (storyFirstLine != null) FontWeight.Normal else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(
+                                        start = bodyLeftMarginDp + 16.dp,
+                                        bottom = bodyBottomMarginDp + 16.dp,
+                                    )
+                                    .widthIn(max = cardW * 0.56f),
+                            )
+                        }
+
                         if (hasVoiceMemo && !isJournalEditing) {
-                            // 完整收进拍立得宽下巴内部右下角（距卡纸右边/底边各 15dp），暖金拉丝金属微雕小铭牌质感
-                            val badgeShape = RoundedCornerShape(10.dp)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.5.dp),
+                            // 宽下巴右下角：暖金拉丝微雕黑胶小铭牌（点击直接翻面播放）
+                            PolaroidVoiceVinylBadge(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .padding(
                                         end = bodyRightMarginDp + 15.dp,
                                         bottom = bodyBottomMarginDp + 15.dp,
-                                    )
-                                    .shadow(
-                                        elevation = 2.dp,
-                                        shape = badgeShape,
-                                        ambientColor = Color(0xFF5A4933).copy(alpha = 0.22f),
-                                        spotColor = Color(0xFF5A4933).copy(alpha = 0.26f),
-                                    )
-                                    .clip(badgeShape)
-                                    .background(
-                                        Brush.linearGradient(
-                                            0.0f to Color(0xFFF3E8D3),
-                                            0.48f to Color(0xFFE5D2B2),
-                                            1.0f to Color(0xFFD8BE96),
-                                        ),
-                                    )
-                                    .border(
-                                        width = 0.85.dp,
-                                        brush = Brush.verticalGradient(
-                                            0.0f to Color(0xFFFFFDF8).copy(alpha = 0.88f),
-                                            1.0f to Color(0xFFB3986F).copy(alpha = 0.72f),
-                                        ),
-                                        shape = badgeShape,
-                                    )
-                                    .clickable {
-                                        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
-                                        isFlippedToBack = true
-                                        startPlaybackIfAvailable()
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    .semantics {
-                                        contentDescription = "翻面播放此照片的语音留声"
-                                    },
-                            ) {
-                                Icon(
-                                    imageVector = MuseumVectorIcons.MiniVinyl,
-                                    contentDescription = null,
-                                    tint = Color(0xFF4E3F2C),
-                                    modifier = Modifier.size(13.5.dp),
-                                )
-                                // 3 根低饱和微声波竖条（纯 Box，零 Canvas）
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(1.5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(width = 1.5.dp, height = 4.5.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF9C4B38).copy(alpha = 0.78f)),
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(width = 1.5.dp, height = 8.5.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF9C4B38).copy(alpha = 0.92f)),
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(width = 1.5.dp, height = 5.5.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF9C4B38).copy(alpha = 0.78f)),
-                                    )
-                                }
-                            }
+                                    ),
+                                onClick = {
+                                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                    isFlippedToBack = true
+                                    startPlaybackIfAvailable()
+                                },
+                            )
                         }
 
                         if (isJournalEditing) {
@@ -671,6 +644,7 @@ fun MuseumExhibitDetailScreen(
                             onStoryChanged = { storyDraft = it },
                             cassettePhase = cassettePhase,
                             reelAngleDeg = platterAngleDeg,
+                            platterAngularVelocity = platterAngularVelocity,
                             vuBars = vuBars,
                             elapsedMs = elapsedMs,
                             totalDurationMs = totalDurationMs,
@@ -845,7 +819,22 @@ fun MuseumExhibitDetailScreen(
                     }
                 }
 
-                // 90° 过中点纸面微扫光（增强厚卡纸翻面的真实日光折射感，纯 Box 零 Canvas）
+                // 90° 过中点：暖白纸芯侧边厚度（2dp）+ 纸面微扫光（增强厚卡纸翻面的实体感，纯 Box 零 Canvas）
+                if (midFlipProgress > 0.35f) {
+                    val edgeAlpha = ((midFlipProgress - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                    val edgeAlignment = if (flipRotationY <= 90f) Alignment.CenterEnd else Alignment.CenterStart
+                    Box(
+                        modifier = Modifier
+                            .align(edgeAlignment)
+                            .padding(vertical = 22.dp, horizontal = 22.dp)
+                            .width(2.dp)
+                            .fillMaxHeight(0.88f)
+                            .graphicsLayer { alpha = edgeAlpha }
+                            .clip(RoundedCornerShape(1.dp))
+                            .background(Color(0xFFF6F1E7))
+                            .border(0.5.dp, Color(0xFFD6CCBC).copy(alpha = 0.72f), RoundedCornerShape(1.dp)),
+                    )
+                }
                 if (flipRenderState.edgeSheenAlpha > 0.01f) {
                     Box(
                         modifier = Modifier
@@ -1035,10 +1024,10 @@ fun MuseumExhibitDetailScreen(
                     },
                 )
 
-                // 5. 删除照片（低饱和赤陶红 #B85242）
+                // 5. 删除照片（低饱和暖陶灰红 #B46A5E）
                 DetailFloatingBarAction(
                     icon = MuseumVectorIcons.Delete,
-                    tint = Color(0xFFB85242),
+                    tint = Color(0xFFB46A5E),
                     contentDescription = "删除照片",
                     onClick = {
                         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.80f)

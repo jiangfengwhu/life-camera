@@ -168,6 +168,7 @@ internal fun PostcardBackSurface(
     onSharePhoto: () -> Unit,
     onDeleteExhibit: () -> Unit,
     modifier: Modifier = Modifier,
+    platterAngularVelocity: Float = 0f,
     onScrubPlaybackDeltaMs: (Long) -> Unit = {},
 ) {
     val postmarkDate = remember(record.timestampMillis) {
@@ -211,11 +212,11 @@ internal fun PostcardBackSurface(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // 2A. 左上唯一日期印记与地点落款（与 5 条横线严格左对齐，右侧 100% 留空给复古邮戳微雕）
+        // 2A. 左上唯一日期印记与地点落款（与 5 条横线严格左对齐，较第一行正文额外留白 +5dp，右侧 100% 留空给复古邮戳微雕）
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .offset(x = lineStartDp, y = cardH * 0.068f)
+                .offset(x = lineStartDp, y = (cardH * 0.068f - 5.dp).coerceAtLeast(cardH * 0.048f))
                 .size(width = cardW * 0.50f, height = cardH * 0.095f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -292,6 +293,7 @@ internal fun PostcardBackSurface(
         Tp7EmbeddedVoiceRecorder(
             phase = cassettePhase,
             platterAngleDeg = reelAngleDeg,
+            platterAngularVelocity = platterAngularVelocity,
             vuBars = vuBars,
             elapsedMs = elapsedMs,
             totalDurationMs = totalDurationMs,
@@ -330,6 +332,7 @@ internal fun Tp7EmbeddedVoiceRecorder(
     onStopOrDelete: () -> Unit,
     onScrubDeltaMs: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    platterAngularVelocity: Float = 0f,
 ) {
     val isRecording = phase == CassetteDeckPhase.RECORDING
     val isPlaying = phase == CassetteDeckPhase.PLAYING
@@ -398,10 +401,12 @@ internal fun Tp7EmbeddedVoiceRecorder(
                     .graphicsLayer { rotationZ = platterAngleDeg },
             )
             if (enableGyroOptics) {
-                // 盘面 45° 高光随旋转角度做 ±4° 柔和偏心光影呼吸
+                // 盘面 45° 双高光带随旋转角速度做 ±4° 正弦偏心光影呼吸（静止归中，旋转与惯性滑行随速度动态衰减）
+                val speedFactor = (platterAngularVelocity / 200f).coerceIn(0f, 1f)
                 val angleRad = platterAngleDeg * (PI.toFloat() / 180f)
-                val eccentricX = 0.14f + sin(angleRad) * 0.11f
-                val eccentricY = -0.10f + cos(angleRad) * 0.08f
+                val wobbleAmp = 0.03f + 0.11f * speedFactor
+                val eccentricX = 0.14f + sin(angleRad) * wobbleAmp
+                val eccentricY = -0.10f + cos(angleRad) * (wobbleAmp * 0.72f)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -415,7 +420,7 @@ internal fun Tp7EmbeddedVoiceRecorder(
             }
         }
 
-        // 2B. MD Vinyl 独立分层 3D 唱臂（「微抬 → 阻尼摆臂至音轨 → 缓降落针」三段式物理曲线运动）
+        // 2B. MD Vinyl 独立分层 3D 唱臂（「微抬 → 阻尼摆臂至音轨 → 缓降落针」；停止时 140ms 抬臂 + 280ms 阻尼回座与 900ms 唱盘滑行错峰交错）
         val isArmEngaged = isRecording || isPlaying
         val tonearmAngleAnim = remember { Animatable(if (isArmEngaged) 21f else -4f) }
         val tonearmLiftAnim = remember { Animatable(0f) }
@@ -425,27 +430,47 @@ internal fun Tp7EmbeddedVoiceRecorder(
                 tonearmLiftAnim.snapTo(0f)
                 return@LaunchedEffect
             }
-            // 第一段：唱臂抬臂杆微抬（120ms 离轨/离座）
-            tonearmLiftAnim.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-            )
-            // 第二段：阻尼横移至黑胶音轨 / 返回唱臂座（dampingRatio = 0.78f，约 360ms）
-            tonearmAngleAnim.animateTo(
-                targetValue = targetAngle,
-                animationSpec = spring(
-                    dampingRatio = 0.78f,
-                    stiffness = 240f,
-                ),
-            )
-            // 第三段：油压阻尼缓降落针（160ms）
-            tonearmLiftAnim.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(
-                    durationMillis = 160,
-                    easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
-                ),
-            )
+            if (isArmEngaged) {
+                // 播放/录音起针：120ms 离座微抬 → 阻尼摆臂至黑胶音轨 → 160ms 油压阻尼缓降落针
+                tonearmLiftAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
+                )
+                tonearmAngleAnim.animateTo(
+                    targetValue = targetAngle,
+                    animationSpec = spring(
+                        dampingRatio = 0.78f,
+                        stiffness = 240f,
+                    ),
+                )
+                tonearmLiftAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = 160,
+                        easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
+                    ),
+                )
+            } else {
+                // 停止归位：140ms 抬臂离轨 → 280ms 阻尼横移归座（与黑胶 900ms 断电惯性滑行错峰交错）→ 140ms 轻柔落座
+                tonearmLiftAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+                )
+                tonearmAngleAnim.animateTo(
+                    targetValue = targetAngle,
+                    animationSpec = tween(
+                        durationMillis = 280,
+                        easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
+                    ),
+                )
+                tonearmLiftAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = 140,
+                        easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
+                    ),
+                )
+            }
         }
         val armW = chassisW * PbrAssetLayoutSpec.MDVINYL_TONEARM_WIDTH_FRAC
         val armH = chassisH * PbrAssetLayoutSpec.MDVINYL_TONEARM_HEIGHT_FRAC

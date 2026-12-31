@@ -216,6 +216,7 @@ fun MuseumArtworkFrame(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     matThemeOverride: ExhibitMatTheme? = null,
+    morphToAlbumTileProgress: Float = 0f,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -254,6 +255,8 @@ fun MuseumArtworkFrame(
         if (isDeveloping) PhotoDissolveRebuildShader.createRuntimeShaderOrNull() else null
     }
 
+    val morphT = morphToAlbumTileProgress.coerceIn(0f, 1f)
+
     BoxWithConstraints(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -267,29 +270,54 @@ fun MuseumArtworkFrame(
         val bodyTop = cardH * bodyRect.top
         val bodyW = cardW * bodyRect.widthFraction
         val bodyH = cardH * bodyRect.heightFraction
-        val bodyCornerDp = when (resolvedTheme) {
+        val baseBodyCornerDp = when (resolvedTheme) {
             ExhibitMatTheme.CREAM_OAK -> cardW * (26f / 900f)
             ExhibitMatTheme.PURE_MINIMAL -> cardW * (34f / 900f)
             ExhibitMatTheme.MINT_SALT -> cardW * (42f / 900f)
         }
+        val bodyCornerDp = baseBodyCornerDp + (12.dp - baseBodyCornerDp) * morphT
         val bodyCornerPx = with(density) { bodyCornerDp.toPx() }
-        val wellLeft = cardW * wellRect.left
-        val wellTop = cardH * wellRect.top
-        val wellW = cardW * wellRect.widthFraction
-        val wellH = cardH * wellRect.heightFraction
-        val wellCorner = when (resolvedTheme) {
+        // Hero Morph 飞行中同步插值相片内窗比例、白边厚度与圆角，平滑过渡至 4×4 极细 1.5dp 手工白边
+        val targetWellLeft = bodyRect.left + 0.022f
+        val targetWellTop = bodyRect.top + 0.022f
+        val targetWellRight = bodyRect.right - 0.022f
+        val targetWellBottom = bodyRect.bottom - 0.022f
+        val effWellLeftFrac = wellRect.left + (targetWellLeft - wellRect.left) * morphT
+        val effWellTopFrac = wellRect.top + (targetWellTop - wellRect.top) * morphT
+        val effWellRightFrac = wellRect.right + (targetWellRight - wellRect.right) * morphT
+        val effWellBottomFrac = wellRect.bottom + (targetWellBottom - wellRect.bottom) * morphT
+        val wellLeft = cardW * effWellLeftFrac
+        val wellTop = cardH * effWellTopFrac
+        val wellW = cardW * (effWellRightFrac - effWellLeftFrac)
+        val wellH = cardH * (effWellBottomFrac - effWellTopFrac)
+        val baseWellCorner = when (resolvedTheme) {
             ExhibitMatTheme.CREAM_OAK -> 2.dp
             ExhibitMatTheme.PURE_MINIMAL -> 8.dp
             ExhibitMatTheme.MINT_SALT -> 9.dp
         }
+        val wellCorner = baseWellCorner + (6.dp - baseWellCorner) * morphT
 
         // 第 1 层：离线 3D PBR 烘焙底板与双层日光软影
         Image(
             painter = painterResource(id = baseRes),
             contentDescription = null,
             contentScale = ContentScale.FillBounds,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = (1f - morphT * 0.55f).coerceIn(0f, 1f) },
         )
+
+        // Hero Morph 飞行后段同步呈现洁净手工相纸白底，无缝衔接 4×4 槽位 1.5dp 极细白边
+        if (morphT > 0.05f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset(x = bodyLeft, y = bodyTop)
+                    .size(width = bodyW, height = bodyH)
+                    .clip(RoundedCornerShape(bodyCornerDp))
+                    .background(Color(0xFFFFFEFB).copy(alpha = morphT)),
+            )
+        }
 
         // 第 2 层：UV 精准对齐的真实照片 + 像素针显影 + 手账只读层
         Box(
@@ -349,17 +377,20 @@ fun MuseumArtworkFrame(
             painter = painterResource(id = overlayRes),
             contentDescription = null,
             contentScale = ContentScale.FillBounds,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = (1f - morphT * 1.15f).coerceIn(0f, 1f) },
         )
 
         // 第 4 层：60fps 实时 AGSL 陀螺仪动态光学流光（严格裁切于实体相卡本体轮廓内，绝不溢出至透明投影外缘形成 90° 硬直角矩形边）
-        if (renderTier != CraftRenderTier.THERMAL_GUARD) {
+        if (renderTier != CraftRenderTier.THERMAL_GUARD && morphT < 0.85f) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .offset(x = bodyLeft, y = bodyTop)
                     .size(width = bodyW, height = bodyH)
                     .clip(RoundedCornerShape(bodyCornerDp))
+                    .graphicsLayer { alpha = (1f - morphT * 1.2f).coerceIn(0f, 1f) }
                     .pbrGyroOpticsOverlay(
                         mode = gyroMode,
                         tiltX = tiltXProvider(),
