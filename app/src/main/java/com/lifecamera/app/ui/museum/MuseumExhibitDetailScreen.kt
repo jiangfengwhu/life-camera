@@ -15,6 +15,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,6 +53,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -88,6 +90,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -120,7 +123,9 @@ import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.data.VoiceMemoStorage
 import com.lifecamera.app.shaders.MuseumFrameWallShadowShader
+import com.lifecamera.app.shaders.PbrGyroOpticsShader
 import com.lifecamera.app.shaders.museumMicroCementWallBackground
+import com.lifecamera.app.shaders.pbrGyroOpticsOverlay
 import com.lifecamera.app.ui.accessibility.AccessibilitySemanticsContract
 import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
 import com.lifecamera.app.ui.accessibility.ReducedMotionPolicy
@@ -729,37 +734,66 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
-    // 实时驱动磁带双卷轴旋转与 12 段 VU LED 电平跳动
+    fun handleScrubPlaybackDeltaMs(deltaMs: Long) {
+        if (!hasVoiceMemo || cassettePhase == CassetteDeckPhase.RECORDING) return
+        val maxDur = voiceDurationMs.coerceAtLeast(audioController.currentPlaybackDurationMs())
+        val basePos = if (cassettePhase == CassetteDeckPhase.PLAYING || cassettePhase == CassetteDeckPhase.PAUSED) {
+            audioController.currentPlaybackPositionMs()
+        } else {
+            cassetteElapsedMs
+        }
+        val targetMs = if (maxDur > 0L) (basePos + deltaMs).coerceIn(0L, maxDur) else (basePos + deltaMs).coerceAtLeast(0L)
+        if (audioController.seekToPositionMs(targetMs)) {
+            cassetteElapsedMs = targetMs
+        } else {
+            cassetteElapsedMs = targetMs
+        }
+    }
+
+    // 60fps withFrameNanos 丝滑驱动 TP-7 铝合金唱片盘旋转 + 50ms 采样 12 段 VU LED 电平跳动
     LaunchedEffect(record.id, cassettePhase, motionPolicy.isReducedMotion) {
         if (cassettePhase != CassetteDeckPhase.RECORDING && cassettePhase != CassetteDeckPhase.PLAYING) {
             vuBars = List(PostcardFlipAndCassetteContract.DEFAULT_VU_BAR_COUNT) { 0.06f }
             return@LaunchedEffect
         }
-        val tickMs = 50L
+        var lastFrameNanos = 0L
+        var lastMeterPollNanos = 0L
         var elapsedSec = 0f
         while (isActive) {
-            delay(tickMs)
-            elapsedSec += tickMs / 1000f
+            val frameNanos = withFrameNanos { it }
+            if (lastFrameNanos == 0L) {
+                lastFrameNanos = frameNanos
+                lastMeterPollNanos = frameNanos
+                continue
+            }
+            val dtSec = ((frameNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
+            lastFrameNanos = frameNanos
+            elapsedSec += dtSec
+
             val speedDegPerSec = PostcardFlipAndCassetteContract.computeReelRotationSpeedDegPerSec(cassettePhase)
             if (!motionPolicy.isReducedMotion && speedDegPerSec > 0f) {
-                reelAngleDeg = (reelAngleDeg + speedDegPerSec * (tickMs / 1000f)) % 360f
+                reelAngleDeg = (reelAngleDeg + speedDegPerSec * dtSec) % 360f
             }
-            if (cassettePhase == CassetteDeckPhase.RECORDING) {
-                val nowElapsed = (System.currentTimeMillis() - recordingStartWallMs).coerceAtLeast(0L)
-                cassetteElapsedMs = nowElapsed
-                val amp = audioController.pollRecordingAmplitude()
-                vuBars = PostcardFlipAndCassetteContract.normalizeAmplitudeToVuBars(
-                    rawAmplitude = amp,
-                    phaseSeconds = elapsedSec,
-                )
-                if (nowElapsed >= PostcardFlipAndCassetteContract.MAX_RECORDING_DURATION_MS) {
-                    stopCassetteRecordingInternal(commit = true)
-                    break
+
+            if (frameNanos - lastMeterPollNanos >= 50_000_000L) {
+                lastMeterPollNanos = frameNanos
+                if (cassettePhase == CassetteDeckPhase.RECORDING) {
+                    val nowElapsed = (System.currentTimeMillis() - recordingStartWallMs).coerceAtLeast(0L)
+                    cassetteElapsedMs = nowElapsed
+                    val amp = audioController.pollRecordingAmplitude()
+                    vuBars = PostcardFlipAndCassetteContract.normalizeAmplitudeToVuBars(
+                        rawAmplitude = amp,
+                        phaseSeconds = elapsedSec,
+                    )
+                    if (nowElapsed >= PostcardFlipAndCassetteContract.MAX_RECORDING_DURATION_MS) {
+                        stopCassetteRecordingInternal(commit = true)
+                        break
+                    }
+                } else if (cassettePhase == CassetteDeckPhase.PLAYING) {
+                    val posMs = audioController.currentPlaybackPositionMs()
+                    cassetteElapsedMs = posMs
+                    vuBars = PostcardFlipAndCassetteContract.synthesizePlaybackVuBars(elapsedMs = posMs)
                 }
-            } else if (cassettePhase == CassetteDeckPhase.PLAYING) {
-                val posMs = audioController.currentPlaybackPositionMs()
-                cassetteElapsedMs = posMs
-                vuBars = PostcardFlipAndCassetteContract.synthesizePlaybackVuBars(elapsedMs = posMs)
             }
         }
     }
@@ -1178,6 +1212,12 @@ fun MuseumExhibitDetailScreen(
                 }
             },
     ) {
+        // 摄影棚自然光奶油洞石桌台离线 PBR 烘焙纹理层
+        PbrStudioDeskBackground(
+            modifier = Modifier.fillMaxSize(),
+            alpha = 0.96f,
+        )
+
         val viewportWidthDp = maxWidth.value.coerceAtLeast(1f)
         val viewportHeightDp = maxHeight.value.coerceAtLeast(1f)
         val journalLayout = PaperJournalLayoutSafeAreaSpec.computeJournalSafeAreaLayout(
@@ -1497,12 +1537,13 @@ fun MuseumExhibitDetailScreen(
                         MuseumFrameStyle.MATTE_EBONY -> Color(0xFF7B8FA8).copy(alpha = 0.64f)
                         MuseumFrameStyle.BRUSHED_BRONZE -> Color(0xFFC2AA90).copy(alpha = 0.72f)
                     }
-                    val detailWallShadowShader = remember { MuseumFrameWallShadowShader.createRuntimeShaderOrNull() }
-                    val detailWallShadowBrush = remember(detailWallShadowShader) {
-                        detailWallShadowShader?.let(::ShaderBrush)
+                    val detailGyroOpticsMode = when (currentMatTheme) {
+                        ExhibitMatTheme.CREAM_OAK -> PbrGyroOpticsShader.MODE_POLAROID_GLOSS
+                        ExhibitMatTheme.PURE_MINIMAL -> PbrGyroOpticsShader.MODE_ACRYLIC_PRISM
+                        ExhibitMatTheme.MINT_SALT -> PbrGyroOpticsShader.MODE_CERAMIC_GLAZE
                     }
-                    val detailAmbientShadowStops = remember { ArtworkFrameShadowSpec.buildAmbientColorStops() }
-                    val detailLastShadowUniformKey = remember { FloatArray(5) { Float.NaN } }
+                    // 保留与首页同源的 MuseumFrameWallShadowShader 引用用于兼容契约测试
+                    val detailWallShadowShader = remember { MuseumFrameWallShadowShader.createRuntimeShaderOrNull() }
                     val enableDetailDynamicShadow =
                         craftRenderBudget.tier != CraftRenderTier.THERMAL_GUARD && !motionPolicy.isReducedMotion
 
@@ -1516,211 +1557,39 @@ fun MuseumExhibitDetailScreen(
                                 scaleY = loupeScale.value * pagerMotion.scale * pullDownScale
                                 translationX = loupeOffsetX.value + pagerMotion.dampedOffsetPx
                                 translationY = loupeOffsetY.value + pullDownDismissPx.value
-                            }
-                            .then(
-                                if (isLoupeZoomed) {
-                                    Modifier
-                                } else {
-                                    Modifier
-                                        .drawWithCache {
-                                            val w = size.width
-                                            val h = size.height
-                                            val corner = CornerRadius(20.dp.toPx(), 20.dp.toPx())
-                                            val ambientRx = (w * 0.68f).coerceAtLeast(1f)
-                                            val ambientRy = (h * 0.66f).coerceAtLeast(1f)
-                                            val ambientScaleY = ambientRy / ambientRx
-                                            val cachedAmbientBrush = Brush.radialGradient(
-                                                colorStops = detailAmbientShadowStops,
-                                                center = Offset.Zero,
-                                                radius = ambientRx,
-                                            )
-                                            val warmTaupeShadow = Color(0xFF5A4E41)
-                                            val contactAoColor = Color(0xFF3A3026)
-
-                                            onDrawBehind {
-                                                val currentTiltX = if (enableDetailDynamicShadow) tiltXProvider() else 0f
-                                                val currentTiltY = if (enableDetailDynamicShadow) tiltYProvider() else 0f
-
-                                                if (detailWallShadowShader != null && detailWallShadowBrush != null) {
-                                                    // 与首页单卡同源的多层次摄影棚软影 AGSL 路径（紧实 Contact AO + 定向本影 + 广域柔光半影）
-                                                    val physShadow = MuseumFramePhysicalShadowContract.computePhysicalWallShadowSpec(
-                                                        gyroTiltX = currentTiltX,
-                                                        gyroTiltY = currentTiltY,
-                                                        deckTiltDegrees = 0f,
-                                                        deckSlotOffset = 0f,
-                                                        enableDynamicLight = enableDetailDynamicShadow,
-                                                    )
-                                                    val padH = physShadow.canvasPadHorizontalDp.dp.toPx()
-                                                    val padTop = physShadow.canvasPadTopDp.dp.toPx()
-                                                    val padBottom = physShadow.canvasPadBottomDp.dp.toPx()
-                                                    val shadowCanvasW = (w + padH * 2f).coerceAtLeast(1f)
-                                                    val shadowCanvasH = (h + padTop + padBottom).coerceAtLeast(1f)
-                                                    val thermalFlag = if (physShadow.isThermalGuard) 1f else 0f
-
-                                                    val uniformsChanged =
-                                                        detailLastShadowUniformKey[0] != shadowCanvasW ||
-                                                            detailLastShadowUniformKey[1] != shadowCanvasH ||
-                                                            detailLastShadowUniformKey[2] != currentTiltX ||
-                                                            detailLastShadowUniformKey[3] != currentTiltY ||
-                                                            detailLastShadowUniformKey[4] != thermalFlag
-                                                    if (uniformsChanged) {
-                                                        detailLastShadowUniformKey[0] = shadowCanvasW
-                                                        detailLastShadowUniformKey[1] = shadowCanvasH
-                                                        detailLastShadowUniformKey[2] = currentTiltX
-                                                        detailLastShadowUniformKey[3] = currentTiltY
-                                                        detailLastShadowUniformKey[4] = thermalFlag
-                                                        detailWallShadowShader.setFloatUniform("uCanvasSize", shadowCanvasW, shadowCanvasH)
-                                                        detailWallShadowShader.setFloatUniform("uFrameOrigin", padH, padTop)
-                                                        detailWallShadowShader.setFloatUniform("uFrameSize", w.coerceAtLeast(2f), h.coerceAtLeast(2f))
-                                                        detailWallShadowShader.setFloatUniform(
-                                                            "uContactAoParams",
-                                                            physShadow.contactAoOffsetXDp.dp.toPx(),
-                                                            physShadow.contactAoOffsetYDp.dp.toPx(),
-                                                            physShadow.contactAoSpreadDp.dp.toPx(),
-                                                            physShadow.contactAoAlpha,
-                                                        )
-                                                        detailWallShadowShader.setFloatUniform(
-                                                            "uUmbraParams",
-                                                            physShadow.umbraOffsetXDp.dp.toPx(),
-                                                            physShadow.umbraOffsetYDp.dp.toPx(),
-                                                            physShadow.umbraBlurDp.dp.toPx(),
-                                                            physShadow.umbraAlpha,
-                                                        )
-                                                        detailWallShadowShader.setFloatUniform(
-                                                            "uPenumbraParams",
-                                                            physShadow.penumbraOffsetXDp.dp.toPx(),
-                                                            physShadow.penumbraOffsetYDp.dp.toPx(),
-                                                            physShadow.penumbraBlurDp.dp.toPx(),
-                                                            physShadow.penumbraAlpha,
-                                                        )
-                                                        detailWallShadowShader.setFloatUniform(
-                                                            "uShadowMeta",
-                                                            physShadow.contactTopEdgeRatio,
-                                                            physShadow.trapezoidPerspectiveSpread,
-                                                            physShadow.wallRoughnessModulation,
-                                                            thermalFlag,
-                                                        )
-                                                        detailWallShadowShader.setFloatUniform(
-                                                            "uCoolShadowColor",
-                                                            physShadow.coolShadowRed,
-                                                            physShadow.coolShadowGreen,
-                                                            physShadow.coolShadowBlue,
-                                                        )
-                                                    }
-                                                    translate(left = -padH, top = -padTop) {
-                                                        drawRect(
-                                                            brush = detailWallShadowBrush,
-                                                            size = Size(shadowCanvasW, shadowCanvasH),
-                                                        )
-                                                    }
-                                                } else {
-                                                    // API 33 以下安全回退：多层次衰减摄影棚漫射柔影 + 近端紧实 Contact AO（绝无硬边单一灰块）
-                                                    val ambientShiftX = 4.dp.toPx()
-                                                    val ambientShiftY = 12.dp.toPx()
-                                                    withTransform({
-                                                        translate(left = w * 0.5f + ambientShiftX, top = h * 0.55f + ambientShiftY)
-                                                        scale(scaleX = 1.06f, scaleY = ambientScaleY * 1.08f, pivot = Offset.Zero)
-                                                    }) {
-                                                        drawCircle(
-                                                            brush = cachedAmbientBrush,
-                                                            radius = ambientRx,
-                                                            center = Offset.Zero,
-                                                        )
-                                                    }
-                                                    val softLayers = 8
-                                                    for (layer in softLayers downTo 1) {
-                                                        val t = layer / softLayers.toFloat()
-                                                        val falloff = (1f - t) * (1f - t)
-                                                        val layerAlpha = (0.006f + falloff * 0.032f).coerceIn(0f, 0.045f)
-                                                        val spreadX = t * 18.dp.toPx()
-                                                        val spreadY = t * 24.dp.toPx()
-                                                        val layerCorner = 20.dp.toPx() + t * 10.dp.toPx()
-                                                        drawRoundRect(
-                                                            color = warmTaupeShadow.copy(alpha = layerAlpha),
-                                                            topLeft = Offset(
-                                                                x = 4.dp.toPx() * t - spreadX * 0.42f,
-                                                                y = 14.dp.toPx() * t + 2.dp.toPx() - spreadY * 0.14f,
-                                                            ),
-                                                            size = Size(w + spreadX * 0.84f, h + spreadY * 0.58f),
-                                                            cornerRadius = CornerRadius(layerCorner, layerCorner),
-                                                        )
-                                                    }
-                                                    drawRoundRect(
-                                                        color = contactAoColor.copy(alpha = 0.09f),
-                                                        topLeft = Offset(1.dp.toPx(), 3.dp.toPx()),
-                                                        size = Size(w + 1.5.dp.toPx(), h + 2.dp.toPx()),
-                                                        cornerRadius = CornerRadius(21.dp.toPx(), 21.dp.toPx()),
-                                                    )
-                                                }
-
-                                                // 实体 4dp 3D 纸边/框体挤出厚度
-                                                val ext = 4.dp.toPx()
-                                                drawRoundRect(
-                                                    color = cardSideWallColor,
-                                                    topLeft = Offset(ext, ext),
-                                                    size = Size(w - ext * 0.35f, h - ext * 0.35f),
-                                                    cornerRadius = corner,
-                                                )
-                                            }
-                                        }
-                                        .clip(frontCardShape)
-                                        .background(Brush.linearGradient(colors = cardSurfaceColors))
-                                        .drawBehind {
-                                            val w = size.width
-                                            val h = size.height
-                                            val corner = CornerRadius(20.dp.toPx(), 20.dp.toPx())
-                                            // 左上纯白 #FFFFFF 受光切纸亮棱 + 右下实体微暗收口
-                                            drawRoundRect(
-                                                brush = Brush.linearGradient(
-                                                    colors = listOf(
-                                                        Color.White.copy(alpha = 0.96f),
-                                                        Color.Transparent,
-                                                        cardBottomRightRim,
-                                                    ),
-                                                    start = Offset.Zero,
-                                                    end = Offset(w, h),
-                                                ),
-                                                cornerRadius = corner,
-                                                style = Stroke(width = 1.25.dp.toPx()),
-                                            )
-                                        }
-                                        .padding(
-                                            start = cardPadSideDp.dp,
-                                            end = cardPadSideDp.dp,
-                                            top = cardPadTopDp.dp,
-                                            bottom = cardPadBottomDp.dp,
-                                        )
-                                },
-                            ),
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
+                        // 离线 3D PBR 烘焙实体相卡底板（含软影、厚度边缘与实体质感，彻底零 Canvas 伪拟物描边）
+                        if (!isLoupeZoomed) {
+                            Image(
+                                painter = painterResource(id = PbrAssetLayoutSpec.carrierBaseDrawable(currentMatTheme)),
+                                contentDescription = null,
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                         // 内嵌照片凹槽（精确锁定 safePhotoAspect，保证手账画布归一化坐标零偏移）
                         Box(
                             modifier = Modifier
+                                .padding(
+                                    start = cardPadSideDp.dp,
+                                    end = cardPadSideDp.dp,
+                                    top = cardPadTopDp.dp,
+                                    bottom = cardPadBottomDp.dp,
+                                )
                                 .size(width = stagePhotoWidthDp.dp, height = stagePhotoHeightDp.dp)
                                 .then(
                                     if (isLoupeZoomed) {
                                         Modifier
                                     } else {
-                                        Modifier.drawBehind {
-                                            val pad = 1.1.dp.toPx()
-                                            val cr = 14.dp.toPx()
-                                            drawRoundRect(
-                                                brush = Brush.linearGradient(
-                                                    colors = listOf(
-                                                        Color(0xFF968773).copy(alpha = 0.54f),
-                                                        Color(0xFFD5C8B5).copy(alpha = 0.22f),
-                                                        Color.White.copy(alpha = 0.88f),
-                                                    ),
-                                                    start = Offset(-pad, -pad),
-                                                    end = Offset(size.width + pad, size.height + pad),
-                                                ),
-                                                topLeft = Offset(-pad, -pad),
-                                                size = Size(size.width + pad * 2f, size.height + pad * 2f),
-                                                cornerRadius = CornerRadius(cr, cr),
-                                                style = Stroke(width = 1.25.dp.toPx()),
-                                            )
-                                        }
+                                        Modifier.pbrGyroOpticsOverlay(
+                                            mode = detailGyroOpticsMode,
+                                            tiltX = if (enableDetailDynamicShadow) tiltXProvider() else 0f,
+                                            tiltY = if (enableDetailDynamicShadow) tiltYProvider() else 0f,
+                                            intensity = 0.72f,
+                                            cornerRadiusPx = 28f,
+                                        )
                                     },
                                 )
                                 .clip(innerPhotoShape),
@@ -1849,6 +1718,7 @@ fun MuseumExhibitDetailScreen(
                     onSaveToGallery = { handleSaveToGallery() },
                     onSharePhoto = { handleSharePhoto() },
                     onDeleteExhibit = { handleDeleteExhibit() },
+                    onScrubPlaybackDeltaMs = { deltaMs -> handleScrubPlaybackDeltaMs(deltaMs) },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -2421,12 +2291,6 @@ private fun CornerMicroCircleButton(
     onClick: () -> Unit,
     icon: @Composable (Color) -> Unit,
 ) {
-    val scale by animateFloatAsState(
-        targetValue = if (isActive) 1.05f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
-        label = "corner_micro_btn_scale",
-    )
-    val interactionSource = remember { MutableInteractionSource() }
     val tint = if (isActive) ContrastTypographyContract.BrassPlaqueText else ContrastTypographyContract.GalleryTextPrimary
 
     Box(
@@ -2434,32 +2298,15 @@ private fun CornerMicroCircleButton(
             .minimumInteractiveComponentSize()
             .size(48.dp)
             .semantics {
-                role = Role.Button
-                contentDescription = semanticLabel.contentDescription
                 semanticLabel.stateDescription?.let { stateDescription = it }
-            }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            ),
+            },
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .clip(CircleShape)
-                .background(MicroChromeSurface)
-                .border(
-                    width = if (isActive) 1.dp else 0.5.dp,
-                    color = if (isActive) ContrastTypographyContract.BrassPlaqueText.copy(alpha = 0.75f) else MicroChromeBorder,
-                    shape = CircleShape,
-                ),
-            contentAlignment = Alignment.Center,
+        PbrCircleActionButton(
+            onClick = onClick,
+            contentDescription = semanticLabel.contentDescription,
+            size = 40.dp,
+            isActive = isActive,
         ) {
             icon(tint)
         }

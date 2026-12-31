@@ -21,6 +21,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -97,6 +98,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -150,6 +152,8 @@ import com.lifecamera.app.ui.museum.DarkroomJournalInkDotSpec
 import com.lifecamera.app.ui.museum.GalleryAndDarkroomFlowCohesionContract
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.ContrastTypographyContract
+import com.lifecamera.app.R
+import com.lifecamera.app.ui.museum.PbrPillActionButton
 import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.ui.theme.MuseumTypographyTokens
 import kotlinx.coroutines.awaitCancellation
@@ -985,8 +989,8 @@ fun DarkroomContactSheetDrawer(
                 },
         )
 
-        // 顶部下拉「选片台」抽屉主体（严格锚定顶部 y = 0、动态高度展开，彻底杜绝半展开时标题栏被顶出屏幕与照片撞击状态栏）
-        Column(
+        // 顶部下拉「选片台」抽屉主体（严格锚定顶部 y = 0、动态高度展开，3D PBR 烘焙灯箱托盘 pbr_lightbox_tray）
+        Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
@@ -1014,104 +1018,68 @@ fun DarkroomContactSheetDrawer(
                 }
                 .clip(SheetBottomRoundedShape)
                 .background(SheetSurfaceBg)
-                .drawWithCache {
-                    val w = size.width.coerceAtLeast(1f)
-                    val h = size.height.coerceAtLeast(1f)
-                    ditherShader?.setFloatUniform("uResolution", w, h)
-                    val r = 28.dp.toPx()
-                    val rimTopLeft = Offset(0.6.dp.toPx(), -r)
-                    val rimSize = Size(w - 1.2.dp.toPx(), h + r - 0.6.dp.toPx())
-                    val rimCorner = CornerRadius(r, r)
-                    val rimStroke = Stroke(width = 1.35.dp.toPx())
-                    // 3D 阳极氧化奶油铝外框厚度与底缘磨砂亚克力折射高光
-                    val rimBrush = Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.00f to Color.Transparent,
-                            0.80f to Color(0xFFD7CEC0).copy(alpha = 0.26f),
-                            0.955f to Color(0xFFCBBFA9).copy(alpha = 0.72f),
-                            1.00f to Color.White.copy(alpha = 0.82f),
-                        ),
-                        startY = 0f,
-                        endY = h,
-                    )
-                    val bottomAcrylicRefractH = 14.dp.toPx()
-                    val bottomAcrylicRefractBrush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.White.copy(alpha = 0.34f),
-                            Color(0xFFE7DEC9).copy(alpha = 0.45f),
-                        ),
-                        startY = (h - bottomAcrylicRefractH).coerceAtLeast(0f),
-                        endY = h,
-                    )
-                    // 暗房顶部哑光黑曜石金属导轨与 2400K 暗房琥珀安全灯边缘微辉（严格 <= 0.085f，零每帧分配）
-                    val safelightColor = Color(safelightRimSpec.safelightColorArgb)
-                    val railColor = Color(safelightRimSpec.railHighlightColorArgb)
-                    val safelightHeightPx = safelightRimSpec.rimGlowHeightDp.dp.toPx().coerceAtLeast(1f)
-                    val safelightGlowAlpha = safelightRimSpec.rimGlowAlpha
-                    val safelightBrush = if (safelightGlowAlpha > 0.001f) {
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.00f to safelightColor.copy(alpha = safelightGlowAlpha),
-                                0.42f to safelightColor.copy(alpha = safelightGlowAlpha * 0.42f),
-                                1.00f to Color.Transparent,
-                            ),
-                            startY = 0f,
-                            endY = safelightHeightPx,
-                        )
-                    } else {
-                        null
-                    }
-                    val topRailStrokePx = safelightRimSpec.topRailLineWidthDp.dp.toPx().coerceAtLeast(0.5f)
-                    val topRailBrush = Brush.horizontalGradient(
-                        colorStops = arrayOf(
-                            0.00f to Color.Transparent,
-                            0.18f to railColor.copy(alpha = safelightRimSpec.topRailLineAlpha * 0.55f),
-                            0.50f to railColor.copy(alpha = safelightRimSpec.topRailLineAlpha),
-                            0.82f to railColor.copy(alpha = safelightRimSpec.topRailLineAlpha * 0.55f),
-                            1.00f to Color.Transparent,
-                        ),
-                        startX = 0f,
-                        endX = w,
-                    )
-                    onDrawBehind {
-                        if (ditherBrush != null) {
-                            drawRect(brush = ditherBrush)
-                        } else {
-                            drawRect(color = SheetSurfaceBg)
-                        }
-                        if (safelightBrush != null) {
-                            drawRect(
-                                brush = safelightBrush,
-                                topLeft = Offset.Zero,
-                                size = Size(w, safelightHeightPx),
-                            )
-                        }
-                        if (safelightRimSpec.topRailLineAlpha > 0.001f) {
-                            drawLine(
-                                brush = topRailBrush,
-                                start = Offset(0f, topRailStrokePx * 0.5f),
-                                end = Offset(w, topRailStrokePx * 0.5f),
-                                strokeWidth = topRailStrokePx,
-                            )
-                        }
-                        // 底缘磨砂亚克力光学折射带与 3D 奶油铝外框倒角高光
-                        drawRect(
-                            brush = bottomAcrylicRefractBrush,
-                            topLeft = Offset(0f, (h - bottomAcrylicRefractH).coerceAtLeast(0f)),
-                            size = Size(w, bottomAcrylicRefractH),
-                        )
-                        drawRoundRect(
-                            brush = rimBrush,
-                            topLeft = rimTopLeft,
-                            size = rimSize,
-                            cornerRadius = rimCorner,
-                            style = rimStroke,
-                        )
-                    }
-                }
                 .nestedScroll(nestedScrollConnection),
         ) {
+            // 3D PBR 离线烘焙阳极铝框 + 磨砂匀光观片台主体
+            Image(
+                painter = painterResource(id = R.drawable.pbr_lightbox_tray),
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier.matchParentSize(),
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val w = size.width.coerceAtLeast(1f)
+                        val safelightColor = Color(safelightRimSpec.safelightColorArgb)
+                        val railColor = Color(safelightRimSpec.railHighlightColorArgb)
+                        val safelightHeightPx = safelightRimSpec.rimGlowHeightDp.dp.toPx().coerceAtLeast(1f)
+                        val safelightGlowAlpha = safelightRimSpec.rimGlowAlpha
+                        val safelightBrush = if (safelightGlowAlpha > 0.001f) {
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.00f to safelightColor.copy(alpha = safelightGlowAlpha),
+                                    0.42f to safelightColor.copy(alpha = safelightGlowAlpha * 0.42f),
+                                    1.00f to Color.Transparent,
+                                ),
+                                startY = 0f,
+                                endY = safelightHeightPx,
+                            )
+                        } else {
+                            null
+                        }
+                        val topRailStrokePx = safelightRimSpec.topRailLineWidthDp.dp.toPx().coerceAtLeast(0.5f)
+                        val topRailBrush = Brush.horizontalGradient(
+                            colorStops = arrayOf(
+                                0.00f to Color.Transparent,
+                                0.18f to railColor.copy(alpha = safelightRimSpec.topRailLineAlpha * 0.55f),
+                                0.50f to railColor.copy(alpha = safelightRimSpec.topRailLineAlpha),
+                                0.82f to railColor.copy(alpha = safelightRimSpec.topRailLineAlpha * 0.55f),
+                                1.00f to Color.Transparent,
+                            ),
+                            startX = 0f,
+                            endX = w,
+                        )
+                        onDrawBehind {
+                            if (safelightBrush != null) {
+                                drawRect(
+                                    brush = safelightBrush,
+                                    topLeft = Offset.Zero,
+                                    size = Size(w, safelightHeightPx),
+                                )
+                            }
+                            if (safelightRimSpec.topRailLineAlpha > 0.001f) {
+                                drawLine(
+                                    brush = topRailBrush,
+                                    start = Offset(0f, topRailStrokePx * 0.5f),
+                                    end = Offset(w, topRailStrokePx * 0.5f),
+                                    strokeWidth = topRailStrokePx,
+                                )
+                            }
+                        }
+                    },
+            ) {
             // 顶部拖拽把手与标题操作栏（仅局部读取展开比例，不触发下方网格重组）
             DarkroomDrawerHeader(
                 sheetFractionProvider = { sheetFractionAnim.value.coerceIn(0f, 1f) },
@@ -1493,6 +1461,7 @@ fun DarkroomContactSheetDrawer(
             ) {
                 DarkroomFilmRailHandleVisual()
             }
+            }
         }
 
         // 长按无侵入式暗房光学放大镜检片浮层（纯黑磨砂 + 原比例未裁切高清预览 + 单行 tnum 元信息 + 唯一「选入画廊」微胶囊）
@@ -1629,53 +1598,14 @@ private fun DarkroomDrawerHeader(
                 if (!isMultiSelectMode) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .semantics(mergeDescendants = true) {
-                                role = Role.Button
-                                contentDescription = "打开系统相册选择照片"
-                                onClick(label = DarkroomCopyContract.SYSTEM_PICKER_SHORT) {
-                                    onLaunchSystemPicker()
-                                    true
-                                }
-                            }
-                            .pointerInput(Unit) {
-                                detectTapGestures { onLaunchSystemPicker() }
-                            },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .drawBehind {
-                                    val r = CornerRadius(9.dp.toPx(), 9.dp.toPx())
-                                    // 1px 机械暗缝 + 1.6dp 实体键帽底壁
-                                    drawRoundRect(
-                                        color = Color(0xFF473F35).copy(alpha = 0.24f),
-                                        topLeft = Offset(-0.8.dp.toPx(), -0.8.dp.toPx()),
-                                        size = Size(size.width + 1.6.dp.toPx(), size.height + 2.8.dp.toPx()),
-                                        cornerRadius = CornerRadius(9.8.dp.toPx(), 9.8.dp.toPx()),
-                                    )
-                                    drawRoundRect(
-                                        color = Color(0xFFD2C8B8),
-                                        topLeft = Offset(0f, 1.5.dp.toPx()),
-                                        size = size,
-                                        cornerRadius = r,
-                                    )
-                                    drawRoundRect(
-                                        brush = Brush.verticalGradient(
-                                            colors = listOf(Color(0xFFFCF9F2), Color(0xFFF0E9DC)),
-                                        ),
-                                        cornerRadius = r,
-                                    )
-                                    drawRoundRect(
-                                        brush = Brush.verticalGradient(
-                                            colors = listOf(Color.White.copy(alpha = 0.92f), Color.Transparent),
-                                        ),
-                                        cornerRadius = r,
-                                        style = Stroke(width = 0.9.dp.toPx()),
-                                    )
-                                }
-                                .padding(horizontal = 11.dp, vertical = 6.5.dp),
+                        PbrPillActionButton(
+                            onClick = onLaunchSystemPicker,
+                            contentDescription = "打开系统相册选择照片",
+                            height = 30.dp,
+                            minWidth = 64.dp,
+                            contentPadding = PaddingValues(horizontal = 12.dp),
                         ) {
                             Text(
                                 text = DarkroomCopyContract.SYSTEM_PICKER_SHORT,
@@ -1707,16 +1637,6 @@ private fun MultiSelectToggleChip(
         controlName = "暗房多选批量导入",
         stateLabel = if (isMultiSelectMode) "当前已开启多选模式，点击退出" else "点击进入多选模式",
     )
-    val bgColor by animateColorAsState(
-        targetValue = if (isMultiSelectMode) SheetChipActiveBg else SheetChipBg,
-        animationSpec = BucketColorSpring,
-        label = "multi_select_chip_bg",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isMultiSelectMode) BatchSelectionGold.copy(alpha = 0.56f) else SheetHairline,
-        animationSpec = BucketColorSpring,
-        label = "multi_select_chip_border",
-    )
     val textColor by animateColorAsState(
         targetValue = if (isMultiSelectMode) BatchSelectionGold else SheetTitleInk.copy(alpha = 0.88f),
         animationSpec = BucketColorSpring,
@@ -1724,62 +1644,16 @@ private fun MultiSelectToggleChip(
     )
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .semantics(mergeDescendants = true) {
-                role = Role.Button
-                contentDescription = desc
-                stateDescription = if (isMultiSelectMode) "多选模式已开启" else "单选模式"
-                onClick(label = label) {
-                    if (!isBatchImporting) onToggle()
-                    true
-                }
-            }
-            .pointerInput(isMultiSelectMode, isBatchImporting) {
-                detectTapGestures {
-                    if (!isBatchImporting) onToggle()
-                }
-            },
+        modifier = Modifier.minimumInteractiveComponentSize(),
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .drawBehind {
-                    val r = CornerRadius(9.dp.toPx(), 9.dp.toPx())
-                    val pressedDrop = if (isMultiSelectMode) 1.2.dp.toPx() else 0f
-                    drawRoundRect(
-                        color = Color(0xFF473F35).copy(alpha = 0.24f),
-                        topLeft = Offset(-0.8.dp.toPx(), -0.8.dp.toPx()),
-                        size = Size(size.width + 1.6.dp.toPx(), size.height + 2.8.dp.toPx()),
-                        cornerRadius = CornerRadius(9.8.dp.toPx(), 9.8.dp.toPx()),
-                    )
-                    drawRoundRect(
-                        color = if (isMultiSelectMode) Color(0xFFCBBBA2) else Color(0xFFD2C8B8),
-                        topLeft = Offset(0f, 1.5.dp.toPx()),
-                        size = size,
-                        cornerRadius = r,
-                    )
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = if (isMultiSelectMode) {
-                                listOf(Color(0xFFEDE4D4), Color(0xFFF6F0E5))
-                            } else {
-                                listOf(Color(0xFFFCF9F2), Color(0xFFF0E9DC))
-                            },
-                        ),
-                        topLeft = Offset(0f, pressedDrop),
-                        size = size,
-                        cornerRadius = r,
-                    )
-                    drawRoundRect(
-                        color = if (isMultiSelectMode) borderColor else Color.White.copy(alpha = 0.88f),
-                        topLeft = Offset(0f, pressedDrop),
-                        size = size,
-                        cornerRadius = r,
-                        style = Stroke(width = 0.9.dp.toPx()),
-                    )
-                }
-                .padding(horizontal = 11.dp, vertical = 6.5.dp),
+        PbrPillActionButton(
+            onClick = { if (!isBatchImporting) onToggle() },
+            contentDescription = desc,
+            height = 30.dp,
+            minWidth = 52.dp,
+            isActive = isMultiSelectMode,
+            enabled = !isBatchImporting,
+            contentPadding = PaddingValues(horizontal = 12.dp),
         ) {
             Text(
                 text = label,
@@ -1843,82 +1717,44 @@ private fun DarkroomAlbumBucketBar(
             val bucketDesc = "${bucket.displayName}相簿，共 ${bucket.count} 张，${if (active) "当前已选中" else "点击筛选"}"
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .semantics(mergeDescendants = true) {
-                        role = Role.Tab
-                        selected = active
-                        contentDescription = bucketDesc
-                        stateDescription = if (active) "已选中" else "未选中"
-                        onClick(label = "筛选${bucket.displayName}") {
-                            onSelectBucket(bucket.id)
-                            true
-                        }
-                    }
-                    .pointerInput(bucket.id) {
-                        detectTapGestures { onSelectBucket(bucket.id) }
-                    },
+                modifier = Modifier.minimumInteractiveComponentSize(),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier
-                        .graphicsLayer {
-                            scaleX = chipScale
-                            scaleY = chipScale
-                            translationY = if (active) 1.dp.toPx() else 0f
-                        }
-                        .drawBehind {
-                            val r = CornerRadius(9.dp.toPx(), 9.dp.toPx())
-                            drawRoundRect(
-                                color = Color(0xFF473F35).copy(alpha = 0.22f),
-                                topLeft = Offset(-0.7.dp.toPx(), -0.7.dp.toPx()),
-                                size = Size(size.width + 1.4.dp.toPx(), size.height + 2.4.dp.toPx()),
-                                cornerRadius = CornerRadius(9.7.dp.toPx(), 9.7.dp.toPx()),
-                            )
-                            drawRoundRect(
-                                color = if (active) Color(0xFFCBBBA4) else Color(0xFFD5CBBB),
-                                topLeft = Offset(0f, if (active) 0.8.dp.toPx() else 1.5.dp.toPx()),
-                                size = size,
-                                cornerRadius = r,
-                            )
-                            drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    colors = if (active) {
-                                        listOf(Color(0xFFEDE4D4), Color(0xFFF6F1E7))
-                                    } else {
-                                        listOf(Color(0xFFFCF9F2), Color(0xFFF1EADE))
-                                    },
-                                ),
-                                cornerRadius = r,
-                            )
-                            drawRoundRect(
-                                color = if (active) BatchSelectionGold.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.88f),
-                                cornerRadius = r,
-                                style = Stroke(width = 0.85.dp.toPx()),
-                            )
-                        }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                PbrPillActionButton(
+                    onClick = { onSelectBucket(bucket.id) },
+                    contentDescription = bucketDesc,
+                    height = 30.dp,
+                    minWidth = 58.dp,
+                    isActive = active,
+                    contentPadding = PaddingValues(horizontal = 13.dp),
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = chipScale
+                        scaleY = chipScale
+                    },
                 ) {
-                    Text(
-                        text = bucket.displayName,
-                        color = textCol,
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        fontSize = 11.5.sp,
-                        letterSpacing = 0.2.sp,
-                    )
-                    Text(
-                        text = bucket.count.toString(),
-                        color = countCol,
-                        style = TextStyle(
-                            fontFamily = LifeFonts.TechMono,
-                            fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
-                            fontSize = 10.sp,
-                            letterSpacing = 0.3.sp,
-                            fontFeatureSettings = "tnum",
-                        ),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Text(
+                            text = bucket.displayName,
+                            color = textCol,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            fontSize = 11.5.sp,
+                            letterSpacing = 0.2.sp,
+                        )
+                        Text(
+                            text = bucket.count.toString(),
+                            color = countCol,
+                            style = TextStyle(
+                                fontFamily = LifeFonts.TechMono,
+                                fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                                fontSize = 10.sp,
+                                letterSpacing = 0.3.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -2022,53 +1858,14 @@ private fun GridDensityToggleChip(
     )
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .semantics(mergeDescendants = true) {
-                role = Role.Button
-                contentDescription = densityDesc
-                stateDescription = "$columnCount 列"
-                onClick(label = "切换网格列数") {
-                    onToggle()
-                    true
-                }
-            }
-            .pointerInput(columnCount) {
-                detectTapGestures { onToggle() }
-            },
+        modifier = Modifier.minimumInteractiveComponentSize(),
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .drawBehind {
-                    val r = CornerRadius(9.dp.toPx(), 9.dp.toPx())
-                    drawRoundRect(
-                        color = Color(0xFF473F35).copy(alpha = 0.24f),
-                        topLeft = Offset(-0.8.dp.toPx(), -0.8.dp.toPx()),
-                        size = Size(size.width + 1.6.dp.toPx(), size.height + 2.8.dp.toPx()),
-                        cornerRadius = CornerRadius(9.8.dp.toPx(), 9.8.dp.toPx()),
-                    )
-                    drawRoundRect(
-                        color = Color(0xFFD2C8B8),
-                        topLeft = Offset(0f, 1.5.dp.toPx()),
-                        size = size,
-                        cornerRadius = r,
-                    )
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color(0xFFFCF9F2), Color(0xFFF0E9DC)),
-                        ),
-                        cornerRadius = r,
-                    )
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.92f), Color.Transparent),
-                        ),
-                        cornerRadius = r,
-                        style = Stroke(width = 0.9.dp.toPx()),
-                    )
-                }
-                .padding(horizontal = 11.dp, vertical = 6.5.dp),
+        PbrPillActionButton(
+            onClick = onToggle,
+            contentDescription = densityDesc,
+            height = 30.dp,
+            minWidth = 48.dp,
+            contentPadding = PaddingValues(horizontal = 11.dp),
         ) {
             Text(
                 text = if (columnCount == 3) "3 列" else "4 列",

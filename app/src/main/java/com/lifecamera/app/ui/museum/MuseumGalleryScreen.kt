@@ -836,7 +836,11 @@ fun MuseumGalleryScreen(
             maxRetreatShiftPx = with(density) { 12.dp.toPx() },
         )
 
-        // 首尔圣水洞明亮奶油画册空间：彻底去除旧版顶部轨道射灯条，保持顶缘纯粹通透呼吸感
+        // 摄影棚自然光奶油洞石桌台离线 PBR 烘焙纹理层（零 Canvas 绘制，保留底部微水泥光影同步）
+        PbrStudioDeskBackground(
+            modifier = Modifier.fillMaxSize(),
+            alpha = 0.96f,
+        )
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1012,7 +1016,12 @@ fun MuseumGalleryScreen(
                         enableDynamicLight = effectiveEnableGyroParallax,
                     )
                 } else if (viewMode == HomeGalleryViewMode.ALBUM_GRID_4X4) {
-                    // 4×4（每页 16 张）实体插袋相册页模式：保留上下滑动唤起选片台与相机，左右平滑 3D 翻页
+                    // 4×4（每页 16 张）实体活页插袋相册页模式：物理弹簧舒展入场（零 fadeIn/fadeOut/Crossfade）
+                    val albumRevealScale by animateFloatAsState(
+                        targetValue = 1f,
+                        animationSpec = spring(dampingRatio = 0.82f, stiffness = 340f),
+                        label = "album_grid_reveal_scale",
+                    )
                     HomePhysicalAlbumGrid(
                         memories = memories,
                         pagerState = albumPagerState,
@@ -1021,6 +1030,10 @@ fun MuseumGalleryScreen(
                         tiltYProvider = effectiveTiltYProvider,
                         enableDynamicLight = effectiveEnableGyroParallax,
                         onSelectExhibit = onSelectExhibit,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = albumRevealScale
+                            scaleY = albumRevealScale
+                        },
                     )
                 } else {
                     val centerSlot = scrollPosition.value.roundToInt().coerceIn(0, memories.lastIndex)

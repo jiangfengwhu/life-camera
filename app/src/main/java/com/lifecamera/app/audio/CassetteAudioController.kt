@@ -241,6 +241,23 @@ class CassetteAudioController(
         return runCatching { player.duration.toLong().coerceAtLeast(0L) }.getOrDefault(0L)
     }
 
+    /**
+     * 配合 TP-7 金属旋转唱片盘手指搓盘交互，实时跳转播放进度（安全钳位在合法区间内）。
+     */
+    fun seekToPositionMs(positionMs: Long): Boolean {
+        val player = mediaPlayer ?: return false
+        val duration = currentPlaybackDurationMs()
+        val clamped = if (duration > 0L) {
+            positionMs.coerceIn(0L, duration)
+        } else {
+            positionMs.coerceAtLeast(0L)
+        }
+        return runCatching {
+            player.seekTo(clamped.toInt())
+            true
+        }.getOrDefault(false)
+    }
+
     fun stopPlayback() {
         val player = mediaPlayer
         mediaPlayer = null
