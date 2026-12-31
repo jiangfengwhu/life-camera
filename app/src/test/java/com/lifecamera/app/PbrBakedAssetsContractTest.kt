@@ -47,6 +47,17 @@ class PbrBakedAssetsContractTest {
         "pbr_swatch_polaroid.webp",
         "pbr_swatch_acrylic.webp",
         "pbr_swatch_ceramic.webp",
+        "pbr_popsa_gallery_bg.webp",
+        "pbr_photobook_spread_base.webp",
+        "pbr_photobook_spine_overlay.webp",
+        "pbr_popsa_btn_small.webp",
+        "pbr_popsa_btn_shutter.webp",
+        "pbr_fomz_darkroom_bg.webp",
+        "pbr_fomz_style_1_film.webp",
+        "pbr_fomz_style_2_polaroid.webp",
+        "pbr_fomz_style_3_blush.webp",
+        "pbr_fomz_style_4_postcard.webp",
+        "pbr_fomz_style_5_story.webp",
     )
 
     private fun resolveAppRoot(): File {
@@ -64,7 +75,7 @@ class PbrBakedAssetsContractTest {
         val drawableDir = File(appRoot, "src/main/res/drawable-nodpi")
         assertTrue("drawable-nodpi directory must exist at ${drawableDir.absolutePath}", drawableDir.isDirectory)
 
-        assertEquals("Expected exactly 29 baked PBR assets", 29, expectedPbrAssets.size)
+        assertEquals("Expected exactly 40 baked PBR assets", 40, expectedPbrAssets.size)
 
         var totalBytes = 0L
         expectedPbrAssets.forEach { fileName ->
@@ -139,12 +150,12 @@ class PbrBakedAssetsContractTest {
     fun allRebuiltUiScreensUsePurePbrAssetsWithZeroCanvasAndZeroBannedTransitions() {
         val appRoot = resolveAppRoot()
         val uiFiles = listOf(
-            "src/main/java/com/lifecamera/app/ui/museum/PbrAssetControls.kt" to "pbr_studio_desk_bg",
+            "src/main/java/com/lifecamera/app/ui/museum/PbrAssetControls.kt" to "pbr_popsa_gallery_bg",
             "src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt" to "PbrAssetLayoutSpec.carrierBaseDrawable",
-            "src/main/java/com/lifecamera/app/ui/museum/HomePhysicalAlbumGrid.kt" to "pbr_album_hardcover_base",
-            "src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt" to "PbrStudioDeskBackground",
+            "src/main/java/com/lifecamera/app/ui/museum/HomePhysicalAlbumGrid.kt" to "pbr_photobook_spread_base",
+            "src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt" to "PbrPopsaGalleryBackground",
             "src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt" to "pbr_tp7_chassis",
-            "src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt" to "PbrStudioDeskBackground",
+            "src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt" to "PbrFomzDarkroomBackground",
             "src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt" to "pbr_lightbox_tray",
         )
 
@@ -234,6 +245,9 @@ class PbrBakedAssetsContractTest {
                     "pbr_tp7_key_rec_up.webp",
                     "pbr_tp7_key_play_up.webp",
                     "pbr_tp7_key_stop_up.webp",
+                    "pbr_photobook_spread_base.webp",
+                    "pbr_popsa_btn_small.webp",
+                    "pbr_popsa_btn_shutter.webp",
                 ]
                 failures = []
                 for name in all_four_edges:
@@ -285,8 +299,8 @@ class PbrBakedAssetsContractTest {
             content.contains("\"↺\""),
         )
         assertTrue(
-            "MuseumExhibitDetailScreen must retain flip-to-front action via unified vector bottom bar",
-            detailContent.contains("翻回照片正面") && detailContent.contains("MuseumVectorIcons.Flip"),
+            "PostcardBackAndCassetteDeck must retain flip-to-front action and MuseumExhibitDetailScreen must use Fomz darkroom vector icons",
+            content.contains("翻回照片正面") && detailContent.contains("MuseumVectorIcons.FlipCard"),
         )
     }
 }

@@ -365,4 +365,201 @@ object MuseumVectorIcons {
             }
         }
     }
+
+    /** 调色板图标（Popsa 底部左圆钮：切换 3D 精装画册装帧主题）。 */
+    val Palette: ImageVector by lazy {
+        thinIcon("MuseumPalette") {
+            path(
+                stroke = InkStroke,
+                strokeLineWidth = 1.6f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12.0f, 3.6f)
+                curveTo(7.1f, 3.6f, 3.6f, 7.2f, 3.6f, 12.0f)
+                curveTo(3.6f, 16.6f, 7.2f, 20.4f, 11.8f, 20.4f)
+                curveTo(13.4f, 20.4f, 14.6f, 19.4f, 14.6f, 18.0f)
+                curveTo(14.6f, 17.3f, 14.3f, 16.7f, 14.0f, 16.2f)
+                curveTo(13.7f, 15.7f, 14.0f, 15.0f, 14.7f, 15.0f)
+                lineTo(16.6f, 15.0f)
+                curveTo(19.0f, 15.0f, 20.4f, 13.4f, 20.4f, 11.2f)
+                curveTo(20.4f, 6.8f, 16.7f, 3.6f, 12.0f, 3.6f)
+                close()
+            }
+            // 调色点
+            path(fill = InkStroke, pathFillType = PathFillType.NonZero) {
+                moveTo(8.7f, 10.6f)
+                arcTo(1.05f, 1.05f, 0f, true, true, 6.6f, 10.6f)
+                arcTo(1.05f, 1.05f, 0f, true, true, 8.7f, 10.6f)
+                moveTo(11.3f, 7.8f)
+                arcTo(1.05f, 1.05f, 0f, true, true, 9.2f, 7.8f)
+                arcTo(1.05f, 1.05f, 0f, true, true, 11.3f, 7.8f)
+                moveTo(15.2f, 8.4f)
+                arcTo(1.05f, 1.05f, 0f, true, true, 13.1f, 8.4f)
+                arcTo(1.05f, 1.05f, 0f, true, true, 15.2f, 8.4f)
+                moveTo(17.2f, 11.3f)
+                arcTo(1.05f, 1.05f, 0f, true, true, 15.1f, 11.3f)
+                arcTo(1.05f, 1.05f, 0f, true, true, 17.2f, 11.3f)
+            }
+        }
+    }
+
+    /** 立体精装叠书图标（Popsa 底部右圆钮：打开选片抽屉/快速切换画册章节）。 */
+    val BookStack: ImageVector by lazy {
+        thinIcon("MuseumBookStack") {
+            path(
+                stroke = InkStroke,
+                strokeLineWidth = 1.55f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                // 顶面菱形封面
+                moveTo(12.0f, 4.4f)
+                lineTo(19.6f, 8.6f)
+                lineTo(12.0f, 13.0f)
+                lineTo(4.4f, 8.6f)
+                close()
+                // 中层书页厚度线
+                moveTo(4.4f, 11.8f)
+                lineTo(12.0f, 16.2f)
+                lineTo(19.6f, 11.8f)
+                // 底层精装封底线
+                moveTo(4.4f, 14.8f)
+                lineTo(12.0f, 19.2f)
+                lineTo(19.6f, 14.8f)
+            }
+        }
+    }
+
+    /** 精巧小相机图标（Fomz 详情页背面顶栏与底部翻回正面按钮）。 */
+    val MiniCamera: ImageVector by lazy {
+        thinIcon("MuseumMiniCamera") {
+            path(
+                stroke = InkStroke,
+                strokeLineWidth = 1.55f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4.2f, 8.2f)
+                lineTo(7.4f, 8.2f)
+                lineTo(8.9f, 5.8f)
+                lineTo(15.1f, 5.8f)
+                lineTo(16.6f, 8.2f)
+                lineTo(19.8f, 8.2f)
+                curveTo(20.6f, 8.2f, 21.2f, 8.8f, 21.2f, 9.6f)
+                lineTo(21.2f, 17.6f)
+                curveTo(21.2f, 18.4f, 20.6f, 19.0f, 19.8f, 19.0f)
+                lineTo(4.2f, 19.0f)
+                curveTo(3.4f, 19.0f, 2.8f, 18.4f, 2.8f, 17.6f)
+                lineTo(2.8f, 9.6f)
+                curveTo(2.8f, 8.8f, 3.4f, 8.2f, 4.2f, 8.2f)
+                close()
+                // 居中镜头圆环
+                moveTo(15.4f, 13.4f)
+                arcTo(3.4f, 3.4f, 0f, true, true, 8.6f, 13.4f)
+                arcTo(3.4f, 3.4f, 0f, true, true, 15.4f, 13.4f)
+            }
+        }
+    }
+
+    /** 圆圈更多菜单图标（Fomz 背面卡内右上角 •••）。 */
+    val MoreCircle: ImageVector by lazy {
+        thinIcon("MuseumMoreCircle") {
+            path(
+                stroke = InkStroke,
+                strokeLineWidth = 1.55f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(20.2f, 12.0f)
+                arcTo(8.2f, 8.2f, 0f, true, true, 3.8f, 12.0f)
+                arcTo(8.2f, 8.2f, 0f, true, true, 20.2f, 12.0f)
+            }
+            path(fill = InkStroke, pathFillType = PathFillType.NonZero) {
+                moveTo(9.1f, 12.0f)
+                arcTo(1.0f, 1.0f, 0f, true, true, 7.1f, 12.0f)
+                arcTo(1.0f, 1.0f, 0f, true, true, 9.1f, 12.0f)
+                moveTo(13.0f, 12.0f)
+                arcTo(1.0f, 1.0f, 0f, true, true, 11.0f, 12.0f)
+                arcTo(1.0f, 1.0f, 0f, true, true, 13.0f, 12.0f)
+                moveTo(16.9f, 12.0f)
+                arcTo(1.0f, 1.0f, 0f, true, true, 14.9f, 12.0f)
+                arcTo(1.0f, 1.0f, 0f, true, true, 16.9f, 12.0f)
+            }
+        }
+    }
+
+    /** 留声/语音条图标（Fomz 背面卡内底部第 1 枚：展开/收起迷你 TP-7 留声微件）。 */
+    val VoiceBars: ImageVector by lazy {
+        thinIcon("MuseumVoiceBars") {
+            path(
+                stroke = InkStroke,
+                strokeLineWidth = 1.55f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                // 上排圆点 + 声波线
+                moveTo(9.0f, 8.4f)
+                arcTo(2.1f, 2.1f, 0f, true, true, 4.8f, 8.4f)
+                arcTo(2.1f, 2.1f, 0f, true, true, 9.0f, 8.4f)
+                moveTo(12.2f, 8.4f)
+                lineTo(19.2f, 8.4f)
+                // 下排圆点 + 声波线
+                moveTo(9.0f, 15.6f)
+                arcTo(2.1f, 2.1f, 0f, true, true, 4.8f, 15.6f)
+                arcTo(2.1f, 2.1f, 0f, true, true, 9.0f, 15.6f)
+                moveTo(12.2f, 15.6f)
+                lineTo(19.2f, 15.6f)
+            }
+        }
+    }
+
+    /** 相纸/主题风格图标（Fomz 背面卡内底部第 3 枚：风格切换圆环笔尖）。 */
+    val StyleCompass: ImageVector by lazy {
+        thinIcon("MuseumStyleCompass") {
+            path(
+                stroke = InkStroke,
+                strokeLineWidth = 1.55f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(20.2f, 12.0f)
+                arcTo(8.2f, 8.2f, 0f, true, true, 3.8f, 12.0f)
+                arcTo(8.2f, 8.2f, 0f, true, true, 20.2f, 12.0f)
+                moveTo(12.0f, 7.2f)
+                lineTo(14.8f, 15.8f)
+                moveTo(12.0f, 7.2f)
+                lineTo(9.2f, 15.8f)
+                moveTo(10.1f, 13.4f)
+                lineTo(13.9f, 13.4f)
+            }
+        }
+    }
+
+    /** 编辑文字图标（Fomz 背面卡内底部第 4 枚：方框 + 书写笔，聚焦输入法写信）。 */
+    val EditSquare: ImageVector by lazy {
+        thinIcon("MuseumEditSquare") {
+            path(
+                stroke = InkStroke,
+                strokeLineWidth = 1.55f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(11.4f, 5.2f)
+                lineTo(6.4f, 5.2f)
+                curveTo(5.3f, 5.2f, 4.4f, 6.1f, 4.4f, 7.2f)
+                lineTo(4.4f, 17.6f)
+                curveTo(4.4f, 18.7f, 5.3f, 19.6f, 6.4f, 19.6f)
+                lineTo(16.8f, 19.6f)
+                curveTo(17.9f, 19.6f, 18.8f, 18.7f, 18.8f, 17.6f)
+                lineTo(18.8f, 12.6f)
+                moveTo(17.8f, 4.8f)
+                lineTo(19.2f, 6.2f)
+                lineTo(11.4f, 14.0f)
+                lineTo(9.2f, 14.8f)
+                lineTo(10.0f, 12.6f)
+                close()
+            }
+        }
+    }
 }

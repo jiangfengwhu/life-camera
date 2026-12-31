@@ -82,6 +82,10 @@ object PbrAssetLayoutSpec {
     // --- 翻页纸页相对硬壳底衬的对齐区域 (900 x 1400 -> 840 x 1320) ---
     val ALBUM_PAGE_IN_COVER = NormalizedRect(left = 0.058f, top = 0.036f, right = 0.902f, bottom = 0.936f)
 
+    // --- Popsa 3D 精装画册跨页对齐区域 (1200 x 920) ---
+    const val PHOTOBOOK_SPREAD_ASPECT_RATIO: Float = 1200f / 920f
+    val PHOTOBOOK_SPREAD_RECT = NormalizedRect(left = 0.088f, top = 0.098f, right = 0.912f, bottom = 0.856f)
+
     // --- MD Vinyl 留声机 + TP-7 物理按键底座 (960 x 440) ---
     const val TP7_ASPECT_RATIO: Float = 960f / 440f
     const val TP7_PLATTER_CENTER_X: Float = 0.245f
@@ -139,6 +143,106 @@ fun PbrStudioDeskBackground(
             .fillMaxSize()
             .graphicsLayer { this.alpha = alpha },
     )
+}
+
+/**
+ * Popsa 空气感明亮柔紫奶白摄影棚画廊背景（#FAF9FE -> #F2EFF9，离线 3D PBR 烘焙资产）。
+ */
+@Composable
+fun PbrPopsaGalleryBackground(
+    modifier: Modifier = Modifier,
+    tintOverlay: Color = Color.Transparent,
+) {
+    Box(modifier = modifier.fillMaxSize()) {
+        Image(
+            painter = painterResource(id = R.drawable.pbr_popsa_gallery_bg),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (tintOverlay.alpha > 0.001f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(tintOverlay),
+            )
+        }
+    }
+}
+
+/**
+ * Fomz 深邃哑光暗房炭黑底色背景（#141414 + 极细微哑光颗粒，离线 PBR 烘焙资产）。
+ */
+@Composable
+fun PbrFomzDarkroomBackground(
+    modifier: Modifier = Modifier,
+) {
+    Image(
+        painter = painterResource(id = R.drawable.pbr_fomz_darkroom_bg),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier.fillMaxSize(),
+    )
+}
+
+/**
+ * Popsa 经典底部纯白立体悬浮圆形按钮（支持小圆钮 `pbr_popsa_btn_small` 与中央双环快门钮 `pbr_popsa_btn_shutter`）。
+ */
+@Composable
+fun PopsaFloatingCircleButton(
+    onClick: () -> Unit,
+    contentDescription: String,
+    @DrawableRes backgroundRes: Int,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit = {},
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.93f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.78f,
+            stiffness = Spring.StiffnessHigh,
+        ),
+        label = "popsaCircleBtnScale",
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+                clip = false
+            }
+            .semantics {
+                this.contentDescription = contentDescription
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+    ) {
+        Image(
+            painter = painterResource(id = backgroundRes),
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = if (isPressed) 1.dp.toPx() else (-1.5).dp.toPx()
+                },
+            content = content,
+        )
+    }
 }
 
 /**

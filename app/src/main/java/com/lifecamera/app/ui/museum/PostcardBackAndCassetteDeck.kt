@@ -31,26 +31,31 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -58,7 +63,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -67,84 +72,144 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.LineHeightStyle
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.lifecamera.app.R
 import com.lifecamera.app.data.MemoryRecord
-import com.lifecamera.app.data.PhotoExifSnapshot
-import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.shaders.PbrGyroOpticsShader
 import com.lifecamera.app.shaders.pbrGyroOpticsOverlay
 import com.lifecamera.app.ui.detail.CassetteDeckPhase
-import com.lifecamera.app.ui.detail.PostcardFlipAndCassetteContract
-import com.lifecamera.app.ui.layout.SafeAreaInsetsDp
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.LifeFonts
-import com.lifecamera.app.ui.theme.XiangsuChicPalette
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * 详情页正面右下角 3D PBR 烘焙圆形实体翻面按钮（零 Canvas）：
- * - 底层由 `pbr_btn_circle_up` / `pbr_btn_circle_down` 驱动；
- * - 若该照片已写信或已留声，在右上角点亮一枚珊瑚橘微灯。
+ * 1:1 复刻 `fomz_08_photo_back_letter.jpg` 屏幕最底部 5 枚圆角相纸/相框风格：
+ * 1. [FILM_STRIP]：经典黑色胶片边；
+ * 2. [POLAROID]：经典拍立得白框（与既有 `CREAM_OAK` 兼容）；
+ * 3. [BLUSH_DREAM]：梦幻腮红粉渐层信纸；
+ * 4. [POSTCARD]：复古韩系邮戳明信片；
+ * 5. [MAGAZINE_STORY]：极简杂志 `story` 白卡。
  */
-@Composable
-internal fun FrontPhotoPageCurlHint(
-    hasStoryOrVoice: Boolean,
-    onFlipToBack: () -> Unit,
-    modifier: Modifier = Modifier,
+enum class FomzCardStyle(
+    val storageKey: String,
+    val displayName: String,
+    val filmImprintName: String,
+    @DrawableRes val thumbnailRes: Int,
+    val mappedMatTheme: ExhibitMatTheme,
+    val backPaperColor: Color,
 ) {
-    val label = if (hasStoryOrVoice) "翻面查看明信片信件与留声模块" else "翻面写信与留声"
-    Box(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .padding(4.dp),
-        contentAlignment = Alignment.BottomEnd,
-    ) {
-        PbrCircleActionButton(
-            onClick = onFlipToBack,
-            contentDescription = label,
-            size = 46.dp,
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(22.dp)) {
-                Icon(
-                    imageVector = MuseumVectorIcons.FlipCard,
-                    contentDescription = null,
-                    tint = Color(0xFF3E3830).copy(alpha = 0.88f),
-                    modifier = Modifier.size(18.dp),
-                )
-                if (hasStoryOrVoice) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(XiangsuChicPalette.SoftCoral),
-                    )
-                }
+    FILM_STRIP(
+        storageKey = "FOMZ_FILM_STRIP",
+        displayName = "经典黑色胶片边",
+        filmImprintName = "XIANGSU 400",
+        thumbnailRes = R.drawable.pbr_fomz_style_1_film,
+        mappedMatTheme = ExhibitMatTheme.PURE_MINIMAL,
+        backPaperColor = Color(0xFFFFFFFF),
+    ),
+    POLAROID(
+        storageKey = MemoryRecord.MAT_THEME_CREAM_OAK,
+        displayName = "经典拍立得白框",
+        filmImprintName = "XIANGSU",
+        thumbnailRes = R.drawable.pbr_fomz_style_2_polaroid,
+        mappedMatTheme = ExhibitMatTheme.CREAM_OAK,
+        backPaperColor = Color(0xFFFFFFFF),
+    ),
+    BLUSH_DREAM(
+        storageKey = "FOMZ_BLUSH_DREAM",
+        displayName = "梦幻腮红粉信纸",
+        filmImprintName = "BLUSH DREAM",
+        thumbnailRes = R.drawable.pbr_fomz_style_3_blush,
+        mappedMatTheme = ExhibitMatTheme.MINT_SALT,
+        backPaperColor = Color(0xFFFFF8FA),
+    ),
+    POSTCARD(
+        storageKey = "FOMZ_POSTCARD",
+        displayName = "复古邮戳明信片",
+        filmImprintName = "POSTCARD",
+        thumbnailRes = R.drawable.pbr_fomz_style_4_postcard,
+        mappedMatTheme = ExhibitMatTheme.CREAM_OAK,
+        backPaperColor = Color(0xFFFFFDF8),
+    ),
+    MAGAZINE_STORY(
+        storageKey = "FOMZ_MAGAZINE_STORY",
+        displayName = "极简杂志白卡",
+        filmImprintName = "STORY",
+        thumbnailRes = R.drawable.pbr_fomz_style_5_story,
+        mappedMatTheme = ExhibitMatTheme.PURE_MINIMAL,
+        backPaperColor = Color(0xFFFAFBFD),
+    );
+
+    fun next(): FomzCardStyle {
+        val all = entries
+        return all[(ordinal + 1) % all.size]
+    }
+
+    companion object {
+        fun resolveForRecord(record: MemoryRecord): FomzCardStyle {
+            val key = record.matTheme.trim()
+            entries.firstOrNull { it.storageKey == key }?.let { return it }
+            return when (key) {
+                MemoryRecord.MAT_THEME_PURE_MINIMAL -> FILM_STRIP
+                MemoryRecord.MAT_THEME_MINT_SALT -> BLUSH_DREAM
+                else -> POLAROID
             }
         }
     }
 }
 
 /**
- * 详情页背面：离线 3D PBR 烘焙重磅棉麻明信片（`pbr_postcard_linen_back`）+
- * 下半部无缝嵌入 Teenage Engineering TP-7 阳极氧化铝语音录制模块（零 Canvas）。
+ * 详情页背面写信卡片日期与胶片暗印格式化契约（纯 Kotlin，供 JVM 单元测试校验）。
+ */
+object FomzLetterDetailContract {
+    /** 金黄纤细图标与文字主色（1:1 对标 `fomz_08_photo_back_letter.jpg`）。 */
+    val GOLD_ACCENT: Color = Color(0xFFD4A843)
+    val GOLD_ACCENT_DEEP: Color = Color(0xFFC9A03C)
+    val LETTER_INK: Color = Color(0xFF3E3E40)
+    val IMPRINT_GRAY: Color = Color(0xFFA0A0A4)
+    const val CARD_TILT_DEG: Float = 4.2f
+
+    fun formatLetterDate(timestampMillis: Long): String {
+        val safeMillis = if (timestampMillis > 0L) timestampMillis else 0L
+        val fmt = SimpleDateFormat("yyyy/MM/dd", Locale.US)
+        return "DATE: ${fmt.format(Date(safeMillis))}"
+    }
+
+    fun formatLetterFilm(style: FomzCardStyle): String = "FILM: ${style.filmImprintName}"
+}
+
+/**
+ * 1:1 复刻 `docs/copied-reference/04-detail-and-voice/fomz_08_photo_back_letter.jpg` 背面写信卡片：
+ * - **双层微倾叠影结构**：后层为微微左偏露出的原照片温暖边角，前层为微倾 `4.2°` 的 `18.dp` 圆角纯白/风格信笺卡；
+ * - **卡内金黄顶栏**：左上 `< 像诉` + 小相机（点击返回画册网格），右上分享 `↗` + 更多 `•••`（收纳保存相册、涂鸦手账、删除照片）；
+ * - **卡内正文区**：极度干净纯粹的无横线纯白信纸留白，中文衬线体手记正文，点击即原地编辑；
+ * - **卡内右下等宽暗印**：`DATE: YYYY/MM/DD` 与 `FILM: <NAME>`；
+ * - **可展开/收起迷你 TP-7 / MD Vinyl 留声微件**：有录音且收起时仅展示精致小巧的黑胶时长胶囊，不挤占纯净信纸空间；
+ * - **卡内底部 4 枚金黄线性图标**：留声/语音、翻回正面相机、切换相纸风格、聚焦编辑文字。
  */
 @Composable
-internal fun PostcardBackSurface(
+internal fun FomzLetterBackCard(
     record: MemoryRecord,
+    cardStyle: FomzCardStyle,
     storyDraft: String,
     isStorySaving: Boolean,
     onStoryChanged: (String) -> Unit,
     cassettePhase: CassetteDeckPhase,
     reelAngleDeg: Float,
+    platterAngularVelocity: Float,
     vuBars: List<Float>,
     elapsedMs: Long,
     totalDurationMs: Long,
@@ -152,162 +217,534 @@ internal fun PostcardBackSurface(
     onToggleRecord: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onReRecordOrDeleteVoice: () -> Unit,
-    exifSnapshot: PhotoExifSnapshot?,
-    resolvedRarity: PhotoRarity,
-    currentMatTheme: ExhibitMatTheme,
-    hasJournalContent: Boolean,
-    hasDeleteAction: Boolean,
-    isExportingToGallery: Boolean,
-    isPreparingShare: Boolean,
-    safeArea: SafeAreaInsetsDp,
+    onScrubPlaybackDeltaMs: (Long) -> Unit,
     renderTier: CraftRenderTier,
+    onBackToGrid: () -> Unit,
     onFlipToFront: () -> Unit,
-    onOpenLegacyJournal: () -> Unit,
-    onSelectMatTheme: (ExhibitMatTheme) -> Unit,
+    onCycleCardStyle: () -> Unit,
+    onOpenJournalDoodle: () -> Unit,
     onSaveToGallery: () -> Unit,
     onSharePhoto: () -> Unit,
     onDeleteExhibit: () -> Unit,
     modifier: Modifier = Modifier,
-    platterAngularVelocity: Float = 0f,
-    onScrubPlaybackDeltaMs: (Long) -> Unit = {},
 ) {
-    val postmarkDate = remember(record.timestampMillis) {
-        PostcardFlipAndCassetteContract.formatPostmarkDate(record.timestampMillis)
+    val context = LocalContext.current
+    val focusRequester = remember { FocusRequester() }
+    var isVoiceExpanded by remember(record.id) { mutableStateOf(false) }
+    var isMoreMenuOpen by remember(record.id) { mutableStateOf(false) }
+
+    val dateImprint = remember(record.timestampMillis) {
+        FomzLetterDetailContract.formatLetterDate(record.timestampMillis)
     }
-    val postmarkLocation = remember(record.location) {
-        PostcardFlipAndCassetteContract.formatPostmarkLocation(record.location)
+    val filmImprint = remember(cardStyle) {
+        FomzLetterDetailContract.formatLetterFilm(cardStyle)
     }
 
-    val density = LocalDensity.current
+    val goldTint = FomzLetterDetailContract.GOLD_ACCENT
+    val cardShape = RoundedCornerShape(18.dp)
+    val photoBackShape = RoundedCornerShape(14.dp)
 
-    // 净版明信片：与正面拍立得严格 1:1 等高锚点对齐（900 / 1120），零卡片内冗余操作钮与色票，右上邮戳 100% 无遮挡
-    BoxWithConstraints(
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
-            .aspectRatio(ArtworkFrameProportions.CARRIER_ASPECT_RATIO),
+            .aspectRatio(0.76f),
     ) {
-        val cardW = maxWidth
-        val cardH = maxHeight
-        // 严格对齐离线烘焙的 5 条信笺横线起止 X 与基线 Y（彻底消灭左边距错位与横线穿字）
-        val lineStartDp = cardW * PbrAssetLayoutSpec.POSTCARD_LINE_LEFT
-        val lineWidthDp = cardW * (PbrAssetLayoutSpec.POSTCARD_LINE_RIGHT - PbrAssetLayoutSpec.POSTCARD_LINE_LEFT)
-        val firstLineYDp = cardH * PbrAssetLayoutSpec.POSTCARD_FIRST_LINE_Y
-        val lineStepDp = cardH * PbrAssetLayoutSpec.POSTCARD_LINE_STEP_Y
-        val lineStepSp = with(density) { lineStepDp.toSp() }
-        // 令第 1 行文字基线稳稳落在第 1 条横线上方 4.5dp，后续 2~5 行同比落在线上 4.5dp
-        val textFieldTopDp = (firstLineYDp - lineStepDp - 4.5.dp).coerceAtLeast(cardH * 0.135f)
-        val writingAreaHeightDp = lineStepDp * 5.2f
-        val serifInkColor = Color(0xFF4A433B)
-        val serifPlaceholderColor = serifInkColor.copy(alpha = 0.45f)
-        val letterLineHeightStyle = LineHeightStyle(
-            alignment = LineHeightStyle.Alignment.Bottom,
-            trim = LineHeightStyle.Trim.None,
-        )
-
-        // 1. 离线 3D PBR 烘焙 400gsm 棉麻手工净版明信片（含右上邮戳微雕与 5 条等距书写横线）
-        Image(
-            painter = painterResource(id = R.drawable.pbr_postcard_linen_back),
-            contentDescription = null,
-            contentScale = ContentScale.FillBounds,
-            modifier = Modifier.fillMaxSize(),
-        )
-
-        // 2A. 左上唯一日期印记与地点落款（与 5 条横线严格左对齐，较第一行正文额外留白 +5dp，右侧 100% 留空给复古邮戳微雕）
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .offset(x = lineStartDp, y = (cardH * 0.068f - 5.dp).coerceAtLeast(cardH * 0.048f))
-                .size(width = cardW * 0.50f, height = cardH * 0.095f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = postmarkDate,
-                color = Color(0xFF5A5147),
-                fontSize = 12.sp,
-                fontFamily = LifeFonts.TechMono,
-                letterSpacing = 0.08.em,
-                fontWeight = FontWeight.Medium,
-            )
-            if (postmarkLocation.isNotBlank()) {
-                Text(
-                    text = postmarkLocation,
-                    color = Color(0xFF8B8073),
-                    fontSize = 10.5.sp,
-                    fontFamily = LifeFonts.DisplaySerif,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        // 2B. 中上部：温润衬线体手写信笺区（左缘严格对齐横线起点 X，基线稳落横线上方 4.5dp，杜绝穿线）
+        // 后层：正后方微微左偏露出原照片温暖边角（1:1 复刻“照片在后、白卡翻在前”的实体层叠感）
         Box(
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .offset(x = lineStartDp, y = textFieldTopDp)
-                .size(width = lineWidthDp, height = writingAreaHeightDp),
+                .fillMaxWidth(0.78f)
+                .fillMaxHeight(0.84f)
+                .align(Alignment.CenterStart)
+                .offset(x = 6.dp, y = 10.dp)
+                .zIndex(0f)
+                .shadow(
+                    elevation = 14.dp,
+                    shape = photoBackShape,
+                    ambientColor = Color.Black.copy(alpha = 0.55f),
+                    spotColor = Color.Black.copy(alpha = 0.65f),
+                )
+                .clip(photoBackShape)
+                .background(Color(0xFF262320)),
         ) {
-            BasicTextField(
-                value = storyDraft,
-                onValueChange = onStoryChanged,
-                textStyle = TextStyle(
-                    color = serifInkColor,
-                    fontSize = 14.5.sp,
-                    fontFamily = LifeFonts.DisplaySerif,
-                    lineHeight = lineStepSp,
-                    lineHeightStyle = letterLineHeightStyle,
-                ),
-                cursorBrush = SolidColor(Color(0xFFB85242)),
-                maxLines = 5,
+            if (record.photoPath.isNotBlank()) {
+                val request = remember(record.photoPath) {
+                    ImageRequest.Builder(context)
+                        .data(File(record.photoPath))
+                        .size(720)
+                        .precision(Precision.INEXACT)
+                        .crossfade(false)
+                        .build()
+                }
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            // 极轻微暗角压暗，确保白卡边缘高反差浮起
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = writingAreaHeightDp),
-                decorationBox = { innerTextField ->
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        if (storyDraft.isEmpty()) {
-                            Text(
-                                text = "写下此刻的光线、声音或心情…",
-                                color = serifPlaceholderColor,
-                                fontSize = 14.5.sp,
-                                fontFamily = LifeFonts.DisplaySerif,
-                                lineHeight = lineStepSp,
-                                style = TextStyle(lineHeightStyle = letterLineHeightStyle),
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.14f)),
+            )
+        }
+
+        // 前层：有机微倾 4.2° 的纯白圆角信笺卡片
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.86f)
+                .fillMaxHeight(0.92f)
+                .align(Alignment.CenterEnd)
+                .offset(x = (-4).dp, y = (-4).dp)
+                .zIndex(1f)
+                .graphicsLayer {
+                    rotationZ = FomzLetterDetailContract.CARD_TILT_DEG
+                    clip = false
+                }
+                .shadow(
+                    elevation = 20.dp,
+                    shape = cardShape,
+                    ambientColor = Color.Black.copy(alpha = 0.45f),
+                    spotColor = Color.Black.copy(alpha = 0.58f),
+                )
+                .clip(cardShape)
+                .background(cardStyle.backPaperColor),
+        ) {
+            // 风格化微妙纸面氛围（腮红粉渐层 / 复古邮戳 / 极简杂志 story 水印）
+            FomzLetterPaperAtmosphere(cardStyle = cardStyle)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+            ) {
+                // 1. 卡内金黄顶栏：左上 < 像诉 + 小相机，右上分享 + 更多菜单
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClick = onBackToGrid,
+                            )
+                            .padding(vertical = 4.dp, horizontal = 2.dp)
+                            .semantics { contentDescription = "返回画册首页" },
+                    ) {
+                        Icon(
+                            imageVector = MuseumVectorIcons.Back,
+                            contentDescription = null,
+                            tint = goldTint,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "像诉",
+                            color = goldTint,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.04.em,
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Icon(
+                            imageVector = MuseumVectorIcons.MiniCamera,
+                            contentDescription = null,
+                            tint = goldTint,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(30.dp)
+                                .semantics { contentDescription = "分享明信片" }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = onSharePhoto,
+                                ),
+                        ) {
+                            Icon(
+                                imageVector = MuseumVectorIcons.Share,
+                                contentDescription = null,
+                                tint = goldTint,
+                                modifier = Modifier.size(19.dp),
                             )
                         }
-                        innerTextField()
+
+                        Box {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .semantics { contentDescription = "更多操作菜单" }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        role = Role.Button,
+                                        onClick = { isMoreMenuOpen = true },
+                                    ),
+                            ) {
+                                Icon(
+                                    imageVector = MuseumVectorIcons.MoreCircle,
+                                    contentDescription = null,
+                                    tint = goldTint,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = isMoreMenuOpen,
+                                onDismissRequest = { isMoreMenuOpen = false },
+                                modifier = Modifier.background(Color(0xFF222224)),
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("保存到系统相册", color = Color(0xFFF4F1EA), fontSize = 13.5.sp) },
+                                    onClick = {
+                                        isMoreMenuOpen = false
+                                        onSaveToGallery()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("手账涂鸦", color = Color(0xFFF4F1EA), fontSize = 13.5.sp) },
+                                    onClick = {
+                                        isMoreMenuOpen = false
+                                        onOpenJournalDoodle()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("删除照片", color = Color(0xFFE07A68), fontSize = 13.5.sp) },
+                                    onClick = {
+                                        isMoreMenuOpen = false
+                                        onDeleteExhibit()
+                                    },
+                                )
+                            }
+                        }
                     }
-                },
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // 2. 卡内纯净无横线手记正文区（优雅中文衬线体，宽松行高）
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 4.dp),
+                ) {
+                    BasicTextField(
+                        value = storyDraft,
+                        onValueChange = onStoryChanged,
+                        textStyle = TextStyle(
+                            color = FomzLetterDetailContract.LETTER_INK,
+                            fontSize = 15.5.sp,
+                            fontFamily = LifeFonts.DisplaySerif,
+                            lineHeight = 26.sp,
+                            letterSpacing = 0.02.em,
+                        ),
+                        cursorBrush = SolidColor(FomzLetterDetailContract.GOLD_ACCENT_DEEP),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusRequester(focusRequester),
+                        decorationBox = { innerTextField ->
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                if (storyDraft.isEmpty()) {
+                                    Text(
+                                        text = "写下此刻的光线、声音或心情…",
+                                        color = FomzLetterDetailContract.IMPRINT_GRAY.copy(alpha = 0.78f),
+                                        fontSize = 15.sp,
+                                        fontFamily = LifeFonts.DisplaySerif,
+                                        lineHeight = 26.sp,
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                    )
+
+                    if (isStorySaving) {
+                        Text(
+                            text = "已保存",
+                            color = FomzLetterDetailContract.IMPRINT_GRAY,
+                            fontSize = 10.sp,
+                            fontFamily = LifeFonts.TechMono,
+                            modifier = Modifier.align(Alignment.TopEnd),
+                        )
+                    }
+                }
+
+                // 3. 可展开/收起的极简迷你 TP-7 / MD Vinyl 留声微件（不挤占纯净信纸空间）
+                if (isVoiceExpanded) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Tp7EmbeddedVoiceRecorder(
+                        phase = cassettePhase,
+                        platterAngleDeg = reelAngleDeg,
+                        platterAngularVelocity = platterAngularVelocity,
+                        vuBars = vuBars,
+                        elapsedMs = elapsedMs,
+                        totalDurationMs = totalDurationMs,
+                        hasVoiceMemo = hasVoiceMemo,
+                        enableGyroOptics = renderTier != CraftRenderTier.THERMAL_GUARD,
+                        onToggleRecord = onToggleRecord,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onStopOrDelete = onReRecordOrDeleteVoice,
+                        onScrubDeltaMs = onScrubPlaybackDeltaMs,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp),
+                    )
+                } else if (hasVoiceMemo || cassettePhase == CassetteDeckPhase.RECORDING) {
+                    // 收起态且已有录音时，呈现精致小巧的黑胶声波时长胶囊
+                    val isPlaying = cassettePhase == CassetteDeckPhase.PLAYING
+                    val isRecording = cassettePhase == CassetteDeckPhase.RECORDING
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFFF6F2E8))
+                            .border(0.8.dp, goldTint.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClick = onTogglePlayPause,
+                            )
+                            .padding(horizontal = 11.dp, vertical = 5.dp),
+                    ) {
+                        Icon(
+                            imageVector = MuseumVectorIcons.MiniVinyl,
+                            contentDescription = null,
+                            tint = if (isRecording) Color(0xFFDF442E) else FomzLetterDetailContract.GOLD_ACCENT_DEEP,
+                            modifier = Modifier
+                                .size(15.dp)
+                                .graphicsLayer { rotationZ = reelAngleDeg },
+                        )
+                        Text(
+                            text = when {
+                                isRecording -> "REC ${formatTp7Time(elapsedMs)}"
+                                isPlaying -> "PLAY ${formatTp7Time(elapsedMs)}"
+                                else -> "留声 ${formatTp7Time(totalDurationMs)}"
+                            },
+                            color = Color(0xFF5A5247),
+                            fontSize = 10.5.sp,
+                            fontFamily = LifeFonts.TechMono,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // 4. 卡内右下角等宽暗印时间戳：DATE + FILM
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 4.dp),
+                ) {
+                    Text(
+                        text = dateImprint,
+                        color = FomzLetterDetailContract.IMPRINT_GRAY,
+                        fontSize = 10.5.sp,
+                        fontFamily = LifeFonts.TechMono,
+                        letterSpacing = 0.06.em,
+                        textAlign = TextAlign.End,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = filmImprint,
+                        color = FomzLetterDetailContract.IMPRINT_GRAY,
+                        fontSize = 10.5.sp,
+                        fontFamily = LifeFonts.TechMono,
+                        letterSpacing = 0.06.em,
+                        textAlign = TextAlign.End,
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // 5. 卡内底部 4 枚金黄纤细线性工具栏图标（1:1 对齐 fomz_08_photo_back_letter.jpg）
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // 1. 留声/语音条图标（展开/收起迷你 TP-7 留声微件）
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .semantics {
+                                contentDescription = if (isVoiceExpanded) "收起留声录音微件" else "展开留声录音微件"
+                            }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClick = { isVoiceExpanded = !isVoiceExpanded },
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = MuseumVectorIcons.VoiceBars,
+                            contentDescription = null,
+                            tint = if (isVoiceExpanded) FomzLetterDetailContract.GOLD_ACCENT_DEEP else goldTint,
+                            modifier = Modifier.size(21.dp),
+                        )
+                        if (hasVoiceMemo && !isVoiceExpanded) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = (-3).dp, y = 4.dp)
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFDF442E)),
+                            )
+                        }
+                    }
+
+                    // 2. 翻回正面/相机图标（3D 翻回照片正面）
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .semantics { contentDescription = "翻回照片正面" }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClick = onFlipToFront,
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = MuseumVectorIcons.MiniCamera,
+                            contentDescription = null,
+                            tint = goldTint,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+
+                    // 3. 相纸/主题风格图标（循环切换 5 种相纸风格）
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .semantics { contentDescription = "切换相纸与相框风格" }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClick = onCycleCardStyle,
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = MuseumVectorIcons.StyleCompass,
+                            contentDescription = null,
+                            tint = goldTint,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+
+                    // 4. 编辑文字图标（聚焦输入法原地写信）
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .semantics { contentDescription = "编辑背面手记文字" }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClick = { focusRequester.requestFocus() },
+                            ),
+                    ) {
+                        Icon(
+                            imageVector = MuseumVectorIcons.EditSquare,
+                            contentDescription = null,
+                            tint = goldTint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 背面信笺纸品微妙氛围装饰（纯 Compose 零 Canvas，不添加生硬横线）：
+ * - [FomzCardStyle.BLUSH_DREAM]：极轻柔腮红粉中央氛围晕染；
+ * - [FomzCardStyle.POSTCARD]：极淡复古邮编框印记；
+ * - [FomzCardStyle.MAGAZINE_STORY]：右侧极淡竖排 `story` 杂志水印。
+ */
+@Composable
+private fun FomzLetterPaperAtmosphere(cardStyle: FomzCardStyle) {
+    when (cardStyle) {
+        FomzCardStyle.BLUSH_DREAM -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            0.0f to Color(0xFFFFB7C8).copy(alpha = 0.28f),
+                            0.62f to Color(0xFFFFDDE6).copy(alpha = 0.12f),
+                            1.0f to Color.Transparent,
+                        ),
+                    ),
             )
-            if (isStorySaving) {
+        }
+        FomzCardStyle.POSTCARD -> {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 50.dp, end = 20.dp),
+                ) {
+                    repeat(5) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 9.dp, height = 11.dp)
+                                .border(0.7.dp, Color(0xFFC8BFB2).copy(alpha = 0.48f)),
+                        )
+                    }
+                }
+            }
+        }
+        FomzCardStyle.MAGAZINE_STORY -> {
+            Box(modifier = Modifier.fillMaxSize()) {
                 Text(
-                    text = "已自动保存",
-                    color = Color(0xFF9A8E80),
-                    fontSize = 10.sp,
-                    fontFamily = LifeFonts.TechMono,
-                    modifier = Modifier.align(Alignment.BottomEnd),
+                    text = "story",
+                    color = Color(0xFFD5DAE3).copy(alpha = 0.42f),
+                    fontSize = 36.sp,
+                    fontFamily = LifeFonts.DisplaySerif,
+                    fontWeight = FontWeight.Light,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 6.dp)
+                        .graphicsLayer { rotationZ = 90f },
                 )
             }
         }
-
-        // 2C. 下半部：Teenage Engineering TP-7 阳极氧化铝微型留声机
-        Tp7EmbeddedVoiceRecorder(
-            phase = cassettePhase,
-            platterAngleDeg = reelAngleDeg,
-            platterAngularVelocity = platterAngularVelocity,
-            vuBars = vuBars,
-            elapsedMs = elapsedMs,
-            totalDurationMs = totalDurationMs,
-            hasVoiceMemo = hasVoiceMemo,
-            enableGyroOptics = renderTier != CraftRenderTier.THERMAL_GUARD,
-            onToggleRecord = onToggleRecord,
-            onTogglePlayPause = onTogglePlayPause,
-            onStopOrDelete = onReRecordOrDeleteVoice,
-            onScrubDeltaMs = onScrubPlaybackDeltaMs,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = lineStartDp * 0.68f, vertical = cardH * 0.058f),
-        )
+        else -> Unit
     }
 }
 
@@ -401,7 +838,6 @@ internal fun Tp7EmbeddedVoiceRecorder(
                     .graphicsLayer { rotationZ = platterAngleDeg },
             )
             if (enableGyroOptics) {
-                // 盘面 45° 双高光扇区随旋转角速度做 ±6° 正弦偏心光影摆动（静止归中，停止录音/播放后随惯性滑行平滑衰减）
                 val speedFactor = (platterAngularVelocity / 200f).coerceIn(0f, 1f)
                 val angleRad = platterAngleDeg * (PI.toFloat() / 180f)
                 val wobbleAmp = 0.04f + 0.22f * speedFactor
@@ -420,7 +856,7 @@ internal fun Tp7EmbeddedVoiceRecorder(
             }
         }
 
-        // 2B. MD Vinyl 独立分层 3D 唱臂（「微抬 → 阻尼摆臂至音轨 → 缓降落针」；停止时 140ms 抬臂 + 280ms 阻尼回座与 900ms 唱盘滑行错峰交错）
+        // 2B. MD Vinyl 独立分层 3D 唱臂
         val isArmEngaged = isRecording || isPlaying
         val tonearmAngleAnim = remember { Animatable(if (isArmEngaged) 21f else -4f) }
         val tonearmLiftAnim = remember { Animatable(0f) }
@@ -431,45 +867,13 @@ internal fun Tp7EmbeddedVoiceRecorder(
                 return@LaunchedEffect
             }
             if (isArmEngaged) {
-                // 播放/录音起针：120ms 离座微抬 → 阻尼摆臂至黑胶音轨 → 160ms 油压阻尼缓降落针
-                tonearmLiftAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
-                )
-                tonearmAngleAnim.animateTo(
-                    targetValue = targetAngle,
-                    animationSpec = spring(
-                        dampingRatio = 0.78f,
-                        stiffness = 240f,
-                    ),
-                )
-                tonearmLiftAnim.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(
-                        durationMillis = 160,
-                        easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
-                    ),
-                )
+                tonearmLiftAnim.animateTo(1f, tween(120, easing = FastOutSlowInEasing))
+                tonearmAngleAnim.animateTo(targetAngle, spring(dampingRatio = 0.78f, stiffness = 240f))
+                tonearmLiftAnim.animateTo(0f, tween(160, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)))
             } else {
-                // 停止归位：140ms 抬臂离轨 → 280ms 阻尼横移归座（与黑胶 900ms 断电惯性滑行错峰交错）→ 140ms 轻柔落座
-                tonearmLiftAnim.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
-                )
-                tonearmAngleAnim.animateTo(
-                    targetValue = targetAngle,
-                    animationSpec = tween(
-                        durationMillis = 280,
-                        easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
-                    ),
-                )
-                tonearmLiftAnim.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(
-                        durationMillis = 140,
-                        easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
-                    ),
-                )
+                tonearmLiftAnim.animateTo(1f, tween(140, easing = FastOutSlowInEasing))
+                tonearmAngleAnim.animateTo(targetAngle, tween(280, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)))
+                tonearmLiftAnim.animateTo(0f, tween(140, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)))
             }
         }
         val armW = chassisW * PbrAssetLayoutSpec.MDVINYL_TONEARM_WIDTH_FRAC
@@ -495,7 +899,7 @@ internal fun Tp7EmbeddedVoiceRecorder(
                 },
         )
 
-        // 3. 右上亮色微凹极简等宽时间读数与微电平条（纯 Box 组合，零 Canvas）
+        // 3. 右上亮色微凹极简等宽时间读数与微电平条
         val oledRect = PbrAssetLayoutSpec.TP7_OLED_WINDOW
         Column(
             verticalArrangement = Arrangement.SpaceBetween,
@@ -506,7 +910,7 @@ internal fun Tp7EmbeddedVoiceRecorder(
                     width = chassisW * oledRect.widthFraction,
                     height = chassisH * oledRect.heightFraction,
                 )
-                .padding(horizontal = 9.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 5.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -514,12 +918,12 @@ internal fun Tp7EmbeddedVoiceRecorder(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(5.5.dp)
+                            .size(5.dp)
                             .clip(CircleShape)
                             .background(
                                 when {
@@ -538,7 +942,7 @@ internal fun Tp7EmbeddedVoiceRecorder(
                             else -> "READY"
                         },
                         color = Color(0xFF5A5147),
-                        fontSize = 8.5.sp,
+                        fontSize = 8.sp,
                         fontFamily = LifeFonts.TechMono,
                         fontWeight = FontWeight.Bold,
                     )
@@ -546,14 +950,13 @@ internal fun Tp7EmbeddedVoiceRecorder(
                 Text(
                     text = formatTp7Time(if (isRecording || isPlaying) elapsedMs else totalDurationMs),
                     color = Color(0xFF2B2620),
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     fontFamily = LifeFonts.TechMono,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
 
-            // 极简柔和电平条 + 带缓降重力感的红色峰值横线（peak-hold，纯 Box 组合，零 Canvas）
-            val barCount = 14
+            val barCount = 12
             val peakHolds = remember { mutableStateListOf<Float>().apply { repeat(barCount) { add(0.12f) } } }
             LaunchedEffect(vuBars, isRecording, isPlaying, hasVoiceMemo) {
                 for (i in 0 until barCount) {
@@ -564,18 +967,13 @@ internal fun Tp7EmbeddedVoiceRecorder(
                         else -> 0.10f
                     }
                     val currentPeak = peakHolds[i]
-                    peakHolds[i] = if (target >= currentPeak) {
-                        target
-                    } else {
-                        // 模拟物理重力缓降余晖
-                        (currentPeak - 0.032f).coerceAtLeast(target)
-                    }
+                    peakHolds[i] = if (target >= currentPeak) target else (currentPeak - 0.032f).coerceAtLeast(target)
                 }
             }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(12.dp),
+                    .height(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
@@ -588,7 +986,6 @@ internal fun Tp7EmbeddedVoiceRecorder(
                     } else {
                         0.10f
                     }
-                    val peakLevel = peakHolds[i].coerceIn(activeLevel, 1f)
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -608,17 +1005,6 @@ internal fun Tp7EmbeddedVoiceRecorder(
                                     },
                                 ),
                         )
-                        if ((isRecording || isPlaying) && peakLevel > 0.22f) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .offset(y = -(10.dp * peakLevel))
-                                    .fillMaxWidth()
-                                    .height(1.5.dp)
-                                    .clip(RoundedCornerShape(0.8.dp))
-                                    .background(Color(0xFFD63B28).copy(alpha = 0.88f)),
-                            )
-                        }
                     }
                 }
             }
@@ -698,7 +1084,6 @@ private fun Tp7PbrHardwareKey(
         ),
         label = "tp7KeyPress",
     )
-    // 真实机械下陷锁定态：激活/按下时整体下沉 +2dp
     val latchDepressDp by animateDpAsState(
         targetValue = if (pressedOrLatched) 2.dp else 0.dp,
         animationSpec = spring(
@@ -748,35 +1133,13 @@ private fun Tp7PbrHardwareKey(
             contentScale = ContentScale.FillBounds,
             modifier = Modifier.fillMaxSize(),
         )
-        // 锁定态物理内凹阴影 + 柔和红/暖光脉冲边框与指示微辉
-        if (pressedOrLatched) {
+        if (pressedOrLatched && pulseAlpha > 0.01f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 3.dp, vertical = 3.dp)
                     .clip(keyShape)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color(0xFF3E352B).copy(alpha = 0.16f),
-                            0.38f to Color.Transparent,
-                            1.0f to Color.Transparent,
-                        ),
-                    )
-                    .then(
-                        if (pulseAlpha > 0.01f) {
-                            Modifier
-                                .background(
-                                    Brush.radialGradient(
-                                        0.0f to latchGlowColor.copy(alpha = pulseAlpha * 0.26f),
-                                        0.55f to latchGlowColor.copy(alpha = pulseAlpha * 0.10f),
-                                        1.0f to Color.Transparent,
-                                    ),
-                                )
-                                .border(1.1.dp, latchGlowColor.copy(alpha = pulseAlpha * 0.68f), keyShape)
-                        } else {
-                            Modifier
-                        },
-                    ),
+                    .border(1.1.dp, latchGlowColor.copy(alpha = pulseAlpha * 0.68f), keyShape),
             )
         }
     }
