@@ -271,15 +271,22 @@ class PbrBakedAssetsContractTest {
     fun postcardBackRemovesDuplicatePencilButtonAndShiftsPostmarkLeft() {
         val appRoot = resolveAppRoot()
         val postcardFile = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt")
+        val detailFile = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt")
         assertTrue("PostcardBackAndCassetteDeck.kt must exist", postcardFile.isFile)
+        assertTrue("MuseumExhibitDetailScreen.kt must exist", detailFile.isFile)
         val content = postcardFile.readText()
+        val detailContent = detailFile.readText()
         assertFalse(
             "PostcardBackSurface must NOT render duplicate pencil button (✎)",
             content.contains("\"✎\""),
         )
+        assertFalse(
+            "PostcardBackSurface must NOT render duplicate internal flip glyph (↺)",
+            content.contains("\"↺\""),
+        )
         assertTrue(
-            "PostcardBackSurface must retain flip-to-front button (↺)",
-            content.contains("\"↺\"") && content.contains("翻回照片正面"),
+            "MuseumExhibitDetailScreen must retain flip-to-front action via unified vector bottom bar",
+            detailContent.contains("翻回照片正面") && detailContent.contains("MuseumVectorIcons.Flip"),
         )
     }
 }

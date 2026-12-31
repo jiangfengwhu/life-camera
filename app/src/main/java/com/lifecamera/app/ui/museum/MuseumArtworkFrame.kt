@@ -265,7 +265,7 @@ fun MuseumArtworkFrame(
         val wellW = cardW * wellRect.widthFraction
         val wellH = cardH * wellRect.heightFraction
         val wellCorner = when (resolvedTheme) {
-            ExhibitMatTheme.CREAM_OAK -> 5.dp
+            ExhibitMatTheme.CREAM_OAK -> 2.dp
             ExhibitMatTheme.PURE_MINIMAL -> 8.dp
             ExhibitMatTheme.MINT_SALT -> 9.dp
         }

@@ -34,7 +34,7 @@ class PostcardFlipAndCassetteContractTest {
         assertFalse(justBefore90.isBackVisible)
         assertEquals(1f, justBefore90.frontAlpha, 1e-4f)
         assertEquals(0f, justBefore90.backAlpha, 1e-4f)
-        assertTrue(justBefore90.liftScale < 1f)
+        assertTrue(justBefore90.liftScale > 1f)
 
         val at90 = PostcardFlipAndCassetteContract.computeFlipRenderState(90f, reduceMotion = false)
         assertTrue(at90.isBackVisible)

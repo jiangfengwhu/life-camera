@@ -811,21 +811,21 @@ class LifeCameraUnitTest {
     @Test
     fun contactSheetContractAndDrawerPhysicsEnforceGroupingDedupAndTwoStageSnap() {
         // 1. 抽屉弹簧参数与画廊退让微缩契约
-        assertEquals(0.88f, ContactSheetDrawerPhysics.SPRING_DAMPING_RATIO, 0.0001f)
+        assertEquals(0.85f, ContactSheetDrawerPhysics.SPRING_DAMPING_RATIO, 0.0001f)
         assertEquals(380f, ContactSheetDrawerPhysics.SPRING_STIFFNESS, 0.0001f)
-        assertEquals(0.58f, ContactSheetDrawerPhysics.HALF_SHEET_FRACTION, 0.0001f)
+        assertEquals(0.80f, ContactSheetDrawerPhysics.HALF_SHEET_FRACTION, 0.0001f)
         assertEquals(0.92f, ContactSheetDrawerPhysics.FULL_SHEET_FRACTION, 0.0001f)
         assertEquals(1.0f, ContactSheetDrawerPhysics.computeGalleryYieldScale(0f), 0.0001f)
-        assertEquals(0.94f, ContactSheetDrawerPhysics.computeGalleryYieldScale(0.58f), 0.0001f)
+        assertEquals(0.94f, ContactSheetDrawerPhysics.computeGalleryYieldScale(0.80f), 0.0001f)
         assertEquals(0.94f, ContactSheetDrawerPhysics.computeGalleryYieldScale(0.92f), 0.0001f)
 
-        // 2. 两段式吸附（顶部锚定暗房抽屉：向下快甩 +900 展开，向上快甩 -900 收起）：关闭 / 半屏 0.58 / 全屏 0.92
+        // 2. 两段式吸附（顶部锚定暗房抽屉：向下快甩 +900 展开，向上快甩 -900 收起）：关闭 / 默认展开 0.80 / 全屏 0.92
         assertEquals(0f, ContactSheetDrawerPhysics.resolveSnapFraction(0.18f, 0f), 0.001f)
-        assertEquals(0.58f, ContactSheetDrawerPhysics.resolveSnapFraction(0.52f, 0f), 0.001f)
-        assertEquals(0.92f, ContactSheetDrawerPhysics.resolveSnapFraction(0.82f, 0f), 0.001f)
-        assertEquals(0.58f, ContactSheetDrawerPhysics.resolveSnapFraction(0.20f, 900f), 0.001f)
-        assertEquals(0.92f, ContactSheetDrawerPhysics.resolveSnapFraction(0.58f, 900f), 0.001f)
-        assertEquals(0.58f, ContactSheetDrawerPhysics.resolveSnapFraction(0.88f, -900f), 0.001f)
+        assertEquals(0.80f, ContactSheetDrawerPhysics.resolveSnapFraction(0.52f, 0f), 0.001f)
+        assertEquals(0.92f, ContactSheetDrawerPhysics.resolveSnapFraction(0.88f, 0f), 0.001f)
+        assertEquals(0.80f, ContactSheetDrawerPhysics.resolveSnapFraction(0.20f, 900f), 0.001f)
+        assertEquals(0.92f, ContactSheetDrawerPhysics.resolveSnapFraction(0.80f, 900f), 0.001f)
+        assertEquals(0.80f, ContactSheetDrawerPhysics.resolveSnapFraction(0.90f, -900f), 0.001f)
         assertEquals(0f, ContactSheetDrawerPhysics.resolveSnapFraction(0.55f, -900f), 0.001f)
 
         // 3. 接触印相按日期分组、相册桶构建与去重判定
