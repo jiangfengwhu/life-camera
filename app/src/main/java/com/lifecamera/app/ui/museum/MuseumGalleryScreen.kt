@@ -112,6 +112,7 @@ fun MuseumGalleryScreen(
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null,
     developingRecordId: String? = null,
+    developingPhotoIds: List<String> = emptyList(),
     developProgress: Float = 1f,
     pullDownOffsetYPx: Float = 0f,
     cameraRevealProgress: Float = 0f,
@@ -136,19 +137,69 @@ fun MuseumGalleryScreen(
     val density = LocalDensity.current
 
     val safeIndex = if (memories.isEmpty()) 0 else currentIndex.coerceIn(0, memories.lastIndex)
-    val isDevelopRunning = developingRecordId != null && !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)
+
+    // 批量导入错峰瀑布显影状态机（不改动 MainActivity.kt，自动感知新批量导入照片 ID 并按 65ms 错峰原地显影）
+    var knownMemoryIds by remember { mutableStateOf(memories.map { it.id }.toSet()) }
+    var activeBatchDevelopIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var batchElapsedMsState by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(memories, developingPhotoIds) {
+        val currentIds = memories.map { it.id }
+        val newlyAddedIds = currentIds.filter { it !in knownMemoryIds }
+        knownMemoryIds = currentIds.toSet()
+        val candidateBatch = when {
+            developingPhotoIds.isNotEmpty() -> developingPhotoIds
+            newlyAddedIds.size > 1 -> newlyAddedIds.take(HomeAlbumGridContract.PHOTOS_PER_SPREAD)
+            else -> emptyList()
+        }
+        if (candidateBatch.isNotEmpty()) {
+            activeBatchDevelopIds = candidateBatch
+            batchElapsedMsState = 0f
+        }
+    }
+
+    val effectiveDevelopingIds = remember(activeBatchDevelopIds, developingPhotoIds, developingRecordId) {
+        when {
+            activeBatchDevelopIds.isNotEmpty() -> activeBatchDevelopIds
+            developingPhotoIds.isNotEmpty() -> developingPhotoIds
+            developingRecordId != null -> listOf(developingRecordId)
+            else -> emptyList()
+        }
+    }
+    val isBatchStaggerRunning = activeBatchDevelopIds.isNotEmpty()
+    val isDevelopRunning = (developingRecordId != null && !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgress)) ||
+        isBatchStaggerRunning
     val timeSecondsState = remember { mutableFloatStateOf(0f) }
     val timeSecondsProvider = remember { { timeSecondsState.floatValue } }
 
-    // 仅在显影进行中驱动帧时钟，静止态零空转唤醒
-    LaunchedEffect(isDevelopRunning, motionPolicy.useInstantPixelDevelop) {
-        if (!isDevelopRunning || motionPolicy.useInstantPixelDevelop) return@LaunchedEffect
+    // 仅在显影进行中驱动帧时钟与批量错峰瀑布进度，静止态零空转唤醒
+    LaunchedEffect(isDevelopRunning, isBatchStaggerRunning, activeBatchDevelopIds, motionPolicy.useInstantPixelDevelop) {
+        if (!isDevelopRunning || motionPolicy.useInstantPixelDevelop) {
+            if (motionPolicy.useInstantPixelDevelop && activeBatchDevelopIds.isNotEmpty()) {
+                activeBatchDevelopIds = emptyList()
+            }
+            return@LaunchedEffect
+        }
+        val totalBatchWindowMs = if (isBatchStaggerRunning) {
+            PhotoDissolveRebuildShader.TOTAL_DURATION_MS.toLong() +
+                (activeBatchDevelopIds.size - 1).coerceAtLeast(0).toLong() * HomeAlbumGridContract.BATCH_DEVELOP_STAGGER_MS +
+                80L
+        } else {
+            Long.MAX_VALUE
+        }
         var lastNanos = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->
                 val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 lastNanos = now
                 timeSecondsState.floatValue += dt
+                if (isBatchStaggerRunning) {
+                    batchElapsedMsState += dt * 1000f
+                }
+            }
+            if (isBatchStaggerRunning && batchElapsedMsState >= totalBatchWindowMs) {
+                activeBatchDevelopIds = emptyList()
+                break
             }
         }
     }
@@ -225,8 +276,8 @@ fun MuseumGalleryScreen(
         }
     }
 
-    // 3D 精装画册装帧主题与跨页 Pager 状态
-    var coverTheme by remember { mutableStateOf(PhotobookCoverTheme.GALLERY_WHITE) }
+    // 3D 精装画册装帧主题与跨页 Pager 状态（默认珍珠白亚麻精装）
+    var coverTheme by remember { mutableStateOf(PhotobookCoverTheme.PEARL_LINEN) }
     val spreadCount = remember(memories.size) {
         HomeAlbumGridContract.computeSpreadCount(memories.size)
     }
@@ -235,10 +286,11 @@ fun MuseumGalleryScreen(
         pageCount = { spreadCount },
     )
 
-    // 当拍照或导入触发新照片显影时，自动精准定位至新照片所在跨页，确保像素针瀑布显影清晰可见
-    LaunchedEffect(developingRecordId, memories.size) {
-        if (developingRecordId != null) {
-            val targetSpread = HomeAlbumGridContract.findSpreadIndexForRecordId(memories, developingRecordId)
+    // 当拍照或批量导入触发新照片显影时，自动精准定位至新照片所在跨页，确保像素针瀑布显影清晰可见
+    val primaryDevelopingId = effectiveDevelopingIds.firstOrNull() ?: developingRecordId
+    LaunchedEffect(primaryDevelopingId, memories.size) {
+        if (primaryDevelopingId != null) {
+            val targetSpread = HomeAlbumGridContract.findSpreadIndexForRecordId(memories, primaryDevelopingId)
             if (photobookPagerState.currentPage != targetSpread) {
                 photobookPagerState.scrollToPage(targetSpread)
             }
@@ -343,14 +395,14 @@ fun MuseumGalleryScreen(
             tintOverlay = coverTheme.backdropTintOverlay,
         )
 
-        // 2. 中央 3D 立体精装画册跨页主舞台（默认即进入 3D 画册网格，零冗余文字）
+        // 2. 中央 3D 立体精装画册跨页主舞台（放大画册并上移视觉重心约 2–3%，零冗余文字）
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    top = statusBarTopDp + 36.dp,
-                    bottom = navBarBottomDp + 132.dp,
+                    top = statusBarTopDp + 18.dp,
+                    bottom = navBarBottomDp + 140.dp,
                 )
                 .graphicsLayer {
                     val yieldScale = drawerYieldScale * (1f - cameraRevealProgress * 0.04f)
@@ -377,7 +429,20 @@ fun MuseumGalleryScreen(
                 tiltYProvider = tiltYProvider,
                 enableDynamicLight = craftRenderBudget.tier != CraftRenderTier.THERMAL_GUARD,
                 developingRecordId = developingRecordId,
+                developingPhotoIds = effectiveDevelopingIds,
                 developProgressProvider = developProgressProvider,
+                developProgressForId = { photoId ->
+                    val batchIdx = activeBatchDevelopIds.indexOf(photoId)
+                    if (isBatchStaggerRunning && batchIdx >= 0) {
+                        HomeAlbumGridContract.computeStaggeredDevelopProgress(
+                            elapsedMs = batchElapsedMsState.toLong(),
+                            itemIndex = batchIdx,
+                            durationMs = PhotoDissolveRebuildShader.TOTAL_DURATION_MS.toLong(),
+                        )
+                    } else {
+                        developProgressProvider()
+                    }
+                },
                 timeSecondsProvider = timeSecondsProvider,
                 enablePixelDevelop = !motionPolicy.useInstantPixelDevelop,
                 onSelectExhibit = onSelectExhibit,
@@ -386,13 +451,17 @@ fun MuseumGalleryScreen(
             )
         }
 
-        // 3. 1:1 复刻 Popsa 经典底部 3 枚纯白悬浮圆钮（调色板 / 中央双环快门 / 叠书）
+        // 3. 1:1 复刻 Popsa 经典底部 3 枚纯白悬浮圆钮（选片抽屉展开时同步压暗避免视觉抢戏）
+        val drawerDimRatio = (albumDrawerFraction / ContactSheetDrawerPhysics.HALF_SHEET_FRACTION).coerceIn(0f, 1f)
         Row(
             horizontalArrangement = Arrangement.spacedBy(34.dp),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = navBarBottomDp + 24.dp)
+                .graphicsLayer {
+                    alpha = 1f - drawerDimRatio * 0.62f
+                }
                 .zIndex(20f),
         ) {
             // 左侧小圆钮：调色板图标 -> 切换画册装帧主题

@@ -1,9 +1,11 @@
 package com.lifecamera.app.ui.museum
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,7 +35,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -146,13 +150,18 @@ fun PbrStudioDeskBackground(
 }
 
 /**
- * Popsa 空气感明亮柔紫奶白摄影棚画廊背景（#FAF9FE -> #F2EFF9，离线 3D PBR 烘焙资产）。
+ * Popsa 暖珍珠摄影棚画廊背景（#F9F7F3 -> #EFECE6，离线 3D PBR 烘焙资产，支持布面主题平滑过渡）。
  */
 @Composable
 fun PbrPopsaGalleryBackground(
     modifier: Modifier = Modifier,
     tintOverlay: Color = Color.Transparent,
 ) {
+    val animatedTint by animateColorAsState(
+        targetValue = tintOverlay,
+        animationSpec = tween(durationMillis = 320),
+        label = "popsaGalleryBgTint",
+    )
     Box(modifier = modifier.fillMaxSize()) {
         Image(
             painter = painterResource(id = R.drawable.pbr_popsa_gallery_bg),
@@ -160,11 +169,11 @@ fun PbrPopsaGalleryBackground(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        if (tintOverlay.alpha > 0.001f) {
+        if (animatedTint.alpha > 0.001f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(tintOverlay),
+                    .background(animatedTint),
             )
         }
     }
@@ -186,7 +195,7 @@ fun PbrFomzDarkroomBackground(
 }
 
 /**
- * Popsa 经典底部纯白立体悬浮圆形按钮（支持小圆钮 `pbr_popsa_btn_small` 与中央双环快门钮 `pbr_popsa_btn_shutter`）。
+ * Popsa 经典底部纯白立体悬浮圆形按钮（按压 `scale = 0.92f` + `TextHandleMove` 触觉反馈）。
  */
 @Composable
 fun PopsaFloatingCircleButton(
@@ -197,10 +206,11 @@ fun PopsaFloatingCircleButton(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
+    val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.93f else 1f,
+        targetValue = if (isPressed) 0.92f else 1f,
         animationSpec = spring(
             dampingRatio = 0.78f,
             stiffness = Spring.StiffnessHigh,
@@ -224,7 +234,10 @@ fun PopsaFloatingCircleButton(
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Button,
-                onClick = onClick,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                },
             ),
     ) {
         Image(

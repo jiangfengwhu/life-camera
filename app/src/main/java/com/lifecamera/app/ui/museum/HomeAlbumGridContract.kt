@@ -7,34 +7,46 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 /**
- * 3D 精装画册装帧主题（由底部左侧调色板纯白悬浮圆钮循环切换）：
- * - [GALLERY_WHITE]：1:1 对标 Popsa 经典的纯净奶白精装画册 + 极淡薰衣草紫摄影棚背景；
- * - [ROSE_MIST]：柔雾樱粉布面装帧 + 温润象牙艺术纸；
- * - [NORDIC_SLATE]：静谧暮蓝棉麻装帧 + 冷白画廊棉纸。
+ * 3D 精装画册布面硬壳装帧主题（由底部左侧调色板纯白悬浮圆钮循环切换，4 套高对比材质）：
+ * - [PEARL_LINEN]：珍珠白亚麻布面硬壳 + 暖珍珠画廊工作台；
+ * - [PINE_CLOTH]：复古森林绿棉麻硬壳（`#2D473E`）+ 极淡冷翠摄影棚氛围；
+ * - [DARKROOM_OBSIDIAN]：暗房曜石黑布面硬壳（`#252422`）+ 柔和暖灰画廊对比；
+ * - [DUSTY_ROSE]：干枯玫瑰棉麻硬壳（`#D4B2AC`）+ 柔雾暖粉摄影棚氛围。
  */
 enum class PhotobookCoverTheme(
     val displayName: String,
-    val pagePaperColor: Color,
+    val coverClothColor: Color,
     val coverRimTint: Color,
+    val pagePaperColor: Color,
     val backdropTintOverlay: Color,
 ) {
-    GALLERY_WHITE(
-        displayName = "纯净奶白精装",
-        pagePaperColor = Color(0xFFFFFFFF),
-        coverRimTint = Color.Transparent,
+    PEARL_LINEN(
+        displayName = "珍珠白亚麻精装",
+        coverClothColor = Color(0xFFF7F5F0),
+        coverRimTint = Color(0xFFE6E0D5),
+        pagePaperColor = Color(0xFFFDFCF9),
         backdropTintOverlay = Color.Transparent,
     ),
-    ROSE_MIST(
-        displayName = "柔雾樱粉精装",
-        pagePaperColor = Color(0xFFFFFCFB),
-        coverRimTint = Color(0xFFF3DCE5).copy(alpha = 0.22f),
-        backdropTintOverlay = Color(0xFFF8E6EE).copy(alpha = 0.26f),
+    PINE_CLOTH(
+        displayName = "复古森林绿布面精装",
+        coverClothColor = Color(0xFF2D473E),
+        coverRimTint = Color(0xFF1F342D),
+        pagePaperColor = Color(0xFFFCFBF8),
+        backdropTintOverlay = Color(0xFF2D473E).copy(alpha = 0.08f),
     ),
-    NORDIC_SLATE(
-        displayName = "静谧暮蓝精装",
-        pagePaperColor = Color(0xFFFAFBFD),
-        coverRimTint = Color(0xFFD9E3F4).copy(alpha = 0.24f),
-        backdropTintOverlay = Color(0xFFE2EBF8).copy(alpha = 0.26f),
+    DARKROOM_OBSIDIAN(
+        displayName = "暗房曜石黑布面精装",
+        coverClothColor = Color(0xFF252422),
+        coverRimTint = Color(0xFF181715),
+        pagePaperColor = Color(0xFFFAF9F6),
+        backdropTintOverlay = Color(0xFF252422).copy(alpha = 0.08f),
+    ),
+    DUSTY_ROSE(
+        displayName = "干枯玫瑰棉麻精装",
+        coverClothColor = Color(0xFFD4B2AC),
+        coverRimTint = Color(0xFFBE9690),
+        pagePaperColor = Color(0xFFFFFCFB),
+        backdropTintOverlay = Color(0xFFD4B2AC).copy(alpha = 0.11f),
     );
 
     fun next(): PhotobookCoverTheme {
@@ -90,8 +102,26 @@ object HomeAlbumGridContract {
     /** 翻页投射在下一页上的最大动态软阴影不透明度。 */
     const val MAX_CAST_SHADOW_ALPHA: Float = 0.34f
 
+    /** 批量导入时多张照片原地瀑布显影的错峰延迟步长（每张错峰 65ms）。 */
+    const val BATCH_DEVELOP_STAGGER_MS: Long = 65L
+
     /** 翻页纸面弯曲高光最大不透明度。 */
     const val MAX_CREASE_HIGHLIGHT_ALPHA: Float = 0.32f
+
+    /**
+     * 计算批量导入错峰显影中第 [itemIndex] 张照片在 [elapsedMs] 时刻的归一化显影进度（`0f..1f`）：
+     * 每张错峰 [BATCH_DEVELOP_STAGGER_MS]（65ms）启动，形成自左至右流畅的瀑布显影层次。
+     */
+    fun computeStaggeredDevelopProgress(
+        elapsedMs: Long,
+        itemIndex: Int,
+        durationMs: Long = 1650L,
+    ): Float {
+        val safeDuration = durationMs.coerceAtLeast(1L)
+        val delayMs = itemIndex.coerceAtLeast(0).toLong() * BATCH_DEVELOP_STAGGER_MS
+        val localElapsed = (elapsedMs - delayMs).coerceAtLeast(0L)
+        return (localElapsed.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    }
 
     /** 计算给定照片总数对应的精装画册跨页总数（0 张时仍呈现 1 个纯净空白精装跨页）。 */
     fun computeSpreadCount(totalPhotos: Int): Int {

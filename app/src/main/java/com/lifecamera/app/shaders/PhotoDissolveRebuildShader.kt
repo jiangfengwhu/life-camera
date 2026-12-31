@@ -129,6 +129,7 @@ object PhotoDissolveRebuildShader {
         uniform float uProgress;
         uniform float uDensityScale;
         uniform float uDitherEnabled;
+        uniform float uWarmPaperMode;
 
         float hash11(float p) {
             p = fract(p * 0.1031);
@@ -472,13 +473,21 @@ object PhotoDissolveRebuildShader {
             // 底部光学汇聚光核与棱镜色散光斑（0.0..0.16 点燃 -> 0.16..0.72 璀璨 -> 0.72..0.92 归零）
             float3 opticalCoreLight = evalBottomOpticalCoreAndRays(uv, anchor, aspect, p, uTime, uncrystalMask);
 
-            // 纯净深邃黑曜石负空间基底 (#010102)
+            // 纯净深邃黑曜石负空间基底 (#010102)，暖纸显影模式下平滑切为画册暖棉纸底色 (#F4F1EA)
             float3 obsidianBackdrop = float3(0.00392, 0.00392, 0.00784);
-            float3 baseCanvas = mix(obsidianBackdrop, originalRgb, crystalMask);
+            float3 warmPaperBackdrop = float3(0.9569, 0.9451, 0.9176);
+            float warmMode = step(0.5, uWarmPaperMode);
+            float3 activeBackdrop = mix(obsidianBackdrop, warmPaperBackdrop, warmMode);
+            float3 baseCanvas = mix(activeBackdrop, originalRgb, crystalMask);
 
-            // 能量守恒柔和融合：已结晶区域保持 1:1 锐利原图，前沿叠加像素晶格微光，未结晶区跃动棱镜漏斗流与光核
-            float3 totalFxLight = funnelLight + crystalFrontSparkle + opticalCoreLight * (uncrystalMask * 0.92 + 0.08);
-            float3 fusedRgb = screenBlend(baseCanvas, totalFxLight);
+            // 能量守恒柔和融合：已结晶区域保持 1:1 锐利原图；暖纸模式下在 0.55..1.0 柔和收敛曝光高光避免发灰或死白
+            float warmExposureFalloff = mix(1.0, 1.0 - smoothstep(0.55, 1.0, p) * 0.72, warmMode);
+            float3 totalFxLight = (funnelLight + crystalFrontSparkle + opticalCoreLight * (uncrystalMask * 0.92 + 0.08)) * warmExposureFalloff;
+            float3 fusedRgb = mix(
+                screenBlend(baseCanvas, totalFxLight),
+                clamp(baseCanvas + totalFxLight * 0.36 * (1.0 - crystalMask * 0.75), 0.0, 1.0),
+                warmMode * 0.65
+            );
 
             // 第三段（0.78 -> 1.00）以 easeOutCubic 精密定格收束至 100% 锐利原图
             float3 stageRgb = mix(fusedRgb, originalRgb, settleEaseOutCubic);
@@ -650,6 +659,7 @@ object PhotoDissolveRebuildShader {
         progress: Float,
         densityScale: Float = 1.0f,
         enableColorDitherGuard: Boolean = true,
+        warmPaperMode: Boolean = false,
     ): RenderEffect {
         val safeDensity = if (densityScale.isFinite()) densityScale.coerceIn(0.45f, 1.0f) else 1.0f
         val safeTime = if (timeSeconds.isFinite()) timeSeconds else 0f
@@ -658,6 +668,7 @@ object PhotoDissolveRebuildShader {
         shader.setFloatUniform("uProgress", clampProgress(progress))
         shader.setFloatUniform("uDensityScale", safeDensity)
         shader.setFloatUniform("uDitherEnabled", if (enableColorDitherGuard) 1.0f else 0.0f)
+        shader.setFloatUniform("uWarmPaperMode", if (warmPaperMode) 1.0f else 0.0f)
         return RenderEffect.createRuntimeShaderEffect(shader, "uContent")
     }
 
@@ -675,6 +686,7 @@ object PhotoDissolveRebuildShader {
         sdkInt: Int = Build.VERSION.SDK_INT,
         densityScale: Float = 1.0f,
         enableColorDitherGuard: Boolean = true,
+        warmPaperMode: Boolean = false,
     ): RenderEffect? {
         if (shader == null || !isAgslSupported(sdkInt) || shouldSkipEffect(progress)) return null
         if (!width.isFinite() || !height.isFinite() || width <= 1f || height <= 1f) return null
@@ -687,6 +699,7 @@ object PhotoDissolveRebuildShader {
                 progress = progress,
                 densityScale = densityScale,
                 enableColorDitherGuard = enableColorDitherGuard,
+                warmPaperMode = warmPaperMode,
             )
         }.getOrNull()
     }

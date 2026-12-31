@@ -58,6 +58,7 @@ class PbrBakedAssetsContractTest {
         "pbr_fomz_style_3_blush.webp",
         "pbr_fomz_style_4_postcard.webp",
         "pbr_fomz_style_5_story.webp",
+        "pbr_fomz_paper_surface.webp",
     )
 
     private fun resolveAppRoot(): File {
@@ -75,7 +76,7 @@ class PbrBakedAssetsContractTest {
         val drawableDir = File(appRoot, "src/main/res/drawable-nodpi")
         assertTrue("drawable-nodpi directory must exist at ${drawableDir.absolutePath}", drawableDir.isDirectory)
 
-        assertEquals("Expected exactly 40 baked PBR assets", 40, expectedPbrAssets.size)
+        assertEquals("Expected exactly 41 baked PBR assets", 41, expectedPbrAssets.size)
 
         var totalBytes = 0L
         expectedPbrAssets.forEach { fileName ->

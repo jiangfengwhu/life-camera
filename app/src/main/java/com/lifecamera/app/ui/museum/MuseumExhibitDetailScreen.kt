@@ -1,6 +1,9 @@
 package com.lifecamera.app.ui.museum
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
@@ -10,6 +13,7 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
@@ -35,6 +39,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -62,21 +67,25 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.lifecamera.app.LifeCameraApplication
+import com.lifecamera.app.R
 import com.lifecamera.app.audio.CassetteAudioController
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
@@ -217,8 +226,19 @@ fun MuseumExhibitDetailScreen(
     ),
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+
+    // 暗房详情页进入时强制切为浅色状态栏图标（白色时间/电量/信号），退出时自动恢复深色图标，绝不修改 MainActivity.kt
+    DisposableEffect(view) {
+        val window = view.context.findHostActivity()?.window
+        val insetsController = window?.let { WindowCompat.getInsetsController(it, view) }
+        insetsController?.isAppearanceLightStatusBars = false
+        onDispose {
+            insetsController?.isAppearanceLightStatusBars = true
+        }
+    }
 
     val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
@@ -486,167 +506,190 @@ fun MuseumExhibitDetailScreen(
         // 1. 深邃哑光暗房炭黑底色 (#141414 + 极细微哑光颗粒)
         PbrFomzDarkroomBackground()
 
-        // 2. 顶部轻盈暗房操作栏（正面态显示返回 / 页码 / 翻面 / 更多；背面态由卡内金黄顶栏接管）
-        if (!flipRenderState.isBackVisible) {
+        // 2. 常驻暗房全局顶栏（正反双面恒定存在，绝不跳动或双顶栏重叠）：
+        //    左：< 像诉 [相机]  |  中：01 / 07（#ADA392）  |  右：3D 翻面（同步旋转 180°） + 分享 + ••• 菜单
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = statusBarTopDp + 12.dp, start = 18.dp, end = 18.dp)
+                .zIndex(20f),
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = statusBarTopDp + 12.dp, start = 18.dp, end = 18.dp)
-                    .zIndex(20f),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Button,
+                        onClick = {
+                            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
+                            if (isJournalEditing) isJournalEditing = false else onBack()
+                        },
+                    )
+                    .padding(vertical = 6.dp, horizontal = 4.dp)
+                    .semantics {
+                        contentDescription = if (isJournalEditing) "完成手账涂鸦" else "返回画册首页"
+                    },
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                Icon(
+                    imageVector = if (isJournalEditing) MuseumVectorIcons.Check else MuseumVectorIcons.Back,
+                    contentDescription = null,
+                    tint = goldTint,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = if (isJournalEditing) "完成" else "像诉",
+                    color = goldTint,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.04.em,
+                )
+                if (!isJournalEditing) {
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Icon(
+                        imageVector = MuseumVectorIcons.MiniCamera,
+                        contentDescription = null,
+                        tint = goldTint,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            if (totalExhibitCount > 1 && !isJournalEditing) {
+                Text(
+                    text = "%02d / %02d".format(exhibitPagerState.currentPage + 1, safeRecords.size),
+                    color = Color(0xFFADA392),
+                    fontSize = 11.5.sp,
+                    fontFamily = LifeFonts.TechMono,
+                    letterSpacing = 0.08.em,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.align(Alignment.CenterEnd),
+            ) {
+                // 3D 翻面按钮（图标随卡片翻面同步旋转 180°，正反双面一键无缝往返）
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(34.dp)
+                        .semantics {
+                            contentDescription = if (isFlippedToBack) "翻回照片正面" else "翻面写信与留声"
+                        }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             role = Role.Button,
                             onClick = {
-                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
-                                if (isJournalEditing) isJournalEditing = false else onBack()
+                                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                isJournalEditing = false
+                                isFlippedToBack = !isFlippedToBack
                             },
-                        )
-                        .padding(vertical = 6.dp, horizontal = 4.dp)
-                        .semantics {
-                            contentDescription = if (isJournalEditing) "完成手账涂鸦" else "返回画册首页"
-                        },
+                        ),
                 ) {
                     Icon(
-                        imageVector = if (isJournalEditing) MuseumVectorIcons.Check else MuseumVectorIcons.Back,
+                        imageVector = MuseumVectorIcons.FlipCard,
                         contentDescription = null,
                         tint = goldTint,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        text = if (isJournalEditing) "完成" else "像诉",
-                        color = goldTint,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 0.04.em,
-                    )
-                    if (!isJournalEditing) {
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Icon(
-                            imageVector = MuseumVectorIcons.MiniCamera,
-                            contentDescription = null,
-                            tint = goldTint,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-
-                if (totalExhibitCount > 1 && !isJournalEditing) {
-                    Text(
-                        text = "%02d / %02d".format(exhibitPagerState.currentPage + 1, safeRecords.size),
-                        color = Color(0xFFB5B2AC).copy(alpha = 0.82f),
-                        fontSize = 11.5.sp,
-                        fontFamily = LifeFonts.TechMono,
-                        letterSpacing = 0.08.em,
+                        modifier = Modifier
+                            .size(19.5.dp)
+                            .graphicsLayer {
+                                rotationY = flipRotationY
+                                cameraDistance = 10f * density.density
+                            },
                     )
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                // 分享明信片按钮
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .semantics { contentDescription = "分享明信片" }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Button,
+                            onClick = { sharePostcardNow() },
+                        ),
                 ) {
-                    // 正面快速翻面写信按钮
+                    Icon(
+                        imageVector = MuseumVectorIcons.Share,
+                        contentDescription = null,
+                        tint = goldTint,
+                        modifier = Modifier.size(18.5.dp),
+                    )
+                }
+
+                // 更多操作菜单（保存相册 / 手账涂鸦 / 删除照片）
+                Box {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(36.dp)
-                            .semantics { contentDescription = "翻面写信与留声" }
+                            .size(34.dp)
+                            .semantics { contentDescription = "更多操作菜单" }
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 role = Role.Button,
-                                onClick = {
-                                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
-                                    isJournalEditing = false
-                                    isFlippedToBack = true
-                                },
+                                onClick = { isFrontMoreMenuOpen = true },
                             ),
                     ) {
                         Icon(
-                            imageVector = MuseumVectorIcons.FlipCard,
+                            imageVector = MuseumVectorIcons.MoreCircle,
                             contentDescription = null,
                             tint = goldTint,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(19.5.dp),
                         )
                     }
 
-                    Box {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .semantics { contentDescription = "更多操作菜单" }
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    role = Role.Button,
-                                    onClick = { isFrontMoreMenuOpen = true },
-                                ),
-                        ) {
-                            Icon(
-                                imageVector = MuseumVectorIcons.MoreCircle,
-                                contentDescription = null,
-                                tint = goldTint,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-
-                        DropdownMenu(
-                            expanded = isFrontMoreMenuOpen,
-                            onDismissRequest = { isFrontMoreMenuOpen = false },
-                            modifier = Modifier.background(Color(0xFF222224)),
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("分享明信片", color = Color(0xFFF4F1EA), fontSize = 13.5.sp) },
-                                onClick = {
-                                    isFrontMoreMenuOpen = false
-                                    sharePostcardNow()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("保存到系统相册", color = Color(0xFFF4F1EA), fontSize = 13.5.sp) },
-                                onClick = {
-                                    isFrontMoreMenuOpen = false
-                                    exportToGalleryNow()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("手账涂鸦", color = Color(0xFFF4F1EA), fontSize = 13.5.sp) },
-                                onClick = {
-                                    isFrontMoreMenuOpen = false
-                                    isJournalEditing = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("删除照片", color = Color(0xFFE07A68), fontSize = 13.5.sp) },
-                                onClick = {
-                                    isFrontMoreMenuOpen = false
-                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.8f)
-                                    onDeleteRecord(activeRecord)
-                                },
-                            )
-                        }
+                    DropdownMenu(
+                        expanded = isFrontMoreMenuOpen,
+                        onDismissRequest = { isFrontMoreMenuOpen = false },
+                        modifier = Modifier.background(Color(0xFF222224)),
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("保存到系统相册", color = Color(0xFFF4F1EA), fontSize = 13.5.sp) },
+                            onClick = {
+                                isFrontMoreMenuOpen = false
+                                exportToGalleryNow()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("手账涂鸦", color = Color(0xFFF4F1EA), fontSize = 13.5.sp) },
+                            onClick = {
+                                isFrontMoreMenuOpen = false
+                                isFlippedToBack = false
+                                isJournalEditing = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("删除照片", color = Color(0xFFE07A68), fontSize = 13.5.sp) },
+                            onClick = {
+                                isFrontMoreMenuOpen = false
+                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.8f)
+                                onDeleteRecord(activeRecord)
+                            },
+                        )
                     }
                 }
             }
         }
 
-        // 3. 中央展品与 3D 翻面写信舞台（支持 HorizontalPager 左右滑动切换相邻照片）
+        // 3. 中央展品与 3D 翻面写信舞台（正反恒定 top = statusBarTopDp + 64.dp，零纵向跳动）
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    top = statusBarTopDp + if (flipRenderState.isBackVisible) 26.dp else 64.dp,
-                    bottom = navBarBottomDp + if (isJournalEditing) 118.dp else 118.dp,
+                    top = statusBarTopDp + 64.dp,
+                    bottom = navBarBottomDp + 118.dp,
                     start = 16.dp,
                     end = 16.dp,
                 ),
@@ -677,12 +720,15 @@ fun MuseumExhibitDetailScreen(
                             clip = false
                         },
                 ) {
-                    if (!isCurrentPage || !flipRenderState.isBackVisible) {
-                        // 正面展品视图：按所选 5 种 Fomz 风格实时渲染高清照片相框
+                    val showBackFace = isCurrentPage && flipRotationY > 90f
+                    if (!showBackFace) {
+                        // 正面展品视图：按所选 5 种相框风格实时渲染高清照片 + 宽下巴暖金留声标识
                         FomzFrontPhotoExhibitCard(
                             record = pageRecord,
                             cardStyle = pageStyle,
                             storyPreview = if (isCurrentPage) storyDraft else pageRecord.note,
+                            hasVoiceMemo = if (isCurrentPage) hasVoiceMemo else false,
+                            isVoicePlaying = isCurrentPage && cassettePhase == CassetteDeckPhase.PLAYING,
                             journalDocument = if (isCurrentPage && !isJournalEditing) journalDoc else null,
                             isJournalEditing = isCurrentPage && isJournalEditing,
                             journalUiState = journalUiState,
@@ -702,7 +748,7 @@ fun MuseumExhibitDetailScreen(
                             },
                         )
                     } else {
-                        // 背面写信卡片（镜像校正 180°，完全端正居中呈现真实 Fomz App 写信界面）
+                        // 背面写信与黑胶留声卡片（内层旋转 180° 镜像校正，与正面 100% 同宽同比例）
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -815,10 +861,6 @@ fun MuseumExhibitDetailScreen(
                                     }
                                 },
                                 renderTier = craftRenderBudget.tier,
-                                onBackToGrid = {
-                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
-                                    onBack()
-                                },
                                 onFlipToFront = {
                                     tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
                                     isFlippedToBack = false
@@ -831,20 +873,32 @@ fun MuseumExhibitDetailScreen(
                                     isFlippedToBack = false
                                     isJournalEditing = true
                                 },
-                                onSaveToGallery = { exportToGalleryNow() },
-                                onSharePhoto = { sharePostcardNow() },
-                                onDeleteExhibit = {
-                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.8f)
-                                    onDeleteRecord(activeRecord)
-                                },
                             )
                         }
+                    }
+
+                    // 3D 翻面中段纸面受光高光/背光阴影叠加层（严格同尺寸同圆角，强化物理厚卡翻转立体感）
+                    if (isCurrentPage && flipRenderState.edgeSheenAlpha > 0.005f) {
+                        val sheenAlpha = flipRenderState.edgeSheenAlpha
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.88f)
+                                .aspectRatio(0.78f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        0.0f to Color.Black.copy(alpha = sheenAlpha * 0.55f),
+                                        0.48f to Color(0xFFFFF8EC).copy(alpha = sheenAlpha * 0.42f),
+                                        1.0f to Color.Black.copy(alpha = sheenAlpha * 0.65f),
+                                    ),
+                                ),
+                        )
                     }
                 }
             }
         }
 
-        // 4. 屏幕最底部：手账画笔工具盘（涂鸦态）或 1:1 复刻 Fomz 底排 5 枚圆角风格缩略图条
+        // 4. 屏幕最底部：手账画笔工具盘（涂鸦态）或 5 枚圆角相纸风格缩略图条（18.dp 边距 + 香槟金选中态）
         if (isJournalEditing) {
             PaperToolTray(
                 uiState = journalUiState,
@@ -889,8 +943,8 @@ fun MuseumExhibitDetailScreen(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .padding(
-                        start = 16.dp,
-                        end = 16.dp,
+                        start = 18.dp,
+                        end = 18.dp,
                         bottom = navBarBottomDp + 16.dp,
                     )
                     .zIndex(20f),
@@ -919,13 +973,18 @@ fun MuseumExhibitDetailScreen(
 }
 
 /**
- * 详情页正面高清展品相框：实时响应底部 5 种 Fomz 相框/纸品风格，点击即可 3D 翻面写信与留声。
+ * 详情页正面高清展品相框（与背面完全相同的 `0.88f` × `0.78f` × `10.dp` 几何外框）：
+ * - 暖象牙棉纸 `#F8F6F1` + `pbr_fomz_paper_surface` 纤维颗粒肌理 + 顶边 `0.5.dp` 暖白高光切边 + 底边 `1.dp` 裁纸暗边；
+ * - 照片内窗带 `2.dp` 微凹内接触影，呈现真实厚卡相纸装裱感；
+ * - 宽下巴左侧展示 `DATE: YYYY/MM/DD · XIANGSU`，右侧展示「像诉」灵魂声波/黑胶胶囊（有录音时暖金高亮，点击直达背面留声）。
  */
 @Composable
 private fun FomzFrontPhotoExhibitCard(
     record: MemoryRecord,
     cardStyle: FomzCardStyle,
     storyPreview: String,
+    hasVoiceMemo: Boolean,
+    isVoicePlaying: Boolean,
     journalDocument: PaperJournalDocument?,
     isJournalEditing: Boolean,
     journalUiState: PaperJournalUiState,
@@ -943,13 +1002,14 @@ private fun FomzFrontPhotoExhibitCard(
             .crossfade(false)
             .build()
     }
-    val cardShape = RoundedCornerShape(14.dp)
+    val cardShape = RoundedCornerShape(10.dp)
+    val isDarkFrame = cardStyle == FomzCardStyle.FILM_STRIP
     val frameBgColor = when (cardStyle) {
-        FomzCardStyle.FILM_STRIP -> Color(0xFF1A1A1C)
-        FomzCardStyle.POLAROID -> Color(0xFFFFFFFF)
-        FomzCardStyle.BLUSH_DREAM -> Color(0xFFFFF5F8)
-        FomzCardStyle.POSTCARD -> Color(0xFFFFFCF6)
-        FomzCardStyle.MAGAZINE_STORY -> Color(0xFFFAFBFD)
+        FomzCardStyle.FILM_STRIP -> Color(0xFF1A1918)
+        FomzCardStyle.POLAROID -> Color(0xFFF8F6F1)
+        FomzCardStyle.BLUSH_DREAM -> Color(0xFFF5EFE4)
+        FomzCardStyle.POSTCARD -> Color(0xFFFAF6EC)
+        FomzCardStyle.MAGAZINE_STORY -> Color(0xFFF8F6F1)
     }
 
     Box(
@@ -964,19 +1024,6 @@ private fun FomzFrontPhotoExhibitCard(
             )
             .clip(cardShape)
             .background(frameBgColor)
-            .then(
-                if (cardStyle == FomzCardStyle.BLUSH_DREAM) {
-                    Modifier.background(
-                        Brush.radialGradient(
-                            0.0f to Color(0xFFFFB7C8).copy(alpha = 0.42f),
-                            0.85f to Color(0xFFFFECF1).copy(alpha = 0.25f),
-                            1.0f to Color(0xFFFFFFFF),
-                        ),
-                    )
-                } else {
-                    Modifier
-                },
-            )
             .clickable(
                 enabled = !isJournalEditing,
                 interactionSource = remember { MutableInteractionSource() },
@@ -984,21 +1031,69 @@ private fun FomzFrontPhotoExhibitCard(
                 onClick = onTapToFlip,
             ),
     ) {
+        // 暖象牙棉纸细微纤维肌理层（深色胶片框除外）
+        if (!isDarkFrame) {
+            Image(
+                painter = painterResource(id = R.drawable.pbr_fomz_paper_surface),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = 0.42f },
+            )
+        }
+
+        // 复古暖杏亚麻暗金细框装饰
+        if (cardStyle == FomzCardStyle.BLUSH_DREAM) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(6.dp)
+                    .border(
+                        width = 0.85.dp,
+                        color = Color(0xFFB8965A).copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(6.dp),
+                    ),
+            )
+        }
+
+        // 纸卡顶边 0.5.dp 暖白高光切边 + 底边 1.dp 裁纸厚度暗边
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(
+                    if (isDarkFrame) Color.White.copy(alpha = 0.16f) else Color(0xFFFFFDF8).copy(alpha = 0.88f),
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(
+                    if (isDarkFrame) Color.Black.copy(alpha = 0.60f) else Color(0xFF9C9284).copy(alpha = 0.36f),
+                ),
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    start = if (cardStyle == FomzCardStyle.FILM_STRIP) 10.dp else 14.dp,
-                    end = if (cardStyle == FomzCardStyle.FILM_STRIP) 10.dp else 14.dp,
-                    top = if (cardStyle == FomzCardStyle.FILM_STRIP) 20.dp else 14.dp,
-                    bottom = if (cardStyle == FomzCardStyle.POLAROID) 48.dp else 26.dp,
+                    start = if (isDarkFrame) 12.dp else 14.dp,
+                    end = if (isDarkFrame) 12.dp else 14.dp,
+                    top = if (isDarkFrame) 18.dp else 14.dp,
+                    bottom = 14.dp,
                 ),
         ) {
+            // 照片内窗（外包 2.dp 内接触影微凹边，呈现厚卡压窗质感）
+            val photoWindowShape = RoundedCornerShape(if (isDarkFrame) 2.dp else 4.dp)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .clip(RoundedCornerShape(if (cardStyle == FomzCardStyle.FILM_STRIP) 2.dp else 4.dp))
+                    .clip(photoWindowShape)
                     .background(Color(0xFF1F1E1D)),
             ) {
                 AsyncImage(
@@ -1006,6 +1101,20 @@ private fun FomzFrontPhotoExhibitCard(
                     contentDescription = "照片正面展品，轻触翻面写信与留声",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
+                )
+                // 2.dp 照片内窗微凹接触影（顶部与左侧微暗，底部微亮）
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .border(
+                            width = 2.dp,
+                            brush = Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.24f),
+                                0.18f to Color.Black.copy(alpha = 0.06f),
+                                1.0f to Color.White.copy(alpha = 0.10f),
+                            ),
+                            shape = photoWindowShape,
+                        ),
                 )
                 if (journalDocument != null && journalDocument.hasJournalContent) {
                     PaperJournalReadOnlyOverlay(
@@ -1027,34 +1136,108 @@ private fun FomzFrontPhotoExhibitCard(
                     )
                 }
             }
-        }
 
-        // 底部相纸风格细微落款
-        val footerText = remember(storyPreview, record.timestampMillis, cardStyle) {
-            val firstLine = storyPreview.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
-            firstLine ?: "${FomzLetterDetailContract.formatLetterDate(record.timestampMillis)}  ·  ${cardStyle.filmImprintName}"
+            // 正面宽下巴落款区：左侧日期与手记摘要 + 右侧「像诉」黑胶留声徽标
+            val footerText = remember(storyPreview, record.timestampMillis, cardStyle) {
+                val firstLine = storyPreview.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+                firstLine ?: "${FomzLetterDetailContract.formatLetterDate(record.timestampMillis)} · ${cardStyle.filmImprintName}"
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = if (cardStyle == FomzCardStyle.POLAROID) 14.dp else 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = footerText,
+                    color = if (isDarkFrame) {
+                        Color(0xFFD4A843).copy(alpha = 0.88f)
+                    } else {
+                        Color(0xFF756D62)
+                    },
+                    fontSize = 10.sp,
+                    fontFamily = LifeFonts.TechMono,
+                    letterSpacing = 0.05.em,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+
+                // 右侧「像诉」灵魂声波 / 黑胶标识（有录音时暖金高亮，无录音时低调炭金静候，点击翻面留声）
+                if (hasVoiceMemo) {
+                    PolaroidVoiceVinylBadge(
+                        onClick = onTapToFlip,
+                        contentDescription = if (isVoicePlaying) "正在播放语音留声，轻触查看背面" else "此照片包含语音留声，轻触翻面聆听",
+                    )
+                } else {
+                    val subtleBadgeShape = RoundedCornerShape(9.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+                        modifier = Modifier
+                            .clip(subtleBadgeShape)
+                            .background(
+                                if (isDarkFrame) Color(0xFF2B2824) else Color(0xFFEDE7DC),
+                            )
+                            .border(
+                                width = 0.6.dp,
+                                color = if (isDarkFrame) {
+                                    Color(0xFFD4A843).copy(alpha = 0.36f)
+                                } else {
+                                    Color(0xFFC8BFB2).copy(alpha = 0.62f)
+                                },
+                                shape = subtleBadgeShape,
+                            )
+                            .clickable(
+                                enabled = !isJournalEditing,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClick = onTapToFlip,
+                            )
+                            .padding(horizontal = 7.dp, vertical = 3.5.dp)
+                            .semantics { contentDescription = "翻面写信与录制语音留声" },
+                    ) {
+                        Icon(
+                            imageVector = MuseumVectorIcons.MiniVinyl,
+                            contentDescription = null,
+                            tint = if (isDarkFrame) Color(0xFFD4A843).copy(alpha = 0.80f) else Color(0xFF7D7262),
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(1.3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 1.4.dp, height = 3.5.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isDarkFrame) Color(0xFFD4A843).copy(alpha = 0.65f) else Color(0xFF9A9082)),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 1.4.dp, height = 6.5.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isDarkFrame) Color(0xFFD4A843).copy(alpha = 0.85f) else Color(0xFF83796B)),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 1.4.dp, height = 4.5.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isDarkFrame) Color(0xFFD4A843).copy(alpha = 0.65f) else Color(0xFF9A9082)),
+                            )
+                        }
+                    }
+                }
+            }
         }
-        Text(
-            text = footerText,
-            color = if (cardStyle == FomzCardStyle.FILM_STRIP) {
-                Color(0xFFD4A843).copy(alpha = 0.85f)
-            } else {
-                Color(0xFF7B7772)
-            },
-            fontSize = 10.5.sp,
-            fontFamily = LifeFonts.TechMono,
-            letterSpacing = 0.06.em,
-            maxLines = 1,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = 18.dp, vertical = if (cardStyle == FomzCardStyle.POLAROID) 16.dp else 7.dp),
-        )
     }
 }
 
 /**
- * 屏幕最底部 5 枚圆角风格缩略图条（1:1 复刻 `fomz_08_photo_back_letter.jpg` 底排 5 卡）：
- * 1. 经典黑色胶片边、2. 经典拍立得白框、3. 梦幻腮红粉渐层、4. 复古邮戳明信片、5. 极简 `story` 白卡。
+ * 屏幕最底部 5 枚圆角相纸风格缩略图条（选中态香槟金微渐变边框 + `scale = 1.06f` + 上浮 `-4.dp`）：
+ * 1. 经典黑色胶片边、2. 经典拍立得棉纸框、3. 复古暖杏亚麻暗金框、4. 复古邮戳明信片、5. 极简 `story` 白卡。
  */
 @Composable
 private fun FomzBottomStyleThumbnailStrip(
@@ -1062,6 +1245,14 @@ private fun FomzBottomStyleThumbnailStrip(
     onSelectStyle: (FomzCardStyle) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val champagneGoldBrush = remember {
+        Brush.linearGradient(
+            0.0f to Color(0xFFF5D88E),
+            0.5f to Color(0xFFC99738),
+            1.0f to Color(0xFFEAD086),
+        )
+    }
+
     Row(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1077,6 +1268,14 @@ private fun FomzBottomStyleThumbnailStrip(
                 ),
                 label = "fomzStyleThumbScale",
             )
+            val liftY by animateDpAsState(
+                targetValue = if (isSelected) (-4).dp else 0.dp,
+                animationSpec = spring(
+                    dampingRatio = 0.78f,
+                    stiffness = Spring.StiffnessMedium,
+                ),
+                label = "fomzStyleThumbLift",
+            )
             val thumbShape = RoundedCornerShape(10.dp)
             Box(
                 modifier = Modifier
@@ -1085,13 +1284,14 @@ private fun FomzBottomStyleThumbnailStrip(
                     .graphicsLayer {
                         scaleX = scale
                         scaleY = scale
+                        translationY = liftY.toPx()
                     }
                     .clip(thumbShape)
                     .then(
                         if (isSelected) {
                             Modifier.border(
-                                width = 2.dp,
-                                color = FomzLetterDetailContract.GOLD_ACCENT,
+                                width = 1.5.dp,
+                                brush = champagneGoldBrush,
                                 shape = thumbShape,
                             )
                         } else {
@@ -1122,4 +1322,11 @@ private fun FomzBottomStyleThumbnailStrip(
             }
         }
     }
+}
+
+/** 沿 ContextWrapper 链安全解析宿主 Activity，用于在暗房详情页内部独立切换状态栏浅色图标。 */
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }

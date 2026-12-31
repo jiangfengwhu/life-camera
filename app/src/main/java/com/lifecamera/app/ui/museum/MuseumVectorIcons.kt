@@ -371,7 +371,7 @@ object MuseumVectorIcons {
         thinIcon("MuseumPalette") {
             path(
                 stroke = InkStroke,
-                strokeLineWidth = 1.6f,
+                strokeLineWidth = 1.5f,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
             ) {
@@ -409,7 +409,7 @@ object MuseumVectorIcons {
         thinIcon("MuseumBookStack") {
             path(
                 stroke = InkStroke,
-                strokeLineWidth = 1.55f,
+                strokeLineWidth = 1.5f,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
             ) {
