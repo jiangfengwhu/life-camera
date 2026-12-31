@@ -1,11 +1,14 @@
 package com.lifecamera.app.ui.museum
 
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -82,7 +85,9 @@ internal fun HomePhysicalAlbumGrid(
     onEmptyBookTap: () -> Unit,
     modifier: Modifier = Modifier,
     developingRecordId: String? = null,
+    developingPhotoIds: List<String> = emptyList(),
     developProgressProvider: () -> Float = { 1f },
+    developProgressForId: ((String) -> Float)? = null,
     timeSecondsProvider: () -> Float = { 0f },
     enablePixelDevelop: Boolean = true,
 ) {
@@ -95,17 +100,29 @@ internal fun HomePhysicalAlbumGrid(
     }
 
     val density = LocalDensity.current
+    val animatedClothColor by animateColorAsState(
+        targetValue = coverTheme.coverClothColor,
+        animationSpec = tween(durationMillis = 320),
+        label = "photobookClothColor",
+    )
+    val animatedRimColor by animateColorAsState(
+        targetValue = coverTheme.coverRimTint,
+        animationSpec = tween(durationMillis = 320),
+        label = "photobookRimColor",
+    )
 
     BoxWithConstraints(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 4.dp),
+            .graphicsLayer { clip = false },
     ) {
         val spreadAspect = PbrAssetLayoutSpec.PHOTOBOOK_SPREAD_ASPECT_RATIO
         val availW = maxWidth
         val availH = maxHeight
-        val bookW = if (availW / spreadAspect <= availH) availW else availH * spreadAspect
+        // 放大 3D 画册约 22–25%，使硬壳封面左右距屏幕边距收敛至 12–14dp，占据约 35–38% 屏高
+        val targetW = availW * 1.095f
+        val bookW = if (targetW / spreadAspect <= availH) targetW else availH * spreadAspect
         val bookH = bookW / spreadAspect
 
         val spreadRect = PbrAssetLayoutSpec.PHOTOBOOK_SPREAD_RECT
@@ -128,7 +145,7 @@ internal fun HomePhysicalAlbumGrid(
                     clip = false
                 },
         ) {
-            // 层 1：离线 3D PBR 烘焙精装硬壳底衬 + 多层叠纸厚度 + 摄影棚双层软影
+            // 层 1：离线 3D PBR 烘焙精装硬壳底衬 + 多层叠纸厚度 + 摄影棚双层软影 + 编织书头布
             Image(
                 painter = painterResource(id = R.drawable.pbr_photobook_spread_base),
                 contentDescription = null,
@@ -136,17 +153,27 @@ internal fun HomePhysicalAlbumGrid(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // 主题装帧极淡氛围色罩（仅在切换柔雾樱粉/静谧暮蓝主题时轻柔着色）
-            if (coverTheme.coverRimTint.alpha > 0.001f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .offset(x = bookW * 0.068f, y = bookH * 0.082f)
-                        .size(width = bookW * 0.864f, height = bookH * 0.800f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(coverTheme.coverRimTint),
-                )
-            }
+            // 层 1.5：4 套高对比布面硬壳外沿（清晰外露约 5–6dp 硬壳布面与压边，平滑过渡颜色）
+            val coverOverhangShape = RoundedCornerShape(10.dp)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset(x = bookW * 0.064f, y = bookH * 0.076f)
+                    .size(width = bookW * 0.872f, height = bookH * 0.812f)
+                    .clip(coverOverhangShape)
+                    .background(
+                        if (coverTheme == PhotobookCoverTheme.PEARL_LINEN) {
+                            Color.Transparent
+                        } else {
+                            animatedClothColor
+                        },
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = animatedRimColor.copy(alpha = 0.72f),
+                        shape = coverOverhangShape,
+                    ),
+            )
 
             // 层 2：中轴书脊 3D 卷曲翻页画册跨页（每页 2×2，跨页 8 张）
             HorizontalPager(
@@ -197,7 +224,9 @@ internal fun HomePhysicalAlbumGrid(
                                 coverTheme = coverTheme,
                                 tactile = tactile,
                                 developingRecordId = developingRecordId,
+                                developingPhotoIds = developingPhotoIds,
                                 developProgressProvider = developProgressProvider,
+                                developProgressForId = developProgressForId,
                                 timeSecondsProvider = timeSecondsProvider,
                                 enablePixelDevelop = enablePixelDevelop,
                                 onSelectExhibit = onSelectExhibit,
@@ -245,7 +274,9 @@ internal fun HomePhysicalAlbumGrid(
                                 coverTheme = coverTheme,
                                 tactile = tactile,
                                 developingRecordId = developingRecordId,
+                                developingPhotoIds = developingPhotoIds,
                                 developProgressProvider = developProgressProvider,
+                                developProgressForId = developProgressForId,
                                 timeSecondsProvider = timeSecondsProvider,
                                 enablePixelDevelop = enablePixelDevelop,
                                 onSelectExhibit = onSelectExhibit,
@@ -272,7 +303,7 @@ internal fun HomePhysicalAlbumGrid(
                 }
             }
 
-            // 层 3：离线 3D PBR 烘焙中轴书脊凹槽软影与左右页微拱纸张高光（始终覆盖跨页中缝之上）
+            // 层 3：离线 3D PBR 烘焙中轴书脊凹槽软影与左右页微拱纸张高光（始终覆盖跨页中缝与照片之上）
             Image(
                 painter = painterResource(id = R.drawable.pbr_photobook_spine_overlay),
                 contentDescription = null,
@@ -285,8 +316,8 @@ internal fun HomePhysicalAlbumGrid(
 
 /**
  * 画册单半页（左页或右页）的 2×2 极简杂志留白照片网格：
- * - 宽敞纯白外页边距 + 窄白缝（`5.dp`），严格还原 `popsa_07_3d_page_turn.jpg` 的装帧呼吸感；
- * - 照片不足时仅渲染已有照片，空槽保持纯净优雅纯白纸面（彻底杜绝 `+` 号空洞矩阵）。
+ * - 宽敞暖白外页边距 + 窄白缝（`5.dp`）；
+ * - 空槽保持零文字、零 Logo、零 `+` 号，仅呈现极淡 `0.5.dp` 暖灰微凹相框压印。
  */
 @Composable
 private fun PhotobookHalfPageGrid(
@@ -296,7 +327,9 @@ private fun PhotobookHalfPageGrid(
     coverTheme: PhotobookCoverTheme,
     tactile: TactileEngine,
     developingRecordId: String?,
+    developingPhotoIds: List<String>,
     developProgressProvider: () -> Float,
+    developProgressForId: ((String) -> Float)?,
     timeSecondsProvider: () -> Float,
     enablePixelDevelop: Boolean,
     onSelectExhibit: (MemoryRecord) -> Unit,
@@ -311,9 +344,9 @@ private fun PhotobookHalfPageGrid(
         )
     }
 
-    // 宽敞的纯白画册外页边距（靠近中央书脊一侧稍宽以避让书脊折痕阴影）
-    val startPad = if (isRightPage) 14.dp else 12.dp
-    val endPad = if (isRightPage) 12.dp else 14.dp
+    // 宽敞的画册外页边距（靠近中央书脊一侧稍宽以避让书脊折痕阴影）
+    val startPad = if (isRightPage) 14.dp else 11.dp
+    val endPad = if (isRightPage) 11.dp else 14.dp
 
     Column(
         verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -336,8 +369,8 @@ private fun PhotobookHalfPageGrid(
             .padding(
                 start = startPad,
                 end = endPad,
-                top = 14.dp,
-                bottom = 14.dp,
+                top = 13.dp,
+                bottom = 13.dp,
             ),
     ) {
         for (row in 0 until HomeAlbumGridContract.ROWS_PER_PAGE) {
@@ -353,13 +386,20 @@ private fun PhotobookHalfPageGrid(
                     val globalIndex = spreadIndex * HomeAlbumGridContract.PHOTOS_PER_SPREAD +
                         (if (isRightPage) HomeAlbumGridContract.PHOTOS_PER_PAGE else 0) +
                         slotIdx
+                    val isTileDeveloping = record != null &&
+                        enablePixelDevelop &&
+                        (developingRecordId == record.id || record.id in developingPhotoIds)
                     PhotobookPhotoTile(
                         record = record,
                         globalIndex = globalIndex,
-                        isDeveloping = record != null &&
-                            enablePixelDevelop &&
-                            developingRecordId == record.id,
-                        developProgressProvider = developProgressProvider,
+                        isDeveloping = isTileDeveloping,
+                        developProgressProvider = {
+                            if (record != null && developProgressForId != null) {
+                                developProgressForId(record.id)
+                            } else {
+                                developProgressProvider()
+                            }
+                        },
                         timeSecondsProvider = timeSecondsProvider,
                         onSelectExhibit = { selected ->
                             tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
@@ -376,11 +416,11 @@ private fun PhotobookHalfPageGrid(
 }
 
 /**
- * 画册网格单格照片（零视差像素针瀑布显影硬契约）：
- * - 空槽保持纯粹空白画册纸面，零 `+` 号、零虚线框；
+ * 画册网格单格照片（零视差暖纸底像素针瀑布显影硬契约）：
+ * - 空槽保持极淡 `0.5.dp` 暖灰微凹相框压印（零文字、零 Logo、零 `+` 号）；
  * - 显影中与显影完毕 100% 复用同一 `AsyncImage`、同一 `ImageRequest` 解码尺寸、同一 `ContentScale.Crop`、
  *   同一容器尺寸与 `RoundedCornerShape(2.dp)` 裁切；
- * - 仅在 `isDeveloping` 时挂载 `PhotoDissolveRebuildShader` 的 `RenderEffect`，进度到 `1.0f` 切回静态时零偏移、零缩放跳动、零闪白。
+ * - 仅在 `isDeveloping` 时挂载 `PhotoDissolveRebuildShader`（开启暖纸显影模式 `#F4F1EA`）。
  */
 @Composable
 private fun PhotobookPhotoTile(
@@ -392,9 +432,18 @@ private fun PhotobookPhotoTile(
     onSelectExhibit: (MemoryRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val tileShape = RoundedCornerShape(2.dp)
     if (record == null) {
-        // 空槽保持优雅纯白纸面，绝不渲染丑陋 `+` 号矩阵
-        Box(modifier = modifier)
+        // 空槽保持零文字/零加号，仅呈现极淡 0.5.dp 暖灰微凹相框压印
+        Box(
+            modifier = modifier
+                .clip(tileShape)
+                .border(
+                    width = 0.5.dp,
+                    color = Color(0xFFC8BFB2).copy(alpha = 0.26f),
+                    shape = tileShape,
+                ),
+        )
         return
     }
 
@@ -413,7 +462,6 @@ private fun PhotobookPhotoTile(
     val dissolveShader = remember(isDeveloping) {
         if (isDeveloping) PhotoDissolveRebuildShader.createRuntimeShaderOrNull() else null
     }
-    val tileShape = RoundedCornerShape(2.dp)
     val a11yDesc = remember(globalIndex, record.note) {
         if (record.note.isNotBlank()) {
             "第 ${globalIndex + 1} 张照片：${record.note.take(20)}"
@@ -440,7 +488,7 @@ private fun PhotobookPhotoTile(
             }
             .clip(tileShape)
             .clipToBounds()
-            .background(Color(0xFFF3F1F8))
+            .background(Color(0xFFF4F1EA))
             .semantics(mergeDescendants = true) {
                 contentDescription = a11yDesc
                 role = Role.Button
@@ -471,6 +519,7 @@ private fun PhotobookPhotoTile(
                                 height = size.height,
                                 timeSeconds = timeSecondsProvider(),
                                 progress = progress,
+                                warmPaperMode = true,
                             )
                             ?.asComposeRenderEffect()
                     } else {

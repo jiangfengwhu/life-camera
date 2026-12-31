@@ -53,10 +53,10 @@ data class CassetteSpoolRadii(
 object PostcardFlipAndCassetteContract {
 
     /** 3D 透视相机距离倍数（乘以 `density`）。 */
-    const val CAMERA_DISTANCE_FACTOR: Float = 16f
+    const val CAMERA_DISTANCE_FACTOR: Float = 14f
 
-    /** 纸张翻面微超调物理阻尼弹簧参数（dampingRatio = 0.72f，呈现约 2.5° 柔和厚卡落位回正）。 */
-    const val FLIP_SPRING_DAMPING: Float = 0.72f
+    /** 纸张翻面物理阻尼弹簧参数（dampingRatio = 0.78f, stiffness = 220f，呈现厚卡柔和落位回正）。 */
+    const val FLIP_SPRING_DAMPING: Float = 0.78f
     const val FLIP_SPRING_STIFFNESS: Float = 220f
 
     /** 3D 翻面中段 Z 轴微抬最大缩放比（1.0 → 1.045 → 1.0）。 */

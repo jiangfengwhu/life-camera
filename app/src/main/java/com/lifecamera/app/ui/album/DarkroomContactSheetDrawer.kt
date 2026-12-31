@@ -10,6 +10,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -149,7 +150,7 @@ object ContactSheetDrawerPhysics {
     }
 
     fun computeScrimAlpha(sheetFraction: Float): Float {
-        return (sheetFraction / FULL_SHEET_FRACTION).coerceIn(0f, 1f) * 0.24f
+        return (sheetFraction / FULL_SHEET_FRACTION).coerceIn(0f, 1f) * 0.28f
     }
 
     fun resolveSnapFraction(currentFraction: Float, velocityYPxPerSec: Float): Float {
@@ -232,6 +233,8 @@ fun DarkroomContactSheetDrawer(
     var selectedBucket by remember { mutableStateOf<String?>(null) }
     var showBucketBar by remember { mutableStateOf(false) }
     val selectedUris = remember { mutableStateListOf<String>() }
+    var isImportingClosing by remember { mutableStateOf(false) }
+    var lockedImportCount by remember { mutableStateOf(0) }
 
     suspend fun reloadPhotos() {
         isLoading = true
@@ -297,6 +300,15 @@ fun DarkroomContactSheetDrawer(
     val sheetFraction = sheetFractionAnim.value.coerceIn(0f, ContactSheetDrawerPhysics.FULL_SHEET_FRACTION)
     val scrimAlpha = ContactSheetDrawerPhysics.computeScrimAlpha(sheetFraction)
 
+    // 抽屉完全收起后释放导入锁与已选列表，确保收起动画期间按钮绝不回闪成「关闭 / 系统选图」
+    LaunchedEffect(sheetFraction <= 0.01f) {
+        if (sheetFraction <= 0.01f && isImportingClosing) {
+            isImportingClosing = false
+            lockedImportCount = 0
+            selectedUris.clear()
+        }
+    }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val screenHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
         // 统一将顶部状态栏区域并入抽屉容器做整体弹簧平移，彻底根除收起瞬间顶部残留白条穿帮
@@ -307,21 +319,15 @@ fun DarkroomContactSheetDrawer(
         val revealProgress = (sheetFraction / baseFraction).coerceIn(0f, 1f)
         val drawerTranslationYPx = -trayHeightPx * (1f - revealProgress)
 
-        // 外部温润奶油暖灰雾遮罩（提亮告别偏冷灰遮罩，轻触收起抽屉）
+        // 外部 28% 柔和暗色层叠遮罩（拉开抽屉与下层画廊纵深层次，轻触收起抽屉）
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color(0xFF9C9082).copy(alpha = scrimAlpha * 0.72f),
-                        0.72f to Color(0xFF8C8072).copy(alpha = scrimAlpha * 0.86f),
-                        1.0f to Color(0xFFB3A798).copy(alpha = scrimAlpha * 0.68f),
-                    ),
-                )
+                .background(Color(0xFF1A1612).copy(alpha = scrimAlpha))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = onDismiss,
+                    onClick = { if (!isImportingClosing) onDismiss() },
                 ),
         )
 
@@ -362,8 +368,10 @@ fun DarkroomContactSheetDrawer(
                         .padding(bottom = 16.dp),
                 ) {
                     // 左侧：与右侧「全部照片 ∨ / 系统选图」完全同款的 32dp 轻拟物微凹陶瓷胶囊按钮
+                    val showClearAction = selectedUris.isNotEmpty() || isImportingClosing
                     PbrPillActionButton(
                         onClick = {
+                            if (isImportingClosing) return@PbrPillActionButton
                             tactile.haptic(HapticCue.TICK)
                             if (selectedUris.isNotEmpty()) {
                                 selectedUris.clear()
@@ -371,14 +379,15 @@ fun DarkroomContactSheetDrawer(
                                 onDismiss()
                             }
                         },
-                        contentDescription = if (selectedUris.isNotEmpty()) "清除已选照片" else "关闭选片抽屉",
+                        enabled = !isImportingClosing,
+                        contentDescription = if (showClearAction) "清除已选照片" else "关闭选片抽屉",
                         height = 32.dp,
                         minWidth = 60.dp,
                         contentPadding = PaddingValues(horizontal = 13.dp),
                         modifier = Modifier.align(Alignment.CenterStart),
                     ) {
                         Text(
-                            text = if (selectedUris.isNotEmpty()) "清除" else "关闭",
+                            text = if (showClearAction) "清除" else "关闭",
                             color = Color(0xFF3A3632),
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
@@ -419,8 +428,9 @@ fun DarkroomContactSheetDrawer(
                         }
                     }
 
-                    // 右侧：与「全部照片 ∨」严格等高（32dp）且风格一致的轻拟物暖米胶囊「系统选图」，选中态切换为赤陶红「导入 (N)」
-                    val hasSelection = selectedUris.isNotEmpty()
+                    // 右侧：选中态切换为赤陶红「导入 (N)」，点击后锁定按钮态并平滑 240ms 收起抽屉，绝不提前清空回闪
+                    val hasSelection = selectedUris.isNotEmpty() || isImportingClosing
+                    val displayImportCount = if (isImportingClosing) lockedImportCount else selectedUris.size
                     if (hasSelection) {
                         val pillShape = RoundedCornerShape(16.dp)
                         Box(
@@ -429,17 +439,31 @@ fun DarkroomContactSheetDrawer(
                                 .align(Alignment.CenterEnd)
                                 .height(32.dp)
                                 .clip(pillShape)
-                                .background(Color(0xFFB85242))
-                                .clickable {
+                                .background(
+                                    if (isImportingClosing) Color(0xFFB85242).copy(alpha = 0.85f) else Color(0xFFB85242),
+                                )
+                                .clickable(enabled = !isImportingClosing) {
                                     tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.80f)
                                     val orderedChosen = selectedUris.mapNotNull { uri ->
                                         visiblePhotos.firstOrNull { it.contentUri.toString() == uri }
                                     }
-                                    selectedUris.clear()
+                                    if (orderedChosen.isEmpty()) return@clickable
+                                    isImportingClosing = true
+                                    lockedImportCount = orderedChosen.size
+                                    // 先触发平滑 240ms 向上收起动画，同时派发导入回调，收起完成后自动清理选中态
+                                    scope.launch {
+                                        sheetFractionAnim.animateTo(
+                                            targetValue = ContactSheetDrawerPhysics.CLOSED_FRACTION,
+                                            animationSpec = tween(
+                                                durationMillis = 240,
+                                                easing = FastOutSlowInEasing,
+                                            ),
+                                        )
+                                    }
                                     if (orderedChosen.size == 1) {
                                         val single = orderedChosen.first()
                                         onSelectPhoto(Uri.parse(single.contentUri), single.dateTakenMillis)
-                                    } else if (orderedChosen.isNotEmpty()) {
+                                    } else {
                                         if (onBatchImportPhotos != null) {
                                             onBatchImportPhotos(orderedChosen)
                                         } else {
@@ -450,12 +474,12 @@ fun DarkroomContactSheetDrawer(
                                 }
                                 .padding(horizontal = 13.dp)
                                 .semantics {
-                                    contentDescription = "导入已选的 ${selectedUris.size} 张照片"
+                                    contentDescription = "导入已选的 $displayImportCount 张照片"
                                     role = Role.Button
                                 },
                         ) {
                             Text(
-                                text = "导入 (${selectedUris.size})",
+                                text = "导入 ($displayImportCount)",
                                 color = Color(0xFFFFFEFB),
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold,

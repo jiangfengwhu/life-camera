@@ -1,6 +1,7 @@
 package com.lifecamera.app.ui.museum
 
 import com.lifecamera.app.data.MemoryRecord
+import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.museum.HomeAlbumGridContract.PHOTOS_PER_PAGE
 import com.lifecamera.app.ui.museum.HomeAlbumGridContract.PHOTOS_PER_SPREAD
 import java.io.File
@@ -82,9 +83,29 @@ class PhotobookAndLetterDetailContractTest {
         val deepTurn = HomeAlbumGridContract.computeSpreadPageTurnTransform(0.75f)
         assertTrue(deepTurn.isShowingBackFace)
 
-        assertEquals(PhotobookCoverTheme.ROSE_MIST, PhotobookCoverTheme.GALLERY_WHITE.next())
-        assertEquals(PhotobookCoverTheme.NORDIC_SLATE, PhotobookCoverTheme.ROSE_MIST.next())
-        assertEquals(PhotobookCoverTheme.GALLERY_WHITE, PhotobookCoverTheme.NORDIC_SLATE.next())
+        assertEquals(4, PhotobookCoverTheme.entries.size)
+        assertEquals(PhotobookCoverTheme.PINE_CLOTH, PhotobookCoverTheme.PEARL_LINEN.next())
+        assertEquals(PhotobookCoverTheme.DARKROOM_OBSIDIAN, PhotobookCoverTheme.PINE_CLOTH.next())
+        assertEquals(PhotobookCoverTheme.DUSTY_ROSE, PhotobookCoverTheme.DARKROOM_OBSIDIAN.next())
+        assertEquals(PhotobookCoverTheme.PEARL_LINEN, PhotobookCoverTheme.DUSTY_ROSE.next())
+    }
+
+    @Test
+    fun batchImportStaggeredWaterfallAndDrawerScrimFollowWave1Contracts() {
+        assertEquals(65L, HomeAlbumGridContract.BATCH_DEVELOP_STAGGER_MS)
+        assertEquals(0f, HomeAlbumGridContract.computeStaggeredDevelopProgress(elapsedMs = 0L, itemIndex = 0, durationMs = 1000L), 1e-4f)
+        assertEquals(1f, HomeAlbumGridContract.computeStaggeredDevelopProgress(elapsedMs = 1000L, itemIndex = 0, durationMs = 1000L), 1e-4f)
+        val midSlot0 = HomeAlbumGridContract.computeStaggeredDevelopProgress(elapsedMs = 400L, itemIndex = 0, durationMs = 1000L)
+        val midSlot3 = HomeAlbumGridContract.computeStaggeredDevelopProgress(elapsedMs = 400L, itemIndex = 3, durationMs = 1000L)
+        assertTrue(
+            "Batch staggered develop should progress earlier slots ahead of later slots: slot0=$midSlot0, slot3=$midSlot3",
+            midSlot0 > midSlot3,
+        )
+        assertEquals(
+            0.28f,
+            ContactSheetDrawerPhysics.computeScrimAlpha(ContactSheetDrawerPhysics.FULL_SHEET_FRACTION),
+            1e-4f,
+        )
     }
 
     @Test
@@ -133,6 +154,15 @@ class PhotobookAndLetterDetailContractTest {
         assertTrue("详情页必须支持 HorizontalPager 左右划切展品", detailSrc.contains("HorizontalPager("))
         assertTrue("详情页必须接入 Fomz 端正居中信纸背面卡片", detailSrc.contains("FomzLetterBackCard("))
         assertTrue("详情页底部必须展示 5 种风格缩略图条", detailSrc.contains("FomzBottomStyleThumbnailStrip("))
+        assertTrue(
+            "详情页必须局部设置深色背景浅色状态栏并在退出时恢复",
+            detailSrc.contains("isAppearanceLightStatusBars = false") &&
+                detailSrc.contains("isAppearanceLightStatusBars = true"),
+        )
+        assertFalse(
+            "详情页全局顶栏在翻面时必须常驻不隐藏",
+            detailSrc.contains("if (!flipRenderState.isBackVisible)"),
+        )
 
         val backCardSrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt").readText()
         assertFalse(
@@ -142,6 +172,20 @@ class PhotobookAndLetterDetailContractTest {
         assertFalse(
             "真实 Fomz 背面写信卡严禁对信纸卡片施加静态倾角",
             backCardSrc.contains("rotationZ = FomzLetterDetailContract.CARD_TILT_DEG"),
+        )
+        assertFalse(
+            "真实 Fomz 背面写信卡严禁重复弹出内部 DropdownMenu",
+            backCardSrc.contains("DropdownMenu("),
+        )
+        assertTrue(
+            "真实 Fomz 背面写信卡必须铺设暖棉纸 PBR 纹理",
+            backCardSrc.contains("pbr_fomz_paper_surface"),
+        )
+
+        val drawerSrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/album/DarkroomContactSheetDrawer.kt").readText()
+        assertTrue(
+            "批量导入抽屉在收起期间必须锁定导入按钮防重复触发",
+            drawerSrc.contains("isImportingClosing"),
         )
     }
 }
