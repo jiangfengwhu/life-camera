@@ -263,6 +263,7 @@ class DarkroomBatchImportContractTest {
         assertTrue("MuseumGalleryScreen 必须在新图置顶显影时瞬时对齐 scrollPosition 消除横向跳滑", gallerySrc.contains("isNewTopDevelop"))
 
         val frameSrc = File("src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt").readText()
-        assertTrue("MuseumArtworkFrame 必须在显影结束时平滑融合内窗视差缩放与位移消除 1 帧跳动", frameSrc.contains("innerParallaxDevelopBlend"))
+        assertFalse("MuseumArtworkFrame 必须彻底删除用于过渡遮掩的 innerParallaxDevelopBlend", frameSrc.contains("innerParallaxDevelopBlend"))
+        assertTrue("MuseumArtworkFrame 必须统一显影态与静止态内窗视差（isDeveloping = false）实现零跳变", frameSrc.contains("isDeveloping = false"))
     }
 }

@@ -111,6 +111,7 @@ class MemoryRepository(
     private val storeFile: File? = null,
     private val backupFile: File? = null,
     private val pruneInvalidRecordsOnLoad: Boolean = storeFile != null,
+    private val voiceMemosDir: File? = null,
 ) {
     private val ioLock = Any()
 
@@ -392,6 +393,9 @@ class MemoryRepository(
         if (target.photoPath.isNotBlank()) {
             runCatching { File(target.photoPath).takeIf { it.isFile }?.delete() }
         }
+        voiceMemosDir?.let { dir ->
+            VoiceMemoStorage.deleteVoiceMemoSync(dir, memoryId)
+        }
         val updatedMemories = ArrayList<MemoryRecord>((current.memories.size - 1).coerceAtLeast(0)).apply {
             for (i in current.memories.indices) {
                 if (i != targetIndex && current.memories[i].id != memoryId) {
@@ -435,6 +439,9 @@ class MemoryRepository(
             if (PhotoPersistenceContract.isSafeImagePath(path)) {
                 runCatching { File(path).takeIf { it.isFile }?.delete() }
             }
+        }
+        voiceMemosDir?.let { dir ->
+            VoiceMemoStorage.deleteVoiceMemoSync(dir, memoryId)
         }
         next
     }
@@ -509,6 +516,11 @@ class MemoryRepository(
             }
         }
         photosDir?.listFiles()?.forEach { file ->
+            if (file.isFile) {
+                runCatching { file.delete() }
+            }
+        }
+        voiceMemosDir?.listFiles()?.forEach { file ->
             if (file.isFile) {
                 runCatching { file.delete() }
             }
@@ -616,6 +628,7 @@ class MemoryRepository(
                 storeFile = primaryFile,
                 backupFile = backupFile,
                 pruneInvalidRecordsOnLoad = true,
+                voiceMemosDir = VoiceMemoStorage.voiceMemosDirectory(appCtx),
             )
         }
     }

@@ -1286,37 +1286,24 @@ fun MuseumArtworkFrame(
                         .build()
                 }
                 // 照片原图与 iOS Paper 手账叠层共享单一绘制期 graphicsLayer 微景深视差（最大 ±3.5dp + 1.035× 防露黑预放大），
-                // 确保照片与手账笔迹/贴纸/便签 100% 像素级锁死同步、零相对漂移、零组合期重组；
-                // 显影结束瞬间通过平滑融合权重（0f -> 1f）渐进启用视差与微幅预放大，彻底消除显影落定 1 帧缩放/位移跳动。
-                val parallaxDevelopBlendState = animateFloatAsState(
-                    targetValue = if (isDevelopActive) 0f else 1f,
-                    animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-                    label = "innerParallaxDevelopBlend",
-                )
+                // 显影阶段与静止画框严格共用同一套内窗几何坐标、缩放与视差变换容器，
+                // 彻底消除显影结束瞬间的任何位移、缩放或视差跳变，同时外层 innerApertureShape 与内层 clip 锁死像素针瀑布不溢出内窗孔径。
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            val currentChoreography = PixelNeedleDevelopChoreographyContract.computeDevelopChoreographyFrame(
-                                progress = latestDevelopProgressProvider(),
-                                density = density,
-                                apertureWidthPx = size.width,
-                                apertureHeightPx = size.height,
-                            )
                             val parallaxSpec = GalleryAndDarkroomFlowCohesionContract.computeFrameInnerDepthParallax(
                                 deckSlotOffset = deckSlotOffsetProvider(),
                                 gyroTiltX = tiltXProvider(),
                                 gyroTiltY = tiltYProvider(),
                                 isCenterSlot = isCenterSlot,
-                                isDeveloping = isDevelopActive || currentChoreography.isEffectActive,
+                                isDeveloping = false,
                                 renderTier = latestRenderTier,
                             )
-                            val blend = parallaxDevelopBlendState.value.coerceIn(0f, 1f)
-                            val blendedScale = 1f + (parallaxSpec.overscanScale - 1f) * blend
-                            scaleX = blendedScale
-                            scaleY = blendedScale
-                            translationX = parallaxSpec.offsetXDp.dp.toPx() * blend
-                            translationY = parallaxSpec.offsetYDp.dp.toPx() * blend
+                            scaleX = parallaxSpec.overscanScale
+                            scaleY = parallaxSpec.overscanScale
+                            translationX = parallaxSpec.offsetXDp.dp.toPx()
+                            translationY = parallaxSpec.offsetYDp.dp.toPx()
                         },
                 ) {
                     // 首页 3D 画框内直接对真实照片挂接 AGSL 纯净像素针瀑布 RenderEffect（100% 原图像素采样，clipToBounds + clip = true + RectangleShape 硬件锁死内窗矩形，绘制期延迟读取进度与热降级预算，首尾静止态 renderEffect = null 零开销直出）

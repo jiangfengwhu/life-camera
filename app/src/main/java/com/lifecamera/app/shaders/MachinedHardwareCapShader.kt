@@ -136,12 +136,12 @@ object MachinedGraphiteCapShader {
             // 叠合同心车削微刀纹反照率起伏
             capCol += float3(latheMicroGrooves * 0.032);
 
-            // Google Filament GGX 各向异性旋光高光（沿同心切线平滑、径向粗糙，自然形成车床旋光蝴蝶结）
-            float roughT = clamp(0.19 + 0.05 * press, 0.14, 0.42);
-            float roughB = clamp(0.56 + 0.08 * ringMask, 0.34, 0.78);
+            // 柔和均匀的各向同性缎面金属高光（彻底消除小按钮文字与图标上的斜线反光装饰，保持干净利落）
+            float roughT = clamp(0.48 + 0.05 * press, 0.44, 0.64);
+            float roughB = roughT;
             float3 f0Silver = mix(float3(0.80, 0.82, 0.86), float3(1.00, 0.62, 0.50), highlight * 0.45);
             float3 anisoRadialHighlight = ggxAnisotropic(capN, capT, capB, viewDir, lightDir, roughT, roughB, f0Silver);
-            capCol += anisoRadialHighlight * float3(0.98, 0.98, 1.00) * (0.28 * (1.0 - 0.30 * press));
+            capCol += anisoRadialHighlight * float3(0.98, 0.98, 1.00) * (0.04 * (1.0 - 0.30 * press));
 
             // 顶部中心柔和棚拍漫反射与菲涅尔掠射微光
             float topSheen = pow(clamp(ndotl, 0.0, 1.0), 4.0) * (1.0 - 0.32 * press);

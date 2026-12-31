@@ -141,7 +141,7 @@ class EditorialMagazineLayoutContractTest {
         assertTrue("必须接入 PaperJournalCanvasOverlay 手绘画布", detailSrc.contains("PaperJournalCanvasOverlay("))
         assertTrue("必须接入 PaperToolTray 拟物笔具托盘", detailSrc.contains("PaperToolTray("))
         assertTrue("必须接入 PaperJournalStorage 原子存储", detailSrc.contains("PaperJournalStorage."))
-        assertTrue("必须采用纯黑 #010102 底色", detailSrc.contains("0xFF010102"))
+        assertTrue("详情页必须采用韩系亮暖奶油底色 XiangsuChicPalette.WarmCreamWall", detailSrc.contains("XiangsuChicPalette.WarmCreamWall"))
         assertFalse("严禁残留旧版杂志眉标 EditorialRunningHead", detailSrc.contains("EditorialRunningHead("))
         assertFalse("严禁残留旧版非对称杂志跨页 AsymmetricEditorialSpreadSection", detailSrc.contains("AsymmetricEditorialSpreadSection"))
         assertFalse("严禁使用 OutlinedTextField 方框", detailSrc.contains("OutlinedTextField("))

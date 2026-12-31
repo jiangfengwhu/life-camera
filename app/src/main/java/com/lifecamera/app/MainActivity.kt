@@ -70,10 +70,12 @@ import com.lifecamera.app.data.GalleryScalabilityContract
 import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.MemoryRepository
+import com.lifecamera.app.data.PaperJournalStorage
 import com.lifecamera.app.data.PendingExhibitDeletion
 import com.lifecamera.app.data.PersistedStore
 import com.lifecamera.app.data.PhotoRatingEngine
 import com.lifecamera.app.data.PhotoStorage
+import com.lifecamera.app.data.VoiceMemoStorage
 import com.lifecamera.app.data.StorageHealthLevel
 import com.lifecamera.app.data.runSuspendCatching
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
@@ -255,6 +257,14 @@ fun LifeCameraRoot() {
                     photoPath = photoPath,
                 )
             }.getOrNull()
+            if (recordId.isNotBlank()) {
+                runSuspendCatching {
+                    VoiceMemoStorage.deleteVoiceMemo(context, recordId)
+                }
+                runSuspendCatching {
+                    PaperJournalStorage.deleteDocument(context, recordId)
+                }
+            }
             if (persisted != null) {
                 runSuspendCatching {
                     withContext(Dispatchers.Main.immediate) {
@@ -1434,6 +1444,7 @@ fun LifeCameraRoot() {
                             returnFromExhibitDetail(returningRecordId = selectedRecord.id)
                         },
                         craftRenderBudget = craftRenderBudget,
+                        motionPolicy = motionPolicy,
                     )
                 }
             }
