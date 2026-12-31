@@ -2,7 +2,23 @@
 
 本文档收录「人生相机（Life Camera）」在视觉质感、机械交互、银盐相纸手账排版及无渐隐 3D 物理转场设计过程中调研并验证的 iOS 标杆应用与动效视频参考。
 
-> **维护约定**：本仓库**不提交 `.mp4` 二进制**，仅维护精确链接索引，每轮调研持续增量更新。
+> **维护约定**：除 `docs/copied-reference/` 专门存放用户指定的真实成品 App 高清截图与 60fps 实录参考外，其余常规调研章节仅维护精确链接索引，持续增量更新。
+
+---
+
+## 0. 真实成品 App 抄袭参考库（`docs/copied-reference/`）
+
+面向「像诉（life-camera）」4 大非相机核心模块（相机模块保持不动），本仓库已建立本地化高清视觉与 60fps 交互参考库，全部素材均取自 App Store 官方高清截图与 [60fps.design](https://60fps.design/) 真机录屏（零 AI 假图）。
+
+👉 **完整横向画廊与逐张拆解指南请见：[真实成品 App 1:1 抄袭参考库（`./copied-reference/README.md`）](./copied-reference/README.md)**
+
+| 核心模块 | 对应目录 | 主抄成品 App 清单 | 核心抄袭方向 |
+| --- | --- | --- | --- |
+| **首页** | [`docs/copied-reference/01-home/`](./copied-reference/01-home/) | Fomz、Tezza、Chic Cam、(Not Boring) Vibes、(Not Boring) Weather、Polaroid | 单张展品居中展陈、奶白/亮色韩系时尚桌面质感、轻盈 3D 拟物光影与拍立得叠卡 |
+| **4×4 相册设计** | [`docs/copied-reference/02-album-4x4/`](./copied-reference/02-album-4x4/) | Popsa、instax UP!、Tezza、Cosmos | 每页 16 张（4×4）规整格栅、实体精装画册 3D 翻页书脊折痕与极简悬浮栏 |
+| **系统相册选取** | [`docs/copied-reference/03-photo-picker/`](./copied-reference/03-photo-picker/) | Darkroom、Popsa、Slidebox | 顶部下拉选片台、4 列相机胶卷批量快选与高对比选中框反馈 |
+| **详情页（正面 + 翻面写信与留声机）** | [`docs/copied-reference/04-detail-and-voice/`](./copied-reference/04-detail-and-voice/) | Fomz、Retro、MD Vinyl、Vinyls | 正面纯图展陈、3D 翻面相纸背面写故事与日期落款、亮色微型黑胶留声机唱臂交互 |
+| **60fps 交互动效实录** | [`docs/copied-reference/videos/`](./copied-reference/videos/) | Vinyls、Roll Camera、Biscuit Camera | 60fps 真机实录：唱臂落针旋转、3D 实体拟物弹簧阻尼与亮色画框动效 |
 
 ---
 
