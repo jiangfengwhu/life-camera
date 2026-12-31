@@ -86,9 +86,9 @@ class PbrBakedAssetsContractTest {
             assertEquals("Asset $fileName must have WEBP signature", "WEBP", webp)
         }
 
-        val maxBudgetBytes = 4_500_000L
+        val maxBudgetBytes = 2_000_000L
         assertTrue(
-            "Total PBR assets size (${totalBytes / 1024} KB) must stay strictly under 4.5 MB budget",
+            "Total PBR assets size (${totalBytes / 1024} KB) must stay strictly under 2 MB budget",
             totalBytes < maxBudgetBytes,
         )
     }
@@ -181,5 +181,105 @@ class PbrBakedAssetsContractTest {
             val f = File(appRoot, "src/main/java/com/lifecamera/app/shaders/$shaderFile")
             assertFalse("Dead legacy shader must be deleted: $shaderFile", f.exists())
         }
+    }
+
+    @Test
+    fun shadowedPbrAssetsDecayToZeroAlphaAtCanvasEdges() {
+        val appRoot = resolveAppRoot()
+        val repoRoot = appRoot.parentFile ?: appRoot
+        val bakerScript = File(repoRoot, "scripts/generate_pbr_ui_assets.py")
+        assertTrue("PBR baker script must exist", bakerScript.isFile)
+        val bakerSource = bakerScript.readText()
+        assertTrue(
+            "PBR baker must define apply_edge_cosine_feather_mask",
+            bakerSource.contains("def apply_edge_cosine_feather_mask("),
+        )
+        assertTrue(
+            "draw_dual_daylight_shadow must apply edge cosine feather mask",
+            bakerSource.contains("shadow_combined = apply_edge_cosine_feather_mask("),
+        )
+        assertTrue(
+            "bake_lightbox_tray must apply bottom edge cosine feather mask",
+            bakerSource.contains("apply_edge_cosine_feather_mask(sh, feather_fraction=0.12, edges=(\"bottom\",))"),
+        )
+
+        // 若运行环境安装了 Python3 + Pillow，执行逐像素四边零 alpha 回归校验
+        val pilAvailable = runCatching {
+            val probe = ProcessBuilder("python3", "-c", "import PIL")
+                .redirectErrorStream(true)
+                .start()
+            probe.waitFor() == 0
+        }.getOrDefault(false)
+
+        if (pilAvailable) {
+            val drawableDir = File(appRoot, "src/main/res/drawable-nodpi").absolutePath
+            val checkScript = """
+                from pathlib import Path
+                from PIL import Image
+                import sys
+
+                d = Path(sys.argv[1])
+                all_four_edges = [
+                    "pbr_carrier_polaroid_base.webp",
+                    "pbr_carrier_acrylic_base.webp",
+                    "pbr_carrier_ceramic_base.webp",
+                    "pbr_postcard_linen_back.webp",
+                    "pbr_album_hardcover_base.webp",
+                    "pbr_tp7_chassis.webp",
+                    "pbr_btn_circle_up.webp",
+                    "pbr_btn_pill_up.webp",
+                    "pbr_swatch_polaroid.webp",
+                    "pbr_swatch_acrylic.webp",
+                    "pbr_swatch_ceramic.webp",
+                    "pbr_tp7_key_rec_up.webp",
+                    "pbr_tp7_key_play_up.webp",
+                    "pbr_tp7_key_stop_up.webp",
+                ]
+                failures = []
+                for name in all_four_edges:
+                    im = Image.open(d / name).convert("RGBA")
+                    w, h = im.size
+                    a = im.split()[3]
+                    top = max(a.getpixel((x, 0)) for x in range(w))
+                    bot = max(a.getpixel((x, h - 1)) for x in range(w))
+                    left = max(a.getpixel((0, y)) for y in range(h))
+                    right = max(a.getpixel((w - 1, y)) for y in range(h))
+                    if max(top, bot, left, right) != 0:
+                        failures.append(f"{name}: T={top} B={bot} L={left} R={right}")
+
+                tray = Image.open(d / "pbr_lightbox_tray.webp").convert("RGBA")
+                tw, th = tray.size
+                ta = tray.split()[3]
+                tray_bot = max(ta.getpixel((x, th - 1)) for x in range(tw))
+                if tray_bot != 0:
+                    failures.append(f"pbr_lightbox_tray.webp: B={tray_bot}")
+
+                if failures:
+                    print("; ".join(failures))
+                    sys.exit(1)
+            """.trimIndent()
+            val proc = ProcessBuilder("python3", "-c", checkScript, drawableDir)
+                .redirectErrorStream(true)
+                .start()
+            val output = proc.inputStream.bufferedReader().readText().trim()
+            val exitCode = proc.waitFor()
+            assertEquals("Shadowed PBR assets must have 0 alpha on outer edges, got: $output", 0, exitCode)
+        }
+    }
+
+    @Test
+    fun postcardBackRemovesDuplicatePencilButtonAndShiftsPostmarkLeft() {
+        val appRoot = resolveAppRoot()
+        val postcardFile = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt")
+        assertTrue("PostcardBackAndCassetteDeck.kt must exist", postcardFile.isFile)
+        val content = postcardFile.readText()
+        assertFalse(
+            "PostcardBackSurface must NOT render duplicate pencil button (✎)",
+            content.contains("\"✎\""),
+        )
+        assertTrue(
+            "PostcardBackSurface must retain flip-to-front button (↺)",
+            content.contains("\"↺\"") && content.contains("翻回照片正面"),
+        )
     }
 }

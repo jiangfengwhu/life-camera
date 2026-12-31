@@ -168,4 +168,47 @@ class PhotoDissolveRebuildShaderContractTest {
         val waveRight = shader.computeRevealWaveFrontY(0.75f, 0.50f)
         assertTrue("原位结晶波应具备柔和横向起伏（非死板水平直线）", kotlin.math.abs(waveLeft - waveRight) > 0.01f)
     }
+
+    @Test
+    fun museumArtworkFrameUsesSafeCreateRenderEffectOrNullWithoutRawUniforms() {
+        val cwd = java.io.File(System.getProperty("user.dir") ?: ".")
+        val appRoot = when {
+            java.io.File(cwd, "src/main/java").isDirectory -> cwd
+            java.io.File(cwd, "app/src/main/java").isDirectory -> java.io.File(cwd, "app")
+            else -> cwd
+        }
+        val frameFile = java.io.File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/MuseumArtworkFrame.kt")
+        assertTrue("MuseumArtworkFrame.kt must exist", frameFile.isFile)
+        val frameSource = frameFile.readText()
+
+        assertFalse(
+            "MuseumArtworkFrame.kt must NOT directly call setFloatUniform(\"uSize\", ...) on dissolveShader",
+            frameSource.contains("\"uSize\""),
+        )
+        assertFalse(
+            "MuseumArtworkFrame.kt must NOT directly pass \"uPhoto\" to createRuntimeShaderEffect",
+            frameSource.contains("\"uPhoto\""),
+        )
+        assertFalse(
+            "MuseumArtworkFrame.kt must NOT directly call dissolveShader.setFloatUniform",
+            frameSource.contains("dissolveShader.setFloatUniform"),
+        )
+        assertFalse(
+            "MuseumArtworkFrame.kt must NOT directly call createRuntimeShaderEffect",
+            frameSource.contains("createRuntimeShaderEffect("),
+        )
+        assertTrue(
+            "MuseumArtworkFrame.kt must construct RenderEffect safely via PhotoDissolveRebuildShader.createRenderEffectOrNull",
+            frameSource.contains("PhotoDissolveRebuildShader") &&
+                frameSource.contains("createRenderEffectOrNull("),
+        )
+
+        val agsl = PhotoDissolveRebuildShader.SOURCE
+        assertTrue("AGSL must declare uResolution", agsl.contains("uniform float2 uResolution;"))
+        assertTrue("AGSL must declare uContent", agsl.contains("uniform shader uContent;"))
+        assertTrue("AGSL must declare uDensityScale", agsl.contains("uniform float uDensityScale;"))
+        assertTrue("AGSL must declare uDitherEnabled", agsl.contains("uniform float uDitherEnabled;"))
+        assertFalse("AGSL must NOT declare uSize", agsl.contains("uSize"))
+        assertFalse("AGSL must NOT declare uPhoto", agsl.contains("uPhoto"))
+    }
 }

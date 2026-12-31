@@ -152,6 +152,62 @@ def add_subtle_paper_grain(img: Image.Image, strength: float = 3.0, seed: int = 
         return Image.merge("RGBA", (r, g, b, a))
 
 
+def apply_edge_cosine_feather_mask(
+    img: Image.Image,
+    feather_fraction: float = 0.12,
+    edges: Sequence[str] = ("top", "bottom", "left", "right"),
+    zero_guard_px: int = 2 * SS,
+) -> Image.Image:
+    """
+    四边平滑余弦羽化衰减罩（Edge Cosine Feather Mask）：
+    对指定外缘 10%–14% 区域施加 `0.5 * (1 - cos(pi * t))` 平滑衰减，并在最外沿保留
+    `zero_guard_px` 严格零 alpha 缓冲，确保离线烘焙的高斯模糊软影在触及 WebP 画布边缘前
+    数学级归零，彻底消除暖奶油白桌面上的微弱矩形裁切边（Shadow Bounding-Box Seam）。
+    """
+    w, h = img.size
+    edge_set = set(edges)
+    fw = max(zero_guard_px + 2, int(round(w * feather_fraction)))
+    fh = max(zero_guard_px + 2, int(round(h * feather_fraction)))
+
+    def axis_weights(length: int, span: int, fade_start: bool, fade_end: bool) -> List[int]:
+        weights = [255] * length
+        eff_span = max(span - zero_guard_px, 1)
+        if fade_start:
+            for i in range(min(span, length)):
+                if i < zero_guard_px:
+                    weights[i] = 0
+                else:
+                    t = (i - zero_guard_px) / eff_span
+                    w_val = 0.5 * (1.0 - math.cos(math.pi * t))
+                    weights[i] = clamp255(weights[i] * w_val)
+        if fade_end:
+            for i in range(max(0, length - span), length):
+                dist = (length - 1) - i
+                if dist < zero_guard_px:
+                    weights[i] = 0
+                else:
+                    t = (dist - zero_guard_px) / eff_span
+                    w_val = 0.5 * (1.0 - math.cos(math.pi * t))
+                    weights[i] = clamp255(weights[i] * w_val)
+        return weights
+
+    wx = axis_weights(w, fw, "left" in edge_set, "right" in edge_set)
+    wy = axis_weights(h, fh, "top" in edge_set, "bottom" in edge_set)
+
+    mask_x = Image.new("L", (w, 1))
+    mask_x.putdata(wx)
+    mask_x = mask_x.resize((w, h), Image.Resampling.NEAREST)
+
+    mask_y = Image.new("L", (1, h))
+    mask_y.putdata(wy)
+    mask_y = mask_y.resize((w, h), Image.Resampling.NEAREST)
+
+    feather_mask = ImageChops.multiply(mask_x, mask_y)
+    r, g, b, a = img.convert("RGBA").split()
+    a = ImageChops.multiply(a, feather_mask)
+    return Image.merge("RGBA", (r, g, b, a))
+
+
 def draw_dual_daylight_shadow(
     canvas: Image.Image,
     bbox: Tuple[int, int, int, int],
@@ -164,8 +220,9 @@ def draw_dual_daylight_shadow(
     cast_blur: float = 34.0,
     cast_alpha: int = 34,
     shadow_rgb: Tuple[int, int, int] = (78, 66, 52),
+    feather_fraction: float = 0.12,
 ) -> Image.Image:
-    """Not Boring Vibes 风格通透双层日光软影：紧贴底部 Crisp 接触影 + 宽阔空气感漫反射落影。"""
+    """Not Boring Vibes 风格通透双层日光软影：紧贴底部 Crisp 接触影 + 宽阔空气感漫反射落影，外缘余弦羽化归零。"""
     w, h = canvas.size
     x0, y0, x1, y1 = bbox
 
@@ -178,7 +235,6 @@ def draw_dual_daylight_shadow(
         fill=(*shadow_rgb, cast_alpha),
     )
     cast_layer = cast_layer.filter(ImageFilter.GaussianBlur(cast_blur))
-    out = Image.alpha_composite(canvas, cast_layer)
 
     # 2. 紧贴底部的 Crisp 接触影
     contact_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -189,8 +245,14 @@ def draw_dual_daylight_shadow(
         fill=(*shadow_rgb, contact_alpha),
     )
     contact_layer = contact_layer.filter(ImageFilter.GaussianBlur(contact_blur))
-    out = Image.alpha_composite(out, contact_layer)
-    return out
+
+    shadow_combined = Image.alpha_composite(cast_layer, contact_layer)
+    if feather_fraction > 0.0:
+        shadow_combined = apply_edge_cosine_feather_mask(
+            shadow_combined,
+            feather_fraction=feather_fraction,
+        )
+    return Image.alpha_composite(canvas, shadow_combined)
 
 
 def rounded_rect_mask(w: int, h: int, bbox: Tuple[int, int, int, int], radius: int) -> Image.Image:
@@ -725,6 +787,7 @@ def bake_lightbox_tray() -> Tuple[str, Image.Image]:
         fill=(62, 54, 44, 46),
     )
     sh = sh.filter(ImageFilter.GaussianBlur(18 * SS))
+    sh = apply_edge_cosine_feather_mask(sh, feather_fraction=0.12, edges=("bottom",))
     out = Image.alpha_composite(out, sh)
 
     # 干净暖白抽屉面板 (#FAF8F5 → #F6F3EE)
@@ -785,8 +848,8 @@ def bake_postcard_linen_back() -> Tuple[str, Image.Image]:
         ly = int(h * (0.145 + i * 0.056))
         d.line((line_x0, ly, line_x1, ly), fill=hex_rgba("#E4DBD0", 185), width=SS + 1)
 
-    # 右上角淡雅复古邮戳圆环装饰（极克制不抢主视觉）
-    pm_cx, pm_cy = int(w * 0.81), int(h * 0.105)
+    # 右上内侧留白区淡雅复古邮戳圆环装饰（向左微调，与最右上角 ↺ 翻面圆钮保持清晰间距、零重叠）
+    pm_cx, pm_cy = int(w * 0.705), int(h * 0.092)
     pm_col = hex_rgba("#C8B9A6", 110)
     d.ellipse((pm_cx - 46 * SS, pm_cy - 46 * SS, pm_cx + 46 * SS, pm_cy + 46 * SS), outline=pm_col, width=2 * SS)
     d.ellipse((pm_cx - 34 * SS, pm_cy - 34 * SS, pm_cx + 34 * SS, pm_cy + 34 * SS), outline=pm_col, width=SS)
