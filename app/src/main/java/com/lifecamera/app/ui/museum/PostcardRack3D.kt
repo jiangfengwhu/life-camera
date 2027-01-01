@@ -12,9 +12,11 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -74,6 +76,12 @@ import kotlin.math.sin
 internal object PostcardRack3DMetrics {
     /** 默认静止偏航角归正为 0°，呈现中心一点透视下左右对称的 3D 镀铬托篮与侧插明信片。 */
     const val SHOWCASE_BASE_YAW_OFFSET_DEG: Float = 0f
+
+    /** 前景镀铬 U 形挡丝相对明信片高度的比例（轻巧护住下缘，不遮挡照片主体）。 */
+    const val FRONT_RETAIN_BAR_HEIGHT_RATIO: Float = 0.18f
+
+    /** 棱柱卡片层密度无关 3D 透视相机距常数（与骨架 cameraDistanceZPx 匹配，避免重复乘以 density 导致扁平化）。 */
+    const val FACE_LAYER_CAMERA_DISTANCE: Float = 11.5f
 
     /** 暖白微米棉纸窄边框色（#F0E8DA）。 */
     val POSTCARD_PAPER_BORDER: Color = Color(0xFFF0E8DA)
@@ -616,7 +624,7 @@ private fun faceLocalToRackPoint(
 /**
  * 绘制指定面所有可见层的 3D 外探镀铬托篮：
  * - 底部承托横丝贯通左右并带外折回臂；
- * - 卡片底部 22% 高度的前景挡丝拆分为左右 2 个独立 U 形兜框，在中央主轴处各自向内折回，清晰露出中央主轴。
+ * - 卡片底部 18% 高度的前景挡丝拆分为左右 2 个独立 U 形兜框，在中央主轴处各自向内折回，清晰露出中央主轴。
  */
 private fun DrawScope.drawFaceWireBaskets(
     sideIndex: Int,
@@ -664,7 +672,7 @@ private fun DrawScope.drawFaceWireBaskets(
         if (yCardBottom < yClipTop || yCardBottom > yClipBottom) continue
 
         val yBottomBar = yCardBottom + 2.5f
-        val yRetainBar = (yCardBottom - cardHeightPx * 0.22f).coerceAtLeast(yClipTop)
+        val yRetainBar = (yCardBottom - cardHeightPx * PostcardRack3DMetrics.FRONT_RETAIN_BAR_HEIGHT_RATIO).coerceAtLeast(yClipTop)
 
         // 视口边缘柔和渐隐，防止滚动时丝框生硬跳出
         val edgeFadeTop = ((yCardBottom - yClipTop) / (cardHeightPx * 0.35f)).coerceIn(0f, 1f)
@@ -762,8 +770,12 @@ private fun RackFacePrismLayer(
     val perspScale = (cameraDistanceZPx / (cameraDistanceZPx - z3d)) * frontNormScale
     // 与统一 3D 透视金属骨架使用同一棱柱半径，确保明信片在任意角度严丝合缝贴合镀铬托篮内侧
     val tx = prismRadiusPx * pose.horizontalSin * perspScale
-    // 透视俯视微偏移：与 projectRackPoint 的 RACK_PITCH_TILT_SINE 保持同一前低后高纵深方向
-    val tyPerspective = (pose.zDepth - 1f) * prismRadiusPx * PostcardRackContract.RACK_PITCH_TILT_SINE * perspScale
+    // 透视俯视微偏移：复用 PostcardRackContract.computeFacePerspectiveOffsetY，与镀铬托篮 0.0px 垂直对齐
+    val tyPerspective = PostcardRackContract.computeFacePerspectiveOffsetY(
+        zDepth = pose.zDepth,
+        prismRadiusPx = prismRadiusPx,
+        perspScale = perspScale,
+    )
     val faceAlpha = if (pose.isBackFacing) {
         (0.60f + 0.16f * (1f + pose.zDepth)).coerceIn(0.54f, 0.76f)
     } else {
@@ -801,7 +813,7 @@ private fun RackFacePrismLayer(
                 scaleX = perspScale
                 scaleY = perspScale
                 rotationY = visualRotationY
-                cameraDistance = 14f * density.density
+                cameraDistance = PostcardRack3DMetrics.FACE_LAYER_CAMERA_DISTANCE
                 alpha = faceAlpha
                 clip = false
                 if (needTopFeather || needBottomFeather) {
@@ -813,8 +825,8 @@ private fun RackFacePrismLayer(
                 if (needTopFeather || needBottomFeather) {
                     Modifier.drawWithContent {
                         drawContent()
-                        val topStop = if (needTopFeather) 0.06f else 0.0f
-                        val bottomStop = if (needBottomFeather) 0.94f else 1.0f
+                        val topStop = if (needTopFeather) 0.08f else 0.0f
+                        val bottomStop = if (needBottomFeather) 0.92f else 1.0f
                         drawRect(
                             brush = Brush.verticalGradient(
                                 0.0f to if (needTopFeather) Color.Transparent else Color.Black,
@@ -934,14 +946,14 @@ private fun RackPostcardSlot(
     ) {
         if (record != null) {
             if (isBackFacing) {
-                // 背面视角：透过前排缝隙隐约可见柔和暗化的明信片背面与邮票剪影
+                // 背面视角：透过前排缝隙隐约可见温润暖米棉纸背面、复古邮票剪影与极细地址横线
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .width(cardWidthDp)
                         .height(cardHeightDp)
                         .clip(cardShape)
-                        .background(Color(0xFFD5C1A5)),
+                        .background(Color(0xFFE5DAC8)),
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.pbr_postcard_kraft_back),
@@ -949,7 +961,7 @@ private fun RackPostcardSlot(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer { alpha = 0.90f },
+                            .graphicsLayer { alpha = 0.78f },
                     )
                     Image(
                         painter = painterResource(id = R.drawable.pbr_postcard_stamp_frame),
@@ -958,13 +970,29 @@ private fun RackPostcardSlot(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = 7.dp, end = 5.dp)
-                            .width(cardWidthDp * 0.44f)
-                            .graphicsLayer { alpha = 0.48f },
+                            .width(cardWidthDp * 0.42f)
+                            .graphicsLayer { alpha = 0.62f },
                     )
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = cardHeightDp * 0.46f, end = 6.dp)
+                            .width(cardWidthDp * 0.56f),
+                    ) {
+                        repeat(3) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(0.8.dp)
+                                    .background(Color(0xFF7B6956).copy(alpha = 0.24f)),
+                            )
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xFF4D3E2E).copy(alpha = 0.18f)),
+                            .background(Color(0xFF5C4A36).copy(alpha = 0.14f)),
                     )
                 }
             } else {
@@ -1070,7 +1098,7 @@ private fun RackPostcardSlot(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color(0xFF5A4632).copy(alpha = 0.14f)),
+                                .background(Color(0xFF5A4632).copy(alpha = 0.12f)),
                         )
                     }
                 }

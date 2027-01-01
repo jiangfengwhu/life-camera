@@ -165,6 +165,24 @@ object PostcardRackContract {
     }
 
     /**
+     * 计算 3D 棱柱单面明信片层的俯视透视垂直偏移（px）：
+     * 与 `projectRackPoint` 中的 `rz * pitchTiltSine * perspScale` 严格保持一致
+     * （正面 zDepth=+1 向下偏移 +1x、侧面 zDepth=0 偏移 0、背面 zDepth=-1 向上偏移 -1x），
+     * 确保正/侧/背 4 面明信片底边与 3D 镀铬托篮底丝全角度 0.0px 严丝合缝贴合。
+     */
+    fun computeFacePerspectiveOffsetY(
+        zDepth: Float,
+        prismRadiusPx: Float,
+        perspScale: Float,
+        pitchTiltSine: Float = RACK_PITCH_TILT_SINE,
+    ): Float {
+        if (!zDepth.isFinite() || !prismRadiusPx.isFinite() || !perspScale.isFinite() || !pitchTiltSine.isFinite()) {
+            return 0f
+        }
+        return zDepth * prismRadiusPx * pitchTiltSine * perspScale
+    }
+
+    /**
      * 计算明信片架总层数：最少 3 层（24 格），超过 24 张时每 8 张递增 1 层。
      */
     fun computeTierCount(totalPhotos: Int): Int {
