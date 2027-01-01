@@ -4,6 +4,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.sin
 
@@ -80,6 +81,20 @@ object PostcardFlipAndCassetteContract {
     /** 磁带录音/播放时双卷轴角速度（度/秒）。 */
     const val REEL_RECORDING_SPEED_DEG_PER_SEC: Float = 72f
     const val REEL_PLAYING_SPEED_DEG_PER_SEC: Float = 62f
+
+    /** 详情页卡带双卷轴扭矩加减速目标转速、时间常数与停转阈值。 */
+    const val CASSETTE_RECORDING_TARGET_VEL_DEG_PER_SEC: Float = 150f
+    const val CASSETTE_PLAYING_TARGET_VEL_DEG_PER_SEC: Float = 118f
+    const val CASSETTE_REEL_TAU_UP_SEC: Float = 0.24f
+    const val CASSETTE_REEL_TAU_DOWN_SEC: Float = 0.36f
+    const val CASSETTE_REEL_STOP_THRESHOLD_DEG_PER_SEC: Float = 1.2f
+    const val CASSETTE_RIGHT_REEL_DIFFERENTIAL_RATIO: Float = 1.07f
+    const val CASSETTE_REEL_WRAP_PERIOD_DEG: Float = 36000f
+
+    /** 详情页跟手 3D 翻面首尾阻尼过冲上限、阻尼系数与甩动角速度阈值。 */
+    const val INTERACTIVE_FLIP_OVERSHOOT_MAX_DEG: Float = 18f
+    const val INTERACTIVE_FLIP_OVERSHOOT_DAMPING: Float = 0.28f
+    const val INTERACTIVE_FLIP_FLING_VEL_DEG_PER_SEC: Float = 360f
 
     /** 默认 VU LED 响度柱数量。 */
     const val DEFAULT_VU_BAR_COUNT: Int = 12
@@ -232,5 +247,95 @@ object PostcardFlipAndCassetteContract {
         CassetteDeckPhase.MIC_UNAVAILABLE -> "当前设备未检测到可用麦克风，仍可随时写信"
         CassetteDeckPhase.ERROR -> "录音或播放暂未就绪，请轻触重试"
         else -> null
+    }
+
+    /** 计算卡带机各运行阶段的卷轴稳态目标角速度（度/秒）。 */
+    fun computeCassetteTargetReelVelocityDegPerSec(phase: CassetteDeckPhase): Float = when (phase) {
+        CassetteDeckPhase.RECORDING -> CASSETTE_RECORDING_TARGET_VEL_DEG_PER_SEC
+        CassetteDeckPhase.PLAYING -> CASSETTE_PLAYING_TARGET_VEL_DEG_PER_SEC
+        else -> 0f
+    }
+
+    /**
+     * 指数阻尼角速度积分器单帧步进：
+     * - 加速阶段使用 `tauUpSec = 0.24s`（约 650ms 平滑拉升至稳态转速）；
+     * - 断电/暂停惯性滑行使用 `tauDownSec = 0.36s`（约 900ms 丝滑停稳）；
+     * - 当目标转速为 0 且角速度低于 `1.2°/s` 时归零，便于退出帧循环实现零后台功耗。
+     */
+    fun stepCassetteReelVelocityDegPerSec(
+        currentVelDegPerSec: Float,
+        targetVelDegPerSec: Float,
+        dtSec: Float,
+        tauUpSec: Float = CASSETTE_REEL_TAU_UP_SEC,
+        tauDownSec: Float = CASSETTE_REEL_TAU_DOWN_SEC,
+        stopThresholdDegPerSec: Float = CASSETTE_REEL_STOP_THRESHOLD_DEG_PER_SEC,
+    ): Float {
+        if (!currentVelDegPerSec.isFinite() || !targetVelDegPerSec.isFinite() || !dtSec.isFinite() || dtSec <= 0f) {
+            return if (currentVelDegPerSec.isFinite()) currentVelDegPerSec else 0f
+        }
+        val tau = if (abs(targetVelDegPerSec) > abs(currentVelDegPerSec)) {
+            tauUpSec.coerceAtLeast(0.01f)
+        } else {
+            tauDownSec.coerceAtLeast(0.01f)
+        }
+        val alpha = (1f - exp((-dtSec / tau).toDouble()).toFloat()).coerceIn(0f, 1f)
+        val nextVel = currentVelDegPerSec + (targetVelDegPerSec - currentVelDegPerSec) * alpha
+        return if (targetVelDegPerSec == 0f && abs(nextVel) < stopThresholdDegPerSec) {
+            0f
+        } else {
+            nextVel
+        }
+    }
+
+    /**
+     * 计算右侧收带轮相对左侧供带轮的差速盘绕角（默认差速系数 `1.07f` + 22° 啮合初相）。
+     */
+    fun computeRightReelAngleDeg(
+        leftReelAngleDeg: Float,
+        differentialRatio: Float = CASSETTE_RIGHT_REEL_DIFFERENTIAL_RATIO,
+        phaseOffsetDeg: Float = 22f,
+    ): Float {
+        if (!leftReelAngleDeg.isFinite() || !differentialRatio.isFinite()) return phaseOffsetDeg
+        return (leftReelAngleDeg * differentialRatio + phaseOffsetDeg) % 360f
+    }
+
+    /**
+     * 计算跟手横向拖动时的 3D Y 轴翻面角：
+     * - 1:1 跟手角位移 `deltaDeg = (-dragPx / cardWidthPx) * 180°`；
+     * - 超出 `[0°, 180°]` 首尾时施加阻尼橡皮筋过冲，严格限制在 `[-18°, 198°]`。
+     */
+    fun computeInteractiveFlipAngleDeg(
+        startAngleDeg: Float,
+        dragPx: Float,
+        cardWidthPx: Float,
+    ): Float {
+        if (!startAngleDeg.isFinite() || !dragPx.isFinite() || !cardWidthPx.isFinite() || cardWidthPx <= 1f) {
+            return if (startAngleDeg.isFinite()) startAngleDeg.coerceIn(0f, 180f) else 0f
+        }
+        val deltaDeg = (-dragPx / cardWidthPx) * 180f
+        val raw = startAngleDeg + deltaDeg
+        return when {
+            raw < 0f -> (raw * INTERACTIVE_FLIP_OVERSHOOT_DAMPING).coerceAtLeast(-INTERACTIVE_FLIP_OVERSHOOT_MAX_DEG)
+            raw > 180f -> 180f + ((raw - 180f) * INTERACTIVE_FLIP_OVERSHOOT_DAMPING).coerceAtMost(INTERACTIVE_FLIP_OVERSHOOT_MAX_DEG)
+            else -> raw
+        }
+    }
+
+    /**
+     * 根据抬手瞬间角度与角速度决定最终翻至背面（true）或回弹正面（false）：
+     * - 角速度超过 `360°/s` 时按甩动方向惯性翻面；
+     * - 否则按角度是否过半（`>= 90°`）决定。
+     */
+    fun resolveInteractiveFlipTargetBack(
+        currentAngleDeg: Float,
+        velocityDegPerSec: Float,
+    ): Boolean {
+        val safeAngle = if (currentAngleDeg.isFinite()) currentAngleDeg else 0f
+        val safeVel = if (velocityDegPerSec.isFinite()) velocityDegPerSec else 0f
+        return if (abs(safeVel) > INTERACTIVE_FLIP_FLING_VEL_DEG_PER_SEC) {
+            safeVel > 0f
+        } else {
+            safeAngle >= 90f
+        }
     }
 }

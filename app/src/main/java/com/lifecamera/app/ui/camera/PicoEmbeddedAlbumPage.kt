@@ -7,10 +7,14 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -349,11 +354,22 @@ internal fun PicoEmbeddedAlbumPage(
                                     .build()
                             }
                             val tileShape = RoundedCornerShape(10.dp)
+                            val tileInteractionSource = remember { MutableInteractionSource() }
+                            val isTilePressed by tileInteractionSource.collectIsPressedAsState()
+                            val tilePressScale by animateFloatAsState(
+                                targetValue = if (isTilePressed) 0.95f else 1f,
+                                animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
+                                label = "albumTilePressScale",
+                            )
 
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(1f)
+                                    .graphicsLayer {
+                                        scaleX = tilePressScale
+                                        scaleY = tilePressScale
+                                    }
                                     .clip(tileShape)
                                     .background(Color(0xFFEDE5D9))
                                     .then(
@@ -376,7 +392,7 @@ internal fun PicoEmbeddedAlbumPage(
                                         }
                                     }
                                     .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
+                                        interactionSource = tileInteractionSource,
                                         indication = null,
                                         enabled = !isBatchRunning,
                                         onClick = {
@@ -396,6 +412,14 @@ internal fun PicoEmbeddedAlbumPage(
                                     modifier = Modifier.fillMaxSize(),
                                 )
                                 if (isSelected) {
+                                    val badgeScaleAnim = remember(photo.contentUri) { Animatable(0.65f) }
+                                    LaunchedEffect(photo.contentUri) {
+                                        badgeScaleAnim.snapTo(0.65f)
+                                        badgeScaleAnim.animateTo(
+                                            targetValue = 1f,
+                                            animationSpec = spring(dampingRatio = 0.58f, stiffness = 480f),
+                                        )
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
@@ -407,6 +431,10 @@ internal fun PicoEmbeddedAlbumPage(
                                             .align(Alignment.TopEnd)
                                             .padding(5.dp)
                                             .size(22.dp)
+                                            .graphicsLayer {
+                                                scaleX = badgeScaleAnim.value
+                                                scaleY = badgeScaleAnim.value
+                                            }
                                             .clip(CircleShape)
                                             .background(accentTerracotta)
                                             .border(1.2.dp, creamSurface, CircleShape),
@@ -491,16 +519,31 @@ internal fun PicoEmbeddedAlbumPage(
             } else {
                 val count = selectedUris.size
                 val canImport = count > 0
+                val ctaInteractionSource = remember { MutableInteractionSource() }
+                val isCtaPressed by ctaInteractionSource.collectIsPressedAsState()
+                val ctaPressScale by animateFloatAsState(
+                    targetValue = if (isCtaPressed && canImport) 0.95f else 1f,
+                    animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
+                    label = "albumCtaPressScale",
+                )
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(40.dp)
+                        .graphicsLayer {
+                            scaleX = ctaPressScale
+                            scaleY = ctaPressScale
+                        }
                         .clip(RoundedCornerShape(18.dp))
                         .background(
                             if (canImport) accentTerracotta else warmSand,
                         )
-                        .clickable(enabled = canImport) {
+                        .clickable(
+                            interactionSource = ctaInteractionSource,
+                            indication = null,
+                            enabled = canImport,
+                        ) {
                             tactile.haptic(HapticCue.CLICK)
                             val selectedPhotos = selectedUris.mapNotNull { uri ->
                                 photos.firstOrNull { it.contentUri == uri }

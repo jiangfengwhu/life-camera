@@ -83,8 +83,11 @@ object PostcardRackContract {
     /** 批量导入时各明信片槽位原地像素针瀑布显影的错峰间隔（毫秒）。 */
     const val BATCH_DEVELOP_STAGGER_MS: Long = 65L
 
+    /** 旋转惯性甩动最大初角速度上限（度/秒），允许大力横甩自然滑过 1~2 个展面。 */
+    const val FLING_MAX_VEL_DEG_PER_SEC: Float = 920f
+
     /** 旋转惯性甩动后磁吸至最近 90° 面的速度预测时间窗（秒）。 */
-    private const val FLING_PROJECTION_SEC: Float = 0.14f
+    const val FLING_PROJECTION_SEC: Float = 0.22f
 
     /** 统一 3D 透视轻微俯视倾角系数（使底框前低后高，与 `docs/书架.mp4` 机位一致）。 */
     const val RACK_PITCH_TILT_SINE: Float = 0.18f
@@ -266,7 +269,8 @@ object PostcardRackContract {
         currentYawDegrees: Float,
         velocityDegPerSec: Float = 0f,
     ): Float {
-        val projected = currentYawDegrees + velocityDegPerSec * FLING_PROJECTION_SEC
+        val clampedVel = velocityDegPerSec.coerceIn(-FLING_MAX_VEL_DEG_PER_SEC, FLING_MAX_VEL_DEG_PER_SEC)
+        val projected = currentYawDegrees + clampedVel * FLING_PROJECTION_SEC
         return (projected / 90f).roundToInt() * 90f
     }
 

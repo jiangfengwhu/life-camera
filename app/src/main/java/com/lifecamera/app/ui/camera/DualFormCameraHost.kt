@@ -1446,10 +1446,12 @@ fun DualFormCameraHost(
                                     if (targetPage != startPicoPage) {
                                         tactile.haptic(HapticCue.TICK)
                                     }
+                                    val initialPageVel = (-vx / screenWPx.coerceAtLeast(1f)).coerceIn(-6f, 6f)
                                     scope.launch {
                                         picoPageAnim.animateTo(
                                             targetValue = targetPage,
-                                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
+                                            initialVelocity = initialPageVel,
+                                            animationSpec = spring(dampingRatio = 0.82f, stiffness = 340f),
                                         )
                                     }
                                     horizontalDragging = false
@@ -1547,7 +1549,12 @@ fun DualFormCameraHost(
 
                             if (horizontalDragging) {
                                 change.consume()
-                                val nextPage = (startPicoPage - totalDx / screenWPx).coerceIn(0f, 1f)
+                                val rawPage = startPicoPage - totalDx / screenWPx
+                                val nextPage = when {
+                                    rawPage < 0f -> (rawPage * 0.18f).coerceAtLeast(-0.10f)
+                                    rawPage > 1f -> (1f + (rawPage - 1f) * 0.18f).coerceAtMost(1.10f)
+                                    else -> rawPage
+                                }
                                 scope.launch { picoPageAnim.snapTo(nextPage) }
                                 continue
                             }
@@ -1868,11 +1875,11 @@ fun DualFormCameraHost(
                     .height(picoBodyHeightDp)
                     .align(Alignment.BottomCenter),
             ) {
-                // 顶部居中极简「相机 | 相册」双模式切换胶囊（与顶部金属拖拽条留出清晰呼吸间距，点击或左右滑均可切换）
+                // 顶部居中极简「相机 | 相册」双模式切换胶囊（单一底层滑块按 activePage 连续跟手位移，零渐隐切换）
                 val activePage = picoPageAnim.value.coerceIn(0f, 1f)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                val tabWidthDp = 48.dp
+                val tabGapDp = 2.dp
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 26.dp)
@@ -1890,67 +1897,83 @@ fun DualFormCameraHost(
                         .padding(2.dp),
                 ) {
                     val isCameraSelected = activePage < 0.5f
+                    val selectedInk = Color(0xFF231613)
+                    val unselectedInk = Color(0xFFFFE5D8).copy(alpha = 0.82f)
+                    // 单一底层滑块：严格随 activePage 连续跟手位移
                     Box(
-                        contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .width(tabWidthDp)
                             .height(24.dp)
+                            .graphicsLayer {
+                                translationX = activePage * (tabWidthDp + tabGapDp).toPx()
+                            }
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isCameraSelected) Color(0xFFFFF4EC) else Color.Transparent)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                enabled = isPicoInteractive,
-                                onClick = {
-                                    if (!isCameraSelected) {
-                                        tactile.haptic(HapticCue.TICK)
-                                        scope.launch {
-                                            picoPageAnim.animateTo(
-                                                0f,
-                                                spring(dampingRatio = 0.84f, stiffness = 360f),
-                                            )
-                                        }
-                                    }
-                                },
-                            )
-                            .padding(horizontal = 12.dp),
+                            .background(Color(0xFFFFF4EC)),
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(tabGapDp),
                     ) {
-                        Text(
-                            text = "相机",
-                            color = if (isCameraSelected) Color(0xFF231613) else Color(0xFFFFE5D8).copy(alpha = 0.82f),
-                            fontSize = 11.5.sp,
-                            fontWeight = if (isCameraSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        )
-                    }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .height(24.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (!isCameraSelected) Color(0xFFFFF4EC) else Color.Transparent)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                enabled = isPicoInteractive,
-                                onClick = {
-                                    if (isCameraSelected) {
-                                        tactile.haptic(HapticCue.TICK)
-                                        scope.launch {
-                                            picoPageAnim.animateTo(
-                                                1f,
-                                                spring(dampingRatio = 0.84f, stiffness = 360f),
-                                            )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .width(tabWidthDp)
+                                .height(24.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    enabled = isPicoInteractive,
+                                    onClick = {
+                                        if (!isCameraSelected) {
+                                            tactile.haptic(HapticCue.TICK)
+                                            scope.launch {
+                                                picoPageAnim.animateTo(
+                                                    0f,
+                                                    spring(dampingRatio = 0.82f, stiffness = 340f),
+                                                )
+                                            }
                                         }
-                                    }
-                                },
+                                    },
+                                ),
+                        ) {
+                            Text(
+                                text = "相机",
+                                color = lerpColor(selectedInk, unselectedInk, activePage),
+                                fontSize = 11.5.sp,
+                                fontWeight = if (isCameraSelected) FontWeight.SemiBold else FontWeight.Medium,
                             )
-                            .padding(horizontal = 12.dp),
-                    ) {
-                        Text(
-                            text = "相册",
-                            color = if (!isCameraSelected) Color(0xFF231613) else Color(0xFFFFE5D8).copy(alpha = 0.82f),
-                            fontSize = 11.5.sp,
-                            fontWeight = if (!isCameraSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .width(tabWidthDp)
+                                .height(24.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    enabled = isPicoInteractive,
+                                    onClick = {
+                                        if (isCameraSelected) {
+                                            tactile.haptic(HapticCue.TICK)
+                                            scope.launch {
+                                                picoPageAnim.animateTo(
+                                                    1f,
+                                                    spring(dampingRatio = 0.82f, stiffness = 340f),
+                                                )
+                                            }
+                                        }
+                                    },
+                                ),
+                        ) {
+                            Text(
+                                text = "相册",
+                                color = lerpColor(unselectedInk, selectedInk, activePage),
+                                fontSize = 11.5.sp,
+                                fontWeight = if (!isCameraSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            )
+                        }
                     }
                 }
 
@@ -1976,7 +1999,7 @@ fun DualFormCameraHost(
                             val s = DualFormMorphChoreography.picoControlsScale(morphP)
                             scaleX = s
                             scaleY = s
-                            translationX = -picoPageAnim.value.coerceIn(0f, 1f) * screenWPx * (1f - morphP)
+                            translationX = -picoPageAnim.value.coerceIn(-0.10f, 1.10f) * screenWPx * (1f - morphP)
                             translationY = -exitP * 10.dp.toPx()
                             alpha = DualFormMorphChoreography.picoControlsAlpha(morphP) * (1f - picoPageAnim.value.coerceIn(0f, 1f))
                         },
@@ -1999,7 +2022,7 @@ fun DualFormCameraHost(
                                 val s = DualFormMorphChoreography.picoControlsScale(morphP)
                                 scaleX = s
                                 scaleY = s
-                                translationX = -picoPageAnim.value.coerceIn(0f, 1f) * screenWPx * (1f - morphP)
+                                translationX = -picoPageAnim.value.coerceIn(-0.10f, 1.10f) * screenWPx * (1f - morphP)
                                 translationY = -exitP * 10.dp.toPx()
                                 alpha = DualFormMorphChoreography.picoControlsAlpha(morphP) * (1f - picoPageAnim.value.coerceIn(0f, 1f))
                             },
@@ -2024,7 +2047,7 @@ fun DualFormCameraHost(
                             val s = DualFormMorphChoreography.picoControlsScale(morphP)
                             scaleX = s
                             scaleY = s
-                            translationX = -picoPageAnim.value.coerceIn(0f, 1f) * screenWPx * (1f - morphP)
+                            translationX = -picoPageAnim.value.coerceIn(-0.10f, 1.10f) * screenWPx * (1f - morphP)
                             translationY = -exitP * 8.dp.toPx()
                             alpha = DualFormMorphChoreography.picoControlsAlpha(morphP)
                         }
@@ -2177,9 +2200,10 @@ fun DualFormCameraHost(
                         .height(picoShutterDiameterDp)
                         .graphicsLayer {
                             val morphP = proExpandAnim.value.coerceIn(0f, 1f)
-                            val pageP = picoPageAnim.value.coerceIn(0f, 1f)
+                            val pageP = picoPageAnim.value.coerceIn(-0.10f, 1.10f)
+                            val pageAlphaP = picoPageAnim.value.coerceIn(0f, 1f)
                             translationX = -pageP * screenWPx * (1f - morphP)
-                            alpha = (1f - pageP * (1f - morphP)).coerceIn(0f, 1f)
+                            alpha = (1f - pageAlphaP * (1f - morphP)).coerceIn(0f, 1f)
                         },
                 ) {
                     PicoOliveFlashButton(
@@ -2260,7 +2284,7 @@ fun DualFormCameraHost(
                                 bottom = navBarBottomDp + 10.dp,
                             )
                             .graphicsLayer {
-                                val pageP = picoPageAnim.value.coerceIn(0f, 1f)
+                                val pageP = picoPageAnim.value.coerceIn(-0.10f, 1.10f)
                                 val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                                 translationX = (1f - pageP) * screenWPx
                                 alpha = (1f - morphP * 4f).coerceIn(0f, 1f)
@@ -2884,7 +2908,7 @@ fun DualFormCameraHost(
                 .graphicsLayer {
                     val vfP = DualFormMorphChoreography.viewfinderMorphProgress(proExpandAnim.value)
                     val centerY = CameraMotionTokens.lerp(viewfinderCenterYStartPx, viewfinderCenterYEndPx, vfP)
-                    translationX = -picoPageAnim.value.coerceIn(0f, 1f) * screenWPx * (1f - vfP)
+                    translationX = -picoPageAnim.value.coerceIn(-0.10f, 1.10f) * screenWPx * (1f - vfP)
                     translationY = centerY - size.height * 0.5f
                 },
         ) {
@@ -4087,7 +4111,8 @@ fun DualFormCameraHost(
                 .graphicsLayer {
                     val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                     val moveP = CameraMotionTokens.shutterMorphProgress(morphP)
-                    val pageP = picoPageAnim.value.coerceIn(0f, 1f)
+                    val pageP = picoPageAnim.value.coerceIn(-0.10f, 1.10f)
+                    val pageAlphaP = picoPageAnim.value.coerceIn(0f, 1f)
 
                     val centerY = CameraMotionTokens.lerp(picoShutterCenterYPx, proShutterCenterYPx, moveP)
                     translationX = -pageP * screenWPx * (1f - morphP)
@@ -4096,7 +4121,7 @@ fun DualFormCameraHost(
                     val targetScale = CameraMotionTokens.lerp(picoBaseScale, 1f, moveP)
                     scaleX = targetScale
                     scaleY = targetScale
-                    alpha = (1f - pageP * (1f - morphP)).coerceIn(0f, 1f)
+                    alpha = (1f - pageAlphaP * (1f - morphP)).coerceIn(0f, 1f)
                 }
                 .semantics(mergeDescendants = true) {
                     role = Role.Button
