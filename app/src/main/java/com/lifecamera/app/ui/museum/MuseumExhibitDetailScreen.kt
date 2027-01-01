@@ -19,6 +19,7 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -42,6 +43,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1033,6 +1035,18 @@ fun MuseumExhibitDetailScreen(
         timestampMillis = activeRecord.timestampMillis,
         isFlippedToBack = isShowingBackFace,
     )
+    // 背面手写编辑态软键盘上抬弹簧衔接：仅在背面编辑态激活且存在软键盘高度时克制上移（96.dp 封顶以免顶栏被裁切），
+    // 以 State<Dp> 形式延迟至背面明信片容器 graphicsLayer { translationY } 阶段读取（60fps 零重组）
+    val imeBottomDp = with(density) { WindowInsets.ime.getBottom(this).toDp() }
+    val backEditImeLiftDpState = animateDpAsState(
+        targetValue = if (isShowingBackFace && isBackEditing && imeBottomDp > 0.dp) {
+            (imeBottomDp * 0.35f).coerceAtMost(96.dp)
+        } else {
+            0.dp
+        },
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 380f),
+        label = "backEditImeLiftDp",
+    )
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val screenW = maxWidth
@@ -1502,7 +1516,7 @@ fun MuseumExhibitDetailScreen(
                             }
                             val shadowAlpha = if (isSlotHandedOff) 0f else (p * (1f - flipEdgeShadeAlpha * 0.5f)).coerceIn(0f, 1f)
                             translationX = animatedTx
-                            translationY = animatedTy
+                            translationY = animatedTy - backEditImeLiftDpState.value.toPx()
                             val s = animatedScale * flipRenderState.liftScale
                             // 阴影画布 256×360 内卡片投影区为 172×250，按对应外扩比对齐卡缘并自然羽化外溢
                             scaleX = s * 1.48f
@@ -1594,6 +1608,7 @@ fun MuseumExhibitDetailScreen(
                             .fillMaxSize()
                             .graphicsLayer {
                                 rotationY = 180f
+                                translationY = -backEditImeLiftDpState.value.toPx()
                             },
                     ) {
                         PostcardRackVintageBackCard(
@@ -2615,6 +2630,22 @@ private fun ShareCardPreviewOverlay(
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
                     label = "sharePreviewSavePressScale",
                 )
+                val saveSuccessBounceScale = remember { Animatable(1f) }
+                LaunchedEffect(isSavedSuccess) {
+                    if (isSavedSuccess) {
+                        saveSuccessBounceScale.snapTo(1f)
+                        saveSuccessBounceScale.animateTo(
+                            targetValue = 1.03f,
+                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 540f),
+                        )
+                        saveSuccessBounceScale.animateTo(
+                            targetValue = 1f,
+                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 540f),
+                        )
+                    } else {
+                        saveSuccessBounceScale.snapTo(1f)
+                    }
+                }
                 val savePillBgColor by animateColorAsState(
                     targetValue = if (isSavedSuccess) Color(0xFFE7EFE4) else Color(0xFFF6EFE4),
                     animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
@@ -2642,8 +2673,9 @@ private fun ShareCardPreviewOverlay(
                         .weight(1f)
                         .height(46.dp)
                         .graphicsLayer {
-                            scaleX = savePressScale
-                            scaleY = savePressScale
+                            val combinedScale = savePressScale * saveSuccessBounceScale.value
+                            scaleX = combinedScale
+                            scaleY = combinedScale
                             alpha = if (isSaving) 0.72f else 1f
                         }
                         .shadow(

@@ -343,7 +343,7 @@ internal fun PicoEmbeddedAlbumPage(
                                 interactionSource = clearInteractionSource,
                                 indication = null,
                             ) {
-                                tactile.haptic(HapticCue.TICK)
+                                tactile.haptic(HapticCue.CLICK)
                                 selectedUris.clear()
                             },
                     ) {
