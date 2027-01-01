@@ -53,7 +53,8 @@ class Round6PhysicsAndTactileContractTest {
             detailSrc.contains("0.94f") &&
                 detailSrc.contains("dampingRatio = 0.68f, stiffness = 580f") &&
                 detailSrc.contains("animateColorAsState(") &&
-                detailSrc.contains("rotationZ = reelAngleDeg"),
+                (detailSrc.contains("rotationZ = reelAngleDeg") ||
+                    detailSrc.contains("rotationZ = computeFrontMiniVinylRotationDeg(reelAngleDeg)")),
         )
         assertTrue(
             "详情页顶栏分享与更多圆钮必须接入 0.92f 按压弹簧与按下 HapticCue.TICK",
