@@ -4,10 +4,13 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
+import com.lifecamera.app.data.PhotoExifSnapshot
 import com.lifecamera.app.ui.museum.MuseumFrameStyle
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -297,6 +300,153 @@ class EditorialShareCardRendererTest {
         } finally {
             if (!sourcePhoto.isRecycled) sourcePhoto.recycle()
             EditorialShareCardRenderer.clearMemoryCache()
+        }
+    }
+
+    @Test
+    fun renderDoubleSidedEditorialBitmapAdaptsLeicaFrameWhenStoryIsEmptyWithoutOverlap() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val sourcePhoto = Bitmap.createBitmap(480, 640, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb(42, 92, 138)) // 深海蓝照片便于区分暖棉纸底色
+        }
+        val ts = 1_767_139_200_000L
+
+        val withStoryMetrics = EditorialShareCardRenderer.resolveDoubleSidedCardVerticalMetrics("傍晚的海风吹过防波堤。")
+        val storylessMetrics = EditorialShareCardRenderer.resolveDoubleSidedCardVerticalMetrics("   ")
+        val nullStoryMetrics = EditorialShareCardRenderer.resolveDoubleSidedCardVerticalMetrics(null)
+
+        assertFalse(withStoryMetrics.isStoryless)
+        assertTrue(storylessMetrics.isStoryless)
+        assertTrue(nullStoryMetrics.isStoryless)
+        assertEquals(908f, withStoryMetrics.cardBottomY, 0.01f)
+        assertEquals(1120f, storylessMetrics.cardBottomY, 0.01f)
+        assertEquals(1120f, nullStoryMetrics.cardBottomY, 0.01f)
+
+        // 验证无故事「徕卡画幅」所有纵向区域严格递增且互不重叠、不裁切
+        assertTrue(storylessMetrics.cardBottomY < storylessMetrics.exifBaselineY)
+        assertTrue(storylessMetrics.exifBaselineY < storylessMetrics.dividerY)
+        assertTrue(storylessMetrics.dividerY < storylessMetrics.eyebrowBaselineY)
+        assertTrue(storylessMetrics.eyebrowBaselineY + 12f < storylessMetrics.footerRuleY)
+        assertTrue(storylessMetrics.footerRuleY < storylessMetrics.cassetteStripTopY)
+        assertTrue(storylessMetrics.cassetteStripTopY + 56f <= storylessMetrics.footerBaselineY)
+        assertTrue(storylessMetrics.footerBaselineY < EditorialShareCardRenderer.SHARE_CARD_3X4_HEIGHT_PX)
+
+        try {
+            val storyCard = EditorialShareCardRenderer.renderDoubleSidedEditorialBitmap(
+                context = context,
+                photoBitmap = sourcePhoto,
+                story = "傍晚的海风吹过防波堤。",
+                location = "青岛 · 八大关",
+                timestampMillis = ts,
+                hasVoiceMemo = true,
+                voiceDurationMs = 14_000L,
+                style = ShareCardStyle.WARM_COTTON,
+                cardIndex = 1,
+            )
+            val storylessCard = EditorialShareCardRenderer.renderDoubleSidedEditorialBitmap(
+                context = context,
+                photoBitmap = sourcePhoto,
+                story = null,
+                location = "青岛 · 八大关",
+                timestampMillis = ts,
+                hasVoiceMemo = true,
+                voiceDurationMs = 14_000L,
+                style = ShareCardStyle.WARM_COTTON,
+                cardIndex = 1,
+            )
+            assertEquals(1080, storyCard.width)
+            assertEquals(1440, storyCard.height)
+            assertEquals(1080, storylessCard.width)
+            assertEquals(1440, storylessCard.height)
+
+            // 在 y = 1020px 处：有故事版式已处于底部纸面编辑区（高红暖纸），无故事版式仍处于深蓝照片画幅内
+            val storyPixel = storyCard.getPixel(540, 1020)
+            val storylessPixel = storylessCard.getPixel(540, 1020)
+            assertTrue(
+                "无故事徕卡画幅在 y=1020 处应仍为照片区域（蓝色通道显著高于红色通道）",
+                Color.blue(storylessPixel) > Color.red(storylessPixel) + 40,
+            )
+            assertTrue(
+                "有故事版式在 y=1020 处应为暖棉纸编辑区（红色通道高于蓝色通道）",
+                Color.red(storyPixel) >= Color.blue(storyPixel),
+            )
+            storyCard.recycle()
+            storylessCard.recycle()
+        } finally {
+            if (!sourcePhoto.isRecycled) sourcePhoto.recycle()
+        }
+    }
+
+    @Test
+    fun renderDoubleSidedEditorialBitmapRendersDarkroomExifBadgeOnlyWhenOpticalExifPresent() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val sourcePhoto = createSamplePhotoBitmap()
+        val ts = 1_767_139_200_000L
+
+        val validExif = PhotoExifSnapshot(
+            focalLengthMm = "35mm",
+            aperture = "f/1.8",
+            shutterSpeed = "1/250s",
+            iso = "ISO 100",
+        )
+        assertEquals(
+            "35mm · f/1.8 · 1/250s · ISO 100",
+            EditorialShareCardRenderer.formatDarkroomExifBadge(validExif),
+        )
+        assertNull(
+            "无光学参数仅分辨率时应优雅省略 EXIF 微标",
+            EditorialShareCardRenderer.formatDarkroomExifBadge(PhotoExifSnapshot(resolution = "3024 × 4032")),
+        )
+        assertNull(
+            "未传入 EXIF 时应优雅省略微标",
+            EditorialShareCardRenderer.formatDarkroomExifBadge(null),
+        )
+
+        try {
+            val darkWithExif = EditorialShareCardRenderer.renderDoubleSidedEditorialBitmap(
+                context = context,
+                photoBitmap = sourcePhoto,
+                story = "傍晚的海风吹过防波堤。",
+                location = "青岛 · 八大关",
+                timestampMillis = ts,
+                hasVoiceMemo = true,
+                voiceDurationMs = 14_000L,
+                exifSnapshot = validExif,
+                style = ShareCardStyle.DARKROOM_VINYL,
+                cardIndex = 1,
+            )
+            val darkWithoutExif = EditorialShareCardRenderer.renderDoubleSidedEditorialBitmap(
+                context = context,
+                photoBitmap = sourcePhoto,
+                story = "傍晚的海风吹过防波堤。",
+                location = "青岛 · 八大关",
+                timestampMillis = ts,
+                hasVoiceMemo = true,
+                voiceDurationMs = 14_000L,
+                exifSnapshot = null,
+                style = ShareCardStyle.DARKROOM_VINYL,
+                cardIndex = 1,
+            )
+
+            // 检查照片底边（908）与分割线（958）之间的居中区域：有 EXIF 时应绘制暖香槟金文字像素
+            var warmGoldPixelDeltaCount = 0
+            for (y in 922..950) {
+                for (x in 300..780) {
+                    val pWith = darkWithExif.getPixel(x, y)
+                    val pWithout = darkWithoutExif.getPixel(x, y)
+                    if (Color.red(pWith) - Color.red(pWithout) > 25) {
+                        warmGoldPixelDeltaCount++
+                    }
+                }
+            }
+            assertTrue(
+                "暗房黑胶模式传入真实 EXIF 时应在照片底边与分割线之间绘制暖香槟金微标像素（实际差异像素=$warmGoldPixelDeltaCount）",
+                warmGoldPixelDeltaCount > 60,
+            )
+            darkWithExif.recycle()
+            darkWithoutExif.recycle()
+        } finally {
+            if (!sourcePhoto.isRecycled) sourcePhoto.recycle()
         }
     }
 }

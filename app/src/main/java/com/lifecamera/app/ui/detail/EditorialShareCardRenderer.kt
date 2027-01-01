@@ -21,6 +21,7 @@ import android.text.TextUtils
 import androidx.core.content.res.ResourcesCompat
 import androidx.exifinterface.media.ExifInterface
 import com.lifecamera.app.R
+import com.lifecamera.app.data.PhotoExifContract
 import com.lifecamera.app.data.PhotoExifSnapshot
 import com.lifecamera.app.data.PhotoExportContract
 import com.lifecamera.app.data.PhotoPersistenceContract
@@ -59,6 +60,81 @@ object EditorialShareCardRenderer {
     /** 小红书 3:4 暖棉纸双面编辑感晒图卡标准输出尺寸（1080 × 1440）。 */
     const val SHARE_CARD_3X4_WIDTH_PX: Int = 1080
     const val SHARE_CARD_3X4_HEIGHT_PX: Int = 1440
+
+    /** 有故事文本时的胶片照片卡下沿（px）。 */
+    internal const val STORY_CARD_BOTTOM_Y: Float = 908f
+
+    /** 无故事照片自适应「徕卡画幅」时的胶片照片卡下沿（px）。 */
+    internal const val STORYLESS_LEICA_CARD_BOTTOM_Y: Float = 1120f
+
+    /** 3:4 双面晒图卡纵向排版几何快照（纯数值模型，供渲染与单测共用验证无重叠）。 */
+    internal data class DoubleSidedCardVerticalMetrics(
+        val isStoryless: Boolean,
+        val cardTopY: Float,
+        val cardBottomY: Float,
+        val exifBaselineY: Float,
+        val dividerY: Float,
+        val eyebrowBaselineY: Float,
+        val footerRuleY: Float,
+        val cassetteStripTopY: Float,
+        val footerBaselineY: Float,
+    )
+
+    /**
+     * 依据是否存在有效故事文本解析 3:4 双面晒图卡纵向坐标：
+     * - 有故事时保持原版 `cardBottom = 908f`、`dividerY = 958f`、`eyebrowBaselineY = 1004f` 优雅刊物比例；
+     * - 无故事（`story.isNullOrBlank()` 或净化后为空）时，顺延照片画幅下沿至 `cardBottom = 1120f`，
+     *   保持四周留白、EXIF 微标、日期/地点、`NO.%02d`、`SIDE A` 卡带条与 `— 像诉` 落款互不重叠且不裁切。
+     */
+    internal fun resolveDoubleSidedCardVerticalMetrics(story: String?): DoubleSidedCardVerticalMetrics {
+        val cleanStory = EditorialShareCardContract.sanitizeShareCardTitle(story)
+        val isStoryless = story.isNullOrBlank() || cleanStory.isEmpty()
+        val cardTopY = 74f
+        val cardBottomY = if (isStoryless) STORYLESS_LEICA_CARD_BOTTOM_Y else STORY_CARD_BOTTOM_Y
+        val exifBaselineY = cardBottomY + 36f
+        val dividerY = cardBottomY + 50f
+        val eyebrowBaselineY = dividerY + 46f
+        val footerBaselineY = 1358f
+        val footerRuleY = footerBaselineY - 82f
+        val cassetteStripTopY = footerBaselineY - 58f
+        return DoubleSidedCardVerticalMetrics(
+            isStoryless = isStoryless,
+            cardTopY = cardTopY,
+            cardBottomY = cardBottomY,
+            exifBaselineY = exifBaselineY,
+            dividerY = dividerY,
+            eyebrowBaselineY = eyebrowBaselineY,
+            footerRuleY = footerRuleY,
+            cassetteStripTopY = cassetteStripTopY,
+            footerBaselineY = footerBaselineY,
+        )
+    }
+
+    /**
+     * 格式化暗房黑胶风格「EXIF 摄影志微标」单行光学参数摘要（如 `35mm · f/1.8 · 1/250s · ISO 100`）：
+     * - 仅收录真实清洗后的光学参数（焦段、光圈、快门、ISO），绝不回退分辨率、绝不伪造占位；
+     * - 无任何有效拍摄参数时返回 `null` 优雅省略。
+     */
+    fun formatDarkroomExifBadge(exifSnapshot: PhotoExifSnapshot?): String? {
+        if (exifSnapshot == null) return null
+        val focal = PhotoExifContract.sanitizeColophonFocalLength(exifSnapshot.focalLengthMm)
+        val parts = listOfNotNull(
+            focal,
+            sanitizeDarkroomExifToken(exifSnapshot.aperture),
+            sanitizeDarkroomExifToken(exifSnapshot.shutterSpeed),
+            sanitizeDarkroomExifToken(exifSnapshot.iso),
+        )
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(PhotoExifContract.SUMMARY_SEPARATOR)
+    }
+
+    private fun sanitizeDarkroomExifToken(raw: String?): String? {
+        val cleaned = raw?.trim()?.trim('·')?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val lower = cleaned.lowercase(java.util.Locale.US)
+        if (lower == "null" || lower == "none" || lower == "unknown" || lower.contains("nan") || lower.contains("infinity")) {
+            return null
+        }
+        return cleaned
+    }
 
     /** 3:4 晒图卡内存缓存上限（保留最近 4 张，兼顾秒开体验与低内存占用）。 */
     internal const val MAX_MEMORY_CACHE_ENTRIES: Int = 4
@@ -237,7 +313,7 @@ object EditorialShareCardRenderer {
 
                 // 2. 按照片内窗目标尺寸执行精确 2 次幂降采样解码并旋正（防 OOM）
                 val reqPhotoW = 920
-                val reqPhotoH = 780
+                val reqPhotoH = if (title.isNullOrBlank()) 1020 else 780
                 val sampleSize = EditorialShareCardContract.computeInSampleSize(
                     srcWidthPx = uprightW,
                     srcHeightPx = uprightH,
@@ -252,6 +328,10 @@ object EditorialShareCardRenderer {
                     orientation = orientation,
                 ) ?: return@runSuspendCatching null
 
+                // 若调用方尚未注入 EXIF 快照，直接从本地原图读取真实拍摄参数（零占位伪造）
+                val resolvedExifSnapshot = exifSnapshot
+                    ?: PhotoStorage.readPhotoExifSnapshot(sourceFile.absolutePath)
+
                 // 3. 离屏渲染 3:4（1080×1440）双面编辑感晒图卡，渲染完成后立即回收中间解码原图
                 val cardBitmap = try {
                     renderDoubleSidedEditorialBitmap(
@@ -262,7 +342,7 @@ object EditorialShareCardRenderer {
                         timestampMillis = timestampMillis,
                         hasVoiceMemo = hasVoiceMemo,
                         voiceDurationMs = voiceDurationMs,
-                        exifSnapshot = exifSnapshot,
+                        exifSnapshot = resolvedExifSnapshot,
                         style = style,
                         cardIndex = cardIndex,
                     )
@@ -445,11 +525,12 @@ object EditorialShareCardRenderer {
         }
         canvas.drawRect(0f, 0f, w, h, warmGlowPaint)
 
-        // 2. 上半部：带细白边与柔和接触影的胶片正面照片卡
+        // 2. 上半部：带细白边与柔和接触影的胶片正面照片卡（无故事时顺延至 1120f 呈现自适应「徕卡画幅」）
+        val verticalMetrics = resolveDoubleSidedCardVerticalMetrics(story)
         val cardLeft = 72f
-        val cardTop = 74f
+        val cardTop = verticalMetrics.cardTopY
         val cardRight = w - 72f
-        val cardBottom = 908f
+        val cardBottom = verticalMetrics.cardBottomY
         val printCardRect = RectF(cardLeft, cardTop, cardRight, cardBottom)
 
         // 柔和接触影（双层微偏移投影）
@@ -543,8 +624,30 @@ object EditorialShareCardRenderer {
         val serifTypeface = loadTypefaceOrFallback(context, R.font.lxgw_wenkai, Typeface.SERIF)
         val monoTypeface = loadTypefaceOrFallback(context, R.font.jetbrains_mono, Typeface.MONOSPACE)
 
+        // 2B. 暗房黑胶风格专属「EXIF 摄影志微标」：仅当包含真实拍摄参数时在照片底边与分割线间克制呈现
+        if (isDarkroom) {
+            val darkroomExifBadge = formatDarkroomExifBadge(exifSnapshot)
+            if (!darkroomExifBadge.isNullOrBlank()) {
+                val exifBadgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                    color = Color.argb(212, 0xD4, 0xB8, 0x8C)
+                    textSize = 20f
+                    typeface = monoTypeface
+                    fontFeatureSettings = "tnum"
+                    letterSpacing = 0.08f
+                    textAlign = Paint.Align.CENTER
+                }
+                val ellipsizedExif = TextUtils.ellipsize(
+                    darkroomExifBadge,
+                    exifBadgePaint,
+                    editorialWidth,
+                    TextUtils.TruncateAt.END,
+                ).toString()
+                canvas.drawText(ellipsizedExif, w * 0.5f, verticalMetrics.exifBaselineY, exifBadgePaint)
+            }
+        }
+
         // 极细建筑分割线（照片白框下方留白 +6px / +2.dp 舒展视觉呼吸）
-        val dividerY = 958f
+        val dividerY = verticalMetrics.dividerY
         val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (isDarkroom) Color.parseColor("#4A3E33") else Color.parseColor("#D9CCBC")
             strokeWidth = 1.5f
@@ -563,7 +666,7 @@ object EditorialShareCardRenderer {
         ).joinToString(" · ")
         val indexLabel = formatPostcardIndexNumber(cardIndex)
 
-        var cursorY = 1004f
+        var cursorY = verticalMetrics.eyebrowBaselineY
         val indexPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = if (isDarkroom) Color.parseColor("#9E8A72") else Color.parseColor("#9A8A78")
             textSize = 22f

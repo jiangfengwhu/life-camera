@@ -16,6 +16,7 @@ PAGE_LABELS = {
     "04_detail_back_edit.png": "04 · 明信片背面编辑态（深炭墨完成胶囊 & 手写高亮）",
     "05_pico_album.png": "05 · Pico 嵌入式奶白暖调相册（柔化降噪 & 一键清空）",
     "06_share_card_preview.png": "06 · 3:4 双面明信片晒图成片预览（保存相册 & 分享好友）",
+    "07_share_card_darkroom.png": "07 · 3:4 暗房黑胶晒图预览（暖金倒角 & EXIF 摄影志微标）",
 }
 
 BG_COLOR = (244, 237, 226)        # 暖米纸底色
@@ -188,7 +189,7 @@ def main() -> None:
     parser.add_argument("--before", required=True, type=Path, help="修改前截图目录")
     parser.add_argument("--after", required=True, type=Path, help="修改后截图目录")
     parser.add_argument("--out", required=True, type=Path, help="对比图输出目录")
-    parser.add_argument("--round", default="Round 12/100", help="轮次标头文案")
+    parser.add_argument("--round", default="Round 20/100", help="轮次标头文案")
     args = parser.parse_args()
 
     args.out.mkdir(parents=True, exist_ok=True)

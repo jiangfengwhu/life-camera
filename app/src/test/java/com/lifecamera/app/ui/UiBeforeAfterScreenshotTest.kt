@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.exifinterface.media.ExifInterface
 import androidx.test.core.app.ApplicationProvider
 import coil.Coil
 import coil.ImageLoader
@@ -32,6 +33,7 @@ import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
 import com.lifecamera.app.ui.album.DarkroomMediaAccessState
 import com.lifecamera.app.ui.camera.PicoAlbumPreviewOverride
 import com.lifecamera.app.ui.camera.PicoEmbeddedAlbumPage
+import com.lifecamera.app.ui.detail.EditorialShareCardRenderer
 import com.lifecamera.app.ui.museum.MuseumExhibitDetailScreen
 import com.lifecamera.app.ui.museum.MuseumFrameStyle
 import com.lifecamera.app.ui.museum.MuseumGalleryScreen
@@ -94,6 +96,7 @@ class UiBeforeAfterScreenshotTest {
         Coil.setImageLoader(syncImageLoader)
 
         tactile = TactileEngine(appContext)
+        EditorialShareCardRenderer.clearMemoryCache()
         PostcardRackSharedState.rackYawDegrees = 0f
         PostcardRackSharedState.rackScrollOffsetPx = 0f
         PostcardRackSharedState.clearPullOut()
@@ -279,6 +282,44 @@ class UiBeforeAfterScreenshotTest {
         exportRootPng("06_share_card_preview.png")
     }
 
+    @Test
+    fun capture_07_share_card_darkroom() {
+        val instantPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(0f)
+        val voicedRecord = sampleMemories.first()
+        composeRule.setContent {
+            LifeCameraTheme {
+                MuseumExhibitDetailScreen(
+                    record = voicedRecord,
+                    exhibitNumber = 1,
+                    records = sampleMemories,
+                    totalExhibitCount = sampleMemories.size,
+                    frameStyle = MuseumFrameStyle.WALNUT,
+                    tactile = tactile,
+                    onSaveRecord = {},
+                    onDeleteRecord = {},
+                    onNavigateExhibit = {},
+                    onBack = {},
+                    motionPolicy = instantPolicy,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("分享明信片").performClick()
+        composeRule.waitUntil(timeoutMillis = 8_000L) {
+            composeRule
+                .onAllNodesWithContentDescription("3:4 双面明信片晒图成片预览")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("切换晒图风格：暗房黑胶").performClick()
+        composeRule.waitUntil(timeoutMillis = 8_000L) {
+            EditorialShareCardRenderer.memoryCacheSize() >= 2
+        }
+        composeRule.waitForIdle()
+        exportRootPng("07_share_card_darkroom.png")
+    }
+
     private fun exportRootPng(fileName: String) {
         val androidRule = composeRule as? AndroidComposeTestRule<*, *>
         val bitmap: Bitmap = if (androidRule != null) {
@@ -339,6 +380,17 @@ class UiBeforeAfterScreenshotTest {
             val id = "sample_postcard_${idx + 1}"
             val photoFile = File(fixtureDir, "$id.jpg")
             writeScenicPhotoFixture(photoFile, topColor, midColor, botColor, idx)
+            if (idx == 0) {
+                // 为暗房黑胶晒图预览样例写入真实感光学 EXIF 参数（35mm · f/1.8 · 1/250s · ISO 100）
+                runCatching {
+                    val exif = ExifInterface(photoFile.absolutePath)
+                    exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, "35")
+                    exif.setAttribute(ExifInterface.TAG_F_NUMBER, "1.8")
+                    exif.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, "0.004")
+                    exif.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, "100")
+                    exif.saveAttributes()
+                }
+            }
 
             // 第 1 张与第 3 张配置真实留声文件与 voiceMemoPath，展示有声记忆标识与详情点播胶囊
             val hasVoice = idx == 0 || idx == 2
