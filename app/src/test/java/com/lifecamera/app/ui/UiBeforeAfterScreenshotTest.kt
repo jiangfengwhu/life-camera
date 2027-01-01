@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -243,6 +244,39 @@ class UiBeforeAfterScreenshotTest {
         }
         composeRule.waitForIdle()
         exportRootPng("05_pico_album.png")
+    }
+
+    @Test
+    fun capture_06_share_card_preview() {
+        val instantPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(0f)
+        val voicedRecord = sampleMemories.first()
+        composeRule.setContent {
+            LifeCameraTheme {
+                MuseumExhibitDetailScreen(
+                    record = voicedRecord,
+                    exhibitNumber = 1,
+                    records = sampleMemories,
+                    totalExhibitCount = sampleMemories.size,
+                    frameStyle = MuseumFrameStyle.WALNUT,
+                    tactile = tactile,
+                    onSaveRecord = {},
+                    onDeleteRecord = {},
+                    onNavigateExhibit = {},
+                    onBack = {},
+                    motionPolicy = instantPolicy,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("分享明信片").performClick()
+        composeRule.waitUntil(timeoutMillis = 8_000L) {
+            composeRule
+                .onAllNodesWithContentDescription("3:4 双面明信片晒图成片预览")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.waitForIdle()
+        exportRootPng("06_share_card_preview.png")
     }
 
     private fun exportRootPng(fileName: String) {

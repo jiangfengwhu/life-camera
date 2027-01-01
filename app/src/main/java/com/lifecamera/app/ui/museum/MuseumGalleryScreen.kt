@@ -16,6 +16,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -110,6 +111,43 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+
+/**
+ * 首页一次性「翻面留声」微引导持久化标记：
+ * 用户任意一次点击明信片或翻至明信片背面后永久写入，永不重复打扰。
+ */
+internal object PostcardFlipGuidePrefs {
+    private const val PREFS_NAME = "xiangsu_postcard_guide"
+    private const val KEY_HAS_FLIPPED_POSTCARD_BACK = "has_flipped_postcard_back"
+
+    fun hasFlippedPostcardBack(context: Context): Boolean {
+        return runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_HAS_FLIPPED_POSTCARD_BACK, false)
+        }.getOrDefault(false)
+    }
+
+    fun markFlippedPostcardBack(context: Context) {
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_HAS_FLIPPED_POSTCARD_BACK, true)
+                .apply()
+        }
+    }
+
+    internal fun resetForTests(context: Context) {
+        runCatching {
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .apply()
+        }
+    }
+}
 
 /**
  * 首页与详情页 1:1 共享的编辑衬线抬头组件（像素级复刻 `docs/书架.mp4` 左对齐层次与比例，跨页零跳动）。
@@ -497,7 +535,7 @@ fun MuseumGalleryScreen(
         }
     }
 
-    // 首页空闲帧静默预热系统相册前 24 张 256px 缩略图进 Coil 内存缓存
+    // 首页空闲帧静默预热系统相册前 24 张 320px 缩略图进 Coil 内存缓存（与 Pico 相册共享稳定缓存键）
     LaunchedEffect(Unit) {
         delay(450L)
         val hasMediaPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -512,14 +550,49 @@ fun MuseumGalleryScreen(
         val recentPhotos = LocalAlbumRepository.loadPhotosPage(context, offset = 0, limit = 24)
         val loader = context.imageLoader
         for (photo in recentPhotos) {
+            val thumbCacheKey = "pico_album_thumb_320_${photo.contentUri}"
             val req = ImageRequest.Builder(context)
                 .data(photo.contentUri)
-                .size(256)
+                .size(320)
                 .precision(Precision.INEXACT)
+                .memoryCacheKey(thumbCacheKey)
+                .diskCacheKey(thumbCacheKey)
                 .crossfade(false)
                 .build()
             loader.enqueue(req)
         }
+    }
+
+    // 一次性「翻面留声」微引导状态：仅在已有照片入架且用户尚未翻面/点开过明信片时轻柔出现约 3.5s 后淡出
+    var hasSeenFlipBackGuide by remember {
+        mutableStateOf(PostcardFlipGuidePrefs.hasFlippedPostcardBack(context))
+    }
+    val flipGuideAlphaAnim = remember { Animatable(0f) }
+    val shouldShowFlipBackGuide = memories.isNotEmpty() &&
+        !hasSeenFlipBackGuide &&
+        pendingDeletion == null &&
+        storageGuardNotice.isNullOrBlank()
+    LaunchedEffect(shouldShowFlipBackGuide, motionPolicy.useInstantDeckSnap) {
+        if (!shouldShowFlipBackGuide) {
+            flipGuideAlphaAnim.snapTo(0f)
+            return@LaunchedEffect
+        }
+        if (motionPolicy.useInstantDeckSnap) {
+            flipGuideAlphaAnim.snapTo(1f)
+            delay(3500L)
+            flipGuideAlphaAnim.snapTo(0f)
+        } else {
+            flipGuideAlphaAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 320),
+            )
+            delay(3500L)
+            flipGuideAlphaAnim.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 480),
+            )
+        }
+        hasSeenFlipBackGuide = true
     }
 
     val latestOnPullUpDragDelta by rememberUpdatedState(onPullUpDragDelta)
@@ -802,6 +875,10 @@ fun MuseumGalleryScreen(
                     if (step > 10f) measuredTierStepPx = step
                 },
                 onSelectPostcard = { record, slotRect ->
+                    if (!hasSeenFlipBackGuide) {
+                        hasSeenFlipBackGuide = true
+                        PostcardFlipGuidePrefs.markFlippedPostcardBack(context)
+                    }
                     tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.72f)
                     PostcardRackSharedState.rackYawDegrees = rackYawAnim.value
                     PostcardRackSharedState.rackScrollOffsetPx = rackScrollAnim.value
@@ -875,6 +952,30 @@ fun MuseumGalleryScreen(
                     text = "轻点或底部上滑拍照，放上第一张回忆",
                     color = Color(0xFF5A4838).copy(alpha = 0.86f),
                     fontSize = 11.sp,
+                )
+            }
+        }
+
+        // 4.5. 有照片入架后的一次性「翻面留声」极简杂志感微提示（约 3.5s 后经 graphicsLayer 透明度轻柔收起）
+        if (shouldShowFlipBackGuide) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = navBarBottomDp + 34.dp, start = 24.dp, end = 24.dp)
+                    .graphicsLayer {
+                        alpha = flipGuideAlphaAnim.value
+                    }
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFFF4ECE0).copy(alpha = 0.78f))
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .zIndex(16f),
+            ) {
+                Text(
+                    text = "轻点明信片，翻到背面写信留声",
+                    color = Color(0xFF4A3A2C).copy(alpha = 0.84f),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Normal,
+                    letterSpacing = 0.6.sp,
                 )
             }
         }

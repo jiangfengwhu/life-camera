@@ -121,4 +121,58 @@ class EditorialShareCardRendererTest {
         assertEquals("SIDE A · 00:14", EditorialShareCardRenderer.formatCassetteShareDuration(14_000L))
         assertEquals("SIDE A · 留声", EditorialShareCardRenderer.formatCassetteShareDuration(0L))
     }
+
+    @Test
+    fun renderOrGetCachedShareCardBitmapReusesMemoryCacheAndInvalidatesOnContentChange() = runBlocking {
+        EditorialShareCardRenderer.clearMemoryCache()
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val srcFile = File(context.cacheDir, "share_card_r12_cache_source.jpg")
+        val sourcePhoto = createSamplePhotoBitmap()
+        try {
+            FileOutputStream(srcFile).use { out ->
+                sourcePhoto.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            }
+        } finally {
+            sourcePhoto.recycle()
+        }
+
+        val first = EditorialShareCardRenderer.renderOrGetCachedShareCardBitmap(
+            context = context,
+            photoPath = srcFile.absolutePath,
+            recordId = "r12_cache_card",
+            title = "落日余晖",
+            timestampMillis = 1_767_139_200_000L,
+            location = "青岛 · 八大关",
+            hasVoiceMemo = true,
+            voiceDurationMs = 14_000L,
+        )
+        val second = EditorialShareCardRenderer.renderOrGetCachedShareCardBitmap(
+            context = context,
+            photoPath = srcFile.absolutePath,
+            recordId = "r12_cache_card",
+            title = "落日余晖",
+            timestampMillis = 1_767_139_200_000L,
+            location = "青岛 · 八大关",
+            hasVoiceMemo = true,
+            voiceDurationMs = 14_000L,
+        )
+        assertNotNull(first)
+        assertTrue("相同参数应直接复用内存缓存中的同一 Bitmap 实例", first === second)
+        assertEquals(1, EditorialShareCardRenderer.memoryCacheSize())
+
+        val updated = EditorialShareCardRenderer.renderOrGetCachedShareCardBitmap(
+            context = context,
+            photoPath = srcFile.absolutePath,
+            recordId = "r12_cache_card",
+            title = "修改后的故事",
+            timestampMillis = 1_767_139_200_000L,
+            location = "青岛 · 八大关",
+            hasVoiceMemo = true,
+            voiceDurationMs = 14_000L,
+        )
+        assertNotNull(updated)
+        assertTrue("故事内容变化后必须自动重新渲染新 Bitmap", updated !== first)
+        assertEquals(2, EditorialShareCardRenderer.memoryCacheSize())
+        EditorialShareCardRenderer.clearMemoryCache()
+    }
 }

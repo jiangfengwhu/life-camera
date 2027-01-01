@@ -14,7 +14,8 @@ PAGE_LABELS = {
     "02_detail_front.png": "02 · 明信片正面详情（声波微胶囊 & 顶栏一键分享）",
     "03_detail_back_readonly.png": "03 · 明信片背面只读态（轻点故事区零摩擦直写）",
     "04_detail_back_edit.png": "04 · 明信片背面编辑态（深炭墨完成胶囊 & 手写高亮）",
-    "05_pico_album.png": "05 · Pico 嵌入式奶白暖调相册（触底渐进分页）",
+    "05_pico_album.png": "05 · Pico 嵌入式奶白暖调相册（柔化降噪 & 一键清空）",
+    "06_share_card_preview.png": "06 · 3:4 双面明信片晒图成片预览（保存相册 & 分享好友）",
 }
 
 BG_COLOR = (244, 237, 226)        # 暖米纸底色
@@ -157,25 +158,55 @@ def build_overview_image(
     return overview
 
 
+def build_missing_before_placeholder(size: Tuple[int, int], file_name: str) -> Image.Image:
+    w, h = size
+    placeholder = Image.new("RGB", (w, h), CARD_BG)
+    draw = ImageDraw.Draw(placeholder)
+    title_font = load_chinese_font(max(18, int(round(w * 0.045))), bold=True)
+    sub_font = load_chinese_font(max(14, int(round(w * 0.032))), bold=False)
+    lines = [
+        "修改前无此页面",
+        "（本轮新增实渲覆盖）",
+        file_name,
+    ]
+    fonts = [title_font, sub_font, sub_font]
+    colors = [INK_PRIMARY, INK_MUTED, INK_MUTED]
+    line_heights = []
+    for line, font in zip(lines, fonts):
+        bbox = draw.textbbox((0, 0), line, font=font)
+        line_heights.append((bbox[2] - bbox[0], bbox[3] - bbox[1], bbox[1]))
+    total_text_h = sum(item[1] for item in line_heights) + 18 * (len(lines) - 1)
+    y = (h - total_text_h) // 2
+    for line, font, color, (tw, th, top_offset) in zip(lines, fonts, colors, line_heights):
+        draw.text(((w - tw) // 2, y - top_offset), line, fill=color, font=font)
+        y += th + 18
+    return placeholder
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="拼接 Compose UI 修改前后并排对比截图")
     parser.add_argument("--before", required=True, type=Path, help="修改前截图目录")
     parser.add_argument("--after", required=True, type=Path, help="修改后截图目录")
     parser.add_argument("--out", required=True, type=Path, help="对比图输出目录")
-    parser.add_argument("--round", default="Round 4/100", help="轮次标头文案")
+    parser.add_argument("--round", default="Round 12/100", help="轮次标头文案")
     args = parser.parse_args()
 
     args.out.mkdir(parents=True, exist_ok=True)
-    before_files = sorted(p.name for p in args.before.glob("*.png"))
+    before_names = {p.name for p in args.before.glob("*.png")}
+    after_names = {p.name for p in args.after.glob("*.png")}
+    all_names = sorted(before_names | after_names)
     pairs: List[Tuple[str, Image.Image, Image.Image]] = []
 
-    for name in before_files:
+    for name in all_names:
         b_path = args.before / name
         a_path = args.after / name
         if not a_path.is_file():
             continue
-        b_img = Image.open(b_path)
         a_img = Image.open(a_path)
+        if b_path.is_file():
+            b_img = Image.open(b_path)
+        else:
+            b_img = build_missing_before_placeholder(a_img.size, name)
         pairs.append((name, b_img, a_img))
 
         stem = Path(name).stem

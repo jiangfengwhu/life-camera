@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.Shader
 import android.os.Build
@@ -72,6 +73,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -341,6 +343,11 @@ fun MuseumExhibitDetailScreen(
     var isStorySaving by remember(activeRecord.id) { mutableStateOf(false) }
     var isExportingToGallery by remember(activeRecord.id) { mutableStateOf(false) }
     var isPreparingShare by remember(activeRecord.id) { mutableStateOf(false) }
+    var isSharePreviewOpen by remember(activeRecord.id) { mutableStateOf(false) }
+    var isSharePreviewLoading by remember(activeRecord.id) { mutableStateOf(false) }
+    var isSavingShareCard by remember(activeRecord.id) { mutableStateOf(false) }
+    var sharePreviewBitmap by remember(activeRecord.id) { mutableStateOf<Bitmap?>(null) }
+    val sharePreviewProgress = remember(activeRecord.id) { Animatable(0f) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
 
     // 新拍/新导入照片详情页自动像素针瀑布显影 -> 自动丝滑回架状态
@@ -620,6 +627,98 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
+    fun dismissShareCardPreview() {
+        if (!isSharePreviewOpen) return
+        scope.launch {
+            if (!motionPolicy.useInstantDeckSnap) {
+                sharePreviewProgress.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(durationMillis = 180),
+                )
+            } else {
+                sharePreviewProgress.snapTo(0f)
+            }
+            isSharePreviewOpen = false
+        }
+    }
+
+    fun openShareCardPreview() {
+        if (isSharePreviewOpen) return
+        autoPutBackCancelled = true
+        isMoreMenuOpen = false
+        if (isBackEditing) exitBackEditingAndSave()
+        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
+        isSharePreviewOpen = true
+        isSharePreviewLoading = true
+        scope.launch {
+            if (motionPolicy.useInstantDeckSnap) {
+                sharePreviewProgress.snapTo(1f)
+            } else {
+                sharePreviewProgress.snapTo(0f)
+                sharePreviewProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 340f),
+                )
+            }
+        }
+        scope.launch {
+            val bitmap = EditorialShareCardRenderer.renderOrGetCachedShareCardBitmap(
+                context = context,
+                photoPath = activeRecord.photoPath,
+                recordId = activeRecord.id,
+                title = storyDraft.ifBlank { null },
+                timestampMillis = activeRecord.timestampMillis,
+                exifSnapshot = exifSnapshot,
+                location = locationDraft.ifBlank { null },
+                hasVoiceMemo = hasVoiceMemo,
+                voiceDurationMs = totalDurationMs,
+            )
+            sharePreviewBitmap = bitmap
+            isSharePreviewLoading = false
+            if (bitmap == null) {
+                showToast("生成晒图预览失败")
+            }
+        }
+    }
+
+    fun saveShareCardToGalleryNow() {
+        if (isSavingShareCard) return
+        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
+        isSavingShareCard = true
+        scope.launch {
+            val cardFile = EditorialShareCardRenderer.renderAndCacheShareCard(
+                context = context,
+                photoPath = activeRecord.photoPath,
+                recordId = activeRecord.id,
+                title = storyDraft.ifBlank { null },
+                timestampMillis = activeRecord.timestampMillis,
+                frameStyle = frameStyle,
+                exifSnapshot = exifSnapshot,
+                location = locationDraft.ifBlank { null },
+                hasVoiceMemo = hasVoiceMemo,
+                voiceDurationMs = totalDurationMs,
+            )
+            if (cardFile == null || !cardFile.exists()) {
+                isSavingShareCard = false
+                showToast("生成晒图卡失败")
+                return@launch
+            }
+            val outcome = PhotoStorage.exportPhotoToSystemGallery(
+                context = context,
+                sourcePath = cardFile.absolutePath,
+                recordId = "${activeRecord.id}_share_card",
+                capturedAtMillis = activeRecord.timestampMillis,
+            )
+            isSavingShareCard = false
+            val msg = when (outcome) {
+                is com.lifecamera.app.data.PhotoExportOutcome.SavedToGallery -> "晒图卡已保存到相册"
+                is com.lifecamera.app.data.PhotoExportOutcome.ShareReady -> "晒图卡已就绪"
+                is com.lifecamera.app.data.PhotoExportOutcome.Failed -> outcome.userMessage
+            }
+            showToast(msg)
+        }
+    }
+
     fun sharePostcardNow() {
         if (isPreparingShare) return
         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
@@ -781,6 +880,7 @@ fun MuseumExhibitDetailScreen(
 
     BackHandler {
         when {
+            isSharePreviewOpen -> dismissShareCardPreview()
             isBackEditing -> exitBackEditingAndSave()
             isJournalEditing -> isJournalEditing = false
             else -> triggerPutBackToRack()
@@ -797,6 +897,7 @@ fun MuseumExhibitDetailScreen(
         if (isShowingBackFace) {
             hasFlippedOnce = true
             hasFlippedPostcardInSession = true
+            PostcardFlipGuidePrefs.markFlippedPostcardBack(context)
         }
         if (isShowingBackFace != lastCrossedBackFace) {
             lastCrossedBackFace = isShowingBackFace
@@ -925,7 +1026,7 @@ fun MuseumExhibitDetailScreen(
                                     role = Role.Button,
                                     onClick = {
                                         autoPutBackCancelled = true
-                                        sharePostcardNow()
+                                        openShareCardPreview()
                                     },
                                 ),
                         ) {
@@ -1020,7 +1121,7 @@ fun MuseumExhibitDetailScreen(
                                     text = { Text("分享明信片", color = Color(0xFF2B221A), fontSize = 13.5.sp) },
                                     onClick = {
                                         isMoreMenuOpen = false
-                                        sharePostcardNow()
+                                        openShareCardPreview()
                                     },
                                 )
                                 DropdownMenuItem(
@@ -1562,6 +1663,26 @@ fun MuseumExhibitDetailScreen(
             }
         }
 
+        // 4.5. 3:4 双面明信片晒图成片预览浮层（暖调磨砂半透幕布 + graphicsLayer 缩放与透明度过渡）
+        if (isSharePreviewOpen) {
+            ShareCardPreviewOverlay(
+                previewBitmap = sharePreviewBitmap,
+                isLoading = isSharePreviewLoading,
+                isSaving = isSavingShareCard,
+                isSharing = isPreparingShare,
+                progressProvider = { sharePreviewProgress.value },
+                statusBarTopDp = statusBarTopDp,
+                navBarBottomDp = navBarBottomDp,
+                tactile = tactile,
+                onDismiss = { dismissShareCardPreview() },
+                onSaveToGallery = { saveShareCardToGalleryNow() },
+                onShareToFriends = { sharePostcardNow() },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(35f),
+            )
+        }
+
         // 5. 轻提示微胶囊
         if (!toastMessage.isNullOrBlank()) {
             Box(
@@ -1861,6 +1982,263 @@ private fun formatFrontVoiceCapsuleDuration(durationMs: Long): String {
     val mins = totalSec / 60L
     val secs = totalSec % 60L
     return "$mins:${secs.toString().padStart(2, '0')}"
+}
+
+/**
+ * 3:4 双面编辑感明信片晒图成片预览浮层：
+ * - 克制的暖调磨砂半透幕布 + 右上角收起圆钮（点击空白区或返回键亦可优雅收起）；
+ * - 居中以 3:4 比例展示异步渲染好的双面编辑感晒图卡（配轻暖棕悬空影）；
+ * - 下方提供「保存晒图卡」与「分享给好友」两枚实体感胶囊按钮；
+ * - 全部入场/退场与按压过渡仅由 `graphicsLayer` 驱动。
+ */
+@Composable
+private fun ShareCardPreviewOverlay(
+    previewBitmap: Bitmap?,
+    isLoading: Boolean,
+    isSaving: Boolean,
+    isSharing: Boolean,
+    progressProvider: () -> Float,
+    statusBarTopDp: Dp,
+    navBarBottomDp: Dp,
+    tactile: TactileEngine,
+    onDismiss: () -> Unit,
+    onSaveToGallery: () -> Unit,
+    onShareToFriends: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cardShape = RoundedCornerShape(10.dp)
+    val pillShape = RoundedCornerShape(22.dp)
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                alpha = progressProvider().coerceIn(0f, 1f)
+            }
+            .background(Color(0xFF211A14).copy(alpha = 0.72f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            ),
+    ) {
+        // 右上角轻暖磨砂关闭圆钮
+        val closeInteractionSource = remember { MutableInteractionSource() }
+        val isClosePressed by closeInteractionSource.collectIsPressedAsState()
+        val closePressScale by animateFloatAsState(
+            targetValue = if (isClosePressed) 0.92f else 1f,
+            animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
+            label = "sharePreviewClosePressScale",
+        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = statusBarTopDp + 28.dp, end = 22.dp)
+                .graphicsLayer {
+                    scaleX = closePressScale
+                    scaleY = closePressScale
+                }
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF2B221B).copy(alpha = 0.76f))
+                .border(0.75.dp, Color(0xFFF6EFE4).copy(alpha = 0.30f), CircleShape)
+                .semantics { contentDescription = "关闭晒图预览" }
+                .clickable(
+                    interactionSource = closeInteractionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = {
+                        tactile.haptic(HapticCue.TICK)
+                        onDismiss()
+                    },
+                ),
+        ) {
+            Icon(
+                imageVector = MuseumVectorIcons.Close,
+                contentDescription = null,
+                tint = Color(0xFFFBF7F0),
+                modifier = Modifier.size(16.dp),
+            )
+        }
+
+        // 中央 3:4 双面明信片晒图卡 + 底部双胶囊操作栏
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    top = statusBarTopDp + 64.dp,
+                    bottom = navBarBottomDp + 28.dp,
+                    start = 26.dp,
+                    end = 26.dp,
+                )
+                .graphicsLayer {
+                    val p = progressProvider().coerceIn(0f, 1f)
+                    val s = 0.92f + 0.08f * p
+                    scaleX = s
+                    scaleY = s
+                    translationY = (1f - p) * 18.dp.toPx()
+                },
+        ) {
+            // 3:4 成片展示区（配轻暖棕悬空影，拦截点击防止误关）
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth(0.86f)
+                    .aspectRatio(3f / 4f)
+                    .shadow(
+                        elevation = 24.dp,
+                        shape = cardShape,
+                        ambientColor = Color(0xFF2B1C10).copy(alpha = 0.38f),
+                        spotColor = Color(0xFF1A1008).copy(alpha = 0.52f),
+                    )
+                    .clip(cardShape)
+                    .background(Color(0xFFF4ECE0))
+                    .border(0.75.dp, Color(0xFFE3D7C7), cardShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+            ) {
+                val safeBitmap = previewBitmap?.takeIf { !it.isRecycled }
+                if (safeBitmap != null) {
+                    val imageBitmap = remember(safeBitmap) { safeBitmap.asImageBitmap() }
+                    Image(
+                        bitmap = imageBitmap,
+                        contentDescription = "3:4 双面明信片晒图成片预览",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Text(
+                        text = if (isLoading) "正在排版成片…" else "预览生成失败",
+                        color = Color(0xFF6B5A49),
+                        fontSize = 12.5.sp,
+                        letterSpacing = 0.6.sp,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            // 双枚实体感胶囊按钮：保存晒图卡 + 分享给好友
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(0.86f),
+            ) {
+                val saveInteractionSource = remember { MutableInteractionSource() }
+                val isSavePressed by saveInteractionSource.collectIsPressedAsState()
+                val savePressScale by animateFloatAsState(
+                    targetValue = if (isSavePressed) 0.95f else 1f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
+                    label = "sharePreviewSavePressScale",
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .graphicsLayer {
+                            scaleX = savePressScale
+                            scaleY = savePressScale
+                            alpha = if (isSaving) 0.72f else 1f
+                        }
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = pillShape,
+                            ambientColor = Color(0xFF2B1C10).copy(alpha = 0.22f),
+                            spotColor = Color(0xFF1A1008).copy(alpha = 0.28f),
+                        )
+                        .clip(pillShape)
+                        .background(Color(0xFFF6EFE4))
+                        .border(0.8.dp, Color(0xFFD9CCBC), pillShape)
+                        .semantics { contentDescription = "保存晒图卡到相册" }
+                        .clickable(
+                            interactionSource = saveInteractionSource,
+                            indication = null,
+                            enabled = !isSaving && !isLoading,
+                            role = Role.Button,
+                            onClick = onSaveToGallery,
+                        )
+                        .padding(horizontal = 14.dp),
+                ) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    Icon(
+                        imageVector = MuseumVectorIcons.SaveDownload,
+                        contentDescription = null,
+                        tint = Color(0xFF241C16),
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = if (isSaving) "保存中…" else "保存晒图卡",
+                        color = Color(0xFF241C16),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.4.sp,
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+
+                val shareFriendInteractionSource = remember { MutableInteractionSource() }
+                val isShareFriendPressed by shareFriendInteractionSource.collectIsPressedAsState()
+                val shareFriendPressScale by animateFloatAsState(
+                    targetValue = if (isShareFriendPressed) 0.95f else 1f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
+                    label = "sharePreviewFriendPressScale",
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .graphicsLayer {
+                            scaleX = shareFriendPressScale
+                            scaleY = shareFriendPressScale
+                            alpha = if (isSharing) 0.72f else 1f
+                        }
+                        .shadow(
+                            elevation = 10.dp,
+                            shape = pillShape,
+                            ambientColor = Color.Black.copy(alpha = 0.28f),
+                            spotColor = Color.Black.copy(alpha = 0.36f),
+                        )
+                        .clip(pillShape)
+                        .background(Color(0xFF1E1B18))
+                        .border(0.75.dp, Color(0xFFF6EFE4).copy(alpha = 0.14f), pillShape)
+                        .semantics { contentDescription = "分享晒图卡给好友" }
+                        .clickable(
+                            interactionSource = shareFriendInteractionSource,
+                            indication = null,
+                            enabled = !isSharing && !isLoading,
+                            role = Role.Button,
+                            onClick = onShareToFriends,
+                        )
+                        .padding(horizontal = 14.dp),
+                ) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    Icon(
+                        imageVector = MuseumVectorIcons.Share,
+                        contentDescription = null,
+                        tint = Color(0xFFFBF7F0),
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = if (isSharing) "准备中…" else "分享给好友",
+                        color = Color(0xFFFBF7F0),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.4.sp,
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
 }
 
 private tailrec fun Context.findDetailHostActivity(): Activity? = when (this) {

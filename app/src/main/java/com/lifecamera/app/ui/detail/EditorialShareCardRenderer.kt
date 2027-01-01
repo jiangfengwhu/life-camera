@@ -50,6 +50,66 @@ object EditorialShareCardRenderer {
     const val SHARE_CARD_3X4_WIDTH_PX: Int = 1080
     const val SHARE_CARD_3X4_HEIGHT_PX: Int = 1440
 
+    /** 3:4 晒图卡内存缓存上限（保留最近 4 张，兼顾秒开体验与低内存占用）。 */
+    internal const val MAX_MEMORY_CACHE_ENTRIES: Int = 4
+
+    /**
+     * 3:4 双面晒图卡缓存键：按 `(recordId, storyHash, location, voiceDurationMs)` 及源图/留声标记键控，
+     * 内容任一字段变动时自动失效并重新渲染。
+     */
+    internal data class ShareCardCacheKey(
+        val recordId: String,
+        val photoPath: String,
+        val storyHash: Int,
+        val location: String,
+        val hasVoiceMemo: Boolean,
+        val voiceDurationMs: Long,
+    )
+
+    private data class CachedShareCardEntry(
+        val bitmap: Bitmap,
+        var cachedFile: File? = null,
+    )
+
+    private val memoryCacheLock = Any()
+    private val memoryCache = object : LinkedHashMap<ShareCardCacheKey, CachedShareCardEntry>(
+        MAX_MEMORY_CACHE_ENTRIES + 1,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ShareCardCacheKey, CachedShareCardEntry>?): Boolean {
+            return size > MAX_MEMORY_CACHE_ENTRIES
+        }
+    }
+
+    internal fun buildCacheKey(
+        recordId: String,
+        photoPath: String,
+        story: String?,
+        location: String?,
+        hasVoiceMemo: Boolean,
+        voiceDurationMs: Long,
+    ): ShareCardCacheKey {
+        val normalizedStory = story?.trim().orEmpty()
+        val normalizedLocation = location?.trim().orEmpty()
+        return ShareCardCacheKey(
+            recordId = recordId,
+            photoPath = photoPath,
+            storyHash = normalizedStory.hashCode(),
+            location = normalizedLocation,
+            hasVoiceMemo = hasVoiceMemo,
+            voiceDurationMs = voiceDurationMs.coerceAtLeast(0L),
+        )
+    }
+
+    internal fun clearMemoryCache() {
+        synchronized(memoryCacheLock) {
+            memoryCache.clear()
+        }
+    }
+
+    internal fun memoryCacheSize(): Int = synchronized(memoryCacheLock) { memoryCache.size }
+
     /**
      * 格式化晒图卡复古卡带缩略时长条文案（如 `SIDE A · 00:14`，无时长时优雅回退 `SIDE A · 留声`）。
      */
@@ -62,33 +122,45 @@ object EditorialShareCardRenderer {
     }
 
     /**
-     * 离线渲染小红书 3:4（1080×1440）暖棉纸双面编辑感晒图卡并原子写入 `cacheDir/shared_cards/`，
-     * 返回落盘文件（失败返回 `null`）。
+     * 在 [Dispatchers.Default] 上异步渲染并缓存小红书 3:4（1080×1440）双面编辑感晒图卡 [Bitmap]：
+     * - 命中轻量内存缓存时零重绘直接返回，保证晒图预览浮层与保存/分享秒开；
+     * - 故事、地点、留声时长或源图变动时自动失效重绘。
      */
-    suspend fun renderAndCacheShareCard(
+    suspend fun renderOrGetCachedShareCardBitmap(
         context: Context,
         photoPath: String,
         recordId: String,
         title: String?,
         timestampMillis: Long,
-        frameStyle: MuseumFrameStyle,
         exifSnapshot: PhotoExifSnapshot? = null,
-        photoDominantArgb: Int? = null,
         location: String? = null,
         hasVoiceMemo: Boolean = false,
         voiceDurationMs: Long = 0L,
-    ): File? = withContext(Dispatchers.Default) {
+    ): Bitmap? = withContext(Dispatchers.Default) {
         coroutineContext.ensureActive()
         if (!PhotoPersistenceContract.isValidLocalImageFile(photoPath)) {
             return@withContext null
         }
 
+        val cacheKey = buildCacheKey(
+            recordId = recordId,
+            photoPath = photoPath,
+            story = title,
+            location = location,
+            hasVoiceMemo = hasVoiceMemo,
+            voiceDurationMs = voiceDurationMs,
+        )
+        synchronized(memoryCacheLock) {
+            val cached = memoryCache[cacheKey]
+            if (cached != null && !cached.bitmap.isRecycled) {
+                return@withContext cached.bitmap
+            }
+        }
+
         val appCtx = context.applicationContext
         val sourceFile = File(photoPath)
-        var tempFile: File? = null
-
         try {
-            val result = runSuspendCatching {
+            runSuspendCatching {
                 // 1. 零像素分配探测源图真实宽高与 EXIF 方向
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(sourceFile.absolutePath, bounds)
@@ -127,7 +199,7 @@ object EditorialShareCardRenderer {
                     orientation = orientation,
                 ) ?: return@runSuspendCatching null
 
-                // 3. 离屏渲染 3:4（1080×1440）暖棉纸双面编辑感晒图卡，try / finally 确定性回收全部 Bitmap
+                // 3. 离屏渲染 3:4（1080×1440）暖棉纸双面编辑感晒图卡，渲染完成后立即回收中间解码原图
                 val cardBitmap = try {
                     renderDoubleSidedEditorialBitmap(
                         context = appCtx,
@@ -139,44 +211,110 @@ object EditorialShareCardRenderer {
                         voiceDurationMs = voiceDurationMs,
                         exifSnapshot = exifSnapshot,
                     )
-                } catch (t: Throwable) {
-                    if (!decodedPhoto.isRecycled) decodedPhoto.recycle()
-                    throw t
-                }
-
-                try {
-                    coroutineContext.ensureActive()
-
-                    // 4. 原子写入 cacheDir/shared_cards/ 并修剪旧缓存
-                    val cacheDir = PhotoStorage.sharedCardsCacheDir(appCtx)
-                    pruneStaleCardCache(cacheDir, maxKeep = EditorialShareCardContract.MAX_CACHED_SHARE_CARDS)
-                    val safeShortId = PhotoExportContract.sanitizeShortId(recordId)
-                    val fileName = "LifeCamera_Card_${safeShortId}_${UUID.randomUUID().toString().take(8)}.jpg"
-                    val targetFile = File(cacheDir, fileName)
-                    val workingTemp = File(cacheDir, "$fileName.tmp")
-                    tempFile = workingTemp
-
-                    val compressed = workingTemp.outputStream().use { out ->
-                        cardBitmap.compress(
-                            Bitmap.CompressFormat.JPEG,
-                            EditorialShareCardContract.SHARE_CARD_JPEG_QUALITY,
-                            out,
-                        )
-                    }
-                    if (!compressed || !workingTemp.exists() || workingTemp.length() <= 0L) {
-                        runCatching { workingTemp.delete() }
-                        return@runSuspendCatching null
-                    }
-                    if (!workingTemp.renameTo(targetFile)) {
-                        workingTemp.copyTo(targetFile, overwrite = true)
-                        runCatching { workingTemp.delete() }
-                    }
-                    tempFile = null
-                    targetFile.takeIf { it.exists() && it.length() > 0L }
                 } finally {
                     if (!decodedPhoto.isRecycled) decodedPhoto.recycle()
-                    if (!cardBitmap.isRecycled) cardBitmap.recycle()
                 }
+                coroutineContext.ensureActive()
+
+                synchronized(memoryCacheLock) {
+                    memoryCache[cacheKey] = CachedShareCardEntry(bitmap = cardBitmap)
+                }
+                cardBitmap
+            }.getOrNull()
+        } catch (t: Throwable) {
+            StructuredConcurrencyContract.rethrowIfCancellation(t)
+            null
+        }
+    }
+
+    /**
+     * 离线渲染小红书 3:4（1080×1440）暖棉纸双面编辑感晒图卡并原子写入 `cacheDir/shared_cards/`，
+     * 优先复用内存缓存中的成片 Bitmap 与已落盘文件，避免预览后再保存/分享时重复绘制。
+     */
+    suspend fun renderAndCacheShareCard(
+        context: Context,
+        photoPath: String,
+        recordId: String,
+        title: String?,
+        timestampMillis: Long,
+        frameStyle: MuseumFrameStyle,
+        exifSnapshot: PhotoExifSnapshot? = null,
+        photoDominantArgb: Int? = null,
+        location: String? = null,
+        hasVoiceMemo: Boolean = false,
+        voiceDurationMs: Long = 0L,
+    ): File? = withContext(Dispatchers.Default) {
+        coroutineContext.ensureActive()
+        if (!PhotoPersistenceContract.isValidLocalImageFile(photoPath)) {
+            return@withContext null
+        }
+
+        val cacheKey = buildCacheKey(
+            recordId = recordId,
+            photoPath = photoPath,
+            story = title,
+            location = location,
+            hasVoiceMemo = hasVoiceMemo,
+            voiceDurationMs = voiceDurationMs,
+        )
+        synchronized(memoryCacheLock) {
+            val existingFile = memoryCache[cacheKey]?.cachedFile
+            if (existingFile != null && existingFile.isFile && existingFile.length() > 0L) {
+                return@withContext existingFile
+            }
+        }
+
+        val appCtx = context.applicationContext
+        var tempFile: File? = null
+
+        try {
+            val result = runSuspendCatching {
+                val cardBitmap = renderOrGetCachedShareCardBitmap(
+                    context = appCtx,
+                    photoPath = photoPath,
+                    recordId = recordId,
+                    title = title,
+                    timestampMillis = timestampMillis,
+                    exifSnapshot = exifSnapshot,
+                    location = location,
+                    hasVoiceMemo = hasVoiceMemo,
+                    voiceDurationMs = voiceDurationMs,
+                ) ?: return@runSuspendCatching null
+
+                coroutineContext.ensureActive()
+
+                // 原子写入 cacheDir/shared_cards/ 并修剪旧缓存
+                val cacheDir = PhotoStorage.sharedCardsCacheDir(appCtx)
+                pruneStaleCardCache(cacheDir, maxKeep = EditorialShareCardContract.MAX_CACHED_SHARE_CARDS)
+                val safeShortId = PhotoExportContract.sanitizeShortId(recordId)
+                val fileName = "LifeCamera_Card_${safeShortId}_${UUID.randomUUID().toString().take(8)}.jpg"
+                val targetFile = File(cacheDir, fileName)
+                val workingTemp = File(cacheDir, "$fileName.tmp")
+                tempFile = workingTemp
+
+                val compressed = workingTemp.outputStream().use { out ->
+                    cardBitmap.compress(
+                        Bitmap.CompressFormat.JPEG,
+                        EditorialShareCardContract.SHARE_CARD_JPEG_QUALITY,
+                        out,
+                    )
+                }
+                if (!compressed || !workingTemp.exists() || workingTemp.length() <= 0L) {
+                    runCatching { workingTemp.delete() }
+                    return@runSuspendCatching null
+                }
+                if (!workingTemp.renameTo(targetFile)) {
+                    workingTemp.copyTo(targetFile, overwrite = true)
+                    runCatching { workingTemp.delete() }
+                }
+                tempFile = null
+                val validFile = targetFile.takeIf { it.exists() && it.length() > 0L }
+                if (validFile != null) {
+                    synchronized(memoryCacheLock) {
+                        memoryCache[cacheKey]?.cachedFile = validFile
+                    }
+                }
+                validFile
             }.getOrNull()
 
             if (result == null) {

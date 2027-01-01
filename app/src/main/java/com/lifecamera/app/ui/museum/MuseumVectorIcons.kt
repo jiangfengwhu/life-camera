@@ -580,4 +580,21 @@ object MuseumVectorIcons {
             }
         }
     }
+
+    /** 关闭（纤细圆角交叉线，用于晒图预览浮层右上角收起）。 */
+    val Close: ImageVector by lazy {
+        thinIcon("MuseumClose") {
+            path(
+                stroke = InkStroke,
+                strokeLineWidth = 1.65f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(6.5f, 6.5f)
+                lineTo(17.5f, 17.5f)
+                moveTo(17.5f, 6.5f)
+                lineTo(6.5f, 17.5f)
+            }
+        }
+    }
 }
