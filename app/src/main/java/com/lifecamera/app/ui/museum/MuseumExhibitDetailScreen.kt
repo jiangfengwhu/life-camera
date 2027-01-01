@@ -425,7 +425,15 @@ fun MuseumExhibitDetailScreen(
     var cassettePhase by remember(activeRecord.id) {
         mutableStateOf(if (hasVoiceMemo) CassetteDeckPhase.IDLE_RECORDED else CassetteDeckPhase.IDLE_EMPTY)
     }
-    var elapsedMs by remember(activeRecord.id) { mutableLongStateOf(0L) }
+    // 保留高精度内部毫秒计数供停录落盘使用，界面仅订阅整秒 Compose 状态，将录/放文本重组频率从 60Hz 压降至 1Hz
+    val elapsedMsHolder = remember(activeRecord.id) { ElapsedMsHolder() }
+    var displayElapsedSec by remember(activeRecord.id) { mutableLongStateOf(0L) }
+    fun resetElapsedTime() {
+        elapsedMsHolder.rawElapsedMs = 0L
+        if (displayElapsedSec != 0L) {
+            displayElapsedSec = 0L
+        }
+    }
     var totalDurationMs by remember(activeRecord.id, activeRecord.voiceDurationMs) {
         mutableLongStateOf(activeRecord.voiceDurationMs.coerceAtLeast(0L))
     }
@@ -511,7 +519,7 @@ fun MuseumExhibitDetailScreen(
         val wasRecording = cassettePhase == CassetteDeckPhase.RECORDING
         val committedFile = audioController.stopAndReleaseAll(commitActiveRecording = true)
         if (wasRecording && committedFile != null) {
-            val recordedMs = elapsedMs.coerceAtLeast(1000L)
+            val recordedMs = elapsedMsHolder.rawElapsedMs.coerceAtLeast(1000L)
             hasVoiceMemo = true
             totalDurationMs = recordedMs
             cassettePhase = CassetteDeckPhase.IDLE_RECORDED
@@ -857,7 +865,7 @@ fun MuseumExhibitDetailScreen(
                 photoId = activeRecord.id,
                 onCompletion = {
                     cassettePhase = CassetteDeckPhase.IDLE_RECORDED
-                    elapsedMs = 0L
+                    resetElapsedTime()
                 },
                 onError = {
                     cassettePhase = CassetteDeckPhase.IDLE_RECORDED
@@ -882,7 +890,7 @@ fun MuseumExhibitDetailScreen(
         val started = audioController.startRecording(activeRecord.id)
         if (started) {
             recordStartElapsedMs = SystemClock.elapsedRealtime()
-            elapsedMs = 0L
+            resetElapsedTime()
             cassettePhase = CassetteDeckPhase.RECORDING
             tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.85f)
         } else {
@@ -930,14 +938,24 @@ fun MuseumExhibitDetailScreen(
                     wavePhaseRad += dtSec * 8f
                 }
                 if (cassettePhase == CassetteDeckPhase.RECORDING) {
-                    elapsedMs = (SystemClock.elapsedRealtime() - recordStartElapsedMs).coerceAtLeast(0L)
+                    val rawElapsedMs = (SystemClock.elapsedRealtime() - recordStartElapsedMs).coerceAtLeast(0L)
+                    elapsedMsHolder.rawElapsedMs = rawElapsedMs
+                    val newSec = rawElapsedMs / 1000L
+                    if (newSec != displayElapsedSec) {
+                        displayElapsedSec = newSec
+                    }
                     val amp = (audioController.pollRecordingAmplitude() / 18000f).coerceIn(0.10f, 1f)
                     for (i in 0 until vuBarStates.lastIndex) {
                         vuBarStates[i].floatValue = vuBarStates[i + 1].floatValue
                     }
                     vuBarStates[vuBarStates.lastIndex].floatValue = amp
                 } else if (cassettePhase == CassetteDeckPhase.PLAYING) {
-                    elapsedMs = audioController.currentPlaybackPositionMs()
+                    val rawElapsedMs = audioController.currentPlaybackPositionMs().coerceAtLeast(0L)
+                    elapsedMsHolder.rawElapsedMs = rawElapsedMs
+                    val newSec = rawElapsedMs / 1000L
+                    if (newSec != displayElapsedSec) {
+                        displayElapsedSec = newSec
+                    }
                     val dur = audioController.currentPlaybackDurationMs()
                     if (dur > 0L) totalDurationMs = dur
                     val pulse = (0.25f + 0.58f * abs(sin(wavePhaseRad))).coerceIn(0.10f, 1f)
@@ -1508,8 +1526,8 @@ fun MuseumExhibitDetailScreen(
                         hasVoiceMemo = hasVoiceMemo,
                         isVoicePlaying = cassettePhase == CassetteDeckPhase.PLAYING,
                         reelAngleDegProvider = reelAngleDegProvider,
-                        voiceDurationMs = if (cassettePhase == CassetteDeckPhase.PLAYING && elapsedMs > 0L) {
-                            elapsedMs
+                        voiceDurationMs = if (cassettePhase == CassetteDeckPhase.PLAYING && displayElapsedSec > 0L) {
+                            displayElapsedSec * 1000L
                         } else {
                             totalDurationMs
                         },
@@ -1569,7 +1587,7 @@ fun MuseumExhibitDetailScreen(
                             cassettePhase = cassettePhase,
                             reelAngleDegProvider = reelAngleDegProvider,
                             vuLevelProvider = vuLevelProvider,
-                            elapsedMs = elapsedMs,
+                            elapsedMs = displayElapsedSec * 1000L,
                             totalDurationMs = totalDurationMs,
                             hasVoiceMemo = hasVoiceMemo,
                             onToggleRecord = {
@@ -1577,7 +1595,7 @@ fun MuseumExhibitDetailScreen(
                                     val committedFile = audioController.stopRecording(commit = true)
                                     val committed = committedFile != null || VoiceMemoStorage.hasVoiceMemoSync(context, activeRecord.id)
                                     hasVoiceMemo = committed
-                                    val fallbackDurationMs = elapsedMs.coerceAtLeast(1000L)
+                                    val fallbackDurationMs = elapsedMsHolder.rawElapsedMs.coerceAtLeast(1000L)
                                     cassettePhase = if (committed) CassetteDeckPhase.IDLE_RECORDED else CassetteDeckPhase.IDLE_EMPTY
                                     if (committed) {
                                         totalDurationMs = fallbackDurationMs
@@ -1628,7 +1646,7 @@ fun MuseumExhibitDetailScreen(
                                     VoiceMemoStorage.deleteVoiceMemo(context, activeRecord.id)
                                 }
                                 hasVoiceMemo = false
-                                elapsedMs = 0L
+                                resetElapsedTime()
                                 totalDurationMs = 0L
                                 cassettePhase = CassetteDeckPhase.IDLE_EMPTY
                                 onSaveRecord(
@@ -2117,6 +2135,11 @@ private fun formatFrontVoiceCapsuleDuration(durationMs: Long): String {
  * - 下方提供「保存晒图卡」与「分享给好友」两枚实体感胶囊按钮；
  * - 全部入场/退场与按压过渡仅由 `graphicsLayer` 驱动。
  */
+/** 非 Compose 状态载体：在 60fps 音频帧循环中记录高精度毫秒时长而不触发顶层重组。 */
+private class ElapsedMsHolder(
+    var rawElapsedMs: Long = 0L,
+)
+
 @Composable
 private fun ShareCardPreviewOverlay(
     previewBitmap: Bitmap?,
@@ -2141,139 +2164,169 @@ private fun ShareCardPreviewOverlay(
     val dismissDragThresholdPx = with(density) { 110.dp.toPx() }
     val cardDragOffsetY = remember { Animatable(0f) }
 
-    Box(
-        modifier = modifier
-            .graphicsLayer {
-                alpha = progressProvider().coerceIn(0f, 1f)
-            }
-            .background(Color(0xFF1A1410).copy(alpha = 0.86f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss,
-            ),
-    ) {
-        // 右上角轻暖磨砂关闭圆钮（isPressed 上升沿补发 HapticCue.TICK）
-        val closeInteractionSource = remember { MutableInteractionSource() }
-        val isClosePressed by closeInteractionSource.collectIsPressedAsState()
-        var wasClosePressed by remember { mutableStateOf(false) }
-        LaunchedEffect(isClosePressed) {
-            if (isClosePressed && !wasClosePressed) {
-                tactile.haptic(HapticCue.TICK)
-            }
-            wasClosePressed = isClosePressed
-        }
-        val closePressScale by animateFloatAsState(
-            targetValue = if (isClosePressed) 0.92f else 1f,
-            animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
-            label = "sharePreviewClosePressScale",
-        )
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = statusBarTopDp + 28.dp, end = 22.dp)
-                .graphicsLayer {
-                    scaleX = closePressScale
-                    scaleY = closePressScale
-                }
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF2B221B).copy(alpha = 0.76f))
-                .border(
-                    width = 0.6.dp,
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.24f),
-                            Color.White.copy(alpha = 0.06f),
-                        ),
-                    ),
-                    shape = CircleShape,
-                )
-                .semantics { contentDescription = "关闭晒图预览" }
-                .clickable(
-                    interactionSource = closeInteractionSource,
-                    indication = null,
-                    role = Role.Button,
-                    onClick = onDismiss,
-                ),
-        ) {
-            Icon(
-                imageVector = MuseumVectorIcons.Close,
-                contentDescription = null,
-                tint = Color(0xFFFBF7F0),
-                modifier = Modifier.size(16.dp),
+    // 风格切换时叠加一次极克制的 0.978f -> 1.0f 暗房换片物理微压弹（零透明度闪烁）
+    val styleSwitchCardScale = remember { Animatable(1f) }
+    var lastAnimatedStyle by remember { mutableStateOf(selectedStyle) }
+    LaunchedEffect(selectedStyle) {
+        if (selectedStyle != lastAnimatedStyle) {
+            lastAnimatedStyle = selectedStyle
+            styleSwitchCardScale.snapTo(0.978f)
+            styleSwitchCardScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.74f, stiffness = 440f),
             )
         }
+    }
 
-        // 中央 3:4 双面明信片晒图卡 + 底部双胶囊操作栏
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+    Box(modifier = modifier) {
+        // 外层暗幕背景：在 graphicsLayer 阶段直接联动 cardDragOffsetY.value（零重组），下拉收起时背景明信片架丝滑透出
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(
-                    top = statusBarTopDp + 64.dp,
-                    bottom = navBarBottomDp + 28.dp,
-                    start = 26.dp,
-                    end = 26.dp,
-                )
                 .graphicsLayer {
-                    val p = progressProvider().coerceIn(0f, 1f)
-                    val s = 0.92f + 0.08f * p
-                    scaleX = s
-                    scaleY = s
-                    translationY = (1f - p) * 18.dp.toPx()
+                    alpha = progressProvider().coerceIn(0f, 1f) *
+                        (1f - (cardDragOffsetY.value.coerceAtLeast(0f) / 700f).coerceIn(0f, 0.45f))
+                }
+                .background(Color(0xFF1A1410).copy(alpha = 0.86f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = progressProvider().coerceIn(0f, 1f)
                 },
         ) {
-            // 3:4 成片展示区（支持物理跟手下滑收起 + 底层复用 pbr_postcard_float_shadow 3cm 方向性悬空软影 + 350gsm 棉纸肌理 + 方向纸芯切边）
+            // 右上角轻暖磨砂关闭圆钮（isPressed 上升沿补发 HapticCue.TICK）
+            val closeInteractionSource = remember { MutableInteractionSource() }
+            val isClosePressed by closeInteractionSource.collectIsPressedAsState()
+            var wasClosePressed by remember { mutableStateOf(false) }
+            LaunchedEffect(isClosePressed) {
+                if (isClosePressed && !wasClosePressed) {
+                    tactile.haptic(HapticCue.TICK)
+                }
+                wasClosePressed = isClosePressed
+            }
+            val closePressScale by animateFloatAsState(
+                targetValue = if (isClosePressed) 0.92f else 1f,
+                animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
+                label = "sharePreviewClosePressScale",
+            )
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .fillMaxWidth(0.86f)
-                    .aspectRatio(3f / 4f)
+                    .align(Alignment.TopEnd)
+                    .padding(top = statusBarTopDp + 28.dp, end = 22.dp)
                     .graphicsLayer {
-                        val dragY = cardDragOffsetY.value.coerceAtLeast(0f)
-                        translationY = dragY
-                        val s = 1f - (dragY / 900f).coerceIn(0f, 0.08f)
+                        scaleX = closePressScale
+                        scaleY = closePressScale
+                    }
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF2B221B).copy(alpha = 0.76f))
+                    .border(
+                        width = 0.6.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.24f),
+                                Color.White.copy(alpha = 0.06f),
+                            ),
+                        ),
+                        shape = CircleShape,
+                    )
+                    .semantics { contentDescription = "关闭晒图预览" }
+                    .clickable(
+                        interactionSource = closeInteractionSource,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onDismiss,
+                    ),
+            ) {
+                Icon(
+                    imageVector = MuseumVectorIcons.Close,
+                    contentDescription = null,
+                    tint = Color(0xFFFBF7F0),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+
+            // 中央 3:4 双面明信片晒图卡 + 底部双胶囊操作栏
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        top = statusBarTopDp + 64.dp,
+                        bottom = navBarBottomDp + 28.dp,
+                        start = 26.dp,
+                        end = 26.dp,
+                    )
+                    .graphicsLayer {
+                        val p = progressProvider().coerceIn(0f, 1f)
+                        val s = 0.92f + 0.08f * p
                         scaleX = s
                         scaleY = s
-                    }
-                    .pointerInput(dismissDragThresholdPx) {
-                        coroutineScope {
-                            val dragSnapChannel = Channel<Float>(Channel.CONFLATED)
-                            val dragSnapJob = launch {
-                                for (targetY in dragSnapChannel) {
-                                    cardDragOffsetY.snapTo(targetY)
+                        translationY = (1f - p) * 18.dp.toPx()
+                    },
+            ) {
+                // 外层正交包装 Box：未施加 translationY，以稳定世界坐标采样 detectVerticalDragGestures 与 VelocityTracker，消除快拉速度漂移
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth(0.86f)
+                        .aspectRatio(3f / 4f)
+                        .pointerInput(dismissDragThresholdPx) {
+                            coroutineScope {
+                                val dragSnapChannel = Channel<Float>(Channel.CONFLATED)
+                                val dragSnapJob = launch {
+                                    for (targetY in dragSnapChannel) {
+                                        cardDragOffsetY.snapTo(targetY)
+                                    }
                                 }
-                            }
-                            var springBackJob: Job? = null
-                            var dragYAcc = 0f
-                            var velocityTracker = VelocityTracker()
-                            try {
-                                detectVerticalDragGestures(
-                                    onDragStart = {
-                                        springBackJob?.cancel()
-                                        dragSnapChannel.tryReceive()
-                                        dragYAcc = cardDragOffsetY.value.coerceAtLeast(0f)
-                                        velocityTracker = VelocityTracker()
-                                    },
-                                    onVerticalDrag = { change, dragAmount ->
-                                        if (dragAmount > 0f || dragYAcc > 0f) {
-                                            val nextY = (dragYAcc + dragAmount).coerceAtLeast(0f)
-                                            change.consume()
-                                            dragYAcc = nextY
-                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                            dragSnapChannel.trySend(nextY)
-                                        }
-                                    },
-                                    onDragEnd = {
-                                        dragSnapChannel.tryReceive()
-                                        val vy = velocityTracker.calculateVelocity().y
-                                        if (dragYAcc > dismissDragThresholdPx || vy > 900f) {
-                                            tactile.haptic(HapticCue.TICK)
-                                            onDismiss()
-                                        } else {
+                                var springBackJob: Job? = null
+                                var dragYAcc = 0f
+                                var velocityTracker = VelocityTracker()
+                                try {
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            springBackJob?.cancel()
+                                            dragSnapChannel.tryReceive()
+                                            dragYAcc = cardDragOffsetY.value.coerceAtLeast(0f)
+                                            velocityTracker = VelocityTracker()
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            if (dragAmount > 0f || dragYAcc > 0f) {
+                                                val nextY = (dragYAcc + dragAmount).coerceAtLeast(0f)
+                                                change.consume()
+                                                dragYAcc = nextY
+                                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                                dragSnapChannel.trySend(nextY)
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            dragSnapChannel.tryReceive()
+                                            val vy = velocityTracker.calculateVelocity().y
+                                            if (dragYAcc > dismissDragThresholdPx || vy > 900f) {
+                                                tactile.haptic(HapticCue.TICK)
+                                                onDismiss()
+                                            } else {
+                                                springBackJob?.cancel()
+                                                springBackJob = overlayScope.launch {
+                                                    cardDragOffsetY.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            dragSnapChannel.tryReceive()
                                             springBackJob?.cancel()
                                             springBackJob = overlayScope.launch {
                                                 cardDragOffsetY.animateTo(
@@ -2281,210 +2334,221 @@ private fun ShareCardPreviewOverlay(
                                                     animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
                                                 )
                                             }
-                                        }
-                                    },
-                                    onDragCancel = {
-                                        dragSnapChannel.tryReceive()
-                                        springBackJob?.cancel()
-                                        springBackJob = overlayScope.launch {
-                                            cardDragOffsetY.animateTo(
-                                                targetValue = 0f,
-                                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-                                            )
-                                        }
+                                        },
+                                    )
+                                } finally {
+                                    springBackJob?.cancel()
+                                    dragSnapJob.cancel()
+                                    dragSnapChannel.close()
+                                }
+                            }
+                        },
+                ) {
+                    // 内层 3:4 成片卡片：在绘制图层阶段执行跟手 translationY、下拉阻尼缩放与风格切换微压弹
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val dragY = cardDragOffsetY.value.coerceAtLeast(0f)
+                                translationY = dragY
+                                val dragScale = 1f - (dragY / 900f).coerceIn(0f, 0.08f)
+                                val s = dragScale * styleSwitchCardScale.value
+                                scaleX = s
+                                scaleY = s
+                            },
+                    ) {
+                        // 0 KB 增量复用现有离线烘焙 3cm 方向性悬空软影
+                        Image(
+                            painter = painterResource(id = R.drawable.pbr_postcard_float_shadow),
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = 1.14f
+                                    scaleY = 1.12f
+                                    translationX = 8.dp.toPx()
+                                    translationY = 12.dp.toPx()
+                                    alpha = 0.88f
+                                },
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .shadow(
+                                    elevation = 20.dp,
+                                    shape = cardShape,
+                                    ambientColor = Color(0xFF2B1C10).copy(alpha = 0.34f),
+                                    spotColor = Color(0xFF1A1008).copy(alpha = 0.46f),
+                                )
+                                .clip(cardShape)
+                                .background(
+                                    if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
+                                        Color(0xFF1E1A17)
+                                    } else {
+                                        Color(0xFFF4ECE0)
                                     },
                                 )
-                            } finally {
-                                springBackJob?.cancel()
-                                dragSnapJob.cancel()
-                                dragSnapChannel.close()
+                                .border(
+                                    width = 0.75.dp,
+                                    brush = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color(0xFFE6D5B8).copy(alpha = 0.28f),
+                                                Color(0xFF4A423A).copy(alpha = 0.22f),
+                                                Color(0xFF0A0908).copy(alpha = 0.65f),
+                                            ),
+                                        )
+                                    } else {
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color(0xFFFFFCF6).copy(alpha = 0.82f),
+                                                Color(0xFFD9C9B2).copy(alpha = 0.35f),
+                                                Color(0xFF7D6952).copy(alpha = 0.48f),
+                                            ),
+                                        )
+                                    },
+                                    shape = cardShape,
+                                )
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {},
+                                ),
+                        ) {
+                            val safeBitmap = previewBitmap?.takeIf { !it.isRecycled }
+                            if (safeBitmap != null) {
+                                val imageBitmap = remember(safeBitmap) { safeBitmap.asImageBitmap() }
+                                Image(
+                                    bitmap = imageBitmap,
+                                    contentDescription = "3:4 双面明信片晒图成片预览",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                // 0 KB 增量轻叠实拍相纸微粒肌理：暗房黑胶 alpha = 0.08f 呈现哑光暗房微粒，暖棉纸 alpha = 0.22f 保留棉纸触感
+                                if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.pbr_fomz_paper_surface),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        alpha = 0.08f,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.pbr_fomz_paper_surface),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        alpha = 0.22f,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = if (isLoading) "正在排版成片…" else "预览生成失败",
+                                    color = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
+                                        Color(0xFFCBBBA4)
+                                    } else {
+                                        Color(0xFF6B5A49)
+                                    },
+                                    fontSize = 12.5.sp,
+                                    letterSpacing = 0.6.sp,
+                                )
                             }
                         }
-                    },
-            ) {
-                // 0 KB 增量复用现有离线烘焙 3cm 方向性悬空软影
-                Image(
-                    painter = painterResource(id = R.drawable.pbr_postcard_float_shadow),
-                    contentDescription = null,
-                    contentScale = ContentScale.FillBounds,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = 1.14f
-                            scaleY = 1.12f
-                            translationX = 8.dp.toPx()
-                            translationY = 12.dp.toPx()
-                            alpha = 0.88f
-                        },
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // 极简双风格切换微胶囊（单一底层白色弹簧滑块 + 外框 0.6.dp 内凹槽微边 + 滑块 0.6.dp 顶亮微倒角 + HapticCue.TICK）
+                val styleTrackShape = RoundedCornerShape(999.dp)
+                val styleTabWidthDp = 78.dp
+                val styleTabHeightDp = 26.dp
+                val styleTabGapDp = 3.dp
+                val tabStepPx = with(density) { (styleTabWidthDp + styleTabGapDp).toPx() }
+                val thumbProgress by animateFloatAsState(
+                    targetValue = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) 1f else 0f,
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+                    label = "shareStyleThumbProgress",
                 )
                 Box(
-                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .shadow(
-                            elevation = 20.dp,
-                            shape = cardShape,
-                            ambientColor = Color(0xFF2B1C10).copy(alpha = 0.34f),
-                            spotColor = Color(0xFF1A1008).copy(alpha = 0.46f),
-                        )
-                        .clip(cardShape)
-                        .background(
-                            if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
-                                Color(0xFF1E1A17)
-                            } else {
-                                Color(0xFFF4ECE0)
-                            },
-                        )
+                        .clip(styleTrackShape)
+                        .background(Color(0xFF2B221B).copy(alpha = 0.78f))
                         .border(
-                            width = 0.75.dp,
-                            brush = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color(0xFFE6D5B8).copy(alpha = 0.28f),
-                                        Color(0xFF4A423A).copy(alpha = 0.22f),
-                                        Color(0xFF0A0908).copy(alpha = 0.65f),
-                                    ),
-                                )
-                            } else {
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color(0xFFFFFCF6).copy(alpha = 0.82f),
-                                        Color(0xFFD9C9B2).copy(alpha = 0.35f),
-                                        Color(0xFF7D6952).copy(alpha = 0.48f),
-                                    ),
-                                )
-                            },
-                            shape = cardShape,
+                            width = 0.6.dp,
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color.Black.copy(alpha = 0.45f),
+                                    Color.White.copy(alpha = 0.14f),
+                                ),
+                            ),
+                            shape = styleTrackShape,
                         )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = {},
-                        ),
+                        )
+                        .padding(3.dp),
                 ) {
-                    val safeBitmap = previewBitmap?.takeIf { !it.isRecycled }
-                    if (safeBitmap != null) {
-                        val imageBitmap = remember(safeBitmap) { safeBitmap.asImageBitmap() }
-                        Image(
-                            bitmap = imageBitmap,
-                            contentDescription = "3:4 双面明信片晒图成片预览",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        // 0 KB 增量轻叠实拍相纸微粒肌理：暗房黑胶 alpha = 0.08f 呈现哑光暗房微粒，暖棉纸 alpha = 0.22f 保留棉纸触感
-                        if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
-                            Image(
-                                painter = painterResource(id = R.drawable.pbr_fomz_paper_surface),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                alpha = 0.08f,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Image(
-                                painter = painterResource(id = R.drawable.pbr_fomz_paper_surface),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                alpha = 0.22f,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = if (isLoading) "正在排版成片…" else "预览生成失败",
-                            color = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
-                                Color(0xFFCBBBA4)
-                            } else {
-                                Color(0xFF6B5A49)
-                            },
-                            fontSize = 12.5.sp,
-                            letterSpacing = 0.6.sp,
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // 极简双风格切换微胶囊（暖棉纸 / 暗房黑胶，0.6.dp 内凹槽微边 + 选中项 0.6.dp 顶亮微倒角 + HapticCue.TICK）
-            val styleTrackShape = RoundedCornerShape(999.dp)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clip(styleTrackShape)
-                    .background(Color(0xFF2B221B).copy(alpha = 0.78f))
-                    .border(
-                        width = 0.6.dp,
-                        brush = Brush.verticalGradient(
-                            listOf(
-                                Color.Black.copy(alpha = 0.45f),
-                                Color.White.copy(alpha = 0.14f),
-                            ),
-                        ),
-                        shape = styleTrackShape,
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                    .padding(3.dp),
-            ) {
-                ShareCardStyle.entries.forEach { style ->
-                    val isSelected = selectedStyle == style
-                    val chipBg by animateColorAsState(
-                        targetValue = if (isSelected) Color(0xFFF6EFE4) else Color.Transparent,
-                        animationSpec = tween(durationMillis = 160),
-                        label = "shareStyleChipBg_${style.name}",
-                    )
-                    val chipInk by animateColorAsState(
-                        targetValue = if (isSelected) Color(0xFF241C16) else Color(0xFFE7DCD0).copy(alpha = 0.78f),
-                        animationSpec = tween(durationMillis = 160),
-                        label = "shareStyleChipInk_${style.name}",
-                    )
+                    // 单一底层白色滑块：经 graphicsLayer { translationX } 平滑滑动，保留 0.6.dp 顶亮微倒角
                     Box(
-                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .clip(styleTrackShape)
-                            .background(chipBg)
-                            .then(
-                                if (isSelected) {
-                                    Modifier.border(
-                                        width = 0.6.dp,
-                                        brush = Brush.verticalGradient(
-                                            listOf(
-                                                Color.White.copy(alpha = 0.85f),
-                                                Color(0xFFCBBBA4).copy(alpha = 0.45f),
-                                            ),
-                                        ),
-                                        shape = styleTrackShape,
-                                    )
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .semantics {
-                                contentDescription = "切换晒图风格：${style.displayLabel}"
+                            .width(styleTabWidthDp)
+                            .height(styleTabHeightDp)
+                            .graphicsLayer {
+                                translationX = thumbProgress * tabStepPx
                             }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                role = Role.Button,
-                                onClick = { onSelectStyle(style) },
-                            )
-                            .padding(horizontal = 14.dp, vertical = 5.dp),
+                            .clip(styleTrackShape)
+                            .background(Color(0xFFF6EFE4))
+                            .border(
+                                width = 0.6.dp,
+                                brush = Brush.verticalGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.85f),
+                                        Color(0xFFCBBBA4).copy(alpha = 0.45f),
+                                    ),
+                                ),
+                                shape = styleTrackShape,
+                            ),
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(styleTabGapDp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = style.displayLabel,
-                            color = chipInk,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            letterSpacing = 0.4.sp,
-                        )
+                        ShareCardStyle.entries.forEach { style ->
+                            val isSelected = selectedStyle == style
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .width(styleTabWidthDp)
+                                    .height(styleTabHeightDp)
+                                    .clip(styleTrackShape)
+                                    .semantics {
+                                        contentDescription = "切换晒图风格：${style.displayLabel}"
+                                    }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        role = Role.Button,
+                                        onClick = { onSelectStyle(style) },
+                                    ),
+                            ) {
+                                Text(
+                                    text = style.displayLabel,
+                                    color = if (isSelected) Color(0xFF241C16) else Color(0xFFE7DCD0).copy(alpha = 0.78f),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    letterSpacing = 0.4.sp,
+                                )
+                            }
+                        }
                     }
                 }
-            }
 
             Spacer(modifier = Modifier.height(14.dp))
 
@@ -2633,6 +2697,7 @@ private fun ShareCardPreviewOverlay(
                     )
                     Spacer(modifier = Modifier.weight(1f))
                 }
+            }
             }
         }
     }
