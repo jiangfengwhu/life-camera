@@ -1319,83 +1319,19 @@ internal fun PostcardRackVintageBackCard(
                     }
                 }
 
-                // 邮票下方独立精致「编辑 / 完成」胶囊按钮（不抢焦点、不与邮票冲突 + 0.92f 实体按压弹簧与按下轻震）
-                val editPillShape = RoundedCornerShape(999.dp)
-                val editPillInteractionSource = remember { MutableInteractionSource() }
-                val isEditPillPressed by editPillInteractionSource.collectIsPressedAsState()
-                val editPillPressScale by animateFloatAsState(
-                    targetValue = if (isEditPillPressed) 0.92f else 1f,
-                    animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
-                    label = "back_edit_pill_press_scale",
-                )
-                LaunchedEffect(isEditPillPressed) {
-                    if (isEditPillPressed) tactile?.haptic(HapticCue.TICK)
-                }
-                val editPillBgColor by animateColorAsState(
-                    targetValue = if (isBackEditing) {
-                        Color(0xFF2B241E)
-                    } else {
-                        Color(0xFFE7D7BE).copy(alpha = 0.72f)
+                // 邮票下方独立精致「编辑 / 完成」胶囊按钮（不抢焦点、不与邮票冲突 + 0.92f 零重组按压弹簧与双态确认触觉）
+                PostcardBackEditPill(
+                    isBackEditing = isBackEditing,
+                    inkBlue = inkBlue,
+                    tactile = tactile,
+                    onToggleBackEditing = {
+                        tactile?.haptic(if (isBackEditing) HapticCue.CONFIRM else HapticCue.CLICK)
+                        onToggleBackEditing()
                     },
-                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                    label = "back_edit_pill_bg",
-                )
-                val editPillBorderColor by animateColorAsState(
-                    targetValue = if (isBackEditing) {
-                        Color(0xFF2B241E)
-                    } else {
-                        Color(0xFF8C7A64).copy(alpha = 0.55f)
-                    },
-                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                    label = "back_edit_pill_border",
-                )
-                val editPillContentColor by animateColorAsState(
-                    targetValue = if (isBackEditing) Color(0xFFF6EFE3) else inkBlue,
-                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                    label = "back_edit_pill_content",
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(top = 82.dp)
-                        .graphicsLayer {
-                            scaleX = editPillPressScale
-                            scaleY = editPillPressScale
-                        }
-                        .clip(editPillShape)
-                        .background(editPillBgColor)
-                        .border(
-                            width = 0.6.dp,
-                            color = editPillBorderColor,
-                            shape = editPillShape,
-                        )
-                        .semantics {
-                            contentDescription = if (isBackEditing) "完成明信片背面编辑" else "编辑明信片背面"
-                            role = Role.Button
-                        }
-                        .clickable(
-                            interactionSource = editPillInteractionSource,
-                            indication = null,
-                            onClick = onToggleBackEditing,
-                        )
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                ) {
-                    Icon(
-                        imageVector = if (isBackEditing) MuseumVectorIcons.Check else MuseumVectorIcons.Doodle,
-                        contentDescription = null,
-                        tint = editPillContentColor,
-                        modifier = Modifier.size(12.dp),
-                    )
-                    Text(
-                        text = if (isBackEditing) "完成" else "编辑",
-                        color = editPillContentColor,
-                        fontSize = 10.5.sp,
-                        fontFamily = LifeFonts.DisplaySerif,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
+                        .padding(top = 82.dp),
+                )
 
                 // 左上角：POST CARD + 3 道严格等宽地址横线
                 Column(
@@ -1949,6 +1885,94 @@ private fun PostcardCassetteTapeDeck(
 }
 
 /**
+ * 明信片背面右上角「编辑 / 完成」独立胶囊按钮（独立作用域 + 0.92f 零重组按压弹簧）。
+ */
+@Composable
+private fun PostcardBackEditPill(
+    isBackEditing: Boolean,
+    inkBlue: Color,
+    tactile: TactileEngine?,
+    onToggleBackEditing: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val editPillShape = RoundedCornerShape(999.dp)
+    val editPillInteractionSource = remember { MutableInteractionSource() }
+    val isEditPillPressed by editPillInteractionSource.collectIsPressedAsState()
+    val editPillPressScaleState = animateFloatAsState(
+        targetValue = if (isEditPillPressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
+        label = "back_edit_pill_press_scale",
+    )
+    LaunchedEffect(isEditPillPressed) {
+        if (isEditPillPressed) tactile?.haptic(HapticCue.TICK)
+    }
+    val editPillBgColor by animateColorAsState(
+        targetValue = if (isBackEditing) {
+            Color(0xFF2B241E)
+        } else {
+            Color(0xFFE7D7BE).copy(alpha = 0.72f)
+        },
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "back_edit_pill_bg",
+    )
+    val editPillBorderColor by animateColorAsState(
+        targetValue = if (isBackEditing) {
+            Color(0xFF2B241E)
+        } else {
+            Color(0xFF8C7A64).copy(alpha = 0.55f)
+        },
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "back_edit_pill_border",
+    )
+    val editPillContentColor by animateColorAsState(
+        targetValue = if (isBackEditing) Color(0xFFF6EFE3) else inkBlue,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "back_edit_pill_content",
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = modifier
+            .graphicsLayer {
+                val pressScale = editPillPressScaleState.value
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clip(editPillShape)
+            .background(editPillBgColor)
+            .border(
+                width = 0.6.dp,
+                color = editPillBorderColor,
+                shape = editPillShape,
+            )
+            .semantics {
+                contentDescription = if (isBackEditing) "完成明信片背面编辑" else "编辑明信片背面"
+                role = Role.Button
+            }
+            .clickable(
+                interactionSource = editPillInteractionSource,
+                indication = null,
+                onClick = onToggleBackEditing,
+            )
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+    ) {
+        Icon(
+            imageVector = if (isBackEditing) MuseumVectorIcons.Check else MuseumVectorIcons.Doodle,
+            contentDescription = null,
+            tint = editPillContentColor,
+            modifier = Modifier.size(12.dp),
+        )
+        Text(
+            text = if (isBackEditing) "完成" else "编辑",
+            color = editPillContentColor,
+            fontSize = 10.5.sp,
+            fontFamily = LifeFonts.DisplaySerif,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+/**
  * 实体微凸磁带物理小按键（按压下沉位移 + 暖白顶缘高光倒角）。
  */
 @Composable
@@ -1971,12 +1995,12 @@ private fun CassetteTactileButton(
         wasPressed = isPressed
     }
     val depressed = isPressed || isActive
-    val pressOffsetY by animateDpAsState(
+    val pressOffsetYState = animateDpAsState(
         targetValue = if (depressed) 2.2.dp else 0.dp,
         animationSpec = spring(dampingRatio = 0.62f, stiffness = 720f),
         label = "cassette_key_depress_y",
     )
-    val keyScale by animateFloatAsState(
+    val keyScaleState = animateFloatAsState(
         targetValue = if (isPressed) 0.96f else 1f,
         animationSpec = spring(dampingRatio = 0.62f, stiffness = 720f),
         label = "cassette_key_scale",
@@ -1988,9 +2012,10 @@ private fun CassetteTactileButton(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
             .graphicsLayer {
-                translationY = pressOffsetY.toPx()
-                scaleX = keyScale
-                scaleY = keyScale
+                translationY = pressOffsetYState.value.toPx()
+                val s = keyScaleState.value
+                scaleX = s
+                scaleY = s
                 alpha = if (enabled) 1f else 0.48f
             }
             .shadow(

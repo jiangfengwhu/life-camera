@@ -58,6 +58,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -67,6 +68,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -303,6 +305,44 @@ internal fun computeFlipSweepCenterFraction(rotationYDeg: Float): Float {
  * 当前会话是否已经完成过至少一次明信片翻面（首次翻面后常驻隐藏正面提示，回归蓝本 k09 极简留白）。
  */
 private var hasFlippedPostcardInSession: Boolean = false
+
+/**
+ * 背面编辑态软键盘上抬隔离作用域（零整页重组）：
+ * - 仅当 `isShowingBackFace && isBackEditing` 激活时才在独立轻量 Composable 作用域内读取 `WindowInsets.ime`，
+ *   避免软键盘每帧弹起/收起触发顶层 `MuseumExhibitDetailScreen` 整页重组；
+ * - 静态只读态（`!isBackEditing`）下跳过 `WindowInsets.ime` 读取并严格维持 `0.dp`（`0f` 位移）与零额外计算；
+ * - 经 `animateDpAsState(spring(0.84f, 380f))` 封顶折算（上限 `96.dp`）后通过 `snapshotFlow` 写入外部 `MutableState<Dp>`，
+ *   供明信片主体与投影在 `graphicsLayer { translationY }` 阶段延迟读取。
+ */
+@Composable
+private fun BackEditImeLiftObserver(
+    isShowingBackFace: Boolean,
+    isBackEditing: Boolean,
+    liftDpState: MutableState<Dp>,
+) {
+    val density = LocalDensity.current
+    val imeBottomDp = if (isShowingBackFace && isBackEditing) {
+        with(density) { WindowInsets.ime.getBottom(this).toDp() }
+    } else {
+        0.dp
+    }
+    val backEditImeLiftDpState = animateDpAsState(
+        targetValue = if (isShowingBackFace && isBackEditing && imeBottomDp > 0.dp) {
+            (imeBottomDp * 0.35f).coerceAtMost(96.dp)
+        } else {
+            0.dp
+        },
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 380f),
+        label = "backEditImeLiftDp",
+    )
+    LaunchedEffect(backEditImeLiftDpState, liftDpState) {
+        snapshotFlow { backEditImeLiftDpState.value }.collect { currentLiftDp ->
+            if (liftDpState.value != currentLiftDp) {
+                liftDpState.value = currentLiftDp
+            }
+        }
+    }
+}
 
 /**
  * 1:1 复刻 `docs/书架.mp4` 的原位抽卡 + 架体景深虚化 + 3D 翻面复古邮票明信片详情页（零 Compose Canvas 绘制）：
@@ -1074,17 +1114,13 @@ fun MuseumExhibitDetailScreen(
         timestampMillis = activeRecord.timestampMillis,
         isFlippedToBack = isShowingBackFace,
     )
-    // 背面手写编辑态软键盘上抬弹簧衔接：仅在背面编辑态激活且存在软键盘高度时克制上移（96.dp 封顶以免顶栏被裁切），
-    // 以 State<Dp> 形式延迟至背面明信片容器 graphicsLayer { translationY } 阶段读取（60fps 零重组）
-    val imeBottomDp = with(density) { WindowInsets.ime.getBottom(this).toDp() }
-    val backEditImeLiftDpState = animateDpAsState(
-        targetValue = if (isShowingBackFace && isBackEditing && imeBottomDp > 0.dp) {
-            (imeBottomDp * 0.35f).coerceAtMost(96.dp)
-        } else {
-            0.dp
-        },
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 380f),
-        label = "backEditImeLiftDp",
+    // 背面手写编辑态软键盘上抬隔离状态：顶层 Composable 绝不直接读取软键盘 Insets，
+    // 仅由轻量隔离作用域 BackEditImeLiftObserver 在背面编辑态下驱动，并延迟至 graphicsLayer 读取（整页零重组）
+    val backEditImeLiftDpState = remember(activeRecord.id) { mutableStateOf(0.dp) }
+    BackEditImeLiftObserver(
+        isShowingBackFace = isShowingBackFace,
+        isBackEditing = isBackEditing,
+        liftDpState = backEditImeLiftDpState,
     )
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
