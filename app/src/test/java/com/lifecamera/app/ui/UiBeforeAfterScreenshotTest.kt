@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -23,9 +24,12 @@ import androidx.test.core.app.ApplicationProvider
 import coil.Coil
 import coil.ImageLoader
 import com.lifecamera.app.audio.TactileEngine
+import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.VoiceMemoStorage
 import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
+import com.lifecamera.app.ui.album.DarkroomMediaAccessState
+import com.lifecamera.app.ui.camera.PicoAlbumPreviewOverride
 import com.lifecamera.app.ui.camera.PicoEmbeddedAlbumPage
 import com.lifecamera.app.ui.museum.MuseumExhibitDetailScreen
 import com.lifecamera.app.ui.museum.MuseumFrameStyle
@@ -205,6 +209,17 @@ class UiBeforeAfterScreenshotTest {
 
     @Test
     fun capture_05_pico_album() {
+        val albumPhotos = buildSamplePicoAlbumPhotos()
+        val selectedUris = listOf(
+            albumPhotos[0].contentUri,
+            albumPhotos[4].contentUri,
+        )
+        val importedUris = setOf(albumPhotos[2].contentUri)
+        val previewOverride = PicoAlbumPreviewOverride(
+            accessState = DarkroomMediaAccessState.FULL,
+            photos = albumPhotos,
+            initialSelectedUris = selectedUris,
+        )
         composeRule.setContent {
             LifeCameraTheme {
                 Box(
@@ -214,12 +229,13 @@ class UiBeforeAfterScreenshotTest {
                         .padding(horizontal = 16.dp, vertical = 48.dp),
                 ) {
                     PicoEmbeddedAlbumPage(
-                        importedSourceUris = emptySet(),
+                        importedSourceUris = importedUris,
                         tactile = tactile,
                         batchImportProgress = null,
                         onSelectPhoto = { _, _ -> },
                         onBatchImportPhotos = {},
                         onCancelBatchImport = {},
+                        previewOverride = previewOverride,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -309,6 +325,43 @@ class UiBeforeAfterScreenshotTest {
                 location = locations[idx],
                 timestampMillis = baseTs - idx * 86_400_000L,
                 voiceMemoPath = voicePath,
+                voiceDurationMs = if (hasVoice) 14_000L else 0L,
+            )
+        }
+    }
+
+    private fun buildSamplePicoAlbumPhotos(): List<LocalAlbumPhoto> {
+        val fixtureDir = File(appContext.cacheDir, "ui_pico_album_fixtures").apply { mkdirs() }
+        val warmPalettes = listOf(
+            Triple(0xFFE9BA8C.toInt(), 0xFFC57D56.toInt(), 0xFF4D3426.toInt()),
+            Triple(0xFFE5CEAE.toInt(), 0xFF9F7E5C.toInt(), 0xFF463628.toInt()),
+            Triple(0xFFC8D4BF.toInt(), 0xFF6B8568.toInt(), 0xFF2F4030.toInt()),
+            Triple(0xFFF2D2B0.toInt(), 0xFFCE8464.toInt(), 0xFF5C3527.toInt()),
+            Triple(0xFFC9D8E6.toInt(), 0xFF7B95AE.toInt(), 0xFF33475B.toInt()),
+            Triple(0xFFE7CEB8.toInt(), 0xFFA48367.toInt(), 0xFF4B3A2E.toInt()),
+            Triple(0xFFDFC1A3.toInt(), 0xFF8E725A.toInt(), 0xFF3A2D23.toInt()),
+            Triple(0xFFC2D4CF.toInt(), 0xFF6E8F8E.toInt(), 0xFF2C4243.toInt()),
+            Triple(0xFFF0CBA6.toInt(), 0xFFB8724E.toInt(), 0xFF4B2D1F.toInt()),
+            Triple(0xFFDDC8AE.toInt(), 0xFF977D63.toInt(), 0xFF403327.toInt()),
+            Triple(0xFFD3DFCB.toInt(), 0xFF789271.toInt(), 0xFF354534.toInt()),
+            Triple(0xFFEBC8AD.toInt(), 0xFFB37963.toInt(), 0xFF4D3228.toInt()),
+            Triple(0xFFDCE4EC.toInt(), 0xFF839BB3.toInt(), 0xFF36485A.toInt()),
+            Triple(0xFFEBD6BA.toInt(), 0xFFB68C63.toInt(), 0xFF4E3927.toInt()),
+            Triple(0xFFCEDBD3.toInt(), 0xFF6F8F81.toInt(), 0xFF2D4139.toInt()),
+            Triple(0xFFF1D5BF.toInt(), 0xFFC58A6E.toInt(), 0xFF56362A.toInt()),
+            Triple(0xFFE2D2BE.toInt(), 0xFF98826B.toInt(), 0xFF42362B.toInt()),
+            Triple(0xFFD7CFC2.toInt(), 0xFF897B6A.toInt(), 0xFF3D352D.toInt()),
+        )
+        val baseTs = 1_767_139_200_000L
+        return warmPalettes.mapIndexed { idx, (topColor, midColor, botColor) ->
+            val photoFile = File(fixtureDir, "pico_grid_${idx + 1}.jpg")
+            writeScenicPhotoFixture(photoFile, topColor, midColor, botColor, idx)
+            LocalAlbumPhoto(
+                mediaId = (idx + 1).toLong(),
+                contentUri = Uri.fromFile(photoFile).toString(),
+                dateTakenMillis = baseTs - idx * 3_600_000L,
+                bucketId = "camera_roll",
+                bucketName = "最近项目",
             )
         }
     }

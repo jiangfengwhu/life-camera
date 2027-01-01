@@ -408,12 +408,28 @@ fun MuseumExhibitDetailScreen(
         mutableStateOf(if (hasVoiceMemo) CassetteDeckPhase.IDLE_RECORDED else CassetteDeckPhase.IDLE_EMPTY)
     }
     var elapsedMs by remember(activeRecord.id) { mutableLongStateOf(0L) }
-    var totalDurationMs by remember(activeRecord.id) { mutableLongStateOf(0L) }
+    var totalDurationMs by remember(activeRecord.id, activeRecord.voiceDurationMs) {
+        mutableLongStateOf(activeRecord.voiceDurationMs.coerceAtLeast(0L))
+    }
     LaunchedEffect(activeRecord.id, hasVoiceMemo) {
         if (hasVoiceMemo && totalDurationMs <= 0L) {
             val dur = VoiceMemoStorage.readVoiceMemoDurationMs(context, activeRecord.id)
             if (dur > 0L) {
                 totalDurationMs = dur
+                if (activeRecord.voiceDurationMs != dur) {
+                    val voicePath = activeRecord.voiceMemoPath
+                        ?: VoiceMemoStorage.voiceMemoFile(context, activeRecord.id)
+                            .takeIf { it.isFile && it.length() > 0L }
+                            ?.absolutePath
+                    onSaveRecord(
+                        activeRecord.copy(
+                            note = storyDraft,
+                            location = locationDraft,
+                            voiceMemoPath = voicePath,
+                            voiceDurationMs = dur,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -470,7 +486,22 @@ fun MuseumExhibitDetailScreen(
         isMoreMenuOpen = false
         isJournalEditing = false
         exitBackEditingAndSave()
-        audioController.stopAndReleaseAll(commitActiveRecording = true)
+        val wasRecording = cassettePhase == CassetteDeckPhase.RECORDING
+        val committedFile = audioController.stopAndReleaseAll(commitActiveRecording = true)
+        if (wasRecording && committedFile != null) {
+            val recordedMs = elapsedMs.coerceAtLeast(1000L)
+            hasVoiceMemo = true
+            totalDurationMs = recordedMs
+            cassettePhase = CassetteDeckPhase.IDLE_RECORDED
+            onSaveRecord(
+                activeRecord.copy(
+                    note = storyDraft,
+                    location = locationDraft,
+                    voiceMemoPath = committedFile.absolutePath,
+                    voiceDurationMs = recordedMs,
+                ),
+            )
+        }
         tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.72f)
         scope.launch {
             if (!motionPolicy.useInstantDeckSnap) {
@@ -597,6 +628,9 @@ fun MuseumExhibitDetailScreen(
                 timestampMillis = activeRecord.timestampMillis,
                 frameStyle = frameStyle,
                 exifSnapshot = exifSnapshot,
+                location = locationDraft.ifBlank { null },
+                hasVoiceMemo = hasVoiceMemo,
+                voiceDurationMs = totalDurationMs,
             )
             isPreparingShare = false
             if (cardFile != null && cardFile.exists()) {
@@ -834,10 +868,23 @@ fun MuseumExhibitDetailScreen(
             }
         }
 
-        // 2. 顶部沿用与首页完全相同的「像诉明信片架」衬线抬头 + 右侧一键分享圆钮与暖棉纸「更多」菜单
+        // 2. 顶部沿用与首页完全相同的「像诉明信片架」衬线抬头 + 可点击 3D 翻面状态胶囊 + 右侧一键分享圆钮与暖棉纸「更多」菜单
         PostcardRackEditorialHeader(
             statusCapsuleText = statusCapsuleText,
             statusBarTopDp = statusBarTopDp,
+            onStatusCapsuleClick = {
+                if (!isJournalEditing && !isReturningToRack) {
+                    autoPutBackCancelled = true
+                    if (isBackEditing) {
+                        exitBackEditingAndSave()
+                    }
+                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                    animateFlipTo(!isFlippedToBack)
+                }
+            },
+            statusCapsuleA11y = if (isShowingBackFace) "轻触翻回明信片正面" else "轻触翻到明信片背面",
+            statusCapsuleTrailingIcon = MuseumVectorIcons.FlipCard,
+            statusCapsuleClickEnabled = !isJournalEditing && !isReturningToRack,
             trailingAction = if (!isJournalEditing) {
                 {
                     Row(
@@ -1252,20 +1299,38 @@ fun MuseumExhibitDetailScreen(
                             hasVoiceMemo = hasVoiceMemo,
                             onToggleRecord = {
                                 if (cassettePhase == CassetteDeckPhase.RECORDING) {
-                                    audioController.stopRecording(commit = true)
-                                    val committed = VoiceMemoStorage.hasVoiceMemoSync(context, activeRecord.id)
+                                    val committedFile = audioController.stopRecording(commit = true)
+                                    val committed = committedFile != null || VoiceMemoStorage.hasVoiceMemoSync(context, activeRecord.id)
                                     hasVoiceMemo = committed
-                                    totalDurationMs = elapsedMs.coerceAtLeast(1000L)
+                                    val fallbackDurationMs = elapsedMs.coerceAtLeast(1000L)
                                     cassettePhase = if (committed) CassetteDeckPhase.IDLE_RECORDED else CassetteDeckPhase.IDLE_EMPTY
                                     if (committed) {
-                                        val voicePath = VoiceMemoStorage.voiceMemoFile(context, activeRecord.id).absolutePath
+                                        totalDurationMs = fallbackDurationMs
+                                        val voicePath = (committedFile ?: VoiceMemoStorage.voiceMemoFile(context, activeRecord.id)).absolutePath
                                         onSaveRecord(
                                             activeRecord.copy(
                                                 note = storyDraft,
                                                 location = locationDraft,
                                                 voiceMemoPath = voicePath,
+                                                voiceDurationMs = fallbackDurationMs,
                                             ),
                                         )
+                                        scope.launch {
+                                            val exactDurationMs = VoiceMemoStorage.readVoiceMemoDurationMs(context, activeRecord.id)
+                                            if (exactDurationMs > 0L) {
+                                                totalDurationMs = exactDurationMs
+                                                if (exactDurationMs != fallbackDurationMs) {
+                                                    onSaveRecord(
+                                                        activeRecord.copy(
+                                                            note = storyDraft,
+                                                            location = locationDraft,
+                                                            voiceMemoPath = voicePath,
+                                                            voiceDurationMs = exactDurationMs,
+                                                        ),
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                     tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.8f)
                                 } else {
@@ -1296,6 +1361,7 @@ fun MuseumExhibitDetailScreen(
                                         note = storyDraft,
                                         location = locationDraft,
                                         voiceMemoPath = null,
+                                        voiceDurationMs = 0L,
                                     ),
                                 )
                                 tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)

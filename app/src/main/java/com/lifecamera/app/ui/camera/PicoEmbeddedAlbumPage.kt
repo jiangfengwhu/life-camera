@@ -98,6 +98,16 @@ internal object PicoAlbumPaginationContract {
 }
 
 /**
+ * 纯测试/预览态覆盖配置（默认 `null` 时生产路径 100% 不变）：
+ * 允许在 Robolectric 实渲或 Compose 预览中直接注入已授权状态、模拟照片列表与初始选中项。
+ */
+internal data class PicoAlbumPreviewOverride(
+    val accessState: DarkroomMediaAccessState = DarkroomMediaAccessState.FULL,
+    val photos: List<LocalAlbumPhoto> = emptyList(),
+    val initialSelectedUris: List<String> = emptyList(),
+)
+
+/**
  * 嵌入在 `Pico Cam` 半屏机身内的「相册」页面（左右滑切换 `相机 ↔ 相册`）：
  * - 复用 `LocalAlbumRepository` 与系统照片选择器，视觉与首页奶油米白明信片架及纸质明信片保持一致的温润质感；
  * - 支持单选/多选批量导入（最多 `DarkroomBatchImportContract.MAX_BATCH_SELECTION` 张）；
@@ -112,11 +122,13 @@ internal fun PicoEmbeddedAlbumPage(
     onBatchImportPhotos: (List<LocalAlbumPhoto>) -> Unit,
     onCancelBatchImport: () -> Unit,
     modifier: Modifier = Modifier,
+    previewOverride: PicoAlbumPreviewOverride? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     fun checkAccessState(): DarkroomMediaAccessState {
+        if (previewOverride != null) return previewOverride.accessState
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val full = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
             val selected = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
@@ -130,15 +142,20 @@ internal fun PicoEmbeddedAlbumPage(
         }
     }
 
-    var accessState by remember { mutableStateOf(checkAccessState()) }
-    var photos by remember { mutableStateOf<List<LocalAlbumPhoto>>(emptyList()) }
+    var accessState by remember(previewOverride) { mutableStateOf(checkAccessState()) }
+    var photos by remember(previewOverride) { mutableStateOf(previewOverride?.photos ?: emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var isLoadingMore by remember { mutableStateOf(false) }
-    var hasMorePages by remember { mutableStateOf(true) }
-    val selectedUris = remember { mutableStateListOf<String>() }
+    var hasMorePages by remember(previewOverride) { mutableStateOf(previewOverride == null) }
+    val selectedUris = remember(previewOverride) {
+        mutableStateListOf<String>().apply {
+            previewOverride?.initialSelectedUris?.let { addAll(it) }
+        }
+    }
     val gridState = rememberLazyGridState()
 
     suspend fun reloadPhotos() {
+        if (previewOverride != null) return
         isLoading = true
         try {
             val firstPage = LocalAlbumRepository.loadPhotosPage(
@@ -154,6 +171,7 @@ internal fun PicoEmbeddedAlbumPage(
     }
 
     suspend fun loadNextPhotosPage() {
+        if (previewOverride != null) return
         if (isLoading || isLoadingMore || !hasMorePages) return
         isLoadingMore = true
         try {
@@ -209,15 +227,15 @@ internal fun PicoEmbeddedAlbumPage(
         }
     }
 
-    LaunchedEffect(accessState) {
-        if (accessState != DarkroomMediaAccessState.DENIED) {
+    LaunchedEffect(accessState, previewOverride) {
+        if (previewOverride == null && accessState != DarkroomMediaAccessState.DENIED) {
             reloadPhotos()
         }
     }
 
     // 滚底渐进分页：接近底部时自动追加 +180 张，突破 180 张硬上限
-    LaunchedEffect(gridState, accessState) {
-        if (accessState == DarkroomMediaAccessState.DENIED) return@LaunchedEffect
+    LaunchedEffect(gridState, accessState, previewOverride) {
+        if (previewOverride != null || accessState == DarkroomMediaAccessState.DENIED) return@LaunchedEffect
         snapshotFlow {
             val layoutInfo = gridState.layoutInfo
             val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1

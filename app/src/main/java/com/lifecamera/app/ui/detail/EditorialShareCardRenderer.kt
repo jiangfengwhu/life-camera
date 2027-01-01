@@ -46,8 +46,24 @@ import kotlin.math.roundToInt
  */
 object EditorialShareCardRenderer {
 
+    /** 小红书 3:4 暖棉纸双面编辑感晒图卡标准输出尺寸（1080 × 1440）。 */
+    const val SHARE_CARD_3X4_WIDTH_PX: Int = 1080
+    const val SHARE_CARD_3X4_HEIGHT_PX: Int = 1440
+
     /**
-     * 离线渲染出版级画册装裱明信片并原子写入 `cacheDir/shared_cards/`，返回落盘文件（失败返回 `null`）。
+     * 格式化晒图卡复古卡带缩略时长条文案（如 `SIDE A · 00:14`，无时长时优雅回退 `SIDE A · 留声`）。
+     */
+    fun formatCassetteShareDuration(voiceDurationMs: Long): String {
+        if (voiceDurationMs <= 0L) return "SIDE A · 留声"
+        val totalSec = (voiceDurationMs / 1000L).coerceAtLeast(1L)
+        val mins = totalSec / 60L
+        val secs = totalSec % 60L
+        return "SIDE A · %02d:%02d".format(mins, secs)
+    }
+
+    /**
+     * 离线渲染小红书 3:4（1080×1440）暖棉纸双面编辑感晒图卡并原子写入 `cacheDir/shared_cards/`，
+     * 返回落盘文件（失败返回 `null`）。
      */
     suspend fun renderAndCacheShareCard(
         context: Context,
@@ -58,6 +74,9 @@ object EditorialShareCardRenderer {
         frameStyle: MuseumFrameStyle,
         exifSnapshot: PhotoExifSnapshot? = null,
         photoDominantArgb: Int? = null,
+        location: String? = null,
+        hasVoiceMemo: Boolean = false,
+        voiceDurationMs: Long = 0L,
     ): File? = withContext(Dispatchers.Default) {
         coroutineContext.ensureActive()
         if (!PhotoPersistenceContract.isValidLocalImageFile(photoPath)) {
@@ -91,26 +110,9 @@ object EditorialShareCardRenderer {
                 )
                 coroutineContext.ensureActive()
 
-                // 2. 纯 Kotlin 契约计算排版几何、净化标题与 Colophon 及三材质色板
-                val cleanTitle = EditorialShareCardContract.sanitizeShareCardTitle(title)
-                val colophonText = EditorialShareCardContract.formatShareCardColophon(
-                    timestampMillis = timestampMillis,
-                    exifSnapshot = exifSnapshot,
-                )
-                val layout = EditorialShareCardContract.computeEditorialShareCardLayout(
-                    naturalWidthPx = uprightW,
-                    naturalHeightPx = uprightH,
-                    frameStyle = frameStyle,
-                    hasTitle = cleanTitle.isNotEmpty(),
-                )
-                val palette = EditorialShareCardContract.resolveShareCardPalette(
-                    frameStyle = frameStyle,
-                    photoDominantArgb = photoDominantArgb,
-                )
-
-                // 3. 按照片内窗目标尺寸执行精确 2 次幂降采样解码并旋正（防 OOM）
-                val reqPhotoW = layout.photoWindowRect.width.roundToInt().coerceAtLeast(1)
-                val reqPhotoH = layout.photoWindowRect.height.roundToInt().coerceAtLeast(1)
+                // 2. 按照片内窗目标尺寸执行精确 2 次幂降采样解码并旋正（防 OOM）
+                val reqPhotoW = 920
+                val reqPhotoH = 780
                 val sampleSize = EditorialShareCardContract.computeInSampleSize(
                     srcWidthPx = uprightW,
                     srcHeightPx = uprightH,
@@ -125,12 +127,17 @@ object EditorialShareCardRenderer {
                     orientation = orientation,
                 ) ?: return@runSuspendCatching null
 
-                // 4. 创建目标画布并绘制，try / finally 确定性回收全部 Bitmap
+                // 3. 离屏渲染 3:4（1080×1440）暖棉纸双面编辑感晒图卡，try / finally 确定性回收全部 Bitmap
                 val cardBitmap = try {
-                    Bitmap.createBitmap(
-                        layout.canvasWidthPx,
-                        layout.canvasHeightPx,
-                        Bitmap.Config.ARGB_8888,
+                    renderDoubleSidedEditorialBitmap(
+                        context = appCtx,
+                        photoBitmap = decodedPhoto,
+                        story = title,
+                        location = location,
+                        timestampMillis = timestampMillis,
+                        hasVoiceMemo = hasVoiceMemo,
+                        voiceDurationMs = voiceDurationMs,
+                        exifSnapshot = exifSnapshot,
                     )
                 } catch (t: Throwable) {
                     if (!decodedPhoto.isRecycled) decodedPhoto.recycle()
@@ -139,19 +146,8 @@ object EditorialShareCardRenderer {
 
                 try {
                     coroutineContext.ensureActive()
-                    val canvas = Canvas(cardBitmap)
-                    drawEditorialShareCard(
-                        context = appCtx,
-                        canvas = canvas,
-                        photoBitmap = decodedPhoto,
-                        layout = layout,
-                        palette = palette,
-                        title = cleanTitle,
-                        colophon = colophonText,
-                    )
-                    coroutineContext.ensureActive()
 
-                    // 5. 原子写入 cacheDir/shared_cards/ 并修剪旧缓存
+                    // 4. 原子写入 cacheDir/shared_cards/ 并修剪旧缓存
                     val cacheDir = PhotoStorage.sharedCardsCacheDir(appCtx)
                     pruneStaleCardCache(cacheDir, maxKeep = EditorialShareCardContract.MAX_CACHED_SHARE_CARDS)
                     val safeShortId = PhotoExportContract.sanitizeShortId(recordId)
@@ -192,6 +188,283 @@ object EditorialShareCardRenderer {
             StructuredConcurrencyContract.rethrowIfCancellation(t)
             null
         }
+    }
+
+    /**
+     * 离屏渲染小红书 3:4（1080×1440）暖棉纸双面编辑感晒图卡 Bitmap（供导出与单测直接复用）：
+     * - 上半部：带细白边与柔和接触影的胶片正面照片；
+     * - 下半部：暖米棉纸编辑区（日期/地点眉标、用户故事摘录、空故事优雅隐藏不露占位词、
+     *   有声时绘制复古卡带缩略时长条如 `SIDE A · 00:14`、右下角克制 `— 像诉` 衬线落款）。
+     */
+    fun renderDoubleSidedEditorialBitmap(
+        context: Context,
+        photoBitmap: Bitmap,
+        story: String?,
+        location: String?,
+        timestampMillis: Long,
+        hasVoiceMemo: Boolean,
+        voiceDurationMs: Long = 0L,
+        exifSnapshot: PhotoExifSnapshot? = null,
+    ): Bitmap {
+        val canvasW = SHARE_CARD_3X4_WIDTH_PX
+        val canvasH = SHARE_CARD_3X4_HEIGHT_PX
+        val bitmap = Bitmap.createBitmap(canvasW, canvasH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        val w = canvasW.toFloat()
+        val h = canvasH.toFloat()
+
+        // 1. 暖棉纸底纸渐变（#F6F0E6 -> #EEE5D7）+ 极轻纸面柔光
+        val paperBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f,
+                0f,
+                0f,
+                h,
+                Color.parseColor("#F6F0E6"),
+                Color.parseColor("#EDE4D5"),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, w, h, paperBgPaint)
+
+        val warmGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                w * 0.25f,
+                h * 0.14f,
+                w * 0.92f,
+                intArrayOf(
+                    Color.argb(38, 255, 252, 244),
+                    Color.TRANSPARENT,
+                ),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, w, h, warmGlowPaint)
+
+        // 2. 上半部：带细白边与柔和接触影的胶片正面照片卡
+        val cardLeft = 72f
+        val cardTop = 74f
+        val cardRight = w - 72f
+        val cardBottom = 908f
+        val printCardRect = RectF(cardLeft, cardTop, cardRight, cardBottom)
+
+        // 柔和接触影（双层微偏移暖褐投影）
+        val ambientShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(24, 52, 36, 20)
+        }
+        canvas.drawRoundRect(
+            RectF(cardLeft + 2f, cardTop + 14f, cardRight + 2f, cardBottom + 18f),
+            6f,
+            6f,
+            ambientShadowPaint,
+        )
+        val contactShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(34, 46, 32, 18)
+        }
+        canvas.drawRoundRect(
+            RectF(cardLeft + 1f, cardTop + 5f, cardRight + 1f, cardBottom + 7f),
+            4f,
+            4f,
+            contactShadowPaint,
+        )
+
+        // 细白边胶片相纸底板（#FDFBF7）
+        val printPaperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#FDFBF7")
+        }
+        canvas.drawRoundRect(printCardRect, 4f, 4f, printPaperPaint)
+
+        val printBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f
+            color = Color.parseColor("#E3D8C8")
+        }
+        canvas.drawRoundRect(printCardRect, 4f, 4f, printBorderPaint)
+
+        // 胶片正面照片内窗（细白边 24px，底边微宽 28px 稳住视觉重心）
+        val photoInsetSide = 24f
+        val photoInsetTop = 24f
+        val photoInsetBottom = 28f
+        val photoRect = RectF(
+            cardLeft + photoInsetSide,
+            cardTop + photoInsetTop,
+            cardRight - photoInsetSide,
+            cardBottom - photoInsetBottom,
+        )
+        val destAspect = photoRect.width() / photoRect.height().coerceAtLeast(1f)
+        val srcCrop = EditorialShareCardContract.computeCenterFitSourceRect(
+            srcWidthPx = photoBitmap.width,
+            srcHeightPx = photoBitmap.height,
+            destAspectRatio = destAspect,
+        )
+        val srcRect = Rect(
+            srcCrop.left.roundToInt().coerceIn(0, photoBitmap.width - 1),
+            srcCrop.top.roundToInt().coerceIn(0, photoBitmap.height - 1),
+            srcCrop.right.roundToInt().coerceIn(1, photoBitmap.width),
+            srcCrop.bottom.roundToInt().coerceIn(1, photoBitmap.height),
+        )
+        val photoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+        canvas.drawBitmap(photoBitmap, srcRect, photoRect, photoPaint)
+
+        val photoHairlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f
+            color = Color.argb(30, 38, 28, 18)
+        }
+        canvas.drawRect(photoRect, photoHairlinePaint)
+
+        // 3. 下半部：暖米棉纸双面编辑区
+        val editorialLeft = cardLeft + 4f
+        val editorialRight = cardRight - 4f
+        val editorialWidth = editorialRight - editorialLeft
+
+        val serifTypeface = loadTypefaceOrFallback(context, R.font.lxgw_wenkai, Typeface.SERIF)
+        val monoTypeface = loadTypefaceOrFallback(context, R.font.jetbrains_mono, Typeface.MONOSPACE)
+
+        // 极细建筑分割线
+        val dividerY = 952f
+        val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#D9CCBC")
+            strokeWidth = 1.5f
+        }
+        canvas.drawLine(editorialLeft, dividerY, editorialRight, dividerY, dividerPaint)
+
+        // 3A. 日期 / 地点眉标（空地点仅展示日期，绝不残留悬孤中点）
+        val dateText = EditorialShareCardContract.formatShareCardColophon(
+            timestampMillis = timestampMillis,
+            exifSnapshot = exifSnapshot,
+        ).substringBefore(" · ").trim()
+        val cleanLocation = location?.trim()?.takeIf { it.isNotEmpty() }
+        val eyebrowText = listOfNotNull(
+            dateText.takeIf { it.isNotEmpty() },
+            cleanLocation,
+        ).joinToString(" · ")
+
+        var cursorY = 998f
+        if (eyebrowText.isNotEmpty()) {
+            val eyebrowPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = Color.parseColor("#7E6D5C")
+                textSize = 24f
+                typeface = monoTypeface
+                fontFeatureSettings = "tnum"
+                letterSpacing = 0.06f
+            }
+            val ellipsizedEyebrow = TextUtils.ellipsize(
+                eyebrowText,
+                eyebrowPaint,
+                editorialWidth,
+                TextUtils.TruncateAt.END,
+            ).toString()
+            canvas.drawText(ellipsizedEyebrow, editorialLeft, cursorY, eyebrowPaint)
+            cursorY += 44f
+        }
+
+        // 3B. 用户故事摘录（空故事时优雅隐藏，绝不注入 AI 占位词）
+        val cleanStory = EditorialShareCardContract.sanitizeShareCardTitle(story)
+        if (cleanStory.isNotEmpty()) {
+            val storyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = Color.parseColor("#2A221B")
+                textSize = 36f
+                typeface = serifTypeface
+                letterSpacing = 0.02f
+            }
+            val storyLayout = StaticLayout.Builder
+                .obtain(cleanStory, 0, cleanStory.length, storyPaint, editorialWidth.roundToInt().coerceAtLeast(1))
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setMaxLines(3)
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .setLineSpacing(0f, 1.42f)
+                .build()
+            canvas.save()
+            canvas.translate(editorialLeft, cursorY)
+            storyLayout.draw(canvas)
+            canvas.restore()
+            cursorY += storyLayout.height + 36f
+        }
+
+        // 3C. 底部区：左侧复古卡带缩略时长条（仅有语音时绘制）+ 右下克制「— 像诉」衬线落款
+        val footerBaselineY = 1358f
+        val showCassetteStrip = hasVoiceMemo || voiceDurationMs > 0L
+        if (showCassetteStrip) {
+            val stripTop = (footerBaselineY - 58f).coerceAtLeast(cursorY.coerceAtMost(1286f))
+            val stripHeight = 56f
+            val stripWidth = 376f
+            val stripRect = RectF(editorialLeft, stripTop, editorialLeft + stripWidth, stripTop + stripHeight)
+
+            // 暖牛皮卡带条底色与微描边
+            val stripBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = Color.parseColor("#EAE0D0")
+            }
+            canvas.drawRoundRect(stripRect, 14f, 14f, stripBgPaint)
+            val stripBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 1.5f
+                color = Color.parseColor("#CBBBA5")
+            }
+            canvas.drawRoundRect(stripRect, 14f, 14f, stripBorderPaint)
+
+            // 迷你复古双磁带卷轴图标
+            val reelCy = stripRect.centerY()
+            val reelOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.2f
+                color = Color.parseColor("#5A4A3B")
+            }
+            val reelHubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = Color.parseColor("#5A4A3B")
+            }
+            val leftReelCx = stripRect.left + 32f
+            val rightReelCx = stripRect.left + 58f
+            canvas.drawCircle(leftReelCx, reelCy, 9f, reelOuterPaint)
+            canvas.drawCircle(leftReelCx, reelCy, 3f, reelHubPaint)
+            canvas.drawCircle(rightReelCx, reelCy, 9f, reelOuterPaint)
+            canvas.drawCircle(rightReelCx, reelCy, 3f, reelHubPaint)
+
+            // SIDE A · 00:14 等宽计时文案
+            val cassetteLabel = formatCassetteShareDuration(voiceDurationMs)
+            val cassetteTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                color = Color.parseColor("#3B3026")
+                textSize = 21f
+                typeface = monoTypeface
+                fontFeatureSettings = "tnum"
+                letterSpacing = 0.05f
+            }
+            val fm = cassetteTextPaint.fontMetrics
+            val textBaselineY = reelCy - (fm.ascent + fm.descent) * 0.5f
+            canvas.drawText(cassetteLabel, stripRect.left + 80f, textBaselineY, cassetteTextPaint)
+
+            // 右端极简静默声波微刻度
+            val waveBarHeights = floatArrayOf(8f, 16f, 12f, 20f, 14f, 9f)
+            val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = Color.parseColor("#8C7761")
+            }
+            var waveX = stripRect.right - 56f
+            for (barH in waveBarHeights) {
+                val barRect = RectF(waveX, reelCy - barH * 0.5f, waveX + 3.2f, reelCy + barH * 0.5f)
+                canvas.drawRoundRect(barRect, 1.6f, 1.6f, wavePaint)
+                waveX += 7.2f
+            }
+        }
+
+        // 右下角克制衬线落款「— 像诉」
+        val signaturePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = Color.argb(216, 62, 50, 40)
+            textSize = 26f
+            typeface = serifTypeface
+            letterSpacing = 0.08f
+            textAlign = Paint.Align.RIGHT
+        }
+        canvas.drawText("— 像诉", editorialRight, footerBaselineY - 14f, signaturePaint)
+
+        return bitmap
     }
 
     private fun drawEditorialShareCard(

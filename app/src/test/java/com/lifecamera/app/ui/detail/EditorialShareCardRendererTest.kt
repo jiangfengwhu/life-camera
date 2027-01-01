@@ -1,0 +1,124 @@
+package com.lifecamera.app.ui.detail
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.test.core.app.ApplicationProvider
+import com.lifecamera.app.ui.museum.MuseumFrameStyle
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * 第八轮小红书 3:4 双面编辑感晒图卡离线渲染测试：
+ * 验证 1080×1440（3:4）尺寸与有声 / 无声 / 空故事三分支均稳定产出非空 Bitmap 且无崩溃。
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(
+    sdk = [34],
+    application = Application::class,
+)
+class EditorialShareCardRendererTest {
+
+    private fun createSamplePhotoBitmap(): Bitmap {
+        return Bitmap.createBitmap(480, 640, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb(214, 176, 138))
+        }
+    }
+
+    @Test
+    fun renderDoubleSidedEditorialBitmapSupportsVoicedVoicelessAndEmptyStoryBranches() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val sourcePhoto = createSamplePhotoBitmap()
+        val ts = 1_767_139_200_000L
+
+        try {
+            // 1. 有声 + 故事 + 地点分支
+            val voicedCard = EditorialShareCardRenderer.renderDoubleSidedEditorialBitmap(
+                context = context,
+                photoBitmap = sourcePhoto,
+                story = "傍晚的海风吹过防波堤，远处渡轮拉响了低沉的汽笛。",
+                location = "青岛 · 八大关",
+                timestampMillis = ts,
+                hasVoiceMemo = true,
+                voiceDurationMs = 14_000L,
+            )
+            assertNotNull("有声分支应产出非空 Bitmap", voicedCard)
+            assertEquals(EditorialShareCardRenderer.SHARE_CARD_3X4_WIDTH_PX, voicedCard.width)
+            assertEquals(EditorialShareCardRenderer.SHARE_CARD_3X4_HEIGHT_PX, voicedCard.height)
+            assertEquals(3f / 4f, voicedCard.width.toFloat() / voicedCard.height.toFloat(), 0.0001f)
+            voicedCard.recycle()
+
+            // 2. 无声 + 故事分支
+            val voicelessCard = EditorialShareCardRenderer.renderDoubleSidedEditorialBitmap(
+                context = context,
+                photoBitmap = sourcePhoto,
+                story = "安福路转角的拿铁拉花，阳光正好落在木桌上。",
+                location = "上海 · 安福路",
+                timestampMillis = ts,
+                hasVoiceMemo = false,
+                voiceDurationMs = 0L,
+            )
+            assertNotNull("无声分支应产出非空 Bitmap", voicelessCard)
+            assertEquals(1080, voicelessCard.width)
+            assertEquals(1440, voicelessCard.height)
+            voicelessCard.recycle()
+
+            // 3. 空故事 + 无地点 + 无声分支
+            val emptyStoryCard = EditorialShareCardRenderer.renderDoubleSidedEditorialBitmap(
+                context = context,
+                photoBitmap = sourcePhoto,
+                story = "   ",
+                location = null,
+                timestampMillis = ts,
+                hasVoiceMemo = false,
+                voiceDurationMs = 0L,
+            )
+            assertNotNull("空故事分支应优雅留白并产出非空 Bitmap", emptyStoryCard)
+            assertEquals(1080, emptyStoryCard.width)
+            assertEquals(1440, emptyStoryCard.height)
+            emptyStoryCard.recycle()
+        } finally {
+            if (!sourcePhoto.isRecycled) sourcePhoto.recycle()
+        }
+    }
+
+    @Test
+    fun renderAndCacheShareCardWritesValidJpegFileFor3x4DoubleSidedCard() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val srcFile = File(context.cacheDir, "share_card_r8_source.jpg")
+        val sourcePhoto = createSamplePhotoBitmap()
+        try {
+            FileOutputStream(srcFile).use { out ->
+                sourcePhoto.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            }
+        } finally {
+            sourcePhoto.recycle()
+        }
+
+        val cached = EditorialShareCardRenderer.renderAndCacheShareCard(
+            context = context,
+            photoPath = srcFile.absolutePath,
+            recordId = "r8_test_card",
+            title = "雨后梧桐叶反着光，空气里全是干净的草木香。",
+            timestampMillis = 1_767_139_200_000L,
+            frameStyle = MuseumFrameStyle.WALNUT,
+            location = "南京 · 颐和路",
+            hasVoiceMemo = true,
+            voiceDurationMs = 14_000L,
+        )
+        assertNotNull("导出晒图卡文件不应为空", cached)
+        assertTrue("导出文件必须存在且非空", cached!!.isFile && cached.length() > 0L)
+        assertEquals("SIDE A · 00:14", EditorialShareCardRenderer.formatCassetteShareDuration(14_000L))
+        assertEquals("SIDE A · 留声", EditorialShareCardRenderer.formatCassetteShareDuration(0L))
+    }
+}

@@ -13,6 +13,7 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -20,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -111,10 +115,19 @@ internal fun PostcardRackEditorialHeader(
     statusBarTopDp: Dp,
     onStatusCapsuleClick: (() -> Unit)? = null,
     statusCapsuleA11y: String = statusCapsuleText,
+    statusCapsuleTrailingIcon: ImageVector? = null,
+    statusCapsuleClickEnabled: Boolean = true,
     trailingAction: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val capsuleShape = RoundedCornerShape(14.dp)
+    val capsuleInteractionSource = remember { MutableInteractionSource() }
+    val isCapsulePressed by capsuleInteractionSource.collectIsPressedAsState()
+    val capsulePressScale by animateFloatAsState(
+        targetValue = if (onStatusCapsuleClick != null && statusCapsuleClickEnabled && isCapsulePressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
+        label = "headerStatusCapsulePressScale",
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -149,9 +162,15 @@ internal fun PostcardRackEditorialHeader(
                 letterSpacing = 1.2.sp,
             )
             Spacer(modifier = Modifier.height(10.dp))
-            Box(
-                contentAlignment = Alignment.CenterStart,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
+                    .graphicsLayer {
+                        scaleX = capsulePressScale
+                        scaleY = capsulePressScale
+                        alpha = if (onStatusCapsuleClick != null && !statusCapsuleClickEnabled) 0.55f else 1f
+                    }
                     .height(27.dp)
                     .clip(capsuleShape)
                     .background(Color(0xFFB39D86).copy(alpha = 0.42f))
@@ -162,7 +181,8 @@ internal fun PostcardRackEditorialHeader(
                                     contentDescription = statusCapsuleA11y
                                 }
                                 .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
+                                    enabled = statusCapsuleClickEnabled,
+                                    interactionSource = capsuleInteractionSource,
                                     indication = null,
                                     role = Role.Button,
                                     onClick = onStatusCapsuleClick,
@@ -181,6 +201,14 @@ internal fun PostcardRackEditorialHeader(
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 0.3.sp,
                 )
+                if (statusCapsuleTrailingIcon != null) {
+                    Icon(
+                        imageVector = statusCapsuleTrailingIcon,
+                        contentDescription = null,
+                        tint = Color(0xFF241C16).copy(alpha = 0.78f),
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
             }
         }
 

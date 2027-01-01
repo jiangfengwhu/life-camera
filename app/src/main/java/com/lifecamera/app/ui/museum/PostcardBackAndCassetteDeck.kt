@@ -1793,8 +1793,13 @@ private fun PostcardCassetteTapeDeck(
                     )
                 }
 
+                val displayTimeText = if (!isRecording && !isPlaying && hasVoiceMemo && displayTimeMs <= 0L) {
+                    "--:--"
+                } else {
+                    formatTp7Time(displayTimeMs)
+                }
                 Text(
-                    text = formatTp7Time(displayTimeMs),
+                    text = displayTimeText,
                     color = if (isRecording) Color(0xFFB83825) else Color(0xFF3A3128),
                     fontSize = 9.sp,
                     fontFamily = LifeFonts.TechMono,
