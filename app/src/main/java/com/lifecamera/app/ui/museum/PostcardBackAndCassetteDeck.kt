@@ -1,6 +1,7 @@
 package com.lifecamera.app.ui.museum
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -1277,6 +1278,29 @@ internal fun PostcardRackVintageBackCard(
 
                 // 邮票下方独立精致「编辑 / 完成」胶囊按钮（不抢焦点、不与邮票冲突）
                 val editPillShape = RoundedCornerShape(999.dp)
+                val editPillBgColor by animateColorAsState(
+                    targetValue = if (isBackEditing) {
+                        Color(0xFF2B241E)
+                    } else {
+                        Color(0xFFF3E9D9).copy(alpha = 0.86f)
+                    },
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    label = "back_edit_pill_bg",
+                )
+                val editPillBorderColor by animateColorAsState(
+                    targetValue = if (isBackEditing) {
+                        Color(0xFF2B241E)
+                    } else {
+                        Color(0xFF9E8C75).copy(alpha = 0.65f)
+                    },
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    label = "back_edit_pill_border",
+                )
+                val editPillContentColor by animateColorAsState(
+                    targetValue = if (isBackEditing) Color(0xFFF6EFE3) else inkBlue,
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    label = "back_edit_pill_content",
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1284,20 +1308,10 @@ internal fun PostcardRackVintageBackCard(
                         .align(Alignment.BottomEnd)
                         .padding(top = 86.dp)
                         .clip(editPillShape)
-                        .background(
-                            if (isBackEditing) {
-                                Color(0xFF2B324A)
-                            } else {
-                                Color(0xFFF3E9D9).copy(alpha = 0.86f)
-                            },
-                        )
+                        .background(editPillBgColor)
                         .border(
                             width = 0.75.dp,
-                            color = if (isBackEditing) {
-                                Color(0xFF2B324A)
-                            } else {
-                                Color(0xFF9E8C75).copy(alpha = 0.65f)
-                            },
+                            color = editPillBorderColor,
                             shape = editPillShape,
                         )
                         .semantics {
@@ -1314,12 +1328,12 @@ internal fun PostcardRackVintageBackCard(
                     Icon(
                         imageVector = if (isBackEditing) MuseumVectorIcons.Check else MuseumVectorIcons.Doodle,
                         contentDescription = null,
-                        tint = if (isBackEditing) Color(0xFFFAF5EC) else inkBlue,
+                        tint = editPillContentColor,
                         modifier = Modifier.size(12.dp),
                     )
                     Text(
                         text = if (isBackEditing) "完成" else "编辑",
-                        color = if (isBackEditing) Color(0xFFFAF5EC) else inkBlue,
+                        color = editPillContentColor,
                         fontSize = 10.5.sp,
                         fontFamily = LifeFonts.DisplaySerif,
                         fontWeight = FontWeight.Medium,
@@ -1527,6 +1541,7 @@ internal fun PostcardRackVintageBackCard(
             PostcardCassetteTapeDeck(
                 cassettePhase = cassettePhase,
                 reelAngleDeg = reelAngleDeg,
+                vuBars = vuBars,
                 elapsedMs = elapsedMs,
                 totalDurationMs = totalDurationMs,
                 hasVoiceMemo = hasVoiceMemo,
@@ -1542,13 +1557,14 @@ internal fun PostcardRackVintageBackCard(
 /**
  * 高精度 3D 拟物卡式磁带录音机：
  * - 基于离线 2× 超采样烘焙的 `pbr_cassette_body_3d` 与双 `pbr_cassette_reel_3d` 齿轮卷轴；
- * - 录音/播放时双卷轴平滑旋转，顶部标签栏内嵌呼吸红灯与等宽计时器；
+ * - 录音/播放时双卷轴平滑旋转，顶部标签栏内嵌呼吸红灯与等宽计时器，透明带窗展示实时电平微条；
  * - 底部内置实体微凸物理按键（REC 红点、PLAY/PAUSE、重录删除），带机械按压下沉反馈。
  */
 @Composable
 private fun PostcardCassetteTapeDeck(
     cassettePhase: CassetteDeckPhase,
     reelAngleDeg: Float,
+    vuBars: List<Float>,
     elapsedMs: Long,
     totalDurationMs: Long,
     hasVoiceMemo: Boolean,
@@ -1637,6 +1653,48 @@ private fun PostcardCassetteTapeDeck(
                     .size(reelSize)
                     .graphicsLayer { rotationZ = reelAngleDeg + 22f },
             )
+
+            // 中央深色透明带窗实时动态电平微条（仅录音或播放时律动显示，静止态保持窗格纯净）
+            if (isRecording || isPlaying) {
+                val vuWidth = deckW * 0.16f
+                val vuHeight = deckH * 0.14f
+                val vuBarColor = if (isRecording) {
+                    Color(0xFFE0533C).copy(alpha = 0.86f)
+                } else {
+                    Color(0xFFE2A84B).copy(alpha = 0.84f)
+                }
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = deckH * 0.56f - vuHeight)
+                        .width(vuWidth)
+                        .height(vuHeight),
+                ) {
+                    for (barIndex in 0 until 5) {
+                        val rawSample = if (vuBars.isNotEmpty()) {
+                            val idx = (barIndex * vuBars.size / 5).coerceIn(0, vuBars.lastIndex)
+                            vuBars[idx].takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.2f
+                        } else {
+                            0.25f
+                        }
+                        val targetHeightFrac = (0.20f + rawSample * 0.80f).coerceIn(0.20f, 1.0f)
+                        val animatedHeightFrac by animateFloatAsState(
+                            targetValue = targetHeightFrac,
+                            animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+                            label = "cassette_window_vu_$barIndex",
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(2.2.dp)
+                                .fillMaxHeight(animatedHeightFrac)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(vuBarColor),
+                        )
+                    }
+                }
+            }
 
             // 磁带纸标签顶栏：呼吸 LED 指示灯 + 状态文案 + 等宽计时器
             Row(
@@ -1731,7 +1789,7 @@ private fun PostcardCassetteTapeDeck(
                         }
                     } else {
                         Icon(
-                            imageVector = MuseumVectorIcons.MiniVinyl,
+                            imageVector = MuseumVectorIcons.PlayTriangle,
                             contentDescription = null,
                             tint = if (hasVoiceMemo && !isRecording) Color(0xFF3A3128) else Color(0xFF9C8F7E),
                             modifier = Modifier.size(11.dp),

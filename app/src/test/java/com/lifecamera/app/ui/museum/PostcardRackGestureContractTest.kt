@@ -481,6 +481,33 @@ class PostcardRackGestureContractTest {
     }
 
     @Test
+    fun formatExifCoordinatesFallbackCoversHemispheresZeroPointOutOfBoundsAndNaN() {
+        // 北纬东经（武汉）
+        assertEquals("30.58°N · 114.30°E", PhotoStorage.formatExifCoordinatesFallback(30.58, 114.30))
+        // 南纬西经（四舍五入保留 2 位小数）
+        assertEquals("33.87°S · 151.21°W", PhotoStorage.formatExifCoordinatesFallback(-33.8688, -151.2093))
+        // 合法赤道/本初子午线非零坐标
+        assertEquals("0.00°N · 114.30°E", PhotoStorage.formatExifCoordinatesFallback(0.0, 114.30))
+        assertEquals("12.35°S · 0.00°E", PhotoStorage.formatExifCoordinatesFallback(-12.345, 0.0))
+        // 极值边界坐标
+        assertEquals("90.00°N · 180.00°E", PhotoStorage.formatExifCoordinatesFallback(90.0, 180.0))
+        assertEquals("90.00°S · 180.00°W", PhotoStorage.formatExifCoordinatesFallback(-90.0, -180.0))
+        // 零点过滤
+        assertEquals("", PhotoStorage.formatExifCoordinatesFallback(0.0, 0.0))
+        assertEquals("", PhotoStorage.formatExifCoordinatesFallback(0.00005, -0.00005))
+        // 越界拦截
+        assertEquals("", PhotoStorage.formatExifCoordinatesFallback(90.01, 114.30))
+        assertEquals("", PhotoStorage.formatExifCoordinatesFallback(-90.01, 114.30))
+        assertEquals("", PhotoStorage.formatExifCoordinatesFallback(30.58, 180.01))
+        assertEquals("", PhotoStorage.formatExifCoordinatesFallback(30.58, -180.01))
+        // NaN / Infinity 安全回退
+        assertEquals("", PhotoStorage.formatExifCoordinatesFallback(Double.NaN, 114.30))
+        assertEquals("", PhotoStorage.formatExifCoordinatesFallback(30.58, Double.NaN))
+        assertEquals("", PhotoStorage.formatExifCoordinatesFallback(Double.POSITIVE_INFINITY, 114.30))
+        assertEquals("", PhotoStorage.formatExifCoordinatesFallback(30.58, Double.NEGATIVE_INFINITY))
+    }
+
+    @Test
     fun round2ChromeWirePalettePaperBorderAndDualPocketCenterGapMatchSpec() {
         // 校验第 2 轮精修：深银灰镀铬丝对比色与暖白棉纸边色值
         assertEquals(androidx.compose.ui.graphics.Color(0xFFF0E8DA), PostcardRack3DMetrics.POSTCARD_PAPER_BORDER)
