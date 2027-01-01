@@ -111,10 +111,10 @@ class Round19EditorialTypographyPolishContractTest {
             betweenSwitcherAndCta.contains("Spacer(modifier = Modifier.height(14.dp))"),
         )
 
-        // 确认完整保留 R17 轨道内凹槽/暖金倒角与 R18 坐标外置、暗幕联动及单滑块弹簧
+        // 确认完整保留 R17/R21 轨道内凹槽/暖金倒角与 R18 坐标外置、暗幕联动及单滑块弹簧
         assertTrue(
-            "须完整保留 R17/R18 轨道内凹槽、暖金倒角、下拉坐标外置、暗幕联动与滑动弹簧滑块",
-            overlaySrc.contains("Color(0xFFE6D5B8).copy(alpha = 0.28f)") &&
+            "须完整保留 R17/R18/R21 轨道内凹槽、暖金倒角、下拉坐标外置、暗幕联动与滑动弹簧滑块",
+            overlaySrc.contains("Color(0xFFD8BC8E).copy(alpha = 0.28f)") &&
                 overlaySrc.contains("Color.Black.copy(alpha = 0.45f)") &&
                 overlaySrc.contains(".pointerInput(dismissDragThresholdPx)") &&
                 overlaySrc.contains("cardDragOffsetY.value.coerceAtLeast(0f) / 700f") &&

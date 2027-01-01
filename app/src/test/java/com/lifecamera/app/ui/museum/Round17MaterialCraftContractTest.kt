@@ -67,11 +67,10 @@ class Round17MaterialCraftContractTest {
     fun darkroomVinylShareCardAndDualStyleTrackHaveMatteGrainAndAnodizedBevels() {
         val detailSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt")
         assertTrue(
-            "06 暗房黑胶晒图卡须轻叠既有 pbr_fomz_paper_surface（alpha = 0.08f）与 0.75.dp 暖金方向微倒角",
+            "06/07 暗房黑胶晒图卡须轻叠既有 pbr_fomz_paper_surface（alpha = 0.08f）与 0.75.dp 暖金方向微倒角",
             detailSrc.contains("alpha = 0.08f") &&
-                detailSrc.contains("Color(0xFFE6D5B8).copy(alpha = 0.28f)") &&
-                detailSrc.contains("Color(0xFF4A423A).copy(alpha = 0.22f)") &&
-                detailSrc.contains("Color(0xFF0A0908).copy(alpha = 0.65f)"),
+                detailSrc.contains("Color(0xFFD8BC8E).copy(alpha = 0.28f)") &&
+                detailSrc.contains("Color(0xFF5A4936).copy(alpha = 0.18f)"),
         )
         assertTrue(
             "双风格切换轨道须叠加 0.6.dp 内凹槽微边与选中项 0.6.dp 顶亮微倒角",
