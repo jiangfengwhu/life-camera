@@ -478,4 +478,25 @@ class PostcardRackGestureContractTest {
             ),
         )
     }
+
+    @Test
+    fun round2ChromeWirePalettePaperBorderAndDualPocketCenterGapMatchSpec() {
+        // 校验第 2 轮精修：深银灰镀铬丝对比色与暖白棉纸边色值
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF0E8DA), PostcardRack3DMetrics.POSTCARD_PAPER_BORDER)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF3E3831), PostcardRack3DMetrics.CHROME_WIRE_SHADOW)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF7D7871), PostcardRack3DMetrics.CHROME_WIRE_BODY)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFEBE7E0), PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT)
+
+        // 校验左右双列独立 U 形兜框在中央严格让出主轴间隙
+        val (leftSpan, rightSpan) = PostcardRack3DMetrics.computeDualPocketHorizontalSpans(
+            halfPrismPx = 120f,
+            pocketInsetPx = 3f,
+            centerGapPx = 15f,
+        )
+        assertEquals(-117f, leftSpan.first, 1e-4f)
+        assertEquals(-7.5f, leftSpan.second, 1e-4f)
+        assertEquals(7.5f, rightSpan.first, 1e-4f)
+        assertEquals(117f, rightSpan.second, 1e-4f)
+        assertTrue("左右独立兜框之间必须严格保留中央主轴可视间距", rightSpan.first - leftSpan.second >= 14.9f)
+    }
 }
