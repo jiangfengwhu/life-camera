@@ -513,12 +513,27 @@ object EditorialShareCardRenderer {
         val photoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
         canvas.drawBitmap(photoBitmap, srcRect, photoRect, photoPaint)
 
+        // 内嵌拍立得照片 0.5.dp（1080×1440 画布 1.5px）纸窗内陷微影（上沿 #2E2216 @ 0.18f → 下沿 #FFFFFF @ 0.35f，双风格通用）
+        val photoInsetRecessRect = RectF(
+            photoRect.left + 0.75f,
+            photoRect.top + 0.75f,
+            photoRect.right - 0.75f,
+            photoRect.bottom - 0.75f,
+        )
         val photoHairlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.style = Paint.Style.STROKE
             strokeWidth = 1.5f
-            color = Color.argb(30, 38, 28, 18)
+            shader = LinearGradient(
+                photoInsetRecessRect.left,
+                photoInsetRecessRect.top,
+                photoInsetRecessRect.left,
+                photoInsetRecessRect.bottom,
+                Color.argb((255 * 0.18f).roundToInt(), 0x2E, 0x22, 0x16),
+                Color.argb((255 * 0.35f).roundToInt(), 0xFF, 0xFF, 0xFF),
+                Shader.TileMode.CLAMP,
+            )
         }
-        canvas.drawRect(photoRect, photoHairlinePaint)
+        canvas.drawRect(photoInsetRecessRect, photoHairlinePaint)
 
         // 3. 下半部：双面刊物编辑区
         val editorialLeft = cardLeft + 4f
@@ -625,7 +640,7 @@ object EditorialShareCardRenderer {
                 color = if (isDarkroom) Color.parseColor("#2A231E") else Color.parseColor("#EAE0D0")
             }
             canvas.drawRoundRect(stripRect, 14f, 14f, stripBgPaint)
-            // 凹印压痕内微边（暖棉纸：上暗 #8A7964 alpha 0.36f → 下亮 #FFFFFF alpha 0.55f；暗房黑胶：古铜金微槽边）
+            // 凹印压痕内微边（暖棉纸：上暗 #8A7964 alpha 0.36f → 下亮 #FFFFFF alpha 0.55f；暗房黑胶：0.5dp/1.5px 暖金微凹边 #D4B88C @ 0.32f）
             val stripInnerRect = RectF(
                 stripRect.left + 0.75f,
                 stripRect.top + 0.75f,
@@ -646,7 +661,7 @@ object EditorialShareCardRenderer {
                         Color.argb((255 * 0.36f).roundToInt(), 0x8A, 0x79, 0x64)
                     },
                     if (isDarkroom) {
-                        Color.argb((255 * 0.38f).roundToInt(), 0x8C, 0x73, 0x56)
+                        Color.argb((255 * 0.32f).roundToInt(), 0xD4, 0xB8, 0x8C)
                     } else {
                         Color.argb((255 * 0.55f).roundToInt(), 0xFF, 0xFF, 0xFF)
                     },

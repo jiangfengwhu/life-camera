@@ -141,6 +141,24 @@ internal object PostcardRack3DMetrics {
         if (tierCount <= PostcardRackContract.DEFAULT_TIERS || tierStepPx <= 0f) return 0f
         return (tierCount - PostcardRackContract.DEFAULT_TIERS) * tierStepPx
     }
+
+    /**
+     * 计算 3D 旋转明信片槽位的连续兰伯特受光压暗透明度（暖褐阴影色 #5A4632，消除 42° 阶跃跳变）。
+     */
+    fun computeLambertShadeAlpha(absYawDeg: Float): Float {
+        val absYaw = abs(absYawDeg)
+        return ((1f - cos(Math.toRadians(absYaw.toDouble())).toFloat().coerceIn(0f, 1f)) * 0.22f)
+            .coerceIn(0f, 0.17f)
+    }
+
+    /**
+     * 计算侧视态（absYaw > 18° 且正面朝外）350gsm 厚卡纸迎光边缘 0.5dp 纸芯切面高光透明度。
+     */
+    fun computeSidePaperCoreHighlightAlpha(absYawDeg: Float): Float {
+        val absYaw = abs(absYawDeg)
+        if (absYaw <= 18f) return 0f
+        return (0.38f * (absYaw / 90f)).coerceIn(0f, 0.38f)
+    }
 }
 
 /**
@@ -882,6 +900,14 @@ private fun RackFacePrismLayer(
             !p.isBackFacing && abs(p.relativeYawDeg) > 42f
         }
     }
+    val sideCoreOnStartEdge by remember(sideIndex) {
+        derivedStateOf {
+            computeCurrentPose().relativeYawDeg >= 0f
+        }
+    }
+    val relativeYawDegreesProvider = remember(sideIndex, rackYawDegreesProvider) {
+        { computeCurrentPose().relativeYawDeg }
+    }
     val interactive by remember(sideIndex, rackInteractive) {
         derivedStateOf {
             val p = computeCurrentPose()
@@ -1019,6 +1045,8 @@ private fun RackFacePrismLayer(
                             cardHeightDp = cardHeightDp,
                             isBackFacing = isBackFacing,
                             isSideEdge = isSideEdge,
+                            sideCoreOnStartEdge = sideCoreOnStartEdge,
+                            relativeYawDegreesProvider = relativeYawDegreesProvider,
                             isPulledOut = isPulledOut,
                             isDeveloping = isDeveloping,
                             developProgressProvider = {
@@ -1048,6 +1076,8 @@ private fun RackPostcardSlot(
     cardHeightDp: Dp,
     isBackFacing: Boolean,
     isSideEdge: Boolean,
+    sideCoreOnStartEdge: Boolean = true,
+    relativeYawDegreesProvider: () -> Float = { 0f },
     isPulledOut: Boolean = false,
     isDeveloping: Boolean,
     developProgressProvider: () -> Float,
@@ -1202,7 +1232,6 @@ private fun RackPostcardSlot(
                             ),
                             shape = cardShape,
                         )
-                        .padding(4.dp)
                         .then(
                             if (interactive) {
                                 Modifier
@@ -1224,73 +1253,93 @@ private fun RackPostcardSlot(
                             },
                         ),
                 ) {
-                    // 显影态与静态态严格共用同一 AsyncImage 与裁剪几何，零视差跳变
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(1.dp))
-                            .clipToBounds()
-                            .background(PostcardRack3DMetrics.DEVELOP_WARM_PAPER_BASE),
+                            .padding(4.dp),
                     ) {
-                        AsyncImage(
-                            model = request,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
+                        // 显影态与静态态严格共用同一 AsyncImage 与裁剪几何，零视差跳变
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .graphicsLayer {
-                                    if (isDeveloping && dissolveShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                        val progress = developProgressProvider().coerceIn(0f, 1f)
-                                        renderEffect = PhotoDissolveRebuildShader
-                                            .createRenderEffectOrNull(
-                                                shader = dissolveShader,
-                                                width = size.width,
-                                                height = size.height,
-                                                timeSeconds = timeSecondsProvider(),
-                                                progress = progress,
-                                                warmPaperMode = true,
-                                            )
-                                            ?.asComposeRenderEffect()
-                                    } else {
-                                        renderEffect = null
-                                    }
-                                },
-                        )
-                    }
-
-                    // 正展面且含语音留声：右上角叠加轻量化 11.5.dp 暖炭半透微章，彻底远离底部镀铬挡丝
-                    if (!isSideEdge && !record.voiceMemoPath.isNullOrBlank()) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 5.dp, end = 5.dp)
-                                .size(11.5.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF2B221B).copy(alpha = 0.86f))
-                                .border(
-                                    width = 0.6.dp,
-                                    color = Color(0xFFF5EDE0).copy(alpha = 0.65f),
-                                    shape = CircleShape,
-                                ),
+                                .clip(RoundedCornerShape(1.dp))
+                                .clipToBounds()
+                                .background(PostcardRack3DMetrics.DEVELOP_WARM_PAPER_BASE),
                         ) {
-                            Icon(
-                                imageVector = MuseumVectorIcons.MiniVinyl,
+                            AsyncImage(
+                                model = request,
                                 contentDescription = null,
-                                tint = Color(0xFFF5EDE0),
-                                modifier = Modifier.size(7.dp),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        if (isDeveloping && dissolveShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            val progress = developProgressProvider().coerceIn(0f, 1f)
+                                            renderEffect = PhotoDissolveRebuildShader
+                                                .createRenderEffectOrNull(
+                                                    shader = dissolveShader,
+                                                    width = size.width,
+                                                    height = size.height,
+                                                    timeSeconds = timeSecondsProvider(),
+                                                    progress = progress,
+                                                    warmPaperMode = true,
+                                                )
+                                                ?.asComposeRenderEffect()
+                                        } else {
+                                            renderEffect = null
+                                        }
+                                    },
                             )
+                        }
+
+                        // 正展面且含语音留声：右上角叠加轻量化 11.5.dp 暖炭半透微章，补齐 0.5.dp 顶亮底暗漆面微倒角
+                        val vinylBevelBrush = Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.32f), Color.Black.copy(alpha = 0.42f)),
+                        )
+                        if (!isSideEdge && !record.voiceMemoPath.isNullOrBlank()) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 5.dp, end = 5.dp)
+                                    .size(11.5.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF2B221B).copy(alpha = 0.86f))
+                                    .border(width = 0.5.dp, brush = vinylBevelBrush, shape = CircleShape),
+                            ) {
+                                Icon(
+                                    imageVector = MuseumVectorIcons.MiniVinyl,
+                                    contentDescription = null,
+                                    tint = Color(0xFFF5EDE0),
+                                    modifier = Modifier.size(7.dp),
+                                )
+                            }
                         }
                     }
 
-                    // 侧面受光衰减微影，增强 3D 棱柱立体明暗感
-                    if (isSideEdge) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(0xFF5A4632).copy(alpha = 0.12f)),
-                        )
-                    }
+                    // 连续兰伯特受光衰减微影（暖褐阴影 #5A4632，于 graphicsLayer 零重组计算，消除 42° 阶跃跳变）
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val absYaw = abs(relativeYawDegreesProvider())
+                                alpha = PostcardRack3DMetrics.computeLambertShadeAlpha(absYaw)
+                            }
+                            .background(Color(0xFF5A4632)),
+                    )
+
+                    // 侧视态（absYaw > 18° 且正面朝外）350gsm 厚卡纸迎光边缘 0.5.dp 暖白纸芯切面高光
+                    Box(
+                        modifier = Modifier
+                            .align(if (sideCoreOnStartEdge) Alignment.CenterStart else Alignment.CenterEnd)
+                            .width(0.5.dp)
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                val absYaw = abs(relativeYawDegreesProvider())
+                                alpha = PostcardRack3DMetrics.computeSidePaperCoreHighlightAlpha(absYaw)
+                            }
+                            .background(Color(0xFFFFFDF7)),
+                    )
                 }
             }
         }
