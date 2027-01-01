@@ -313,16 +313,34 @@ internal fun PicoEmbeddedAlbumPage(
                             .height(11.dp)
                             .background(inkMuted.copy(alpha = 0.28f)),
                     )
+                    val clearInteractionSource = remember { MutableInteractionSource() }
+                    val isClearPressed by clearInteractionSource.collectIsPressedAsState()
+                    var wasClearPressed by remember { mutableStateOf(false) }
+                    LaunchedEffect(isClearPressed) {
+                        if (isClearPressed && !wasClearPressed) {
+                            tactile.haptic(HapticCue.TICK)
+                        }
+                        wasClearPressed = isClearPressed
+                    }
+                    val clearPressScale by animateFloatAsState(
+                        targetValue = if (isClearPressed) 0.94f else 1f,
+                        animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
+                        label = "albumClearCapsulePressScale",
+                    )
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .heightIn(min = 28.dp)
+                            .graphicsLayer {
+                                scaleX = clearPressScale
+                                scaleY = clearPressScale
+                            }
                             .semantics {
                                 role = Role.Button
                                 contentDescription = "清空已选照片"
                             }
                             .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
+                                interactionSource = clearInteractionSource,
                                 indication = null,
                             ) {
                                 tactile.haptic(HapticCue.TICK)
