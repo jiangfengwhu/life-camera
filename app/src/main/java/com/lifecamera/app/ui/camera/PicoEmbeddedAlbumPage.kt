@@ -181,7 +181,7 @@ internal fun PicoEmbeddedAlbumPage(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(42.dp)
+                .height(44.dp)
                 .padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -191,7 +191,9 @@ internal fun PicoEmbeddedAlbumPage(
                 text = if (count > 0) "已选 $count 张" else "挑选照片",
                 color = if (count > 0) accentTerracotta else inkPrimary,
                 fontSize = 13.sp,
+                fontFamily = LifeFonts.DisplaySerif,
                 fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.6.sp,
             )
 
             Box(
@@ -251,6 +253,7 @@ internal fun PicoEmbeddedAlbumPage(
                             text = "授权后可直接在这里挑选照片放上明信片架",
                             color = inkMuted,
                             fontSize = 12.sp,
+                            lineHeight = 18.sp,
                             textAlign = TextAlign.Center,
                         )
                         Spacer(modifier = Modifier.height(16.dp))
@@ -327,6 +330,7 @@ internal fun PicoEmbeddedAlbumPage(
                             text = "相册里还没有照片",
                             color = inkMuted,
                             fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
                         )
                     }
                 }
@@ -454,12 +458,12 @@ internal fun PicoEmbeddedAlbumPage(
                                             .padding(5.dp)
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(creamSurface.copy(alpha = 0.90f))
-                                            .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
                                     ) {
                                         Text(
                                             text = "已在架上",
                                             color = Color(0xFF6B5849),
-                                            fontSize = 8.5.sp,
+                                            fontSize = 9.5.sp,
                                             fontWeight = FontWeight.Medium,
                                         )
                                     }
@@ -481,7 +485,7 @@ internal fun PicoEmbeddedAlbumPage(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -563,6 +567,7 @@ internal fun PicoEmbeddedAlbumPage(
                         color = if (canImport) Color(0xFFFFFAF5) else inkMuted,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.8.sp,
                     )
                 }
             }

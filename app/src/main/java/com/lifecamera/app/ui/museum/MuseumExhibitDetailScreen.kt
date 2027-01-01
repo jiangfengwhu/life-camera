@@ -249,6 +249,11 @@ internal object PutBackHandoffMath {
 }
 
 /**
+ * 当前会话是否已经完成过至少一次明信片翻面（首次翻面后常驻隐藏正面提示，回归蓝本 k09 极简留白）。
+ */
+private var hasFlippedPostcardInSession: Boolean = false
+
+/**
  * 1:1 复刻 `docs/书架.mp4` 的原位抽卡 + 架体景深虚化 + 3D 翻面复古邮票明信片详情页（零 Compose Canvas 绘制）：
  * - 背景直接渲染与首页共享同一角度/滚距的暖光灰泥墙与 3D 明信片架（被抽出的槽位真实空出），
  *   并在 420ms 弹簧动效中平滑施加 `Modifier.blur(10.dp)` 景深虚化；
@@ -702,8 +707,13 @@ fun MuseumExhibitDetailScreen(
     val backdropBlurDp = (p * 10f).dp
     // 顶部状态胶囊从「正面」切至「背面」严格绑定至 flipRotationY > 90f 中线瞬间，越过 90° 触发轻震反馈
     val isShowingBackFace = flipRotationY > 90f
+    var hasFlippedOnce by remember { mutableStateOf(hasFlippedPostcardInSession) }
     var lastCrossedBackFace by remember(activeRecord.id) { mutableStateOf(isShowingBackFace) }
     LaunchedEffect(isShowingBackFace) {
+        if (isShowingBackFace) {
+            hasFlippedOnce = true
+            hasFlippedPostcardInSession = true
+        }
         if (isShowingBackFace != lastCrossedBackFace) {
             lastCrossedBackFace = isShowingBackFace
             tactile.haptic(HapticCue.TICK)
@@ -1225,13 +1235,13 @@ fun MuseumExhibitDetailScreen(
                     }
                     .zIndex(25f),
             ) {
-                // 正面卡片下方极克制微提示（翻至背面后隐藏）
-                if (!isShowingBackFace) {
+                // 正面卡片下方极克制微提示（当前会话首次翻面后常驻隐藏，回归蓝本 k09 纯粹留白）
+                if (!isShowingBackFace && !hasFlippedOnce) {
                     Text(
                         text = "轻点卡片翻面",
-                        color = Color(0xFF3E3024).copy(alpha = 0.72f),
-                        fontSize = 11.5.sp,
-                        letterSpacing = 0.5.sp,
+                        color = Color(0xFF3E3024).copy(alpha = 0.52f),
+                        fontSize = 11.sp,
+                        letterSpacing = 0.8.sp,
                     )
                 }
 
