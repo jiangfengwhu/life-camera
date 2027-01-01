@@ -431,6 +431,7 @@ fun PostcardRack3D(
                                 frontNormScale = frontNormScale,
                                 strokePx = strokeFront,
                                 depthAlpha = 0.98f,
+                                castFrontRetainBarShadow = true,
                             )
                         }
                     }
@@ -717,6 +718,7 @@ private fun DrawScope.drawFaceWireBaskets(
     frontNormScale: Float,
     strokePx: Float,
     depthAlpha: Float,
+    castFrontRetainBarShadow: Boolean = false,
 ) {
     fun projFace(u: Float, y: Float, w: Float): RackProjectedPoint =
         PostcardRackContract.projectRackPoint(
@@ -791,6 +793,24 @@ private fun DrawScope.drawFaceWireBaskets(
             rrInnerOut to rrOuterOut,
             rrOuterOut to rrOuterIn,
         )
+
+        // 正面可见层前挡丝投射在明信片表面的接触微影（右下偏移 +1.2px, +2.6px），呈现卡片插在钢丝后方的真 3D 物理纵深
+        if (castFrontRetainBarShadow) {
+            val frontRetainSegments = listOf(
+                rlOuterOut to rlInnerOut,
+                rrInnerOut to rrOuterOut,
+            )
+            frontRetainSegments.forEach { (p1, p2) ->
+                val avgScale = ((p1.scale + p2.scale) * 0.5f).coerceIn(0.72f, 1.12f)
+                drawLine(
+                    color = Color(0xFF281C10).copy(alpha = 0.24f * tierAlpha),
+                    start = Offset(p1.x + 1.2f, p1.y + 2.6f),
+                    end = Offset(p2.x + 1.2f, p2.y + 2.6f),
+                    strokeWidth = strokePx * 1.55f * avgScale,
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
 
         wirePairs.forEach { (p1, p2) ->
             val avgScale = ((p1.scale + p2.scale) * 0.5f).coerceIn(0.72f, 1.12f)

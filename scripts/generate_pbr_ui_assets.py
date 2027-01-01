@@ -3183,12 +3183,12 @@ def bake_cassette_3d_assets() -> List[Tuple[str, Image.Image]]:
     win_top_sh.putalpha(ImageChops.multiply(win_top_sh.split()[3], win_mask))
     canvas = Image.alpha_composite(canvas, win_top_sh)
 
-    # 烟熏玻璃两道 28° 柔羽化斜向高光带（宽 18px alpha 0.11 + 窄锋 4px alpha 0.22）
+    # 烟熏亚克力窗内 28° 柔和双锋玻璃反光（主带 14px #FFF6E8 alpha 0.09 + 细锋 3px alpha 0.18，严格裁剪在带窗内部）
     glint_slant = (wy1 - wy0) * math.tan(math.radians(28.0))
     wide_glint = Image.new("RGBA", (bsw, bsh), (0, 0, 0, 0))
     wgd = ImageDraw.Draw(wide_glint)
     w_x0 = wx0 + 86 * SS
-    w_band = 18 * SS
+    w_band = 14 * SS
     wgd.polygon(
         [
             (w_x0, wy0),
@@ -3196,16 +3196,16 @@ def bake_cassette_3d_assets() -> List[Tuple[str, Image.Image]]:
             (w_x0 + w_band - glint_slant, wy1),
             (w_x0 - glint_slant, wy1),
         ],
-        fill=(255, 248, 236, int(round(255 * 0.11))),
+        fill=hex_rgba("#FFF6E8", int(round(255 * 0.09))),
     )
-    wide_glint = wide_glint.filter(ImageFilter.GaussianBlur(2.4 * SS))
+    wide_glint = wide_glint.filter(ImageFilter.GaussianBlur(2.2 * SS))
     wide_glint.putalpha(ImageChops.multiply(wide_glint.split()[3], win_mask))
     canvas = Image.alpha_composite(canvas, wide_glint)
 
     narrow_glint = Image.new("RGBA", (bsw, bsh), (0, 0, 0, 0))
     ngd = ImageDraw.Draw(narrow_glint)
-    n_x0 = wx0 + 114 * SS
-    n_band = 4 * SS
+    n_x0 = wx0 + 108 * SS
+    n_band = 3 * SS
     ngd.polygon(
         [
             (n_x0, wy0),
@@ -3213,9 +3213,9 @@ def bake_cassette_3d_assets() -> List[Tuple[str, Image.Image]]:
             (n_x0 + n_band - glint_slant, wy1),
             (n_x0 - glint_slant, wy1),
         ],
-        fill=(255, 250, 240, int(round(255 * 0.22))),
+        fill=hex_rgba("#FFF6E8", int(round(255 * 0.18))),
     )
-    narrow_glint = narrow_glint.filter(ImageFilter.GaussianBlur(0.9 * SS))
+    narrow_glint = narrow_glint.filter(ImageFilter.GaussianBlur(0.8 * SS))
     narrow_glint.putalpha(ImageChops.multiply(narrow_glint.split()[3], win_mask))
     canvas = Image.alpha_composite(canvas, narrow_glint)
 
@@ -3309,11 +3309,12 @@ def bake_cassette_3d_assets() -> List[Tuple[str, Image.Image]]:
     rcx, rcy = rsw // 2, rsw // 2
     dr = ImageDraw.Draw(reel)
 
-    # 外圈深氧化铁棕黑磁带盘绕区（#382A20 -> #211812 双瓣各向异性径向丝绸高光 + 细微同心磁带纹理）
+    # 外圈深氧化铁棕黑磁带盘绕区（叠加 2 瓣对称氧化铁暖褐径向丝光 #4A3628 alpha 0.28 + 细微同心磁带环纹）
     tape_r = 66 * SS
     hub_r = 46 * SS
     c_tape_hi = hex_rgb("#382A20")
     c_tape_lo = hex_rgb("#211812")
+    c_oxide_silk = hex_rgb("#4A3628")
     aniso_axis = math.radians(-38.0)
     reel_px = reel.load()
     r_outer_sq = float(tape_r * tape_r)
@@ -3334,6 +3335,9 @@ def bake_cassette_3d_assets() -> List[Tuple[str, Image.Image]]:
                 groove = 0.5 + 0.5 * math.sin(dist * (math.pi / (2.4 * SS)))
                 t_col = max(0.0, min(1.0, lobe * 0.86 + groove * 0.14))
                 tr, tg, tb = lerp_rgb(c_tape_lo, c_tape_hi, t_col)
+                # 2 瓣对称氧化铁暖褐径向丝光（#4A3628, alpha 0.28）
+                silk_alpha = 0.28 * (math.cos(theta - aniso_axis) ** 4)
+                tr, tg, tb = lerp_rgb((tr, tg, tb), c_oxide_silk, silk_alpha)
                 edge_a = 255 if dist <= tape_r - 1.0 else clamp255(255.0 * max(0.0, tape_r - dist + 1.0))
                 reel_px[x, y] = (tr, tg, tb, edge_a)
 
@@ -3397,6 +3401,50 @@ def bake_cassette_3d_assets() -> List[Tuple[str, Image.Image]]:
     return results
 
 
+def bake_postcard_float_shadow() -> Tuple[str, Image.Image]:
+    """
+    详情抽出卡离线烘焙「3cm 方向性暖棕悬空软影」兜底资产（256 x 360 RGBA）：
+    - 模拟左上 38° 主光向右下投射 (+8px, +14px) 的双层暖棕软影：
+      1) 核心软影：GaussianBlur(r=12px), #23160A, alpha 0.36
+      2) 漫散软影：GaussianBlur(r=26px), #3A2614, alpha 0.22
+    - 外沿施加余弦羽化与 6px 严格零 alpha 缓冲，保证 1× 输出外沿 4px max_alpha == 0。
+    """
+    tw, th = 256, 360
+    w, h = tw * SS, th * SS
+    # 明信片卡片在阴影画布中的居中投影主体区（172 x 250，宽高比 0.688 对齐 0.69f）
+    cx0, cy0 = 42 * SS, 55 * SS
+    cx1, cy1 = 214 * SS, 305 * SS
+    crad = 4 * SS
+    shift_x, shift_y = 8 * SS, 14 * SS
+    shifted_box = (cx0 + shift_x, cy0 + shift_y, cx1 + shift_x, cy1 + shift_y)
+
+    # 1. 远距漫散暖棕软影 (r=26px, #3A2614, alpha 0.22)
+    diffuse = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(diffuse).rounded_rectangle(
+        shifted_box,
+        radius=crad,
+        fill=hex_rgba("#3A2614", int(round(255 * 0.22))),
+    )
+    diffuse = diffuse.filter(ImageFilter.GaussianBlur(26.0 * SS))
+
+    # 2. 核心暖棕悬空软影 (r=12px, #23160A, alpha 0.36)
+    core = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(core).rounded_rectangle(
+        shifted_box,
+        radius=crad,
+        fill=hex_rgba("#23160A", int(round(255 * 0.36))),
+    )
+    core = core.filter(ImageFilter.GaussianBlur(12.0 * SS))
+
+    shadow = Image.alpha_composite(diffuse, core)
+    shadow = apply_edge_cosine_feather_mask(
+        shadow,
+        feather_fraction=0.14,
+        zero_guard_px=6 * SS,
+    )
+    return "pbr_postcard_float_shadow.webp", downsample(shadow, tw, th)
+
+
 # =============================================================================
 # 9. 可视化校验拼图生成 (/tmp/pbr_assets_preview.png)
 # =============================================================================
@@ -3448,6 +3496,7 @@ def main() -> None:
     all_assets.extend(bake_fomz_detail_assets())
     all_assets.extend(bake_postcard_rack_assets())
     all_assets.extend(bake_cassette_3d_assets())
+    all_assets.append(bake_postcard_float_shadow())
 
     total_bytes = 0
     asset_map: dict[str, Image.Image] = {}
@@ -3486,6 +3535,7 @@ def main() -> None:
         "pbr_postcard_stamp_frame.webp",
         "pbr_cassette_body_3d.webp",
         "pbr_cassette_reel_3d.webp",
+        "pbr_postcard_float_shadow.webp",
     ]
     edge_failures: List[str] = []
     band = 4
