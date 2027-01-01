@@ -75,16 +75,34 @@ internal object PostcardRack3DMetrics {
     /** 默认静止偏航角归正为 0°，呈现中心一点透视下左右对称的 3D 镀铬托篮与侧插明信片。 */
     const val SHOWCASE_BASE_YAW_OFFSET_DEG: Float = 0f
 
-    /** 暖白微米色实体明信片窄边框色（#EDE4D5）。 */
-    val POSTCARD_PAPER_BORDER: Color = Color(0xFFEDE4D5)
+    /** 暖白微米棉纸窄边框色（#F0E8DA）。 */
+    val POSTCARD_PAPER_BORDER: Color = Color(0xFFF0E8DA)
 
     /** 显影期暖米纸底色（#E5D8C3）。 */
     val DEVELOP_WARM_PAPER_BASE: Color = Color(0xFFE5D8C3)
 
-    /** 亮银镀铬金属丝基底、高光与细暗影色。 */
-    val CHROME_WIRE_SHADOW: Color = Color(0xFF564B40)
-    val CHROME_WIRE_BODY: Color = Color(0xFFC8C3BC)
-    val CHROME_WIRE_HIGHLIGHT: Color = Color(0xFFFCFBF8)
+    /** 清晰利落的深银灰镀铬金属丝材质色（接触暗影 / 拉丝深银灰本体 / 纤细镜面高光）。 */
+    val CHROME_WIRE_SHADOW: Color = Color(0xFF3E3831)
+    val CHROME_WIRE_BODY: Color = Color(0xFF7D7871)
+    val CHROME_WIRE_HIGHLIGHT: Color = Color(0xFFEBE7E0)
+
+    /**
+     * 计算每层左右独立 U 形前景挡丝兜框的水平区间（中央严格让出主轴间距）：
+     * - 左兜框：`[-halfPrismPx + inset, -centerGapPx / 2]`
+     * - 右兜框：`[+centerGapPx / 2, +halfPrismPx - inset]`
+     */
+    fun computeDualPocketHorizontalSpans(
+        halfPrismPx: Float,
+        pocketInsetPx: Float,
+        centerGapPx: Float,
+    ): Pair<Pair<Float, Float>, Pair<Float, Float>> {
+        val safeHalf = halfPrismPx.coerceAtLeast(1f)
+        val halfGap = (centerGapPx * 0.5f).coerceIn(0f, safeHalf * 0.45f)
+        val inset = pocketInsetPx.coerceIn(0f, (safeHalf - halfGap) * 0.4f)
+        val leftSpan = (-safeHalf + inset) to (-halfGap)
+        val rightSpan = halfGap to (safeHalf - inset)
+        return leftSpan to rightSpan
+    }
 
     /**
      * 计算单层高度步进与最大纵向滚动像素距离（超过 24 张时支持流畅上下惯性滚动）。
@@ -132,22 +150,26 @@ fun PostcardRack3D(
         val stageW = maxWidth
         val stageH = maxHeight
 
-        // 严格复刻 docs/书架.mp4 比例：含左右外探 3D 金属托篮整体约占屏宽 68%~72%，列间与角丝间保留 6~8dp 呼吸感
-        val faceWidthDp: Dp = (stageW * 0.54f).coerceIn(192.dp, 256.dp)
-        val colGapDp: Dp = 8.dp
-        val rodInsetDp: Dp = 7.dp
+        // 1:1 复刻 docs/书架.mp4 比例：拉开两列明信片间距至 15.dp 以清晰透出中央 16.dp 哑光银灰主轴
+        val faceWidthDp: Dp = (stageW * 0.56f).coerceIn(200.dp, 264.dp)
+        val colGapDp: Dp = 15.dp
+        val rodInsetDp: Dp = 6.dp
         val cardWidthDp: Dp = (faceWidthDp - colGapDp - rodInsetDp * 2) / 2f
         val cardHeightDp: Dp = cardWidthDp / PostcardRackContract.POSTCARD_ASPECT_RATIO
-        val tierGapDp: Dp = 20.dp
+        val tierGapDp: Dp = 24.dp
         val tierStepDp: Dp = cardHeightDp + tierGapDp
         val visibleThreeTierHeightDp: Dp = cardHeightDp * 3 + tierGapDp * 2
 
-        val rackTopOffsetDp: Dp = ((stageH - visibleThreeTierHeightDp - 68.dp) * 0.34f).coerceAtLeast(8.dp)
+        // 含 44.dp 舒展方形底框与 48.dp 顶部延伸角丝后，整座书架在首页垂直黄金居中并保留底部舒适留白
+        val rackTopOffsetDp: Dp = ((stageH - visibleThreeTierHeightDp - 104.dp) * 0.36f).coerceIn(20.dp, 68.dp)
         val tierStepPx = with(density) { tierStepDp.toPx() }
         val maxScrollPx = PostcardRack3DMetrics.computeMaxScrollOffsetPx(tierCount, tierStepPx)
         onTierStepPxMeasured(tierStepPx)
 
         val faceWidthPx = with(density) { faceWidthDp.toPx() }
+        val colGapPx = with(density) { colGapDp.toPx() }
+        val rodInsetPx = with(density) { rodInsetDp.toPx() }
+        val pocketInsetPx = rodInsetPx * 0.45f
         val cardHeightPx = with(density) { cardHeightDp.toPx() }
         val visibleThreeTierHeightPx = with(density) { visibleThreeTierHeightDp.toPx() }
         val rackTopOffsetPx = with(density) { rackTopOffsetDp.toPx() }
@@ -164,16 +186,16 @@ fun PostcardRack3D(
         val sideWirePoses = sortedPoses.filter { !it.isBackFacing && abs(it.relativeYawDeg) >= 60f }
         val frontWirePoses = sortedPoses.filter { !it.isBackFacing && abs(it.relativeYawDeg) < 60f }
 
-        // 1. 背景层 3D 镀铬骨架（后半底框 + 背面垂直角丝 + 背面水平/托篮线框）
+        // 1. 背景层 3D 镀铬骨架（后半底框 + 背面垂直角丝 + 背面水平/双 U 托篮线框）
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(PostcardRackContract.Z_INDEX_BACK_WIRES)
                 .drawWithCache {
-                    val strokeBase = 2.0.dp.toPx()
-                    val strokeThin = 1.6.dp.toPx()
-                    val yTopLocal = -visibleThreeTierHeightPx * 0.5f - 44.dp.toPx()
-                    val yBaseLocal = visibleThreeTierHeightPx * 0.5f + 16.dp.toPx()
+                    val strokeBase = 2.3.dp.toPx()
+                    val strokeThin = 2.0.dp.toPx()
+                    val yTopLocal = -visibleThreeTierHeightPx * 0.5f - 48.dp.toPx()
+                    val yBaseLocal = visibleThreeTierHeightPx * 0.5f + 44.dp.toPx()
                     val yClipTop = -visibleThreeTierHeightPx * 0.5f - 6.dp.toPx()
                     val yClipBottom = visibleThreeTierHeightPx * 0.5f + 12.dp.toPx()
                     onDrawBehind {
@@ -205,6 +227,8 @@ fun PostcardRack3D(
                             drawFaceWireBaskets(
                                 sideIndex = pose.sideIndex,
                                 halfPrismPx = halfPrismPx,
+                                pocketInsetPx = pocketInsetPx,
+                                centerGapPx = colGapPx,
                                 basketProtrudePx = basketProtrudePx,
                                 tierCount = tierCount,
                                 tierStepPx = tierStepPx,
@@ -219,7 +243,7 @@ fun PostcardRack3D(
                                 cameraDistanceZ = cameraDistanceZPx,
                                 frontNormScale = frontNormScale,
                                 strokePx = strokeThin,
-                                depthAlpha = 0.56f,
+                                depthAlpha = 0.62f,
                             )
                         }
                     }
@@ -263,7 +287,7 @@ fun PostcardRack3D(
             }
         }
 
-        // 3. 中央竖直柔和磨砂银色主轴（位于背面明信片之前、侧面与正面明信片之后）
+        // 3. 中央竖直哑光深银灰金属主轴（宽度 16.dp，位于背面明信片之前、侧面与正面明信片之后）
         Image(
             painter = painterResource(id = R.drawable.pbr_rack_center_pole),
             contentDescription = null,
@@ -271,20 +295,20 @@ fun PostcardRack3D(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .zIndex(PostcardRackContract.Z_INDEX_CENTER_POLE)
-                .width(18.dp)
+                .width(16.dp)
                 .fillMaxHeight(),
         )
 
-        // 4. 前半底框 + 前侧垂直角丝 + 侧面外探 3D 镀铬 U 形托篮（位于侧面明信片之前、正面明信片之后）
+        // 4. 前半底框 + 前侧垂直角丝 + 侧面外探 3D 镀铬双 U 形托篮（位于侧面明信片之前、正面明信片之后）
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(PostcardRackContract.Z_INDEX_FRONT_BASE_AND_SIDE_WIRES)
                 .drawWithCache {
-                    val strokeBase = 2.2.dp.toPx()
-                    val strokeThin = 1.8.dp.toPx()
-                    val yTopLocal = -visibleThreeTierHeightPx * 0.5f - 44.dp.toPx()
-                    val yBaseLocal = visibleThreeTierHeightPx * 0.5f + 16.dp.toPx()
+                    val strokeBase = 2.3.dp.toPx()
+                    val strokeThin = 2.0.dp.toPx()
+                    val yTopLocal = -visibleThreeTierHeightPx * 0.5f - 48.dp.toPx()
+                    val yBaseLocal = visibleThreeTierHeightPx * 0.5f + 44.dp.toPx()
                     val yClipTop = -visibleThreeTierHeightPx * 0.5f - 6.dp.toPx()
                     val yClipBottom = visibleThreeTierHeightPx * 0.5f + 12.dp.toPx()
                     onDrawBehind {
@@ -316,6 +340,8 @@ fun PostcardRack3D(
                             drawFaceWireBaskets(
                                 sideIndex = pose.sideIndex,
                                 halfPrismPx = halfPrismPx,
+                                pocketInsetPx = pocketInsetPx,
+                                centerGapPx = colGapPx,
                                 basketProtrudePx = basketProtrudePx,
                                 tierCount = tierCount,
                                 tierStepPx = tierStepPx,
@@ -337,13 +363,13 @@ fun PostcardRack3D(
                 },
         )
 
-        // 5. 前景正面镀铬 U 形托篮横丝（真实压在正面明信片下沿前方，形成物理兜托立体感）
+        // 5. 前景正面镀铬双列独立 U 形托篮挡丝（中央让出主轴，真实压在左右明信片下沿前方）
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(PostcardRackContract.Z_INDEX_FRONT_BASKETS)
                 .drawWithCache {
-                    val strokeFront = 1.9.dp.toPx()
+                    val strokeFront = 2.1.dp.toPx()
                     val yClipTop = -visibleThreeTierHeightPx * 0.5f - 6.dp.toPx()
                     val yClipBottom = visibleThreeTierHeightPx * 0.5f + 12.dp.toPx()
                     onDrawBehind {
@@ -352,6 +378,8 @@ fun PostcardRack3D(
                             drawFaceWireBaskets(
                                 sideIndex = pose.sideIndex,
                                 halfPrismPx = halfPrismPx,
+                                pocketInsetPx = pocketInsetPx,
+                                centerGapPx = colGapPx,
                                 basketProtrudePx = basketProtrudePx,
                                 tierCount = tierCount,
                                 tierStepPx = tierStepPx,
@@ -376,7 +404,7 @@ fun PostcardRack3D(
 }
 
 /**
- * 绘制单段亮银镀铬细金属丝（柔和暗影底边 + 拉丝银灰主体 + 细亮高光，还原细金属丝光泽）。
+ * 绘制单段深银灰立体镀铬金属丝（暖暗接触底影 + 拉丝深银灰主体 + 纤细镜面高光）。
  */
 private fun DrawScope.drawChromeWireSegment(
     start: Offset,
@@ -386,24 +414,24 @@ private fun DrawScope.drawChromeWireSegment(
 ) {
     val a = depthAlpha.coerceIn(0.25f, 1f)
     drawLine(
-        color = PostcardRack3DMetrics.CHROME_WIRE_SHADOW.copy(alpha = 0.28f * a),
-        start = Offset(start.x, start.y + 0.9f),
-        end = Offset(end.x, end.y + 0.9f),
-        strokeWidth = strokePx + 1.1f,
+        color = PostcardRack3DMetrics.CHROME_WIRE_SHADOW.copy(alpha = 0.42f * a),
+        start = Offset(start.x, start.y + 1.1f),
+        end = Offset(end.x, end.y + 1.1f),
+        strokeWidth = strokePx + 1.2f,
         cap = StrokeCap.Round,
     )
     drawLine(
-        color = PostcardRack3DMetrics.CHROME_WIRE_BODY.copy(alpha = 0.92f * a),
+        color = PostcardRack3DMetrics.CHROME_WIRE_BODY.copy(alpha = 0.95f * a),
         start = start,
         end = end,
         strokeWidth = strokePx,
         cap = StrokeCap.Round,
     )
     drawLine(
-        color = PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = 0.92f * a),
-        start = Offset(start.x - 0.35f, start.y - 0.45f),
-        end = Offset(end.x - 0.35f, end.y - 0.45f),
-        strokeWidth = (strokePx * 0.42f).coerceAtLeast(0.7f),
+        color = PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = 0.88f * a),
+        start = Offset(start.x - 0.4f, start.y - 0.45f),
+        end = Offset(end.x - 0.4f, end.y - 0.45f),
+        strokeWidth = (strokePx * 0.36f).coerceAtLeast(0.75f),
         cap = StrokeCap.Round,
     )
 }
@@ -458,7 +486,7 @@ private fun DrawScope.drawRackWireBaseHalf(
         val midZ = (p1.zRotated + p2.zRotated) * 0.5f
         val belongsToThisHalf = if (isFrontHalf) midZ >= 0f else midZ < 0f
         if (belongsToThisHalf) {
-            val depthAlpha = if (isFrontHalf) 0.94f else 0.58f
+            val depthAlpha = if (isFrontHalf) 0.95f else 0.62f
             val avgScale = ((p1.scale + p2.scale) * 0.5f).coerceIn(0.75f, 1.12f)
             drawChromeWireSegment(
                 start = Offset(p1.x, p1.y),
@@ -512,39 +540,39 @@ private fun DrawScope.drawRackCornerRodsHalf(
         val belongsToThisHalf = if (isFrontHalf) botP.zRotated >= 0f else botP.zRotated < 0f
         if (!belongsToThisHalf) return@forEach
 
-        val depthAlpha = if (isFrontHalf) 0.94f else 0.54f
+        val depthAlpha = if (isFrontHalf) 0.95f else 0.62f
         val rodWidth = strokePx * botP.scale.coerceIn(0.76f, 1.12f)
         val start = Offset(topP.x, topP.y)
         val end = Offset(botP.x, botP.y)
 
-        // 顶部柔和渐入雾中，避免生硬截断
+        // 顶部 24% 平滑羽化渐隐入空气雾中，底部精准焊接至方形底座顶点
         val shadowBrush = Brush.linearGradient(
             0.0f to Color.Transparent,
-            0.18f to PostcardRack3DMetrics.CHROME_WIRE_SHADOW.copy(alpha = 0.24f * depthAlpha),
-            1.0f to PostcardRack3DMetrics.CHROME_WIRE_SHADOW.copy(alpha = 0.28f * depthAlpha),
+            0.24f to PostcardRack3DMetrics.CHROME_WIRE_SHADOW.copy(alpha = 0.40f * depthAlpha),
+            1.0f to PostcardRack3DMetrics.CHROME_WIRE_SHADOW.copy(alpha = 0.42f * depthAlpha),
             start = start,
             end = end,
         )
         val bodyBrush = Brush.linearGradient(
             0.0f to Color.Transparent,
-            0.18f to PostcardRack3DMetrics.CHROME_WIRE_BODY.copy(alpha = 0.92f * depthAlpha),
-            1.0f to PostcardRack3DMetrics.CHROME_WIRE_BODY.copy(alpha = 0.94f * depthAlpha),
+            0.24f to PostcardRack3DMetrics.CHROME_WIRE_BODY.copy(alpha = 0.95f * depthAlpha),
+            1.0f to PostcardRack3DMetrics.CHROME_WIRE_BODY.copy(alpha = 0.95f * depthAlpha),
             start = start,
             end = end,
         )
         val highlightBrush = Brush.linearGradient(
             0.0f to Color.Transparent,
-            0.18f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = 0.92f * depthAlpha),
-            1.0f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = 0.95f * depthAlpha),
+            0.24f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = 0.88f * depthAlpha),
+            1.0f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = 0.88f * depthAlpha),
             start = start,
             end = end,
         )
 
         drawLine(
             brush = shadowBrush,
-            start = Offset(start.x + 0.6f, start.y),
-            end = Offset(end.x + 0.6f, end.y),
-            strokeWidth = rodWidth + 0.9f,
+            start = Offset(start.x + 0.7f, start.y),
+            end = Offset(end.x + 0.7f, end.y),
+            strokeWidth = rodWidth + 1.2f,
             cap = StrokeCap.Round,
         )
         drawLine(
@@ -556,9 +584,9 @@ private fun DrawScope.drawRackCornerRodsHalf(
         )
         drawLine(
             brush = highlightBrush,
-            start = Offset(start.x - 0.35f, start.y),
-            end = Offset(end.x - 0.35f, end.y),
-            strokeWidth = (rodWidth * 0.42f).coerceAtLeast(0.7f),
+            start = Offset(start.x - 0.4f, start.y),
+            end = Offset(end.x - 0.4f, end.y),
+            strokeWidth = (rodWidth * 0.36f).coerceAtLeast(0.75f),
             cap = StrokeCap.Round,
         )
     }
@@ -584,11 +612,15 @@ private fun faceLocalToRackPoint(
 }
 
 /**
- * 绘制指定面所有可见层的 3D 外探 U 形镀铬托篮（底沿承托横丝 + 24% 高度前景挡丝 + 两侧回折臂与小立柱）。
+ * 绘制指定面所有可见层的 3D 外探镀铬托篮：
+ * - 底部承托横丝贯通左右并带外折回臂；
+ * - 卡片底部 22% 高度的前景挡丝拆分为左右 2 个独立 U 形兜框，在中央主轴处各自向内折回，清晰露出中央主轴。
  */
 private fun DrawScope.drawFaceWireBaskets(
     sideIndex: Int,
     halfPrismPx: Float,
+    pocketInsetPx: Float,
+    centerGapPx: Float,
     basketProtrudePx: Float,
     tierCount: Int,
     tierStepPx: Float,
@@ -617,13 +649,20 @@ private fun DrawScope.drawFaceWireBaskets(
 
     val wInner = halfPrismPx
     val wOuter = halfPrismPx + basketProtrudePx
+    val (leftSpan, rightSpan) = PostcardRack3DMetrics.computeDualPocketHorizontalSpans(
+        halfPrismPx = halfPrismPx,
+        pocketInsetPx = pocketInsetPx,
+        centerGapPx = centerGapPx,
+    )
+    val (uLeftOuter, uLeftInner) = leftSpan
+    val (uRightInner, uRightOuter) = rightSpan
 
     for (tierIndex in 0 until tierCount) {
         val yCardBottom = -visibleThreeTierHeightPx * 0.5f + tierIndex * tierStepPx + cardHeightPx - scrollOffsetPx
         if (yCardBottom < yClipTop || yCardBottom > yClipBottom) continue
 
         val yBottomBar = yCardBottom + 2.5f
-        val yRetainBar = (yCardBottom - cardHeightPx * 0.23f).coerceAtLeast(yClipTop)
+        val yRetainBar = (yCardBottom - cardHeightPx * 0.22f).coerceAtLeast(yClipTop)
 
         // 视口边缘柔和渐隐，防止滚动时丝框生硬跳出
         val edgeFadeTop = ((yCardBottom - yClipTop) / (cardHeightPx * 0.35f)).coerceIn(0f, 1f)
@@ -631,33 +670,45 @@ private fun DrawScope.drawFaceWireBaskets(
         val tierAlpha = depthAlpha * minOf(edgeFadeTop, edgeFadeBottom)
         if (tierAlpha <= 0.04f) continue
 
-        // 底沿承托横丝与两侧回折臂
+        // 贯通左右的底部承托横丝与两侧外折臂
         val bLeftIn = projFace(-halfPrismPx, yBottomBar, wInner)
         val bLeftOut = projFace(-halfPrismPx, yBottomBar, wOuter)
         val bRightOut = projFace(halfPrismPx, yBottomBar, wOuter)
         val bRightIn = projFace(halfPrismPx, yBottomBar, wInner)
-        val bMidIn = projFace(0f, yBottomBar, wInner)
-        val bMidOut = projFace(0f, yBottomBar, wOuter)
 
-        // 上沿挡丝（约卡片底部 23% 高度处）与两侧回折臂
-        val rLeftIn = projFace(-halfPrismPx, yRetainBar, wInner)
-        val rLeftOut = projFace(-halfPrismPx, yRetainBar, wOuter)
-        val rRightOut = projFace(halfPrismPx, yRetainBar, wOuter)
-        val rRightIn = projFace(halfPrismPx, yRetainBar, wInner)
+        // 左列独立 U 形兜框（u ∈ [uLeftOuter, uLeftInner]，中轴侧向内折回）
+        val blOuterOut = projFace(uLeftOuter, yBottomBar, wOuter)
+        val blInnerOut = projFace(uLeftInner, yBottomBar, wOuter)
+        val rlOuterIn = projFace(uLeftOuter, yRetainBar, wInner)
+        val rlOuterOut = projFace(uLeftOuter, yRetainBar, wOuter)
+        val rlInnerOut = projFace(uLeftInner, yRetainBar, wOuter)
+        val rlInnerIn = projFace(uLeftInner, yRetainBar, wInner)
+
+        // 右列独立 U 形兜框（u ∈ [uRightInner, uRightOuter]，中轴侧向内折回）
+        val brInnerOut = projFace(uRightInner, yBottomBar, wOuter)
+        val brOuterOut = projFace(uRightOuter, yBottomBar, wOuter)
+        val rrInnerIn = projFace(uRightInner, yRetainBar, wInner)
+        val rrInnerOut = projFace(uRightInner, yRetainBar, wOuter)
+        val rrOuterOut = projFace(uRightOuter, yRetainBar, wOuter)
+        val rrOuterIn = projFace(uRightOuter, yRetainBar, wInner)
 
         val wirePairs = listOf(
-            // 底部 U 形承托丝框 + 中间分隔托丝
+            // 贯通底部承托丝框
             bLeftIn to bLeftOut,
             bLeftOut to bRightOut,
             bRightOut to bRightIn,
-            bMidIn to bMidOut,
-            // 两侧垂直连接短丝
-            bLeftOut to rLeftOut,
-            bRightOut to rRightOut,
-            // 上沿 U 形前景挡丝
-            rLeftIn to rLeftOut,
-            rLeftOut to rRightOut,
-            rRightOut to rRightIn,
+            // 左列独立 U 形前景兜框（左右立柱 + 前挡丝 + 两侧回折臂）
+            blOuterOut to rlOuterOut,
+            blInnerOut to rlInnerOut,
+            rlOuterIn to rlOuterOut,
+            rlOuterOut to rlInnerOut,
+            rlInnerOut to rlInnerIn,
+            // 右列独立 U 形前景兜框（左右立柱 + 前挡丝 + 两侧回折臂）
+            brInnerOut to rrInnerOut,
+            brOuterOut to rrOuterOut,
+            rrInnerIn to rrInnerOut,
+            rrInnerOut to rrOuterOut,
+            rrOuterOut to rrOuterIn,
         )
 
         wirePairs.forEach { (p1, p2) ->
@@ -921,7 +972,7 @@ private fun RackPostcardSlot(
                     }
                 }
 
-                // 正面与侧面实体明信片：3.5dp 暖白窄纸边 #EDE4D5 + 1.5dp 裁纸切角 + 干净软阴影
+                // 正面与侧面实体明信片：4.dp 暖白微米棉纸窄边 #F0E8DA + 1.5.dp 精致微圆角 + 柔和暖棕实体阴影
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -936,14 +987,14 @@ private fun RackPostcardSlot(
                             translationY = pressLiftDp.dp.toPx()
                         }
                         .shadow(
-                            elevation = if (isSideEdge) 3.dp else 5.dp,
+                            elevation = if (isSideEdge) 4.dp else 6.dp,
                             shape = cardShape,
-                            ambientColor = Color(0xFF4A3623).copy(alpha = 0.24f),
-                            spotColor = Color(0xFF3E2D1D).copy(alpha = 0.32f),
+                            ambientColor = Color(0xFF42301E).copy(alpha = 0.28f),
+                            spotColor = Color(0xFF332213).copy(alpha = 0.36f),
                         )
                         .clip(cardShape)
                         .background(PostcardRack3DMetrics.POSTCARD_PAPER_BORDER)
-                        .padding(3.5.dp)
+                        .padding(4.dp)
                         .then(
                             if (interactive) {
                                 Modifier

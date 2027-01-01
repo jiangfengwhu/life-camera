@@ -2413,90 +2413,133 @@ def bake_postcard_rack_assets() -> List[Tuple[str, Image.Image]]:
     results: List[Tuple[str, Image.Image]] = []
 
     # ------------------------------------------------------------------
-    # 1. pbr_rack_sunlit_wall.webp (540 x 1170)
+    # 1. pbr_rack_sunlit_wall.webp (540 x 1170, < 60 KB)
     # ------------------------------------------------------------------
     ww, wh = 540, 1170
-    # 通透明亮的午后暖金杏白地中海灰泥墙（亮区 #EED8BA -> #F8E8CF）+ 柔和斜射暖光束与暖赭窗棂投影（#BA9268）
+    # 暖陶杏米基准墙面 (#DFC3A1，受光亮区 #EED7BA，非受光暗区 #C8A882)
     gw, gh = 180, 390
     wall_low = Image.new("RGB", (gw, gh))
     wpx = wall_low.load()
-    c_stucco_hi = hex_rgb("#F8E8CF")
-    c_stucco_mid = hex_rgb("#F2DEC1")
-    c_stucco_lo = hex_rgb("#EED8BA")
-    c_sun_beam = hex_rgb("#FFF6E6")
-    c_window_shadow = hex_rgb("#BA9268")
-
-    # 约 36° 斜向窗光斜率（tan(36°) ≈ 0.73）
-    slope = 0.73
+    c_wall_lit = hex_rgb("#EED7BA")
+    c_wall_base = hex_rgb("#DFC3A1")
+    c_wall_shade = hex_rgb("#C8A882")
 
     for y in range(gh):
         ny = y / max(gh - 1, 1)
         for x in range(gw):
             nx = x / max(gw - 1, 1)
-            # 基础灰泥墙面通透暖金过渡（左上亮杏白 -> 右下微暖）
-            diag = 0.48 * nx + 0.52 * ny
-            if diag < 0.5:
-                base = lerp_rgb(c_stucco_hi, c_stucco_mid, diag / 0.5)
+            # 左上受光暖亮 -> 中段暖陶杏米 -> 右下柔和暗区
+            diag = 0.46 * nx + 0.54 * ny
+            if diag < 0.48:
+                base = lerp_rgb(c_wall_lit, c_wall_base, diag / 0.48)
             else:
-                base = lerp_rgb(c_stucco_mid, c_stucco_lo, (diag - 0.5) / 0.5)
+                base = lerp_rgb(c_wall_base, c_wall_shade, (diag - 0.48) / 0.52)
 
             r, g, b = float(base[0]), float(base[1]), float(base[2])
 
-            # 2 道柔和斜向午后暖阳窗光光带（左上斜切向右下）
-            beam_coord = ny - slope * nx
-            beam1 = math.exp(-((beam_coord - 0.16) / 0.115) ** 2)
-            beam2 = math.exp(-((beam_coord - 0.56) / 0.135) ** 2)
-            # 窗棂柔和暖赭斜影（#BA9268，避免过暗脏灰）
-            mullion1 = math.exp(-((beam_coord - 0.35) / 0.058) ** 2)
-            mullion2 = math.exp(-((beam_coord - 0.78) / 0.072) ** 2)
-            # 右侧边缘极轻柔建筑墙角微影
-            right_edge_sh = max(0.0, min(1.0, (nx - 0.68) / 0.32)) ** 1.7 * 0.18
-
-            # 叠加暖金受光带（#FFF6E6）
-            sun_w = min(1.0, (beam1 * 0.52 + beam2 * 0.42) * (1.0 - 0.22 * nx))
-            r = lerp(r, float(c_sun_beam[0]), sun_w)
-            g = lerp(g, float(c_sun_beam[1]), sun_w)
-            b = lerp(b, float(c_sun_beam[2]), sun_w)
-
-            # 叠加柔和暖赭窗棂斜影（#BA9268）
-            sh_w = min(0.36, (mullion1 * 0.26 + mullion2 * 0.20 + right_edge_sh) * (0.52 + 0.48 * ny))
-            r = lerp(r, float(c_window_shadow[0]), sh_w)
-            g = lerp(g, float(c_window_shadow[1]), sh_w)
-            b = lerp(b, float(c_window_shadow[2]), sh_w)
-
-            # 架体右下方墙面微弱软影
-            rack_sh_x = (nx - 0.62) / 0.30
-            rack_sh_y = (ny - 0.70) / 0.26
-            rack_sh = math.exp(-(rack_sh_x * rack_sh_x + rack_sh_y * rack_sh_y)) * 0.12
-            r = lerp(r, float(c_window_shadow[0]), rack_sh)
-            g = lerp(g, float(c_window_shadow[1]), rack_sh)
-            b = lerp(b, float(c_window_shadow[2]), rack_sh)
-
-            # 细腻灰泥墙面起伏微肌理
+            # 极细微灰泥/壁纸起伏肌理（自然不脏）
             plaster_wave = (
-                0.5 * math.sin(nx * 11.0 + ny * 7.5)
-                + 0.3 * math.cos(nx * 19.0 - ny * 14.0)
-                + 0.2 * math.sin(nx * 29.0 + ny * 23.0)
-            ) * 2.6
+                0.5 * math.sin(nx * 10.5 + ny * 7.2)
+                + 0.3 * math.cos(nx * 18.0 - ny * 13.5)
+                + 0.2 * math.sin(nx * 27.0 + ny * 21.0)
+            ) * 1.8
             r += plaster_wave
             g += plaster_wave * 0.94
             b += plaster_wave * 0.88
-
-            # 顶部约 20% 暖奶白柔雾化承托衬线抬头（右上角隐约微暖杏晕）
-            if ny < 0.24:
-                mist_t = max(0.0, min(1.0, (0.24 - ny) / 0.24))
-                mist_t = mist_t * mist_t * (3.0 - 2.0 * mist_t)
-                blush = max(0.0, min(1.0, (nx - 0.34) * 1.45)) * math.exp(-((ny - 0.095) / 0.08) ** 2)
-                mist_rgb = lerp_rgb(hex_rgb("#F4E8DA"), hex_rgb("#E7CBB9"), blush * 0.48)
-                r = lerp(r, float(mist_rgb[0]), mist_t * 0.92)
-                g = lerp(g, float(mist_rgb[1]), mist_t * 0.92)
-                b = lerp(b, float(mist_rgb[2]), mist_t * 0.92)
-
             wpx[x, y] = (clamp255(r), clamp255(g), clamp255(b))
 
-    wall_img = wall_low.resize((ww, wh), Image.Resampling.BICUBIC)
-    wall_img = wall_img.filter(ImageFilter.GaussianBlur(1.6))
-    wall_img = add_subtle_paper_grain(wall_img, strength=2.6, seed=9101)
+    wall_rgba = wall_low.resize((ww, wh), Image.Resampling.BICUBIC).convert("RGBA")
+
+    # 2 道柔和斜向午后窗棂光影带（倾斜角约 -38°，从左上斜向右下方，tan(38°) ≈ 0.781）
+    slope_tan = math.tan(math.radians(38.0))
+    # 1) 主暗影带：穿过画面左中至右下，宽度约屏宽 22%，高斯模糊半径 26px，压暗约 13% 呈暖赭棕 #BC9A74
+    main_shadow_layer = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
+    d_sh = ImageDraw.Draw(main_shadow_layer)
+    # 以水平宽度 22% 屏宽换算沿法线带宽（垂直跨度 dy ≈ band_w / sin(38°)）
+    band_w_px = ww * 0.22
+    band_dy = band_w_px / math.sin(math.radians(38.0))
+    y_left_mid = wh * 0.36
+    y_right_mid = y_left_mid + ww * slope_tan
+    d_sh.polygon(
+        [
+            (-60, int(y_left_mid - 60 * slope_tan - band_dy * 0.5)),
+            (ww + 60, int(y_right_mid + 60 * slope_tan - band_dy * 0.5)),
+            (ww + 60, int(y_right_mid + 60 * slope_tan + band_dy * 0.5)),
+            (-60, int(y_left_mid - 60 * slope_tan + band_dy * 0.5)),
+        ],
+        fill=hex_rgba("#BC9A74", int(round(255 * 0.48))),
+    )
+    # 右下角极轻柔二次窗框远影
+    y_left_low = wh * 0.84
+    y_right_low = y_left_low + ww * slope_tan
+    d_sh.polygon(
+        [
+            (-60, int(y_left_low - 60 * slope_tan - band_dy * 0.42)),
+            (ww + 60, int(y_right_low + 60 * slope_tan - band_dy * 0.42)),
+            (ww + 60, int(y_right_low + 60 * slope_tan + band_dy * 0.42)),
+            (-60, int(y_left_low - 60 * slope_tan + band_dy * 0.42)),
+        ],
+        fill=hex_rgba("#BC9A74", int(round(255 * 0.32))),
+    )
+    main_shadow_layer = main_shadow_layer.filter(ImageFilter.GaussianBlur(26))
+    wall_rgba = Image.alpha_composite(wall_rgba, main_shadow_layer)
+
+    # 2) 次级亮光带：同倾角 -38° 斜切书架中上部，提升午后暖金空气感
+    sun_beam_layer = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
+    d_sun = ImageDraw.Draw(sun_beam_layer)
+    beam_dy = (ww * 0.24) / math.sin(math.radians(38.0))
+    y_beam_left = wh * 0.14
+    y_beam_right = y_beam_left + ww * slope_tan
+    d_sun.polygon(
+        [
+            (-60, int(y_beam_left - 60 * slope_tan - beam_dy * 0.5)),
+            (ww + 60, int(y_beam_right + 60 * slope_tan - beam_dy * 0.5)),
+            (ww + 60, int(y_beam_right + 60 * slope_tan + beam_dy * 0.5)),
+            (-60, int(y_beam_left - 60 * slope_tan + beam_dy * 0.5)),
+        ],
+        fill=hex_rgba("#F5E2C6", int(round(255 * 0.34))),
+    )
+    # 主暗影带下方再配一条轻柔斜射暖光，强化窗格明暗节奏
+    y_beam2_left = wh * 0.62
+    y_beam2_right = y_beam2_left + ww * slope_tan
+    d_sun.polygon(
+        [
+            (-60, int(y_beam2_left - 60 * slope_tan - beam_dy * 0.38)),
+            (ww + 60, int(y_beam2_right + 60 * slope_tan - beam_dy * 0.38)),
+            (ww + 60, int(y_beam2_right + 60 * slope_tan + beam_dy * 0.38)),
+            (-60, int(y_beam2_left - 60 * slope_tan + beam_dy * 0.38)),
+        ],
+        fill=hex_rgba("#F2DCBE", int(round(255 * 0.24))),
+    )
+    sun_beam_layer = sun_beam_layer.filter(ImageFilter.GaussianBlur(28))
+    wall_rgba = Image.alpha_composite(wall_rgba, sun_beam_layer)
+
+    # 3) 顶部标题区 0%~22% 柔和暖玫瑰米雾（#D9BEAE，中心略暖，向下平滑渐隐）
+    mist_low = Image.new("RGBA", (gw, gh), (0, 0, 0, 0))
+    mpx = mist_low.load()
+    c_mist_base = hex_rgb("#D9BEAE")
+    c_mist_warm = hex_rgb("#E5CCBD")
+    c_mist_edge = hex_rgb("#EAD6C4")
+    mist_limit_y = int(gh * 0.24)
+    for y in range(mist_limit_y):
+        ny = y / max(gh - 1, 1)
+        # 0%~22% 向下平滑渐隐
+        t = max(0.0, min(1.0, (0.22 - ny) / 0.22))
+        smooth_t = t * t * (3.0 - 2.0 * t)
+        for x in range(gw):
+            nx = x / max(gw - 1, 1)
+            # 中心偏右上略暖的玫瑰米晕，左右边缘自然过渡至浅暖米雾
+            center_glow = math.exp(-(((nx - 0.56) / 0.36) ** 2 + ((ny - 0.085) / 0.095) ** 2))
+            rgb = lerp_rgb(c_mist_edge, c_mist_base, min(1.0, 0.45 + 0.55 * center_glow))
+            rgb = lerp_rgb(rgb, c_mist_warm, center_glow * 0.45)
+            alpha = clamp255(255.0 * smooth_t * (0.78 + 0.14 * center_glow))
+            mpx[x, y] = (rgb[0], rgb[1], rgb[2], alpha)
+    mist_layer = mist_low.resize((ww, wh), Image.Resampling.BICUBIC)
+    wall_rgba = Image.alpha_composite(wall_rgba, mist_layer)
+
+    wall_img = wall_rgba.convert("RGB")
+    # 极细微灰泥/微颗粒壁纸肌理（幅度 ±3.5 RGB，自然不脏）
+    wall_img = add_subtle_paper_grain(wall_img, strength=1.75, seed=9101)
     results.append(("pbr_rack_sunlit_wall.webp", wall_img))
 
     # ------------------------------------------------------------------
@@ -2505,17 +2548,23 @@ def bake_postcard_rack_assets() -> List[Tuple[str, Image.Image]]:
     pw, ph = 64, 1024
     pole_strip = Image.new("RGBA", (pw, 1))
     ppx = pole_strip.load()
-    # 柔和高级的暖银磨砂金属渐变（消除生硬黑白强反差条纹，贴合 docs/书架.mp4 中轴质感）
+    # 沉稳哑光深银灰圆柱金属杆（严禁刺眼纯白条纹）：
+    # 左边缘 #6F6B66 -> 左侧柔和次高光 #A5A19B -> 正面中灰本体 #8D8983 -> 右侧主高光 #B8B4AE -> 右边缘收暗 #6A6661
+    c_left_edge = hex_rgb("#6F6B66")
+    c_left_hi = hex_rgb("#A5A19B")
+    c_mid_body = hex_rgb("#8D8983")
+    c_right_hi = hex_rgb("#B8B4AE")
+    c_right_edge = hex_rgb("#6A6661")
     profile = [
-        (0.00, (148, 143, 136, 0)),
-        (0.08, (152, 147, 140, 225)),
-        (0.20, (178, 173, 166, 255)),
-        (0.34, (214, 210, 203, 255)),
-        (0.45, (232, 229, 223, 255)),
-        (0.60, (194, 189, 182, 255)),
-        (0.76, (166, 161, 154, 255)),
-        (0.90, (144, 139, 132, 232)),
-        (1.00, (144, 139, 132, 0)),
+        (0.00, (*c_left_edge, 0)),
+        (0.06, (*c_left_edge, 232)),
+        (0.14, (*c_left_edge, 255)),
+        (0.28, (*c_left_hi, 255)),
+        (0.48, (*c_mid_body, 255)),
+        (0.72, (*c_right_hi, 255)),
+        (0.88, (*c_right_edge, 255)),
+        (0.94, (*c_right_edge, 232)),
+        (1.00, (*c_right_edge, 0)),
     ]
     for x in range(pw):
         u = x / max(pw - 1, 1)
@@ -2529,15 +2578,17 @@ def bake_postcard_rack_assets() -> List[Tuple[str, Image.Image]]:
                 break
         ppx[x, 0] = c
     pole_img = pole_strip.resize((pw, ph), Image.Resampling.BILINEAR)
-    # 顶部淡入暖雾渐隐，使中心轴自然柔焦融入抬头区，底部完全不截断贯通到底
+    # 顶部 0% ~ 14% 平滑垂直渐隐至完全透明（与顶部暖雾自然融合）
     p_alpha = pole_img.split()[3]
     pa_px = p_alpha.load()
-    for y in range(int(ph * 0.14)):
-        fade = (y / max(int(ph * 0.14), 1)) ** 1.5
+    fade_h = max(int(round(ph * 0.14)), 1)
+    for y in range(fade_h):
+        t = y / fade_h
+        fade = t * t * (3.0 - 2.0 * t)
         for x in range(pw):
             pa_px[x, y] = int(round(pa_px[x, y] * fade))
     pole_img.putalpha(p_alpha)
-    pole_img = add_subtle_paper_grain(pole_img, strength=1.8, seed=9102)
+    pole_img = add_subtle_paper_grain(pole_img, strength=1.5, seed=9102)
     results.append(("pbr_rack_center_pole.webp", pole_img))
 
     # ------------------------------------------------------------------
