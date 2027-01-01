@@ -806,11 +806,8 @@ fun LifeCameraRoot() {
             closeAlbumDrawer()
         }
         closeAllCameraForms()
-        // 预先将 3D 旋转架对准新照片所在槽位（第 0 面、首层），清空旧槽位锚点防止跳变
-        PostcardRackSharedState.rackYawDegrees = PostcardRackContract.computeNearestYawForSide(
-            currentYawDegrees = PostcardRackSharedState.rackYawDegrees,
-            targetSideIndex = 0,
-        )
+        // 预先将 3D 旋转架归正至第 0 面首层（yaw = 0f, scroll = 0f），确保 0 号槽位正面朝向用户并由背景架体自动测量根坐标
+        PostcardRackSharedState.rackYawDegrees = 0f
         PostcardRackSharedState.rackScrollOffsetPx = 0f
         PostcardRackSharedState.pulledOutSlotRect = null
         PostcardRackSharedState.pulledOutRecordId = recordId

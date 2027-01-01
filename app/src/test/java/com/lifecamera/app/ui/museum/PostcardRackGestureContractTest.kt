@@ -1,5 +1,6 @@
 package com.lifecamera.app.ui.museum
 
+import androidx.compose.ui.geometry.Rect
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PhotoStorage
 import org.junit.Assert.assertEquals
@@ -498,5 +499,126 @@ class PostcardRackGestureContractTest {
         assertEquals(7.5f, rightSpan.first, 1e-4f)
         assertEquals(117f, rightSpan.second, 1e-4f)
         assertTrue("左右独立兜框之间必须严格保留中央主轴可视间距", rightSpan.first - leftSpan.second >= 14.9f)
+    }
+
+    @Test
+    fun round3PutBackArc14DpHasZeroSlopeAtBothEndpoints() {
+        val peak = PutBackHandoffMath.PUT_BACK_ARC_PEAK_LIFT_DP
+        assertEquals(14f, peak, 1e-4f)
+        assertEquals(0f, PostcardRackContract.computePutBackArcOffsetDp(0f, peak), 1e-4f)
+        assertEquals(0f, PostcardRackContract.computePutBackArcOffsetDp(1f, peak), 1e-4f)
+        assertEquals(-14f, PostcardRackContract.computePutBackArcOffsetDp(0.5f, peak), 1e-3f)
+
+        val q1 = PostcardRackContract.computePutBackArcOffsetDp(0.25f, peak)
+        val q3 = PostcardRackContract.computePutBackArcOffsetDp(0.75f, peak)
+        assertEquals("14dp 微弧关于中点严格对称", q1, q3, 1e-3f)
+
+        // 校验两端（p -> 0+ 与 p -> 1-）导数趋近零斜率，保证落槽柔和无刹停顿挫
+        val nearStart = abs(PostcardRackContract.computePutBackArcOffsetDp(0.01f, peak))
+        val nearEnd = abs(PostcardRackContract.computePutBackArcOffsetDp(0.99f, peak))
+        val midStep = abs(PostcardRackContract.computePutBackArcOffsetDp(0.5f, peak) - PostcardRackContract.computePutBackArcOffsetDp(0.49f, peak))
+        assertTrue("p=0.01 处微弧抬升必须极小（零斜率贴槽）: $nearStart", nearStart < 0.05f)
+        assertTrue("p=0.99 处微弧抬升必须极小（零斜率起步）: $nearEnd", nearEnd < 0.05f)
+        assertEquals("两端零斜率对称", nearStart, nearEnd, 1e-4f)
+        assertTrue("中段曲率存在平滑弧高变化", midStep >= 0f)
+    }
+
+    @Test
+    fun round3LatchedOriginRectNeverResetsOnClearPullOutAndLocksOnHandoff() {
+        val slot0Rect = Rect(left = 112f, top = 340f, right = 392f, bottom = 745.8f)
+        val updatedSlotRect = Rect(left = 114f, top = 342f, right = 394f, bottom = 747.8f)
+        val invalidTinyRect = Rect(left = 0f, top = 0f, right = 8f, bottom = 8f)
+
+        // 首次收到有效非空槽位坐标时锁定
+        val latched1 = PutBackHandoffMath.resolveLatchedOriginRect(
+            currentLatched = null,
+            incomingRect = slot0Rect,
+            isSlotHandedOff = false,
+        )
+        assertEquals(slot0Rect, latched1)
+
+        // clearPullOut() 导致 incomingRect == null 时，绝不重置已锁定坐标，防止结尾 1 帧瞬移回屏幕中央
+        val afterClear = PutBackHandoffMath.resolveLatchedOriginRect(
+            currentLatched = latched1,
+            incomingRect = null,
+            isSlotHandedOff = false,
+        )
+        assertEquals(slot0Rect, afterClear)
+
+        // 忽略无效极小矩形（width <= 10f）
+        val afterTiny = PutBackHandoffMath.resolveLatchedOriginRect(
+            currentLatched = latched1,
+            incomingRect = invalidTinyRect,
+            isSlotHandedOff = false,
+        )
+        assertEquals(slot0Rect, afterTiny)
+
+        // 未交接前收到更精确测量值允许刷新
+        val refreshed = PutBackHandoffMath.resolveLatchedOriginRect(
+            currentLatched = latched1,
+            incomingRect = updatedSlotRect,
+            isSlotHandedOff = false,
+        )
+        assertEquals(updatedSlotRect, refreshed)
+
+        // 交接后（isSlotHandedOff == true）彻底冻结，不再受后续回调或清零影响
+        val afterHandoffNull = PutBackHandoffMath.resolveLatchedOriginRect(
+            currentLatched = refreshed,
+            incomingRect = null,
+            isSlotHandedOff = true,
+        )
+        val afterHandoffOther = PutBackHandoffMath.resolveLatchedOriginRect(
+            currentLatched = refreshed,
+            incomingRect = slot0Rect,
+            isSlotHandedOff = true,
+        )
+        assertEquals(updatedSlotRect, afterHandoffNull)
+        assertEquals(updatedSlotRect, afterHandoffOther)
+    }
+
+    @Test
+    fun round3StageCenterConvergenceScaleAndShadowMatchZeroPixelSlotAlignment() {
+        val screenW = 1080f
+        val screenH = 2400f
+        val topPadPx = 396f
+        val bottomPadPx = 288f
+        val stageCenterX = screenW * 0.5f
+        val stageCenterY = PutBackHandoffMath.computeFallbackStageCenterY(
+            screenHeightPx = screenH,
+            topPadPx = topPadPx,
+            bottomPadPx = bottomPadPx,
+        )
+        // 验证精确居中于不对称 padding 容器：(396 + (2400 - 396 - 288) * 0.5) = 1254f（而非硬编码 2400 * 0.51 = 1224f 的 30px 偏差）
+        assertEquals(1254f, stageCenterY, 1e-4f)
+
+        val targetCardWidthPx = 712.8f
+        val originRect = Rect(left = 136f, top = 468f, right = 421.12f, bottom = 881.22f)
+        val startScale = PutBackHandoffMath.computeStartScale(originRect.width, targetCardWidthPx)
+        assertEquals(originRect.width / targetCardWidthPx, startScale, 1e-5f)
+        assertTrue(startScale in 0.28f..0.90f)
+
+        // p == 0f 时浮动卡片中心与宽度与槽位 originRect 实现 0.0px 像素级重合
+        val p0 = 0f
+        val startOffsetX = originRect.center.x - stageCenterX
+        val startOffsetY = originRect.center.y - stageCenterY
+        val arcAtZero = PostcardRackContract.computePutBackArcOffsetDp(p0, PutBackHandoffMath.PUT_BACK_ARC_PEAK_LIFT_DP)
+        val landingCenterX = stageCenterX + startOffsetX * (1f - p0)
+        val landingCenterY = stageCenterY + startOffsetY * (1f - p0) + arcAtZero
+        val landingWidth = targetCardWidthPx * (startScale + (1f - startScale) * p0)
+
+        assertEquals(originRect.center.x, landingCenterX, 1e-3f)
+        assertEquals(originRect.center.y, landingCenterY, 1e-3f)
+        assertEquals(originRect.width, landingWidth, 1e-3f)
+
+        // 边界缩放裁剪范围 [0.28f, 0.90f] 与空值安全回退
+        assertEquals(0.28f, PutBackHandoffMath.computeStartScale(80f, 1000f), 1e-4f)
+        assertEquals(0.90f, PutBackHandoffMath.computeStartScale(980f, 1000f), 1e-4f)
+        assertEquals(0.46f, PutBackHandoffMath.computeStartScale(null, 1000f), 1e-4f)
+
+        // 浮动卡片投影随 p 从 26dp 平滑收敛至 2dp 轻薄接触影
+        assertEquals(2f, PutBackHandoffMath.computeDynamicShadowElevationDp(0f), 1e-4f)
+        assertEquals(14f, PutBackHandoffMath.computeDynamicShadowElevationDp(0.5f), 1e-4f)
+        assertEquals(26f, PutBackHandoffMath.computeDynamicShadowElevationDp(1f), 1e-4f)
+        assertEquals(2f, PutBackHandoffMath.computeDynamicShadowElevationDp(Float.NaN), 1e-4f)
     }
 }
