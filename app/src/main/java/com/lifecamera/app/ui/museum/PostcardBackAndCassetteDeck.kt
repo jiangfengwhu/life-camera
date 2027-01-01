@@ -1530,7 +1530,16 @@ internal fun PostcardRackVintageBackCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(bottom = 18.dp),
+                            .padding(bottom = 18.dp)
+                            .semantics {
+                                contentDescription = "轻点书写明信片故事"
+                                role = Role.Button
+                            }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onToggleBackEditing,
+                            ),
                     )
                 }
 

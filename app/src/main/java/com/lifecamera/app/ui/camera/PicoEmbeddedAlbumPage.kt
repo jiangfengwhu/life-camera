@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -41,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,7 +71,30 @@ import com.lifecamera.app.ui.album.DarkroomPermissionContract
 import com.lifecamera.app.ui.darkroom.BatchImportProgress
 import com.lifecamera.app.ui.darkroom.DarkroomBatchImportContract
 import com.lifecamera.app.ui.theme.LifeFonts
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+
+/**
+ * `Pico Cam` 内嵌相册滚底渐进分页契约：
+ * - 首屏加载 180 张保持低内存与秒开；
+ * - 滚至距离底部 `PREFETCH_THRESHOLD_ITEMS` 项以内自动追加下一页（`+180`），不再卡死在 180 张上限。
+ */
+internal object PicoAlbumPaginationContract {
+    const val PAGE_SIZE: Int = 180
+    const val PREFETCH_THRESHOLD_ITEMS: Int = 24
+
+    fun shouldLoadNextPage(
+        lastVisibleIndex: Int,
+        totalItemsCount: Int,
+        hasMorePages: Boolean,
+        isLoading: Boolean,
+        isLoadingMore: Boolean,
+    ): Boolean {
+        if (!hasMorePages || isLoading || isLoadingMore) return false
+        if (totalItemsCount <= 0 || lastVisibleIndex < 0) return false
+        return lastVisibleIndex >= (totalItemsCount - PREFETCH_THRESHOLD_ITEMS).coerceAtLeast(0)
+    }
+}
 
 /**
  * 嵌入在 `Pico Cam` 半屏机身内的「相册」页面（左右滑切换 `相机 ↔ 相册`）：
@@ -107,14 +132,47 @@ internal fun PicoEmbeddedAlbumPage(
     var accessState by remember { mutableStateOf(checkAccessState()) }
     var photos by remember { mutableStateOf<List<LocalAlbumPhoto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
+    var isLoadingMore by remember { mutableStateOf(false) }
+    var hasMorePages by remember { mutableStateOf(true) }
     val selectedUris = remember { mutableStateListOf<String>() }
+    val gridState = rememberLazyGridState()
 
     suspend fun reloadPhotos() {
         isLoading = true
         try {
-            photos = LocalAlbumRepository.loadPhotosPage(context, offset = 0, limit = 180)
+            val firstPage = LocalAlbumRepository.loadPhotosPage(
+                context = context,
+                offset = 0,
+                limit = PicoAlbumPaginationContract.PAGE_SIZE,
+            )
+            photos = firstPage
+            hasMorePages = firstPage.size >= PicoAlbumPaginationContract.PAGE_SIZE
         } finally {
             isLoading = false
+        }
+    }
+
+    suspend fun loadNextPhotosPage() {
+        if (isLoading || isLoadingMore || !hasMorePages) return
+        isLoadingMore = true
+        try {
+            val nextPage = LocalAlbumRepository.loadPhotosPage(
+                context = context,
+                offset = photos.size,
+                limit = PicoAlbumPaginationContract.PAGE_SIZE,
+            )
+            if (nextPage.isEmpty()) {
+                hasMorePages = false
+            } else {
+                val existingUris = photos.mapTo(HashSet(photos.size)) { it.contentUri }
+                val deduplicated = nextPage.filter { existingUris.add(it.contentUri) }
+                if (deduplicated.isNotEmpty()) {
+                    photos = photos + deduplicated
+                }
+                hasMorePages = nextPage.size >= PicoAlbumPaginationContract.PAGE_SIZE
+            }
+        } finally {
+            isLoadingMore = false
         }
     }
 
@@ -154,6 +212,30 @@ internal fun PicoEmbeddedAlbumPage(
         if (accessState != DarkroomMediaAccessState.DENIED) {
             reloadPhotos()
         }
+    }
+
+    // 滚底渐进分页：接近底部时自动追加 +180 张，突破 180 张硬上限
+    LaunchedEffect(gridState, accessState) {
+        if (accessState == DarkroomMediaAccessState.DENIED) return@LaunchedEffect
+        snapshotFlow {
+            val layoutInfo = gridState.layoutInfo
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible to layoutInfo.totalItemsCount
+        }
+            .distinctUntilChanged()
+            .collect { (lastVisibleIndex, totalItemsCount) ->
+                if (
+                    PicoAlbumPaginationContract.shouldLoadNextPage(
+                        lastVisibleIndex = lastVisibleIndex,
+                        totalItemsCount = totalItemsCount,
+                        hasMorePages = hasMorePages,
+                        isLoading = isLoading,
+                        isLoadingMore = isLoadingMore,
+                    )
+                ) {
+                    loadNextPhotosPage()
+                }
+            }
     }
 
     val activeBatchProgress = batchImportProgress
@@ -336,6 +418,7 @@ internal fun PicoEmbeddedAlbumPage(
                 }
                 else -> {
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Fixed(3),
                         contentPadding = PaddingValues(10.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),

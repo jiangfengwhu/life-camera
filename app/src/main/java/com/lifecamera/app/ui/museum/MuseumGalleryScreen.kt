@@ -31,12 +31,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -275,9 +278,14 @@ fun MuseumGalleryScreen(
     var measuredTierStepPx by remember { mutableFloatStateOf(with(density) { 172.dp.toPx() }) }
     val maxScrollPx = PostcardRack3DMetrics.computeMaxScrollOffsetPx(tierCount, measuredTierStepPx)
 
-    // 将每帧角度与滚动偏移实时同步至跨页共享状态
-    PostcardRackSharedState.rackYawDegrees = rackYawAnim.value
-    PostcardRackSharedState.rackScrollOffsetPx = rackScrollAnim.value.coerceIn(0f, maxScrollPx)
+    // 通过 snapshotFlow 静默同步跨页共享状态，避免每帧触发首页主干重组
+    LaunchedEffect(maxScrollPx) {
+        snapshotFlow { rackYawAnim.value to rackScrollAnim.value.coerceIn(0f, maxScrollPx) }
+            .collect { (yaw, scroll) ->
+                PostcardRackSharedState.rackYawDegrees = yaw
+                PostcardRackSharedState.rackScrollOffsetPx = scroll
+            }
+    }
 
     // 照片数量缩减时夹紧滚动偏移
     LaunchedEffect(maxScrollPx) {
@@ -286,8 +294,10 @@ fun MuseumGalleryScreen(
         }
     }
 
-    // 监控当前朝前的面号变化并触发轻触觉 TICK
-    val frontSideIndex = PostcardRackContract.computeFrontSideIndex(rackYawAnim.value)
+    // 监控当前朝前的面号变化并触发轻触觉 TICK（derivedStateOf 隔绝 60fps 浮点微变重组）
+    val frontSideIndex by remember {
+        derivedStateOf { PostcardRackContract.computeFrontSideIndex(rackYawAnim.value) }
+    }
     var lastHapticSide by remember { mutableIntStateOf(frontSideIndex) }
     LaunchedEffect(frontSideIndex) {
         if (frontSideIndex != lastHapticSide) {
@@ -471,11 +481,15 @@ fun MuseumGalleryScreen(
     val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
 
-    val visibleTierRange = PostcardRackContract.computeVisibleTierRange(
-        scrollOffsetPx = rackScrollAnim.value,
-        tierStepPx = measuredTierStepPx,
-        tierCount = tierCount,
-    )
+    val visibleTierRange by remember(measuredTierStepPx, tierCount) {
+        derivedStateOf {
+            PostcardRackContract.computeVisibleTierRange(
+                scrollOffsetPx = rackScrollAnim.value,
+                tierStepPx = measuredTierStepPx,
+                tierCount = tierCount,
+            )
+        }
+    }
     val statusCapsuleText = PostcardRackContract.formatGalleryStatusCapsule(
         totalPhotos = memories.size,
         currentSideZeroBased = frontSideIndex,
@@ -682,8 +696,8 @@ fun MuseumGalleryScreen(
         ) {
             PostcardRack3D(
                 memories = memories,
-                rackYawDegrees = rackYawAnim.value,
-                scrollOffsetPx = rackScrollAnim.value,
+                rackYawDegreesProvider = { rackYawAnim.value },
+                scrollOffsetPxProvider = { rackScrollAnim.value },
                 pulledOutRecordId = PostcardRackSharedState.pulledOutRecordId,
                 developingRecordId = developingRecordId,
                 developingPhotoIds = effectiveDevelopingIds,
@@ -744,17 +758,29 @@ fun MuseumGalleryScreen(
                 .zIndex(15f),
         )
 
-        // 4. 空架冷启动态提示：置于极浅半透明暖白胶囊（#F4ECE0 82% alpha），彻底避开亮银色金属中轴
+        // 4. 空架冷启动态提示：置于极浅半透明暖白胶囊（#F4ECE0 82% alpha），支持轻点直接呼出相机
         if (memories.isEmpty()) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = navBarBottomDp + 28.dp, start = 24.dp, end = 24.dp)
+                    .padding(bottom = navBarBottomDp + 34.dp, start = 24.dp, end = 24.dp)
                     .zIndex(16f)
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color(0xFFF4ECE0).copy(alpha = 0.82f))
+                    .semantics {
+                        contentDescription = "还没有明信片，轻点打开相机拍摄"
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Button,
+                        onClick = {
+                            tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK, volume = 0.78f)
+                            onTriggerPullDownCamera()
+                        },
+                    )
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 Text(
@@ -764,24 +790,22 @@ fun MuseumGalleryScreen(
                     fontWeight = FontWeight.Medium,
                 )
                 Text(
-                    text = "底部上滑拍照，或从相册挑几张放上来",
+                    text = "轻点或底部上滑拍照，放上第一张回忆",
                     color = Color(0xFF5A4838).copy(alpha = 0.86f),
                     fontSize = 11.sp,
                 )
             }
         }
 
-        // 5. 底部居中极克制暖陶土红上滑相机指示微胶囊（28dp x 3.5dp，#C84336 55% alpha，微妙暗示底藏红色复古相机）
+        // 5. 底部居中极克制暖陶土红上滑相机指示微胶囊（视觉 28dp x 3.5dp，包裹于 56dp x 32dp 透明易触热区）
         Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = navBarBottomDp + 12.dp)
-                .width(28.dp)
-                .height(3.5.dp)
-                .clip(RoundedCornerShape(1.75.dp))
-                .background(Color(0xFFC84336).copy(alpha = 0.55f))
+                .padding(bottom = navBarBottomDp)
+                .size(width = 56.dp, height = 32.dp)
                 .semantics {
-                    contentDescription = "向上滑动打开相机"
+                    contentDescription = "向上滑动或轻点打开相机"
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -793,7 +817,15 @@ fun MuseumGalleryScreen(
                     },
                 )
                 .zIndex(18f),
-        )
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(28.dp)
+                    .height(3.5.dp)
+                    .clip(RoundedCornerShape(1.75.dp))
+                    .background(Color(0xFFC84336).copy(alpha = 0.55f)),
+            )
+        }
 
         // 6. 暗幕层（仅在相机/选片抽屉覆盖时柔化画廊）
         val dimAlpha = dimAmountProvider().coerceIn(0f, 0.72f)

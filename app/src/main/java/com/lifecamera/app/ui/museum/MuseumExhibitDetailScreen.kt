@@ -18,8 +18,10 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -94,6 +96,7 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import com.lifecamera.app.LifeCameraApplication
 import com.lifecamera.app.R
+import com.lifecamera.app.ui.theme.LifeFonts
 import com.lifecamera.app.audio.CassetteAudioController
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
@@ -394,14 +397,25 @@ fun MuseumExhibitDetailScreen(
 
     // 留声音频控制器与实时波形电平驱动
     val audioController = remember(context) { CassetteAudioController(context) }
-    var hasVoiceMemo by remember(activeRecord.id) {
-        mutableStateOf(VoiceMemoStorage.hasVoiceMemoSync(context, activeRecord.id))
+    var hasVoiceMemo by remember(activeRecord.id, activeRecord.voiceMemoPath) {
+        mutableStateOf(
+            !activeRecord.voiceMemoPath.isNullOrBlank() ||
+                VoiceMemoStorage.hasVoiceMemoSync(context, activeRecord.id),
+        )
     }
     var cassettePhase by remember(activeRecord.id) {
         mutableStateOf(if (hasVoiceMemo) CassetteDeckPhase.IDLE_RECORDED else CassetteDeckPhase.IDLE_EMPTY)
     }
     var elapsedMs by remember(activeRecord.id) { mutableLongStateOf(0L) }
     var totalDurationMs by remember(activeRecord.id) { mutableLongStateOf(0L) }
+    LaunchedEffect(activeRecord.id, hasVoiceMemo) {
+        if (hasVoiceMemo && totalDurationMs <= 0L) {
+            val dur = VoiceMemoStorage.readVoiceMemoDurationMs(context, activeRecord.id)
+            if (dur > 0L) {
+                totalDurationMs = dur
+            }
+        }
+    }
     var vuBars by remember(activeRecord.id) { mutableStateOf(List(14) { 0.14f }) }
     var recordStartElapsedMs by remember(activeRecord.id) { mutableLongStateOf(0L) }
     var wavePhaseRad by remember(activeRecord.id) { mutableFloatStateOf(0f) }
@@ -602,6 +616,43 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
+    fun toggleVoicePlayback(flipToBackOnFallback: Boolean) {
+        if (cassettePhase == CassetteDeckPhase.RECORDING) return
+        if (!hasVoiceMemo) {
+            if (flipToBackOnFallback) {
+                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                animateFlipTo(true)
+            } else {
+                showToast("轻点录音")
+            }
+            return
+        }
+        if (cassettePhase == CassetteDeckPhase.PLAYING) {
+            audioController.pausePlayback()
+            cassettePhase = CassetteDeckPhase.PAUSED
+            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.7f)
+        } else {
+            val ok = audioController.startOrResumePlayback(
+                photoId = activeRecord.id,
+                onCompletion = {
+                    cassettePhase = CassetteDeckPhase.IDLE_RECORDED
+                    elapsedMs = 0L
+                },
+                onError = {
+                    cassettePhase = CassetteDeckPhase.IDLE_RECORDED
+                    showToast("播放语音失败")
+                },
+            )
+            if (ok) {
+                cassettePhase = CassetteDeckPhase.PLAYING
+                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
+            } else if (flipToBackOnFallback) {
+                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                animateFlipTo(true)
+            }
+        }
+    }
+
     fun startRecordingNow() {
         if (!audioController.hasMicrophoneHardware()) {
             showToast("当前设备不支持录音")
@@ -757,8 +808,8 @@ fun MuseumExhibitDetailScreen(
             ) {
                 PostcardRack3D(
                     memories = safeRecords,
-                    rackYawDegrees = PostcardRackSharedState.rackYawDegrees,
-                    scrollOffsetPx = PostcardRackSharedState.rackScrollOffsetPx,
+                    rackYawDegreesProvider = { PostcardRackSharedState.rackYawDegrees },
+                    scrollOffsetPxProvider = { PostcardRackSharedState.rackScrollOffsetPx },
                     pulledOutRecordId = if (isSlotHandedOff) null else activeRecord.id,
                     enablePixelDevelop = false,
                     interactive = false,
@@ -774,129 +825,163 @@ fun MuseumExhibitDetailScreen(
             }
         }
 
-        // 2. 顶部沿用与首页完全相同的「像诉明信片架」衬线抬头 + 右侧柔和半透明暖褐「更多」小圆钮
+        // 2. 顶部沿用与首页完全相同的「像诉明信片架」衬线抬头 + 右侧一键分享圆钮与暖棉纸「更多」菜单
         PostcardRackEditorialHeader(
             statusCapsuleText = statusCapsuleText,
             statusBarTopDp = statusBarTopDp,
             trailingAction = if (!isJournalEditing) {
                 {
-                    Box {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // 一键分享明信片圆钮（暖沙纸质感，与「更多」圆钮统一 34.dp）
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFFB8A38E).copy(alpha = 0.45f))
-                                .semantics { contentDescription = "更多明信片操作" }
+                                .semantics { contentDescription = "分享明信片" }
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                     role = Role.Button,
                                     onClick = {
                                         autoPutBackCancelled = true
-                                        isMoreMenuOpen = true
+                                        sharePostcardNow()
                                     },
                                 ),
                         ) {
                             Icon(
-                                imageVector = MuseumVectorIcons.MoreCircle,
+                                imageVector = MuseumVectorIcons.Share,
                                 contentDescription = null,
                                 tint = Color(0xFF241C16),
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(16.dp),
                             )
                         }
 
-                        DropdownMenu(
-                            expanded = isMoreMenuOpen,
-                            onDismissRequest = { isMoreMenuOpen = false },
-                            modifier = Modifier.background(Color(0xFF25211D)),
-                        ) {
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = MuseumVectorIcons.FlipCard,
-                                        contentDescription = null,
-                                        tint = Color(0xFFEDE4D5),
-                                        modifier = Modifier.size(17.dp),
-                                    )
-                                },
-                                text = {
-                                    Text(
-                                        text = if (isFlippedToBack) "翻回正面" else "翻到背面",
-                                        color = Color(0xFFF5EFE6),
-                                        fontSize = 13.5.sp,
-                                    )
-                                },
-                                onClick = {
-                                    isMoreMenuOpen = false
-                                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
-                                    if (isFlippedToBack) exitBackEditingAndSave()
-                                    animateFlipTo(!isFlippedToBack)
-                                },
-                            )
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = MuseumVectorIcons.Share,
-                                        contentDescription = null,
-                                        tint = Color(0xFFEDE4D5),
-                                        modifier = Modifier.size(17.dp),
-                                    )
-                                },
-                                text = { Text("分享明信片", color = Color(0xFFF5EFE6), fontSize = 13.5.sp) },
-                                onClick = {
-                                    isMoreMenuOpen = false
-                                    sharePostcardNow()
-                                },
-                            )
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = MuseumVectorIcons.SaveDownload,
-                                        contentDescription = null,
-                                        tint = Color(0xFFEDE4D5),
-                                        modifier = Modifier.size(17.dp),
-                                    )
-                                },
-                                text = { Text("保存到相册", color = Color(0xFFF5EFE6), fontSize = 13.5.sp) },
-                                onClick = {
-                                    isMoreMenuOpen = false
-                                    exportToGalleryNow()
-                                },
-                            )
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = MuseumVectorIcons.Doodle,
-                                        contentDescription = null,
-                                        tint = Color(0xFFEDE4D5),
-                                        modifier = Modifier.size(17.dp),
-                                    )
-                                },
-                                text = { Text("手账涂鸦", color = Color(0xFFF5EFE6), fontSize = 13.5.sp) },
-                                onClick = {
-                                    isMoreMenuOpen = false
-                                    animateFlipTo(false)
-                                    isJournalEditing = true
-                                },
-                            )
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = MuseumVectorIcons.Delete,
-                                        contentDescription = null,
-                                        tint = Color(0xFFE07A68),
-                                        modifier = Modifier.size(17.dp),
-                                    )
-                                },
-                                text = { Text("删除明信片", color = Color(0xFFE07A68), fontSize = 13.5.sp) },
-                                onClick = {
-                                    isMoreMenuOpen = false
-                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.8f)
-                                    PostcardRackSharedState.clearPullOut()
-                                    onDeleteRecord(activeRecord)
-                                },
-                            )
+                        Box {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFB8A38E).copy(alpha = 0.45f))
+                                    .semantics { contentDescription = "更多明信片操作" }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        role = Role.Button,
+                                        onClick = {
+                                            autoPutBackCancelled = true
+                                            isMoreMenuOpen = true
+                                        },
+                                    ),
+                            ) {
+                                Icon(
+                                    imageVector = MuseumVectorIcons.MoreCircle,
+                                    contentDescription = null,
+                                    tint = Color(0xFF241C16),
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+
+                            // 暖棉纸质感下拉菜单（#F6EFE4 纸底 + #D9CCBC 0.75dp 描边 + #2B221A 墨色）
+                            DropdownMenu(
+                                expanded = isMoreMenuOpen,
+                                onDismissRequest = { isMoreMenuOpen = false },
+                                shape = RoundedCornerShape(14.dp),
+                                containerColor = Color(0xFFF6EFE4),
+                                border = BorderStroke(0.75.dp, Color(0xFFD9CCBC)),
+                            ) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = MuseumVectorIcons.FlipCard,
+                                            contentDescription = null,
+                                            tint = Color(0xFF2B221A),
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            text = if (isFlippedToBack) "翻回正面" else "翻到背面",
+                                            color = Color(0xFF2B221A),
+                                            fontSize = 13.5.sp,
+                                        )
+                                    },
+                                    onClick = {
+                                        isMoreMenuOpen = false
+                                        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                        if (isFlippedToBack) exitBackEditingAndSave()
+                                        animateFlipTo(!isFlippedToBack)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = MuseumVectorIcons.Share,
+                                            contentDescription = null,
+                                            tint = Color(0xFF2B221A),
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    },
+                                    text = { Text("分享明信片", color = Color(0xFF2B221A), fontSize = 13.5.sp) },
+                                    onClick = {
+                                        isMoreMenuOpen = false
+                                        sharePostcardNow()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = MuseumVectorIcons.SaveDownload,
+                                            contentDescription = null,
+                                            tint = Color(0xFF2B221A),
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    },
+                                    text = { Text("保存到相册", color = Color(0xFF2B221A), fontSize = 13.5.sp) },
+                                    onClick = {
+                                        isMoreMenuOpen = false
+                                        exportToGalleryNow()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = MuseumVectorIcons.Doodle,
+                                            contentDescription = null,
+                                            tint = Color(0xFF2B221A),
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    },
+                                    text = { Text("手账涂鸦", color = Color(0xFF2B221A), fontSize = 13.5.sp) },
+                                    onClick = {
+                                        isMoreMenuOpen = false
+                                        animateFlipTo(false)
+                                        isJournalEditing = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = MuseumVectorIcons.Delete,
+                                            contentDescription = null,
+                                            tint = Color(0xFFA63D2E),
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    },
+                                    text = { Text("删除明信片", color = Color(0xFFA63D2E), fontSize = 13.5.sp) },
+                                    onClick = {
+                                        isMoreMenuOpen = false
+                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.8f)
+                                        PostcardRackSharedState.clearPullOut()
+                                        onDeleteRecord(activeRecord)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -1040,6 +1125,12 @@ fun MuseumExhibitDetailScreen(
                     PostcardRackFrontCard(
                         record = activeRecord,
                         hasVoiceMemo = hasVoiceMemo,
+                        isVoicePlaying = cassettePhase == CassetteDeckPhase.PLAYING,
+                        voiceDurationMs = if (cassettePhase == CassetteDeckPhase.PLAYING && elapsedMs > 0L) {
+                            elapsedMs
+                        } else {
+                            totalDurationMs
+                        },
                         journalDocument = if (!isJournalEditing) journalDoc else null,
                         isJournalEditing = isJournalEditing,
                         journalUiState = journalUiState,
@@ -1055,6 +1146,10 @@ fun MuseumExhibitDetailScreen(
                             val updated = journalDoc.copy(strokes = journalDoc.strokes + stroke)
                             journalDoc = updated
                             scope.launch { PaperJournalStorage.saveDocumentAsync(context, updated) }
+                        },
+                        onTapVoiceCapsule = {
+                            autoPutBackCancelled = true
+                            toggleVoicePlayback(flipToBackOnFallback = true)
                         },
                         onTapToFlip = {
                             if (!isJournalEditing) {
@@ -1100,9 +1195,20 @@ fun MuseumExhibitDetailScreen(
                             onToggleRecord = {
                                 if (cassettePhase == CassetteDeckPhase.RECORDING) {
                                     audioController.stopRecording(commit = true)
-                                    hasVoiceMemo = VoiceMemoStorage.hasVoiceMemoSync(context, activeRecord.id)
+                                    val committed = VoiceMemoStorage.hasVoiceMemoSync(context, activeRecord.id)
+                                    hasVoiceMemo = committed
                                     totalDurationMs = elapsedMs.coerceAtLeast(1000L)
-                                    cassettePhase = if (hasVoiceMemo) CassetteDeckPhase.IDLE_RECORDED else CassetteDeckPhase.IDLE_EMPTY
+                                    cassettePhase = if (committed) CassetteDeckPhase.IDLE_RECORDED else CassetteDeckPhase.IDLE_EMPTY
+                                    if (committed) {
+                                        val voicePath = VoiceMemoStorage.voiceMemoFile(context, activeRecord.id).absolutePath
+                                        onSaveRecord(
+                                            activeRecord.copy(
+                                                note = storyDraft,
+                                                location = locationDraft,
+                                                voiceMemoPath = voicePath,
+                                            ),
+                                        )
+                                    }
                                     tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.8f)
                                 } else {
                                     if (cassettePhase == CassetteDeckPhase.PLAYING) {
@@ -1116,32 +1222,7 @@ fun MuseumExhibitDetailScreen(
                                 }
                             },
                             onTogglePlayPause = {
-                                if (cassettePhase == CassetteDeckPhase.RECORDING) return@PostcardRackVintageBackCard
-                                if (!hasVoiceMemo) {
-                                    showToast("轻点录音")
-                                    return@PostcardRackVintageBackCard
-                                }
-                                if (cassettePhase == CassetteDeckPhase.PLAYING) {
-                                    audioController.pausePlayback()
-                                    cassettePhase = CassetteDeckPhase.PAUSED
-                                    tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.7f)
-                                } else {
-                                    val ok = audioController.startOrResumePlayback(
-                                        photoId = activeRecord.id,
-                                        onCompletion = {
-                                            cassettePhase = CassetteDeckPhase.IDLE_RECORDED
-                                            elapsedMs = 0L
-                                        },
-                                        onError = {
-                                            cassettePhase = CassetteDeckPhase.IDLE_RECORDED
-                                            showToast("播放语音失败")
-                                        },
-                                    )
-                                    if (ok) {
-                                        cassettePhase = CassetteDeckPhase.PLAYING
-                                        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
-                                    }
-                                }
+                                toggleVoicePlayback(flipToBackOnFallback = false)
                             },
                             onReRecordOrDeleteVoice = {
                                 audioController.stopAndReleaseAll(commitActiveRecording = false)
@@ -1152,6 +1233,13 @@ fun MuseumExhibitDetailScreen(
                                 elapsedMs = 0L
                                 totalDurationMs = 0L
                                 cassettePhase = CassetteDeckPhase.IDLE_EMPTY
+                                onSaveRecord(
+                                    activeRecord.copy(
+                                        note = storyDraft,
+                                        location = locationDraft,
+                                        voiceMemoPath = null,
+                                    ),
+                                )
                                 tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
                                 showToast("已删除录音")
                             },
@@ -1320,6 +1408,8 @@ fun MuseumExhibitDetailScreen(
 private fun PostcardRackFrontCard(
     record: MemoryRecord,
     hasVoiceMemo: Boolean,
+    isVoicePlaying: Boolean = false,
+    voiceDurationMs: Long = 0L,
     journalDocument: PaperJournalDocument?,
     isJournalEditing: Boolean,
     journalUiState: PaperJournalUiState,
@@ -1330,6 +1420,7 @@ private fun PostcardRackFrontCard(
     cardCornerDp: Dp = 1.dp,
     cardShadowElevationDp: Dp = 26.dp,
     onStrokeCommitted: (com.lifecamera.app.ui.journal.PaperStroke) -> Unit,
+    onTapVoiceCapsule: () -> Unit = {},
     onTapToFlip: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1483,19 +1574,78 @@ private fun PostcardRackFrontCard(
             }
         }
 
-        // 若含有语音留声，在边框下沿右下角点缀一枚极克制的微雕小黑胶印记
+        // 若含有语音留声，在正面右下角呈现一枚可点击的暖纸质声波微胶囊（直觉可点播/暂停）
         if (hasVoiceMemo && !isJournalEditing) {
-            Icon(
-                imageVector = MuseumVectorIcons.MiniVinyl,
-                contentDescription = "含语音留声",
-                tint = Color(0xFF5C4B3B).copy(alpha = 0.72f),
+            val capsuleShape = RoundedCornerShape(999.dp)
+            val durationLabel = remember(voiceDurationMs) {
+                formatFrontVoiceCapsuleDuration(voiceDurationMs)
+            }
+            val capsuleBg = if (isVoicePlaying) {
+                Color(0xFFC26442)
+            } else {
+                Color(0xFFF6EFE4).copy(alpha = 0.94f)
+            }
+            val capsuleBorder = if (isVoicePlaying) {
+                Color(0xFFA84E30)
+            } else {
+                Color(0xFFD5C5B0)
+            }
+            val capsuleContentColor = if (isVoicePlaying) {
+                Color(0xFFFFFDF8)
+            } else {
+                Color(0xFF3E3024)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 3.dp, bottom = 1.5.dp)
-                    .size(8.5.dp),
-            )
+                    .padding(end = 15.dp, bottom = 15.dp)
+                    .shadow(
+                        elevation = 3.dp,
+                        shape = capsuleShape,
+                        ambientColor = Color(0xFF3A281A).copy(alpha = 0.18f),
+                        spotColor = Color(0xFF2B1D12).copy(alpha = 0.24f),
+                    )
+                    .clip(capsuleShape)
+                    .background(capsuleBg)
+                    .border(width = 0.75.dp, color = capsuleBorder, shape = capsuleShape)
+                    .semantics {
+                        contentDescription = if (isVoicePlaying) "暂停明信片留声" else "播放明信片留声"
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onTapVoiceCapsule,
+                    )
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Icon(
+                    imageVector = MuseumVectorIcons.MiniVinyl,
+                    contentDescription = null,
+                    tint = capsuleContentColor,
+                    modifier = Modifier.size(10.dp),
+                )
+                Text(
+                    text = durationLabel,
+                    color = capsuleContentColor,
+                    fontSize = 9.5.sp,
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.3.sp,
+                )
+            }
         }
     }
+}
+
+private fun formatFrontVoiceCapsuleDuration(durationMs: Long): String {
+    if (durationMs <= 0L) return "留声"
+    val totalSec = (durationMs / 1000L).coerceAtLeast(1L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return "$mins:${secs.toString().padStart(2, '0')}"
 }
 
 private tailrec fun Context.findDetailHostActivity(): Activity? = when (this) {
