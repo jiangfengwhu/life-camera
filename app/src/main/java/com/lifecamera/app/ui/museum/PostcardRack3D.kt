@@ -159,6 +159,14 @@ internal object PostcardRack3DMetrics {
         if (absYaw <= 18f) return 0f
         return (0.38f * (absYaw / 90f)).coerceIn(0f, 0.38f)
     }
+
+    /**
+     * 计算 3D 镀铬金属丝/立杆随旋转角 `yawDegrees` 动态扫掠的镜面高光渐变中心节点（钳位在 `0.14f..0.86f`）。
+     */
+    fun computeChromeSpecularHighlightCenter(yawDegrees: Float): Float {
+        val phaseShift = sin(Math.toRadians(yawDegrees.toDouble())).toFloat() * 0.16f
+        return (0.5f + phaseShift).coerceIn(0.14f, 0.86f)
+    }
 }
 
 /**
@@ -459,13 +467,15 @@ fun PostcardRack3D(
 }
 
 /**
- * 绘制单段各向异性日光镀铬金属丝（基于线段法向量与左上 38° 主光点积计算背光暗边与高光偏移 + 沿线段多段金属反光渐变）。
+ * 绘制单段各向异性日光镀铬金属丝（基于线段法向量与左上 38° 主光点积计算背光暗边与高光偏移，
+ * 并结合旋转角 `yawDegrees` 驱动沿线段方向的镜面高光渐变中心动态流光扫掠）。
  */
 private fun DrawScope.drawChromeWireSegment(
     start: Offset,
     end: Offset,
     strokePx: Float,
     depthAlpha: Float,
+    yawDegrees: Float,
 ) {
     val dx = end.x - start.x
     val dy = end.y - start.y
@@ -473,6 +483,7 @@ private fun DrawScope.drawChromeWireSegment(
     if (len < 0.5f) return
 
     val a = depthAlpha.coerceIn(0.25f, 1f)
+    val highlightCenter = PostcardRack3DMetrics.computeChromeSpecularHighlightCenter(yawDegrees)
     // 线段单位法向量 (nx, ny) 与左上 38° 主光 (-0.62f, -0.78f) 点积
     val tx = dx / len
     val ty = dy / len
@@ -506,8 +517,15 @@ private fun DrawScope.drawChromeWireSegment(
         strokeWidth = strokePx + 1.15f,
         cap = StrokeCap.Round,
     )
+    val wireStops = PostcardRack3DMetrics.CHROME_WIRE_SEGMENT_STOPS
+    val bodyStopLow = (highlightCenter - 0.14f).coerceIn(0.06f, 0.72f)
+    val bodyStopHigh = (highlightCenter + 0.14f).coerceIn(bodyStopLow + 0.08f, 0.94f)
     val bodyBrush = Brush.linearGradient(
-        colors = PostcardRack3DMetrics.CHROME_WIRE_SEGMENT_STOPS.map { it.copy(alpha = 0.95f * a) },
+        0.0f to wireStops[0].copy(alpha = 0.95f * a),
+        bodyStopLow to wireStops[1].copy(alpha = 0.95f * a),
+        highlightCenter to wireStops[3].copy(alpha = 0.95f * a),
+        bodyStopHigh to wireStops[2].copy(alpha = 0.95f * a),
+        1.0f to wireStops[1].copy(alpha = 0.95f * a),
         start = start,
         end = end,
     )
@@ -518,10 +536,20 @@ private fun DrawScope.drawChromeWireSegment(
         strokeWidth = strokePx,
         cap = StrokeCap.Round,
     )
+    val highlightStart = Offset(start.x + highlightOffX, start.y + highlightOffY)
+    val highlightEnd = Offset(end.x + highlightOffX, end.y + highlightOffY)
+    val baseHighlightAlpha = (0.64f + 0.28f * lightDot) * a
+    val highlightBrush = Brush.linearGradient(
+        0.0f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = baseHighlightAlpha * 0.52f),
+        highlightCenter to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = (baseHighlightAlpha * 1.12f).coerceAtMost(1f)),
+        1.0f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = baseHighlightAlpha * 0.52f),
+        start = highlightStart,
+        end = highlightEnd,
+    )
     drawLine(
-        color = PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = (0.64f + 0.28f * lightDot) * a),
-        start = Offset(start.x + highlightOffX, start.y + highlightOffY),
-        end = Offset(end.x + highlightOffX, end.y + highlightOffY),
+        brush = highlightBrush,
+        start = highlightStart,
+        end = highlightEnd,
         strokeWidth = (strokePx * 0.36f).coerceAtLeast(0.75f),
         cap = StrokeCap.Round,
     )
@@ -584,6 +612,7 @@ private fun DrawScope.drawRackWireBaseHalf(
                 end = Offset(p2.x, p2.y),
                 strokePx = strokePx * avgScale,
                 depthAlpha = depthAlpha,
+                yawDegrees = yawDegrees,
             )
         }
     }
@@ -645,19 +674,25 @@ private fun DrawScope.drawRackCornerRodsHalf(
             end = end,
         )
         val rodStops = PostcardRack3DMetrics.CHROME_CORNER_ROD_STOPS
+        val specularCenter = PostcardRack3DMetrics.computeChromeSpecularHighlightCenter(yawDegrees)
+        val rodHighlightCenter = (0.24f + specularCenter * 0.76f).coerceIn(0.32f, 0.92f)
+        val rodMidStop1 = (rodHighlightCenter - 0.14f).coerceIn(0.28f, 0.74f)
+        val rodMidStop2 = (rodHighlightCenter + 0.12f).coerceIn(rodMidStop1 + 0.08f, 0.95f)
         val bodyBrush = Brush.linearGradient(
             0.0f to Color.Transparent,
             0.24f to rodStops[0].copy(alpha = 0.95f * depthAlpha),
-            0.48f to rodStops[1].copy(alpha = 0.95f * depthAlpha),
-            0.74f to rodStops[2].copy(alpha = 0.95f * depthAlpha),
+            rodMidStop1 to rodStops[1].copy(alpha = 0.95f * depthAlpha),
+            rodHighlightCenter to rodStops[2].copy(alpha = 0.95f * depthAlpha),
+            rodMidStop2 to rodStops[3].copy(alpha = 0.95f * depthAlpha),
             1.0f to rodStops[3].copy(alpha = 0.95f * depthAlpha),
             start = start,
             end = end,
         )
         val highlightBrush = Brush.linearGradient(
             0.0f to Color.Transparent,
-            0.24f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = 0.88f * depthAlpha),
-            1.0f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = 0.88f * depthAlpha),
+            0.24f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = 0.58f * depthAlpha),
+            rodHighlightCenter to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = 0.96f * depthAlpha),
+            1.0f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = 0.64f * depthAlpha),
             start = start,
             end = end,
         )
@@ -837,6 +872,7 @@ private fun DrawScope.drawFaceWireBaskets(
                 end = Offset(p2.x, p2.y),
                 strokePx = strokePx * avgScale,
                 depthAlpha = tierAlpha,
+                yawDegrees = yawDegrees,
             )
         }
     }

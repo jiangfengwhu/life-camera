@@ -1254,6 +1254,21 @@ internal fun PostcardRackVintageBackCard(
                         .width(118.dp)
                         .height(78.dp),
                 ) {
+                    // 齿孔邮票 1.2.dp 极轻暖棕胶贴接触微影，夯实邮票贴附在牛皮卡纸上的实体厚度
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 7.dp, end = 6.dp)
+                            .width(62.dp)
+                            .height(60.dp)
+                            .shadow(
+                                elevation = 1.2.dp,
+                                shape = RoundedCornerShape(2.dp),
+                                ambientColor = Color(0xFF3A2816).copy(alpha = 0.12f),
+                                spotColor = Color(0xFF3A2816).copy(alpha = 0.26f),
+                            ),
+                    )
+                    val stampPhotoShape = RoundedCornerShape(1.dp)
                     AsyncImage(
                         model = stampPhotoRequest,
                         contentDescription = "邮票缩略图",
@@ -1263,7 +1278,17 @@ internal fun PostcardRackVintageBackCard(
                             .padding(top = 12.dp, end = 11.dp)
                             .width(52.dp)
                             .height(50.dp)
-                            .clip(RoundedCornerShape(1.dp)),
+                            .clip(stampPhotoShape)
+                            .border(
+                                width = 0.5.dp,
+                                brush = Brush.verticalGradient(
+                                    listOf(
+                                        Color(0xFF2E2216).copy(alpha = 0.18f),
+                                        Color.White.copy(alpha = 0.32f),
+                                    ),
+                                ),
+                                shape = stampPhotoShape,
+                            ),
                     )
                     Image(
                         painter = painterResource(id = R.drawable.pbr_postcard_stamp_frame),

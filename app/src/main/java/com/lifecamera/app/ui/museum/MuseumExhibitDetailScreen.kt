@@ -2394,7 +2394,7 @@ private fun ShareCardPreviewOverlay(
                                 scaleY = s
                             },
                     ) {
-                        // 0 KB 增量复用现有离线烘焙 3cm 方向性悬空软影
+                        // 0 KB 增量复用现有离线烘焙 3cm 方向性悬空软影（暗房黑胶略微加深以利深色卡面立体浮起）
                         Image(
                             painter = painterResource(id = R.drawable.pbr_postcard_float_shadow),
                             contentDescription = null,
@@ -2406,7 +2406,7 @@ private fun ShareCardPreviewOverlay(
                                     scaleY = 1.12f
                                     translationX = 8.dp.toPx()
                                     translationY = 12.dp.toPx()
-                                    alpha = 0.88f
+                                    alpha = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) 0.96f else 0.88f
                                 },
                         )
                         Box(
@@ -2414,10 +2414,18 @@ private fun ShareCardPreviewOverlay(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .shadow(
-                                    elevation = 20.dp,
+                                    elevation = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) 26.dp else 20.dp,
                                     shape = cardShape,
-                                    ambientColor = Color(0xFF2B1C10).copy(alpha = 0.34f),
-                                    spotColor = Color(0xFF1A1008).copy(alpha = 0.46f),
+                                    ambientColor = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
+                                        Color(0xFF0A0704).copy(alpha = 0.52f)
+                                    } else {
+                                        Color(0xFF2B1C10).copy(alpha = 0.34f)
+                                    },
+                                    spotColor = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
+                                        Color(0xFF060402).copy(alpha = 0.68f)
+                                    } else {
+                                        Color(0xFF1A1008).copy(alpha = 0.46f)
+                                    },
                                 )
                                 .clip(cardShape)
                                 .background(
@@ -2432,9 +2440,8 @@ private fun ShareCardPreviewOverlay(
                                     brush = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
                                         Brush.verticalGradient(
                                             listOf(
-                                                Color(0xFFE6D5B8).copy(alpha = 0.28f),
-                                                Color(0xFF4A423A).copy(alpha = 0.22f),
-                                                Color(0xFF0A0908).copy(alpha = 0.65f),
+                                                Color(0xFFD8BC8E).copy(alpha = 0.28f),
+                                                Color(0xFF5A4936).copy(alpha = 0.18f),
                                             ),
                                         )
                                     } else {

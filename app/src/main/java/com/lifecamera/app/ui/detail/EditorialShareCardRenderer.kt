@@ -525,6 +525,23 @@ object EditorialShareCardRenderer {
         }
         canvas.drawRect(0f, 0f, w, h, warmGlowPaint)
 
+        // 暗房黑胶顶缘 0%..22% 极轻暖金顶光漫射渐变（#F2DFC0 alpha 0.045f → 0f），呈现微曲面顶光质感
+        if (isDarkroom) {
+            val darkroomTopDiffuseHeight = h * 0.22f
+            val darkroomTopDiffusePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f,
+                    0f,
+                    0f,
+                    darkroomTopDiffuseHeight,
+                    Color.argb((255 * 0.045f).roundToInt(), 0xF2, 0xDF, 0xC0),
+                    Color.TRANSPARENT,
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawRect(0f, 0f, w, darkroomTopDiffuseHeight, darkroomTopDiffusePaint)
+        }
+
         // 2. 上半部：带细白边与柔和接触影的胶片正面照片卡（无故事时顺延至 1120f 呈现自适应「徕卡画幅」）
         val verticalMetrics = resolveDoubleSidedCardVerticalMetrics(story)
         val cardLeft = 72f
