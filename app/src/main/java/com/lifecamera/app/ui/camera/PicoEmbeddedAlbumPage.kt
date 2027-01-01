@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -312,12 +313,10 @@ internal fun PicoEmbeddedAlbumPage(
                             .height(11.dp)
                             .background(inkMuted.copy(alpha = 0.28f)),
                     )
-                    Text(
-                        text = "清空",
-                        color = inkMuted,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
+                            .heightIn(min = 28.dp)
                             .semantics {
                                 role = Role.Button
                                 contentDescription = "清空已选照片"
@@ -328,9 +327,23 @@ internal fun PicoEmbeddedAlbumPage(
                             ) {
                                 tactile.haptic(HapticCue.TICK)
                                 selectedUris.clear()
-                            }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                    )
+                            },
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0xFFF0E6D8))
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = "清空",
+                                color = Color(0xFF6B5948),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
                 }
             }
 

@@ -175,4 +175,128 @@ class EditorialShareCardRendererTest {
         assertEquals(2, EditorialShareCardRenderer.memoryCacheSize())
         EditorialShareCardRenderer.clearMemoryCache()
     }
+
+    @Test
+    fun renderDoubleSidedEditorialBitmapSupportsWarmCottonAndDarkroomVinylStylesAndCachesCorrectly() = runBlocking {
+        EditorialShareCardRenderer.clearMemoryCache()
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val sourcePhoto = createSamplePhotoBitmap()
+        val srcFile = File(context.cacheDir, "share_card_r16_dual_style_source.jpg")
+        try {
+            FileOutputStream(srcFile).use { out ->
+                sourcePhoto.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            }
+
+            // 1. 直接验证两种风格均稳定产出 1080×1440 非空位图且底纸色调区分明显
+            val warmCard = EditorialShareCardRenderer.renderDoubleSidedEditorialBitmap(
+                context = context,
+                photoBitmap = sourcePhoto,
+                story = "傍晚的海风吹过防波堤，远处渡轮拉响了低沉的汽笛。",
+                location = "青岛 · 八大关",
+                timestampMillis = 1_767_139_200_000L,
+                hasVoiceMemo = true,
+                voiceDurationMs = 14_000L,
+                style = ShareCardStyle.WARM_COTTON,
+                cardIndex = 1,
+            )
+            val darkroomCard = EditorialShareCardRenderer.renderDoubleSidedEditorialBitmap(
+                context = context,
+                photoBitmap = sourcePhoto,
+                story = "傍晚的海风吹过防波堤，远处渡轮拉响了低沉的汽笛。",
+                location = "青岛 · 八大关",
+                timestampMillis = 1_767_139_200_000L,
+                hasVoiceMemo = true,
+                voiceDurationMs = 14_000L,
+                style = ShareCardStyle.DARKROOM_VINYL,
+                cardIndex = 1,
+            )
+            assertEquals(1080, warmCard.width)
+            assertEquals(1440, warmCard.height)
+            assertEquals(1080, darkroomCard.width)
+            assertEquals(1440, darkroomCard.height)
+
+            val warmBgPixel = warmCard.getPixel(16, 16)
+            val darkBgPixel = darkroomCard.getPixel(16, 16)
+            assertTrue("暖棉纸底色亮度应显著高于暗房黑胶", Color.red(warmBgPixel) > 220 && Color.red(darkBgPixel) < 55)
+            warmCard.recycle()
+            darkroomCard.recycle()
+
+            // 2. 验证明信片编号格式化 NO.%02d
+            assertEquals("NO.01", EditorialShareCardRenderer.formatPostcardIndexNumber(1))
+            assertEquals("NO.01", EditorialShareCardRenderer.formatPostcardIndexNumber(0))
+            assertEquals("NO.12", EditorialShareCardRenderer.formatPostcardIndexNumber(12))
+
+            // 3. 验证 4-entry LRU 缓存按 style 与 cardIndex 精准隔离并命中复现
+            val cachedWarm1 = EditorialShareCardRenderer.renderOrGetCachedShareCardBitmap(
+                context = context,
+                photoPath = srcFile.absolutePath,
+                recordId = "r16_dual_card",
+                title = "海风与汽笛",
+                timestampMillis = 1_767_139_200_000L,
+                location = "青岛 · 八大关",
+                hasVoiceMemo = true,
+                voiceDurationMs = 14_000L,
+                style = ShareCardStyle.WARM_COTTON,
+                cardIndex = 1,
+            )
+            val cachedDark1 = EditorialShareCardRenderer.renderOrGetCachedShareCardBitmap(
+                context = context,
+                photoPath = srcFile.absolutePath,
+                recordId = "r16_dual_card",
+                title = "海风与汽笛",
+                timestampMillis = 1_767_139_200_000L,
+                location = "青岛 · 八大关",
+                hasVoiceMemo = true,
+                voiceDurationMs = 14_000L,
+                style = ShareCardStyle.DARKROOM_VINYL,
+                cardIndex = 1,
+            )
+            val cachedWarm1Again = EditorialShareCardRenderer.renderOrGetCachedShareCardBitmap(
+                context = context,
+                photoPath = srcFile.absolutePath,
+                recordId = "r16_dual_card",
+                title = "海风与汽笛",
+                timestampMillis = 1_767_139_200_000L,
+                location = "青岛 · 八大关",
+                hasVoiceMemo = true,
+                voiceDurationMs = 14_000L,
+                style = ShareCardStyle.WARM_COTTON,
+                cardIndex = 1,
+            )
+            val peekedDark1 = EditorialShareCardRenderer.peekCachedShareCardBitmap(
+                recordId = "r16_dual_card",
+                photoPath = srcFile.absolutePath,
+                title = "海风与汽笛",
+                location = "青岛 · 八大关",
+                hasVoiceMemo = true,
+                voiceDurationMs = 14_000L,
+                style = ShareCardStyle.DARKROOM_VINYL,
+                cardIndex = 1,
+            )
+            val cachedWarm2 = EditorialShareCardRenderer.renderOrGetCachedShareCardBitmap(
+                context = context,
+                photoPath = srcFile.absolutePath,
+                recordId = "r16_dual_card",
+                title = "海风与汽笛",
+                timestampMillis = 1_767_139_200_000L,
+                location = "青岛 · 八大关",
+                hasVoiceMemo = true,
+                voiceDurationMs = 14_000L,
+                style = ShareCardStyle.WARM_COTTON,
+                cardIndex = 2,
+            )
+
+            assertNotNull(cachedWarm1)
+            assertNotNull(cachedDark1)
+            assertNotNull(cachedWarm2)
+            assertTrue("切换风格应生成不同实例", cachedWarm1 !== cachedDark1)
+            assertTrue("二次切回暖棉纸应 0ms 复用同一缓存实例", cachedWarm1 === cachedWarm1Again)
+            assertTrue("同步 peekCachedShareCardBitmap 应命中暗房黑胶缓存实例", cachedDark1 === peekedDark1)
+            assertTrue("cardIndex 变化应独立键控缓存", cachedWarm1 !== cachedWarm2)
+            assertEquals(3, EditorialShareCardRenderer.memoryCacheSize())
+        } finally {
+            if (!sourcePhoto.isRecycled) sourcePhoto.recycle()
+            EditorialShareCardRenderer.clearMemoryCache()
+        }
+    }
 }

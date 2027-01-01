@@ -119,6 +119,7 @@ import com.lifecamera.app.ui.accessibility.ReducedMotionPolicy
 import com.lifecamera.app.ui.detail.CassetteDeckPhase
 import com.lifecamera.app.ui.detail.EditorialShareCardRenderer
 import com.lifecamera.app.ui.detail.PostcardFlipAndCassetteContract
+import com.lifecamera.app.ui.detail.ShareCardStyle
 import com.lifecamera.app.ui.journal.PaperJournalCanvasOverlay
 import com.lifecamera.app.ui.journal.PaperJournalDocument
 import com.lifecamera.app.ui.journal.PaperJournalReadOnlyOverlay
@@ -350,7 +351,9 @@ fun MuseumExhibitDetailScreen(
     var isDismissingSharePreview by remember(activeRecord.id) { mutableStateOf(false) }
     var isSharePreviewLoading by remember(activeRecord.id) { mutableStateOf(false) }
     var isSavingShareCard by remember(activeRecord.id) { mutableStateOf(false) }
+    var selectedShareCardStyle by remember(activeRecord.id) { mutableStateOf(ShareCardStyle.WARM_COTTON) }
     var sharePreviewBitmap by remember(activeRecord.id) { mutableStateOf<Bitmap?>(null) }
+    var sharePreviewRenderJob by remember(activeRecord.id) { mutableStateOf<Job?>(null) }
     val sharePreviewProgress = remember(activeRecord.id) { Animatable(0f) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
 
@@ -576,6 +579,35 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
+    // 详情页静止 350ms 后在 Dispatchers.Default 静默预热默认风格（暖棉纸）3:4 晒图卡至 4-entry LRU 缓存，点分享 0ms 秒开
+    LaunchedEffect(activeRecord.id) {
+        delay(350L)
+        val cached = EditorialShareCardRenderer.peekCachedShareCardBitmap(
+            recordId = activeRecord.id,
+            photoPath = activeRecord.photoPath,
+            title = storyDraft.ifBlank { null },
+            location = locationDraft.ifBlank { null },
+            hasVoiceMemo = hasVoiceMemo,
+            voiceDurationMs = totalDurationMs,
+            style = ShareCardStyle.WARM_COTTON,
+            cardIndex = activeExhibitNumber,
+        )
+        if (cached != null) return@LaunchedEffect
+        EditorialShareCardRenderer.renderOrGetCachedShareCardBitmap(
+            context = context,
+            photoPath = activeRecord.photoPath,
+            recordId = activeRecord.id,
+            title = storyDraft.ifBlank { null },
+            timestampMillis = activeRecord.timestampMillis,
+            exifSnapshot = exifSnapshot,
+            location = locationDraft.ifBlank { null },
+            hasVoiceMemo = hasVoiceMemo,
+            voiceDurationMs = totalDurationMs,
+            style = ShareCardStyle.WARM_COTTON,
+            cardIndex = activeExhibitNumber,
+        )
+    }
+
     // 拍照/选图自动进入详情页：完整像素针瀑布显影 -> 短暂停顿 480ms -> 自动丝滑回架（用户触控立即取消自动回架）
     LaunchedEffect(activeRecord.id, autoDevelopAndPutBack) {
         if (!autoDevelopAndPutBack) return@LaunchedEffect
@@ -654,6 +686,55 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
+    fun loadShareCardPreviewBitmapForStyle(targetStyle: ShareCardStyle) {
+        sharePreviewRenderJob?.cancel()
+        val cached = EditorialShareCardRenderer.peekCachedShareCardBitmap(
+            recordId = activeRecord.id,
+            photoPath = activeRecord.photoPath,
+            title = storyDraft.ifBlank { null },
+            location = locationDraft.ifBlank { null },
+            hasVoiceMemo = hasVoiceMemo,
+            voiceDurationMs = totalDurationMs,
+            style = targetStyle,
+            cardIndex = activeExhibitNumber,
+        )
+        if (cached != null) {
+            sharePreviewBitmap = cached
+            isSharePreviewLoading = false
+            return
+        }
+        isSharePreviewLoading = true
+        sharePreviewRenderJob = scope.launch {
+            val bitmap = EditorialShareCardRenderer.renderOrGetCachedShareCardBitmap(
+                context = context,
+                photoPath = activeRecord.photoPath,
+                recordId = activeRecord.id,
+                title = storyDraft.ifBlank { null },
+                timestampMillis = activeRecord.timestampMillis,
+                exifSnapshot = exifSnapshot,
+                location = locationDraft.ifBlank { null },
+                hasVoiceMemo = hasVoiceMemo,
+                voiceDurationMs = totalDurationMs,
+                style = targetStyle,
+                cardIndex = activeExhibitNumber,
+            )
+            if (selectedShareCardStyle == targetStyle) {
+                sharePreviewBitmap = bitmap
+                isSharePreviewLoading = false
+                if (bitmap == null) {
+                    showToast("生成晒图预览失败")
+                }
+            }
+        }
+    }
+
+    fun selectShareCardStyle(targetStyle: ShareCardStyle) {
+        if (selectedShareCardStyle == targetStyle) return
+        tactile.haptic(HapticCue.TICK)
+        selectedShareCardStyle = targetStyle
+        loadShareCardPreviewBitmapForStyle(targetStyle)
+    }
+
     fun openShareCardPreview() {
         if (isSharePreviewOpen || isDismissingSharePreview) return
         isDismissingSharePreview = false
@@ -662,7 +743,6 @@ fun MuseumExhibitDetailScreen(
         if (isBackEditing) exitBackEditingAndSave()
         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
         isSharePreviewOpen = true
-        isSharePreviewLoading = true
         scope.launch {
             if (motionPolicy.useInstantDeckSnap) {
                 sharePreviewProgress.snapTo(1f)
@@ -674,30 +754,14 @@ fun MuseumExhibitDetailScreen(
                 )
             }
         }
-        scope.launch {
-            val bitmap = EditorialShareCardRenderer.renderOrGetCachedShareCardBitmap(
-                context = context,
-                photoPath = activeRecord.photoPath,
-                recordId = activeRecord.id,
-                title = storyDraft.ifBlank { null },
-                timestampMillis = activeRecord.timestampMillis,
-                exifSnapshot = exifSnapshot,
-                location = locationDraft.ifBlank { null },
-                hasVoiceMemo = hasVoiceMemo,
-                voiceDurationMs = totalDurationMs,
-            )
-            sharePreviewBitmap = bitmap
-            isSharePreviewLoading = false
-            if (bitmap == null) {
-                showToast("生成晒图预览失败")
-            }
-        }
+        loadShareCardPreviewBitmapForStyle(selectedShareCardStyle)
     }
 
     fun saveShareCardToGalleryNow() {
         if (isSavingShareCard) return
         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
         isSavingShareCard = true
+        val activeStyle = selectedShareCardStyle
         scope.launch {
             val cardFile = EditorialShareCardRenderer.renderAndCacheShareCard(
                 context = context,
@@ -710,6 +774,8 @@ fun MuseumExhibitDetailScreen(
                 location = locationDraft.ifBlank { null },
                 hasVoiceMemo = hasVoiceMemo,
                 voiceDurationMs = totalDurationMs,
+                style = activeStyle,
+                cardIndex = activeExhibitNumber,
             )
             if (cardFile == null || !cardFile.exists()) {
                 isSavingShareCard = false
@@ -736,6 +802,7 @@ fun MuseumExhibitDetailScreen(
         if (isPreparingShare) return
         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
         isPreparingShare = true
+        val activeStyle = selectedShareCardStyle
         scope.launch {
             val cardFile = EditorialShareCardRenderer.renderAndCacheShareCard(
                 context = context,
@@ -748,6 +815,8 @@ fun MuseumExhibitDetailScreen(
                 location = locationDraft.ifBlank { null },
                 hasVoiceMemo = hasVoiceMemo,
                 voiceDurationMs = totalDurationMs,
+                style = activeStyle,
+                cardIndex = activeExhibitNumber,
             )
             isPreparingShare = false
             if (cardFile != null && cardFile.exists()) {
@@ -951,8 +1020,9 @@ fun MuseumExhibitDetailScreen(
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
+                    enabled = !isSharePreviewOpen,
                     onClick = {
-                        if (!isJournalEditing) {
+                        if (!isJournalEditing && !isSharePreviewOpen) {
                             triggerPutBackToRack()
                         }
                     },
@@ -1009,7 +1079,7 @@ fun MuseumExhibitDetailScreen(
             },
             statusCapsuleA11y = if (isShowingBackFace) "轻触翻回明信片正面" else "轻触翻到明信片背面",
             statusCapsuleTrailingIcon = MuseumVectorIcons.FlipCard,
-            statusCapsuleClickEnabled = !isJournalEditing && !isReturningToRack,
+            statusCapsuleClickEnabled = !isJournalEditing && !isReturningToRack && !isSharePreviewOpen,
             tactile = tactile,
             trailingAction = if (!isJournalEditing) {
                 {
@@ -1042,6 +1112,7 @@ fun MuseumExhibitDetailScreen(
                                 .clickable(
                                     interactionSource = shareInteractionSource,
                                     indication = null,
+                                    enabled = !isSharePreviewOpen,
                                     role = Role.Button,
                                     onClick = {
                                         autoPutBackCancelled = true
@@ -1082,6 +1153,7 @@ fun MuseumExhibitDetailScreen(
                                     .clickable(
                                         interactionSource = moreInteractionSource,
                                         indication = null,
+                                        enabled = !isSharePreviewOpen,
                                         role = Role.Button,
                                         onClick = {
                                             autoPutBackCancelled = true
@@ -1200,7 +1272,14 @@ fun MuseumExhibitDetailScreen(
             },
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .zIndex(20f),
+                .zIndex(20f)
+                .graphicsLayer {
+                    alpha = if (isSharePreviewOpen) {
+                        (1f - sharePreviewProgress.value.coerceIn(0f, 1f))
+                    } else {
+                        1f
+                    }
+                },
         )
 
         // 3. 中央放大明信片舞台（约 66% 屏宽，aspectRatio = 0.69f，支持原位抽卡飞入 + 3D Y 轴翻面）
@@ -1623,7 +1702,12 @@ fun MuseumExhibitDetailScreen(
                     .graphicsLayer {
                         val p = pullOutProgress.value.coerceIn(0f, 1f)
                         val capsuleEnterProgress = ((p - 0.72f) / 0.28f).coerceIn(0f, 1f)
-                        alpha = capsuleEnterProgress * putBackCapsuleExitAlpha.value.coerceIn(0f, 1f)
+                        val sharePreviewHideAlpha = if (isSharePreviewOpen) {
+                            (1f - sharePreviewProgress.value.coerceIn(0f, 1f))
+                        } else {
+                            1f
+                        }
+                        alpha = capsuleEnterProgress * putBackCapsuleExitAlpha.value.coerceIn(0f, 1f) * sharePreviewHideAlpha
                         translationY = (1f - capsuleEnterProgress) * 10.dp.toPx()
                     }
                     .zIndex(25f),
@@ -1666,6 +1750,7 @@ fun MuseumExhibitDetailScreen(
                         .clickable(
                             interactionSource = putBackInteractionSource,
                             indication = null,
+                            enabled = !isSharePreviewOpen,
                             role = Role.Button,
                             onClick = { triggerPutBackToRack() },
                         )
@@ -1682,10 +1767,11 @@ fun MuseumExhibitDetailScreen(
             }
         }
 
-        // 4.5. 3:4 双面明信片晒图成片预览浮层（暖调磨砂半透幕布 + graphicsLayer 缩放与透明度过渡）
+        // 4.5. 3:4 双面明信片晒图成片预览浮层（零穿透画廊聚光暗幕 + 双风格一键切换 + graphicsLayer 缩放与透明度过渡）
         if (isSharePreviewOpen) {
             ShareCardPreviewOverlay(
                 previewBitmap = sharePreviewBitmap,
+                selectedStyle = selectedShareCardStyle,
                 isLoading = isSharePreviewLoading,
                 isSaving = isSavingShareCard,
                 isSharing = isPreparingShare,
@@ -1693,6 +1779,7 @@ fun MuseumExhibitDetailScreen(
                 statusBarTopDp = statusBarTopDp,
                 navBarBottomDp = navBarBottomDp,
                 tactile = tactile,
+                onSelectStyle = { style -> selectShareCardStyle(style) },
                 onDismiss = { dismissShareCardPreview() },
                 onSaveToGallery = { saveShareCardToGalleryNow() },
                 onShareToFriends = { sharePostcardNow() },
@@ -2013,6 +2100,7 @@ private fun formatFrontVoiceCapsuleDuration(durationMs: Long): String {
 @Composable
 private fun ShareCardPreviewOverlay(
     previewBitmap: Bitmap?,
+    selectedStyle: ShareCardStyle,
     isLoading: Boolean,
     isSaving: Boolean,
     isSharing: Boolean,
@@ -2020,6 +2108,7 @@ private fun ShareCardPreviewOverlay(
     statusBarTopDp: Dp,
     navBarBottomDp: Dp,
     tactile: TactileEngine,
+    onSelectStyle: (ShareCardStyle) -> Unit,
     onDismiss: () -> Unit,
     onSaveToGallery: () -> Unit,
     onShareToFriends: () -> Unit,
@@ -2037,7 +2126,7 @@ private fun ShareCardPreviewOverlay(
             .graphicsLayer {
                 alpha = progressProvider().coerceIn(0f, 1f)
             }
-            .background(Color(0xFF1E1712).copy(alpha = 0.78f))
+            .background(Color(0xFF1A1410).copy(alpha = 0.86f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -2210,7 +2299,13 @@ private fun ShareCardPreviewOverlay(
                             spotColor = Color(0xFF1A1008).copy(alpha = 0.46f),
                         )
                         .clip(cardShape)
-                        .background(Color(0xFFF4ECE0))
+                        .background(
+                            if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
+                                Color(0xFF1E1A17)
+                            } else {
+                                Color(0xFFF4ECE0)
+                            },
+                        )
                         .border(
                             width = 0.75.dp,
                             brush = Brush.verticalGradient(
@@ -2237,18 +2332,26 @@ private fun ShareCardPreviewOverlay(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize(),
                         )
-                        // 350gsm 实拍棉纸肌理轻叠（alpha = 0.22f，ContentScale.Crop）
+                        // 350gsm 实拍棉纸肌理轻叠（alpha = 0.22f，ContentScale.Crop；暗房黑胶下通过 graphicsLayer 收敛微纹理）
                         Image(
                             painter = painterResource(id = R.drawable.pbr_fomz_paper_surface),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             alpha = 0.22f,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) 0.36f else 1f
+                                },
                         )
                     } else {
                         Text(
                             text = if (isLoading) "正在排版成片…" else "预览生成失败",
-                            color = Color(0xFF6B5A49),
+                            color = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
+                                Color(0xFFCBBBA4)
+                            } else {
+                                Color(0xFF6B5A49)
+                            },
                             fontSize = 12.5.sp,
                             letterSpacing = 0.6.sp,
                         )
@@ -2256,7 +2359,64 @@ private fun ShareCardPreviewOverlay(
                 }
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 极简双风格切换微胶囊（暖棉纸 / 暗房黑胶，选中态清晰反转 + HapticCue.TICK）
+            val styleTrackShape = RoundedCornerShape(999.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(styleTrackShape)
+                    .background(Color(0xFF2B221B).copy(alpha = 0.78f))
+                    .border(0.65.dp, Color(0xFFF6EFE4).copy(alpha = 0.22f), styleTrackShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .padding(3.dp),
+            ) {
+                ShareCardStyle.entries.forEach { style ->
+                    val isSelected = selectedStyle == style
+                    val chipBg by animateColorAsState(
+                        targetValue = if (isSelected) Color(0xFFF6EFE4) else Color.Transparent,
+                        animationSpec = tween(durationMillis = 160),
+                        label = "shareStyleChipBg_${style.name}",
+                    )
+                    val chipInk by animateColorAsState(
+                        targetValue = if (isSelected) Color(0xFF241C16) else Color(0xFFE7DCD0).copy(alpha = 0.78f),
+                        animationSpec = tween(durationMillis = 160),
+                        label = "shareStyleChipInk_${style.name}",
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(styleTrackShape)
+                            .background(chipBg)
+                            .semantics {
+                                contentDescription = "切换晒图风格：${style.displayLabel}"
+                            }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClick = { onSelectStyle(style) },
+                            )
+                            .padding(horizontal = 14.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = style.displayLabel,
+                            color = chipInk,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            letterSpacing = 0.4.sp,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
 
             // 双枚实体感胶囊按钮：保存晒图卡 + 分享给好友
             Row(

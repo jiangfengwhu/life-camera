@@ -70,8 +70,9 @@ class Round15EditorialTypographyPolishContractTest {
     fun shareCardPreviewDeepensScrimUnifies46dpPillsAndExpandsCardSpacing() {
         val detailSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt")
         assertTrue(
-            "ShareCardPreviewOverlay 暗幕须加深至 Color(0xFF1E1712).copy(alpha = 0.78f)",
-            detailSrc.contains("Color(0xFF1E1712).copy(alpha = 0.78f)"),
+            "ShareCardPreviewOverlay 暗幕须加深至 0xFF1E1712@0.78f（R16 进一步沉稳化至 0xFF1A1410@0.86f）",
+            detailSrc.contains("Color(0xFF1E1712).copy(alpha = 0.78f)") ||
+                detailSrc.contains("Color(0xFF1A1410).copy(alpha = 0.86f)"),
         )
         val pill46Count = Regex("\\.height\\(46\\.dp\\)").findAll(detailSrc).count()
         assertTrue(
