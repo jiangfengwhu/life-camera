@@ -1202,6 +1202,17 @@ internal fun PostcardRackVintageBackCard(
             )
             .clip(cardShape)
             .background(Color(0xFFDAC3A6))
+            .border(
+                width = 0.75.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color(0xFFFFFBF2).copy(alpha = 0.72f),
+                        Color(0xFFD6C7B2).copy(alpha = 0.35f),
+                        Color(0xFF7B6750).copy(alpha = 0.55f),
+                    ),
+                ),
+                shape = cardShape,
+            )
             .clickable(
                 enabled = !isBackEditing,
                 interactionSource = remember { MutableInteractionSource() },
@@ -1615,7 +1626,13 @@ private fun PostcardCassetteTapeDeck(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 136.dp)
-                .aspectRatio(PbrAssetLayoutSpec.CASSETTE_ASPECT_RATIO),
+                .aspectRatio(PbrAssetLayoutSpec.CASSETTE_ASPECT_RATIO)
+                .shadow(
+                    elevation = 4.dp,
+                    shape = RoundedCornerShape(8.dp),
+                    ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.28f),
+                    spotColor = Color(0xFF281C11).copy(alpha = 0.38f),
+                ),
         ) {
             val deckW = maxWidth
             val deckH = maxHeight
