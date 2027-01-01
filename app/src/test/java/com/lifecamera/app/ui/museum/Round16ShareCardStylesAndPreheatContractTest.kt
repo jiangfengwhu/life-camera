@@ -129,11 +129,11 @@ class Round16ShareCardStylesAndPreheatContractTest {
     fun detailScreenSilentlyPreheatsDefaultShareCardAfter350ms() {
         val detailSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt")
         assertTrue(
-            "详情页须在 LaunchedEffect(activeRecord.id) 中 delay(350L) 静默预热默认 WARM_COTTON 晒图卡并命中跳过",
-            detailSrc.contains("LaunchedEffect(activeRecord.id)") &&
+            "详情页须在 LaunchedEffect 中 delay(350L) 静默预热默认或偏爱皮肤的 3:4 晒图卡并命中跳过",
+            detailSrc.contains("LaunchedEffect(activeRecord.id") &&
                 detailSrc.contains("delay(350L)") &&
                 detailSrc.contains("EditorialShareCardRenderer.peekCachedShareCardBitmap(") &&
-                detailSrc.contains("style = ShareCardStyle.WARM_COTTON"),
+                (detailSrc.contains("style = ShareCardStyle.WARM_COTTON") || detailSrc.contains("style = preheatStyle")),
         )
     }
 

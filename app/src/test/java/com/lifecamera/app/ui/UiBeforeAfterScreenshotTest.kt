@@ -34,6 +34,7 @@ import com.lifecamera.app.ui.album.DarkroomMediaAccessState
 import com.lifecamera.app.ui.camera.PicoAlbumPreviewOverride
 import com.lifecamera.app.ui.camera.PicoEmbeddedAlbumPage
 import com.lifecamera.app.ui.detail.EditorialShareCardRenderer
+import com.lifecamera.app.ui.detail.ShareCardStylePreference
 import com.lifecamera.app.ui.museum.MuseumExhibitDetailScreen
 import com.lifecamera.app.ui.museum.MuseumFrameStyle
 import com.lifecamera.app.ui.museum.MuseumGalleryScreen
@@ -97,6 +98,7 @@ class UiBeforeAfterScreenshotTest {
 
         tactile = TactileEngine(appContext)
         EditorialShareCardRenderer.clearMemoryCache()
+        ShareCardStylePreference.clearForTests(appContext)
         PostcardRackSharedState.rackYawDegrees = 0f
         PostcardRackSharedState.rackScrollOffsetPx = 0f
         PostcardRackSharedState.clearPullOut()
@@ -318,6 +320,43 @@ class UiBeforeAfterScreenshotTest {
         }
         composeRule.waitForIdle()
         exportRootPng("07_share_card_darkroom.png")
+    }
+
+    @Test
+    fun capture_08_share_card_no_story() {
+        val instantPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(0f)
+        val storylessRecord = sampleMemories.first().copy(
+            id = "sample_postcard_no_story",
+            note = "",
+        )
+        val storylessMemories = listOf(storylessRecord) + sampleMemories.drop(1)
+        composeRule.setContent {
+            LifeCameraTheme {
+                MuseumExhibitDetailScreen(
+                    record = storylessRecord,
+                    exhibitNumber = 1,
+                    records = storylessMemories,
+                    totalExhibitCount = storylessMemories.size,
+                    frameStyle = MuseumFrameStyle.WALNUT,
+                    tactile = tactile,
+                    onSaveRecord = {},
+                    onDeleteRecord = {},
+                    onNavigateExhibit = {},
+                    onBack = {},
+                    motionPolicy = instantPolicy,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("分享明信片").performClick()
+        composeRule.waitUntil(timeoutMillis = 8_000L) {
+            composeRule
+                .onAllNodesWithContentDescription("3:4 双面明信片晒图成片预览")
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.waitForIdle()
+        exportRootPng("08_share_card_no_story.png")
     }
 
     private fun exportRootPng(fileName: String) {

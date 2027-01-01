@@ -93,6 +93,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -122,6 +123,7 @@ import com.lifecamera.app.ui.detail.CassetteDeckPhase
 import com.lifecamera.app.ui.detail.EditorialShareCardRenderer
 import com.lifecamera.app.ui.detail.PostcardFlipAndCassetteContract
 import com.lifecamera.app.ui.detail.ShareCardStyle
+import com.lifecamera.app.ui.detail.ShareCardStylePreference
 import com.lifecamera.app.ui.journal.PaperJournalCanvasOverlay
 import com.lifecamera.app.ui.journal.PaperJournalDocument
 import com.lifecamera.app.ui.journal.PaperJournalReadOnlyOverlay
@@ -355,7 +357,9 @@ fun MuseumExhibitDetailScreen(
     var isSavingShareCard by remember(activeRecord.id) { mutableStateOf(false) }
     var isShareCardSavedSuccess by remember(activeRecord.id) { mutableStateOf(false) }
     var shareCardSavedResetJob by remember(activeRecord.id) { mutableStateOf<Job?>(null) }
-    var selectedShareCardStyle by remember(activeRecord.id) { mutableStateOf(ShareCardStyle.WARM_COTTON) }
+    var selectedShareCardStyle by remember(activeRecord.id) {
+        mutableStateOf(ShareCardStylePreference.readPreferredStyle(context))
+    }
     var sharePreviewBitmap by remember(activeRecord.id) { mutableStateOf<Bitmap?>(null) }
     var sharePreviewRenderJob by remember(activeRecord.id) { mutableStateOf<Job?>(null) }
     val sharePreviewProgress = remember(activeRecord.id) { Animatable(0f) }
@@ -594,9 +598,10 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
-    // 详情页静止 350ms 后在 Dispatchers.Default 静默预热默认风格（暖棉纸）3:4 晒图卡至 4-entry LRU 缓存，点分享 0ms 秒开
-    LaunchedEffect(activeRecord.id) {
+    // 详情页静止 350ms 后在 Dispatchers.Default 按用户当前偏爱皮肤静默预热 3:4 晒图卡至 4-entry LRU 缓存，点分享 0ms 秒开
+    LaunchedEffect(activeRecord.id, selectedShareCardStyle) {
         delay(350L)
+        val preheatStyle = selectedShareCardStyle
         val cached = EditorialShareCardRenderer.peekCachedShareCardBitmap(
             recordId = activeRecord.id,
             photoPath = activeRecord.photoPath,
@@ -604,7 +609,7 @@ fun MuseumExhibitDetailScreen(
             location = locationDraft.ifBlank { null },
             hasVoiceMemo = hasVoiceMemo,
             voiceDurationMs = totalDurationMs,
-            style = ShareCardStyle.WARM_COTTON,
+            style = preheatStyle,
             cardIndex = activeExhibitNumber,
         )
         if (cached != null) return@LaunchedEffect
@@ -618,7 +623,7 @@ fun MuseumExhibitDetailScreen(
             location = locationDraft.ifBlank { null },
             hasVoiceMemo = hasVoiceMemo,
             voiceDurationMs = totalDurationMs,
-            style = ShareCardStyle.WARM_COTTON,
+            style = preheatStyle,
             cardIndex = activeExhibitNumber,
         )
     }
@@ -751,6 +756,7 @@ fun MuseumExhibitDetailScreen(
         shareCardSavedResetJob?.cancel()
         isShareCardSavedSuccess = false
         selectedShareCardStyle = targetStyle
+        ShareCardStylePreference.savePreferredStyle(context, targetStyle)
         loadShareCardPreviewBitmapForStyle(targetStyle)
     }
 
@@ -1569,11 +1575,8 @@ fun MuseumExhibitDetailScreen(
                         hasVoiceMemo = hasVoiceMemo,
                         isVoicePlaying = cassettePhase == CassetteDeckPhase.PLAYING,
                         reelAngleDegProvider = reelAngleDegProvider,
-                        voiceDurationMs = if (cassettePhase == CassetteDeckPhase.PLAYING && displayElapsedSec > 0L) {
-                            displayElapsedSec * 1000L
-                        } else {
-                            totalDurationMs
-                        },
+                        voiceDurationMs = totalDurationMs,
+                        voiceElapsedMs = displayElapsedSec * 1000L,
                         journalDocument = if (!isJournalEditing) journalDoc else null,
                         isJournalEditing = isJournalEditing,
                         journalUiState = journalUiState,
@@ -1906,6 +1909,7 @@ private fun PostcardRackFrontCard(
     isVoicePlaying: Boolean = false,
     reelAngleDegProvider: () -> Float = { 0f },
     voiceDurationMs: Long = 0L,
+    voiceElapsedMs: Long = 0L,
     journalDocument: PaperJournalDocument?,
     isJournalEditing: Boolean,
     journalUiState: PaperJournalUiState,
@@ -2084,11 +2088,15 @@ private fun PostcardRackFrontCard(
             }
         }
 
-        // 若含有语音留声，在正面右下角呈现磨砂暖炭半透声波微胶囊（直觉可点播/暂停 + 0.94f 按压弹簧 + 播放态物理黑胶旋转）
+        // 若含有语音留声，在正面右下角呈现磨砂暖炭半透声波微胶囊（直觉可点播/暂停 + 0.94f 按压弹簧 + 播放态黑胶 45°/s 匀速慢转）
         if (hasVoiceMemo && !isJournalEditing) {
             val capsuleShape = RoundedCornerShape(999.dp)
-            val durationLabel = remember(voiceDurationMs) {
-                formatFrontVoiceCapsuleDuration(voiceDurationMs)
+            val durationLabel = remember(voiceDurationMs, isVoicePlaying, voiceElapsedMs) {
+                formatFrontVoiceCapsuleDuration(
+                    durationMs = voiceDurationMs,
+                    isPlaying = isVoicePlaying,
+                    elapsedMs = voiceElapsedMs,
+                )
             }
             val voiceCapsuleInteractionSource = remember { MutableInteractionSource() }
             val isVoiceCapsulePressed by voiceCapsuleInteractionSource.collectIsPressedAsState()
@@ -2154,7 +2162,7 @@ private fun PostcardRackFrontCard(
                         .size(10.dp)
                         .graphicsLayer {
                             val reelAngleDeg = reelAngleDegProvider()
-                            rotationZ = reelAngleDeg
+                            rotationZ = computeFrontMiniVinylRotationDeg(reelAngleDeg)
                         },
                 )
                 Text(
@@ -2164,13 +2172,34 @@ private fun PostcardRackFrontCard(
                     fontFamily = LifeFonts.TechMono,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 0.3.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
         }
     }
 }
 
-private fun formatFrontVoiceCapsuleDuration(durationMs: Long): String {
+internal const val FRONT_MINI_VINYL_TARGET_SPEED_DEG_PER_SEC: Float = 45f
+
+internal fun computeFrontMiniVinylRotationDeg(reelAngleDeg: Float): Float {
+    if (!reelAngleDeg.isFinite()) return 0f
+    val speedScale = FRONT_MINI_VINYL_TARGET_SPEED_DEG_PER_SEC /
+        PostcardFlipAndCassetteContract.CASSETTE_PLAYING_TARGET_VEL_DEG_PER_SEC
+    val scaled = (reelAngleDeg * speedScale) % 360f
+    return if (scaled < 0f) scaled + 360f else scaled
+}
+
+internal fun formatFrontVoiceCapsuleDuration(
+    durationMs: Long,
+    isPlaying: Boolean = false,
+    elapsedMs: Long = 0L,
+): String {
+    if (isPlaying) {
+        val elapsedSec = (elapsedMs.coerceAtLeast(0L) / 1000L)
+        val mins = elapsedSec / 60L
+        val secs = elapsedSec % 60L
+        return "$mins:${secs.toString().padStart(2, '0')}"
+    }
     if (durationMs <= 0L) return "留声"
     val totalSec = (durationMs / 1000L).coerceAtLeast(1L)
     val mins = totalSec / 60L
