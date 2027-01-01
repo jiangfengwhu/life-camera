@@ -138,6 +138,7 @@ fun PostcardRack3D(
     enablePixelDevelop: Boolean = true,
     interactive: Boolean = true,
     onTierStepPxMeasured: (Float) -> Unit = {},
+    onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit = { _, _ -> },
 ) {
     val density = LocalDensity.current
@@ -281,6 +282,7 @@ fun PostcardRack3D(
                         enablePixelDevelop = enablePixelDevelop,
                         interactive = isFrontInteractive,
                         zIndexOrder = PostcardRackContract.computeFaceZIndex(pose),
+                        onPulledOutSlotRectMeasured = onPulledOutSlotRectMeasured,
                         onSelectPostcard = onSelectPostcard,
                     )
                 }
@@ -752,6 +754,7 @@ private fun RackFacePrismLayer(
     enablePixelDevelop: Boolean,
     interactive: Boolean,
     zIndexOrder: Float,
+    onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -867,12 +870,14 @@ private fun RackFacePrismLayer(
                             cardHeightDp = cardHeightDp,
                             isBackFacing = pose.isBackFacing,
                             isSideEdge = abs(pose.relativeYawDeg) > 42f && !pose.isBackFacing,
+                            isPulledOut = isPulledOut,
                             isDeveloping = isDeveloping,
                             developProgressProvider = {
                                 if (record != null) developProgressForId(record.id) else 1f
                             },
                             timeSecondsProvider = timeSecondsProvider,
                             interactive = interactive,
+                            onPulledOutSlotRectMeasured = onPulledOutSlotRectMeasured,
                             onSelectPostcard = onSelectPostcard,
                         )
                     }
@@ -893,10 +898,12 @@ private fun RackPostcardSlot(
     cardHeightDp: Dp,
     isBackFacing: Boolean,
     isSideEdge: Boolean,
+    isPulledOut: Boolean = false,
     isDeveloping: Boolean,
     developProgressProvider: () -> Float,
     timeSecondsProvider: () -> Float,
     interactive: Boolean,
+    onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit,
 ) {
     val context = LocalContext.current
@@ -915,7 +922,15 @@ private fun RackPostcardSlot(
         contentAlignment = Alignment.BottomCenter,
         modifier = Modifier
             .width(cardWidthDp)
-            .height(cardHeightDp),
+            .height(cardHeightDp)
+            .onGloballyPositioned { coords ->
+                if (isPulledOut && !isBackFacing) {
+                    val bounds = coords.boundsInRoot()
+                    if (bounds.width > 10f) {
+                        onPulledOutSlotRectMeasured?.invoke(bounds)
+                    }
+                }
+            },
     ) {
         if (record != null) {
             if (isBackFacing) {
