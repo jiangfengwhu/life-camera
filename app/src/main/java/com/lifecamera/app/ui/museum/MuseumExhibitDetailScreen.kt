@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.graphics.RenderEffect as AndroidRenderEffect
+import android.graphics.Shader
 import android.os.Build
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
@@ -53,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -63,7 +66,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -121,6 +123,8 @@ import com.lifecamera.app.ui.journal.PaperToolTray
 import com.lifecamera.app.ui.perf.CraftRenderBudget
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.perf.ThermalAndBatteryCraftContract
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -436,7 +440,8 @@ fun MuseumExhibitDetailScreen(
     var vuBars by remember(activeRecord.id) { mutableStateOf(List(14) { 0.14f }) }
     var recordStartElapsedMs by remember(activeRecord.id) { mutableLongStateOf(0L) }
     var wavePhaseRad by remember(activeRecord.id) { mutableFloatStateOf(0f) }
-    var reelAngleDeg by remember(activeRecord.id) { mutableFloatStateOf(0f) }
+    val reelAngleDegState = remember(activeRecord.id) { mutableFloatStateOf(0f) }
+    val reelAngleDegProvider = remember(activeRecord.id) { { reelAngleDegState.floatValue } }
     var reelAngularVelDegPerSec by remember(activeRecord.id) { mutableFloatStateOf(0f) }
 
     // 3D Y 轴翻面可跟手状态（支持手指 1:1 拖动、首尾 ±18° 阻尼过冲与速度连续弹簧）
@@ -738,7 +743,7 @@ fun MuseumExhibitDetailScreen(
                     targetVelDegPerSec = targetReelVelDegPerSec,
                     dtSec = dtSec,
                 )
-                reelAngleDeg = (reelAngleDeg + dtSec * reelAngularVelDegPerSec) %
+                reelAngleDegState.floatValue = (reelAngleDegState.floatValue + dtSec * reelAngularVelDegPerSec) %
                     PostcardFlipAndCassetteContract.CASSETTE_REEL_WRAP_PERIOD_DEG
                 if (isAudioActive) {
                     wavePhaseRad += dtSec * 8f
@@ -782,17 +787,10 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
-    // 3D Y 轴跟手翻面角度（实时来自 flipRotationAnim，支持 ±18° 阻尼过冲）
-    val flipRotationY = flipRotationAnim.value
-    val flipRenderState = PostcardFlipAndCassetteContract.computeFlipRenderState(
-        rotationYDeg = flipRotationY,
-        reduceMotion = motionPolicy.useInstantDeckSnap,
-    )
-
-    val p = pullOutProgress.value.coerceIn(0f, 1f)
-    val backdropBlurDp = (p * 10f).dp
-    // 顶部状态胶囊从「正面」切至「背面」严格绑定至 flipRotationY > 90f 中线瞬间，越过 90° 触发轻震反馈
-    val isShowingBackFace = flipRotationY > 90f
+    // 顶部状态胶囊从「正面」切至「背面」严格绑定至 flipRotationAnim.value > 90f 中线瞬间（derivedStateOf 隔绝 60fps 浮点微变）
+    val isShowingBackFace by remember(activeRecord.id) {
+        derivedStateOf { flipRotationAnim.value > 90f }
+    }
     var hasFlippedOnce by remember { mutableStateOf(hasFlippedPostcardInSession) }
     var lastCrossedBackFace by remember(activeRecord.id) { mutableStateOf(isShowingBackFace) }
     LaunchedEffect(isShowingBackFace) {
@@ -809,9 +807,6 @@ fun MuseumExhibitDetailScreen(
         timestampMillis = activeRecord.timestampMillis,
         isFlippedToBack = isShowingBackFace,
     )
-    // 「放回架上」胶囊错峰浮现（p >= 0.72f）与前 120ms 优先退出
-    val capsuleEnterProgress = ((p - 0.72f) / 0.28f).coerceIn(0f, 1f)
-    val putBackCapsuleAlpha = capsuleEnterProgress * putBackCapsuleExitAlpha.value.coerceIn(0f, 1f)
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val screenW = maxWidth
@@ -819,11 +814,20 @@ fun MuseumExhibitDetailScreen(
         val screenWPx = with(density) { screenW.toPx() }
         val screenHPx = with(density) { screenH.toPx() }
 
-        // 1. 背景层：与首页完全一致的暖光灰泥墙 + 同一角度/滚距的 3D 明信片架（被抽出槽位真实空出）+ 10dp 景深虚化
+        // 1. 背景层：与首页完全一致的暖光灰泥墙 + 同一角度/滚距的 3D 明信片架（被抽出槽位真实空出）+ 10dp 景深虚化（延迟至 graphicsLayer 读值零重组）
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (backdropBlurDp > 0.2.dp) Modifier.blur(backdropBlurDp) else Modifier)
+                .graphicsLayer {
+                    val p = pullOutProgress.value.coerceIn(0f, 1f)
+                    val blurPx = (p * 10f).dp.toPx()
+                    renderEffect = if (blurPx > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        AndroidRenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
+                            .asComposeRenderEffect()
+                    } else {
+                        null
+                    }
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -858,14 +862,15 @@ fun MuseumExhibitDetailScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            // 极轻暖褐景深压暗层（纯 Box 背景，零 Canvas），增强前景悬空卡片与背景架体层次剥离
-            if (p > 0.005f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFF3A2818).copy(alpha = 0.08f * p)),
-                )
-            }
+            // 极轻暖褐景深压暗层（纯 Box 背景 + graphicsLayer 延迟透明度，零 Canvas 零重组）
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = 0.08f * pullOutProgress.value.coerceIn(0f, 1f)
+                    }
+                    .background(Color(0xFF3A2818)),
+            )
         }
 
         // 2. 顶部沿用与首页完全相同的「像诉明信片架」衬线抬头 + 可点击 3D 翻面状态胶囊 + 右侧一键分享圆钮与暖棉纸「更多」菜单
@@ -885,6 +890,7 @@ fun MuseumExhibitDetailScreen(
             statusCapsuleA11y = if (isShowingBackFace) "轻触翻回明信片正面" else "轻触翻到明信片背面",
             statusCapsuleTrailingIcon = MuseumVectorIcons.FlipCard,
             statusCapsuleClickEnabled = !isJournalEditing && !isReturningToRack,
+            tactile = tactile,
             trailingAction = if (!isJournalEditing) {
                 {
                     Row(
@@ -1102,24 +1108,7 @@ fun MuseumExhibitDetailScreen(
         )
         val startOffsetX = if (originRect != null) originRect.center.x - stageCenterInRoot.x else 0f
         val startOffsetY = if (originRect != null) originRect.center.y - stageCenterInRoot.y else with(density) { 48.dp.toPx() }
-        // 端点零斜率微弧（sin(p * π)^1.8 * -14dp），配合 380ms 减速曲线实现丝滑柔和贴槽
-        val pullOutArcLiftPx = with(density) {
-            PostcardRackContract.computePutBackArcOffsetDp(
-                progress = p,
-                peakLiftDp = PutBackHandoffMath.PUT_BACK_ARC_PEAK_LIFT_DP,
-            ).dp.toPx()
-        }
-        // 回架过程平滑对齐卡片边框（10dp -> 3.5dp）、微圆角（1dp -> 1.5dp）与接触投影（26dp -> 2dp）
-        val dynamicBorderPaddingDp = (3.5f + (10f - 3.5f) * p).dp
-        val dynamicCardCornerDp = (1.5f + (1.0f - 1.5f) * p).dp
-        val dynamicShadowElevationDp = PutBackHandoffMath.computeDynamicShadowElevationDp(p).dp
-
-        val animatedScale = startScale + (1f - startScale) * p
-        val animatedTx = startOffsetX * (1f - p)
-        val animatedTy = startOffsetY * (1f - p) + pullOutArcLiftPx
-
-        // 翻面过程随角度变化的真实法线受光暗化（shadeAlpha = sin(abs(flipRotationY) * PI / 180f) * 0.28f）
-        val flipEdgeShadeAlpha = sin((abs(flipRotationY).coerceIn(0f, 180f) * PI / 180.0)).toFloat() * 0.28f
+        val pullOutProgressProvider = remember(pullOutProgress) { { pullOutProgress.value } }
 
         Box(
             contentAlignment = Alignment.Center,
@@ -1145,98 +1134,143 @@ fun MuseumExhibitDetailScreen(
                     .then(
                         if (!isJournalEditing && !isReturningToRack && !isBackEditing) {
                             Modifier.pointerInput(activeRecord.id, targetCardWidthPx) {
-                                var dragStartAngle = 0f
-                                var dragStartBackFace = false
-                                var dragCrossedMidline = false
-                                var velocityTracker = VelocityTracker()
-                                detectHorizontalDragGestures(
-                                    onDragStart = {
-                                        autoPutBackCancelled = true
-                                        swipeAccumPx = 0f
-                                        dragStartAngle = flipRotationAnim.value
-                                        dragStartBackFace = dragStartAngle > 90f
-                                        dragCrossedMidline = false
-                                        velocityTracker = VelocityTracker()
-                                        scope.launch { flipRotationAnim.stop() }
-                                    },
-                                    onDragEnd = {
-                                        val velPxPerSec = velocityTracker.calculateVelocity().x
-                                        val velDegPerSec = (-velPxPerSec / targetCardWidthPx.coerceAtLeast(1f)) * 180f
-                                        val targetBack = PostcardFlipAndCassetteContract.resolveInteractiveFlipTargetBack(
-                                            currentAngleDeg = flipRotationAnim.value,
-                                            velocityDegPerSec = velDegPerSec,
-                                        )
-                                        if (targetBack != isFlippedToBack) {
-                                            if (dragCrossedMidline) {
-                                                // 拖过 90° 中线已触发过 TICK，落位仅播纸页翻动声去重双震
-                                                tactile.play(MechanicalSound.PAPER_FLIP, volume = 0.78f)
-                                            } else {
-                                                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
-                                            }
-                                            if (isFlippedToBack && !targetBack) exitBackEditingAndSave()
+                                coroutineScope {
+                                    // 单一常驻 CONFLATED 最新值协调器：高频水平翻面拖动零短命协程堆积
+                                    val pendingFlipAngleChannel = Channel<Float>(Channel.CONFLATED)
+                                    val flipSnapJob = launch {
+                                        for (angle in pendingFlipAngleChannel) {
+                                            flipRotationAnim.snapTo(angle)
                                         }
-                                        animateFlipTo(
-                                            targetBack = targetBack,
-                                            initialVelocityDeg = velDegPerSec,
+                                    }
+                                    try {
+                                        var dragStartAngle = 0f
+                                        var dragStartBackFace = false
+                                        var dragCrossedMidline = false
+                                        var lastDragAngle = 0f
+                                        var velocityTracker = VelocityTracker()
+                                        detectHorizontalDragGestures(
+                                            onDragStart = {
+                                                autoPutBackCancelled = true
+                                                swipeAccumPx = 0f
+                                                dragStartAngle = flipRotationAnim.value
+                                                lastDragAngle = dragStartAngle
+                                                dragStartBackFace = dragStartAngle > 90f
+                                                dragCrossedMidline = false
+                                                velocityTracker = VelocityTracker()
+                                                pendingFlipAngleChannel.tryReceive()
+                                                scope.launch { flipRotationAnim.stop() }
+                                            },
+                                            onDragEnd = {
+                                                pendingFlipAngleChannel.tryReceive()
+                                                val velPxPerSec = velocityTracker.calculateVelocity().x
+                                                val velDegPerSec = (-velPxPerSec / targetCardWidthPx.coerceAtLeast(1f)) * 180f
+                                                val targetBack = PostcardFlipAndCassetteContract.resolveInteractiveFlipTargetBack(
+                                                    currentAngleDeg = lastDragAngle,
+                                                    velocityDegPerSec = velDegPerSec,
+                                                )
+                                                if (targetBack != isFlippedToBack) {
+                                                    if (dragCrossedMidline) {
+                                                        // 拖过 90° 中线已触发过 TICK，落位仅播纸页翻动声去重双震
+                                                        tactile.play(MechanicalSound.PAPER_FLIP, volume = 0.78f)
+                                                    } else {
+                                                        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                                    }
+                                                    if (isFlippedToBack && !targetBack) exitBackEditingAndSave()
+                                                }
+                                                animateFlipTo(
+                                                    targetBack = targetBack,
+                                                    initialVelocityDeg = velDegPerSec,
+                                                )
+                                                swipeAccumPx = 0f
+                                                dragCrossedMidline = false
+                                            },
+                                            onDragCancel = {
+                                                pendingFlipAngleChannel.tryReceive()
+                                                animateFlipTo(targetBack = isFlippedToBack)
+                                                swipeAccumPx = 0f
+                                                dragCrossedMidline = false
+                                            },
+                                            onHorizontalDrag = { change, dragAmount ->
+                                                swipeAccumPx += dragAmount
+                                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                                val nextAngle = PostcardFlipAndCassetteContract.computeInteractiveFlipAngleDeg(
+                                                    startAngleDeg = dragStartAngle,
+                                                    dragPx = swipeAccumPx,
+                                                    cardWidthPx = targetCardWidthPx,
+                                                )
+                                                lastDragAngle = nextAngle
+                                                if ((nextAngle > 90f) != dragStartBackFace) {
+                                                    dragCrossedMidline = true
+                                                }
+                                                pendingFlipAngleChannel.trySend(nextAngle)
+                                            },
                                         )
-                                        swipeAccumPx = 0f
-                                        dragCrossedMidline = false
-                                    },
-                                    onDragCancel = {
-                                        animateFlipTo(targetBack = isFlippedToBack)
-                                        swipeAccumPx = 0f
-                                        dragCrossedMidline = false
-                                    },
-                                    onHorizontalDrag = { change, dragAmount ->
-                                        swipeAccumPx += dragAmount
-                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                        val nextAngle = PostcardFlipAndCassetteContract.computeInteractiveFlipAngleDeg(
-                                            startAngleDeg = dragStartAngle,
-                                            dragPx = swipeAccumPx,
-                                            cardWidthPx = targetCardWidthPx,
-                                        )
-                                        if ((nextAngle > 90f) != dragStartBackFace) {
-                                            dragCrossedMidline = true
-                                        }
-                                        scope.launch { flipRotationAnim.snapTo(nextAngle) }
-                                    },
-                                )
+                                    } finally {
+                                        flipSnapJob.cancel()
+                                        pendingFlipAngleChannel.close()
+                                    }
+                                }
                             }
                         } else {
                             Modifier
                         },
                     ),
             ) {
-                // 3cm 方向性暖棕悬空软影（离线烘焙兜底，随抽卡进度、缩放及 3D 翻面透视联动，不阻挡点击/手势）
-                val shadowRotY = if (flipRotationY > 90f) flipRotationY - 180f else flipRotationY
-                val shadowAlpha = if (isSlotHandedOff) 0f else (p * (1f - flipEdgeShadeAlpha * 0.5f)).coerceIn(0f, 1f)
-                if (shadowAlpha > 0.005f) {
-                    Image(
-                        painter = painterResource(id = R.drawable.pbr_postcard_float_shadow),
-                        contentDescription = null,
-                        contentScale = ContentScale.FillBounds,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                translationX = animatedTx
-                                translationY = animatedTy
-                                val s = animatedScale * flipRenderState.liftScale
-                                // 阴影画布 256×360 内卡片投影区为 172×250，按对应外扩比对齐卡缘并自然羽化外溢
-                                scaleX = s * 1.48f
-                                scaleY = s * 1.44f
-                                rotationY = shadowRotY
-                                alpha = shadowAlpha
-                                cameraDistance = 16f * density.density
-                                clip = false
-                            },
-                    )
-                }
+                // 3cm 方向性暖棕悬空软影（离线烘焙兜底，随抽卡进度、缩放及 3D 翻面透视延迟至 graphicsLayer 联动，零重组）
+                Image(
+                    painter = painterResource(id = R.drawable.pbr_postcard_float_shadow),
+                    contentDescription = null,
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val p = pullOutProgress.value.coerceIn(0f, 1f)
+                            val flipRotationY = flipRotationAnim.value
+                            val flipRenderState = PostcardFlipAndCassetteContract.computeFlipRenderState(
+                                rotationYDeg = flipRotationY,
+                                reduceMotion = motionPolicy.useInstantDeckSnap,
+                            )
+                            val pullOutArcLiftPx = PostcardRackContract.computePutBackArcOffsetDp(
+                                progress = p,
+                                peakLiftDp = PutBackHandoffMath.PUT_BACK_ARC_PEAK_LIFT_DP,
+                            ).dp.toPx()
+                            val animatedScale = startScale + (1f - startScale) * p
+                            val animatedTx = startOffsetX * (1f - p)
+                            val animatedTy = startOffsetY * (1f - p) + pullOutArcLiftPx
+                            val flipEdgeShadeAlpha = sin((abs(flipRotationY).coerceIn(0f, 180f) * PI / 180.0)).toFloat() * 0.28f
+                            val shadowRotY = if (flipRotationY > 90f) flipRotationY - 180f else flipRotationY
+                            val shadowAlpha = if (isSlotHandedOff) 0f else (p * (1f - flipEdgeShadeAlpha * 0.5f)).coerceIn(0f, 1f)
+                            translationX = animatedTx
+                            translationY = animatedTy
+                            val s = animatedScale * flipRenderState.liftScale
+                            // 阴影画布 256×360 内卡片投影区为 172×250，按对应外扩比对齐卡缘并自然羽化外溢
+                            scaleX = s * 1.48f
+                            scaleY = s * 1.44f
+                            rotationY = shadowRotY
+                            alpha = shadowAlpha
+                            cameraDistance = 16f * density.density
+                            clip = false
+                        },
+                )
 
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
+                            val p = pullOutProgress.value.coerceIn(0f, 1f)
+                            val flipRotationY = flipRotationAnim.value
+                            val flipRenderState = PostcardFlipAndCassetteContract.computeFlipRenderState(
+                                rotationYDeg = flipRotationY,
+                                reduceMotion = motionPolicy.useInstantDeckSnap,
+                            )
+                            val pullOutArcLiftPx = PostcardRackContract.computePutBackArcOffsetDp(
+                                progress = p,
+                                peakLiftDp = PutBackHandoffMath.PUT_BACK_ARC_PEAK_LIFT_DP,
+                            ).dp.toPx()
+                            val animatedScale = startScale + (1f - startScale) * p
+                            val animatedTx = startOffsetX * (1f - p)
+                            val animatedTy = startOffsetY * (1f - p) + pullOutArcLiftPx
                             translationX = animatedTx
                             translationY = animatedTy
                             val s = animatedScale * flipRenderState.liftScale
@@ -1248,14 +1282,13 @@ fun MuseumExhibitDetailScreen(
                             clip = false
                         },
                 ) {
-                val showBackFace = flipRotationY > 90f
-                if (!showBackFace) {
+                if (!isShowingBackFace) {
                     // 正面明信片（1:1 复刻 k09_6.77s.png：#E8DEC9 10dp 暖米微点纹纸质边框 + 2dp 微圆角 + 悬浮投影）
                     PostcardRackFrontCard(
                         record = activeRecord,
                         hasVoiceMemo = hasVoiceMemo,
                         isVoicePlaying = cassettePhase == CassetteDeckPhase.PLAYING,
-                        reelAngleDeg = reelAngleDeg,
+                        reelAngleDegProvider = reelAngleDegProvider,
                         voiceDurationMs = if (cassettePhase == CassetteDeckPhase.PLAYING && elapsedMs > 0L) {
                             elapsedMs
                         } else {
@@ -1267,9 +1300,7 @@ fun MuseumExhibitDetailScreen(
                         renderTier = craftRenderBudget.tier,
                         developProgress = developProgressAnim.value,
                         developTimeSeconds = developTimeSeconds,
-                        borderPaddingDp = dynamicBorderPaddingDp,
-                        cardCornerDp = dynamicCardCornerDp,
-                        cardShadowElevationDp = dynamicShadowElevationDp,
+                        pullOutProgressProvider = pullOutProgressProvider,
                         onStrokeCommitted = { stroke ->
                             undoStack = (undoStack + journalDoc).takeLast(24)
                             redoStack = emptyList()
@@ -1317,7 +1348,7 @@ fun MuseumExhibitDetailScreen(
                                 }
                             },
                             cassettePhase = cassettePhase,
-                            reelAngleDeg = reelAngleDeg,
+                            reelAngleDegProvider = reelAngleDegProvider,
                             vuBars = vuBars,
                             elapsedMs = elapsedMs,
                             totalDurationMs = totalDurationMs,
@@ -1403,15 +1434,17 @@ fun MuseumExhibitDetailScreen(
                     }
                 }
 
-                // 3D 翻面侧光明暗过渡层
-                if (flipEdgeShadeAlpha > 0.005f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color(0xFF2B2016).copy(alpha = flipEdgeShadeAlpha)),
-                    )
-                }
+                // 3D 翻面侧光明暗过渡层（graphicsLayer 延迟计算透明度，60fps 零重组）
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val flipRotationY = flipRotationAnim.value
+                            alpha = sin((abs(flipRotationY).coerceIn(0f, 180f) * PI / 180.0)).toFloat() * 0.28f
+                        }
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color(0xFF2B2016)),
+                )
                 }
             }
         }
@@ -1468,8 +1501,10 @@ fun MuseumExhibitDetailScreen(
                     .fillMaxWidth()
                     .padding(bottom = navBarBottomDp + 24.dp, start = 24.dp, end = 24.dp)
                     .graphicsLayer {
-                        alpha = putBackCapsuleAlpha
-                        translationY = (1f - capsuleEnterProgress) * with(density) { 10.dp.toPx() }
+                        val p = pullOutProgress.value.coerceIn(0f, 1f)
+                        val capsuleEnterProgress = ((p - 0.72f) / 0.28f).coerceIn(0f, 1f)
+                        alpha = capsuleEnterProgress * putBackCapsuleExitAlpha.value.coerceIn(0f, 1f)
+                        translationY = (1f - capsuleEnterProgress) * 10.dp.toPx()
                     }
                     .zIndex(25f),
             ) {
@@ -1559,7 +1594,7 @@ private fun PostcardRackFrontCard(
     record: MemoryRecord,
     hasVoiceMemo: Boolean,
     isVoicePlaying: Boolean = false,
-    reelAngleDeg: Float = 0f,
+    reelAngleDegProvider: () -> Float = { 0f },
     voiceDurationMs: Long = 0L,
     journalDocument: PaperJournalDocument?,
     isJournalEditing: Boolean,
@@ -1567,6 +1602,7 @@ private fun PostcardRackFrontCard(
     renderTier: CraftRenderTier,
     developProgress: Float = 1f,
     developTimeSeconds: Float = 0f,
+    pullOutProgressProvider: (() -> Float)? = null,
     borderPaddingDp: Dp = 10.dp,
     cardCornerDp: Dp = 1.dp,
     cardShadowElevationDp: Dp = 28.dp,
@@ -1576,8 +1612,16 @@ private fun PostcardRackFrontCard(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val resolvedPullOutP = pullOutProgressProvider?.invoke()?.coerceIn(0f, 1f)
+    val effectiveBorderPaddingDp = if (resolvedPullOutP != null) (3.5f + (10f - 3.5f) * resolvedPullOutP).dp else borderPaddingDp
+    val effectiveCardCornerDp = if (resolvedPullOutP != null) (1.5f + (1.0f - 1.5f) * resolvedPullOutP).dp else cardCornerDp
+    val effectiveShadowElevationDp = if (resolvedPullOutP != null) {
+        PutBackHandoffMath.computeDynamicShadowElevationDp(resolvedPullOutP).dp
+    } else {
+        cardShadowElevationDp
+    }
     // 回架时平滑收敛至与架槽一致的微圆角
-    val cardShape = RoundedCornerShape(cardCornerDp)
+    val cardShape = RoundedCornerShape(effectiveCardCornerDp)
     val decodePx = LifeCameraApplication.activeCacheBudget.maxDisplayDecodePx
 
     val photoRequest = remember(record.photoPath, decodePx) {
@@ -1592,7 +1636,7 @@ private fun PostcardRackFrontCard(
     Box(
         modifier = modifier
             .shadow(
-                elevation = cardShadowElevationDp,
+                elevation = effectiveShadowElevationDp,
                 shape = cardShape,
                 ambientColor = Color(0xFF3B2816).copy(alpha = 0.42f),
                 spotColor = Color(0xFF24170B).copy(alpha = 0.56f),
@@ -1673,7 +1717,7 @@ private fun PostcardRackFrontCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(borderPaddingDp)
+                .padding(effectiveBorderPaddingDp)
                 .clip(RoundedCornerShape(1.dp))
                 .background(if (isDevelopingShaderActive) PostcardRack3DMetrics.DEVELOP_WARM_PAPER_BASE else Color(0xFFD9CBB4)),
         ) {
@@ -1794,6 +1838,7 @@ private fun PostcardRackFrontCard(
                     modifier = Modifier
                         .size(10.dp)
                         .graphicsLayer {
+                            val reelAngleDeg = reelAngleDegProvider()
                             rotationZ = reelAngleDeg
                         },
                 )

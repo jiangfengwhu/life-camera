@@ -1151,7 +1151,7 @@ internal fun PostcardRackVintageBackCard(
     isBackEditing: Boolean,
     onToggleBackEditing: () -> Unit,
     cassettePhase: CassetteDeckPhase,
-    reelAngleDeg: Float,
+    reelAngleDegProvider: () -> Float = { 0f },
     vuBars: List<Float>,
     elapsedMs: Long,
     totalDurationMs: Long,
@@ -1597,7 +1597,7 @@ internal fun PostcardRackVintageBackCard(
             // 底部高精度 3D 拟物卡式磁带录音器（双 3D 旋转齿轮卷轴 + 物理微凸微按按键 + 呼吸红灯）
             PostcardCassetteTapeDeck(
                 cassettePhase = cassettePhase,
-                reelAngleDeg = reelAngleDeg,
+                reelAngleDegProvider = reelAngleDegProvider,
                 vuBars = vuBars,
                 elapsedMs = elapsedMs,
                 totalDurationMs = totalDurationMs,
@@ -1621,7 +1621,7 @@ internal fun PostcardRackVintageBackCard(
 @Composable
 private fun PostcardCassetteTapeDeck(
     cassettePhase: CassetteDeckPhase,
-    reelAngleDeg: Float,
+    reelAngleDegProvider: () -> Float = { 0f },
     vuBars: List<Float>,
     elapsedMs: Long,
     totalDurationMs: Long,
@@ -1691,7 +1691,7 @@ private fun PostcardCassetteTapeDeck(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // 左侧 3D 旋转齿轮卷轴
+            // 左侧 3D 旋转齿轮卷轴（graphicsLayer 延迟读值，60fps 零重组）
             Image(
                 painter = painterResource(id = R.drawable.pbr_cassette_reel_3d),
                 contentDescription = null,
@@ -1699,10 +1699,10 @@ private fun PostcardCassetteTapeDeck(
                 modifier = Modifier
                     .offset(x = leftReelX, y = reelY)
                     .size(reelSize)
-                    .graphicsLayer { rotationZ = reelAngleDeg },
+                    .graphicsLayer { rotationZ = reelAngleDegProvider() },
             )
 
-            // 右侧 3D 旋转齿轮卷轴（1.07x 差速盘绕 + 22° 初相，还原真实磁带双轮盘绕差速）
+            // 右侧 3D 旋转齿轮卷轴（1.07x 差速盘绕 + 22° 初相，graphicsLayer 延迟读值零重组）
             Image(
                 painter = painterResource(id = R.drawable.pbr_cassette_reel_3d),
                 contentDescription = null,
@@ -1711,7 +1711,7 @@ private fun PostcardCassetteTapeDeck(
                     .offset(x = rightReelX, y = reelY)
                     .size(reelSize)
                     .graphicsLayer {
-                        rotationZ = PostcardFlipAndCassetteContract.computeRightReelAngleDeg(reelAngleDeg)
+                        rotationZ = PostcardFlipAndCassetteContract.computeRightReelAngleDeg(reelAngleDegProvider())
                     },
             )
 
