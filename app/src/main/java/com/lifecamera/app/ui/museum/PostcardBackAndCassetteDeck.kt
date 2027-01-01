@@ -83,11 +83,14 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.lifecamera.app.R
+import com.lifecamera.app.audio.HapticCue
+import com.lifecamera.app.audio.TactileEngine
 import java.io.File
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.shaders.PbrGyroOpticsShader
 import com.lifecamera.app.shaders.pbrGyroOpticsOverlay
 import com.lifecamera.app.ui.detail.CassetteDeckPhase
+import com.lifecamera.app.ui.detail.PostcardFlipAndCassetteContract
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.LifeFonts
 import java.text.SimpleDateFormat
@@ -1158,6 +1161,7 @@ internal fun PostcardRackVintageBackCard(
     onReRecordOrDeleteVoice: () -> Unit,
     onFlipToFront: () -> Unit,
     modifier: Modifier = Modifier,
+    tactile: TactileEngine? = null,
 ) {
     val context = LocalContext.current
     val storyFocusRequester = remember { FocusRequester() }
@@ -1559,6 +1563,7 @@ internal fun PostcardRackVintageBackCard(
                 onToggleRecord = onToggleRecord,
                 onTogglePlayPause = onTogglePlayPause,
                 onReRecordOrDeleteVoice = onReRecordOrDeleteVoice,
+                tactile = tactile,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1582,6 +1587,7 @@ private fun PostcardCassetteTapeDeck(
     onToggleRecord: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onReRecordOrDeleteVoice: () -> Unit,
+    tactile: TactileEngine? = null,
     modifier: Modifier = Modifier,
 ) {
     val isRecording = cassettePhase == CassetteDeckPhase.RECORDING
@@ -1660,7 +1666,7 @@ private fun PostcardCassetteTapeDeck(
                     .graphicsLayer { rotationZ = reelAngleDeg },
             )
 
-            // 右侧 3D 旋转齿轮卷轴（微偏相位 22° 模拟真实齿轮啮合）
+            // 右侧 3D 旋转齿轮卷轴（1.07x 差速盘绕 + 22° 初相，还原真实磁带双轮盘绕差速）
             Image(
                 painter = painterResource(id = R.drawable.pbr_cassette_reel_3d),
                 contentDescription = null,
@@ -1668,7 +1674,9 @@ private fun PostcardCassetteTapeDeck(
                 modifier = Modifier
                     .offset(x = rightReelX, y = reelY)
                     .size(reelSize)
-                    .graphicsLayer { rotationZ = reelAngleDeg + 22f },
+                    .graphicsLayer {
+                        rotationZ = PostcardFlipAndCassetteContract.computeRightReelAngleDeg(reelAngleDeg)
+                    },
             )
 
             // 中央深色透明带窗实时动态电平微条（仅录音或播放时律动显示，静止态保持窗格纯净）
@@ -1771,6 +1779,7 @@ private fun PostcardCassetteTapeDeck(
                 contentDesc = if (isRecording) "停止录音" else "开始录音",
                 isActive = isRecording,
                 enabled = true,
+                tactile = tactile,
                 onClick = onToggleRecord,
                 iconContent = {
                     Box(
@@ -1787,6 +1796,7 @@ private fun PostcardCassetteTapeDeck(
                 contentDesc = if (isPlaying) "暂停播放" else "播放录音",
                 isActive = isPlaying,
                 enabled = hasVoiceMemo && !isRecording,
+                tactile = tactile,
                 onClick = onTogglePlayPause,
                 iconContent = {
                     if (isPlaying) {
@@ -1821,6 +1831,7 @@ private fun PostcardCassetteTapeDeck(
                     contentDesc = "重新录制",
                     isActive = false,
                     enabled = true,
+                    tactile = tactile,
                     onClick = onReRecordOrDeleteVoice,
                     iconContent = {
                         Icon(
@@ -1845,20 +1856,28 @@ private fun CassetteTactileButton(
     contentDesc: String,
     isActive: Boolean,
     enabled: Boolean,
+    tactile: TactileEngine? = null,
     onClick: () -> Unit,
     iconContent: @Composable () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    var wasPressed by remember { mutableStateOf(false) }
+    LaunchedEffect(isPressed) {
+        if (isPressed && !wasPressed && enabled) {
+            tactile?.haptic(HapticCue.TICK)
+        }
+        wasPressed = isPressed
+    }
     val depressed = isPressed || isActive
     val pressOffsetY by animateDpAsState(
-        targetValue = if (depressed) 1.2.dp else 0.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        targetValue = if (depressed) 2.2.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 720f),
         label = "cassette_key_depress_y",
     )
     val keyScale by animateFloatAsState(
         targetValue = if (isPressed) 0.96f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessHigh),
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 720f),
         label = "cassette_key_scale",
     )
     val keyShape = RoundedCornerShape(8.dp)
@@ -1906,7 +1925,10 @@ private fun CassetteTactileButton(
                 enabled = enabled,
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick,
+                onClick = {
+                    tactile?.haptic(HapticCue.CLICK)
+                    onClick()
+                },
             )
             .padding(horizontal = 10.dp, vertical = 5.dp),
     ) {

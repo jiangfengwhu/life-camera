@@ -493,6 +493,8 @@ fun MuseumGalleryScreen(
 
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+                    // 手指按下瞬间截停书架惯性滑行，消除手势接管与前序 animateTo 的协程竞争
+                    scope.launch { rackYawAnim.stop() }
                     val viewportH = size.height.toFloat().coerceAtLeast(1f)
                     val touchZone = PostcardRackGestureContract.resolveTouchZone(down.position.y / viewportH)
 
@@ -523,8 +525,11 @@ fun MuseumGalleryScreen(
                                 RackGestureRoute.PULL_DOWN_ALBUM -> Unit
                                 RackGestureRoute.PULL_UP_CAMERA -> latestOnPullUpDragEnd(vel.y)
                                 RackGestureRoute.RACK_ROTATE_HORIZONTAL -> {
-                                    // 360° 旋转惯性甩动 + 轻柔 90° 磁吸对齐
-                                    val velDegPerSec = -vel.x * degPerPx
+                                    // 360° 铬钢轴承惯性滑行 + 90° 磁吸棘轮落位（允许大力横甩自然滑过 1~2 个展面）
+                                    val velDegPerSec = (-vel.x * degPerPx).coerceIn(
+                                        -PostcardRackContract.FLING_MAX_VEL_DEG_PER_SEC,
+                                        PostcardRackContract.FLING_MAX_VEL_DEG_PER_SEC,
+                                    )
                                     val snapTarget = PostcardRackContract.computeSnapTargetYawDegrees(
                                         currentYawDegrees = rackYawAnim.value,
                                         velocityDegPerSec = velDegPerSec,
@@ -532,10 +537,10 @@ fun MuseumGalleryScreen(
                                     scope.launch {
                                         rackYawAnim.animateTo(
                                             targetValue = snapTarget,
-                                            initialVelocity = velDegPerSec.coerceIn(-420f, 420f),
+                                            initialVelocity = velDegPerSec,
                                             animationSpec = spring(
-                                                dampingRatio = 0.80f,
-                                                stiffness = 220f,
+                                                dampingRatio = 0.76f,
+                                                stiffness = 175f,
                                             ),
                                         )
                                     }
@@ -695,6 +700,7 @@ fun MuseumGalleryScreen(
                 timeSecondsProvider = timeSecondsProvider,
                 enablePixelDevelop = !motionPolicy.useInstantPixelDevelop,
                 interactive = true,
+                tactile = tactile,
                 onTierStepPxMeasured = { step ->
                     if (step > 10f) measuredTierStepPx = step
                 },

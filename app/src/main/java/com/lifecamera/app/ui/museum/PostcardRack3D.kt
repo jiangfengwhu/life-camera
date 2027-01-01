@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +65,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.lifecamera.app.R
+import com.lifecamera.app.audio.HapticCue
+import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import java.io.File
@@ -160,6 +163,7 @@ fun PostcardRack3D(
     timeSecondsProvider: () -> Float = { 0f },
     enablePixelDevelop: Boolean = true,
     interactive: Boolean = true,
+    tactile: TactileEngine? = null,
     onTierStepPxMeasured: (Float) -> Unit = {},
     onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit = { _, _ -> },
@@ -304,6 +308,7 @@ fun PostcardRack3D(
                         timeSecondsProvider = timeSecondsProvider,
                         enablePixelDevelop = enablePixelDevelop,
                         interactive = isFrontInteractive,
+                        tactile = tactile,
                         zIndexOrder = PostcardRackContract.computeFaceZIndex(pose),
                         onPulledOutSlotRectMeasured = onPulledOutSlotRectMeasured,
                         onSelectPostcard = onSelectPostcard,
@@ -821,6 +826,7 @@ private fun RackFacePrismLayer(
     timeSecondsProvider: () -> Float,
     enablePixelDevelop: Boolean,
     interactive: Boolean,
+    tactile: TactileEngine? = null,
     zIndexOrder: Float,
     onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit,
@@ -949,6 +955,7 @@ private fun RackFacePrismLayer(
                             },
                             timeSecondsProvider = timeSecondsProvider,
                             interactive = interactive,
+                            tactile = tactile,
                             onPulledOutSlotRectMeasured = onPulledOutSlotRectMeasured,
                             onSelectPostcard = onSelectPostcard,
                         )
@@ -975,12 +982,20 @@ private fun RackPostcardSlot(
     developProgressProvider: () -> Float,
     timeSecondsProvider: () -> Float,
     interactive: Boolean,
+    tactile: TactileEngine? = null,
     onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit,
 ) {
     val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    var wasPressed by remember { mutableStateOf(false) }
+    LaunchedEffect(isPressed) {
+        if (isPressed && !wasPressed && interactive && record != null) {
+            tactile?.haptic(HapticCue.TICK)
+        }
+        wasPressed = isPressed
+    }
     val pressLiftDp by animateFloatAsState(
         targetValue = if (isPressed && interactive && record != null) -6f else 0f,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),

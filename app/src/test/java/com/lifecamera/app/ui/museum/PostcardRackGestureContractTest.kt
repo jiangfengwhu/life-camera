@@ -761,4 +761,18 @@ class PostcardRackGestureContractTest {
             }
         }
     }
+
+    @Test
+    fun round2RackFlingProjectionAllowsOneToTwoFaceBearingCoast() {
+        assertEquals(920f, PostcardRackContract.FLING_MAX_VEL_DEG_PER_SEC, 1e-4f)
+        assertEquals(0.22f, PostcardRackContract.FLING_PROJECTION_SEC, 1e-4f)
+
+        // 中等甩动（450°/s * 0.22s = 99°）自然滑过 1 个展面落位 90°
+        assertEquals(90f, PostcardRackContract.computeSnapTargetYawDegrees(0f, 450f), 1e-4f)
+        // 大力横甩（920°/s * 0.22s = 202.4°）自然滑过 2 个展面落位 180°
+        assertEquals(180f, PostcardRackContract.computeSnapTargetYawDegrees(0f, 920f), 1e-4f)
+        // 超速输入被夹紧至 ±920°/s，避免失控狂转
+        assertEquals(180f, PostcardRackContract.computeSnapTargetYawDegrees(0f, 2400f), 1e-4f)
+        assertEquals(-180f, PostcardRackContract.computeSnapTargetYawDegrees(0f, -2400f), 1e-4f)
+    }
 }

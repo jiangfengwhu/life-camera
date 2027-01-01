@@ -14,7 +14,6 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -24,6 +23,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -400,6 +401,29 @@ fun MuseumExhibitDetailScreen(
     var recordStartElapsedMs by remember(activeRecord.id) { mutableLongStateOf(0L) }
     var wavePhaseRad by remember(activeRecord.id) { mutableFloatStateOf(0f) }
     var reelAngleDeg by remember(activeRecord.id) { mutableFloatStateOf(0f) }
+    var reelAngularVelDegPerSec by remember(activeRecord.id) { mutableFloatStateOf(0f) }
+
+    // 3D Y 轴翻面可跟手状态（支持手指 1:1 拖动、首尾 ±18° 阻尼过冲与速度连续弹簧）
+    val flipRotationAnim = remember(activeRecord.id) { Animatable(0f) }
+
+    fun animateFlipTo(targetBack: Boolean, initialVelocityDeg: Float = 0f) {
+        isFlippedToBack = targetBack
+        val targetAngle = if (targetBack) 180f else 0f
+        scope.launch {
+            if (motionPolicy.useInstantDeckSnap) {
+                flipRotationAnim.snapTo(targetAngle)
+            } else {
+                flipRotationAnim.animateTo(
+                    targetValue = targetAngle,
+                    initialVelocity = initialVelocityDeg.coerceIn(-900f, 900f),
+                    animationSpec = spring(
+                        dampingRatio = 0.78f,
+                        stiffness = 230f,
+                    ),
+                )
+            }
+        }
+    }
 
     fun showToast(msg: String) {
         toastMessage = msg
@@ -438,23 +462,41 @@ fun MuseumExhibitDetailScreen(
             } else {
                 putBackCapsuleExitAlpha.snapTo(0f)
             }
-            if (isFlippedToBack) {
+            if (isFlippedToBack || abs(flipRotationAnim.value) > 1f) {
                 isFlippedToBack = false
                 if (!motionPolicy.useInstantDeckSnap) {
-                    delay(220L)
+                    flipRotationAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = 0.84f,
+                            stiffness = 380f,
+                        ),
+                    )
+                } else {
+                    flipRotationAnim.snapTo(0f)
                 }
             }
             if (!motionPolicy.useInstantDeckSnap) {
-                // 平滑减速贝塞尔曲线（380ms），配合端点零斜率微弧彻底消除收尾生硬顿挫
+                // 弹簧归位曲线，入槽临界点（p <= 0.02f）补发落槽轻震闭环
+                var landingTickFired = false
                 pullOutProgress.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(
-                        durationMillis = 380,
-                        easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f),
+                    animationSpec = spring(
+                        dampingRatio = 0.86f,
+                        stiffness = 260f,
                     ),
-                )
+                ) {
+                    if (!landingTickFired && value <= 0.02f) {
+                        landingTickFired = true
+                        tactile.haptic(HapticCue.TICK)
+                    }
+                }
+                if (!landingTickFired) {
+                    tactile.haptic(HapticCue.TICK)
+                }
             } else {
                 pullOutProgress.snapTo(0f)
+                tactile.haptic(HapticCue.TICK)
             }
             // 同一帧内无缝交接：底层真槽位卡片瞬间显形、上层浮动卡片瞬间隐身，等待交接帧上屏后再卸载详情页
             isSlotHandedOff = true
@@ -464,12 +506,12 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
-    // 拍照/选图自动进入详情页：完整像素针瀑布显影 -> 短暂停顿 280ms -> 自动丝滑回架（用户触控立即取消自动回架）
+    // 拍照/选图自动进入详情页：完整像素针瀑布显影 -> 短暂停顿 480ms -> 自动丝滑回架（用户触控立即取消自动回架）
     LaunchedEffect(activeRecord.id, autoDevelopAndPutBack) {
         if (!autoDevelopAndPutBack) return@LaunchedEffect
         if (motionPolicy.useInstantDeckSnap) {
             developProgressAnim.snapTo(1f)
-            delay(280L)
+            delay(480L)
             if (!autoPutBackCancelled && !isReturningToRack && !isFlippedToBack && !isMoreMenuOpen && !isJournalEditing) {
                 triggerPutBackToRack()
             }
@@ -495,7 +537,7 @@ fun MuseumExhibitDetailScreen(
         )
         shaderTimeJob.cancel()
         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK, volume = 0.62f)
-        delay(280L)
+        delay(480L)
         if (!autoPutBackCancelled && !isReturningToRack && !isFlippedToBack && !isMoreMenuOpen && !isJournalEditing) {
             triggerPutBackToRack()
         }
@@ -587,18 +629,29 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
-    // 录音 / 播放波形电平与时长实时更新
+    // 录音 / 播放常驻指数阻尼角速度积分器与波形电平实时更新（停稳后归零退出帧循环，零后台功耗）
     val isAudioActive = cassettePhase == CassetteDeckPhase.RECORDING || cassettePhase == CassetteDeckPhase.PLAYING
+    val targetReelVelDegPerSec = PostcardFlipAndCassetteContract.computeCassetteTargetReelVelocityDegPerSec(cassettePhase)
     LaunchedEffect(cassettePhase) {
-        if (!isAudioActive) return@LaunchedEffect
+        if (!isAudioActive && abs(reelAngularVelDegPerSec) < PostcardFlipAndCassetteContract.CASSETTE_REEL_STOP_THRESHOLD_DEG_PER_SEC) {
+            reelAngularVelDegPerSec = 0f
+            return@LaunchedEffect
+        }
         var lastNanos = withFrameNanos { it }
-        while (isAudioActive) {
+        while (true) {
             withFrameNanos { now ->
                 val dtSec = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 lastNanos = now
-                wavePhaseRad += dtSec * 8f
-                val reelSpeedDegPerSec = if (cassettePhase == CassetteDeckPhase.RECORDING) 145f else 115f
-                reelAngleDeg = (reelAngleDeg + dtSec * reelSpeedDegPerSec) % 360f
+                reelAngularVelDegPerSec = PostcardFlipAndCassetteContract.stepCassetteReelVelocityDegPerSec(
+                    currentVelDegPerSec = reelAngularVelDegPerSec,
+                    targetVelDegPerSec = targetReelVelDegPerSec,
+                    dtSec = dtSec,
+                )
+                reelAngleDeg = (reelAngleDeg + dtSec * reelAngularVelDegPerSec) %
+                    PostcardFlipAndCassetteContract.CASSETTE_REEL_WRAP_PERIOD_DEG
+                if (isAudioActive) {
+                    wavePhaseRad += dtSec * 8f
+                }
                 if (cassettePhase == CassetteDeckPhase.RECORDING) {
                     elapsedMs = (SystemClock.elapsedRealtime() - recordStartElapsedMs).coerceAtLeast(0L)
                     val amp = (audioController.pollRecordingAmplitude() / 18000f).coerceIn(0.10f, 1f)
@@ -610,6 +663,12 @@ fun MuseumExhibitDetailScreen(
                     val pulse = 0.25f + 0.58f * abs(sin(wavePhaseRad))
                     vuBars = vuBars.drop(1) + pulse
                 }
+            }
+            if (targetReelVelDegPerSec == 0f &&
+                abs(reelAngularVelDegPerSec) < PostcardFlipAndCassetteContract.CASSETTE_REEL_STOP_THRESHOLD_DEG_PER_SEC
+            ) {
+                reelAngularVelDegPerSec = 0f
+                break
             }
         }
     }
@@ -632,15 +691,8 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
-    // 3D Y 轴翻面弹簧动效（dampingRatio = 0.78f, stiffness = 210f, cameraDistance = 16f * density）
-    val flipRotationY by animateFloatAsState(
-        targetValue = if (isFlippedToBack) 180f else 0f,
-        animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = 210f,
-        ),
-        label = "postcardRackDetail3dFlip",
-    )
+    // 3D Y 轴跟手翻面角度（实时来自 flipRotationAnim，支持 ±18° 阻尼过冲）
+    val flipRotationY = flipRotationAnim.value
     val flipRenderState = PostcardFlipAndCassetteContract.computeFlipRenderState(
         rotationYDeg = flipRotationY,
         reduceMotion = motionPolicy.useInstantDeckSnap,
@@ -648,8 +700,15 @@ fun MuseumExhibitDetailScreen(
 
     val p = pullOutProgress.value.coerceIn(0f, 1f)
     val backdropBlurDp = (p * 10f).dp
-    // 顶部状态胶囊从「正面」切至「背面留声」严格绑定至 flipRotationY > 90f 中线瞬间，绝不抢跑
+    // 顶部状态胶囊从「正面」切至「背面」严格绑定至 flipRotationY > 90f 中线瞬间，越过 90° 触发轻震反馈
     val isShowingBackFace = flipRotationY > 90f
+    var lastCrossedBackFace by remember(activeRecord.id) { mutableStateOf(isShowingBackFace) }
+    LaunchedEffect(isShowingBackFace) {
+        if (isShowingBackFace != lastCrossedBackFace) {
+            lastCrossedBackFace = isShowingBackFace
+            tactile.haptic(HapticCue.TICK)
+        }
+    }
     val statusCapsuleText = PostcardRackContract.formatDetailStatusCapsule(
         timestampMillis = activeRecord.timestampMillis,
         isFlippedToBack = isShowingBackFace,
@@ -761,7 +820,8 @@ fun MuseumExhibitDetailScreen(
                                 onClick = {
                                     isMoreMenuOpen = false
                                     tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
-                                    isFlippedToBack = !isFlippedToBack
+                                    if (isFlippedToBack) exitBackEditingAndSave()
+                                    animateFlipTo(!isFlippedToBack)
                                 },
                             )
                             DropdownMenuItem(
@@ -806,7 +866,7 @@ fun MuseumExhibitDetailScreen(
                                 text = { Text("手账涂鸦", color = Color(0xFFF5EFE6), fontSize = 13.5.sp) },
                                 onClick = {
                                     isMoreMenuOpen = false
-                                    isFlippedToBack = false
+                                    animateFlipTo(false)
                                     isJournalEditing = true
                                 },
                             )
@@ -914,24 +974,48 @@ fun MuseumExhibitDetailScreen(
                         clip = false
                     }
                     .then(
-                        if (!isJournalEditing) {
-                            Modifier.pointerInput(activeRecord.id) {
+                        if (!isJournalEditing && !isReturningToRack) {
+                            Modifier.pointerInput(activeRecord.id, targetCardWidthPx) {
+                                var dragStartAngle = 0f
+                                var velocityTracker = VelocityTracker()
                                 detectHorizontalDragGestures(
                                     onDragStart = {
                                         autoPutBackCancelled = true
                                         swipeAccumPx = 0f
+                                        dragStartAngle = flipRotationAnim.value
+                                        velocityTracker = VelocityTracker()
+                                        scope.launch { flipRotationAnim.stop() }
                                     },
                                     onDragEnd = {
-                                        if (abs(swipeAccumPx) > 48f) {
+                                        val velPxPerSec = velocityTracker.calculateVelocity().x
+                                        val velDegPerSec = (-velPxPerSec / targetCardWidthPx.coerceAtLeast(1f)) * 180f
+                                        val targetBack = PostcardFlipAndCassetteContract.resolveInteractiveFlipTargetBack(
+                                            currentAngleDeg = flipRotationAnim.value,
+                                            velocityDegPerSec = velDegPerSec,
+                                        )
+                                        if (targetBack != isFlippedToBack) {
                                             tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
-                                            if (isFlippedToBack) exitBackEditingAndSave()
-                                            isFlippedToBack = !isFlippedToBack
+                                            if (isFlippedToBack && !targetBack) exitBackEditingAndSave()
                                         }
+                                        animateFlipTo(
+                                            targetBack = targetBack,
+                                            initialVelocityDeg = velDegPerSec,
+                                        )
                                         swipeAccumPx = 0f
                                     },
-                                    onDragCancel = { swipeAccumPx = 0f },
-                                    onHorizontalDrag = { _, dragAmount ->
+                                    onDragCancel = {
+                                        animateFlipTo(targetBack = isFlippedToBack)
+                                        swipeAccumPx = 0f
+                                    },
+                                    onHorizontalDrag = { change, dragAmount ->
                                         swipeAccumPx += dragAmount
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                        val nextAngle = PostcardFlipAndCassetteContract.computeInteractiveFlipAngleDeg(
+                                            startAngleDeg = dragStartAngle,
+                                            dragPx = swipeAccumPx,
+                                            cardWidthPx = targetCardWidthPx,
+                                        )
+                                        scope.launch { flipRotationAnim.snapTo(nextAngle) }
                                     },
                                 )
                             }
@@ -966,7 +1050,7 @@ fun MuseumExhibitDetailScreen(
                             if (!isJournalEditing) {
                                 autoPutBackCancelled = true
                                 tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
-                                isFlippedToBack = true
+                                animateFlipTo(true)
                             }
                         },
                         modifier = Modifier.fillMaxSize(),
@@ -1064,8 +1148,9 @@ fun MuseumExhibitDetailScreen(
                             onFlipToFront = {
                                 exitBackEditingAndSave()
                                 tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
-                                isFlippedToBack = false
+                                animateFlipTo(false)
                             },
+                            tactile = tactile,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -1150,10 +1235,21 @@ fun MuseumExhibitDetailScreen(
                     )
                 }
 
-                // 唯一居中「放回架上」深炭黑圆角胶囊 (#1E1B18 底、纯白字、height = 42.dp、轻投影)
+                // 唯一居中「放回架上」深炭黑圆角胶囊 (#1E1B18 底、纯白字、height = 42.dp、按压缩放 0.95f)
+                val putBackInteractionSource = remember { MutableInteractionSource() }
+                val isPutBackPressed by putBackInteractionSource.collectIsPressedAsState()
+                val putBackPressScale by animateFloatAsState(
+                    targetValue = if (isPutBackPressed) 0.95f else 1f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+                    label = "putBackCapsulePressScale",
+                )
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = putBackPressScale
+                            scaleY = putBackPressScale
+                        }
                         .height(42.dp)
                         .shadow(
                             elevation = 10.dp,
@@ -1165,7 +1261,7 @@ fun MuseumExhibitDetailScreen(
                         .background(Color(0xFF1E1B18))
                         .semantics { contentDescription = "放回明信片架" }
                         .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
+                            interactionSource = putBackInteractionSource,
                             indication = null,
                             role = Role.Button,
                             onClick = { triggerPutBackToRack() },

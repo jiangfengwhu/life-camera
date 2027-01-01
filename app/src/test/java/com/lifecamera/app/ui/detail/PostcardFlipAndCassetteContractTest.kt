@@ -139,4 +139,69 @@ class PostcardFlipAndCassetteContractTest {
         }
     }
 
+    @Test
+    fun cassetteReelTorqueIntegratorAndDifferentialSpoolFollowPhysicalCurves() {
+        assertEquals(150f, PostcardFlipAndCassetteContract.computeCassetteTargetReelVelocityDegPerSec(CassetteDeckPhase.RECORDING), 1e-4f)
+        assertEquals(118f, PostcardFlipAndCassetteContract.computeCassetteTargetReelVelocityDegPerSec(CassetteDeckPhase.PLAYING), 1e-4f)
+        assertEquals(0f, PostcardFlipAndCassetteContract.computeCassetteTargetReelVelocityDegPerSec(CassetteDeckPhase.PAUSED), 1e-4f)
+
+        // 起转阶段（tauUp = 0.24s）：约 650ms 接近稳态转速 118°/s（> 90%）
+        var vel = 0f
+        repeat(40) {
+            vel = PostcardFlipAndCassetteContract.stepCassetteReelVelocityDegPerSec(
+                currentVelDegPerSec = vel,
+                targetVelDegPerSec = 118f,
+                dtSec = 1f / 60f,
+            )
+        }
+        assertTrue("约 667ms 起转应已平滑接近稳态转速: $vel", vel in 105f..118f)
+
+        // 断电滑行阶段（tauDown = 0.36s）：约 900ms 后应明显衰减，最终低于 1.2°/s 归零退出循环
+        var coastVel = 118f
+        repeat(54) {
+            coastVel = PostcardFlipAndCassetteContract.stepCassetteReelVelocityDegPerSec(
+                currentVelDegPerSec = coastVel,
+                targetVelDegPerSec = 0f,
+                dtSec = 1f / 60f,
+            )
+        }
+        assertTrue("约 900ms 断电滑行应已大幅衰减至低速: $coastVel", coastVel in 5f..18f)
+
+        repeat(180) {
+            coastVel = PostcardFlipAndCassetteContract.stepCassetteReelVelocityDegPerSec(
+                currentVelDegPerSec = coastVel,
+                targetVelDegPerSec = 0f,
+                dtSec = 1f / 60f,
+            )
+        }
+        assertEquals("低于 1.2°/s 后必须精确归零，保障零后台功耗", 0f, coastVel, 1e-4f)
+
+        // 右侧收带轮 1.07x 差速盘绕与 36000° 周期零跳变验证
+        val r0 = PostcardFlipAndCassetteContract.computeRightReelAngleDeg(0f)
+        val r100 = PostcardFlipAndCassetteContract.computeRightReelAngleDeg(100f)
+        val rWrap = PostcardFlipAndCassetteContract.computeRightReelAngleDeg(PostcardFlipAndCassetteContract.CASSETTE_REEL_WRAP_PERIOD_DEG)
+        assertEquals(22f, r0, 1e-4f)
+        assertEquals(129f, r100, 1e-4f)
+        assertEquals("36000° 取模点两侧差速角必须无缝连续", r0, rWrap, 1e-3f)
+    }
+
+    @Test
+    fun interactive3dFlipRespects1To1Tracking18DegOvershootAnd360VelThreshold() {
+        val cardW = 600f
+        // 正面左滑半卡宽 -> 精准 90°
+        assertEquals(90f, PostcardFlipAndCassetteContract.computeInteractiveFlipAngleDeg(0f, -300f, cardW), 1e-3f)
+        // 正面右滑触发首端阻尼过冲，不超过 -18°
+        val frontOvershoot = PostcardFlipAndCassetteContract.computeInteractiveFlipAngleDeg(0f, 900f, cardW)
+        assertEquals(-18f, frontOvershoot, 1e-3f)
+        // 背面左滑触发尾端阻尼过冲，不超过 198°
+        val backOvershoot = PostcardFlipAndCassetteContract.computeInteractiveFlipAngleDeg(180f, -900f, cardW)
+        assertEquals(198f, backOvershoot, 1e-3f)
+
+        // 抬手判定：角速度 > 360°/s 优先按甩动方向，否则按 90° 中线
+        assertTrue(PostcardFlipAndCassetteContract.resolveInteractiveFlipTargetBack(35f, 400f))
+        assertFalse(PostcardFlipAndCassetteContract.resolveInteractiveFlipTargetBack(145f, -400f))
+        assertTrue(PostcardFlipAndCassetteContract.resolveInteractiveFlipTargetBack(92f, 0f))
+        assertFalse(PostcardFlipAndCassetteContract.resolveInteractiveFlipTargetBack(88f, 0f))
+    }
+
 }
