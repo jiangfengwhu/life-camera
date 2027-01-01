@@ -267,6 +267,39 @@ internal object PutBackHandoffMath {
 }
 
 /**
+ * 计算明信片 3D 翻面「纸面动态漫反射扫光（Fresnel Sweep）」高光透明度：
+ * - 正面翻转段 `15°..75°` 与背面翻转段 `105°..165°` 随翻面角按正弦曲线平滑起伏，中段（`45° / 135°`）达到峰值 `0.09f`；
+ * - 在 `0° / 90° / 180°` 及非扫光角区间严格归零（`0f`），确保静止态与 90° 硬切瞬间完全纯净无残留。
+ */
+internal fun computeFlipSweepHighlightAlpha(rotationYDeg: Float): Float {
+    if (!rotationYDeg.isFinite()) return 0f
+    val deg = rotationYDeg.coerceIn(0f, 180f)
+    val t = when {
+        deg > 15f && deg < 75f -> (deg - 15f) / 60f
+        deg > 105f && deg < 165f -> (deg - 105f) / 60f
+        else -> return 0f
+    }
+    return (sin(t * PI).toFloat().coerceAtLeast(0f)) * 0.09f
+}
+
+/**
+ * 计算明信片 3D 翻面「纸面动态漫反射扫光（Fresnel Sweep）」横向扫光中心归一化位置（`0.15f..0.85f`）：
+ * - 在 `15°..75°` 与 `105°..165°` 区间内随翻面角线性掠过卡面（`45° / 135°` 位于卡面正中 `0.50f`）。
+ */
+internal fun computeFlipSweepCenterFraction(rotationYDeg: Float): Float {
+    if (!rotationYDeg.isFinite()) return 0.5f
+    val deg = rotationYDeg.coerceIn(0f, 180f)
+    return when {
+        deg <= 15f -> 0.15f
+        deg < 75f -> 0.15f + ((deg - 15f) / 60f) * 0.70f
+        deg <= 90f -> 0.85f
+        deg <= 105f -> 0.15f
+        deg < 165f -> 0.15f + ((deg - 105f) / 60f) * 0.70f
+        else -> 0.85f
+    }
+}
+
+/**
  * 当前会话是否已经完成过至少一次明信片翻面（首次翻面后常驻隐藏正面提示，回归蓝本 k09 极简留白）。
  */
 private var hasFlippedPostcardInSession: Boolean = false
@@ -1729,6 +1762,32 @@ fun MuseumExhibitDetailScreen(
                         .clip(RoundedCornerShape(2.dp))
                         .background(Color(0xFF2B2016)),
                 )
+
+                // 3D 翻面纸面动态漫反射扫光（Fresnel Sweep，不拦截点击、零新增 Canvas、graphicsLayer 延迟读值零重组）
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(2.dp)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val flipRotationY = flipRotationAnim.value
+                                alpha = computeFlipSweepHighlightAlpha(flipRotationY)
+                                translationX = (computeFlipSweepCenterFraction(flipRotationY) - 0.5f) * size.width
+                            }
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color(0xFFFFF9EE),
+                                        Color.Transparent,
+                                    ),
+                                ),
+                            ),
+                    )
+                }
                 }
             }
         }
@@ -1831,6 +1890,16 @@ fun MuseumExhibitDetailScreen(
                         )
                         .clip(pillShape)
                         .background(Color(0xFF1E1B18))
+                        .border(
+                            0.65.dp,
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFFFFFFFF).copy(alpha = 0.18f),
+                                    Color(0xFF000000).copy(alpha = 0.32f),
+                                ),
+                            ),
+                            CircleShape,
+                        )
                         .semantics { contentDescription = "放回明信片架" }
                         .clickable(
                             interactionSource = putBackInteractionSource,
