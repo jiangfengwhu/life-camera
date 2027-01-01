@@ -292,14 +292,40 @@ internal fun PicoEmbeddedAlbumPage(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val count = selectedUris.size
-            Text(
-                text = if (count > 0) "已选 $count 张" else "挑选照片",
-                color = if (count > 0) accentTerracotta else inkPrimary,
-                fontSize = 13.sp,
-                fontFamily = if (count > 0) FontFamily.SansSerif else LifeFonts.DisplaySerif,
-                fontWeight = if (count > 0) FontWeight.Medium else FontWeight.SemiBold,
-                letterSpacing = 0.6.sp,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = if (count > 0) "已选 $count 张" else "挑选照片",
+                    color = if (count > 0) accentTerracotta else inkPrimary,
+                    fontSize = 13.sp,
+                    fontFamily = if (count > 0) FontFamily.SansSerif else LifeFonts.DisplaySerif,
+                    fontWeight = if (count > 0) FontWeight.Medium else FontWeight.SemiBold,
+                    letterSpacing = 0.6.sp,
+                )
+                if (count > 0 && !isBatchRunning) {
+                    Text(
+                        text = "清空",
+                        color = inkMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "清空已选照片"
+                            }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {
+                                tactile.haptic(HapticCue.TICK)
+                                selectedUris.clear()
+                            }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+            }
 
             val moreAlbumInteractionSource = remember { MutableInteractionSource() }
             val isMoreAlbumPressed by moreAlbumInteractionSource.collectIsPressedAsState()
@@ -489,11 +515,14 @@ internal fun PicoEmbeddedAlbumPage(
                             val selectedIndex = selectedUris.indexOf(photo.contentUri)
                             val isSelected = selectedIndex >= 0
                             val isImported = photo.contentUri in importedSourceUris
+                            val thumbCacheKey = "pico_album_thumb_320_${photo.contentUri}"
                             val thumbReq = remember(photo.contentUri) {
                                 ImageRequest.Builder(context)
                                     .data(photo.contentUri)
-                                    .size(256)
+                                    .size(320)
                                     .precision(Precision.INEXACT)
+                                    .memoryCacheKey(thumbCacheKey)
+                                    .diskCacheKey(thumbCacheKey)
                                     .crossfade(false)
                                     .build()
                             }
@@ -580,8 +609,19 @@ internal fun PicoEmbeddedAlbumPage(
                                     model = thumbReq,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            alpha = if (isImported && !isSelected) 0.72f else 1f
+                                        },
                                 )
+                                if (isImported && !isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(creamSurface.copy(alpha = 0.14f)),
+                                    )
+                                }
                                 if (isSelected) {
                                     val badgeScaleAnim = remember(photo.contentUri) { Animatable(0.65f) }
                                     LaunchedEffect(photo.contentUri) {
@@ -634,7 +674,7 @@ internal fun PicoEmbeddedAlbumPage(
                                             .padding(horizontal = 6.dp, vertical = 2.5.dp),
                                     ) {
                                         Text(
-                                            text = "已在架上",
+                                            text = "✓ 已在架上",
                                             color = Color(0xFFFBF8F3).copy(alpha = 0.94f),
                                             fontSize = 9.sp,
                                             fontWeight = FontWeight.Medium,
