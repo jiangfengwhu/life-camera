@@ -35,6 +35,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -162,6 +163,63 @@ import java.io.File
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+/**
+ * 顶部「相机 | 相册」双模切换胶囊单标签项：
+ * - 按下缩放弹簧（`0.95f`）保留 `State<Float>` 引用并在 `graphicsLayer` 阶段延迟读取 `.value`（60fps 零重组）；
+ * - 标准两段式机械触觉：按下上升沿触发 `HapticCue.TICK`，释放切换页面触发 `HapticCue.CLICK`。
+ */
+@Composable
+private fun PicoModeTabItem(
+    label: String,
+    isSelected: Boolean,
+    selectedInk: Color,
+    unselectedInk: Color,
+    tabWidthDp: Dp,
+    enabled: Boolean,
+    tactile: TactileEngine,
+    onClick: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    var wasPressed by remember { mutableStateOf(false) }
+    LaunchedEffect(isPressed, enabled) {
+        if (isPressed && !wasPressed && enabled) {
+            tactile.haptic(HapticCue.TICK)
+        }
+        wasPressed = isPressed
+    }
+    val pressScaleState = animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
+        label = "pico_mode_tab_press_scale",
+    )
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .width(tabWidthDp)
+            .height(24.dp)
+            .graphicsLayer {
+                val s = pressScaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick,
+            ),
+    ) {
+        Text(
+            text = label,
+            color = if (isSelected) selectedInk else unselectedInk,
+            fontSize = 11.5.sp,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+        )
+    }
+}
 
 /**
  * 双形态纯摄影相机单一共享取景器与连续一体实体形变容器：
@@ -1940,68 +1998,48 @@ fun DualFormCameraHost(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(tabGapDp),
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .width(tabWidthDp)
-                                .height(24.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    enabled = isPicoInteractive,
-                                    onClick = {
-                                        if (!isCameraSelected) {
-                                            tactile.haptic(HapticCue.TICK)
-                                            pageFlingJob?.cancel()
-                                            pageFlingJob = scope.launch {
-                                                picoPageAnim.animateTo(
-                                                    0f,
-                                                    spring(dampingRatio = 0.82f, stiffness = 340f),
-                                                )
-                                            }
-                                        }
-                                    },
-                                ),
-                        ) {
-                            Text(
-                                text = "相机",
-                                color = if (isCameraSelected) selectedInk else unselectedInk,
-                                fontSize = 11.5.sp,
-                                fontWeight = if (isCameraSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            )
-                        }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .width(tabWidthDp)
-                                .height(24.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    enabled = isPicoInteractive,
-                                    onClick = {
-                                        if (isCameraSelected) {
-                                            tactile.haptic(HapticCue.TICK)
-                                            pageFlingJob?.cancel()
-                                            pageFlingJob = scope.launch {
-                                                picoPageAnim.animateTo(
-                                                    1f,
-                                                    spring(dampingRatio = 0.82f, stiffness = 340f),
-                                                )
-                                            }
-                                        }
-                                    },
-                                ),
-                        ) {
-                            Text(
-                                text = "相册",
-                                color = if (!isCameraSelected) selectedInk else unselectedInk,
-                                fontSize = 11.5.sp,
-                                fontWeight = if (!isCameraSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            )
-                        }
+                        PicoModeTabItem(
+                            label = "相机",
+                            isSelected = isCameraSelected,
+                            selectedInk = selectedInk,
+                            unselectedInk = unselectedInk,
+                            tabWidthDp = tabWidthDp,
+                            enabled = isPicoInteractive,
+                            tactile = tactile,
+                            onClick = {
+                                if (!isCameraSelected) {
+                                    tactile.haptic(HapticCue.CLICK)
+                                    pageFlingJob?.cancel()
+                                    pageFlingJob = scope.launch {
+                                        picoPageAnim.animateTo(
+                                            0f,
+                                            spring(dampingRatio = 0.82f, stiffness = 340f),
+                                        )
+                                    }
+                                }
+                            },
+                        )
+                        PicoModeTabItem(
+                            label = "相册",
+                            isSelected = !isCameraSelected,
+                            selectedInk = selectedInk,
+                            unselectedInk = unselectedInk,
+                            tabWidthDp = tabWidthDp,
+                            enabled = isPicoInteractive,
+                            tactile = tactile,
+                            onClick = {
+                                if (isCameraSelected) {
+                                    tactile.haptic(HapticCue.CLICK)
+                                    pageFlingJob?.cancel()
+                                    pageFlingJob = scope.launch {
+                                        picoPageAnim.animateTo(
+                                            1f,
+                                            spring(dampingRatio = 0.82f, stiffness = 340f),
+                                        )
+                                    }
+                                }
+                            },
+                        )
                     }
                 }
 
