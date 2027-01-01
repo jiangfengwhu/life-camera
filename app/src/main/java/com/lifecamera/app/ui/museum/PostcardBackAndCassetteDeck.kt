@@ -1590,9 +1590,10 @@ internal fun PostcardRackVintageBackCard(
 
                 Text(
                     text = "— 像诉",
-                    color = inkBlue.copy(alpha = 0.88f),
+                    color = inkBlue.copy(alpha = 0.72f),
                     fontSize = 11.5.sp,
                     fontFamily = LifeFonts.DisplaySerif,
+                    letterSpacing = 1.2.sp,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .semantics { contentDescription = "翻回照片正面" }

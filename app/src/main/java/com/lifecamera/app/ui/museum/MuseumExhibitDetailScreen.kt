@@ -1908,6 +1908,11 @@ private fun PostcardRackFrontCard(
             )
             .clip(cardShape)
             .background(Color(0xFFEAE1CE))
+            .border(
+                width = 0.5.dp,
+                color = Color(0xFFFFFDF9).copy(alpha = 0.55f),
+                shape = cardShape,
+            )
             .then(
                 if (!isJournalEditing) {
                     Modifier
@@ -2262,8 +2267,8 @@ private fun ShareCardPreviewOverlay(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(
-                        top = statusBarTopDp + 64.dp,
-                        bottom = navBarBottomDp + 28.dp,
+                        top = statusBarTopDp + 58.dp,
+                        bottom = navBarBottomDp + 34.dp,
                         start = 26.dp,
                         end = 26.dp,
                     )
@@ -2461,7 +2466,7 @@ private fun ShareCardPreviewOverlay(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 // 极简双风格切换微胶囊（单一底层白色弹簧滑块 + 外框 0.6.dp 内凹槽微边 + 滑块 0.6.dp 顶亮微倒角 + HapticCue.TICK）
                 val styleTrackShape = RoundedCornerShape(999.dp)

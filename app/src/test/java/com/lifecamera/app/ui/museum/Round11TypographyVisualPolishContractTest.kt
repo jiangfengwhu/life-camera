@@ -63,8 +63,9 @@ class Round11TypographyVisualPolishContractTest {
     fun picoAlbumGridBreathingPaddingSelectedWeightAndDeniedCtaSoftening() {
         val picoSrc = readSource("src/main/java/com/lifecamera/app/ui/camera/PicoEmbeddedAlbumPage.kt")
         assertTrue(
-            "LazyVerticalGrid 须配置 top = 2.dp, bottom = 10.dp 呼吸留白",
-            picoSrc.contains("PaddingValues(start = 10.dp, top = 2.dp, end = 10.dp, bottom = 10.dp)"),
+            "LazyVerticalGrid 须配置 top = 2.dp（R19 微增至 top = 6.dp 以避让顶部 8.dp 纸感渐隐）, bottom = 10.dp 呼吸留白",
+            picoSrc.contains("PaddingValues(start = 10.dp, top = 2.dp, end = 10.dp, bottom = 10.dp)") ||
+                picoSrc.contains("PaddingValues(start = 10.dp, top = 6.dp, end = 10.dp, bottom = 10.dp)"),
         )
         assertTrue(
             "「已选 N 张」须提升至 FontWeight.Medium 与 13.sp",
