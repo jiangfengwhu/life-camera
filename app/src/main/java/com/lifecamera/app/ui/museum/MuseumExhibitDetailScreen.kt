@@ -71,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
@@ -2006,8 +2007,8 @@ private fun ShareCardPreviewOverlay(
     onShareToFriends: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val cardShape = RoundedCornerShape(10.dp)
-    val pillShape = RoundedCornerShape(22.dp)
+    val cardShape = RoundedCornerShape(8.dp)
+    val pillShape = CircleShape
 
     Box(
         modifier = modifier
@@ -2081,43 +2082,82 @@ private fun ShareCardPreviewOverlay(
                     translationY = (1f - p) * 18.dp.toPx()
                 },
         ) {
-            // 3:4 成片展示区（配轻暖棕悬空影，拦截点击防止误关）
+            // 3:4 成片展示区（底层复用 pbr_postcard_float_shadow 3cm 方向性悬空软影 + 350gsm 棉纸肌理 + 方向纸芯切边）
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth(0.86f)
-                    .aspectRatio(3f / 4f)
-                    .shadow(
-                        elevation = 24.dp,
-                        shape = cardShape,
-                        ambientColor = Color(0xFF2B1C10).copy(alpha = 0.38f),
-                        spotColor = Color(0xFF1A1008).copy(alpha = 0.52f),
-                    )
-                    .clip(cardShape)
-                    .background(Color(0xFFF4ECE0))
-                    .border(0.75.dp, Color(0xFFE3D7C7), cardShape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
+                    .aspectRatio(3f / 4f),
             ) {
-                val safeBitmap = previewBitmap?.takeIf { !it.isRecycled }
-                if (safeBitmap != null) {
-                    val imageBitmap = remember(safeBitmap) { safeBitmap.asImageBitmap() }
-                    Image(
-                        bitmap = imageBitmap,
-                        contentDescription = "3:4 双面明信片晒图成片预览",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Text(
-                        text = if (isLoading) "正在排版成片…" else "预览生成失败",
-                        color = Color(0xFF6B5A49),
-                        fontSize = 12.5.sp,
-                        letterSpacing = 0.6.sp,
-                    )
+                // 0 KB 增量复用现有离线烘焙 3cm 方向性悬空软影
+                Image(
+                    painter = painterResource(id = R.drawable.pbr_postcard_float_shadow),
+                    contentDescription = null,
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = 1.14f
+                            scaleY = 1.12f
+                            translationX = 8.dp.toPx()
+                            translationY = 12.dp.toPx()
+                            alpha = 0.88f
+                        },
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .shadow(
+                            elevation = 20.dp,
+                            shape = cardShape,
+                            ambientColor = Color(0xFF2B1C10).copy(alpha = 0.34f),
+                            spotColor = Color(0xFF1A1008).copy(alpha = 0.46f),
+                        )
+                        .clip(cardShape)
+                        .background(Color(0xFFF4ECE0))
+                        .border(
+                            width = 0.75.dp,
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFFFFFCF6).copy(alpha = 0.82f),
+                                    Color(0xFFD9C9B2).copy(alpha = 0.35f),
+                                    Color(0xFF7D6952).copy(alpha = 0.48f),
+                                ),
+                            ),
+                            shape = cardShape,
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        ),
+                ) {
+                    val safeBitmap = previewBitmap?.takeIf { !it.isRecycled }
+                    if (safeBitmap != null) {
+                        val imageBitmap = remember(safeBitmap) { safeBitmap.asImageBitmap() }
+                        Image(
+                            bitmap = imageBitmap,
+                            contentDescription = "3:4 双面明信片晒图成片预览",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        // 350gsm 实拍棉纸肌理轻叠（alpha = 0.22f，ContentScale.Crop）
+                        Image(
+                            painter = painterResource(id = R.drawable.pbr_fomz_paper_surface),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alpha = 0.22f,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Text(
+                            text = if (isLoading) "正在排版成片…" else "预览生成失败",
+                            color = Color(0xFF6B5A49),
+                            fontSize = 12.5.sp,
+                            letterSpacing = 0.6.sp,
+                        )
+                    }
                 }
             }
 
@@ -2155,7 +2195,16 @@ private fun ShareCardPreviewOverlay(
                         )
                         .clip(pillShape)
                         .background(Color(0xFFF6EFE4))
-                        .border(0.8.dp, Color(0xFFD9CCBC), pillShape)
+                        .border(
+                            0.65.dp,
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFFFFFFFF).copy(alpha = 0.88f),
+                                    Color(0xFFCBBBA4).copy(alpha = 0.55f),
+                                ),
+                            ),
+                            CircleShape,
+                        )
                         .semantics { contentDescription = "保存晒图卡到相册" }
                         .clickable(
                             interactionSource = saveInteractionSource,
@@ -2209,7 +2258,16 @@ private fun ShareCardPreviewOverlay(
                         )
                         .clip(pillShape)
                         .background(Color(0xFF1E1B18))
-                        .border(0.75.dp, Color(0xFFF6EFE4).copy(alpha = 0.14f), pillShape)
+                        .border(
+                            0.65.dp,
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFFFFFFFF).copy(alpha = 0.20f),
+                                    Color(0xFF000000).copy(alpha = 0.35f),
+                                ),
+                            ),
+                            CircleShape,
+                        )
                         .semantics { contentDescription = "分享晒图卡给好友" }
                         .clickable(
                             interactionSource = shareFriendInteractionSource,

@@ -2565,6 +2565,23 @@ def bake_postcard_rack_assets() -> List[Tuple[str, Image.Image]]:
     rack_ambient_shadow = rack_ambient_shadow.filter(ImageFilter.GaussianBlur(24))
     wall_rgba = Image.alpha_composite(wall_rgba, rack_ambient_shadow)
 
+    # 2.6) 3D 金属架底部方形底座与中轴下段「落地环境漫反射软影」
+    #      x ∈ [0.22, 0.80], y ∈ [0.76, 0.90]，中心微偏右下 (+14px, +18px)，
+    #      GaussianBlur(radius=30px)，#4E361E alpha 0.09，令金属架在视觉上真实锚定于暖阳空间
+    rack_base_ao_shadow = Image.new("RGBA", (ww, wh), (0, 0, 0, 0))
+    d_base_ao = ImageDraw.Draw(rack_base_ao_shadow)
+    d_base_ao.ellipse(
+        (
+            int(round(ww * 0.22)) + 14,
+            int(round(wh * 0.76)) + 18,
+            int(round(ww * 0.80)) + 14,
+            int(round(wh * 0.90)) + 18,
+        ),
+        fill=hex_rgba("#4E361E", int(round(255 * 0.09))),
+    )
+    rack_base_ao_shadow = rack_base_ao_shadow.filter(ImageFilter.GaussianBlur(30))
+    wall_rgba = Image.alpha_composite(wall_rgba, rack_base_ao_shadow)
+
     # 3) 顶部标题区 0%~22% 空气感水平双色平滑雾层：
     #    左上 x < 0.45 偏向暖奶油白 #F1E3D1，右上 x > 0.55 融入柔和淡陶土粉雾 #DDBEB0
     mist_low = Image.new("RGBA", (gw, gh), (0, 0, 0, 0))
@@ -2830,11 +2847,108 @@ def bake_postcard_rack_assets() -> List[Tuple[str, Image.Image]]:
             width=1,
         )
 
-    # 四边微弱裁纸厚度暗边与受光边
-    kdraw.rectangle((0, 0, bw - 1, bh - 1), outline=(146, 124, 98, 95), width=2)
-    kdraw.line([(2, 1), (bw - 3, 1)], fill=(246, 236, 222, 120), width=1)
-    kdraw.line([(1, 2), (1, bh - 3)], fill=(244, 232, 216, 90), width=1)
-    kdraw.line([(2, bh - 2), (bw - 3, bh - 2)], fill=(122, 102, 78, 115), width=2)
+    # 左上 38° 对角微卷受光渐变 + 纤维微起伏光影场：
+    # 左上角提亮 +3.5% 暖白纸面受光（#F8EFE2 alpha 0.05），右下角压暗 -5.5% 柔和纸角垂影（#5A432B alpha 0.06）
+    curl_w, curl_h = max(32, bw // 4), max(32, bh // 4)
+    rad38 = math.radians(38.0)
+    dx38, dy38 = math.cos(rad38), math.sin(rad38)
+    span38 = abs(dx38) * (curl_w - 1) + abs(dy38) * (curl_h - 1)
+    inv_span38 = 1.0 / max(span38, 1.0)
+    lit_layer_low = Image.new("RGBA", (curl_w, curl_h), (0, 0, 0, 0))
+    shade_layer_low = Image.new("RGBA", (curl_w, curl_h), (0, 0, 0, 0))
+    lit_px = lit_layer_low.load()
+    shade_px = shade_layer_low.load()
+    c_paper_lit = hex_rgb("#F8EFE2")
+    c_paper_shade = hex_rgb("#5A432B")
+    lit_max_a = 255.0 * 0.05
+    shade_max_a = 255.0 * 0.06
+
+    # 同时构造极柔和的纸面微卷明度系数（+3.5% 左上 -> -5.5% 右下 + 低频纤维微起伏）
+    k_rgba = kraft.convert("RGBA")
+    kp = k_rgba.load()
+    for cy in range(curl_h):
+        ny = cy / max(curl_h - 1, 1)
+        for cx in range(curl_w):
+            nx = cx / max(curl_w - 1, 1)
+            proj = (cx * dx38 + cy * dy38) * inv_span38
+            proj = max(0.0, min(1.0, proj))
+            # 左上角微卷受光（proj < 0.56 平滑衰减）
+            tl_t = max(0.0, min(1.0, (0.56 - proj) / 0.56))
+            tl_smooth = tl_t * tl_t * (3.0 - 2.0 * tl_t)
+            # 右下角微卷垂影（proj > 0.44 平滑增强）
+            br_t = max(0.0, min(1.0, (proj - 0.44) / 0.56))
+            br_smooth = br_t * br_t * (3.0 - 2.0 * br_t)
+            # 低频纸张纤维微起伏（消除背面中段平坦贴图感）
+            fiber_ripple = 0.5 + 0.5 * math.sin(nx * 9.5 + ny * 6.8) * math.cos(nx * 5.2 - ny * 8.4)
+            lit_a = clamp255(lit_max_a * tl_smooth * (0.88 + 0.12 * fiber_ripple))
+            shade_a = clamp255(shade_max_a * br_smooth * (0.90 + 0.10 * (1.0 - fiber_ripple)))
+            lit_px[cx, cy] = (c_paper_lit[0], c_paper_lit[1], c_paper_lit[2], lit_a)
+            shade_px[cx, cy] = (c_paper_shade[0], c_paper_shade[1], c_paper_shade[2], shade_a)
+
+    # 应用 +3.5% 左上提亮与 -5.5% 右下压暗的物理受光曲面调制（低分构造后双三次上采样）
+    gain_low = Image.new("L", (curl_w, curl_h))
+    gpx = gain_low.load()
+    for cy in range(curl_h):
+        ny = cy / max(curl_h - 1, 1)
+        for cx in range(curl_w):
+            nx = cx / max(curl_w - 1, 1)
+            proj = max(0.0, min(1.0, (cx * dx38 + cy * dy38) * inv_span38))
+            tl_t = max(0.0, min(1.0, (0.52 - proj) / 0.52))
+            br_t = max(0.0, min(1.0, (proj - 0.48) / 0.52))
+            tl_s = tl_t * tl_t * (3.0 - 2.0 * tl_t)
+            br_s = br_t * br_t * (3.0 - 2.0 * br_t)
+            undulation = 0.004 * math.sin(nx * 8.0 + ny * 5.5)
+            # 128 代表 1.000 增益，±1 对应约 0.25% 亮度变化
+            delta_frac = 0.035 * tl_s - 0.055 * br_s + undulation
+            gpx[cx, cy] = clamp255(128.0 + delta_frac * 400.0)
+    gain_full = gain_low.resize((bw, bh), Image.Resampling.BICUBIC)
+    gain_bytes = gain_full.tobytes()
+    r_ch, g_ch, b_ch, a_ch = k_rgba.split()
+    r_bytes = r_ch.tobytes()
+    g_bytes = g_ch.tobytes()
+    b_bytes = b_ch.tobytes()
+    r_mod = bytearray(bw * bh)
+    g_mod = bytearray(bw * bh)
+    b_mod = bytearray(bw * bh)
+    for i in range(bw * bh):
+        mult = 1.0 + (gain_bytes[i] - 128) / 400.0
+        rv = int(r_bytes[i] * mult + 0.5)
+        gv = int(g_bytes[i] * mult + 0.5)
+        bv = int(b_bytes[i] * mult + 0.5)
+        r_mod[i] = 0 if rv < 0 else (255 if rv > 255 else rv)
+        g_mod[i] = 0 if gv < 0 else (255 if gv > 255 else gv)
+        b_mod[i] = 0 if bv < 0 else (255 if bv > 255 else bv)
+    k_rgba = Image.merge(
+        "RGBA",
+        (
+            Image.frombytes("L", (bw, bh), bytes(r_mod)),
+            Image.frombytes("L", (bw, bh), bytes(g_mod)),
+            Image.frombytes("L", (bw, bh), bytes(b_mod)),
+            a_ch,
+        ),
+    )
+
+    lit_layer = lit_layer_low.resize((bw, bh), Image.Resampling.BICUBIC)
+    shade_layer = shade_layer_low.resize((bw, bh), Image.Resampling.BICUBIC)
+    k_rgba = Image.alpha_composite(k_rgba, lit_layer)
+    k_rgba = Image.alpha_composite(k_rgba, shade_layer)
+
+    # 卡片最外 6px 边缘：2× 超采样绘制 1.5px 极细纸张裁切微高光（左上）与微暗边（右下）
+    edge_ss = Image.new("RGBA", (bw * SS, bh * SS), (0, 0, 0, 0))
+    ed = ImageDraw.Draw(edge_ss)
+    ew, eh = bw * SS, bh * SS
+    cut_inset = int(round(3.0 * SS))   # 位于最外 6px 裁切带内侧
+    cut_w = int(round(1.5 * SS))       # 1.5px 极细纸张裁切倒角线
+    # 外缘微弱裁纸厚度底框
+    ed.rectangle((0, 0, ew - 1, eh - 1), outline=(146, 124, 98, 92), width=2 * SS)
+    # 左上 1.5px 纸张裁切微高光
+    ed.line([(cut_inset, cut_inset), (ew - cut_inset - 1, cut_inset)], fill=hex_rgba("#F8EFE2", 148), width=cut_w)
+    ed.line([(cut_inset, cut_inset), (cut_inset, eh - cut_inset - 1)], fill=hex_rgba("#F8EFE2", 118), width=cut_w)
+    # 右下 1.5px 纸张裁切微暗边
+    ed.line([(cut_inset, eh - cut_inset - 1), (ew - cut_inset - 1, eh - cut_inset - 1)], fill=hex_rgba("#5A432B", 132), width=cut_w)
+    ed.line([(ew - cut_inset - 1, cut_inset), (ew - cut_inset - 1, eh - cut_inset - 1)], fill=hex_rgba("#5A432B", 108), width=cut_w)
+    edge_layer = downsample(edge_ss, bw, bh)
+    kraft = Image.alpha_composite(k_rgba, edge_layer).convert("RGB")
     results.append(("pbr_postcard_kraft_back.webp", kraft))
 
     # ------------------------------------------------------------------

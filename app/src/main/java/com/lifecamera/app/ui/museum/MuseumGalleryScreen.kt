@@ -18,6 +18,7 @@ import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -58,6 +59,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -958,6 +960,7 @@ fun MuseumGalleryScreen(
 
         // 4.5. 有照片入架后的一次性「翻面留声」极简杂志感微提示（约 3.5s 后经 graphicsLayer 透明度轻柔收起）
         if (shouldShowFlipBackGuide) {
+            val flipGuideShape = RoundedCornerShape(12.dp)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -965,8 +968,15 @@ fun MuseumGalleryScreen(
                     .graphicsLayer {
                         alpha = flipGuideAlphaAnim.value
                     }
-                    .clip(RoundedCornerShape(12.dp))
+                    .shadow(
+                        elevation = 4.dp,
+                        shape = flipGuideShape,
+                        ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.16f),
+                        spotColor = Color(0xFF3E2D1D).copy(alpha = 0.16f),
+                    )
+                    .clip(flipGuideShape)
                     .background(Color(0xFFF4ECE0).copy(alpha = 0.78f))
+                    .border(0.75.dp, Color(0xFFD6C7B2), flipGuideShape)
                     .padding(horizontal = 12.dp, vertical = 4.dp)
                     .zIndex(16f),
             ) {
