@@ -1868,14 +1868,14 @@ fun DualFormCameraHost(
                     .height(picoBodyHeightDp)
                     .align(Alignment.BottomCenter),
             ) {
-                // 顶部居中极简「相机 | 相册」双模式切换胶囊（点击或左右滑均可切换）
+                // 顶部居中极简「相机 | 相册」双模式切换胶囊（与顶部金属拖拽条留出清晰呼吸间距，点击或左右滑均可切换）
                 val activePage = picoPageAnim.value.coerceIn(0f, 1f)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 12.dp)
+                        .padding(top = 26.dp)
                         .graphicsLayer {
                             val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                             val exitP = DualFormMorphChoreography.picoControlsExitProgress(morphP)
@@ -1969,7 +1969,7 @@ fun DualFormCameraHost(
                     },
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(top = 6.dp, start = 8.dp)
+                        .padding(top = 22.dp, start = 10.dp)
                         .graphicsLayer {
                             val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                             val exitP = DualFormMorphChoreography.picoControlsExitProgress(morphP)
@@ -2254,7 +2254,7 @@ fun DualFormCameraHost(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(
-                                top = 48.dp,
+                                top = 64.dp,
                                 start = 14.dp,
                                 end = 14.dp,
                                 bottom = navBarBottomDp + 10.dp,
@@ -2273,7 +2273,7 @@ fun DualFormCameraHost(
             val pullThresholdRatio = TwoStagePullDownContract.computeThresholdRatio(activeStage2PullDp)
             val reachedProThreshold = TwoStagePullDownContract.hasReachedProThreshold(activeStage2PullDp)
             Box(
-                contentAlignment = Alignment.Center,
+                contentAlignment = Alignment.TopCenter,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
@@ -2317,7 +2317,9 @@ fun DualFormCameraHost(
                     },
             ) {
                 Canvas(
-                    modifier = Modifier.size(width = 44.dp, height = 4.dp),
+                    modifier = Modifier
+                        .padding(top = 7.dp)
+                        .size(width = 44.dp, height = 4.dp),
                 ) {
                     val barW = size.width * (0.86f + 0.14f * pullThresholdRatio)
                     val left = (size.width - barW) * 0.5f
@@ -4119,8 +4121,9 @@ fun DualFormCameraHost(
                         }
                     }
                 }
-                .pointerInput(isProInteractive, isPicoInteractive) {
-                    if (!isProInteractive && !isPicoInteractive) return@pointerInput
+                .pointerInput(isProInteractive, isPicoInteractive, picoPageAnim.value < 0.35f) {
+                    val isPicoCameraActive = isPicoInteractive && picoPageAnim.value < 0.35f
+                    if (!isProInteractive && !isPicoCameraActive) return@pointerInput
                     detectTapGestures(
                         onPress = {
                             val proPressLockSpec = ProMechanicalShutterAndDialContract.computeCeramicShutterPressSpec(

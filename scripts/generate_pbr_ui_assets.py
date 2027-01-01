@@ -2766,11 +2766,373 @@ def bake_postcard_rack_assets() -> List[Tuple[str, Image.Image]]:
 
 
 # =============================================================================
+# 8B. 高精度 3D 拟物卡式磁带（明信片背面语音录音机）
+# =============================================================================
+
+def bake_cassette_3d_assets() -> List[Tuple[str, Image.Image]]:
+    """
+    烘焙 3D 实体卡式磁带机身（pbr_cassette_body_3d.webp）与 3D 六齿旋转卷轴（pbr_cassette_reel_3d.webp）：
+    - 复古半透明奶油/暖琥珀聚碳酸酯外壳，立体斜切倒角边、四角十字沉头螺丝、底部磁头梯形桥与定位孔
+    - 柔和双层接触阴影 + 顶部手写贴纸带 + 中央烟熏玻璃带窗（带磁带桥与斜向玻璃高光）
+    - 独立 3D 六齿齿轮卷轴，支持运行时平滑旋转动画
+    """
+    results: List[Tuple[str, Image.Image]] = []
+
+    # 1. 3D 磁带机身 (640 x 408)
+    bw, bh = 640, 408
+    bsw, bsh = bw * SS, bh * SS
+    canvas = Image.new("RGBA", (bsw, bsh), (0, 0, 0, 0))
+
+    sx0, sy0 = 36 * SS, 28 * SS
+    sx1, sy1 = (bw - 36) * SS, (bh - 34) * SS
+    srad = 22 * SS
+    sbox = (sx0, sy0, sx1, sy1)
+
+    # 双层柔和接触影与漫射落影
+    canvas = draw_dual_daylight_shadow(
+        canvas,
+        sbox,
+        radius=srad,
+        contact_dy=4 * SS,
+        contact_blur=5.5 * SS,
+        contact_alpha=54,
+        cast_dx=3 * SS,
+        cast_dy=12 * SS,
+        cast_blur=16 * SS,
+        cast_alpha=36,
+        shadow_rgb=(68, 56, 44),
+        feather_fraction=0.06,
+    )
+
+    # 复古半透明暖奶油/浅琥珀磨砂外壳主体
+    shell_grad = make_linear_gradient_rgba(
+        bsw,
+        bsh,
+        hex_rgba("#F6EFE3", 252),
+        hex_rgba("#E4D5BF", 252),
+        angle_deg=155.0,
+    )
+    shell_grad = add_subtle_paper_grain(shell_grad, strength=2.6, seed=771)
+    shell_mask = rounded_rect_mask(bsw, bsh, sbox, srad)
+    shell_layer = Image.new("RGBA", (bsw, bsh), (0, 0, 0, 0))
+    shell_layer.paste(shell_grad, (0, 0), shell_mask)
+    canvas = Image.alpha_composite(canvas, shell_layer)
+
+    # 外壳内部微透暖琥珀光晕（模拟半透明磨砂塑料边缘透光感）
+    inner_glow = Image.new("RGBA", (bsw, bsh), (0, 0, 0, 0))
+    igd = ImageDraw.Draw(inner_glow)
+    igd.rounded_rectangle(
+        (sx0 + 10 * SS, sy0 + 10 * SS, sx1 - 10 * SS, sy1 - 10 * SS),
+        radius=16 * SS,
+        outline=(255, 250, 240, 115),
+        width=4 * SS,
+    )
+    igd.rounded_rectangle(
+        (sx0 + 16 * SS, sy0 + 16 * SS, sx1 - 16 * SS, sy1 - 16 * SS),
+        radius=12 * SS,
+        outline=(168, 146, 120, 72),
+        width=2 * SS,
+    )
+    inner_glow = inner_glow.filter(ImageFilter.GaussianBlur(1.4 * SS))
+    canvas = Image.alpha_composite(canvas, inner_glow)
+
+    # 3D 外壳立体斜切高光与底边暗棱
+    canvas = apply_3d_bevel_highlights(
+        canvas,
+        sbox,
+        srad,
+        top_highlight_alpha=245,
+        bottom_shade_alpha=72,
+        bevel_width=3 * SS,
+    )
+
+    # 顶部复古纸质标签贴纸区（与明信片暖白纸感一致）
+    lx0, ly0 = sx0 + 34 * SS, sy0 + 24 * SS
+    lx1, ly1 = sx1 - 34 * SS, sy0 + 236 * SS
+    lrad = 12 * SS
+    lbox = (lx0, ly0, lx1, ly1)
+
+    label_sh = Image.new("RGBA", (bsw, bsh), (0, 0, 0, 0))
+    ImageDraw.Draw(label_sh).rounded_rectangle(
+        (lx0, ly0 + 2 * SS, lx1, ly1 + 3 * SS),
+        radius=lrad,
+        fill=(92, 76, 58, 52),
+    )
+    label_sh = label_sh.filter(ImageFilter.GaussianBlur(2.5 * SS))
+    canvas = Image.alpha_composite(canvas, label_sh)
+
+    label_grad = make_linear_gradient_rgba(
+        bsw,
+        bsh,
+        hex_rgba("#FCF8F0", 255),
+        hex_rgba("#F4EBDC", 255),
+        angle_deg=172.0,
+    )
+    label_grad = add_subtle_paper_grain(label_grad, strength=2.2, seed=773)
+    label_mask = rounded_rect_mask(bsw, bsh, lbox, lrad)
+    label_layer = Image.new("RGBA", (bsw, bsh), (0, 0, 0, 0))
+    label_layer.paste(label_grad, (0, 0), label_mask)
+    canvas = Image.alpha_composite(canvas, label_layer)
+
+    # 标签顶部双色复古饰带（暖焦糖琥珀 + 陶土细线）
+    stripe_layer = Image.new("RGBA", (bsw, bsh), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(stripe_layer)
+    sd.rectangle((lx0, ly0, lx1, ly0 + 18 * SS), fill=hex_rgba("#D68A4A", 232))
+    sd.rectangle((lx0, ly0 + 18 * SS, lx1, ly0 + 24 * SS), fill=hex_rgba("#B65336", 215))
+    # 细横纹装饰线（手写标签质感）
+    sd.line([(lx0 + 20 * SS, ly0 + 54 * SS), (lx1 - 20 * SS, ly0 + 54 * SS)], fill=(186, 170, 148, 125), width=SS)
+    stripe_layer.putalpha(ImageChops.multiply(stripe_layer.split()[3], label_mask))
+    canvas = Image.alpha_composite(canvas, stripe_layer)
+
+    # 标签细边框
+    d_body = ImageDraw.Draw(canvas)
+    d_body.rounded_rectangle(lbox, radius=lrad, outline=(196, 180, 158, 155), width=int(1.4 * SS))
+
+    # 中央烟熏玻璃透明带窗（凹陷带槽 + 左右卷轴槽 + 磁带桥）
+    wx0, wy0 = sx0 + 96 * SS, sy0 + 114 * SS
+    wx1, wy1 = sx1 - 96 * SS, sy0 + 216 * SS
+    wrad = 50 * SS
+    wbox = (wx0, wy0, wx1, wy1)
+
+    # 带窗外圈立体倒角凹槽
+    d_body.rounded_rectangle(
+        (wx0 - 4 * SS, wy0 - 4 * SS, wx1 + 4 * SS, wy1 + 4 * SS),
+        radius=wrad + 4 * SS,
+        fill=(146, 128, 108, 120),
+    )
+    d_body.rounded_rectangle(
+        (wx0 - 2 * SS, wy0 - 2 * SS, wx1 + 2 * SS, wy1 + 3 * SS),
+        radius=wrad + 2 * SS,
+        outline=(255, 252, 245, 185),
+        width=2 * SS,
+    )
+
+    # 烟熏深褐半透明玻璃内腔
+    win_grad = make_linear_gradient_rgba(
+        bsw,
+        bsh,
+        hex_rgba("#2B241E", 248),
+        hex_rgba("#1A1511", 252),
+        angle_deg=168.0,
+    )
+    win_mask = rounded_rect_mask(bsw, bsh, wbox, wrad)
+    win_layer = Image.new("RGBA", (bsw, bsh), (0, 0, 0, 0))
+    win_layer.paste(win_grad, (0, 0), win_mask)
+    canvas = Image.alpha_composite(canvas, win_layer)
+
+    # 带窗内部：中央磁带计量窗（透明玻璃桥 + 细刻度线 + 暗褐磁带卷轮廓）
+    d_win = ImageDraw.Draw(canvas)
+    center_wx0, center_wy0 = sx0 + 218 * SS, wy0 + 16 * SS
+    center_wx1, center_wy1 = sx1 - 218 * SS, wy1 - 16 * SS
+    d_win.rounded_rectangle(
+        (center_wx0, center_wy0, center_wx1, center_wy1),
+        radius=10 * SS,
+        fill=(48, 39, 32, 225),
+        outline=(96, 82, 68, 150),
+        width=int(1.4 * SS),
+    )
+    # 磁带计量细刻度线
+    for tick_idx in range(7):
+        tx = int(lerp(center_wx0 + 14 * SS, center_wx1 - 14 * SS, tick_idx / 6.0))
+        th_len = 12 * SS if tick_idx % 3 == 0 else 7 * SS
+        d_win.line(
+            [(tx, center_wy0 + 8 * SS), (tx, center_wy0 + 8 * SS + th_len)],
+            fill=(228, 212, 188, 165),
+            width=int(1.5 * SS),
+        )
+    # 左右卷轴槽暗腔底座（中心位于整图 normalized x=0.325 / 0.675, y=0.495）
+    left_rx = int(round(bsw * 0.325))
+    right_rx = int(round(bsw * 0.675))
+    reel_ry = int(round(bsh * 0.495))
+    well_r = 44 * SS
+    for rx in (left_rx, right_rx):
+        d_win.ellipse(
+            (rx - well_r, reel_ry - well_r, rx + well_r, reel_ry + well_r),
+            fill=(20, 16, 13, 255),
+            outline=(78, 66, 54, 170),
+            width=2 * SS,
+        )
+
+    # 烟熏玻璃斜向微光反射
+    glass_glint = Image.new("RGBA", (bsw, bsh), (0, 0, 0, 0))
+    ggd = ImageDraw.Draw(glass_glint)
+    ggd.polygon(
+        [
+            (wx0 + 28 * SS, wy0),
+            (wx0 + 110 * SS, wy0),
+            (wx0 + 54 * SS, wy1),
+            (wx0 - 10 * SS, wy1),
+        ],
+        fill=(255, 248, 236, 26),
+    )
+    ggd.polygon(
+        [
+            (wx1 - 120 * SS, wy0),
+            (wx1 - 76 * SS, wy0),
+            (wx1 - 124 * SS, wy1),
+            (wx1 - 164 * SS, wy1),
+        ],
+        fill=(255, 248, 236, 18),
+    )
+    glass_glint.putalpha(ImageChops.multiply(glass_glint.split()[3], win_mask))
+    canvas = Image.alpha_composite(canvas, glass_glint)
+
+    # 底部 3D 立体梯形磁头桥（Trapezoid Head Bridge）
+    bridge_top_y = sy1 - 76 * SS
+    bridge_bot_y = sy1 - 4 * SS
+    trap_pts = [
+        (sx0 + 112 * SS, bridge_top_y),
+        (sx1 - 112 * SS, bridge_top_y),
+        (sx1 - 84 * SS, bridge_bot_y),
+        (sx0 + 84 * SS, bridge_bot_y),
+    ]
+    bridge_mask = Image.new("L", (bsw, bsh), 0)
+    ImageDraw.Draw(bridge_mask).polygon(trap_pts, fill=255)
+
+    bridge_sh = Image.new("RGBA", (bsw, bsh), (0, 0, 0, 0))
+    ImageDraw.Draw(bridge_sh).polygon(
+        [(x, y - 3 * SS) for (x, y) in trap_pts],
+        fill=(88, 72, 56, 78),
+    )
+    bridge_sh = bridge_sh.filter(ImageFilter.GaussianBlur(3.2 * SS))
+    canvas = Image.alpha_composite(canvas, bridge_sh)
+
+    bridge_grad = make_linear_gradient_rgba(
+        bsw,
+        bsh,
+        hex_rgba("#EFE4D2", 255),
+        hex_rgba("#D8C6AC", 255),
+        angle_deg=175.0,
+    )
+    bridge_layer = Image.new("RGBA", (bsw, bsh), (0, 0, 0, 0))
+    bridge_layer.paste(bridge_grad, (0, 0), bridge_mask)
+    canvas = Image.alpha_composite(canvas, bridge_layer)
+
+    d_bridge = ImageDraw.Draw(canvas)
+    # 梯形顶边高光线
+    d_bridge.line([trap_pts[0], trap_pts[1]], fill=(255, 252, 245, 210), width=2 * SS)
+    d_bridge.line([trap_pts[0], trap_pts[3]], fill=(255, 250, 242, 165), width=2 * SS)
+    d_bridge.line([trap_pts[1], trap_pts[2]], fill=(142, 124, 102, 140), width=2 * SS)
+
+    # 磁头桥底部标准定位圆孔与方形引导孔
+    hole_y = bridge_bot_y - 24 * SS
+    center_x = bsw // 2
+    for hx, hr in (
+        (center_x - 108 * SS, 10 * SS),
+        (center_x + 108 * SS, 10 * SS),
+        (center_x - 54 * SS, 8 * SS),
+        (center_x + 54 * SS, 8 * SS),
+    ):
+        d_bridge.ellipse(
+            (hx - hr - 2 * SS, hole_y - hr - 2 * SS, hx + hr + 2 * SS, hole_y + hr + 2 * SS),
+            fill=(152, 134, 112, 115),
+        )
+        d_bridge.ellipse(
+            (hx - hr, hole_y - hr, hx + hr, hole_y + hr),
+            fill=(44, 36, 30, 240),
+            outline=(255, 250, 242, 140),
+            width=SS,
+        )
+
+    # 四角 + 底部中央精致十字沉头螺丝（3D 金属质感）
+    def draw_phillips_screw(draw_obj: ImageDraw.ImageDraw, cx: int, cy: int, r: int) -> None:
+        # 沉孔阴影
+        draw_obj.ellipse((cx - r - 2 * SS, cy - r - 2 * SS, cx + r + 2 * SS, cy + r + 2 * SS), fill=(116, 100, 82, 125))
+        # 金属螺帽主体
+        draw_obj.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(198, 190, 178, 255))
+        draw_obj.arc((cx - r, cy - r, cx + r, cy + r), start=200, end=350, fill=(255, 254, 250, 220), width=int(1.6 * SS))
+        draw_obj.arc((cx - r, cy - r, cx + r, cy + r), start=20, end=160, fill=(104, 94, 82, 170), width=int(1.4 * SS))
+        # 十字凹槽
+        slot = int(r * 0.62)
+        draw_obj.line([(cx - slot, cy), (cx + slot, cy)], fill=(86, 76, 66, 235), width=int(2.2 * SS))
+        draw_obj.line([(cx, cy - slot), (cx, cy + slot)], fill=(86, 76, 66, 235), width=int(2.2 * SS))
+
+    screw_r = 9 * SS
+    for scx, scy in (
+        (sx0 + 22 * SS, sy0 + 22 * SS),
+        (sx1 - 22 * SS, sy0 + 22 * SS),
+        (sx0 + 22 * SS, sy1 - 22 * SS),
+        (sx1 - 22 * SS, sy1 - 22 * SS),
+        (center_x, bridge_top_y + 18 * SS),
+    ):
+        draw_phillips_screw(d_bridge, scx, scy, screw_r)
+
+    canvas = apply_edge_cosine_feather_mask(canvas, feather_fraction=0.05, zero_guard_px=6 * SS)
+    results.append(("pbr_cassette_body_3d.webp", downsample(canvas, bw, bh)))
+
+    # 2. 3D 六齿旋转齿轮卷轴 (160 x 160)
+    rw = 160
+    rsw = rw * SS
+    reel = Image.new("RGBA", (rsw, rsw), (0, 0, 0, 0))
+    rcx, rcy = rsw // 2, rsw // 2
+    dr = ImageDraw.Draw(reel)
+
+    # 外圈暗褐磁带盘卷（带细微同心磁带纹理）
+    tape_r = 66 * SS
+    dr.ellipse((rcx - tape_r, rcy - tape_r, rcx + tape_r, rcy + tape_r), fill=(44, 34, 28, 255))
+    for ring_r in range(tape_r - 4 * SS, 46 * SS, -5 * SS):
+        dr.ellipse(
+            (rcx - ring_r, rcy - ring_r, rcx + ring_r, rcy + ring_r),
+            outline=(68, 54, 44, 155),
+            width=SS,
+        )
+
+    # 象牙白 3D 塑料卷轴法兰盘
+    hub_r = 46 * SS
+    dr.ellipse((rcx - hub_r - 2 * SS, rcy - hub_r - 2 * SS, rcx + hub_r + 2 * SS, rcy + hub_r + 2 * SS), fill=(18, 14, 10, 165))
+    dr.ellipse((rcx - hub_r, rcy - hub_r, rcx + hub_r, rcy + hub_r), fill=hex_rgba("#F5EFE4", 255))
+    # 法兰盘立体斜切高光/暗弧
+    dr.arc((rcx - hub_r, rcy - hub_r, rcx + hub_r, rcy + hub_r), start=205, end=345, fill=(255, 255, 252, 235), width=2 * SS)
+    dr.arc((rcx - hub_r, rcy - hub_r, rcx + hub_r, rcy + hub_r), start=25, end=165, fill=(176, 160, 140, 185), width=2 * SS)
+
+    # 3 个扇形定位孔（让旋转时的角速度感极度清晰）
+    for k in range(3):
+        ang = math.radians(k * 120.0 + 30.0)
+        px = rcx + int(round(math.cos(ang) * 34 * SS))
+        py = rcy + int(round(math.sin(ang) * 34 * SS))
+        kr = 5.5 * SS
+        dr.ellipse((px - kr, py - kr, px + kr, py + kr), fill=(52, 42, 34, 235), outline=(218, 206, 188, 180), width=SS)
+
+    # 内轴心深色腔洞 + 6 个经典卡式磁带内啮合齿牙
+    bore_r = 25 * SS
+    dr.ellipse((rcx - bore_r, rcy - bore_r, rcx + bore_r, rcy + bore_r), fill=(26, 20, 16, 255))
+    dr.ellipse((rcx - bore_r, rcy - bore_r, rcx + bore_r, rcy + bore_r), outline=(188, 174, 154, 210), width=int(1.6 * SS))
+
+    for tooth_idx in range(6):
+        ang = math.radians(tooth_idx * 60.0)
+        cos_a, sin_a = math.cos(ang), math.sin(ang)
+        perp_x, perp_y = -sin_a, cos_a
+        r_outer = bore_r + 2 * SS
+        r_inner = 13 * SS
+        half_w = 3.6 * SS
+        pts = [
+            (rcx + cos_a * r_outer - perp_x * half_w, rcy + sin_a * r_outer - perp_y * half_w),
+            (rcx + cos_a * r_outer + perp_x * half_w, rcy + sin_a * r_outer + perp_y * half_w),
+            (rcx + cos_a * r_inner + perp_x * (half_w * 0.78), rcy + sin_a * r_inner + perp_y * (half_w * 0.78)),
+            (rcx + cos_a * r_inner - perp_x * (half_w * 0.78), rcy + sin_a * r_inner - perp_y * (half_w * 0.78)),
+        ]
+        dr.polygon(pts, fill=hex_rgba("#F2EADF", 255), outline=(168, 154, 136, 215))
+
+    # 中心细金属光泽环
+    inner_ring_r = 10 * SS
+    dr.ellipse(
+        (rcx - inner_ring_r, rcy - inner_ring_r, rcx + inner_ring_r, rcy + inner_ring_r),
+        outline=(118, 102, 86, 150),
+        width=SS,
+    )
+
+    reel = apply_edge_cosine_feather_mask(reel, feather_fraction=0.08, zero_guard_px=6 * SS)
+    results.append(("pbr_cassette_reel_3d.webp", downsample(reel, rw, rw)))
+
+    return results
+
+
+# =============================================================================
 # 9. 可视化校验拼图生成 (/tmp/pbr_assets_preview.png)
 # =============================================================================
 
 def generate_preview_sheet(assets: dict[str, Image.Image]) -> None:
-    """将核心模块烘焙资产（含暖阳灰泥墙 3D 明信片架与复古邮票背面）合成为高清校验拼图。"""
+    """将核心模块烘焙资产（含暖阳灰泥墙 3D 明信片架、复古邮票背面与 3D 拟物磁带）合成为高清校验拼图。"""
     w, h = 1600, 1120
     desk = assets["pbr_rack_sunlit_wall.webp"].resize((w, h), Image.Resampling.LANCZOS).convert("RGBA")
 
@@ -2784,9 +3146,16 @@ def generate_preview_sheet(assets: dict[str, Image.Image]) -> None:
         paste_fit(assets["pbr_rack_wire_pocket.webp"], 150, row_y, 220, 92)
         paste_fit(assets["pbr_rack_wire_pocket.webp"], 430, row_y, 220, 92)
 
-    # 右侧：复古微点纹米褐明信片背面 + 齿孔邮票与波浪邮戳
+    # 右侧：复古微点纹米褐明信片背面 + 齿孔邮票与波浪邮戳 + 底部 3D 拟物磁带预览
     paste_fit(assets["pbr_postcard_kraft_back.webp"], 860, 140, 560, 812)
     paste_fit(assets["pbr_postcard_stamp_frame.webp"], 1140, 185, 250, 164)
+    cas_x, cas_y, cas_w, cas_h = 918, 650, 444, 283
+    paste_fit(assets["pbr_cassette_body_3d.webp"], cas_x, cas_y, cas_w, cas_h)
+    reel_sz = int(round(cas_h * 0.285))
+    for rx_frac in (0.325, 0.675):
+        rx = cas_x + int(round(cas_w * rx_frac)) - reel_sz // 2
+        ry = cas_y + int(round(cas_h * 0.495)) - reel_sz // 2
+        paste_fit(assets["pbr_cassette_reel_3d.webp"], rx, ry, reel_sz, reel_sz)
 
     desk.convert("RGB").save(PREVIEW_PATH, format="PNG")
 
@@ -2795,7 +3164,7 @@ def main() -> None:
     t0 = time.perf_counter()
     all_assets: List[Tuple[str, Image.Image]] = []
 
-    print("[PBR Baker] 正在以 2× 超采样烘焙全套离线 PBR 资产（含 3D 四面旋转明信片架）...")
+    print("[PBR Baker] 正在以 2× 超采样烘焙全套离线 PBR 资产（含 3D 四面旋转明信片架与 3D 磁带）...")
     all_assets.append(bake_studio_desk_bg())
     all_assets.extend(bake_carrier_polaroid())
     all_assets.extend(bake_carrier_acrylic())
@@ -2808,6 +3177,7 @@ def main() -> None:
     all_assets.extend(bake_popsa_photobook_assets())
     all_assets.extend(bake_fomz_detail_assets())
     all_assets.extend(bake_postcard_rack_assets())
+    all_assets.extend(bake_cassette_3d_assets())
 
     total_bytes = 0
     asset_map: dict[str, Image.Image] = {}
@@ -2844,6 +3214,8 @@ def main() -> None:
         "pbr_popsa_btn_shutter.webp",
         "pbr_rack_wire_pocket.webp",
         "pbr_postcard_stamp_frame.webp",
+        "pbr_cassette_body_3d.webp",
+        "pbr_cassette_reel_3d.webp",
     ]
     edge_failures: List[str] = []
     band = 4

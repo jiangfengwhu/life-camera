@@ -1,10 +1,12 @@
 package com.lifecamera.app.ui.museum
 
 import com.lifecamera.app.data.MemoryRecord
+import com.lifecamera.app.data.PhotoStorage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
 /**
  * 3D 四面旋转明信片架三区零冲突手势热区、方向锁、边界接力与 3D 棱柱几何契约单元测试。
@@ -374,5 +376,106 @@ class PostcardRackGestureContractTest {
             startedAtBottomEdge = false,
         )
         assertEquals(RackGestureRoute.PULL_UP_CAMERA, bottomZoneDirect)
+    }
+
+    @Test
+    fun faceZIndexMaintainsStrictPainterLayerOrderAcrossAllAngles() {
+        val sampleAngles = listOf(0f, 15f, 30f, 44.5f, 45.5f, 60f, 90f, 135f, 180f, 270f)
+        for (yaw in sampleAngles) {
+            val poses = PostcardRackContract.computeSortedSideRenderPoses(yaw)
+            for (pose in poses) {
+                val z = PostcardRackContract.computeFaceZIndex(pose)
+                when {
+                    pose.isBackFacing -> assertTrue(
+                        "背面 zIndex ($z) 必须严格低于中心立柱 (${PostcardRackContract.Z_INDEX_CENTER_POLE})",
+                        z < PostcardRackContract.Z_INDEX_CENTER_POLE,
+                    )
+                    abs(pose.relativeYawDeg) >= 60f -> assertTrue(
+                        "侧面 zIndex ($z) 必须高于中心立柱且低于前半底框 (${PostcardRackContract.Z_INDEX_FRONT_BASE_AND_SIDE_WIRES})",
+                        z > PostcardRackContract.Z_INDEX_CENTER_POLE && z < PostcardRackContract.Z_INDEX_FRONT_BASE_AND_SIDE_WIRES,
+                    )
+                    else -> assertTrue(
+                        "正面 zIndex ($z) 必须高于前半底框且低于前景托篮 (${PostcardRackContract.Z_INDEX_FRONT_BASKETS})",
+                        z > PostcardRackContract.Z_INDEX_FRONT_BASE_AND_SIDE_WIRES && z < PostcardRackContract.Z_INDEX_FRONT_BASKETS,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun visualRotationYIsContinuousWithoutTiltJumpAcrossFrontSector() {
+        // 正面（0°）应为 0° 无异常倾斜
+        val zeroPoses = PostcardRackContract.computeSortedSideRenderPoses(0f)
+        val frontAtZero = zeroPoses.first { it.sideIndex == 0 }
+        assertEquals(0f, PostcardRackContract.computeVisualRotationY(frontAtZero), 1e-3f)
+
+        // 连续扫描 -85°..85° 正面可视区，校验 rotationY 严格等于 relativeYawDeg 且无突变
+        var prevRot: Float? = null
+        for (deg in -85..85) {
+            val poses = PostcardRackContract.computeSortedSideRenderPoses(deg.toFloat())
+            val face0 = poses.first { it.sideIndex == 0 }
+            val rot = PostcardRackContract.computeVisualRotationY(face0)
+            assertEquals(face0.relativeYawDeg, rot, 1e-3f)
+            prevRot?.let { prev ->
+                assertTrue(
+                    "正面可视区在 ${deg - 1}° -> $deg° 的 rotationY 变化必须平滑: $prev -> $rot",
+                    abs(rot - prev) <= 1.05f,
+                )
+            }
+            prevRot = rot
+        }
+    }
+
+    @Test
+    fun putBackArcOffsetIsZeroAtEndpointsAndPeaksSmoothlyAtMidpoint() {
+        assertEquals(0f, PostcardRackContract.computePutBackArcOffsetDp(0f, 18f), 1e-4f)
+        assertEquals(0f, PostcardRackContract.computePutBackArcOffsetDp(1f, 18f), 1e-4f)
+        assertEquals(-18f, PostcardRackContract.computePutBackArcOffsetDp(0.5f, 18f), 1e-3f)
+        assertEquals(0f, PostcardRackContract.computePutBackArcOffsetDp(Float.NaN, 18f), 1e-4f)
+        val q1 = PostcardRackContract.computePutBackArcOffsetDp(0.25f, 18f)
+        val q3 = PostcardRackContract.computePutBackArcOffsetDp(0.75f, 18f)
+        assertEquals("抛物线弧线关于中点对称", q1, q3, 1e-3f)
+        assertTrue("四分之一处向上抬升弧高应在 (-18, 0) 之间", q1 in -17.9f..-1f)
+    }
+
+    @Test
+    fun formatConciseLocationNameProducesCleanReadablePlaceStrings() {
+        assertEquals(
+            "上海 · 徐汇",
+            PhotoStorage.formatConciseLocationName(
+                locality = "上海市",
+                subLocality = "徐汇区",
+                adminArea = "上海市",
+                countryName = "中国",
+            ),
+        )
+        assertEquals(
+            "京都",
+            PhotoStorage.formatConciseLocationName(
+                locality = "京都市",
+                subLocality = null,
+                adminArea = "京都府",
+                countryName = "日本",
+            ),
+        )
+        assertEquals(
+            "San Francisco",
+            PhotoStorage.formatConciseLocationName(
+                locality = "San Francisco",
+                subLocality = null,
+                adminArea = "California",
+                countryName = "United States",
+            ),
+        )
+        assertEquals(
+            "",
+            PhotoStorage.formatConciseLocationName(
+                locality = null,
+                subLocality = null,
+                adminArea = null,
+                countryName = null,
+            ),
+        )
     }
 }

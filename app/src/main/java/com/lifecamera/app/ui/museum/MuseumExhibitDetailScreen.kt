@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -13,6 +14,8 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -61,17 +64,21 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -91,6 +98,7 @@ import com.lifecamera.app.data.PaperJournalStorage
 import com.lifecamera.app.data.PhotoExifSnapshot
 import com.lifecamera.app.data.PhotoStorage
 import com.lifecamera.app.data.VoiceMemoStorage
+import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
 import com.lifecamera.app.ui.accessibility.ReducedMotionPolicy
 import com.lifecamera.app.ui.detail.CassetteDeckPhase
@@ -211,6 +219,7 @@ fun MuseumExhibitDetailScreen(
     onNavigateExhibit: (Int) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    autoDevelopAndPutBack: Boolean = false,
     tiltXProvider: () -> Float = { 0f },
     tiltYProvider: () -> Float = { 0f },
     sharedTransitionScope: SharedTransitionScope? = null,
@@ -223,6 +232,8 @@ fun MuseumExhibitDetailScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
     // 保持深色状态栏图标，与暖光顶雾 100% 统一
@@ -244,6 +255,7 @@ fun MuseumExhibitDetailScreen(
     }
 
     var isFlippedToBack by remember(activeRecord.id) { mutableStateOf(false) }
+    var isBackEditing by remember(activeRecord.id) { mutableStateOf(false) }
     var isJournalEditing by remember(activeRecord.id) { mutableStateOf(false) }
     var isMoreMenuOpen by remember(activeRecord.id) { mutableStateOf(false) }
     var isReturningToRack by remember(activeRecord.id) { mutableStateOf(false) }
@@ -254,18 +266,26 @@ fun MuseumExhibitDetailScreen(
     var isPreparingShare by remember(activeRecord.id) { mutableStateOf(false) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
 
+    // 新拍/新导入照片详情页自动像素针瀑布显影 -> 自动丝滑回架状态
+    var autoPutBackCancelled by remember(activeRecord.id, autoDevelopAndPutBack) { mutableStateOf(false) }
+    val developProgressAnim = remember(activeRecord.id, autoDevelopAndPutBack) {
+        Animatable(if (autoDevelopAndPutBack && !motionPolicy.useInstantDeckSnap) 0f else 1f)
+    }
+    var developTimeSeconds by remember(activeRecord.id) { mutableFloatStateOf(0f) }
+
     val exifSnapshot: PhotoExifSnapshot? = null
 
     // 抽卡入场 / 归位退场进度：0f（在架体原槽位中）↔ 1f（屏幕正中放大 + 背景架体虚化 10dp）
-    val pullOutProgress = remember(activeRecord.id) {
-        Animatable(if (motionPolicy.useInstantDeckSnap) 1f else 0f)
+    // 自动显影模式下直接以大卡居中形态进入（1f），显影完成后自动丝滑回架
+    val pullOutProgress = remember(activeRecord.id, autoDevelopAndPutBack) {
+        Animatable(if (motionPolicy.useInstantDeckSnap || autoDevelopAndPutBack) 1f else 0f)
     }
     // 底部「放回架上」胶囊独立退出透明度：点击放回时前 120ms 优先退出
     val putBackCapsuleExitAlpha = remember(activeRecord.id) { Animatable(1f) }
-    LaunchedEffect(activeRecord.id) {
+    LaunchedEffect(activeRecord.id, autoDevelopAndPutBack) {
         PostcardRackSharedState.pulledOutRecordId = activeRecord.id
         putBackCapsuleExitAlpha.snapTo(1f)
-        if (motionPolicy.useInstantDeckSnap) {
+        if (motionPolicy.useInstantDeckSnap || autoDevelopAndPutBack) {
             pullOutProgress.snapTo(1f)
         } else {
             pullOutProgress.animateTo(
@@ -275,6 +295,16 @@ fun MuseumExhibitDetailScreen(
                     stiffness = 220f,
                 ),
             )
+        }
+    }
+
+    // 若历史记录 location 为空，后台静默读取 EXIF GPS 并反向解析真实中文地名
+    LaunchedEffect(activeRecord.id, activeRecord.photoPath) {
+        if (activeRecord.location.isNotBlank() || locationDraft.isNotBlank()) return@LaunchedEffect
+        val resolved = PhotoStorage.resolvePhotoLocationName(context, activeRecord.photoPath)
+        if (resolved.isNotBlank() && locationDraft.isBlank()) {
+            locationDraft = resolved
+            onSaveRecord(activeRecord.copy(location = resolved))
         }
     }
 
@@ -306,6 +336,7 @@ fun MuseumExhibitDetailScreen(
     var vuBars by remember(activeRecord.id) { mutableStateOf(List(14) { 0.14f }) }
     var recordStartElapsedMs by remember(activeRecord.id) { mutableLongStateOf(0L) }
     var wavePhaseRad by remember(activeRecord.id) { mutableFloatStateOf(0f) }
+    var reelAngleDeg by remember(activeRecord.id) { mutableFloatStateOf(0f) }
 
     fun showToast(msg: String) {
         toastMessage = msg
@@ -315,19 +346,31 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
+    fun exitBackEditingAndSave() {
+        if (!isBackEditing) return
+        isBackEditing = false
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        if (storyDraft != activeRecord.note || locationDraft != activeRecord.location) {
+            onSaveRecord(activeRecord.copy(note = storyDraft, location = locationDraft))
+        }
+    }
+
     fun triggerPutBackToRack() {
         if (isReturningToRack) return
         isReturningToRack = true
+        autoPutBackCancelled = true
         isMoreMenuOpen = false
         isJournalEditing = false
+        exitBackEditingAndSave()
         audioController.stopAndReleaseAll(commitActiveRecording = true)
         tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.72f)
         scope.launch {
             if (!motionPolicy.useInstantDeckSnap) {
-                // 放回胶囊前 120ms 优先优雅退出
+                // 放回胶囊前 110ms 优先优雅退出
                 putBackCapsuleExitAlpha.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(durationMillis = 120),
+                    animationSpec = tween(durationMillis = 110),
                 )
             } else {
                 putBackCapsuleExitAlpha.snapTo(0f)
@@ -335,19 +378,62 @@ fun MuseumExhibitDetailScreen(
             if (isFlippedToBack) {
                 isFlippedToBack = false
                 if (!motionPolicy.useInstantDeckSnap) {
-                    delay(240L)
+                    delay(220L)
                 }
             }
             if (!motionPolicy.useInstantDeckSnap) {
+                // 平滑减速贝塞尔曲线（380ms），配合端点零斜率微弧彻底消除收尾生硬顿挫
                 pullOutProgress.animateTo(
                     targetValue = 0f,
-                    animationSpec = tween(durationMillis = 320),
+                    animationSpec = tween(
+                        durationMillis = 380,
+                        easing = CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f),
+                    ),
                 )
             } else {
                 pullOutProgress.snapTo(0f)
             }
+            // 先恢复架体槽位实体卡片并等待一帧，再退出详情页，彻底消除收尾跳变闪烁
             PostcardRackSharedState.clearPullOut()
+            withFrameNanos { }
             onBack()
+        }
+    }
+
+    // 拍照/选图自动进入详情页：完整像素针瀑布显影 -> 短暂停顿 280ms -> 自动丝滑回架（用户触控立即取消自动回架）
+    LaunchedEffect(activeRecord.id, autoDevelopAndPutBack) {
+        if (!autoDevelopAndPutBack) return@LaunchedEffect
+        if (motionPolicy.useInstantDeckSnap) {
+            developProgressAnim.snapTo(1f)
+            delay(280L)
+            if (!autoPutBackCancelled && !isReturningToRack && !isFlippedToBack && !isMoreMenuOpen && !isJournalEditing) {
+                triggerPutBackToRack()
+            }
+            return@LaunchedEffect
+        }
+        val shaderTimeJob = launch {
+            var lastNanos = withFrameNanos { it }
+            while (developProgressAnim.value < 0.999f) {
+                withFrameNanos { now ->
+                    val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    lastNanos = now
+                    developTimeSeconds += dt
+                }
+            }
+        }
+        developProgressAnim.snapTo(0f)
+        developProgressAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = 1280,
+                easing = FastOutSlowInEasing,
+            ),
+        )
+        shaderTimeJob.cancel()
+        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK, volume = 0.62f)
+        delay(280L)
+        if (!autoPutBackCancelled && !isReturningToRack && !isFlippedToBack && !isMoreMenuOpen && !isJournalEditing) {
+            triggerPutBackToRack()
         }
     }
 
@@ -447,6 +533,8 @@ fun MuseumExhibitDetailScreen(
                 val dtSec = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 lastNanos = now
                 wavePhaseRad += dtSec * 8f
+                val reelSpeedDegPerSec = if (cassettePhase == CassetteDeckPhase.RECORDING) 145f else 115f
+                reelAngleDeg = (reelAngleDeg + dtSec * reelSpeedDegPerSec) % 360f
                 if (cassettePhase == CassetteDeckPhase.RECORDING) {
                     elapsedMs = (SystemClock.elapsedRealtime() - recordStartElapsedMs).coerceAtLeast(0L)
                     val amp = (audioController.pollRecordingAmplitude() / 18000f).coerceIn(0.10f, 1f)
@@ -474,6 +562,7 @@ fun MuseumExhibitDetailScreen(
 
     BackHandler {
         when {
+            isBackEditing -> exitBackEditingAndSave()
             isJournalEditing -> isJournalEditing = false
             else -> triggerPutBackToRack()
         }
@@ -563,7 +652,10 @@ fun MuseumExhibitDetailScreen(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                     role = Role.Button,
-                                    onClick = { isMoreMenuOpen = true },
+                                    onClick = {
+                                        autoPutBackCancelled = true
+                                        isMoreMenuOpen = true
+                                    },
                                 ),
                         ) {
                             Icon(
@@ -690,8 +782,13 @@ fun MuseumExhibitDetailScreen(
         val targetCenterY = screenHPx * 0.51f
         val startOffsetX = if (originRect != null) originRect.center.x - targetCenterX else 0f
         val startOffsetY = if (originRect != null) originRect.center.y - targetCenterY else with(density) { 48.dp.toPx() }
-        // 强化二次贝塞尔/正弦上提入槽物理弧线（liftY = -28.dp * sin(p * PI)）
-        val pullOutArcLiftPx = -with(density) { 28.dp.toPx() } * sin(p * PI).toFloat()
+        // 端点零斜率微弧（sin(p * π)^1.8 * -18dp），收尾贴合架槽丝滑无顿挫
+        val pullOutArcLiftPx = with(density) {
+            PostcardRackContract.computePutBackArcOffsetDp(p, peakLiftDp = 18f).dp.toPx()
+        }
+        // 回架过程平滑对齐卡片边框（10dp -> 3.5dp）与微圆角（1dp -> 1.5dp）
+        val dynamicBorderPaddingDp = (3.5f + (10f - 3.5f) * p).dp
+        val dynamicCardCornerDp = (1.5f + (1.0f - 1.5f) * p).dp
 
         val animatedScale = startScale + (1f - startScale) * p
         val animatedTx = startOffsetX * (1f - p)
@@ -728,10 +825,14 @@ fun MuseumExhibitDetailScreen(
                         if (!isJournalEditing) {
                             Modifier.pointerInput(activeRecord.id) {
                                 detectHorizontalDragGestures(
-                                    onDragStart = { swipeAccumPx = 0f },
+                                    onDragStart = {
+                                        autoPutBackCancelled = true
+                                        swipeAccumPx = 0f
+                                    },
                                     onDragEnd = {
                                         if (abs(swipeAccumPx) > 48f) {
                                             tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                            if (isFlippedToBack) exitBackEditingAndSave()
                                             isFlippedToBack = !isFlippedToBack
                                         }
                                         swipeAccumPx = 0f
@@ -757,6 +858,10 @@ fun MuseumExhibitDetailScreen(
                         isJournalEditing = isJournalEditing,
                         journalUiState = journalUiState,
                         renderTier = craftRenderBudget.tier,
+                        developProgress = developProgressAnim.value,
+                        developTimeSeconds = developTimeSeconds,
+                        borderPaddingDp = dynamicBorderPaddingDp,
+                        cardCornerDp = dynamicCardCornerDp,
                         onStrokeCommitted = { stroke ->
                             undoStack = (undoStack + journalDoc).takeLast(24)
                             redoStack = emptyList()
@@ -766,6 +871,7 @@ fun MuseumExhibitDetailScreen(
                         },
                         onTapToFlip = {
                             if (!isJournalEditing) {
+                                autoPutBackCancelled = true
                                 tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
                                 isFlippedToBack = true
                             }
@@ -789,7 +895,17 @@ fun MuseumExhibitDetailScreen(
                             storyDraft = storyDraft,
                             isStorySaving = isStorySaving,
                             onStoryChanged = { storyDraft = it },
+                            isBackEditing = isBackEditing,
+                            onToggleBackEditing = {
+                                autoPutBackCancelled = true
+                                if (isBackEditing) {
+                                    exitBackEditingAndSave()
+                                } else {
+                                    isBackEditing = true
+                                }
+                            },
                             cassettePhase = cassettePhase,
+                            reelAngleDeg = reelAngleDeg,
                             vuBars = vuBars,
                             elapsedMs = elapsedMs,
                             totalDurationMs = totalDurationMs,
@@ -853,6 +969,7 @@ fun MuseumExhibitDetailScreen(
                                 showToast("已删除录音")
                             },
                             onFlipToFront = {
+                                exitBackEditingAndSave()
                                 tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
                                 isFlippedToBack = false
                             },
@@ -1008,13 +1125,17 @@ private fun PostcardRackFrontCard(
     isJournalEditing: Boolean,
     journalUiState: PaperJournalUiState,
     renderTier: CraftRenderTier,
+    developProgress: Float = 1f,
+    developTimeSeconds: Float = 0f,
+    borderPaddingDp: Dp = 10.dp,
+    cardCornerDp: Dp = 1.dp,
     onStrokeCommitted: (com.lifecamera.app.ui.journal.PaperStroke) -> Unit,
     onTapToFlip: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    // 收敛至锐利的 1.dp 实体裁纸切角
-    val cardShape = RoundedCornerShape(1.dp)
+    // 回架时平滑收敛至与架槽一致的微圆角
+    val cardShape = RoundedCornerShape(cardCornerDp)
     val decodePx = LifeCameraApplication.activeCacheBudget.maxDisplayDecodePx
 
     val photoRequest = remember(record.photoPath, decodePx) {
@@ -1098,19 +1219,47 @@ private fun PostcardRackFrontCard(
                 .background(Color(0xFF9C8B74).copy(alpha = 0.42f)),
         )
 
-        // 内嵌高清照片（10dp 精致暖米纸质边框）
+        // 内嵌高清照片（动态平滑过渡暖米纸质边框 10dp -> 3.5dp + 显影期像素针瀑布 Shader）
+        val isDevelopingShaderActive = developProgress < 0.995f
+        val developRuntimeShader = remember(isDevelopingShaderActive) {
+            if (isDevelopingShaderActive) {
+                PhotoDissolveRebuildShader.createRuntimeShaderOrNull()
+            } else {
+                null
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(10.dp)
+                .padding(borderPaddingDp)
                 .clip(RoundedCornerShape(1.dp))
-                .background(Color(0xFFD9CBB4)),
+                .background(if (isDevelopingShaderActive) PostcardRack3DMetrics.DEVELOP_WARM_PAPER_BASE else Color(0xFFD9CBB4)),
         ) {
             AsyncImage(
                 model = photoRequest,
                 contentDescription = record.note.ifBlank { "明信片正面照片" },
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        if (isDevelopingShaderActive) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                val fx = PhotoDissolveRebuildShader.createRenderEffectOrNull(
+                                    shader = developRuntimeShader,
+                                    width = size.width,
+                                    height = size.height,
+                                    timeSeconds = developTimeSeconds,
+                                    progress = developProgress,
+                                    warmPaperMode = true,
+                                )
+                                if (fx != null) {
+                                    renderEffect = fx.asComposeRenderEffect()
+                                }
+                            } else {
+                                alpha = (0.15f + 0.85f * developProgress).coerceIn(0f, 1f)
+                            }
+                        }
+                    },
             )
 
             if (journalDocument != null && journalDocument.hasJournalContent) {

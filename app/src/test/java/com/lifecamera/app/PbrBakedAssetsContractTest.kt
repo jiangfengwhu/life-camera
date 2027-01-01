@@ -64,6 +64,8 @@ class PbrBakedAssetsContractTest {
         "pbr_rack_wire_pocket.webp",
         "pbr_postcard_kraft_back.webp",
         "pbr_postcard_stamp_frame.webp",
+        "pbr_cassette_body_3d.webp",
+        "pbr_cassette_reel_3d.webp",
     )
 
     private fun resolveAppRoot(): File {
@@ -81,7 +83,7 @@ class PbrBakedAssetsContractTest {
         val drawableDir = File(appRoot, "src/main/res/drawable-nodpi")
         assertTrue("drawable-nodpi directory must exist at ${drawableDir.absolutePath}", drawableDir.isDirectory)
 
-        assertEquals("Expected exactly 46 baked PBR assets", 46, expectedPbrAssets.size)
+        assertEquals("Expected exactly 48 baked PBR assets", 48, expectedPbrAssets.size)
 
         var totalBytes = 0L
         expectedPbrAssets.forEach { fileName ->
@@ -149,6 +151,22 @@ class PbrBakedAssetsContractTest {
         assertTrue(
             "MDVINYL_TONEARM_PIVOT_Y must be in (0, 1)",
             PbrAssetLayoutSpec.MDVINYL_TONEARM_PIVOT_Y in 0.0f..1.0f,
+        )
+        assertTrue(
+            "CASSETTE_LEFT_REEL_CENTER_X must be in (0, 0.5)",
+            PbrAssetLayoutSpec.CASSETTE_LEFT_REEL_CENTER_X in 0.1f..0.48f,
+        )
+        assertTrue(
+            "CASSETTE_RIGHT_REEL_CENTER_X must be in (0.5, 1)",
+            PbrAssetLayoutSpec.CASSETTE_RIGHT_REEL_CENTER_X in 0.52f..0.9f,
+        )
+        assertTrue(
+            "CASSETTE_REEL_CENTER_Y must be in (0, 1)",
+            PbrAssetLayoutSpec.CASSETTE_REEL_CENTER_Y in 0.1f..0.9f,
+        )
+        assertTrue(
+            "CASSETTE_REEL_DIAMETER_HEIGHT_FRAC must be in (0.1, 0.6)",
+            PbrAssetLayoutSpec.CASSETTE_REEL_DIAMETER_HEIGHT_FRAC in 0.1f..0.6f,
         )
     }
 
@@ -256,6 +274,8 @@ class PbrBakedAssetsContractTest {
                     "pbr_popsa_btn_shutter.webp",
                     "pbr_rack_wire_pocket.webp",
                     "pbr_postcard_stamp_frame.webp",
+                    "pbr_cassette_body_3d.webp",
+                    "pbr_cassette_reel_3d.webp",
                 ]
                 failures = []
                 for name in all_four_edges:

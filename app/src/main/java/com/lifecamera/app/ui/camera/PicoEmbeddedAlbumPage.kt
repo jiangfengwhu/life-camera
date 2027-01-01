@@ -67,10 +67,10 @@ import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.launch
 
 /**
- * 嵌入在 `Pico Cam` 朱红半屏机身内的「相册」页面（左右滑切换 `相机 ↔ 相册`）：
- * - 复用 `LocalAlbumRepository` 与系统照片选择器，视觉与 Pico 光学黑取景框保持一致的深底与朱红点缀；
+ * 嵌入在 `Pico Cam` 半屏机身内的「相册」页面（左右滑切换 `相机 ↔ 相册`）：
+ * - 复用 `LocalAlbumRepository` 与系统照片选择器，视觉与首页奶油米白明信片架及纸质明信片保持一致的温润质感；
  * - 支持单选/多选批量导入（最多 `DarkroomBatchImportContract.MAX_BATCH_SELECTION` 张）；
- * - 导入完成后自动回调关闭 `Pico Cam` 回到首页 3D 明信片架并触发原地显影。
+ * - 导入完成后自动回调关闭 `Pico Cam` 并在展品详情页触发像素针孔瀑布显影后自动放回架上。
  */
 @Composable
 internal fun PicoEmbeddedAlbumPage(
@@ -151,25 +151,80 @@ internal fun PicoEmbeddedAlbumPage(
         }
     }
 
-    val isBatchRunning = batchImportProgress?.isRunning == true
-    val frameShape = RoundedCornerShape(20.dp)
+    val activeBatchProgress = batchImportProgress
+    val isBatchRunning = activeBatchProgress != null && activeBatchProgress.isRunning
+    val cardShape = RoundedCornerShape(22.dp)
+    val creamSurface = Color(0xFFFBF7F0)
+    val warmSand = Color(0xFFF0E7DA)
+    val hairlineBorder = Color(0xFFE5DACB)
+    val inkPrimary = Color(0xFF3A2D25)
+    val inkMuted = Color(0xFF8B7B6D)
+    val accentTerracotta = Color(0xFFC25B3A)
 
     Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .clip(cardShape)
+            .background(creamSurface)
+            .border(
+                width = 1.dp,
+                color = hairlineBorder,
+                shape = cardShape,
+            ),
     ) {
-        // 1. 光学深黑内嵌网格窗（与左侧相机取景框圆角与质感一脉相承）
+        // 1. 顶部克制标题栏（已选数量 + 更多相册入口）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val count = selectedUris.size
+            Text(
+                text = if (count > 0) "已选 $count 张" else "挑选照片",
+                color = if (count > 0) accentTerracotta else inkPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(warmSand)
+                    .clickable(enabled = !isBatchRunning) {
+                        tactile.haptic(HapticCue.CLICK)
+                        systemPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    }
+                    .padding(horizontal = 12.dp),
+            ) {
+                Text(
+                    text = if (accessState == DarkroomMediaAccessState.PARTIAL_SELECTED) "管理照片" else "更多相册",
+                    color = Color(0xFF5D4C40),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+
+        // 温润分隔细线
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .clip(frameShape)
-                .background(Color(0xFF141110))
-                .border(
-                    width = 1.dp,
-                    color = Color(0xFF3E0804).copy(alpha = 0.72f),
-                    shape = frameShape,
-                ),
+                .height(1.dp)
+                .background(Color(0xFFEDE4D6)),
+        )
+
+        // 2. 奶油米白圆角三列照片网格
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
         ) {
             when {
                 accessState == DarkroomMediaAccessState.DENIED -> {
@@ -182,24 +237,24 @@ internal fun PicoEmbeddedAlbumPage(
                     ) {
                         Text(
                             text = "需要相册权限",
-                            color = Color(0xFFF5EFE6),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
+                            color = inkPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "授权后可直接在这里挑选照片放上明信片架",
-                            color = Color(0xFFCBBFB0).copy(alpha = 0.80f),
-                            fontSize = 11.5.sp,
+                            color = inkMuted,
+                            fontSize = 12.sp,
                             textAlign = TextAlign.Center,
                         )
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0xFFF5EFE6))
+                                    .background(accentTerracotta)
                                     .clickable {
                                         tactile.haptic(HapticCue.CLICK)
                                         val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -214,12 +269,12 @@ internal fun PicoEmbeddedAlbumPage(
                                         }
                                         permissionLauncher.launch(perms)
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
                             ) {
                                 Text(
                                     text = "允许访问",
-                                    color = Color(0xFF1D1714),
-                                    fontSize = 12.sp,
+                                    color = Color(0xFFFFFAF5),
+                                    fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Medium,
                                 )
                             }
@@ -227,19 +282,20 @@ internal fun PicoEmbeddedAlbumPage(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(Color(0xFF2B2421))
+                                    .background(warmSand)
                                     .clickable {
                                         tactile.haptic(HapticCue.CLICK)
                                         systemPickerLauncher.launch(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                                         )
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
                             ) {
                                 Text(
                                     text = "系统相册",
-                                    color = Color(0xFFF5EFE6),
-                                    fontSize = 12.sp,
+                                    color = inkPrimary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
                                 )
                             }
                         }
@@ -252,8 +308,8 @@ internal fun PicoEmbeddedAlbumPage(
                     ) {
                         Text(
                             text = "加载相册中…",
-                            color = Color(0xFFCBBFB0).copy(alpha = 0.78f),
-                            fontSize = 12.sp,
+                            color = inkMuted,
+                            fontSize = 12.5.sp,
                         )
                     }
                 }
@@ -264,17 +320,17 @@ internal fun PicoEmbeddedAlbumPage(
                     ) {
                         Text(
                             text = "相册里还没有照片",
-                            color = Color(0xFFCBBFB0).copy(alpha = 0.78f),
-                            fontSize = 12.sp,
+                            color = inkMuted,
+                            fontSize = 12.5.sp,
                         )
                     }
                 }
                 else -> {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        contentPadding = PaddingValues(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         items(
@@ -292,19 +348,19 @@ internal fun PicoEmbeddedAlbumPage(
                                     .crossfade(false)
                                     .build()
                             }
-                            val tileShape = RoundedCornerShape(8.dp)
+                            val tileShape = RoundedCornerShape(10.dp)
 
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(1f)
                                     .clip(tileShape)
-                                    .background(Color(0xFF241E1C))
+                                    .background(Color(0xFFEDE5D9))
                                     .then(
                                         if (isSelected) {
                                             Modifier.border(
                                                 width = 2.dp,
-                                                color = Color(0xFFFFEDE4),
+                                                color = accentTerracotta,
                                                 shape = tileShape,
                                             )
                                         } else {
@@ -343,20 +399,21 @@ internal fun PicoEmbeddedAlbumPage(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .background(Color.Black.copy(alpha = 0.22f)),
+                                            .background(Color(0x223A2418)),
                                     )
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
                                             .padding(5.dp)
-                                            .size(20.dp)
+                                            .size(22.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFFD9381E)),
+                                            .background(accentTerracotta)
+                                            .border(1.2.dp, creamSurface, CircleShape),
                                     ) {
                                         Text(
                                             text = "${selectedIndex + 1}",
-                                            color = Color.White,
+                                            color = Color(0xFFFFFAF5),
                                             fontSize = 10.sp,
                                             fontFamily = LifeFonts.TechMono,
                                             fontWeight = FontWeight.SemiBold,
@@ -368,13 +425,14 @@ internal fun PicoEmbeddedAlbumPage(
                                             .align(Alignment.BottomEnd)
                                             .padding(5.dp)
                                             .clip(RoundedCornerShape(6.dp))
-                                            .background(Color(0xB8181412))
-                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                            .background(creamSurface.copy(alpha = 0.90f))
+                                            .padding(horizontal = 5.dp, vertical = 1.5.dp),
                                     ) {
                                         Text(
-                                            text = "已添加",
-                                            color = Color(0xFFEDE4D5),
+                                            text = "已在架上",
+                                            color = Color(0xFF6B5849),
                                             fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.Medium,
                                         )
                                     }
                                 }
@@ -385,61 +443,48 @@ internal fun PicoEmbeddedAlbumPage(
             }
         }
 
-        // 2. 底部克制操作栏（系统相册入口 + 导入确认按钮）
+        // 3. 底部简洁导入栏（温润沙色分隔 + 陶土暖橙「放入架上 (N)」主按钮）
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(Color(0xFFEDE4D6)),
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(17.dp))
-                    .background(Color(0xFF7D160C).copy(alpha = 0.72f))
-                    .clickable(enabled = !isBatchRunning) {
-                        tactile.haptic(HapticCue.CLICK)
-                        systemPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
-                    }
-                    .padding(horizontal = 14.dp),
-            ) {
-                Text(
-                    text = if (accessState == DarkroomMediaAccessState.PARTIAL_SELECTED) "管理照片" else "系统相册",
-                    color = Color(0xFFFFEFE6),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-
-            val activeBatchProgress = batchImportProgress
-            if (activeBatchProgress != null) {
+            if (isBatchRunning) {
+                val progress = activeBatchProgress!!
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "导入中 ${activeBatchProgress.completedCount}/${activeBatchProgress.totalCount}",
-                        color = Color(0xFFFFEFE6),
-                        fontSize = 12.sp,
+                        text = "正在放入架上 ${progress.completedCount}/${progress.totalCount}",
+                        color = inkPrimary,
+                        fontSize = 12.5.sp,
                         fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.Medium,
                     )
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .height(34.dp)
                             .clip(RoundedCornerShape(17.dp))
-                            .background(Color(0xFF5A0E07))
+                            .background(warmSand)
                             .clickable { onCancelBatchImport() }
                             .padding(horizontal = 14.dp),
                     ) {
                         Text(
                             text = "取消",
-                            color = Color(0xFFFFEFE6),
+                            color = inkPrimary,
                             fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
                         )
                     }
                 }
@@ -449,10 +494,11 @@ internal fun PicoEmbeddedAlbumPage(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .height(36.dp)
+                        .fillMaxWidth()
+                        .height(40.dp)
                         .clip(RoundedCornerShape(18.dp))
                         .background(
-                            if (canImport) Color(0xFFFFF4EC) else Color(0xFF7D160C).copy(alpha = 0.48f),
+                            if (canImport) accentTerracotta else warmSand,
                         )
                         .clickable(enabled = canImport) {
                             tactile.haptic(HapticCue.CLICK)
@@ -467,13 +513,12 @@ internal fun PicoEmbeddedAlbumPage(
                                 selectedUris.clear()
                                 onBatchImportPhotos(selectedPhotos)
                             }
-                        }
-                        .padding(horizontal = 18.dp),
+                        },
                 ) {
                     Text(
-                        text = if (canImport) "导入 ($count)" else "选择照片",
-                        color = if (canImport) Color(0xFF231613) else Color(0xFFFFD8C8).copy(alpha = 0.72f),
-                        fontSize = 12.5.sp,
+                        text = if (canImport) "放入架上 ($count)" else "选择照片",
+                        color = if (canImport) Color(0xFFFFFAF5) else inkMuted,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }

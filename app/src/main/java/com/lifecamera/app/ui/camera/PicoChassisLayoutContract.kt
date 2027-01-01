@@ -58,11 +58,11 @@ object PicoChassisLayoutContract {
     /** 瘦身胶囊 CNC 凹槽默认偏好上界（dp） */
     const val PREFERRED_CONTROL_WELL_MAX_DP: Float = 252f
 
-    /** 常规高度下顶部把手 + 铭牌区预留高度（dp） */
-    const val STANDARD_HEADER_HEIGHT_DP: Float = 50f
+    /** 常规高度下顶部把手 + 相机/相册切换胶囊预留高度（dp） */
+    const val STANDARD_HEADER_HEIGHT_DP: Float = 62f
 
-    /** 紧凑高度下顶部把手 + 铭牌区预留高度（dp） */
-    const val COMPACT_HEADER_HEIGHT_DP: Float = 44f
+    /** 紧凑高度下顶部把手 + 相机/相册切换胶囊预留高度（dp） */
+    const val COMPACT_HEADER_HEIGHT_DP: Float = 54f
 
     /** 常规高度下胶囊 CNC 凹槽高度（dp） */
     const val STANDARD_CONTROL_WELL_HEIGHT_DP: Float = 76f

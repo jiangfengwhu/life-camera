@@ -106,6 +106,8 @@ import com.lifecamera.app.ui.museum.MuseumGalleryScreen
 import com.lifecamera.app.ui.museum.PixelNeedleDevelopChoreographyContract
 import com.lifecamera.app.ui.museum.MuseumResponsiveLayoutContract
 import com.lifecamera.app.ui.museum.MuseumStorageGuardCapsuleHost
+import com.lifecamera.app.ui.museum.PostcardRackContract
+import com.lifecamera.app.ui.museum.PostcardRackSharedState
 import com.lifecamera.app.ui.perf.AppColdStartAndMemoryPressureContract
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.perf.SystemThermalObserver
@@ -436,6 +438,7 @@ fun LifeCameraRoot() {
     var hasRestoredUiSnapshot by remember { mutableStateOf(false) }
     var rootUiState by remember { mutableStateOf(LifeCameraRootState()) }
     var detailEntryDeckIndex by rememberSaveable { mutableIntStateOf(0) }
+    var autoDevelopRecordId by remember { mutableStateOf<String?>(null) }
     val inFrameDevelopAnim = remember { Animatable(1f) }
     var activeDevelopJob by remember { mutableStateOf<Job?>(null) }
     var cameraTransitionJob by remember { mutableStateOf<Job?>(null) }
@@ -780,6 +783,44 @@ fun LifeCameraRoot() {
         }
     }
 
+    fun launchSilentLocationResolve(recordId: String, photoPath: String) {
+        scope.launch(Dispatchers.IO) {
+            val resolved = PhotoStorage.resolvePhotoLocationName(context, photoPath)
+            if (resolved.isBlank()) return@launch
+            withContext(Dispatchers.Main) {
+                val target = store.memories.firstOrNull { it.id == recordId } ?: return@withContext
+                if (target.location.isNotBlank()) return@withContext
+                val updated = target.copy(location = resolved)
+                store = store.copy(
+                    memories = store.memories.map { if (it.id == recordId) updated else it },
+                )
+                scope.launch {
+                    applyPersistedStore(repository.updateMemoryAsync(updated))
+                }
+            }
+        }
+    }
+
+    fun openAutoDevelopInDetail(recordId: String) {
+        if (isAlbumDrawerOpen || rootUiState.isDarkroomOpen) {
+            closeAlbumDrawer()
+        }
+        closeAllCameraForms()
+        // 预先将 3D 旋转架对准新照片所在槽位（第 0 面、首层），清空旧槽位锚点防止跳变
+        PostcardRackSharedState.rackYawDegrees = PostcardRackContract.computeNearestYawForSide(
+            currentYawDegrees = PostcardRackSharedState.rackYawDegrees,
+            targetSideIndex = 0,
+        )
+        PostcardRackSharedState.rackScrollOffsetPx = 0f
+        PostcardRackSharedState.pulledOutSlotRect = null
+        PostcardRackSharedState.pulledOutRecordId = recordId
+
+        autoDevelopRecordId = recordId
+        detailEntryDeckIndex = 0
+        dispatchUiEvent(RootUiEvent.SelectDeckIndex(0))
+        dispatchUiEvent(RootUiEvent.OpenExhibit(recordId))
+    }
+
     fun handlePhotoCaptured(photoFile: File) {
         val nowMillis = System.currentTimeMillis()
         val stampText = cameraSession.formatPhotoStamp(nowMillis)
@@ -795,7 +836,7 @@ fun LifeCameraRoot() {
             focalLengthMm = cameraSession.opticalFocalLengthMm(),
         )
 
-        // 1. 立即挂上首页 3D 照片卡组中心（index 0）并在 Dispatchers.IO 原子双备份落盘，瞬间收起相机回星空主页
+        // 1. 立即挂上首槽（index 0）并在 Dispatchers.IO 原子落盘
         val preferredFrameMaterial = latestCameraPreferences.preferredFrameMaterialName
         val preferredMatThemeKey = ExhibitMatTheme.fromFrameStyleKey(preferredFrameMaterial)?.key.orEmpty()
         val newRecord = MemoryRecord(
@@ -812,15 +853,13 @@ fun LifeCameraRoot() {
         scope.launch {
             applyPersistedStore(repository.addMemoryAsync(newRecord))
         }
-        // 幂等兜底释放快门状态机并统一平滑收起 Pico / Pro / 双摄相机回首页星海画廊
+        // 幂等释放快门状态机，收起相机并直接进入详情页大卡像素针瀑布显影 -> 自动丝滑回架
         cameraSession.finishCapture()
-        closeAllCameraForms()
+        openAutoDevelopInDetail(recordId)
 
-        // 2. 自动聚焦最新展品（index 0）并在主页 3D 画框内直出 2200ms 两幕式 35mm 胶片齿孔体积光显影动效（零弹窗）
-        triggerInFrameDevelop(recordId)
-
-        // 3. 后台非阻塞静默运行端侧 decision 照片评级模型并无感回写
+        // 2. 后台非阻塞静默运行照片评级与 EXIF GPS 地点解析
         launchSilentPhotoRating(recordId, photoFile, meta)
+        launchSilentLocationResolve(recordId, photoFile.absolutePath)
     }
 
     fun launchSilentBatchPhotoRating(items: List<Triple<String, File, CaptureSceneMeta>>) {
@@ -885,13 +924,11 @@ fun LifeCameraRoot() {
                 sourceMediaUri = uri.toString(),
             )
             applyPersistedStore(repository.addMemoryAsync(newRecord))
-            dispatchUiEvent(RootUiEvent.SelectDeckIndex(0))
-            // 同享主页 3D 明信片架原地像素针瀑布显影动效
-            triggerInFrameDevelop(recordId)
             tactile.playDarkroomDrawerLatch(expanded = false)
-            closeAllCameraForms()
+            // 收起相机/相册并进入详情页大卡像素针瀑布显影 -> 自动丝滑回架
+            openAutoDevelopInDetail(recordId)
 
-            // 后台静默触发照片评级（透传真实 EXIF 等效焦段与拍摄时段）
+            // 后台静默触发照片评级与 EXIF GPS 地点解析
             val hour = Calendar.getInstance().apply { timeInMillis = importedMeta.timestampMillis }
                 .get(Calendar.HOUR_OF_DAY)
             launchSilentPhotoRating(
@@ -902,6 +939,7 @@ fun LifeCameraRoot() {
                     focalLengthMm = importedMeta.focalLengthMm,
                 ),
             )
+            launchSilentLocationResolve(recordId, copied.absolutePath)
         }
     }
 
@@ -1012,13 +1050,14 @@ fun LifeCameraRoot() {
                 if (pendingRatings.isNotEmpty()) {
                     launchSilentBatchPhotoRating(pendingRatings.toList())
                 }
+                importedRecords.forEach { rec ->
+                    launchSilentLocationResolve(rec.id, rec.photoPath)
+                }
                 val focusRecord = importedRecords.lastOrNull()
                 if (finishedNormally && focusRecord != null) {
-                    dispatchUiEvent(RootUiEvent.SelectDeckIndex(0))
-                    // 仅对最新导入的一张触发单次平滑展示，避免叠加多次并发显影动画
-                    triggerInFrameDevelop(focusRecord.id)
                     tactile.playDarkroomDrawerLatch(expanded = false)
-                    closeAllCameraForms()
+                    // 批量导入后对最新一张进入详情页大卡像素针瀑布显影 -> 自动丝滑回架
+                    openAutoDevelopInDetail(focusRecord.id)
                 }
             }
         }
@@ -1036,6 +1075,7 @@ fun LifeCameraRoot() {
             fallbackIndex = galleryIndex,
         )
         detailEntryDeckIndex = targetIndex
+        autoDevelopRecordId = null
         dispatchUiEvent(RootUiEvent.SelectDeckIndex(targetIndex))
         val next = dispatchUiEvent(RootUiEvent.OpenExhibit(record.id))
         if (next.stage == RootOverlayStage.EXHIBIT_DETAIL) {
@@ -1410,6 +1450,7 @@ fun LifeCameraRoot() {
                         totalExhibitCount = store.memories.size,
                         frameStyle = frameStyle,
                         tactile = tactile,
+                        autoDevelopAndPutBack = autoDevelopRecordId == selectedRecord.id,
                         tiltXProvider = tiltXProvider,
                         tiltYProvider = tiltYProvider,
                         sharedTransitionScope = this@SharedTransitionLayout,
@@ -1437,6 +1478,9 @@ fun LifeCameraRoot() {
                             switchExhibitInDetail(nextIndex)
                         },
                         onBack = {
+                            if (autoDevelopRecordId == selectedRecord.id) {
+                                autoDevelopRecordId = null
+                            }
                             returnFromExhibitDetail(returningRecordId = selectedRecord.id)
                         },
                         craftRenderBudget = craftRenderBudget,
