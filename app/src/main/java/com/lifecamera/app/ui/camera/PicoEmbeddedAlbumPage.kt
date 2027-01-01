@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -325,20 +326,31 @@ internal fun PicoEmbeddedAlbumPage(
                             .padding(horizontal = 24.dp),
                     ) {
                         Text(
-                            text = "需要相册权限",
-                            color = inkPrimary,
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            text = "PHOTO ARCHIVE",
+                            color = inkMuted.copy(alpha = 0.78f),
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 2.sp,
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "授权后可直接在这里挑选照片放上明信片架",
+                            text = "翻开你的相册",
+                            color = inkPrimary,
+                            fontSize = 19.sp,
+                            fontFamily = LifeFonts.DisplaySerif,
+                            fontWeight = FontWeight.Normal,
+                            letterSpacing = 0.8.sp,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "挑选照片，放上你的明信片架",
                             color = inkMuted,
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
                             textAlign = TextAlign.Center,
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(20.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Box(
                                 contentAlignment = Alignment.Center,

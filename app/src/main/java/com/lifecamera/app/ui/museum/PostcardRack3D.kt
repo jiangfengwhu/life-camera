@@ -1230,27 +1230,27 @@ private fun RackPostcardSlot(
                         )
                     }
 
-                    // 正展面且含语音留声：右下角叠加轻量 14.dp 暖陶土铜圆形微章（零 Canvas），有声明信片一眼可辨
+                    // 正展面且含语音留声：右上角叠加轻量化 11.5.dp 暖炭半透微章，彻底远离底部镀铬挡丝
                     if (!isSideEdge && !record.voiceMemoPath.isNullOrBlank()) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(end = 5.dp, bottom = 5.dp)
-                                .size(14.dp)
+                                .align(Alignment.TopEnd)
+                                .padding(top = 5.dp, end = 5.dp)
+                                .size(11.5.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFFC26442).copy(alpha = 0.92f))
+                                .background(Color(0xFF2B221B).copy(alpha = 0.86f))
                                 .border(
-                                    width = 0.75.dp,
-                                    color = Color(0xFFF6EFE4).copy(alpha = 0.88f),
+                                    width = 0.6.dp,
+                                    color = Color(0xFFF5EDE0).copy(alpha = 0.65f),
                                     shape = CircleShape,
                                 ),
                         ) {
                             Icon(
                                 imageVector = MuseumVectorIcons.MiniVinyl,
                                 contentDescription = null,
-                                tint = Color(0xFFFFFAF2),
-                                modifier = Modifier.size(9.dp),
+                                tint = Color(0xFFF5EDE0),
+                                modifier = Modifier.size(7.dp),
                             )
                         }
                     }

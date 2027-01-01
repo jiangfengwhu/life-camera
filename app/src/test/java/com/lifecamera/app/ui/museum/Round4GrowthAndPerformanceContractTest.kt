@@ -30,8 +30,8 @@ class Round4GrowthAndPerformanceContractTest {
             rackSrc.contains("voiceMemoPath") && rackSrc.contains("MuseumVectorIcons.MiniVinyl"),
         )
         assertTrue(
-            "3D 架体留声角标须采用 14.dp 暖赤陶圆形徽章且零 Canvas",
-            rackSrc.contains("14.dp") && rackSrc.contains("CircleShape"),
+            "3D 架体留声角标须采用 11.5.dp 轻量化圆形微章且零 Canvas",
+            rackSrc.contains("11.5.dp") && rackSrc.contains("CircleShape"),
         )
 
         val detailSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt")
