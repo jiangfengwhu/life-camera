@@ -1067,10 +1067,16 @@ private fun RackPostcardSlot(
         }
         wasPressed = isPressed
     }
+    val isSlotPressed = isPressed && interactive && record != null
     val pressLiftDp by animateFloatAsState(
-        targetValue = if (isPressed && interactive && record != null) -6f else 0f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (isSlotPressed) -6f else 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
         label = "rackSlotPressLift",
+    )
+    val pressScale by animateFloatAsState(
+        targetValue = if (isSlotPressed) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+        label = "rackSlotPressScale",
     )
     var slotBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
 
@@ -1174,6 +1180,8 @@ private fun RackPostcardSlot(
                         }
                         .graphicsLayer {
                             translationY = pressLiftDp.dp.toPx()
+                            scaleX = pressScale
+                            scaleY = pressScale
                         }
                         .shadow(
                             elevation = if (isSideEdge) 4.dp else 6.dp,

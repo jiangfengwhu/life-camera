@@ -102,6 +102,8 @@ import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.perf.ThermalAndBatteryCraftContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -117,12 +119,20 @@ internal fun PostcardRackEditorialHeader(
     statusCapsuleA11y: String = statusCapsuleText,
     statusCapsuleTrailingIcon: ImageVector? = null,
     statusCapsuleClickEnabled: Boolean = true,
+    tactile: TactileEngine? = null,
     trailingAction: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val capsuleShape = RoundedCornerShape(14.dp)
     val capsuleInteractionSource = remember { MutableInteractionSource() }
     val isCapsulePressed by capsuleInteractionSource.collectIsPressedAsState()
+    var wasCapsulePressed by remember { mutableStateOf(false) }
+    LaunchedEffect(isCapsulePressed) {
+        if (isCapsulePressed && !wasCapsulePressed && onStatusCapsuleClick != null && statusCapsuleClickEnabled) {
+            tactile?.haptic(HapticCue.TICK)
+        }
+        wasCapsulePressed = isCapsulePressed
+    }
     val capsulePressScale by animateFloatAsState(
         targetValue = if (onStatusCapsuleClick != null && statusCapsuleClickEnabled && isCapsulePressed) 0.94f else 1f,
         animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
@@ -535,174 +545,203 @@ fun MuseumGalleryScreen(
                 val degPerPx = 0.42f / densityPxPerDp
                 val maxOverscrollPx = 56f * densityPxPerDp
 
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
-                    // 手指按下瞬间双轴同步截停书架水平旋转与纵向惯性滚动，实现指落即停并消除手势接管竞争
-                    scope.launch {
-                        rackYawAnim.stop()
-                        rackScrollAnim.stop()
+                coroutineScope {
+                    // 单一常驻 CONFLATED 最新值协调器：高频 90Hz/120Hz 拖动零短命协程堆积
+                    val yawSnapChannel = Channel<Float>(Channel.CONFLATED)
+                    val scrollSnapChannel = Channel<Pair<Float, Float>>(Channel.CONFLATED)
+                    val yawSnapJob = launch {
+                        for (yaw in yawSnapChannel) {
+                            rackYawAnim.snapTo(yaw)
+                        }
                     }
-                    val viewportH = size.height.toFloat().coerceAtLeast(1f)
-                    val touchZone = PostcardRackGestureContract.resolveTouchZone(down.position.y / viewportH)
-
-                    // 单次触摸会话起点快照：严格在 ACTION_DOWN 瞬间判定是否已处于顶/底边与触顶 220ms 冷却锁
-                    val downCanScroll = latestCanScrollVertically
-                    val downMaxScroll = latestMaxScrollPx
-                    val startedAtTop = rackScrollAnim.value <= PostcardRackGestureContract.EDGE_EPSILON_PX
-                    val startedAtBottom = !downCanScroll ||
-                        rackScrollAnim.value >= (downMaxScroll - PostcardRackGestureContract.EDGE_EPSILON_PX).coerceAtLeast(0f)
-                    val topEdgeCooldownActive = PostcardRackGestureContract.isTopEdgeCooldownActive(
-                        nowUptimeMs = down.uptimeMillis,
-                        lastTopEdgeReleaseUptimeMs = lastTopEdgeReleaseUptimeMs,
-                    )
-
-                    var activeRoute = RackGestureRoute.UNDECIDED
-                    var totalDxPx = 0f
-                    var totalDyPx = 0f
-                    var hitTopEdgeDuringScroll = false
-                    val velocityTracker = VelocityTracker()
-                    velocityTracker.addPosition(down.uptimeMillis, down.position)
-
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            val vel = velocityTracker.calculateVelocity()
-                            when (activeRoute) {
-                                RackGestureRoute.PULL_DOWN_ALBUM -> Unit
-                                RackGestureRoute.PULL_UP_CAMERA -> latestOnPullUpDragEnd(vel.y)
-                                RackGestureRoute.RACK_ROTATE_HORIZONTAL -> {
-                                    // 360° 铬钢轴承惯性滑行 + 90° 磁吸棘轮落位（允许大力横甩自然滑过 1~2 个展面）
-                                    val velDegPerSec = (-vel.x * degPerPx).coerceIn(
-                                        -PostcardRackContract.FLING_MAX_VEL_DEG_PER_SEC,
-                                        PostcardRackContract.FLING_MAX_VEL_DEG_PER_SEC,
-                                    )
-                                    val snapTarget = PostcardRackContract.computeSnapTargetYawDegrees(
-                                        currentYawDegrees = rackYawAnim.value,
-                                        velocityDegPerSec = velDegPerSec,
-                                    )
-                                    scope.launch {
-                                        rackYawAnim.animateTo(
-                                            targetValue = snapTarget,
-                                            initialVelocity = velDegPerSec,
-                                            animationSpec = spring(
-                                                dampingRatio = 0.76f,
-                                                stiffness = 175f,
-                                            ),
-                                        )
-                                    }
-                                }
-                                RackGestureRoute.RACK_SCROLL_VERTICAL -> {
-                                    val maxScroll = latestMaxScrollPx
-                                    // 若本次滚动触及顶部（或松手时位于顶部），立即启动 220ms 冷却锁防止下一指误拉相册
-                                    if (hitTopEdgeDuringScroll || rackScrollAnim.value <= PostcardRackGestureContract.EDGE_EPSILON_PX) {
-                                        lastTopEdgeReleaseUptimeMs = change.uptimeMillis
-                                    }
-                                    if (rackOverscrollAnim.value != 0f) {
-                                        scope.launch {
-                                            rackOverscrollAnim.animateTo(
-                                                targetValue = 0f,
-                                                animationSpec = spring(
-                                                    dampingRatio = 0.72f,
-                                                    stiffness = 320f,
-                                                ),
-                                            )
-                                            isRackScrolling = false
-                                        }
-                                    } else if (maxScroll > 0f) {
-                                        scope.launch {
-                                            rackScrollAnim.updateBounds(lowerBound = 0f, upperBound = maxScroll)
-                                            rackScrollAnim.animateDecay(
-                                                initialVelocity = -vel.y,
-                                                animationSpec = exponentialDecay(frictionMultiplier = 1.6f),
-                                            )
-                                            if (rackScrollAnim.value <= PostcardRackGestureContract.EDGE_EPSILON_PX) {
-                                                lastTopEdgeReleaseUptimeMs = SystemClock.uptimeMillis()
-                                            }
-                                            isRackScrolling = false
-                                        }
-                                    } else {
-                                        isRackScrolling = false
-                                    }
-                                }
-                                RackGestureRoute.UNDECIDED -> Unit
+                    val scrollSnapJob = launch {
+                        for ((scroll, overscroll) in scrollSnapChannel) {
+                            if (rackOverscrollAnim.value != overscroll) {
+                                rackOverscrollAnim.snapTo(overscroll)
                             }
-                            break
+                            rackScrollAnim.snapTo(scroll)
                         }
+                    }
+                    try {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+                            // 手指按下瞬间双轴同步截停书架水平旋转与纵向惯性滚动，实现指落即停并消除手势接管竞争
+                            scope.launch {
+                                rackYawAnim.stop()
+                                rackScrollAnim.stop()
+                            }
+                            yawSnapChannel.tryReceive()
+                            scrollSnapChannel.tryReceive()
+                            val viewportH = size.height.toFloat().coerceAtLeast(1f)
+                            val touchZone = PostcardRackGestureContract.resolveTouchZone(down.position.y / viewportH)
 
-                        val dx = change.position.x - change.previousPosition.x
-                        val dy = change.position.y - change.previousPosition.y
-                        totalDxPx += dx
-                        totalDyPx += dy
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-
-                        val canScroll = latestCanScrollVertically
-                        val maxScroll = latestMaxScrollPx
-                        val isAtTop = rackScrollAnim.value <= PostcardRackGestureContract.EDGE_EPSILON_PX
-                        val isAtBottom = !canScroll ||
-                            rackScrollAnim.value >= (maxScroll - PostcardRackGestureContract.EDGE_EPSILON_PX).coerceAtLeast(0f)
-
-                        if (activeRoute == RackGestureRoute.UNDECIDED) {
-                            activeRoute = PostcardRackGestureContract.resolveGestureRoute(
-                                zone = touchZone,
-                                totalDxDp = totalDxPx / densityPxPerDp,
-                                totalDyDp = totalDyPx / densityPxPerDp,
-                                canScrollVertically = canScroll,
-                                isAtTopEdge = isAtTop,
-                                isAtBottomEdge = isAtBottom,
-                                startedAtTopEdge = startedAtTop,
-                                startedAtBottomEdge = startedAtBottom,
-                                topEdgeCooldownActive = topEdgeCooldownActive,
+                            // 单次触摸会话起点快照：严格在 ACTION_DOWN 瞬间判定是否已处于顶/底边与触顶 220ms 冷却锁
+                            val downCanScroll = latestCanScrollVertically
+                            val downMaxScroll = latestMaxScrollPx
+                            val startedAtTop = rackScrollAnim.value <= PostcardRackGestureContract.EDGE_EPSILON_PX
+                            val startedAtBottom = !downCanScroll ||
+                                rackScrollAnim.value >= (downMaxScroll - PostcardRackGestureContract.EDGE_EPSILON_PX).coerceAtLeast(0f)
+                            val topEdgeCooldownActive = PostcardRackGestureContract.isTopEdgeCooldownActive(
+                                nowUptimeMs = down.uptimeMillis,
+                                lastTopEdgeReleaseUptimeMs = lastTopEdgeReleaseUptimeMs,
                             )
-                        }
 
-                        when (activeRoute) {
-                            RackGestureRoute.PULL_DOWN_ALBUM -> Unit
-                            RackGestureRoute.PULL_UP_CAMERA -> {
-                                change.consume()
-                                latestOnPullUpDragDelta(dy)
-                            }
-                            RackGestureRoute.RACK_ROTATE_HORIZONTAL -> {
-                                change.consume()
-                                val nextYaw = rackYawAnim.value - dx * degPerPx
-                                scope.launch { rackYawAnim.snapTo(nextYaw) }
-                            }
-                            RackGestureRoute.RACK_SCROLL_VERTICAL -> {
-                                change.consume()
-                                isRackScrolling = true
-                                val currentOverscroll = rackOverscrollAnim.value
-                                val rawNext = rackScrollAnim.value - dy
-                                if ((rawNext < 0f && dy > 0f) || (currentOverscroll > 0f && dy > 0f)) {
-                                    // 严禁在同一手指内泄漏给顶部相册抽屉：剩余位移转为轻柔顶部橡皮筋弹性过冲（0.22f）
-                                    hitTopEdgeDuringScroll = true
-                                    val nextOverscroll = (
-                                        currentOverscroll + PostcardRackGestureContract.computeRubberBandOverscrollDelta(dy)
-                                    ).coerceIn(0f, maxOverscrollPx)
-                                    scope.launch {
-                                        rackScrollAnim.snapTo(0f)
-                                        rackOverscrollAnim.snapTo(nextOverscroll)
-                                    }
-                                } else if ((rawNext > maxScroll && dy < 0f) || (currentOverscroll < 0f && dy < 0f)) {
-                                    // 严禁在同一手指内泄漏给底部相机：剩余位移转为轻柔底部橡皮筋弹性过冲（0.22f）
-                                    val nextOverscroll = (
-                                        currentOverscroll + PostcardRackGestureContract.computeRubberBandOverscrollDelta(dy)
-                                    ).coerceIn(-maxOverscrollPx, 0f)
-                                    scope.launch {
-                                        rackScrollAnim.snapTo(maxScroll)
-                                        rackOverscrollAnim.snapTo(nextOverscroll)
-                                    }
-                                } else {
-                                    val clamped = rawNext.coerceIn(0f, maxScroll)
-                                    scope.launch {
-                                        if (rackOverscrollAnim.value != 0f) {
-                                            rackOverscrollAnim.snapTo(0f)
+                            var activeRoute = RackGestureRoute.UNDECIDED
+                            var totalDxPx = 0f
+                            var totalDyPx = 0f
+                            var dragYaw = rackYawAnim.value
+                            var dragScroll = rackScrollAnim.value
+                            var dragOverscroll = rackOverscrollAnim.value
+                            var hitTopEdgeDuringScroll = false
+                            val velocityTracker = VelocityTracker()
+                            velocityTracker.addPosition(down.uptimeMillis, down.position)
+
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    yawSnapChannel.tryReceive()
+                                    scrollSnapChannel.tryReceive()
+                                    val vel = velocityTracker.calculateVelocity()
+                                    when (activeRoute) {
+                                        RackGestureRoute.PULL_DOWN_ALBUM -> Unit
+                                        RackGestureRoute.PULL_UP_CAMERA -> latestOnPullUpDragEnd(vel.y)
+                                        RackGestureRoute.RACK_ROTATE_HORIZONTAL -> {
+                                            // 360° 铬钢轴承惯性滑行 + 90° 磁吸棘轮落位（允许大力横甩自然滑过 1~2 个展面）
+                                            val velDegPerSec = (-vel.x * degPerPx).coerceIn(
+                                                -PostcardRackContract.FLING_MAX_VEL_DEG_PER_SEC,
+                                                PostcardRackContract.FLING_MAX_VEL_DEG_PER_SEC,
+                                            )
+                                            val snapTarget = PostcardRackContract.computeSnapTargetYawDegrees(
+                                                currentYawDegrees = dragYaw,
+                                                velocityDegPerSec = velDegPerSec,
+                                            )
+                                            scope.launch {
+                                                rackYawAnim.animateTo(
+                                                    targetValue = snapTarget,
+                                                    initialVelocity = velDegPerSec,
+                                                    animationSpec = spring(
+                                                        dampingRatio = 0.76f,
+                                                        stiffness = 175f,
+                                                    ),
+                                                )
+                                            }
                                         }
-                                        rackScrollAnim.snapTo(clamped)
+                                        RackGestureRoute.RACK_SCROLL_VERTICAL -> {
+                                            val maxScroll = latestMaxScrollPx
+                                            // 若本次滚动触及顶部（或松手时位于顶部），立即启动 220ms 冷却锁防止下一指误拉相册
+                                            if (hitTopEdgeDuringScroll || dragScroll <= PostcardRackGestureContract.EDGE_EPSILON_PX) {
+                                                lastTopEdgeReleaseUptimeMs = change.uptimeMillis
+                                            }
+                                            if (dragOverscroll != 0f) {
+                                                scope.launch {
+                                                    rackOverscrollAnim.animateTo(
+                                                        targetValue = 0f,
+                                                        animationSpec = spring(
+                                                            dampingRatio = 0.72f,
+                                                            stiffness = 320f,
+                                                        ),
+                                                    )
+                                                    isRackScrolling = false
+                                                }
+                                            } else if (maxScroll > 0f) {
+                                                scope.launch {
+                                                    rackScrollAnim.updateBounds(lowerBound = 0f, upperBound = maxScroll)
+                                                    rackScrollAnim.animateDecay(
+                                                        initialVelocity = -vel.y,
+                                                        animationSpec = exponentialDecay(frictionMultiplier = 1.6f),
+                                                    )
+                                                    if (rackScrollAnim.value <= PostcardRackGestureContract.EDGE_EPSILON_PX) {
+                                                        lastTopEdgeReleaseUptimeMs = SystemClock.uptimeMillis()
+                                                    }
+                                                    isRackScrolling = false
+                                                }
+                                            } else {
+                                                isRackScrolling = false
+                                            }
+                                        }
+                                        RackGestureRoute.UNDECIDED -> Unit
+                                    }
+                                    break
+                                }
+
+                                val dx = change.position.x - change.previousPosition.x
+                                val dy = change.position.y - change.previousPosition.y
+                                totalDxPx += dx
+                                totalDyPx += dy
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+
+                                val canScroll = latestCanScrollVertically
+                                val maxScroll = latestMaxScrollPx
+                                val isAtTop = dragScroll <= PostcardRackGestureContract.EDGE_EPSILON_PX
+                                val isAtBottom = !canScroll ||
+                                    dragScroll >= (maxScroll - PostcardRackGestureContract.EDGE_EPSILON_PX).coerceAtLeast(0f)
+
+                                if (activeRoute == RackGestureRoute.UNDECIDED) {
+                                    activeRoute = PostcardRackGestureContract.resolveGestureRoute(
+                                        zone = touchZone,
+                                        totalDxDp = totalDxPx / densityPxPerDp,
+                                        totalDyDp = totalDyPx / densityPxPerDp,
+                                        canScrollVertically = canScroll,
+                                        isAtTopEdge = isAtTop,
+                                        isAtBottomEdge = isAtBottom,
+                                        startedAtTopEdge = startedAtTop,
+                                        startedAtBottomEdge = startedAtBottom,
+                                        topEdgeCooldownActive = topEdgeCooldownActive,
+                                    )
+                                    if (activeRoute == RackGestureRoute.RACK_ROTATE_HORIZONTAL) {
+                                        dragYaw = rackYawAnim.value
+                                    } else if (activeRoute == RackGestureRoute.RACK_SCROLL_VERTICAL) {
+                                        dragScroll = rackScrollAnim.value
+                                        dragOverscroll = rackOverscrollAnim.value
                                     }
                                 }
+
+                                when (activeRoute) {
+                                    RackGestureRoute.PULL_DOWN_ALBUM -> Unit
+                                    RackGestureRoute.PULL_UP_CAMERA -> {
+                                        change.consume()
+                                        latestOnPullUpDragDelta(dy)
+                                    }
+                                    RackGestureRoute.RACK_ROTATE_HORIZONTAL -> {
+                                        change.consume()
+                                        dragYaw -= dx * degPerPx
+                                        yawSnapChannel.trySend(dragYaw)
+                                    }
+                                    RackGestureRoute.RACK_SCROLL_VERTICAL -> {
+                                        change.consume()
+                                        isRackScrolling = true
+                                        val rawNext = dragScroll - dy
+                                        if ((rawNext < 0f && dy > 0f) || (dragOverscroll > 0f && dy > 0f)) {
+                                            // 严禁在同一手指内泄漏给顶部相册抽屉：剩余位移转为轻柔顶部橡皮筋弹性过冲（0.22f）
+                                            hitTopEdgeDuringScroll = true
+                                            dragScroll = 0f
+                                            dragOverscroll = (
+                                                dragOverscroll + PostcardRackGestureContract.computeRubberBandOverscrollDelta(dy)
+                                            ).coerceIn(0f, maxOverscrollPx)
+                                            scrollSnapChannel.trySend(dragScroll to dragOverscroll)
+                                        } else if ((rawNext > maxScroll && dy < 0f) || (dragOverscroll < 0f && dy < 0f)) {
+                                            // 严禁在同一手指内泄漏给底部相机：剩余位移转为轻柔底部橡皮筋弹性过冲（0.22f）
+                                            dragScroll = maxScroll
+                                            dragOverscroll = (
+                                                dragOverscroll + PostcardRackGestureContract.computeRubberBandOverscrollDelta(dy)
+                                            ).coerceIn(-maxOverscrollPx, 0f)
+                                            scrollSnapChannel.trySend(dragScroll to dragOverscroll)
+                                        } else {
+                                            dragScroll = rawNext.coerceIn(0f, maxScroll)
+                                            dragOverscroll = 0f
+                                            scrollSnapChannel.trySend(dragScroll to dragOverscroll)
+                                        }
+                                    }
+                                    RackGestureRoute.UNDECIDED -> Unit
+                                }
                             }
-                            RackGestureRoute.UNDECIDED -> Unit
                         }
+                    } finally {
+                        yawSnapJob.cancel()
+                        scrollSnapJob.cancel()
+                        yawSnapChannel.close()
+                        scrollSnapChannel.close()
                     }
                 }
             },
@@ -767,6 +806,7 @@ fun MuseumGalleryScreen(
             statusCapsuleText = statusCapsuleText,
             statusBarTopDp = statusBarTopDp,
             statusCapsuleA11y = "$statusCapsuleText，轻触旋转至下一面",
+            tactile = tactile,
             onStatusCapsuleClick = {
                 tactile.haptic(HapticCue.TICK)
                 val nextSide = (frontSideIndex + 1) % PostcardRackContract.SIDES

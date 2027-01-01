@@ -7,9 +7,11 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -299,13 +301,35 @@ internal fun PicoEmbeddedAlbumPage(
                 letterSpacing = 0.6.sp,
             )
 
+            val moreAlbumInteractionSource = remember { MutableInteractionSource() }
+            val isMoreAlbumPressed by moreAlbumInteractionSource.collectIsPressedAsState()
+            var wasMoreAlbumPressed by remember { mutableStateOf(false) }
+            LaunchedEffect(isMoreAlbumPressed) {
+                if (isMoreAlbumPressed && !wasMoreAlbumPressed && !isBatchRunning) {
+                    tactile.haptic(HapticCue.TICK)
+                }
+                wasMoreAlbumPressed = isMoreAlbumPressed
+            }
+            val moreAlbumPressScale by animateFloatAsState(
+                targetValue = if (isMoreAlbumPressed && !isBatchRunning) 0.95f else 1f,
+                animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
+                label = "albumMoreCapsulePressScale",
+            )
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .graphicsLayer {
+                        scaleX = moreAlbumPressScale
+                        scaleY = moreAlbumPressScale
+                    }
                     .height(28.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(warmSand)
-                    .clickable(enabled = !isBatchRunning) {
+                    .clickable(
+                        interactionSource = moreAlbumInteractionSource,
+                        indication = null,
+                        enabled = !isBatchRunning,
+                    ) {
                         tactile.haptic(HapticCue.CLICK)
                         systemPickerLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -460,6 +484,7 @@ internal fun PicoEmbeddedAlbumPage(
                         items(
                             items = photos,
                             key = { it.contentUri },
+                            contentType = { "album_photo_tile" },
                         ) { photo ->
                             val selectedIndex = selectedUris.indexOf(photo.contentUri)
                             val isSelected = selectedIndex >= 0
@@ -480,14 +505,20 @@ internal fun PicoEmbeddedAlbumPage(
                                 animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
                                 label = "albumTilePressScale",
                             )
+                            val tileSelectedScale by animateFloatAsState(
+                                targetValue = if (isSelected) 0.965f else 1f,
+                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+                                label = "albumTileSelectedScale",
+                            )
 
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .aspectRatio(1f)
                                     .graphicsLayer {
-                                        scaleX = tilePressScale
-                                        scaleY = tilePressScale
+                                        val combinedScale = tilePressScale * tileSelectedScale
+                                        scaleX = combinedScale
+                                        scaleY = combinedScale
                                     }
                                     .then(
                                         if (!isSelected) {
@@ -661,10 +692,27 @@ internal fun PicoEmbeddedAlbumPage(
                 val canImport = count > 0
                 val ctaInteractionSource = remember { MutableInteractionSource() }
                 val isCtaPressed by ctaInteractionSource.collectIsPressedAsState()
+                var wasCtaPressed by remember { mutableStateOf(false) }
+                LaunchedEffect(isCtaPressed) {
+                    if (isCtaPressed && !wasCtaPressed && canImport) {
+                        tactile.haptic(HapticCue.TICK)
+                    }
+                    wasCtaPressed = isCtaPressed
+                }
                 val ctaPressScale by animateFloatAsState(
                     targetValue = if (isCtaPressed && canImport) 0.95f else 1f,
                     animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
                     label = "albumCtaPressScale",
+                )
+                val ctaBgColor by animateColorAsState(
+                    targetValue = if (canImport) accentTerracotta else warmSand,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "albumCtaBgColor",
+                )
+                val ctaContentColor by animateColorAsState(
+                    targetValue = if (canImport) Color(0xFFFFFAF5) else inkMuted,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "albumCtaContentColor",
                 )
                 Box(
                     contentAlignment = Alignment.Center,
@@ -676,9 +724,7 @@ internal fun PicoEmbeddedAlbumPage(
                             scaleY = ctaPressScale
                         }
                         .clip(RoundedCornerShape(18.dp))
-                        .background(
-                            if (canImport) accentTerracotta else warmSand,
-                        )
+                        .background(ctaBgColor)
                         .clickable(
                             interactionSource = ctaInteractionSource,
                             indication = null,
@@ -700,7 +746,7 @@ internal fun PicoEmbeddedAlbumPage(
                 ) {
                     Text(
                         text = if (canImport) "放入架上 ($count)" else "选择照片",
-                        color = if (canImport) Color(0xFFFFFAF5) else inkMuted,
+                        color = ctaContentColor,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.8.sp,
