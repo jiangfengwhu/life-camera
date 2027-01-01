@@ -771,8 +771,23 @@ object PhotoStorage {
     }
 
     /**
-     * 在 `Dispatchers.IO` 异步根据照片 EXIF GPS 坐标执行反向地理编码，返回简洁中文地名（如 `"武汉 · 武昌"`）。
-     * 无 GPS、无网络、Geocoder 不可用或超时均安全返回空字符串 `""`，绝不阻塞主线程或写入伪造地点。
+     * 纯 Kotlin EXIF 经纬度离线回退格式化：
+     * - 对非法/越界/零点 `(0, 0)` 坐标安全返回空字符串 `""`；
+     * - 对有效经纬度输出极简编辑风坐标文案（如 `"30.58°N · 114.30°E"`，使用 `Locale.US` 保留 2 位小数）。
+     */
+    fun formatExifCoordinatesFallback(latitude: Double, longitude: Double): String {
+        if (!latitude.isFinite() || !longitude.isFinite()) return ""
+        if (latitude < -90.0 || latitude > 90.0 || longitude < -180.0 || longitude > 180.0) return ""
+        if (abs(latitude) < 0.0001 && abs(longitude) < 0.0001) return ""
+        val latDir = if (latitude >= 0.0) "N" else "S"
+        val lngDir = if (longitude >= 0.0) "E" else "W"
+        return String.format(Locale.US, "%.2f°%s · %.2f°%s", abs(latitude), latDir, abs(longitude), lngDir)
+    }
+
+    /**
+     * 在 `Dispatchers.IO` 异步根据照片 EXIF GPS 坐标执行反向地理编码，优先返回简洁中文地名（如 `"武汉 · 武昌"`）。
+     * - 若照片包含有效 EXIF GPS 但 `Geocoder` 不可用、离线、超时或返回空地名，自动回退为 [formatExifCoordinatesFallback]；
+     * - 若照片不含 GPS EXIF，严格返回空字符串 `""`，绝不伪造地点。
      */
     suspend fun resolvePhotoLocationName(
         context: Context,
@@ -782,8 +797,9 @@ object PhotoStorage {
         coroutineContext.ensureActive()
         if (filePath.isBlank()) return@withContext ""
         val coords = extractExifLatLong(File(filePath)) ?: return@withContext ""
-        if (!Geocoder.isPresent()) return@withContext ""
         val (lat, lng) = coords
+        val fallbackCoords = formatExifCoordinatesFallback(lat, lng)
+        if (!Geocoder.isPresent()) return@withContext fallbackCoords
         val address: Address? = withTimeoutOrNull(timeoutMs) {
             runSuspendCatching {
                 val geocoder = Geocoder(context.applicationContext, Locale.SIMPLIFIED_CHINESE)
@@ -810,13 +826,13 @@ object PhotoStorage {
                 }
             }.getOrNull()
         }
-        if (address == null) return@withContext ""
+        if (address == null) return@withContext fallbackCoords
         formatConciseLocationName(
             adminArea = address.adminArea,
             locality = address.locality,
             subLocality = address.subLocality,
             countryName = address.countryName,
-        )
+        ).ifBlank { fallbackCoords }
     }
 
     /**

@@ -248,6 +248,24 @@ object MuseumVectorIcons {
         }
     }
 
+    /** 标准实心圆角右向播放三角形图标（3D 拟态卡带「播放」物理按键）。 */
+    val PlayTriangle: ImageVector by lazy {
+        thinIcon("MuseumPlayTriangle") {
+            path(
+                fill = InkStroke,
+                pathFillType = PathFillType.NonZero,
+            ) {
+                moveTo(8.2f, 7.0f)
+                quadTo(8.2f, 5.6f, 9.41f, 6.3f)
+                lineTo(18.07f, 11.3f)
+                quadTo(19.28f, 12.0f, 18.07f, 12.7f)
+                lineTo(9.41f, 17.7f)
+                quadTo(8.2f, 18.4f, 8.2f, 17.0f)
+                close()
+            }
+        }
+    }
+
     /** 向下小尖角（选片台相册下拉筛选）。 */
     val ChevronDown: ImageVector by lazy {
         thinIcon("MuseumChevronDown") {
