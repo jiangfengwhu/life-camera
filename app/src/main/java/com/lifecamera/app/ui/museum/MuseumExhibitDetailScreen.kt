@@ -1207,6 +1207,31 @@ fun MuseumExhibitDetailScreen(
                         },
                     ),
             ) {
+                // 3cm 方向性暖棕悬空软影（离线烘焙兜底，随抽卡进度、缩放及 3D 翻面透视联动，不阻挡点击/手势）
+                val shadowRotY = if (flipRotationY > 90f) flipRotationY - 180f else flipRotationY
+                val shadowAlpha = if (isSlotHandedOff) 0f else (p * (1f - flipEdgeShadeAlpha * 0.5f)).coerceIn(0f, 1f)
+                if (shadowAlpha > 0.005f) {
+                    Image(
+                        painter = painterResource(id = R.drawable.pbr_postcard_float_shadow),
+                        contentDescription = null,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationX = animatedTx
+                                translationY = animatedTy
+                                val s = animatedScale * flipRenderState.liftScale
+                                // 阴影画布 256×360 内卡片投影区为 172×250，按对应外扩比对齐卡缘并自然羽化外溢
+                                scaleX = s * 1.48f
+                                scaleY = s * 1.44f
+                                rotationY = shadowRotY
+                                alpha = shadowAlpha
+                                cameraDistance = 16f * density.density
+                                clip = false
+                            },
+                    )
+                }
+
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier

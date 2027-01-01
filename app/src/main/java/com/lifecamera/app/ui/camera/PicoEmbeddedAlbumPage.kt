@@ -46,6 +46,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -487,6 +489,18 @@ internal fun PicoEmbeddedAlbumPage(
                                         scaleX = tilePressScale
                                         scaleY = tilePressScale
                                     }
+                                    .then(
+                                        if (!isSelected) {
+                                            Modifier.shadow(
+                                                elevation = 1.5.dp,
+                                                shape = tileShape,
+                                                ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.16f),
+                                                spotColor = Color(0xFF3E2D1D).copy(alpha = 0.18f),
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
                                     .clip(tileShape)
                                     .background(Color(0xFFEDE5D9))
                                     .then(
@@ -497,7 +511,16 @@ internal fun PicoEmbeddedAlbumPage(
                                                 shape = tileShape,
                                             )
                                         } else {
-                                            Modifier
+                                            Modifier.border(
+                                                width = 0.5.dp,
+                                                brush = Brush.verticalGradient(
+                                                    listOf(
+                                                        Color(0xFFFFFFFF).copy(alpha = 0.45f),
+                                                        Color(0xFF4A3828).copy(alpha = 0.14f),
+                                                    ),
+                                                ),
+                                                shape = tileShape,
+                                            )
                                         },
                                     )
                                     .semantics {
