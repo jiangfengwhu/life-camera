@@ -212,7 +212,7 @@ internal object PutBackHandoffMath {
     const val START_SCALE_MAX: Float = 0.90f
     const val DEFAULT_FALLBACK_START_SCALE: Float = 0.46f
     const val PUT_BACK_ARC_PEAK_LIFT_DP: Float = 14f
-    const val CARD_SHADOW_EXPANDED_DP: Float = 26f
+    const val CARD_SHADOW_EXPANDED_DP: Float = 28f
     const val CARD_SHADOW_SLOT_DP: Float = 2f
 
     fun resolveLatchedOriginRect(
@@ -823,6 +823,14 @@ fun MuseumExhibitDetailScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+            // 极轻暖褐景深压暗层（纯 Box 背景，零 Canvas），增强前景悬空卡片与背景架体层次剥离
+            if (p > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF3A2818).copy(alpha = 0.08f * p)),
+                )
+            }
         }
 
         // 2. 顶部沿用与首页完全相同的「像诉明信片架」衬线抬头 + 右侧一键分享圆钮与暖棉纸「更多」菜单
@@ -1418,7 +1426,7 @@ private fun PostcardRackFrontCard(
     developTimeSeconds: Float = 0f,
     borderPaddingDp: Dp = 10.dp,
     cardCornerDp: Dp = 1.dp,
-    cardShadowElevationDp: Dp = 26.dp,
+    cardShadowElevationDp: Dp = 28.dp,
     onStrokeCommitted: (com.lifecamera.app.ui.journal.PaperStroke) -> Unit,
     onTapVoiceCapsule: () -> Unit = {},
     onTapToFlip: () -> Unit,
@@ -1443,8 +1451,8 @@ private fun PostcardRackFrontCard(
             .shadow(
                 elevation = cardShadowElevationDp,
                 shape = cardShape,
-                ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.36f),
-                spotColor = Color(0xFF2B1F14).copy(alpha = 0.48f),
+                ambientColor = Color(0xFF3B2816).copy(alpha = 0.42f),
+                spotColor = Color(0xFF24170B).copy(alpha = 0.56f),
             )
             .clip(cardShape)
             .background(Color(0xFFEAE1CE))
