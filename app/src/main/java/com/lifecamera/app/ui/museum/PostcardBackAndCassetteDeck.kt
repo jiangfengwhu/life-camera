@@ -1154,7 +1154,7 @@ internal fun PostcardRackVintageBackCard(
     onToggleBackEditing: () -> Unit,
     cassettePhase: CassetteDeckPhase,
     reelAngleDegProvider: () -> Float = { 0f },
-    vuBars: List<Float>,
+    vuLevelProvider: (Int) -> Float = { 0.14f },
     elapsedMs: Long,
     totalDurationMs: Long,
     hasVoiceMemo: Boolean,
@@ -1602,7 +1602,7 @@ internal fun PostcardRackVintageBackCard(
             PostcardCassetteTapeDeck(
                 cassettePhase = cassettePhase,
                 reelAngleDegProvider = reelAngleDegProvider,
-                vuBars = vuBars,
+                vuLevelProvider = vuLevelProvider,
                 elapsedMs = elapsedMs,
                 totalDurationMs = totalDurationMs,
                 hasVoiceMemo = hasVoiceMemo,
@@ -1626,7 +1626,7 @@ internal fun PostcardRackVintageBackCard(
 private fun PostcardCassetteTapeDeck(
     cassettePhase: CassetteDeckPhase,
     reelAngleDegProvider: () -> Float = { 0f },
-    vuBars: List<Float>,
+    vuLevelProvider: (Int) -> Float = { 0.14f },
     elapsedMs: Long,
     totalDurationMs: Long,
     hasVoiceMemo: Boolean,
@@ -1738,22 +1738,16 @@ private fun PostcardCassetteTapeDeck(
                         .height(vuHeight),
                 ) {
                     for (barIndex in 0 until 5) {
-                        val rawSample = if (vuBars.isNotEmpty()) {
-                            val idx = (barIndex * vuBars.size / 5).coerceIn(0, vuBars.lastIndex)
-                            vuBars[idx].takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0.2f
-                        } else {
-                            0.25f
-                        }
-                        val targetHeightFrac = (0.20f + rawSample * 0.80f).coerceIn(0.20f, 1.0f)
-                        val animatedHeightFrac by animateFloatAsState(
-                            targetValue = targetHeightFrac,
-                            animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
-                            label = "cassette_window_vu_$barIndex",
-                        )
+                        val sampleIndex = (barIndex * 14 / 5).coerceIn(0, 13)
                         Box(
                             modifier = Modifier
                                 .width(2.2.dp)
-                                .fillMaxHeight(animatedHeightFrac)
+                                .fillMaxHeight()
+                                .graphicsLayer {
+                                    val rawSample = vuLevelProvider(sampleIndex)
+                                    scaleY = (if (rawSample.isFinite()) rawSample else 0.14f).coerceIn(0.10f, 1f)
+                                    transformOrigin = TransformOrigin(0.5f, 1f)
+                                }
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(vuBarColor),
                         )

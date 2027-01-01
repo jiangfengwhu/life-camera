@@ -107,6 +107,7 @@ import com.lifecamera.app.ui.perf.CraftRenderBudget
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.perf.ThermalAndBatteryCraftContract
 import com.lifecamera.app.ui.theme.LifeFonts
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -635,6 +636,8 @@ fun MuseumGalleryScreen(
                     // 单一常驻 CONFLATED 最新值协调器：高频 90Hz/120Hz 拖动零短命协程堆积
                     val yawSnapChannel = Channel<Float>(Channel.CONFLATED)
                     val scrollSnapChannel = Channel<Pair<Float, Float>>(Channel.CONFLATED)
+                    var yawFlingJob: Job? = null
+                    var scrollFlingJob: Job? = null
                     val yawSnapJob = launch {
                         for (yaw in yawSnapChannel) {
                             rackYawAnim.snapTo(yaw)
@@ -651,13 +654,9 @@ fun MuseumGalleryScreen(
                     try {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
-                            // 手指按下瞬间双轴同步截停书架水平旋转与纵向惯性滚动，实现指落即停并消除手势接管竞争
-                            scope.launch {
-                                rackYawAnim.stop()
-                                rackScrollAnim.stop()
-                            }
-                            yawSnapChannel.tryReceive()
-                            scrollSnapChannel.tryReceive()
+                            yawFlingJob?.cancel(); scrollFlingJob?.cancel()
+                            yawSnapChannel.tryReceive(); scrollSnapChannel.tryReceive()
+                            scope.launch { rackYawAnim.stop(); rackScrollAnim.stop() }
                             val viewportH = size.height.toFloat().coerceAtLeast(1f)
                             val touchZone = PostcardRackGestureContract.resolveTouchZone(down.position.y / viewportH)
 
@@ -702,7 +701,8 @@ fun MuseumGalleryScreen(
                                                 currentYawDegrees = dragYaw,
                                                 velocityDegPerSec = velDegPerSec,
                                             )
-                                            scope.launch {
+                                            yawFlingJob?.cancel()
+                                            yawFlingJob = scope.launch {
                                                 rackYawAnim.animateTo(
                                                     targetValue = snapTarget,
                                                     initialVelocity = velDegPerSec,
@@ -720,7 +720,8 @@ fun MuseumGalleryScreen(
                                                 lastTopEdgeReleaseUptimeMs = change.uptimeMillis
                                             }
                                             if (dragOverscroll != 0f) {
-                                                scope.launch {
+                                                scrollFlingJob?.cancel()
+                                                scrollFlingJob = scope.launch {
                                                     rackOverscrollAnim.animateTo(
                                                         targetValue = 0f,
                                                         animationSpec = spring(
@@ -731,7 +732,8 @@ fun MuseumGalleryScreen(
                                                     isRackScrolling = false
                                                 }
                                             } else if (maxScroll > 0f) {
-                                                scope.launch {
+                                                scrollFlingJob?.cancel()
+                                                scrollFlingJob = scope.launch {
                                                     rackScrollAnim.updateBounds(lowerBound = 0f, upperBound = maxScroll)
                                                     rackScrollAnim.animateDecay(
                                                         initialVelocity = -vel.y,
@@ -824,6 +826,8 @@ fun MuseumGalleryScreen(
                             }
                         }
                     } finally {
+                        yawFlingJob?.cancel()
+                        scrollFlingJob?.cancel()
                         yawSnapJob.cancel()
                         scrollSnapJob.cancel()
                         yawSnapChannel.close()

@@ -152,6 +152,8 @@ import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -210,8 +212,10 @@ fun DualFormCameraHost(
     val latestOnPhotoCaptured by rememberUpdatedState(onPhotoCaptured)
     // Pico Cam 内置两页水平滑动进度：0f = 相机，1f = 相册（收起或进入 Pro 全屏时自动复位至相机页）
     val picoPageAnim = remember { Animatable(0f) }
+    var pageFlingJob by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(cameraMode) {
         if (cameraMode == CameraFormMode.CLOSED || cameraMode == CameraFormMode.PRO_FULLSCREEN) {
+            pageFlingJob?.cancel()
             if (picoPageAnim.value != 0f) {
                 picoPageAnim.snapTo(0f)
             }
@@ -1386,11 +1390,23 @@ fun DualFormCameraHost(
                 .pointerInput(isPicoInteractive, picoBodyHeightPx, density) {
                     if (!isPicoInteractive) return@pointerInput
                     val touchSlop = viewConfiguration.touchSlop
-                    awaitEachGesture {
-                        val down = awaitFirstDown(
-                            requireUnconsumed = false,
-                            pass = PointerEventPass.Initial,
-                        )
+                    coroutineScope {
+                        // 单一常驻 CONFLATED 最新值协调器：120Hz 相机 ↔ 相册横滑零协程堆积、零回弹打架
+                        val pageSnapChannel = Channel<Float>(Channel.CONFLATED)
+                        val pageSnapJob = launch {
+                            for (page in pageSnapChannel) {
+                                picoPageAnim.snapTo(page)
+                            }
+                        }
+                        try {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial,
+                                )
+                                // 手指按下瞬间显式取消惯性切页协程并排空通道，消除与新拖拽的竞态
+                                pageFlingJob?.cancel()
+                                pageSnapChannel.tryReceive()
                         // 同框 PiP 拖拽期间让位于副窗自由拖拽手势，避免误触发 Pico 下滑收起
                         if (session.dualCameraEnabled &&
                             !session.dualLayoutShape.isSplit &&
@@ -1436,6 +1452,7 @@ fun DualFormCameraHost(
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) {
                                 if (horizontalDragging) {
+                                    pageSnapChannel.tryReceive()
                                     val vx = velocityTracker.calculateVelocity().x
                                     val curPage = picoPageAnim.value
                                     val targetPage = when {
@@ -1448,7 +1465,8 @@ fun DualFormCameraHost(
                                         tactile.haptic(HapticCue.TICK)
                                     }
                                     val initialPageVel = (-vx / screenWPx.coerceAtLeast(1f)).coerceIn(-6f, 6f)
-                                    scope.launch {
+                                    pageFlingJob?.cancel()
+                                    pageFlingJob = scope.launch {
                                         picoPageAnim.animateTo(
                                             targetValue = targetPage,
                                             initialVelocity = initialPageVel,
@@ -1535,6 +1553,8 @@ fun DualFormCameraHost(
                                     abs(totalDx) > abs(totalDy) * 1.15f
                                 ) {
                                     horizontalDragging = true
+                                    pageFlingJob?.cancel()
+                                    pageSnapChannel.tryReceive()
                                     change.consume()
                                 } else if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx)) {
                                     // 在相册页内纵向滑动优先交给相册网格滚动；仅点击机身外上方区域允许下滑收起
@@ -1556,7 +1576,7 @@ fun DualFormCameraHost(
                                     rawPage > 1f -> (1f + (rawPage - 1f) * 0.18f).coerceAtMost(1.10f)
                                     else -> rawPage
                                 }
-                                scope.launch { picoPageAnim.snapTo(nextPage) }
+                                pageSnapChannel.trySend(nextPage)
                                 continue
                             }
 
@@ -1614,6 +1634,11 @@ fun DualFormCameraHost(
                                     }
                                 }
                             }
+                        }
+                            }
+                        } finally {
+                            pageSnapJob.cancel()
+                            pageSnapChannel.close()
                         }
                     }
                 }
@@ -1928,7 +1953,8 @@ fun DualFormCameraHost(
                                     onClick = {
                                         if (!isCameraSelected) {
                                             tactile.haptic(HapticCue.TICK)
-                                            scope.launch {
+                                            pageFlingJob?.cancel()
+                                            pageFlingJob = scope.launch {
                                                 picoPageAnim.animateTo(
                                                     0f,
                                                     spring(dampingRatio = 0.82f, stiffness = 340f),
@@ -1958,7 +1984,8 @@ fun DualFormCameraHost(
                                     onClick = {
                                         if (isCameraSelected) {
                                             tactile.haptic(HapticCue.TICK)
-                                            scope.launch {
+                                            pageFlingJob?.cancel()
+                                            pageFlingJob = scope.launch {
                                                 picoPageAnim.animateTo(
                                                     1f,
                                                     spring(dampingRatio = 0.82f, stiffness = 340f),
