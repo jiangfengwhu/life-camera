@@ -979,8 +979,9 @@ fun MuseumGalleryScreen(
                         spotColor = Color(0xFF3E2D1D).copy(alpha = 0.16f),
                     )
                     .clip(flipGuideShape)
-                    .background(Color(0xFFF4ECE0).copy(alpha = 0.78f))
+                    .background(Color(0xFFF4ECE0).copy(alpha = 0.72f))
                     .border(0.75.dp, Color(0xFFD6C7B2), flipGuideShape)
+                    .border(0.5.dp, Color(0xFFFFFDF9).copy(alpha = 0.50f), flipGuideShape)
                     .padding(horizontal = 14.dp, vertical = 6.dp)
                     .zIndex(16f),
             ) {

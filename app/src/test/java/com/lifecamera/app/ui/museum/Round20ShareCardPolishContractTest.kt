@@ -120,7 +120,7 @@ class Round20ShareCardPolishContractTest {
         assertTrue(
             "EditorialShareCardRenderer 暗房黑胶分支须以暖香槟金等宽字体绘制 EXIF 摄影志微标",
             rendererSrc.contains("formatDarkroomExifBadge(exifSnapshot)") &&
-                rendererSrc.contains("Color.argb(212, 0xD4, 0xB8, 0x8C)") &&
+                (rendererSrc.contains("Color.argb(212, 0xD4, 0xB8, 0x8C)") || rendererSrc.contains("0xDE, 0xC6, 0x9E")) &&
                 rendererSrc.contains("verticalMetrics.exifBaselineY"),
         )
     }

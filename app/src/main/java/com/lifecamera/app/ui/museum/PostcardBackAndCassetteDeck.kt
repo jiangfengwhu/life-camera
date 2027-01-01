@@ -1188,7 +1188,7 @@ internal fun PostcardRackVintageBackCard(
         PostcardRackContract.formatPostmarkDate(record.timestampMillis)
     }
     val serialLine = remember(exhibitNumber) {
-        "No.%02d".format(exhibitNumber.coerceAtLeast(1))
+        String.format(Locale.US, "NO.%02d", exhibitNumber.coerceAtLeast(1))
     }
     val stampPhotoRequest = remember(record.photoPath) {
         ImageRequest.Builder(context)
@@ -1409,11 +1409,11 @@ internal fun PostcardRackVintageBackCard(
                     ) {
                         Text(
                             text = "POST CARD",
-                            color = inkMuted,
+                            color = inkMuted.copy(alpha = 0.62f),
                             fontSize = 8.5.sp,
                             fontFamily = LifeFonts.TechMono,
                             fontWeight = FontWeight.Medium,
-                            letterSpacing = 1.2.sp,
+                            letterSpacing = 1.8.sp,
                         )
                         if (isStorySaving) {
                             Text(
@@ -1520,7 +1520,8 @@ internal fun PostcardRackVintageBackCard(
                             color = inkBlue.copy(alpha = 0.90f),
                             fontSize = 10.5.sp,
                             lineHeight = 16.sp,
-                            fontFamily = LifeFonts.DisplaySerif,
+                            fontFamily = LifeFonts.TechMono,
+                            letterSpacing = 0.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )

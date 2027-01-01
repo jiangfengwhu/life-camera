@@ -91,7 +91,7 @@ object EditorialShareCardRenderer {
         val isStoryless = story.isNullOrBlank() || cleanStory.isEmpty()
         val cardTopY = 74f
         val cardBottomY = if (isStoryless) STORYLESS_LEICA_CARD_BOTTOM_Y else STORY_CARD_BOTTOM_Y
-        val exifBaselineY = cardBottomY + 36f
+        val exifBaselineY = cardBottomY + 42f
         val dividerY = cardBottomY + 50f
         val eyebrowBaselineY = dividerY + 46f
         val footerBaselineY = 1358f
@@ -646,8 +646,8 @@ object EditorialShareCardRenderer {
             val darkroomExifBadge = formatDarkroomExifBadge(exifSnapshot)
             if (!darkroomExifBadge.isNullOrBlank()) {
                 val exifBadgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                    color = Color.argb(212, 0xD4, 0xB8, 0x8C)
-                    textSize = 20f
+                    color = Color.argb((255 * 0.88f).roundToInt(), 0xDE, 0xC6, 0x9E)
+                    textSize = 21.5f
                     typeface = monoTypeface
                     fontFeatureSettings = "tnum"
                     letterSpacing = 0.08f
@@ -836,9 +836,13 @@ object EditorialShareCardRenderer {
             }
         }
 
-        // 右下角克制衬线落款「— 像诉」
+        // 右下角克制衬线落款「— 像诉」（同步明信片背面日系手写署名韵律，与正文自然拉开明度层次）
         val signaturePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            color = if (isDarkroom) Color.argb(220, 216, 200, 180) else Color.argb(216, 62, 50, 40)
+            color = if (isDarkroom) {
+                Color.argb((255 * 0.78f).roundToInt(), 0xCB, 0xB8, 0x98)
+            } else {
+                Color.argb((255 * 0.76f).roundToInt(), 0x3E, 0x32, 0x28)
+            }
             textSize = 26f
             typeface = serifTypeface
             letterSpacing = 0.08f
