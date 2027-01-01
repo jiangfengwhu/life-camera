@@ -621,4 +621,98 @@ class PostcardRackGestureContractTest {
         assertEquals(26f, PutBackHandoffMath.computeDynamicShadowElevationDp(1f), 1e-4f)
         assertEquals(2f, PutBackHandoffMath.computeDynamicShadowElevationDp(Float.NaN), 1e-4f)
     }
+
+    @Test
+    fun round4FacePerspectiveOffsetAlignsZeroPixelWithProjectRackPoint() {
+        val halfPrismPx = 330f
+        val cameraDistanceZ = halfPrismPx * 8.6f
+        val frontNormScale = (cameraDistanceZ - halfPrismPx) / cameraDistanceZ
+        val centerX = 540f
+        val centerY = 960f
+
+        // 1. 直接验证 zDepth = +1 / 0 / -1（正面 / 侧面 / 背面）与 projectRackPoint 的垂直偏移误差 < 1e-4f
+        val canonicalCases = listOf(
+            Triple(1f, RackPoint3D(x = 0f, y = 0f, z = halfPrismPx), "正面 zDepth=+1"),
+            Triple(0f, RackPoint3D(x = halfPrismPx, y = 0f, z = 0f), "侧面 zDepth=0"),
+            Triple(-1f, RackPoint3D(x = 0f, y = 0f, z = -halfPrismPx), "背面 zDepth=-1"),
+        )
+        for ((zDepth, point3D, label) in canonicalCases) {
+            val projected = PostcardRackContract.projectRackPoint(
+                point = point3D,
+                yawDegrees = 0f,
+                centerX = centerX,
+                centerY = centerY,
+                cameraDistanceZ = cameraDistanceZ,
+                frontNormScale = frontNormScale,
+            )
+            val faceOffsetY = PostcardRackContract.computeFacePerspectiveOffsetY(
+                zDepth = zDepth,
+                prismRadiusPx = halfPrismPx,
+                perspScale = projected.scale,
+            )
+            val expectedOffsetY = projected.y - centerY
+            assertEquals("$label 垂直透视偏移必须与 projectRackPoint 0.0px 严丝合缝对齐", expectedOffsetY, faceOffsetY, 1e-4f)
+        }
+
+        // 2. 全角度 0°..360° 扫描全部 4 个面中心，验证卡片层与镀铬托篮底丝零垂直错位
+        for (yawDeg in 0..360 step 15) {
+            val poses = PostcardRackContract.computeSortedSideRenderPoses(yawDeg.toFloat())
+            for (pose in poses) {
+                val faceCenter3D = when (pose.sideIndex) {
+                    0 -> RackPoint3D(x = 0f, y = 0f, z = halfPrismPx)
+                    1 -> RackPoint3D(x = halfPrismPx, y = 0f, z = 0f)
+                    2 -> RackPoint3D(x = 0f, y = 0f, z = -halfPrismPx)
+                    else -> RackPoint3D(x = -halfPrismPx, y = 0f, z = 0f)
+                }
+                val projected = PostcardRackContract.projectRackPoint(
+                    point = faceCenter3D,
+                    yawDegrees = yawDeg.toFloat(),
+                    centerX = centerX,
+                    centerY = centerY,
+                    cameraDistanceZ = cameraDistanceZ,
+                    frontNormScale = frontNormScale,
+                )
+                val z3d = halfPrismPx * pose.zDepth
+                val perspScale = (cameraDistanceZ / (cameraDistanceZ - z3d)) * frontNormScale
+                val faceOffsetY = PostcardRackContract.computeFacePerspectiveOffsetY(
+                    zDepth = pose.zDepth,
+                    prismRadiusPx = halfPrismPx,
+                    perspScale = perspScale,
+                )
+                assertEquals(
+                    "yaw=$yawDeg°, side=${pose.sideIndex} 垂直透视偏移必须与投影骨架重合",
+                    projected.y - centerY,
+                    faceOffsetY,
+                    1e-3f,
+                )
+            }
+        }
+
+        // 3. 非有限浮点安全回退 0f
+        assertEquals(0f, PostcardRackContract.computeFacePerspectiveOffsetY(Float.NaN, halfPrismPx, 1f), 1e-4f)
+        assertEquals(0f, PostcardRackContract.computeFacePerspectiveOffsetY(1f, Float.POSITIVE_INFINITY, 1f), 1e-4f)
+    }
+
+    @Test
+    fun round4ShowcaseYawCameraDistanceRetainBarAndZIndexRemainConsistent() {
+        // 静置正面偏航角必须保持 0° 零倾斜
+        assertEquals(0f, PostcardRack3DMetrics.SHOWCASE_BASE_YAW_OFFSET_DEG, 1e-4f)
+
+        // 前景 U 形挡丝高度比例契约（18%）与密度无关 3D 相机距常数（11.5f）
+        assertEquals(0.18f, PostcardRack3DMetrics.FRONT_RETAIN_BAR_HEIGHT_RATIO, 1e-4f)
+        assertEquals(11.5f, PostcardRack3DMetrics.FACE_LAYER_CAMERA_DISTANCE, 1e-4f)
+
+        // 全角度 0°..360° 验证 4 面 zIndex 严格连续分层且无回归
+        for (yawDeg in 0..360 step 10) {
+            val poses = PostcardRackContract.computeSortedSideRenderPoses(yawDeg.toFloat())
+            assertEquals(4, poses.size)
+            val zIndices = poses.map { PostcardRackContract.computeFaceZIndex(it) }
+            for (i in 0 until zIndices.lastIndex) {
+                assertTrue(
+                    "yaw=$yawDeg° 排序后相邻面 zIndex 必须单调不减: $zIndices",
+                    zIndices[i] <= zIndices[i + 1] + 1e-4f,
+                )
+            }
+        }
+    }
 }
