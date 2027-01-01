@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -1435,6 +1437,7 @@ internal fun PostcardRackVintageBackCard(
                                 cursorBrush = SolidColor(inkBlue),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .bleedHorizontal(start = 6.dp, end = 0.dp)
                                     .clip(locationEditShape)
                                     .background(Color(0xFFF6EFE3).copy(alpha = 0.28f))
                                     .border(
@@ -1442,7 +1445,7 @@ internal fun PostcardRackVintageBackCard(
                                         color = Color(0xFF8C7A64).copy(alpha = 0.34f),
                                         shape = locationEditShape,
                                     )
-                                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
                                 decorationBox = { inner ->
                                     Box(modifier = Modifier.fillMaxWidth()) {
                                         if (locationDraft.isEmpty()) {
@@ -1525,6 +1528,7 @@ internal fun PostcardRackVintageBackCard(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(bottom = 22.dp)
+                            .bleedHorizontal(start = 6.dp, end = 6.dp)
                             .focusRequester(storyFocusRequester)
                             .clip(storyEditShape)
                             .background(Color(0xFFF6EFE3).copy(alpha = 0.28f))
@@ -1533,7 +1537,7 @@ internal fun PostcardRackVintageBackCard(
                                 color = Color(0xFF8C7A64).copy(alpha = 0.34f),
                                 shape = storyEditShape,
                             )
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
                         decorationBox = { inner ->
                             Box(modifier = Modifier.fillMaxSize()) {
                                 if (storyDraft.isEmpty()) {
@@ -2011,6 +2015,32 @@ private fun PostcardAddressRuleLine(
                 .height(0.75.dp)
                 .background(lineColor),
         )
+    }
+}
+
+/**
+ * 水平方向外扩补偿修饰符：将编辑态轻纸底框向左/右外扩指定 dp 并按负坐标放置，
+ * 使内部文字左基准与只读态 100% 严丝合缝零跳动且不裁切圆角或右侧文字。
+ */
+private fun Modifier.bleedHorizontal(
+    start: Dp = 0.dp,
+    end: Dp = 0.dp,
+): Modifier = this.layout { measurable, constraints ->
+    val startPx = start.roundToPx()
+    val endPx = end.roundToPx()
+    val extraPx = startPx + endPx
+    val expandedConstraints = if (constraints.hasBoundedWidth) {
+        constraints.copy(
+            minWidth = (constraints.minWidth + extraPx).coerceAtLeast(0),
+            maxWidth = (constraints.maxWidth + extraPx).coerceAtLeast(0),
+        )
+    } else {
+        constraints
+    }
+    val placeable = measurable.measure(expandedConstraints)
+    val reportedWidth = (placeable.width - extraPx).coerceIn(constraints.minWidth, constraints.maxWidth)
+    layout(reportedWidth, placeable.height) {
+        placeable.placeRelative(x = -startPx, y = 0)
     }
 }
 

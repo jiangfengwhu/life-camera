@@ -296,8 +296,8 @@ internal fun PicoEmbeddedAlbumPage(
                 text = if (count > 0) "已选 $count 张" else "挑选照片",
                 color = if (count > 0) accentTerracotta else inkPrimary,
                 fontSize = 13.sp,
-                fontFamily = LifeFonts.DisplaySerif,
-                fontWeight = FontWeight.SemiBold,
+                fontFamily = if (count > 0) FontFamily.SansSerif else LifeFonts.DisplaySerif,
+                fontWeight = if (count > 0) FontWeight.Medium else FontWeight.SemiBold,
                 letterSpacing = 0.6.sp,
             )
 
@@ -476,7 +476,7 @@ internal fun PicoEmbeddedAlbumPage(
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(10.dp),
+                        contentPadding = PaddingValues(start = 10.dp, top = 2.dp, end = 10.dp, bottom = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxSize(),
@@ -619,18 +619,24 @@ internal fun PicoEmbeddedAlbumPage(
                                         )
                                     }
                                 } else if (isImported) {
+                                    val importedBadgeShape = RoundedCornerShape(999.dp)
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)
                                             .padding(5.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(creamSurface.copy(alpha = 0.90f))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            .clip(importedBadgeShape)
+                                            .background(Color(0xFF2B221B).copy(alpha = 0.62f))
+                                            .border(
+                                                width = 0.5.dp,
+                                                color = Color(0xFFFBF8F3).copy(alpha = 0.22f),
+                                                shape = importedBadgeShape,
+                                            )
+                                            .padding(horizontal = 6.dp, vertical = 2.5.dp),
                                     ) {
                                         Text(
                                             text = "已在架上",
-                                            color = Color(0xFF6B5849),
-                                            fontSize = 9.5.sp,
+                                            color = Color(0xFFFBF8F3).copy(alpha = 0.94f),
+                                            fontSize = 9.sp,
                                             fontWeight = FontWeight.Medium,
                                         )
                                     }
@@ -714,6 +720,7 @@ internal fun PicoEmbeddedAlbumPage(
                     animationSpec = tween(durationMillis = 180),
                     label = "albumCtaContentColor",
                 )
+                val isDeniedEmpty = accessState == DarkroomMediaAccessState.DENIED
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -722,6 +729,7 @@ internal fun PicoEmbeddedAlbumPage(
                         .graphicsLayer {
                             scaleX = ctaPressScale
                             scaleY = ctaPressScale
+                            alpha = if (isDeniedEmpty && !canImport) 0.42f else 1f
                         }
                         .clip(RoundedCornerShape(18.dp))
                         .background(ctaBgColor)
