@@ -36,6 +36,8 @@ data class MemoryRecord(
     val sourceMediaUri: String? = null,
     /** 关联的语音留声磁带文件路径（兼容老数据默认 null） */
     val voiceMemoPath: String? = null,
+    /** 关联的语音留声真实时长（毫秒，兼容老数据默认 0L） */
+    val voiceDurationMs: Long = 0L,
 ) {
     companion object {
         const val EDITORIAL_LAYOUT_HORIZONTAL = "HORIZONTAL"

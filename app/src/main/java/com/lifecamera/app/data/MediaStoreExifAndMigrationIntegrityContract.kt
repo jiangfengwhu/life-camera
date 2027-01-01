@@ -1196,6 +1196,8 @@ object MediaStoreExifAndMigrationIntegrityContract {
         }
 
         val sourceMediaUri = obj["sourceMediaUri"]?.asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+        val voiceMemoPath = obj["voiceMemoPath"]?.asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+        val voiceDurationMs = obj["voiceDurationMs"]?.asLongOrNull()?.coerceAtLeast(0L) ?: 0L
 
         val record = MemoryRecord(
             id = id,
@@ -1210,6 +1212,8 @@ object MediaStoreExifAndMigrationIntegrityContract {
             frameStyle = frameStyle,
             rating = sanitizedRating,
             sourceMediaUri = sourceMediaUri,
+            voiceMemoPath = voiceMemoPath,
+            voiceDurationMs = voiceDurationMs,
         )
 
         return RecordMigrationResult(
