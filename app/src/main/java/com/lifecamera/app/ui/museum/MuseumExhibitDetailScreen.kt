@@ -28,6 +28,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -126,6 +127,7 @@ import com.lifecamera.app.ui.journal.PaperToolTray
 import com.lifecamera.app.ui.perf.CraftRenderBudget
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.perf.ThermalAndBatteryCraftContract
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -345,6 +347,7 @@ fun MuseumExhibitDetailScreen(
     var isExportingToGallery by remember(activeRecord.id) { mutableStateOf(false) }
     var isPreparingShare by remember(activeRecord.id) { mutableStateOf(false) }
     var isSharePreviewOpen by remember(activeRecord.id) { mutableStateOf(false) }
+    var isDismissingSharePreview by remember(activeRecord.id) { mutableStateOf(false) }
     var isSharePreviewLoading by remember(activeRecord.id) { mutableStateOf(false) }
     var isSavingShareCard by remember(activeRecord.id) { mutableStateOf(false) }
     var sharePreviewBitmap by remember(activeRecord.id) { mutableStateOf<Bitmap?>(null) }
@@ -445,7 +448,10 @@ fun MuseumExhibitDetailScreen(
             }
         }
     }
-    var vuBars by remember(activeRecord.id) { mutableStateOf(List(14) { 0.14f }) }
+    val vuBarStates = remember(activeRecord.id) { Array(14) { mutableFloatStateOf(0.14f) } }
+    val vuLevelProvider: (Int) -> Float = remember(activeRecord.id) {
+        { idx -> vuBarStates[idx.coerceIn(0, vuBarStates.lastIndex)].floatValue }
+    }
     var recordStartElapsedMs by remember(activeRecord.id) { mutableLongStateOf(0L) }
     var wavePhaseRad by remember(activeRecord.id) { mutableFloatStateOf(0f) }
     val reelAngleDegState = remember(activeRecord.id) { mutableFloatStateOf(0f) }
@@ -629,22 +635,28 @@ fun MuseumExhibitDetailScreen(
     }
 
     fun dismissShareCardPreview() {
-        if (!isSharePreviewOpen) return
+        if (!isSharePreviewOpen || isDismissingSharePreview) return
+        isDismissingSharePreview = true
         scope.launch {
-            if (!motionPolicy.useInstantDeckSnap) {
-                sharePreviewProgress.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = 180),
-                )
-            } else {
-                sharePreviewProgress.snapTo(0f)
+            try {
+                if (!motionPolicy.useInstantDeckSnap) {
+                    sharePreviewProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 520f),
+                    )
+                } else {
+                    sharePreviewProgress.snapTo(0f)
+                }
+                isSharePreviewOpen = false
+            } finally {
+                isDismissingSharePreview = false
             }
-            isSharePreviewOpen = false
         }
     }
 
     fun openShareCardPreview() {
-        if (isSharePreviewOpen) return
+        if (isSharePreviewOpen || isDismissingSharePreview) return
+        isDismissingSharePreview = false
         autoPutBackCancelled = true
         isMoreMenuOpen = false
         if (isBackEditing) exitBackEditingAndSave()
@@ -851,13 +863,19 @@ fun MuseumExhibitDetailScreen(
                 if (cassettePhase == CassetteDeckPhase.RECORDING) {
                     elapsedMs = (SystemClock.elapsedRealtime() - recordStartElapsedMs).coerceAtLeast(0L)
                     val amp = (audioController.pollRecordingAmplitude() / 18000f).coerceIn(0.10f, 1f)
-                    vuBars = vuBars.drop(1) + amp
+                    for (i in 0 until vuBarStates.lastIndex) {
+                        vuBarStates[i].floatValue = vuBarStates[i + 1].floatValue
+                    }
+                    vuBarStates[vuBarStates.lastIndex].floatValue = amp
                 } else if (cassettePhase == CassetteDeckPhase.PLAYING) {
                     elapsedMs = audioController.currentPlaybackPositionMs()
                     val dur = audioController.currentPlaybackDurationMs()
                     if (dur > 0L) totalDurationMs = dur
-                    val pulse = 0.25f + 0.58f * abs(sin(wavePhaseRad))
-                    vuBars = vuBars.drop(1) + pulse
+                    val pulse = (0.25f + 0.58f * abs(sin(wavePhaseRad))).coerceIn(0.10f, 1f)
+                    for (i in 0 until vuBarStates.lastIndex) {
+                        vuBarStates[i].floatValue = vuBarStates[i + 1].floatValue
+                    }
+                    vuBarStates[vuBarStates.lastIndex].floatValue = pulse
                 }
             }
             if (targetReelVelDegPerSec == 0f &&
@@ -1451,7 +1469,7 @@ fun MuseumExhibitDetailScreen(
                             },
                             cassettePhase = cassettePhase,
                             reelAngleDegProvider = reelAngleDegProvider,
-                            vuBars = vuBars,
+                            vuLevelProvider = vuLevelProvider,
                             elapsedMs = elapsedMs,
                             totalDurationMs = totalDurationMs,
                             hasVoiceMemo = hasVoiceMemo,
@@ -2009,6 +2027,10 @@ private fun ShareCardPreviewOverlay(
 ) {
     val cardShape = RoundedCornerShape(8.dp)
     val pillShape = CircleShape
+    val overlayScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dismissDragThresholdPx = with(density) { 110.dp.toPx() }
+    val cardDragOffsetY = remember { Animatable(0f) }
 
     Box(
         modifier = modifier
@@ -2022,9 +2044,16 @@ private fun ShareCardPreviewOverlay(
                 onClick = onDismiss,
             ),
     ) {
-        // 右上角轻暖磨砂关闭圆钮
+        // 右上角轻暖磨砂关闭圆钮（isPressed 上升沿补发 HapticCue.TICK）
         val closeInteractionSource = remember { MutableInteractionSource() }
         val isClosePressed by closeInteractionSource.collectIsPressedAsState()
+        var wasClosePressed by remember { mutableStateOf(false) }
+        LaunchedEffect(isClosePressed) {
+            if (isClosePressed && !wasClosePressed) {
+                tactile.haptic(HapticCue.TICK)
+            }
+            wasClosePressed = isClosePressed
+        }
         val closePressScale by animateFloatAsState(
             targetValue = if (isClosePressed) 0.92f else 1f,
             animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
@@ -2048,10 +2077,7 @@ private fun ShareCardPreviewOverlay(
                     interactionSource = closeInteractionSource,
                     indication = null,
                     role = Role.Button,
-                    onClick = {
-                        tactile.haptic(HapticCue.TICK)
-                        onDismiss()
-                    },
+                    onClick = onDismiss,
                 ),
         ) {
             Icon(
@@ -2082,12 +2108,81 @@ private fun ShareCardPreviewOverlay(
                     translationY = (1f - p) * 18.dp.toPx()
                 },
         ) {
-            // 3:4 成片展示区（底层复用 pbr_postcard_float_shadow 3cm 方向性悬空软影 + 350gsm 棉纸肌理 + 方向纸芯切边）
+            // 3:4 成片展示区（支持物理跟手下滑收起 + 底层复用 pbr_postcard_float_shadow 3cm 方向性悬空软影 + 350gsm 棉纸肌理 + 方向纸芯切边）
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth(0.86f)
-                    .aspectRatio(3f / 4f),
+                    .aspectRatio(3f / 4f)
+                    .graphicsLayer {
+                        val dragY = cardDragOffsetY.value.coerceAtLeast(0f)
+                        translationY = dragY
+                        val s = 1f - (dragY / 900f).coerceIn(0f, 0.08f)
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .pointerInput(dismissDragThresholdPx) {
+                        coroutineScope {
+                            val dragSnapChannel = Channel<Float>(Channel.CONFLATED)
+                            val dragSnapJob = launch {
+                                for (targetY in dragSnapChannel) {
+                                    cardDragOffsetY.snapTo(targetY)
+                                }
+                            }
+                            var springBackJob: Job? = null
+                            var dragYAcc = 0f
+                            var velocityTracker = VelocityTracker()
+                            try {
+                                detectVerticalDragGestures(
+                                    onDragStart = {
+                                        springBackJob?.cancel()
+                                        dragSnapChannel.tryReceive()
+                                        dragYAcc = cardDragOffsetY.value.coerceAtLeast(0f)
+                                        velocityTracker = VelocityTracker()
+                                    },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        if (dragAmount > 0f || dragYAcc > 0f) {
+                                            val nextY = (dragYAcc + dragAmount).coerceAtLeast(0f)
+                                            change.consume()
+                                            dragYAcc = nextY
+                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                            dragSnapChannel.trySend(nextY)
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        dragSnapChannel.tryReceive()
+                                        val vy = velocityTracker.calculateVelocity().y
+                                        if (dragYAcc > dismissDragThresholdPx || vy > 900f) {
+                                            tactile.haptic(HapticCue.TICK)
+                                            onDismiss()
+                                        } else {
+                                            springBackJob?.cancel()
+                                            springBackJob = overlayScope.launch {
+                                                cardDragOffsetY.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        dragSnapChannel.tryReceive()
+                                        springBackJob?.cancel()
+                                        springBackJob = overlayScope.launch {
+                                            cardDragOffsetY.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+                                            )
+                                        }
+                                    },
+                                )
+                            } finally {
+                                springBackJob?.cancel()
+                                dragSnapJob.cancel()
+                                dragSnapChannel.close()
+                            }
+                        }
+                    },
             ) {
                 // 0 KB 增量复用现有离线烘焙 3cm 方向性悬空软影
                 Image(
@@ -2171,6 +2266,13 @@ private fun ShareCardPreviewOverlay(
             ) {
                 val saveInteractionSource = remember { MutableInteractionSource() }
                 val isSavePressed by saveInteractionSource.collectIsPressedAsState()
+                var wasSavePressed by remember { mutableStateOf(false) }
+                LaunchedEffect(isSavePressed) {
+                    if (isSavePressed && !wasSavePressed && !isSaving && !isLoading) {
+                        tactile.haptic(HapticCue.TICK)
+                    }
+                    wasSavePressed = isSavePressed
+                }
                 val savePressScale by animateFloatAsState(
                     targetValue = if (isSavePressed) 0.95f else 1f,
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
@@ -2234,6 +2336,13 @@ private fun ShareCardPreviewOverlay(
 
                 val shareFriendInteractionSource = remember { MutableInteractionSource() }
                 val isShareFriendPressed by shareFriendInteractionSource.collectIsPressedAsState()
+                var wasShareFriendPressed by remember { mutableStateOf(false) }
+                LaunchedEffect(isShareFriendPressed) {
+                    if (isShareFriendPressed && !wasShareFriendPressed && !isSharing && !isLoading) {
+                        tactile.haptic(HapticCue.TICK)
+                    }
+                    wasShareFriendPressed = isShareFriendPressed
+                }
                 val shareFriendPressScale by animateFloatAsState(
                     targetValue = if (isShareFriendPressed) 0.95f else 1f,
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
