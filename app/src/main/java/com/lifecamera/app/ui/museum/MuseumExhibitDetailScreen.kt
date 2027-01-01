@@ -1108,6 +1108,16 @@ fun MuseumExhibitDetailScreen(
                                 .size(34.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFFB8A38E).copy(alpha = 0.45f))
+                                .border(
+                                    width = 0.6.dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.65f),
+                                            Color(0xFF7A6752).copy(alpha = 0.25f),
+                                        ),
+                                    ),
+                                    shape = CircleShape,
+                                )
                                 .semantics { contentDescription = "分享明信片" }
                                 .clickable(
                                     interactionSource = shareInteractionSource,
@@ -1149,6 +1159,16 @@ fun MuseumExhibitDetailScreen(
                                     .size(34.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFFB8A38E).copy(alpha = 0.45f))
+                                    .border(
+                                        width = 0.6.dp,
+                                        brush = Brush.verticalGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.65f),
+                                                Color(0xFF7A6752).copy(alpha = 0.25f),
+                                            ),
+                                        ),
+                                        shape = CircleShape,
+                                    )
                                     .semantics { contentDescription = "更多明信片操作" }
                                     .clickable(
                                         interactionSource = moreInteractionSource,
@@ -2160,7 +2180,16 @@ private fun ShareCardPreviewOverlay(
                 .size(34.dp)
                 .clip(CircleShape)
                 .background(Color(0xFF2B221B).copy(alpha = 0.76f))
-                .border(0.75.dp, Color(0xFFF6EFE4).copy(alpha = 0.30f), CircleShape)
+                .border(
+                    width = 0.6.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.24f),
+                            Color.White.copy(alpha = 0.06f),
+                        ),
+                    ),
+                    shape = CircleShape,
+                )
                 .semantics { contentDescription = "关闭晒图预览" }
                 .clickable(
                     interactionSource = closeInteractionSource,
@@ -2308,13 +2337,23 @@ private fun ShareCardPreviewOverlay(
                         )
                         .border(
                             width = 0.75.dp,
-                            brush = Brush.verticalGradient(
-                                listOf(
-                                    Color(0xFFFFFCF6).copy(alpha = 0.82f),
-                                    Color(0xFFD9C9B2).copy(alpha = 0.35f),
-                                    Color(0xFF7D6952).copy(alpha = 0.48f),
-                                ),
-                            ),
+                            brush = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color(0xFFE6D5B8).copy(alpha = 0.28f),
+                                        Color(0xFF4A423A).copy(alpha = 0.22f),
+                                        Color(0xFF0A0908).copy(alpha = 0.65f),
+                                    ),
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color(0xFFFFFCF6).copy(alpha = 0.82f),
+                                        Color(0xFFD9C9B2).copy(alpha = 0.35f),
+                                        Color(0xFF7D6952).copy(alpha = 0.48f),
+                                    ),
+                                )
+                            },
                             shape = cardShape,
                         )
                         .clickable(
@@ -2332,18 +2371,24 @@ private fun ShareCardPreviewOverlay(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize(),
                         )
-                        // 350gsm 实拍棉纸肌理轻叠（alpha = 0.22f，ContentScale.Crop；暗房黑胶下通过 graphicsLayer 收敛微纹理）
-                        Image(
-                            painter = painterResource(id = R.drawable.pbr_fomz_paper_surface),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            alpha = 0.22f,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    alpha = if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) 0.36f else 1f
-                                },
-                        )
+                        // 0 KB 增量轻叠实拍相纸微粒肌理：暗房黑胶 alpha = 0.08f 呈现哑光暗房微粒，暖棉纸 alpha = 0.22f 保留棉纸触感
+                        if (selectedStyle == ShareCardStyle.DARKROOM_VINYL) {
+                            Image(
+                                painter = painterResource(id = R.drawable.pbr_fomz_paper_surface),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                alpha = 0.08f,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Image(
+                                painter = painterResource(id = R.drawable.pbr_fomz_paper_surface),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                alpha = 0.22f,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     } else {
                         Text(
                             text = if (isLoading) "正在排版成片…" else "预览生成失败",
@@ -2361,7 +2406,7 @@ private fun ShareCardPreviewOverlay(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 极简双风格切换微胶囊（暖棉纸 / 暗房黑胶，选中态清晰反转 + HapticCue.TICK）
+            // 极简双风格切换微胶囊（暖棉纸 / 暗房黑胶，0.6.dp 内凹槽微边 + 选中项 0.6.dp 顶亮微倒角 + HapticCue.TICK）
             val styleTrackShape = RoundedCornerShape(999.dp)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -2369,7 +2414,16 @@ private fun ShareCardPreviewOverlay(
                 modifier = Modifier
                     .clip(styleTrackShape)
                     .background(Color(0xFF2B221B).copy(alpha = 0.78f))
-                    .border(0.65.dp, Color(0xFFF6EFE4).copy(alpha = 0.22f), styleTrackShape)
+                    .border(
+                        width = 0.6.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.45f),
+                                Color.White.copy(alpha = 0.14f),
+                            ),
+                        ),
+                        shape = styleTrackShape,
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -2394,6 +2448,22 @@ private fun ShareCardPreviewOverlay(
                         modifier = Modifier
                             .clip(styleTrackShape)
                             .background(chipBg)
+                            .then(
+                                if (isSelected) {
+                                    Modifier.border(
+                                        width = 0.6.dp,
+                                        brush = Brush.verticalGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = 0.85f),
+                                                Color(0xFFCBBBA4).copy(alpha = 0.45f),
+                                            ),
+                                        ),
+                                        shape = styleTrackShape,
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .semantics {
                                 contentDescription = "切换晒图风格：${style.displayLabel}"
                             }
