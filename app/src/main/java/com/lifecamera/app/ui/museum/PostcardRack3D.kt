@@ -167,6 +167,20 @@ internal object PostcardRack3DMetrics {
         val phaseShift = sin(Math.toRadians(yawDegrees.toDouble())).toFloat() * 0.16f
         return (0.5f + phaseShift).coerceIn(0.14f, 0.86f)
     }
+
+    /**
+     * 计算 3D 书架跨 `45°` 换面中点时的轴心透视纵深呼吸缩放：
+     * - `0° / 90°` 严格回正 `1.0f`；
+     * - `45°` 换面中点最低 `0.992f`（正负对称且 90° 周期一致）。
+     */
+    fun computeRackFaceTurnDepthScale(faceLocalAngleDeg: Float): Float {
+        if (!faceLocalAngleDeg.isFinite()) return 1f
+        val normalizedAngle = abs(faceLocalAngleDeg % 90f)
+        val breathSin = sin(Math.toRadians((abs(normalizedAngle) * 2f).toDouble()))
+            .toFloat()
+            .coerceAtLeast(0f)
+        return (1f - 0.008f * breathSin).coerceIn(0.992f, 1f)
+    }
 }
 
 /**
@@ -996,6 +1010,8 @@ private fun RackFacePrismLayer(
                 val pose = computeCurrentPose()
                 val z3d = prismRadiusPx * pose.zDepth
                 val perspScale = (cameraDistanceZPx / (cameraDistanceZPx - z3d)) * frontNormScale
+                val turnDepthScale = PostcardRack3DMetrics.computeRackFaceTurnDepthScale(pose.relativeYawDeg)
+                val finalScale = perspScale * turnDepthScale
                 val tx = prismRadiusPx * pose.horizontalSin * perspScale
                 val tyPerspective = PostcardRackContract.computeFacePerspectiveOffsetY(
                     zDepth = pose.zDepth,
@@ -1009,8 +1025,8 @@ private fun RackFacePrismLayer(
                 }
                 translationX = tx
                 translationY = tyPerspective
-                scaleX = perspScale
-                scaleY = perspScale
+                scaleX = finalScale
+                scaleY = finalScale
                 rotationY = PostcardRackContract.computeVisualRotationY(pose)
                 cameraDistance = PostcardRack3DMetrics.FACE_LAYER_CAMERA_DISTANCE
                 alpha = faceAlpha
