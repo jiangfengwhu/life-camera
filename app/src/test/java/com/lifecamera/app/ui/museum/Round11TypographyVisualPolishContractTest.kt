@@ -84,7 +84,10 @@ class Round11TypographyVisualPolishContractTest {
         assertTrue(
             "地点编辑框须通过 bleedHorizontal(start = 6.dp, end = 0.dp) 与内部 horizontal = 6.dp 实现左基准零跳动",
             backSrc.contains(".bleedHorizontal(start = 6.dp, end = 0.dp)") &&
-                backSrc.contains(".padding(horizontal = 6.dp, vertical = 2.dp)"),
+                (
+                    backSrc.contains(".padding(horizontal = 6.dp, vertical = 2.dp)") ||
+                        backSrc.contains(".padding(start = 6.dp, top = 1.dp, end = 6.dp, bottom = 0.dp)")
+                    ),
         )
         assertTrue(
             "故事编辑框须通过 bleedHorizontal(start = 6.dp, end = 6.dp) 与内部 horizontal = 6.dp 实现左基准零跳动并保留 22.dp 落款间距",

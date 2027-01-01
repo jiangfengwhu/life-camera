@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -294,7 +295,7 @@ internal fun PicoEmbeddedAlbumPage(
             val count = selectedUris.size
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
                     text = if (count > 0) "已选 $count 张" else "挑选照片",
@@ -305,6 +306,12 @@ internal fun PicoEmbeddedAlbumPage(
                     letterSpacing = 0.6.sp,
                 )
                 if (count > 0 && !isBatchRunning) {
+                    Box(
+                        modifier = Modifier
+                            .width(0.8.dp)
+                            .height(11.dp)
+                            .background(inkMuted.copy(alpha = 0.28f)),
+                    )
                     Text(
                         text = "清空",
                         color = inkMuted,
@@ -684,6 +691,35 @@ internal fun PicoEmbeddedAlbumPage(
                             }
                         }
                     }
+                    // 网格上下缘 8.dp 暖奶白纸感微渐隐（纯 Brush.verticalGradient 零 Canvas，不拦截点击）
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        creamSurface.copy(alpha = 0.96f),
+                                        Color.Transparent,
+                                    ),
+                                ),
+                            ),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Transparent,
+                                        creamSurface.copy(alpha = 0.96f),
+                                    ),
+                                ),
+                            ),
+                    )
                 }
             }
         }

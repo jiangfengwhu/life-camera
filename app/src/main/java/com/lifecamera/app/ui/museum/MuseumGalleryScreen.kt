@@ -968,7 +968,7 @@ fun MuseumGalleryScreen(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = navBarBottomDp + 34.dp, start = 24.dp, end = 24.dp)
+                    .padding(bottom = navBarBottomDp + 46.dp, start = 24.dp, end = 24.dp)
                     .graphicsLayer {
                         alpha = flipGuideAlphaAnim.value
                     }
@@ -981,15 +981,15 @@ fun MuseumGalleryScreen(
                     .clip(flipGuideShape)
                     .background(Color(0xFFF4ECE0).copy(alpha = 0.78f))
                     .border(0.75.dp, Color(0xFFD6C7B2), flipGuideShape)
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
                     .zIndex(16f),
             ) {
                 Text(
                     text = "轻点明信片，翻到背面写信留声",
                     color = Color(0xFF4A3A2C).copy(alpha = 0.84f),
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Normal,
-                    letterSpacing = 0.6.sp,
+                    letterSpacing = 0.4.sp,
                 )
             }
         }

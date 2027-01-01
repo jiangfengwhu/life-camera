@@ -464,8 +464,8 @@ object EditorialShareCardRenderer {
         val serifTypeface = loadTypefaceOrFallback(context, R.font.lxgw_wenkai, Typeface.SERIF)
         val monoTypeface = loadTypefaceOrFallback(context, R.font.jetbrains_mono, Typeface.MONOSPACE)
 
-        // 极细建筑分割线
-        val dividerY = 952f
+        // 极细建筑分割线（照片白框下方留白 +6px / +2.dp 舒展视觉呼吸）
+        val dividerY = 958f
         val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#D9CCBC")
             strokeWidth = 1.5f
@@ -483,7 +483,7 @@ object EditorialShareCardRenderer {
             cleanLocation,
         ).joinToString(" · ")
 
-        var cursorY = 998f
+        var cursorY = 1004f
         if (eyebrowText.isNotEmpty()) {
             val eyebrowPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
                 color = Color.parseColor("#7E6D5C")
