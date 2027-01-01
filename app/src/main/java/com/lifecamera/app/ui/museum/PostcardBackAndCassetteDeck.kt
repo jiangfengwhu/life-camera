@@ -1242,7 +1242,7 @@ internal fun PostcardRackVintageBackCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 128.dp),
+                    .heightIn(min = 116.dp),
             ) {
                 // 右上角：复古锯齿邮票（嵌当前照片缩略图）+ 叠印波浪黑色油墨邮戳
                 Box(
@@ -1297,7 +1297,7 @@ internal fun PostcardRackVintageBackCard(
                     targetValue = if (isBackEditing) {
                         Color(0xFF2B241E)
                     } else {
-                        Color(0xFFF3E9D9).copy(alpha = 0.86f)
+                        Color(0xFFE7D7BE).copy(alpha = 0.72f)
                     },
                     animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                     label = "back_edit_pill_bg",
@@ -1306,7 +1306,7 @@ internal fun PostcardRackVintageBackCard(
                     targetValue = if (isBackEditing) {
                         Color(0xFF2B241E)
                     } else {
-                        Color(0xFF9E8C75).copy(alpha = 0.65f)
+                        Color(0xFF8C7A64).copy(alpha = 0.55f)
                     },
                     animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                     label = "back_edit_pill_border",
@@ -1321,11 +1321,11 @@ internal fun PostcardRackVintageBackCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(top = 86.dp)
+                        .padding(top = 82.dp)
                         .clip(editPillShape)
                         .background(editPillBgColor)
                         .border(
-                            width = 0.75.dp,
+                            width = 0.6.dp,
                             color = editPillBorderColor,
                             shape = editPillShape,
                         )
@@ -1383,7 +1383,7 @@ internal fun PostcardRackVintageBackCard(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     // 地址线 1：拍摄日期
                     PostcardAddressRuleLine(
@@ -1438,8 +1438,8 @@ internal fun PostcardRackVintageBackCard(
                             )
                         } else {
                             Text(
-                                text = locationDraft.ifBlank { "地点" },
-                                color = if (locationDraft.isBlank()) inkBlue.copy(alpha = 0.42f) else inkBlue,
+                                text = locationDraft.ifBlank { "未记地点" },
+                                color = if (locationDraft.isBlank()) inkBlue.copy(alpha = 0.34f) else inkBlue,
                                 fontSize = 11.5.sp,
                                 lineHeight = 16.sp,
                                 fontFamily = LifeFonts.DisplaySerif,
@@ -1468,7 +1468,7 @@ internal fun PostcardRackVintageBackCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // 中部通栏水平分割线（1dp, #9E8C75）
             Box(
@@ -1478,7 +1478,7 @@ internal fun PostcardRackVintageBackCard(
                     .background(dividerColor),
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // 中段深藏青钢笔墨水手写故事区（默认只读无光标，编辑态激活 BasicTextField）
             Box(
@@ -1521,8 +1521,8 @@ internal fun PostcardRackVintageBackCard(
                     )
                 } else {
                     Text(
-                        text = storyDraft.ifBlank { "轻点「编辑」记下这一刻…" },
-                        color = if (storyDraft.isBlank()) inkBlue.copy(alpha = 0.44f) else inkBlue,
+                        text = storyDraft.ifBlank { "留白给这一刻…" },
+                        color = if (storyDraft.isBlank()) inkBlue.copy(alpha = 0.36f) else inkBlue,
                         fontSize = 13.5.sp,
                         fontFamily = LifeFonts.DisplaySerif,
                         lineHeight = 20.5.sp,
@@ -1631,7 +1631,7 @@ private fun PostcardCassetteTapeDeck(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 136.dp)
+                .heightIn(max = 112.dp)
                 .aspectRatio(PbrAssetLayoutSpec.CASSETTE_ASPECT_RATIO)
                 .shadow(
                     elevation = 4.dp,

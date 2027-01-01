@@ -128,29 +128,30 @@ internal fun PostcardRackEditorialHeader(
                 .fillMaxWidth(),
         ) {
             Text(
-                text = "XIANGSU",
-                color = Color(0xFF5B4636),
-                fontSize = 10.5.sp,
+                text = "PHOTO MEMORIES · XIANGSU",
+                color = Color(0xFF5B4636).copy(alpha = 0.88f),
+                fontSize = 10.sp,
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Medium,
-                letterSpacing = 1.8.sp,
+                letterSpacing = 1.9.sp,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "明信片架",
                 color = Color(0xFF1A1410),
                 fontSize = 30.sp,
-                fontFamily = FontFamily.Serif,
+                lineHeight = 35.sp,
+                fontFamily = LifeFonts.DisplaySerif,
                 fontWeight = FontWeight.Normal,
-                letterSpacing = 0.4.sp,
+                letterSpacing = 1.2.sp,
             )
             Spacer(modifier = Modifier.height(10.dp))
             Box(
                 contentAlignment = Alignment.CenterStart,
                 modifier = Modifier
-                    .height(28.dp)
+                    .height(27.dp)
                     .clip(capsuleShape)
-                    .background(Color(0xFFB8A38E).copy(alpha = 0.45f))
+                    .background(Color(0xFFB39D86).copy(alpha = 0.42f))
                     .then(
                         if (onStatusCapsuleClick != null) {
                             Modifier
@@ -175,6 +176,7 @@ internal fun PostcardRackEditorialHeader(
                     fontSize = 11.5.sp,
                     fontFamily = LifeFonts.TechMono,
                     fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.3.sp,
                 )
             }
         }

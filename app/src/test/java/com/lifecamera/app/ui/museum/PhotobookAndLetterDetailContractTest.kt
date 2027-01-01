@@ -165,4 +165,32 @@ class PhotobookAndLetterDetailContractTest {
             drawerSrc.contains("isImportingClosing"),
         )
     }
+
+    @Test
+    fun round3TypographyAndVisualBreathingContractsArePreserved() {
+        val cwd = File(System.getProperty("user.dir") ?: ".")
+        val appRoot = if (File(cwd, "src/main/java").isDirectory) cwd else File(cwd, "app")
+
+        val backCardSrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt").readText()
+        assertTrue("背面顶部区应压缩至 min=116.dp 释放故事区呼吸感", backCardSrc.contains("heightIn(min = 116.dp)"))
+        assertTrue("底部 3D 卡带高度上限应收敛至 max=112.dp", backCardSrc.contains("heightIn(max = 112.dp)"))
+        assertTrue("背面只读态空故事占位文案应为「留白给这一刻…」", backCardSrc.contains("留白给这一刻…"))
+        assertFalse("背面只读态应移除旧版说明书引导口吻", backCardSrc.contains("轻点「编辑」记下这一刻…"))
+        assertTrue("背面只读态空地点占位文案应为「未记地点」", backCardSrc.contains("未记地点"))
+        assertTrue("只读态编辑胶囊应采用融纸暖牛皮色并按 top=82.dp 对齐基线", backCardSrc.contains("Color(0xFFE7D7BE).copy(alpha = 0.72f)") && backCardSrc.contains("padding(top = 82.dp)"))
+
+        val gallerySrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
+        assertTrue("首页编辑抬头眉标应统一为 PHOTO MEMORIES · XIANGSU", gallerySrc.contains("PHOTO MEMORIES · XIANGSU"))
+        assertTrue("首页主标题应统一使用 LifeFonts.DisplaySerif 与 35.sp 行高", gallerySrc.contains("lineHeight = 35.sp") && gallerySrc.contains("fontFamily = LifeFonts.DisplaySerif"))
+        assertTrue("首页状态胶囊应微收至 height(27.dp)", gallerySrc.contains(".height(27.dp)"))
+
+        val detailSrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt").readText()
+        assertTrue("详情页应记录会话首次翻面状态 hasFlippedOnce 以回归蓝本 k09 留白", detailSrc.contains("hasFlippedOnce") && detailSrc.contains("!isShowingBackFace && !hasFlippedOnce"))
+        assertTrue("详情页正面翻面提示应降噪至 11.sp / alpha 0.52f", detailSrc.contains("alpha = 0.52f") && detailSrc.contains("fontSize = 11.sp"))
+
+        val picoAlbumSrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/camera/PicoEmbeddedAlbumPage.kt").readText()
+        assertTrue("Pico 嵌入式相册顶栏高度应为 44.dp 且标题使用 LifeFonts.DisplaySerif", picoAlbumSrc.contains(".height(44.dp)") && picoAlbumSrc.contains("fontFamily = LifeFonts.DisplaySerif"))
+        assertTrue("Pico 嵌入式相册「已在架上」角标字号应提升至 9.5.sp", picoAlbumSrc.contains("fontSize = 9.5.sp"))
+        assertTrue("Pico 嵌入式相册空态与底部按钮应补全行高与字距", picoAlbumSrc.contains("lineHeight = 18.sp") && picoAlbumSrc.contains("letterSpacing = 0.8.sp"))
+    }
 }
