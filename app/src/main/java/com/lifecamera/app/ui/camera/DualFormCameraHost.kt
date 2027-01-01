@@ -60,6 +60,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -1875,8 +1876,9 @@ fun DualFormCameraHost(
                     .height(picoBodyHeightDp)
                     .align(Alignment.BottomCenter),
             ) {
-                // 顶部居中极简「相机 | 相册」双模式切换胶囊（单一底层滑块按 activePage 连续跟手位移，零渐隐切换）
-                val activePage = picoPageAnim.value.coerceIn(0f, 1f)
+                // 顶部居中极简「相机 | 相册」双模式切换胶囊（滑块位移延迟至 graphicsLayer 读值，选中态经 derivedStateOf 隔绝 60fps 重组）
+                val isCameraSelected by remember { derivedStateOf { picoPageAnim.value < 0.5f } }
+                val isPicoCameraTabInteractive by remember { derivedStateOf { picoPageAnim.value < 0.15f } }
                 val tabWidthDp = 48.dp
                 val tabGapDp = 2.dp
                 Box(
@@ -1896,16 +1898,15 @@ fun DualFormCameraHost(
                         .background(Color(0xFF7D160C).copy(alpha = 0.62f))
                         .padding(2.dp),
                 ) {
-                    val isCameraSelected = activePage < 0.5f
                     val selectedInk = Color(0xFF231613)
                     val unselectedInk = Color(0xFFFFE5D8).copy(alpha = 0.82f)
-                    // 单一底层滑块：严格随 activePage 连续跟手位移
+                    // 单一底层滑块：延迟至绘制图层阶段读取 picoPageAnim.value，消除横滑 60fps 顶层重组
                     Box(
                         modifier = Modifier
                             .width(tabWidthDp)
                             .height(24.dp)
                             .graphicsLayer {
-                                translationX = activePage * (tabWidthDp + tabGapDp).toPx()
+                                translationX = picoPageAnim.value.coerceIn(0f, 1f) * (tabWidthDp + tabGapDp).toPx()
                             }
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xFFFFF4EC)),
@@ -1939,7 +1940,7 @@ fun DualFormCameraHost(
                         ) {
                             Text(
                                 text = "相机",
-                                color = lerpColor(selectedInk, unselectedInk, activePage),
+                                color = if (isCameraSelected) selectedInk else unselectedInk,
                                 fontSize = 11.5.sp,
                                 fontWeight = if (isCameraSelected) FontWeight.SemiBold else FontWeight.Medium,
                             )
@@ -1969,7 +1970,7 @@ fun DualFormCameraHost(
                         ) {
                             Text(
                                 text = "相册",
-                                color = lerpColor(unselectedInk, selectedInk, activePage),
+                                color = if (!isCameraSelected) selectedInk else unselectedInk,
                                 fontSize = 11.5.sp,
                                 fontWeight = if (!isCameraSelected) FontWeight.SemiBold else FontWeight.Medium,
                             )
@@ -1980,7 +1981,7 @@ fun DualFormCameraHost(
                 // Pico 随身模式顶部左侧微凹金属画幅胶囊钮（移除 isPicoInteractive 显隐门控，第 1 帧即随朱红机身同步上滑）
                 PicoAspectRatioCapsuleButton(
                     aspectRatio = session.picoAspectRatio,
-                    interactive = isPicoInteractive && activePage < 0.15f,
+                    interactive = isPicoInteractive && isPicoCameraTabInteractive,
                     tactile = tactile,
                     onCycleRatio = {
                         val nextRatio = session.cyclePicoAspectRatio()
@@ -2010,7 +2011,7 @@ fun DualFormCameraHost(
                     DualViewfinderToggleButton(
                         enabled = session.dualCameraEnabled,
                         compact = true,
-                        interactive = isPicoInteractive && activePage < 0.15f,
+                        interactive = isPicoInteractive && isPicoCameraTabInteractive,
                         tactile = tactile,
                         onToggle = { session.toggleDualCamera() },
                         modifier = Modifier
@@ -2260,8 +2261,11 @@ fun DualFormCameraHost(
                     )
                 }
 
-                // 1C-Album. 嵌入 Pico Cam 机身内的「相册」页面（左右滑与顶部切换条同步平移）
-                if (picoPageAnim.value > 0.005f && proExpandAnim.value < 0.2f) {
+                // 1C-Album. 嵌入 Pico Cam 机身内的「相册」页面（左右滑与顶部切换条同步平移，derivedStateOf 隔绝 60fps 重组）
+                val isAlbumPageVisible by remember {
+                    derivedStateOf { picoPageAnim.value > 0.005f && proExpandAnim.value < 0.2f }
+                }
+                if (isAlbumPageVisible) {
                     PicoEmbeddedAlbumPage(
                         importedSourceUris = importedSourceUris,
                         tactile = tactile,
@@ -4103,6 +4107,7 @@ fun DualFormCameraHost(
         val picoBaseScale = picoShutterDiameterDp / proShutterDiameterDp
 
         // 外层：定位与点击热区层（rotationX 恒为 0f，杜绝 Pro 形态 180° 翻转导致触控命中测试失效）
+        val isPicoShutterPageActive by remember { derivedStateOf { picoPageAnim.value < 0.35f } }
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -4146,8 +4151,8 @@ fun DualFormCameraHost(
                         }
                     }
                 }
-                .pointerInput(isProInteractive, isPicoInteractive, picoPageAnim.value < 0.35f) {
-                    val isPicoCameraActive = isPicoInteractive && picoPageAnim.value < 0.35f
+                .pointerInput(isProInteractive, isPicoInteractive, isPicoShutterPageActive) {
+                    val isPicoCameraActive = isPicoInteractive && isPicoShutterPageActive
                     if (!isProInteractive && !isPicoCameraActive) return@pointerInput
                     detectTapGestures(
                         onPress = {

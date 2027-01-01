@@ -1291,8 +1291,18 @@ internal fun PostcardRackVintageBackCard(
                     }
                 }
 
-                // 邮票下方独立精致「编辑 / 完成」胶囊按钮（不抢焦点、不与邮票冲突）
+                // 邮票下方独立精致「编辑 / 完成」胶囊按钮（不抢焦点、不与邮票冲突 + 0.92f 实体按压弹簧与按下轻震）
                 val editPillShape = RoundedCornerShape(999.dp)
+                val editPillInteractionSource = remember { MutableInteractionSource() }
+                val isEditPillPressed by editPillInteractionSource.collectIsPressedAsState()
+                val editPillPressScale by animateFloatAsState(
+                    targetValue = if (isEditPillPressed) 0.92f else 1f,
+                    animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
+                    label = "back_edit_pill_press_scale",
+                )
+                LaunchedEffect(isEditPillPressed) {
+                    if (isEditPillPressed) tactile?.haptic(HapticCue.TICK)
+                }
                 val editPillBgColor by animateColorAsState(
                     targetValue = if (isBackEditing) {
                         Color(0xFF2B241E)
@@ -1322,6 +1332,10 @@ internal fun PostcardRackVintageBackCard(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(top = 82.dp)
+                        .graphicsLayer {
+                            scaleX = editPillPressScale
+                            scaleY = editPillPressScale
+                        }
                         .clip(editPillShape)
                         .background(editPillBgColor)
                         .border(
@@ -1334,7 +1348,7 @@ internal fun PostcardRackVintageBackCard(
                             role = Role.Button
                         }
                         .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
+                            interactionSource = editPillInteractionSource,
                             indication = null,
                             onClick = onToggleBackEditing,
                         )
@@ -1538,7 +1552,10 @@ internal fun PostcardRackVintageBackCard(
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                onClick = onToggleBackEditing,
+                                onClick = {
+                                    tactile?.haptic(HapticCue.TICK)
+                                    onToggleBackEditing()
+                                },
                             ),
                     )
                 }

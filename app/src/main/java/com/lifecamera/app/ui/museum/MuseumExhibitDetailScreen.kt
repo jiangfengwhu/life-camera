@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -843,16 +844,30 @@ fun MuseumExhibitDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        // 一键分享明信片圆钮（暖沙纸质感，与「更多」圆钮统一 34.dp）
+                        // 一键分享明信片圆钮（暖沙纸质感，与「更多」圆钮统一 34.dp + 0.92f 实体按压弹簧）
+                        val shareInteractionSource = remember { MutableInteractionSource() }
+                        val isSharePressed by shareInteractionSource.collectIsPressedAsState()
+                        val sharePressScale by animateFloatAsState(
+                            targetValue = if (isSharePressed) 0.92f else 1f,
+                            animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
+                            label = "detailSharePressScale",
+                        )
+                        LaunchedEffect(isSharePressed) {
+                            if (isSharePressed) tactile.haptic(HapticCue.TICK)
+                        }
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
+                                .graphicsLayer {
+                                    scaleX = sharePressScale
+                                    scaleY = sharePressScale
+                                }
                                 .size(34.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFFB8A38E).copy(alpha = 0.45f))
                                 .semantics { contentDescription = "分享明信片" }
                                 .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
+                                    interactionSource = shareInteractionSource,
                                     indication = null,
                                     role = Role.Button,
                                     onClick = {
@@ -870,15 +885,29 @@ fun MuseumExhibitDetailScreen(
                         }
 
                         Box {
+                            val moreInteractionSource = remember { MutableInteractionSource() }
+                            val isMorePressed by moreInteractionSource.collectIsPressedAsState()
+                            val morePressScale by animateFloatAsState(
+                                targetValue = if (isMorePressed) 0.92f else 1f,
+                                animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
+                                label = "detailMorePressScale",
+                            )
+                            LaunchedEffect(isMorePressed) {
+                                if (isMorePressed) tactile.haptic(HapticCue.TICK)
+                            }
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
+                                    .graphicsLayer {
+                                        scaleX = morePressScale
+                                        scaleY = morePressScale
+                                    }
                                     .size(34.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFFB8A38E).copy(alpha = 0.45f))
                                     .semantics { contentDescription = "更多明信片操作" }
                                     .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
+                                        interactionSource = moreInteractionSource,
                                         indication = null,
                                         role = Role.Button,
                                         onClick = {
@@ -1060,32 +1089,26 @@ fun MuseumExhibitDetailScreen(
         ) {
             var swipeAccumPx by remember { mutableFloatStateOf(0f) }
 
+            // 外层未施加 rotationY 的正交世界坐标包装容器，彻底消除过 90° 局部透视压缩与反向跳变
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .width(targetCardWidthDp)
                     .aspectRatio(PostcardRackContract.POSTCARD_ASPECT_RATIO)
-                    .graphicsLayer {
-                        translationX = animatedTx
-                        translationY = animatedTy
-                        val s = animatedScale * flipRenderState.liftScale
-                        scaleX = s
-                        scaleY = s
-                        rotationY = flipRotationY
-                        alpha = if (isSlotHandedOff) 0f else 1f
-                        cameraDistance = 16f * density.density
-                        clip = false
-                    }
                     .then(
-                        if (!isJournalEditing && !isReturningToRack) {
+                        if (!isJournalEditing && !isReturningToRack && !isBackEditing) {
                             Modifier.pointerInput(activeRecord.id, targetCardWidthPx) {
                                 var dragStartAngle = 0f
+                                var dragStartBackFace = false
+                                var dragCrossedMidline = false
                                 var velocityTracker = VelocityTracker()
                                 detectHorizontalDragGestures(
                                     onDragStart = {
                                         autoPutBackCancelled = true
                                         swipeAccumPx = 0f
                                         dragStartAngle = flipRotationAnim.value
+                                        dragStartBackFace = dragStartAngle > 90f
+                                        dragCrossedMidline = false
                                         velocityTracker = VelocityTracker()
                                         scope.launch { flipRotationAnim.stop() }
                                     },
@@ -1097,7 +1120,12 @@ fun MuseumExhibitDetailScreen(
                                             velocityDegPerSec = velDegPerSec,
                                         )
                                         if (targetBack != isFlippedToBack) {
-                                            tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                            if (dragCrossedMidline) {
+                                                // 拖过 90° 中线已触发过 TICK，落位仅播纸页翻动声去重双震
+                                                tactile.play(MechanicalSound.PAPER_FLIP, volume = 0.78f)
+                                            } else {
+                                                tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
+                                            }
                                             if (isFlippedToBack && !targetBack) exitBackEditingAndSave()
                                         }
                                         animateFlipTo(
@@ -1105,10 +1133,12 @@ fun MuseumExhibitDetailScreen(
                                             initialVelocityDeg = velDegPerSec,
                                         )
                                         swipeAccumPx = 0f
+                                        dragCrossedMidline = false
                                     },
                                     onDragCancel = {
                                         animateFlipTo(targetBack = isFlippedToBack)
                                         swipeAccumPx = 0f
+                                        dragCrossedMidline = false
                                     },
                                     onHorizontalDrag = { change, dragAmount ->
                                         swipeAccumPx += dragAmount
@@ -1118,6 +1148,9 @@ fun MuseumExhibitDetailScreen(
                                             dragPx = swipeAccumPx,
                                             cardWidthPx = targetCardWidthPx,
                                         )
+                                        if ((nextAngle > 90f) != dragStartBackFace) {
+                                            dragCrossedMidline = true
+                                        }
                                         scope.launch { flipRotationAnim.snapTo(nextAngle) }
                                     },
                                 )
@@ -1127,6 +1160,22 @@ fun MuseumExhibitDetailScreen(
                         },
                     ),
             ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationX = animatedTx
+                            translationY = animatedTy
+                            val s = animatedScale * flipRenderState.liftScale
+                            scaleX = s
+                            scaleY = s
+                            rotationY = flipRotationY
+                            alpha = if (isSlotHandedOff) 0f else 1f
+                            cameraDistance = 16f * density.density
+                            clip = false
+                        },
+                ) {
                 val showBackFace = flipRotationY > 90f
                 if (!showBackFace) {
                     // 正面明信片（1:1 复刻 k09_6.77s.png：#E8DEC9 10dp 暖米微点纹纸质边框 + 2dp 微圆角 + 悬浮投影）
@@ -1134,6 +1183,7 @@ fun MuseumExhibitDetailScreen(
                         record = activeRecord,
                         hasVoiceMemo = hasVoiceMemo,
                         isVoicePlaying = cassettePhase == CassetteDeckPhase.PLAYING,
+                        reelAngleDeg = reelAngleDeg,
                         voiceDurationMs = if (cassettePhase == CassetteDeckPhase.PLAYING && elapsedMs > 0L) {
                             elapsedMs
                         } else {
@@ -1270,6 +1320,7 @@ fun MuseumExhibitDetailScreen(
                             .clip(RoundedCornerShape(2.dp))
                             .background(Color(0xFF2B2016).copy(alpha = flipEdgeShadeAlpha)),
                     )
+                }
                 }
             }
         }
@@ -1417,6 +1468,7 @@ private fun PostcardRackFrontCard(
     record: MemoryRecord,
     hasVoiceMemo: Boolean,
     isVoicePlaying: Boolean = false,
+    reelAngleDeg: Float = 0f,
     voiceDurationMs: Long = 0L,
     journalDocument: PaperJournalDocument?,
     isJournalEditing: Boolean,
@@ -1582,33 +1634,56 @@ private fun PostcardRackFrontCard(
             }
         }
 
-        // 若含有语音留声，在正面右下角呈现一枚可点击的暖纸质声波微胶囊（直觉可点播/暂停）
+        // 若含有语音留声，在正面右下角呈现一枚可点击的暖纸质声波微胶囊（直觉可点播/暂停 + 0.94f 按压弹簧 + 播放态物理黑胶旋转）
         if (hasVoiceMemo && !isJournalEditing) {
             val capsuleShape = RoundedCornerShape(999.dp)
             val durationLabel = remember(voiceDurationMs) {
                 formatFrontVoiceCapsuleDuration(voiceDurationMs)
             }
-            val capsuleBg = if (isVoicePlaying) {
-                Color(0xFFC26442)
-            } else {
-                Color(0xFFF6EFE4).copy(alpha = 0.94f)
-            }
-            val capsuleBorder = if (isVoicePlaying) {
-                Color(0xFFA84E30)
-            } else {
-                Color(0xFFD5C5B0)
-            }
-            val capsuleContentColor = if (isVoicePlaying) {
-                Color(0xFFFFFDF8)
-            } else {
-                Color(0xFF3E3024)
-            }
+            val voiceCapsuleInteractionSource = remember { MutableInteractionSource() }
+            val isVoiceCapsulePressed by voiceCapsuleInteractionSource.collectIsPressedAsState()
+            val voiceCapsulePressScale by animateFloatAsState(
+                targetValue = if (isVoiceCapsulePressed) 0.94f else 1f,
+                animationSpec = spring(dampingRatio = 0.68f, stiffness = 580f),
+                label = "frontVoiceCapsulePressScale",
+            )
+            val capsuleBg by animateColorAsState(
+                targetValue = if (isVoicePlaying) {
+                    Color(0xFFC26442)
+                } else {
+                    Color(0xFFF6EFE4).copy(alpha = 0.94f)
+                },
+                animationSpec = tween(durationMillis = 180),
+                label = "frontVoiceCapsuleBg",
+            )
+            val capsuleBorder by animateColorAsState(
+                targetValue = if (isVoicePlaying) {
+                    Color(0xFFA84E30)
+                } else {
+                    Color(0xFFD5C5B0)
+                },
+                animationSpec = tween(durationMillis = 180),
+                label = "frontVoiceCapsuleBorder",
+            )
+            val capsuleContentColor by animateColorAsState(
+                targetValue = if (isVoicePlaying) {
+                    Color(0xFFFFFDF8)
+                } else {
+                    Color(0xFF3E3024)
+                },
+                animationSpec = tween(durationMillis = 180),
+                label = "frontVoiceCapsuleContent",
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 15.dp, bottom = 15.dp)
+                    .graphicsLayer {
+                        scaleX = voiceCapsulePressScale
+                        scaleY = voiceCapsulePressScale
+                    }
                     .shadow(
                         elevation = 3.dp,
                         shape = capsuleShape,
@@ -1622,7 +1697,7 @@ private fun PostcardRackFrontCard(
                         contentDescription = if (isVoicePlaying) "暂停明信片留声" else "播放明信片留声"
                     }
                     .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
+                        interactionSource = voiceCapsuleInteractionSource,
                         indication = null,
                         role = Role.Button,
                         onClick = onTapVoiceCapsule,
@@ -1633,7 +1708,11 @@ private fun PostcardRackFrontCard(
                     imageVector = MuseumVectorIcons.MiniVinyl,
                     contentDescription = null,
                     tint = capsuleContentColor,
-                    modifier = Modifier.size(10.dp),
+                    modifier = Modifier
+                        .size(10.dp)
+                        .graphicsLayer {
+                            rotationZ = reelAngleDeg
+                        },
                 )
                 Text(
                     text = durationLabel,

@@ -509,8 +509,11 @@ fun MuseumGalleryScreen(
 
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
-                    // 手指按下瞬间截停书架惯性滑行，消除手势接管与前序 animateTo 的协程竞争
-                    scope.launch { rackYawAnim.stop() }
+                    // 手指按下瞬间双轴同步截停书架水平旋转与纵向惯性滚动，实现指落即停并消除手势接管竞争
+                    scope.launch {
+                        rackYawAnim.stop()
+                        rackScrollAnim.stop()
+                    }
                     val viewportH = size.height.toFloat().coerceAtLeast(1f)
                     val touchZone = PostcardRackGestureContract.resolveTouchZone(down.position.y / viewportH)
 
