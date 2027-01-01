@@ -37,6 +37,16 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 /**
+ * 3:4 双面明信片晒图成片双风格定义：
+ * - [WARM_COTTON]：默认 350gsm 暖白棉纸出版物基调；
+ * - [DARKROOM_VINYL]：深胡桃炭黑暗房黑胶情绪晒图基调。
+ */
+enum class ShareCardStyle(val displayLabel: String) {
+    WARM_COTTON("暖棉纸"),
+    DARKROOM_VINYL("暗房黑胶"),
+}
+
+/**
  * 出版级画册装裱明信片离线高分渲染器（Leica FOTOS / Halide Mark II / Glass / MUBI 质感）：
  * - 全程运行于 [Dispatchers.Default]，关键节点均执行 `coroutineContext.ensureActive()` 与 [runSuspendCatching]，保持协程取消安全；
  * - 防 OOM：先 `inJustDecodeBounds = true` 读取尺寸，按 [EditorialShareCardContract.computeInSampleSize] 精确降采样解码原图，
@@ -54,11 +64,13 @@ object EditorialShareCardRenderer {
     internal const val MAX_MEMORY_CACHE_ENTRIES: Int = 4
 
     /**
-     * 3:4 双面晒图卡缓存键：按 `(recordId, storyHash, location, voiceDurationMs)` 及源图/留声标记键控，
-     * 内容任一字段变动时自动失效并重新渲染。
+     * 3:4 双面晒图卡缓存键：按 `(recordId, style, cardIndex, photoPath, storyHash, location, hasVoiceMemo, voiceDurationMs)` 键控，
+     * 风格、编号或内容任一字段变动时自动失效并重新渲染。
      */
     internal data class ShareCardCacheKey(
         val recordId: String,
+        val style: ShareCardStyle,
+        val cardIndex: Int,
         val photoPath: String,
         val storyHash: Int,
         val location: String,
@@ -89,17 +101,54 @@ object EditorialShareCardRenderer {
         location: String?,
         hasVoiceMemo: Boolean,
         voiceDurationMs: Long,
+        style: ShareCardStyle = ShareCardStyle.WARM_COTTON,
+        cardIndex: Int = 1,
     ): ShareCardCacheKey {
         val normalizedStory = story?.trim().orEmpty()
         val normalizedLocation = location?.trim().orEmpty()
         return ShareCardCacheKey(
             recordId = recordId,
+            style = style,
+            cardIndex = cardIndex.coerceAtLeast(1),
             photoPath = photoPath,
             storyHash = normalizedStory.hashCode(),
             location = normalizedLocation,
             hasVoiceMemo = hasVoiceMemo,
             voiceDurationMs = voiceDurationMs.coerceAtLeast(0L),
         )
+    }
+
+    /** 格式化等宽复古明信片序号（如 `NO.01`）。 */
+    fun formatPostcardIndexNumber(cardIndex: Int): String {
+        return java.util.Locale.US.let { locale ->
+            String.format(locale, "NO.%02d", cardIndex.coerceAtLeast(1))
+        }
+    }
+
+    /** 同步探测 4-entry LRU 内存缓存，命中时实现 0ms 瞬开预览与双风格瞬切。 */
+    fun peekCachedShareCardBitmap(
+        recordId: String,
+        photoPath: String,
+        title: String?,
+        location: String? = null,
+        hasVoiceMemo: Boolean = false,
+        voiceDurationMs: Long = 0L,
+        style: ShareCardStyle = ShareCardStyle.WARM_COTTON,
+        cardIndex: Int = 1,
+    ): Bitmap? {
+        val cacheKey = buildCacheKey(
+            recordId = recordId,
+            photoPath = photoPath,
+            story = title,
+            location = location,
+            hasVoiceMemo = hasVoiceMemo,
+            voiceDurationMs = voiceDurationMs,
+            style = style,
+            cardIndex = cardIndex,
+        )
+        return synchronized(memoryCacheLock) {
+            memoryCache[cacheKey]?.bitmap?.takeIf { !it.isRecycled }
+        }
     }
 
     internal fun clearMemoryCache() {
@@ -124,7 +173,7 @@ object EditorialShareCardRenderer {
     /**
      * 在 [Dispatchers.Default] 上异步渲染并缓存小红书 3:4（1080×1440）双面编辑感晒图卡 [Bitmap]：
      * - 命中轻量内存缓存时零重绘直接返回，保证晒图预览浮层与保存/分享秒开；
-     * - 故事、地点、留声时长或源图变动时自动失效重绘。
+     * - 风格、序号、故事、地点、留声时长或源图变动时自动失效重绘。
      */
     suspend fun renderOrGetCachedShareCardBitmap(
         context: Context,
@@ -136,6 +185,8 @@ object EditorialShareCardRenderer {
         location: String? = null,
         hasVoiceMemo: Boolean = false,
         voiceDurationMs: Long = 0L,
+        style: ShareCardStyle = ShareCardStyle.WARM_COTTON,
+        cardIndex: Int = 1,
     ): Bitmap? = withContext(Dispatchers.Default) {
         coroutineContext.ensureActive()
         if (!PhotoPersistenceContract.isValidLocalImageFile(photoPath)) {
@@ -149,6 +200,8 @@ object EditorialShareCardRenderer {
             location = location,
             hasVoiceMemo = hasVoiceMemo,
             voiceDurationMs = voiceDurationMs,
+            style = style,
+            cardIndex = cardIndex,
         )
         synchronized(memoryCacheLock) {
             val cached = memoryCache[cacheKey]
@@ -199,7 +252,7 @@ object EditorialShareCardRenderer {
                     orientation = orientation,
                 ) ?: return@runSuspendCatching null
 
-                // 3. 离屏渲染 3:4（1080×1440）暖棉纸双面编辑感晒图卡，渲染完成后立即回收中间解码原图
+                // 3. 离屏渲染 3:4（1080×1440）双面编辑感晒图卡，渲染完成后立即回收中间解码原图
                 val cardBitmap = try {
                     renderDoubleSidedEditorialBitmap(
                         context = appCtx,
@@ -210,6 +263,8 @@ object EditorialShareCardRenderer {
                         hasVoiceMemo = hasVoiceMemo,
                         voiceDurationMs = voiceDurationMs,
                         exifSnapshot = exifSnapshot,
+                        style = style,
+                        cardIndex = cardIndex,
                     )
                 } finally {
                     if (!decodedPhoto.isRecycled) decodedPhoto.recycle()
@@ -228,7 +283,7 @@ object EditorialShareCardRenderer {
     }
 
     /**
-     * 离线渲染小红书 3:4（1080×1440）暖棉纸双面编辑感晒图卡并原子写入 `cacheDir/shared_cards/`，
+     * 离线渲染小红书 3:4（1080×1440）双面编辑感晒图卡并原子写入 `cacheDir/shared_cards/`，
      * 优先复用内存缓存中的成片 Bitmap 与已落盘文件，避免预览后再保存/分享时重复绘制。
      */
     suspend fun renderAndCacheShareCard(
@@ -243,6 +298,8 @@ object EditorialShareCardRenderer {
         location: String? = null,
         hasVoiceMemo: Boolean = false,
         voiceDurationMs: Long = 0L,
+        style: ShareCardStyle = ShareCardStyle.WARM_COTTON,
+        cardIndex: Int = 1,
     ): File? = withContext(Dispatchers.Default) {
         coroutineContext.ensureActive()
         if (!PhotoPersistenceContract.isValidLocalImageFile(photoPath)) {
@@ -256,6 +313,8 @@ object EditorialShareCardRenderer {
             location = location,
             hasVoiceMemo = hasVoiceMemo,
             voiceDurationMs = voiceDurationMs,
+            style = style,
+            cardIndex = cardIndex,
         )
         synchronized(memoryCacheLock) {
             val existingFile = memoryCache[cacheKey]?.cachedFile
@@ -279,6 +338,8 @@ object EditorialShareCardRenderer {
                     location = location,
                     hasVoiceMemo = hasVoiceMemo,
                     voiceDurationMs = voiceDurationMs,
+                    style = style,
+                    cardIndex = cardIndex,
                 ) ?: return@runSuspendCatching null
 
                 coroutineContext.ensureActive()
@@ -329,9 +390,9 @@ object EditorialShareCardRenderer {
     }
 
     /**
-     * 离屏渲染小红书 3:4（1080×1440）暖棉纸双面编辑感晒图卡 Bitmap（供导出与单测直接复用）：
+     * 离屏渲染小红书 3:4（1080×1440）双面编辑感晒图卡 Bitmap（支持 [ShareCardStyle.WARM_COTTON] 与 [ShareCardStyle.DARKROOM_VINYL] 双风格）：
      * - 上半部：带细白边与柔和接触影的胶片正面照片；
-     * - 下半部：暖米棉纸编辑区（日期/地点眉标、用户故事摘录、空故事优雅隐藏不露占位词、
+     * - 下半部：刊物级编辑区（日期/地点眉标 + 右侧等宽明信片序号 `NO.01`、用户故事摘录、1px 极细分隔线、
      *   有声时绘制复古卡带缩略时长条如 `SIDE A · 00:14`、右下角克制 `— 像诉` 衬线落款）。
      */
     fun renderDoubleSidedEditorialBitmap(
@@ -343,6 +404,8 @@ object EditorialShareCardRenderer {
         hasVoiceMemo: Boolean,
         voiceDurationMs: Long = 0L,
         exifSnapshot: PhotoExifSnapshot? = null,
+        style: ShareCardStyle = ShareCardStyle.WARM_COTTON,
+        cardIndex: Int = 1,
     ): Bitmap {
         val canvasW = SHARE_CARD_3X4_WIDTH_PX
         val canvasH = SHARE_CARD_3X4_HEIGHT_PX
@@ -351,16 +414,17 @@ object EditorialShareCardRenderer {
 
         val w = canvasW.toFloat()
         val h = canvasH.toFloat()
+        val isDarkroom = style == ShareCardStyle.DARKROOM_VINYL
 
-        // 1. 暖棉纸底纸渐变（#F6F0E6 -> #EEE5D7）+ 极轻纸面柔光
+        // 1. 底纸材质渐变 + 极轻纸面柔光（暖棉纸 vs 暗房黑胶）
         val paperBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f,
                 0f,
                 0f,
                 h,
-                Color.parseColor("#F6F0E6"),
-                Color.parseColor("#EDE4D5"),
+                if (isDarkroom) Color.parseColor("#1E1A17") else Color.parseColor("#F6F0E6"),
+                if (isDarkroom) Color.parseColor("#171310") else Color.parseColor("#EDE4D5"),
                 Shader.TileMode.CLAMP,
             )
         }
@@ -372,7 +436,7 @@ object EditorialShareCardRenderer {
                 h * 0.14f,
                 w * 0.92f,
                 intArrayOf(
-                    Color.argb(38, 255, 252, 244),
+                    if (isDarkroom) Color.argb(26, 212, 180, 140) else Color.argb(38, 255, 252, 244),
                     Color.TRANSPARENT,
                 ),
                 floatArrayOf(0f, 1f),
@@ -388,10 +452,10 @@ object EditorialShareCardRenderer {
         val cardBottom = 908f
         val printCardRect = RectF(cardLeft, cardTop, cardRight, cardBottom)
 
-        // 柔和接触影（双层微偏移暖褐投影）
+        // 柔和接触影（双层微偏移投影）
         val ambientShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.argb(24, 52, 36, 20)
+            this.style = Paint.Style.FILL
+            color = if (isDarkroom) Color.argb(96, 0, 0, 0) else Color.argb(24, 52, 36, 20)
         }
         canvas.drawRoundRect(
             RectF(cardLeft + 2f, cardTop + 14f, cardRight + 2f, cardBottom + 18f),
@@ -400,8 +464,8 @@ object EditorialShareCardRenderer {
             ambientShadowPaint,
         )
         val contactShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.argb(34, 46, 32, 18)
+            this.style = Paint.Style.FILL
+            color = if (isDarkroom) Color.argb(120, 0, 0, 0) else Color.argb(34, 46, 32, 18)
         }
         canvas.drawRoundRect(
             RectF(cardLeft + 1f, cardTop + 5f, cardRight + 1f, cardBottom + 7f),
@@ -410,17 +474,17 @@ object EditorialShareCardRenderer {
             contactShadowPaint,
         )
 
-        // 细白边胶片相纸底板（#FDFBF7）
+        // 胶片相纸底板（暖棉纸 #FDFBF7 / 暗房黑胶极轻暖纸白 #F4EFE6）
         val printPaperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.parseColor("#FDFBF7")
+            this.style = Paint.Style.FILL
+            color = if (isDarkroom) Color.parseColor("#F4EFE6") else Color.parseColor("#FDFBF7")
         }
         canvas.drawRoundRect(printCardRect, 4f, 4f, printPaperPaint)
 
         val printBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
+            this.style = Paint.Style.STROKE
             strokeWidth = 1.5f
-            color = Color.parseColor("#E3D8C8")
+            color = if (isDarkroom) Color.parseColor("#3A3129") else Color.parseColor("#E3D8C8")
         }
         canvas.drawRoundRect(printCardRect, 4f, 4f, printBorderPaint)
 
@@ -450,13 +514,13 @@ object EditorialShareCardRenderer {
         canvas.drawBitmap(photoBitmap, srcRect, photoRect, photoPaint)
 
         val photoHairlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
+            this.style = Paint.Style.STROKE
             strokeWidth = 1.5f
             color = Color.argb(30, 38, 28, 18)
         }
         canvas.drawRect(photoRect, photoHairlinePaint)
 
-        // 3. 下半部：暖米棉纸双面编辑区
+        // 3. 下半部：双面刊物编辑区
         val editorialLeft = cardLeft + 4f
         val editorialRight = cardRight - 4f
         val editorialWidth = editorialRight - editorialLeft
@@ -467,12 +531,12 @@ object EditorialShareCardRenderer {
         // 极细建筑分割线（照片白框下方留白 +6px / +2.dp 舒展视觉呼吸）
         val dividerY = 958f
         val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#D9CCBC")
+            color = if (isDarkroom) Color.parseColor("#4A3E33") else Color.parseColor("#D9CCBC")
             strokeWidth = 1.5f
         }
         canvas.drawLine(editorialLeft, dividerY, editorialRight, dividerY, dividerPaint)
 
-        // 3A. 日期 / 地点眉标（空地点仅展示日期，绝不残留悬孤中点）
+        // 3A. 日期 / 地点眉标 + 右侧等宽复古明信片编号（NO.01）
         val dateText = EditorialShareCardContract.formatShareCardColophon(
             timestampMillis = timestampMillis,
             exifSnapshot = exifSnapshot,
@@ -482,31 +546,44 @@ object EditorialShareCardRenderer {
             dateText.takeIf { it.isNotEmpty() },
             cleanLocation,
         ).joinToString(" · ")
+        val indexLabel = formatPostcardIndexNumber(cardIndex)
 
         var cursorY = 1004f
+        val indexPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            color = if (isDarkroom) Color.parseColor("#9E8A72") else Color.parseColor("#9A8A78")
+            textSize = 22f
+            typeface = monoTypeface
+            fontFeatureSettings = "tnum"
+            letterSpacing = 0.08f
+            textAlign = Paint.Align.RIGHT
+        }
+        val indexReservedWidth = indexPaint.measureText(indexLabel) + 24f
+        canvas.drawText(indexLabel, editorialRight, cursorY, indexPaint)
+
         if (eyebrowText.isNotEmpty()) {
             val eyebrowPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                color = Color.parseColor("#7E6D5C")
+                color = if (isDarkroom) Color.parseColor("#B6A48E") else Color.parseColor("#7E6D5C")
                 textSize = 24f
                 typeface = monoTypeface
                 fontFeatureSettings = "tnum"
                 letterSpacing = 0.06f
             }
+            val availableEyebrowWidth = (editorialWidth - indexReservedWidth).coerceAtLeast(120f)
             val ellipsizedEyebrow = TextUtils.ellipsize(
                 eyebrowText,
                 eyebrowPaint,
-                editorialWidth,
+                availableEyebrowWidth,
                 TextUtils.TruncateAt.END,
             ).toString()
             canvas.drawText(ellipsizedEyebrow, editorialLeft, cursorY, eyebrowPaint)
-            cursorY += 44f
         }
+        cursorY += 44f
 
         // 3B. 用户故事摘录（空故事时优雅隐藏，绝不注入 AI 占位词）
         val cleanStory = EditorialShareCardContract.sanitizeShareCardTitle(story)
         if (cleanStory.isNotEmpty()) {
             val storyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                color = Color.parseColor("#2A221B")
+                color = if (isDarkroom) Color.parseColor("#F2EAE0") else Color.parseColor("#2A221B")
                 textSize = 36f
                 typeface = serifTypeface
                 letterSpacing = 0.02f
@@ -525,22 +602,30 @@ object EditorialShareCardRenderer {
             cursorY += storyLayout.height + 36f
         }
 
-        // 3C. 底部区：左侧复古卡带缩略时长条（仅有语音时绘制）+ 右下克制「— 像诉」衬线落款
+        // 3B-2. 故事正文下方与底部 SIDE A 留声微印记之间的 1px 极细分隔线（暖棉纸 #E5DAC8 / 暗房黑胶 #4A3E33）
         val footerBaselineY = 1358f
+        val footerRuleY = (footerBaselineY - 82f).coerceAtLeast(cursorY.coerceAtMost(1276f))
+        val footerHairlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isDarkroom) Color.parseColor("#4A3E33") else Color.parseColor("#E5DAC8")
+            strokeWidth = 1f
+        }
+        canvas.drawLine(editorialLeft, footerRuleY, editorialRight, footerRuleY, footerHairlinePaint)
+
+        // 3C. 底部区：左侧复古卡带缩略时长条（仅有语音时绘制）+ 右下克制「— 像诉」衬线落款
         val showCassetteStrip = hasVoiceMemo || voiceDurationMs > 0L
         if (showCassetteStrip) {
-            val stripTop = (footerBaselineY - 58f).coerceAtLeast(cursorY.coerceAtMost(1286f))
+            val stripTop = (footerBaselineY - 58f).coerceAtLeast((footerRuleY + 20f).coerceAtMost(1300f))
             val stripHeight = 56f
             val stripWidth = 376f
             val stripRect = RectF(editorialLeft, stripTop, editorialLeft + stripWidth, stripTop + stripHeight)
 
-            // 暖牛皮卡带条底色与微描边
+            // 卡带条底色与微描边（暖棉纸 #EAE0D0 / 暗房黑胶深炭褐 #2A231E）
             val stripBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.FILL
-                color = Color.parseColor("#EAE0D0")
+                this.style = Paint.Style.FILL
+                color = if (isDarkroom) Color.parseColor("#2A231E") else Color.parseColor("#EAE0D0")
             }
             canvas.drawRoundRect(stripRect, 14f, 14f, stripBgPaint)
-            // 凹印压痕内微边（上暗 #8A7964 alpha 0.36f → 下亮 #FFFFFF alpha 0.55f），呈现真实钢印凹槽质感
+            // 凹印压痕内微边（暖棉纸：上暗 #8A7964 alpha 0.36f → 下亮 #FFFFFF alpha 0.55f；暗房黑胶：古铜金微槽边）
             val stripInnerRect = RectF(
                 stripRect.left + 0.75f,
                 stripRect.top + 0.75f,
@@ -548,15 +633,23 @@ object EditorialShareCardRenderer {
                 stripRect.bottom - 0.75f,
             )
             val stripBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
+                this.style = Paint.Style.STROKE
                 strokeWidth = 1.5f
                 shader = LinearGradient(
                     stripInnerRect.left,
                     stripInnerRect.top,
                     stripInnerRect.left,
                     stripInnerRect.bottom,
-                    Color.argb((255 * 0.36f).roundToInt(), 0x8A, 0x79, 0x64),
-                    Color.argb((255 * 0.55f).roundToInt(), 0xFF, 0xFF, 0xFF),
+                    if (isDarkroom) {
+                        Color.argb((255 * 0.52f).roundToInt(), 0x10, 0x0C, 0x08)
+                    } else {
+                        Color.argb((255 * 0.36f).roundToInt(), 0x8A, 0x79, 0x64)
+                    },
+                    if (isDarkroom) {
+                        Color.argb((255 * 0.38f).roundToInt(), 0x8C, 0x73, 0x56)
+                    } else {
+                        Color.argb((255 * 0.55f).roundToInt(), 0xFF, 0xFF, 0xFF)
+                    },
                     Shader.TileMode.CLAMP,
                 )
             }
@@ -564,14 +657,15 @@ object EditorialShareCardRenderer {
 
             // 迷你复古双磁带卷轴图标
             val reelCy = stripRect.centerY()
+            val reelColor = if (isDarkroom) Color.parseColor("#D4B896") else Color.parseColor("#5A4A3B")
             val reelOuterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
+                this.style = Paint.Style.STROKE
                 strokeWidth = 2.2f
-                color = Color.parseColor("#5A4A3B")
+                color = reelColor
             }
             val reelHubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.FILL
-                color = Color.parseColor("#5A4A3B")
+                this.style = Paint.Style.FILL
+                color = reelColor
             }
             val leftReelCx = stripRect.left + 32f
             val rightReelCx = stripRect.left + 58f
@@ -583,7 +677,7 @@ object EditorialShareCardRenderer {
             // SIDE A · 00:14 等宽计时文案
             val cassetteLabel = formatCassetteShareDuration(voiceDurationMs)
             val cassetteTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                color = Color.parseColor("#3B3026")
+                color = if (isDarkroom) Color.parseColor("#EDE3D5") else Color.parseColor("#3B3026")
                 textSize = 21f
                 typeface = monoTypeface
                 fontFeatureSettings = "tnum"
@@ -596,8 +690,8 @@ object EditorialShareCardRenderer {
             // 右端极简静默声波微刻度
             val waveBarHeights = floatArrayOf(8f, 16f, 12f, 20f, 14f, 9f)
             val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.FILL
-                color = Color.parseColor("#8C7761")
+                this.style = Paint.Style.FILL
+                color = if (isDarkroom) Color.parseColor("#B59B7C") else Color.parseColor("#8C7761")
             }
             var waveX = stripRect.right - 56f
             for (barH in waveBarHeights) {
@@ -609,7 +703,7 @@ object EditorialShareCardRenderer {
 
         // 右下角克制衬线落款「— 像诉」
         val signaturePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-            color = Color.argb(216, 62, 50, 40)
+            color = if (isDarkroom) Color.argb(220, 216, 200, 180) else Color.argb(216, 62, 50, 40)
             textSize = 26f
             typeface = serifTypeface
             letterSpacing = 0.08f
