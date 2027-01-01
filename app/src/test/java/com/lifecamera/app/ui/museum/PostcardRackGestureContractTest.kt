@@ -509,11 +509,30 @@ class PostcardRackGestureContractTest {
 
     @Test
     fun round2ChromeWirePalettePaperBorderAndDualPocketCenterGapMatchSpec() {
-        // 校验第 2 轮精修：深银灰镀铬丝对比色与暖白棉纸边色值
+        // 校验 Round 1 工业材质精修后的日光镀铬丝色板（含各向异性多段金属反光带、暗铬焊点）与暖白棉纸边色值
         assertEquals(androidx.compose.ui.graphics.Color(0xFFF0E8DA), PostcardRack3DMetrics.POSTCARD_PAPER_BORDER)
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF3E3831), PostcardRack3DMetrics.CHROME_WIRE_SHADOW)
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF7D7871), PostcardRack3DMetrics.CHROME_WIRE_BODY)
-        assertEquals(androidx.compose.ui.graphics.Color(0xFFEBE7E0), PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF352D24), PostcardRack3DMetrics.CHROME_WIRE_SHADOW)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF9E988E), PostcardRack3DMetrics.CHROME_WIRE_BODY)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFF4EFE6), PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF2E261E), PostcardRack3DMetrics.CHROME_WIRE_WELD_SHADOW)
+        assertEquals(
+            listOf(
+                androidx.compose.ui.graphics.Color(0xFF6B655D),
+                androidx.compose.ui.graphics.Color(0xFF9E988E),
+                androidx.compose.ui.graphics.Color(0xFF746E66),
+                androidx.compose.ui.graphics.Color(0xFFB4AEA4),
+            ),
+            PostcardRack3DMetrics.CHROME_WIRE_SEGMENT_STOPS,
+        )
+        assertEquals(
+            listOf(
+                androidx.compose.ui.graphics.Color(0xFF9C968E),
+                androidx.compose.ui.graphics.Color(0xFF7A746C),
+                androidx.compose.ui.graphics.Color(0xFFB5AFA6),
+                androidx.compose.ui.graphics.Color(0xFF6E6860),
+            ),
+            PostcardRack3DMetrics.CHROME_CORNER_ROD_STOPS,
+        )
 
         // 校验左右双列独立 U 形兜框在中央严格让出主轴间隙
         val (leftSpan, rightSpan) = PostcardRack3DMetrics.computeDualPocketHorizontalSpans(

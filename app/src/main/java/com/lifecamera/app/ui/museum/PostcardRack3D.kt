@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -68,6 +69,7 @@ import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
@@ -89,10 +91,23 @@ internal object PostcardRack3DMetrics {
     /** 显影期暖米纸底色（#E5D8C3）。 */
     val DEVELOP_WARM_PAPER_BASE: Color = Color(0xFFE5D8C3)
 
-    /** 清晰利落的深银灰镀铬金属丝材质色（接触暗影 / 拉丝深银灰本体 / 纤细镜面高光）。 */
-    val CHROME_WIRE_SHADOW: Color = Color(0xFF3E3831)
-    val CHROME_WIRE_BODY: Color = Color(0xFF7D7871)
-    val CHROME_WIRE_HIGHLIGHT: Color = Color(0xFFEBE7E0)
+    /** 清晰利落的日光镀铬金属丝材质色（背光暗影 / 拉丝中亮本体 / 纤细镜面高光 / 暗铬焊点微影）。 */
+    val CHROME_WIRE_SHADOW: Color = Color(0xFF352D24)
+    val CHROME_WIRE_BODY: Color = Color(0xFF9E988E)
+    val CHROME_WIRE_HIGHLIGHT: Color = Color(0xFFF4EFE6)
+    val CHROME_WIRE_WELD_SHADOW: Color = Color(0xFF2E261E)
+    val CHROME_WIRE_SEGMENT_STOPS: List<Color> = listOf(
+        Color(0xFF6B655D),
+        Color(0xFF9E988E),
+        Color(0xFF746E66),
+        Color(0xFFB4AEA4),
+    )
+    val CHROME_CORNER_ROD_STOPS: List<Color> = listOf(
+        Color(0xFF9C968E),
+        Color(0xFF7A746C),
+        Color(0xFFB5AFA6),
+        Color(0xFF6E6860),
+    )
 
     /**
      * 计算每层左右独立 U 形前景挡丝兜框的水平区间（中央严格让出主轴间距）：
@@ -414,7 +429,7 @@ fun PostcardRack3D(
 }
 
 /**
- * 绘制单段深银灰立体镀铬金属丝（暖暗接触底影 + 拉丝深银灰主体 + 纤细镜面高光）。
+ * 绘制单段各向异性日光镀铬金属丝（基于线段法向量与左上 38° 主光点积计算背光暗边与高光偏移 + 沿线段多段金属反光渐变）。
  */
 private fun DrawScope.drawChromeWireSegment(
     start: Offset,
@@ -422,25 +437,61 @@ private fun DrawScope.drawChromeWireSegment(
     strokePx: Float,
     depthAlpha: Float,
 ) {
+    val dx = end.x - start.x
+    val dy = end.y - start.y
+    val len = hypot(dx, dy)
+    if (len < 0.5f) return
+
     val a = depthAlpha.coerceIn(0.25f, 1f)
+    // 线段单位法向量 (nx, ny) 与左上 38° 主光 (-0.62f, -0.78f) 点积
+    val tx = dx / len
+    val ty = dy / len
+    val lightX = -0.62f
+    val lightY = -0.78f
+    val candDot = (-ty) * lightX + tx * lightY
+    val nx: Float
+    val ny: Float
+    val lightDot: Float
+    if (candDot >= 0f) {
+        nx = -ty
+        ny = tx
+        lightDot = candDot.coerceIn(0f, 1f)
+    } else {
+        nx = ty
+        ny = -tx
+        lightDot = (-candDot).coerceIn(0f, 1f)
+    }
+
+    val shadowShift = 0.72f + 0.42f * lightDot
+    val shadowOffX = -nx * shadowShift
+    val shadowOffY = -ny * shadowShift + 0.35f
+    val highlightShift = 0.36f + 0.24f * lightDot
+    val highlightOffX = nx * highlightShift
+    val highlightOffY = ny * highlightShift
+
     drawLine(
-        color = PostcardRack3DMetrics.CHROME_WIRE_SHADOW.copy(alpha = 0.42f * a),
-        start = Offset(start.x, start.y + 1.1f),
-        end = Offset(end.x, end.y + 1.1f),
-        strokeWidth = strokePx + 1.2f,
+        color = PostcardRack3DMetrics.CHROME_WIRE_SHADOW.copy(alpha = 0.36f * a),
+        start = Offset(start.x + shadowOffX, start.y + shadowOffY),
+        end = Offset(end.x + shadowOffX, end.y + shadowOffY),
+        strokeWidth = strokePx + 1.15f,
         cap = StrokeCap.Round,
     )
+    val bodyBrush = Brush.linearGradient(
+        colors = PostcardRack3DMetrics.CHROME_WIRE_SEGMENT_STOPS.map { it.copy(alpha = 0.95f * a) },
+        start = start,
+        end = end,
+    )
     drawLine(
-        color = PostcardRack3DMetrics.CHROME_WIRE_BODY.copy(alpha = 0.95f * a),
+        brush = bodyBrush,
         start = start,
         end = end,
         strokeWidth = strokePx,
         cap = StrokeCap.Round,
     )
     drawLine(
-        color = PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = 0.88f * a),
-        start = Offset(start.x - 0.4f, start.y - 0.45f),
-        end = Offset(end.x - 0.4f, end.y - 0.45f),
+        color = PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = (0.64f + 0.28f * lightDot) * a),
+        start = Offset(start.x + highlightOffX, start.y + highlightOffY),
+        end = Offset(end.x + highlightOffX, end.y + highlightOffY),
         strokeWidth = (strokePx * 0.36f).coerceAtLeast(0.75f),
         cap = StrokeCap.Round,
     )
@@ -555,18 +606,21 @@ private fun DrawScope.drawRackCornerRodsHalf(
         val start = Offset(topP.x, topP.y)
         val end = Offset(botP.x, botP.y)
 
-        // 顶部 24% 平滑羽化渐隐入空气雾中，底部精准焊接至方形底座顶点
+        // 顶部 24% 平滑羽化渐隐入空气雾中，中下段呈现多段金属反光带，底部精准焊接至方形底座顶点
         val shadowBrush = Brush.linearGradient(
             0.0f to Color.Transparent,
-            0.24f to PostcardRack3DMetrics.CHROME_WIRE_SHADOW.copy(alpha = 0.40f * depthAlpha),
-            1.0f to PostcardRack3DMetrics.CHROME_WIRE_SHADOW.copy(alpha = 0.42f * depthAlpha),
+            0.24f to PostcardRack3DMetrics.CHROME_WIRE_SHADOW.copy(alpha = 0.34f * depthAlpha),
+            1.0f to PostcardRack3DMetrics.CHROME_WIRE_SHADOW.copy(alpha = 0.36f * depthAlpha),
             start = start,
             end = end,
         )
+        val rodStops = PostcardRack3DMetrics.CHROME_CORNER_ROD_STOPS
         val bodyBrush = Brush.linearGradient(
             0.0f to Color.Transparent,
-            0.24f to PostcardRack3DMetrics.CHROME_WIRE_BODY.copy(alpha = 0.95f * depthAlpha),
-            1.0f to PostcardRack3DMetrics.CHROME_WIRE_BODY.copy(alpha = 0.95f * depthAlpha),
+            0.24f to rodStops[0].copy(alpha = 0.95f * depthAlpha),
+            0.48f to rodStops[1].copy(alpha = 0.95f * depthAlpha),
+            0.74f to rodStops[2].copy(alpha = 0.95f * depthAlpha),
+            1.0f to rodStops[3].copy(alpha = 0.95f * depthAlpha),
             start = start,
             end = end,
         )
@@ -598,6 +652,12 @@ private fun DrawScope.drawRackCornerRodsHalf(
             end = Offset(end.x - 0.4f, end.y),
             strokeWidth = (rodWidth * 0.36f).coerceAtLeast(0.75f),
             cap = StrokeCap.Round,
+        )
+        // 底座焊接点 botP 上方 1.5px 处绘制半径 2.2px 的暗铬焊点微影（#2E261E, alpha 0.32f）
+        drawCircle(
+            color = PostcardRack3DMetrics.CHROME_WIRE_WELD_SHADOW.copy(alpha = 0.32f * depthAlpha),
+            radius = 2.2f,
+            center = Offset(botP.x, botP.y - 1.5f),
         )
     }
 }
@@ -1037,6 +1097,17 @@ private fun RackPostcardSlot(
                         )
                         .clip(cardShape)
                         .background(PostcardRack3DMetrics.POSTCARD_PAPER_BORDER)
+                        .border(
+                            width = 0.75.dp,
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFFFFFBF2).copy(alpha = 0.72f),
+                                    Color(0xFFD6C7B2).copy(alpha = 0.35f),
+                                    Color(0xFF7B6750).copy(alpha = 0.55f),
+                                ),
+                            ),
+                            shape = cardShape,
+                        )
                         .padding(4.dp)
                         .then(
                             if (interactive) {
