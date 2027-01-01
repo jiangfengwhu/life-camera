@@ -540,12 +540,27 @@ object EditorialShareCardRenderer {
                 color = Color.parseColor("#EAE0D0")
             }
             canvas.drawRoundRect(stripRect, 14f, 14f, stripBgPaint)
+            // 凹印压痕内微边（上暗 #8A7964 alpha 0.36f → 下亮 #FFFFFF alpha 0.55f），呈现真实钢印凹槽质感
+            val stripInnerRect = RectF(
+                stripRect.left + 0.75f,
+                stripRect.top + 0.75f,
+                stripRect.right - 0.75f,
+                stripRect.bottom - 0.75f,
+            )
             val stripBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 1.5f
-                color = Color.parseColor("#CBBBA5")
+                shader = LinearGradient(
+                    stripInnerRect.left,
+                    stripInnerRect.top,
+                    stripInnerRect.left,
+                    stripInnerRect.bottom,
+                    Color.argb((255 * 0.36f).roundToInt(), 0x8A, 0x79, 0x64),
+                    Color.argb((255 * 0.55f).roundToInt(), 0xFF, 0xFF, 0xFF),
+                    Shader.TileMode.CLAMP,
+                )
             }
-            canvas.drawRoundRect(stripRect, 14f, 14f, stripBorderPaint)
+            canvas.drawRoundRect(stripInnerRect, 13.5f, 13.5f, stripBorderPaint)
 
             // 迷你复古双磁带卷轴图标
             val reelCy = stripRect.centerY()
