@@ -71,6 +71,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -1433,6 +1434,7 @@ internal fun PostcardRackVintageBackCard(
                                     fontSize = 11.5.sp,
                                     lineHeight = 16.sp,
                                     fontFamily = LifeFonts.DisplaySerif,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
                                 ),
                                 cursorBrush = SolidColor(inkBlue),
                                 modifier = Modifier
@@ -1445,7 +1447,7 @@ internal fun PostcardRackVintageBackCard(
                                         color = Color(0xFF8C7A64).copy(alpha = 0.34f),
                                         shape = locationEditShape,
                                     )
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    .padding(start = 6.dp, top = 1.dp, end = 6.dp, bottom = 0.dp),
                                 decorationBox = { inner ->
                                     Box(modifier = Modifier.fillMaxWidth()) {
                                         if (locationDraft.isEmpty()) {
@@ -1455,6 +1457,9 @@ internal fun PostcardRackVintageBackCard(
                                                 fontSize = 11.sp,
                                                 lineHeight = 16.sp,
                                                 fontFamily = LifeFonts.DisplaySerif,
+                                                style = TextStyle(
+                                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                ),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
@@ -1470,6 +1475,9 @@ internal fun PostcardRackVintageBackCard(
                                 fontSize = 11.5.sp,
                                 lineHeight = 16.sp,
                                 fontFamily = LifeFonts.DisplaySerif,
+                                style = TextStyle(
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

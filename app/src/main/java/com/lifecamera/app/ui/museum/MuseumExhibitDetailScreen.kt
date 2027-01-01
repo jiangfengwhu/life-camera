@@ -2037,7 +2037,7 @@ private fun ShareCardPreviewOverlay(
             .graphicsLayer {
                 alpha = progressProvider().coerceIn(0f, 1f)
             }
-            .background(Color(0xFF211A14).copy(alpha = 0.72f))
+            .background(Color(0xFF1E1712).copy(alpha = 0.78f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -2283,7 +2283,7 @@ private fun ShareCardPreviewOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .height(46.dp)
                         .graphicsLayer {
                             scaleX = savePressScale
                             scaleY = savePressScale
@@ -2353,7 +2353,7 @@ private fun ShareCardPreviewOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .height(46.dp)
                         .graphicsLayer {
                             scaleX = shareFriendPressScale
                             scaleY = shareFriendPressScale
