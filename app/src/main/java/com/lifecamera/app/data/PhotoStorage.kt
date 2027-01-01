@@ -15,7 +15,10 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Shader
+import android.location.Address
+import android.location.Geocoder
 import android.net.Uri
+import android.os.Build
 import android.os.StatFs
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
@@ -29,22 +32,27 @@ import com.lifecamera.app.ui.detail.EditorialShareCardContract
 import com.lifecamera.app.ui.museum.MuseumFrameAspectContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * 从导入照片中提取的 EXIF 拍摄时间与等效焦段钢印元数据。
+ * 从导入照片中提取的 EXIF 拍摄时间、等效焦段钢印与 GPS 坐标元数据。
  */
 data class ImportedPhotoMeta(
     val timestampMillis: Long,
     val stampText: String,
     val focalLengthMm: Int,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
 )
 
 /**
@@ -679,18 +687,135 @@ object PhotoStorage {
     }
 
     /**
-     * 提取已导入本地照片的真实 EXIF 拍摄时间与 35mm 等效焦段，缺失时优雅回退至 fallbackTimestampMillis 与 35MM。
+     * 提取已导入本地照片的真实 EXIF 拍摄时间、35mm 等效焦段与 GPS 经纬度，缺失时优雅回退至 fallbackTimestampMillis 与 35MM。
      */
     fun extractImportedMeta(file: File, fallbackTimestampMillis: Long = System.currentTimeMillis()): ImportedPhotoMeta {
         val exif = runCatching { ExifInterface(file.absolutePath) }.getOrNull()
         val parsedMillis = exif?.let { parseExifDateMillis(it) } ?: fallbackTimestampMillis
         val focalMm = exif?.let { parseExifFocalLengthMm(it) } ?: 35
+        val latLong = exif?.let { parseExifLatLong(it) }
         val dateStr = SimpleDateFormat("yyyy.MM.dd", Locale.US).format(Date(parsedMillis))
         val stamp = "$dateStr · ${focalMm}MM"
         return ImportedPhotoMeta(
             timestampMillis = parsedMillis,
             stampText = stamp,
             focalLengthMm = focalMm,
+            latitude = latLong?.first,
+            longitude = latLong?.second,
+        )
+    }
+
+    /**
+     * 从本地照片 EXIF 中读取有效 GPS 经纬度（过滤无效零点与越界坐标）。
+     */
+    fun extractExifLatLong(file: File): Pair<Double, Double>? {
+        if (!file.exists() || !file.isFile || file.length() <= 0L) return null
+        val exif = runCatching { ExifInterface(file.absolutePath) }.getOrNull() ?: return null
+        return parseExifLatLong(exif)
+    }
+
+    private fun parseExifLatLong(exif: ExifInterface): Pair<Double, Double>? {
+        val coords = FloatArray(2)
+        val hasGps = runCatching {
+            @Suppress("DEPRECATION")
+            exif.getLatLong(coords)
+        }.getOrDefault(false)
+        if (!hasGps) return null
+        val lat = coords[0].toDouble()
+        val lng = coords[1].toDouble()
+        if (!lat.isFinite() || !lng.isFinite()) return null
+        if (lat < -90.0 || lat > 90.0 || lng < -180.0 || lng > 180.0) return null
+        if (abs(lat) < 0.0001 && abs(lng) < 0.0001) return null
+        return lat to lng
+    }
+
+    /**
+     * 纯 Kotlin 简洁中文地名格式化契约（供反向地理编码与 JVM 单测共用）：
+     * - 优先输出「城市 · 区/县」，如 `"武汉 · 武昌"`、`"上海 · 静安"`；
+     * - 若仅有城市名则输出简洁城市名，如 `"成都"`；无有效地理信息返回空字符串 `""`。
+     */
+    fun formatConciseLocationName(
+        adminArea: String?,
+        locality: String?,
+        subLocality: String?,
+        countryName: String? = null,
+    ): String {
+        fun cleanCity(raw: String?): String {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return ""
+            return trimmed
+                .removeSuffix("特别行政区")
+                .removeSuffix("市")
+                .trim()
+        }
+
+        fun cleanDistrict(raw: String?): String {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return ""
+            return if (trimmed.length >= 3 && trimmed.endsWith("区")) {
+                trimmed.removeSuffix("区").trim()
+            } else {
+                trimmed
+            }
+        }
+
+        val city = cleanCity(locality).ifEmpty { cleanCity(adminArea) }
+        val district = cleanDistrict(subLocality)
+        return when {
+            city.isNotEmpty() && district.isNotEmpty() && district != city -> "$city · $district"
+            city.isNotEmpty() -> city
+            district.isNotEmpty() -> district
+            !countryName.isNullOrBlank() -> countryName.trim()
+            else -> ""
+        }
+    }
+
+    /**
+     * 在 `Dispatchers.IO` 异步根据照片 EXIF GPS 坐标执行反向地理编码，返回简洁中文地名（如 `"武汉 · 武昌"`）。
+     * 无 GPS、无网络、Geocoder 不可用或超时均安全返回空字符串 `""`，绝不阻塞主线程或写入伪造地点。
+     */
+    suspend fun resolvePhotoLocationName(
+        context: Context,
+        filePath: String,
+        timeoutMs: Long = 2_500L,
+    ): String = withContext(Dispatchers.IO) {
+        coroutineContext.ensureActive()
+        if (filePath.isBlank()) return@withContext ""
+        val coords = extractExifLatLong(File(filePath)) ?: return@withContext ""
+        if (!Geocoder.isPresent()) return@withContext ""
+        val (lat, lng) = coords
+        val address: Address? = withTimeoutOrNull(timeoutMs) {
+            runSuspendCatching {
+                val geocoder = Geocoder(context.applicationContext, Locale.SIMPLIFIED_CHINESE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    suspendCancellableCoroutine<Address?> { cont ->
+                        geocoder.getFromLocation(
+                            lat,
+                            lng,
+                            1,
+                            object : Geocoder.GeocodeListener {
+                                override fun onGeocode(addresses: MutableList<Address>) {
+                                    if (cont.isActive) cont.resume(addresses.firstOrNull())
+                                }
+
+                                override fun onError(errorMessage: String?) {
+                                    if (cont.isActive) cont.resume(null)
+                                }
+                            },
+                        )
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    geocoder.getFromLocation(lat, lng, 1)?.firstOrNull()
+                }
+            }.getOrNull()
+        }
+        if (address == null) return@withContext ""
+        formatConciseLocationName(
+            adminArea = address.adminArea,
+            locality = address.locality,
+            subLocality = address.subLocality,
+            countryName = address.countryName,
         )
     }
 

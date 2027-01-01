@@ -14,6 +14,7 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -87,6 +88,50 @@ object PostcardRackContract {
 
     /** 统一 3D 透视轻微俯视倾角系数（使底框前低后高，与 `docs/书架.mp4` 机位一致）。 */
     const val RACK_PITCH_TILT_SINE: Float = 0.18f
+
+    /**
+     * 3D 旋转架稳定分层 zIndex 区间（彻底避免跨分支销毁重建导致的闪烁）：
+     * 背景金属骨架 (0) < 背面明信片 (9..10) < 中央主轴 (20) < 侧面明信片 (30..30.5) <
+     * 前半底框与侧托篮 (40) < 正面明信片 (50.5..51) < 前景托篮横丝 (60)。
+     */
+    const val Z_INDEX_BACK_WIRES: Float = 0f
+    const val Z_INDEX_CENTER_POLE: Float = 20f
+    const val Z_INDEX_FRONT_BASE_AND_SIDE_WIRES: Float = 40f
+    const val Z_INDEX_FRONT_BASKETS: Float = 60f
+
+    /**
+     * 计算单面在稳定 `key(sideIndex)` 组合树中的 zIndex，确保严格遵循 Painter's Algorithm 层级关系。
+     */
+    fun computeFaceZIndex(pose: RackSideRenderPose): Float {
+        return when {
+            pose.isBackFacing -> 10f + pose.zDepth
+            abs(pose.relativeYawDeg) >= 60f -> 30f + pose.zDepth
+            else -> 50f + pose.zDepth
+        }
+    }
+
+    /**
+     * 计算单面连续平滑的视觉 Y 轴旋转角：
+     * 移除旧版非连续的 `perspectiveYawCorrection`，仅在 ±90° 侧缘处干净切换正反面视觉。
+     */
+    fun computeVisualRotationY(pose: RackSideRenderPose): Float {
+        return if (pose.isBackFacing) {
+            normalizeAngleSigned(pose.relativeYawDeg + 180f)
+        } else {
+            pose.relativeYawDeg
+        }
+    }
+
+    /**
+     * 计算回架微弧垂直位移（dp）：使用 `sin(p * π)^1.8`，在起止两端（p = 0、p = 1）均具备零位移与零斜率，
+     * 彻底消除卡片落入架槽时的收尾顿挫与生硬折返。
+     */
+    fun computePutBackArcOffsetDp(progress: Float, peakLiftDp: Float = 18f): Float {
+        if (!progress.isFinite() || !peakLiftDp.isFinite()) return 0f
+        val p = progress.coerceIn(0f, 1f)
+        val s = sin(p * Math.PI).toFloat().coerceAtLeast(0f)
+        return -peakLiftDp * s.pow(1.8f)
+    }
 
     /**
      * 使用同一套 3D 透视顶点投影数学将架体局部坐标 `(x, y, z)` 映射至屏幕二维坐标，

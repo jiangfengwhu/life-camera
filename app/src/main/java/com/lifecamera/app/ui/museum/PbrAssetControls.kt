@@ -103,6 +103,13 @@ object PbrAssetLayoutSpec {
     val TP7_OLED_WINDOW = NormalizedRect(left = 0.495f, top = 0.145f, right = 0.938f, bottom = 0.495f)
     val TP7_KEYS_ROW = NormalizedRect(left = 0.495f, top = 0.592f, right = 0.936f, bottom = 0.865f)
 
+    // --- 3D 拟物卡式磁带（pbr_cassette_body_3d.webp: 640 x 408，pbr_cassette_reel_3d.webp: 160 x 160）---
+    const val CASSETTE_ASPECT_RATIO: Float = 640f / 408f
+    const val CASSETTE_LEFT_REEL_CENTER_X: Float = 0.325f
+    const val CASSETTE_RIGHT_REEL_CENTER_X: Float = 0.675f
+    const val CASSETTE_REEL_CENTER_Y: Float = 0.495f
+    const val CASSETTE_REEL_DIAMETER_HEIGHT_FRAC: Float = 0.285f
+
     fun photoWellForTheme(theme: ExhibitMatTheme): NormalizedRect = when (theme) {
         ExhibitMatTheme.CREAM_OAK -> POLAROID_PHOTO_WELL
         ExhibitMatTheme.PURE_MINIMAL -> ACRYLIC_PHOTO_WELL
