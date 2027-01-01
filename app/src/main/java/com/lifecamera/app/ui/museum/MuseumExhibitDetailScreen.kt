@@ -1634,7 +1634,7 @@ private fun PostcardRackFrontCard(
             }
         }
 
-        // 若含有语音留声，在正面右下角呈现一枚可点击的暖纸质声波微胶囊（直觉可点播/暂停 + 0.94f 按压弹簧 + 播放态物理黑胶旋转）
+        // 若含有语音留声，在正面右下角呈现磨砂暖炭半透声波微胶囊（直觉可点播/暂停 + 0.94f 按压弹簧 + 播放态物理黑胶旋转）
         if (hasVoiceMemo && !isJournalEditing) {
             val capsuleShape = RoundedCornerShape(999.dp)
             val durationLabel = remember(voiceDurationMs) {
@@ -1649,31 +1649,23 @@ private fun PostcardRackFrontCard(
             )
             val capsuleBg by animateColorAsState(
                 targetValue = if (isVoicePlaying) {
-                    Color(0xFFC26442)
+                    Color(0xFFC26442).copy(alpha = 0.82f)
                 } else {
-                    Color(0xFFF6EFE4).copy(alpha = 0.94f)
+                    Color(0xFF2B221B).copy(alpha = 0.56f)
                 },
                 animationSpec = tween(durationMillis = 180),
                 label = "frontVoiceCapsuleBg",
             )
             val capsuleBorder by animateColorAsState(
                 targetValue = if (isVoicePlaying) {
-                    Color(0xFFA84E30)
+                    Color(0xFFF5EDE0).copy(alpha = 0.36f)
                 } else {
-                    Color(0xFFD5C5B0)
+                    Color(0xFFF5EDE0).copy(alpha = 0.28f)
                 },
                 animationSpec = tween(durationMillis = 180),
                 label = "frontVoiceCapsuleBorder",
             )
-            val capsuleContentColor by animateColorAsState(
-                targetValue = if (isVoicePlaying) {
-                    Color(0xFFFFFDF8)
-                } else {
-                    Color(0xFF3E3024)
-                },
-                animationSpec = tween(durationMillis = 180),
-                label = "frontVoiceCapsuleContent",
-            )
+            val capsuleContentColor = Color(0xFFF5EDE0).copy(alpha = 0.92f)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1692,7 +1684,7 @@ private fun PostcardRackFrontCard(
                     )
                     .clip(capsuleShape)
                     .background(capsuleBg)
-                    .border(width = 0.75.dp, color = capsuleBorder, shape = capsuleShape)
+                    .border(width = 0.6.dp, color = capsuleBorder, shape = capsuleShape)
                     .semantics {
                         contentDescription = if (isVoicePlaying) "暂停明信片留声" else "播放明信片留声"
                     }
@@ -1702,7 +1694,7 @@ private fun PostcardRackFrontCard(
                         role = Role.Button,
                         onClick = onTapVoiceCapsule,
                     )
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
             ) {
                 Icon(
                     imageVector = MuseumVectorIcons.MiniVinyl,

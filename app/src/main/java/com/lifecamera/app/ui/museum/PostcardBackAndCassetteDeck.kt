@@ -1421,6 +1421,7 @@ internal fun PostcardRackVintageBackCard(
                         lineColor = if (isBackEditing) inkBlue.copy(alpha = 0.55f) else addressLineColor,
                     ) {
                         if (isBackEditing) {
+                            val locationEditShape = RoundedCornerShape(4.dp)
                             BasicTextField(
                                 value = locationDraft,
                                 onValueChange = onLocationChanged,
@@ -1432,7 +1433,16 @@ internal fun PostcardRackVintageBackCard(
                                     fontFamily = LifeFonts.DisplaySerif,
                                 ),
                                 cursorBrush = SolidColor(inkBlue),
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(locationEditShape)
+                                    .background(Color(0xFFF6EFE3).copy(alpha = 0.28f))
+                                    .border(
+                                        width = 0.5.dp,
+                                        color = Color(0xFF8C7A64).copy(alpha = 0.34f),
+                                        shape = locationEditShape,
+                                    )
+                                    .padding(horizontal = 5.dp, vertical = 2.dp),
                                 decorationBox = { inner ->
                                     Box(modifier = Modifier.fillMaxWidth()) {
                                         if (locationDraft.isEmpty()) {
@@ -1501,6 +1511,7 @@ internal fun PostcardRackVintageBackCard(
                     .weight(1f),
             ) {
                 if (isBackEditing) {
+                    val storyEditShape = RoundedCornerShape(6.dp)
                     BasicTextField(
                         value = storyDraft,
                         onValueChange = onStoryChanged,
@@ -1513,11 +1524,16 @@ internal fun PostcardRackVintageBackCard(
                         cursorBrush = SolidColor(inkBlue),
                         modifier = Modifier
                             .fillMaxSize()
+                            .padding(bottom = 22.dp)
                             .focusRequester(storyFocusRequester)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xFFF6EFE3).copy(alpha = 0.45f))
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                            .padding(bottom = 18.dp),
+                            .clip(storyEditShape)
+                            .background(Color(0xFFF6EFE3).copy(alpha = 0.28f))
+                            .border(
+                                width = 0.5.dp,
+                                color = Color(0xFF8C7A64).copy(alpha = 0.34f),
+                                shape = storyEditShape,
+                            )
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         decorationBox = { inner ->
                             Box(modifier = Modifier.fillMaxSize()) {
                                 if (storyDraft.isEmpty()) {
