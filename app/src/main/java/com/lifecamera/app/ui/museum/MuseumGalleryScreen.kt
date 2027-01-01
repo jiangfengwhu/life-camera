@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -71,6 +72,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -201,7 +204,12 @@ internal fun PostcardRackEditorialHeader(
                             Modifier
                         },
                     )
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(
+                        start = 11.dp,
+                        end = if (statusCapsuleTrailingIcon != null) 9.dp else 11.dp,
+                        top = 4.dp,
+                        bottom = 4.dp,
+                    ),
             ) {
                 Text(
                     text = statusCapsuleText,
@@ -210,13 +218,16 @@ internal fun PostcardRackEditorialHeader(
                     fontFamily = LifeFonts.TechMono,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 0.3.sp,
+                    style = TextStyle(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                 )
                 if (statusCapsuleTrailingIcon != null) {
                     Icon(
                         imageVector = statusCapsuleTrailingIcon,
                         contentDescription = null,
-                        tint = Color(0xFF241C16).copy(alpha = 0.78f),
-                        modifier = Modifier.size(11.dp),
+                        tint = Color(0xFF241C16).copy(alpha = 0.72f),
+                        modifier = Modifier.size(11.dp).offset(y = 0.5.dp),
                     )
                 }
             }

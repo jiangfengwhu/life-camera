@@ -190,7 +190,7 @@ class PhotobookAndLetterDetailContractTest {
 
         val picoAlbumSrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/camera/PicoEmbeddedAlbumPage.kt").readText()
         assertTrue("Pico 嵌入式相册顶栏高度应为 44.dp 且标题使用 LifeFonts.DisplaySerif", picoAlbumSrc.contains(".height(44.dp)") && picoAlbumSrc.contains("fontFamily = LifeFonts.DisplaySerif"))
-        assertTrue("Pico 嵌入式相册「已在架上」角标字号应提升至 9.5.sp", picoAlbumSrc.contains("fontSize = 9.5.sp"))
+        assertTrue("Pico 嵌入式相册「已在架上」磨砂暖炭微胶囊字号应收敛至 9.sp", picoAlbumSrc.contains("fontSize = 9.sp"))
         assertTrue("Pico 嵌入式相册空态与底部按钮应补全行高与字距", picoAlbumSrc.contains("lineHeight = 18.sp") && picoAlbumSrc.contains("letterSpacing = 0.8.sp"))
     }
 }
