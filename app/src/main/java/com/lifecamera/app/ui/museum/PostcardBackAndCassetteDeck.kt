@@ -1674,9 +1674,9 @@ private fun PostcardCassetteTapeDeck(
     val isRecording = cassettePhase == CassetteDeckPhase.RECORDING
     val isPlaying = cassettePhase == CassetteDeckPhase.PLAYING
 
-    // 录音中柔和呼吸红灯动画
+    // 录音中柔和呼吸红灯动画（保留 State 引用在 graphicsLayer 阶段延迟读值，零重组）
     val recBlinkTransition = rememberInfiniteTransition(label = "cassette_rec_led")
-    val recLedAlpha by recBlinkTransition.animateFloat(
+    val recLedAlphaState = recBlinkTransition.animateFloat(
         initialValue = 0.35f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
@@ -1801,21 +1801,48 @@ private fun PostcardCassetteTapeDeck(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    isRecording -> Color(0xFFD93B26).copy(alpha = recLedAlpha)
-                                    isPlaying -> Color(0xFFC58932)
-                                    hasVoiceMemo -> Color(0xFF6B8A5C)
-                                    else -> Color(0xFF8C7E6C).copy(alpha = 0.52f)
-                                },
-                            ),
-                    )
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(10.dp),
+                    ) {
+                        if (isRecording || isPlaying) {
+                            val ledGlowColor = if (isRecording) Color(0xFFD93B26) else Color(0xFFC58932)
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .graphicsLayer {
+                                        alpha = if (isRecording) recLedAlphaState.value else 1f
+                                    }
+                                    .background(
+                                        brush = Brush.radialGradient(
+                                            colors = listOf(
+                                                ledGlowColor.copy(alpha = 0.32f),
+                                                Color.Transparent,
+                                            ),
+                                        ),
+                                        shape = CircleShape,
+                                    ),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .graphicsLayer {
+                                    alpha = if (isRecording) recLedAlphaState.value else 1f
+                                }
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        isRecording -> Color(0xFFD93B26)
+                                        isPlaying -> Color(0xFFC58932)
+                                        hasVoiceMemo -> Color(0xFF6B8A5C)
+                                        else -> Color(0xFF8C7E6C).copy(alpha = 0.52f)
+                                    },
+                                ),
+                        )
+                    }
                     Text(
                         text = statusText,
                         color = if (isRecording) Color(0xFFB83825) else Color(0xFF42382E),
