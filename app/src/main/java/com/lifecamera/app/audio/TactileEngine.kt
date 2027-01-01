@@ -80,6 +80,7 @@ enum class MechanicalSound {
 enum class HapticCue {
     TICK,
     CLICK,
+    CONFIRM,
     HEAVY_THUD,
 }
 
@@ -816,6 +817,7 @@ class TactileEngine(context: Context) {
     private fun mapHapticCueEvent(cue: HapticCue): TactileAcousticEvent = when (cue) {
         HapticCue.HEAVY_THUD -> TactileAcousticEvent.CAMERA_FORM_SHIFT
         HapticCue.CLICK -> TactileAcousticEvent.PIP_MAGNETIC_SNAP
+        HapticCue.CONFIRM -> TactileAcousticEvent.PIP_MAGNETIC_SNAP
         HapticCue.TICK -> TactileAcousticEvent.DARKROOM_FILM_TAP
     }
 
@@ -869,6 +871,7 @@ class TactileEngine(context: Context) {
             val effect = when (cue) {
                 HapticCue.TICK -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
                 HapticCue.CLICK -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+                HapticCue.CONFIRM -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)
                 HapticCue.HEAVY_THUD -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
             }
             v.vibrate(effect)

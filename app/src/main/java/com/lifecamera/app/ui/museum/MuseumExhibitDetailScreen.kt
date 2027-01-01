@@ -351,6 +351,8 @@ fun MuseumExhibitDetailScreen(
     var isDismissingSharePreview by remember(activeRecord.id) { mutableStateOf(false) }
     var isSharePreviewLoading by remember(activeRecord.id) { mutableStateOf(false) }
     var isSavingShareCard by remember(activeRecord.id) { mutableStateOf(false) }
+    var isShareCardSavedSuccess by remember(activeRecord.id) { mutableStateOf(false) }
+    var shareCardSavedResetJob by remember(activeRecord.id) { mutableStateOf<Job?>(null) }
     var selectedShareCardStyle by remember(activeRecord.id) { mutableStateOf(ShareCardStyle.WARM_COTTON) }
     var sharePreviewBitmap by remember(activeRecord.id) { mutableStateOf<Bitmap?>(null) }
     var sharePreviewRenderJob by remember(activeRecord.id) { mutableStateOf<Job?>(null) }
@@ -364,7 +366,10 @@ fun MuseumExhibitDetailScreen(
     }
     var developTimeSeconds by remember(activeRecord.id) { mutableFloatStateOf(0f) }
 
-    val exifSnapshot: PhotoExifSnapshot? = null
+    var exifSnapshot by remember(activeRecord.id) { mutableStateOf<PhotoExifSnapshot?>(null) }
+    LaunchedEffect(activeRecord.id, activeRecord.photoPath) {
+        exifSnapshot = PhotoStorage.readPhotoExifSnapshot(activeRecord.photoPath)
+    }
 
     // 抽卡入场 / 归位退场进度：0f（在架体原槽位中）↔ 1f（屏幕正中放大 + 背景架体虚化 10dp）
     // 自动显影模式下直接以大卡居中形态进入（1f），显影完成后自动丝滑回架
@@ -677,6 +682,8 @@ fun MuseumExhibitDetailScreen(
     fun dismissShareCardPreview() {
         if (!isSharePreviewOpen || isDismissingSharePreview) return
         isDismissingSharePreview = true
+        shareCardSavedResetJob?.cancel()
+        isShareCardSavedSuccess = false
         scope.launch {
             try {
                 if (!motionPolicy.useInstantDeckSnap) {
@@ -739,6 +746,8 @@ fun MuseumExhibitDetailScreen(
     fun selectShareCardStyle(targetStyle: ShareCardStyle) {
         if (selectedShareCardStyle == targetStyle) return
         tactile.haptic(HapticCue.TICK)
+        shareCardSavedResetJob?.cancel()
+        isShareCardSavedSuccess = false
         selectedShareCardStyle = targetStyle
         loadShareCardPreviewBitmapForStyle(targetStyle)
     }
@@ -746,6 +755,8 @@ fun MuseumExhibitDetailScreen(
     fun openShareCardPreview() {
         if (isSharePreviewOpen || isDismissingSharePreview) return
         isDismissingSharePreview = false
+        shareCardSavedResetJob?.cancel()
+        isShareCardSavedSuccess = false
         autoPutBackCancelled = true
         isMoreMenuOpen = false
         if (isBackEditing) exitBackEditingAndSave()
@@ -766,7 +777,7 @@ fun MuseumExhibitDetailScreen(
     }
 
     fun saveShareCardToGalleryNow() {
-        if (isSavingShareCard) return
+        if (isSavingShareCard || isShareCardSavedSuccess) return
         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
         isSavingShareCard = true
         val activeStyle = selectedShareCardStyle
@@ -797,12 +808,20 @@ fun MuseumExhibitDetailScreen(
                 capturedAtMillis = activeRecord.timestampMillis,
             )
             isSavingShareCard = false
-            val msg = when (outcome) {
-                is com.lifecamera.app.data.PhotoExportOutcome.SavedToGallery -> "晒图卡已保存到相册"
-                is com.lifecamera.app.data.PhotoExportOutcome.ShareReady -> "晒图卡已就绪"
-                is com.lifecamera.app.data.PhotoExportOutcome.Failed -> outcome.userMessage
+            when (outcome) {
+                is com.lifecamera.app.data.PhotoExportOutcome.SavedToGallery -> {
+                    // 原位多巴胺正反馈：保持预览层打开，按钮丝滑切至「✓ 已存相册」并维持 1400ms 后自动恢复，承接顺手分享双连动作
+                    tactile.haptic(HapticCue.CONFIRM)
+                    isShareCardSavedSuccess = true
+                    shareCardSavedResetJob?.cancel()
+                    shareCardSavedResetJob = scope.launch {
+                        delay(1400L)
+                        isShareCardSavedSuccess = false
+                    }
+                }
+                is com.lifecamera.app.data.PhotoExportOutcome.ShareReady -> showToast("晒图卡已就绪")
+                is com.lifecamera.app.data.PhotoExportOutcome.Failed -> showToast(outcome.userMessage)
             }
-            showToast(msg)
         }
     }
 
@@ -1476,6 +1495,11 @@ fun MuseumExhibitDetailScreen(
                             val animatedTy = startOffsetY * (1f - p) + pullOutArcLiftPx
                             val flipEdgeShadeAlpha = sin((abs(flipRotationY).coerceIn(0f, 180f) * PI / 180.0)).toFloat() * 0.28f
                             val shadowRotY = if (flipRotationY > 90f) flipRotationY - 180f else flipRotationY
+                            val sharePreviewCardAlpha = if (isSharePreviewOpen) {
+                                1f - (1f - 0.12f) * sharePreviewProgress.value.coerceIn(0f, 1f)
+                            } else {
+                                1f
+                            }
                             val shadowAlpha = if (isSlotHandedOff) 0f else (p * (1f - flipEdgeShadeAlpha * 0.5f)).coerceIn(0f, 1f)
                             translationX = animatedTx
                             translationY = animatedTy
@@ -1484,7 +1508,7 @@ fun MuseumExhibitDetailScreen(
                             scaleX = s * 1.48f
                             scaleY = s * 1.44f
                             rotationY = shadowRotY
-                            alpha = shadowAlpha
+                            alpha = shadowAlpha * sharePreviewCardAlpha
                             cameraDistance = 16f * density.density
                             clip = false
                         },
@@ -1508,13 +1532,18 @@ fun MuseumExhibitDetailScreen(
                             val animatedScale = startScale + (1f - startScale) * p
                             val animatedTx = startOffsetX * (1f - p)
                             val animatedTy = startOffsetY * (1f - p) + pullOutArcLiftPx
+                            val sharePreviewCardAlpha = if (isSharePreviewOpen) {
+                                1f - (1f - 0.12f) * sharePreviewProgress.value.coerceIn(0f, 1f)
+                            } else {
+                                1f
+                            }
                             translationX = animatedTx
                             translationY = animatedTy
                             val s = animatedScale * flipRenderState.liftScale
                             scaleX = s
                             scaleY = s
                             rotationY = flipRotationY
-                            alpha = if (isSlotHandedOff) 0f else 1f
+                            alpha = if (isSlotHandedOff) 0f else sharePreviewCardAlpha
                             cameraDistance = 16f * density.density
                             clip = false
                         },
@@ -1812,6 +1841,7 @@ fun MuseumExhibitDetailScreen(
                 selectedStyle = selectedShareCardStyle,
                 isLoading = isSharePreviewLoading,
                 isSaving = isSavingShareCard,
+                isSavedSuccess = isShareCardSavedSuccess,
                 isSharing = isPreparingShare,
                 progressProvider = { sharePreviewProgress.value },
                 statusBarTopDp = statusBarTopDp,
@@ -2151,6 +2181,7 @@ private fun ShareCardPreviewOverlay(
     selectedStyle: ShareCardStyle,
     isLoading: Boolean,
     isSaving: Boolean,
+    isSavedSuccess: Boolean = false,
     isSharing: Boolean,
     progressProvider: () -> Float,
     statusBarTopDp: Dp,
@@ -2567,7 +2598,7 @@ private fun ShareCardPreviewOverlay(
                 val isSavePressed by saveInteractionSource.collectIsPressedAsState()
                 var wasSavePressed by remember { mutableStateOf(false) }
                 LaunchedEffect(isSavePressed) {
-                    if (isSavePressed && !wasSavePressed && !isSaving && !isLoading) {
+                    if (isSavePressed && !wasSavePressed && !isSaving && !isLoading && !isSavedSuccess) {
                         tactile.haptic(HapticCue.TICK)
                     }
                     wasSavePressed = isSavePressed
@@ -2576,6 +2607,26 @@ private fun ShareCardPreviewOverlay(
                     targetValue = if (isSavePressed) 0.95f else 1f,
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
                     label = "sharePreviewSavePressScale",
+                )
+                val savePillBgColor by animateColorAsState(
+                    targetValue = if (isSavedSuccess) Color(0xFFE7EFE4) else Color(0xFFF6EFE4),
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+                    label = "sharePreviewSavePillBgColor",
+                )
+                val savePillBorderTopColor by animateColorAsState(
+                    targetValue = if (isSavedSuccess) Color(0xFF9DB896).copy(alpha = 0.65f) else Color(0xFFFFFFFF).copy(alpha = 0.88f),
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+                    label = "sharePreviewSavePillBorderTopColor",
+                )
+                val savePillBorderBottomColor by animateColorAsState(
+                    targetValue = if (isSavedSuccess) Color(0xFF6B8A65).copy(alpha = 0.45f) else Color(0xFFCBBBA4).copy(alpha = 0.55f),
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+                    label = "sharePreviewSavePillBorderBottomColor",
+                )
+                val savePillContentColor by animateColorAsState(
+                    targetValue = if (isSavedSuccess) Color(0xFF2D4A2B) else Color(0xFF241C16),
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+                    label = "sharePreviewSavePillContentColor",
                 )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2595,37 +2646,43 @@ private fun ShareCardPreviewOverlay(
                             spotColor = Color(0xFF1A1008).copy(alpha = 0.28f),
                         )
                         .clip(pillShape)
-                        .background(Color(0xFFF6EFE4))
+                        .background(savePillBgColor)
                         .border(
                             0.65.dp,
                             Brush.verticalGradient(
                                 listOf(
-                                    Color(0xFFFFFFFF).copy(alpha = 0.88f),
-                                    Color(0xFFCBBBA4).copy(alpha = 0.55f),
+                                    savePillBorderTopColor,
+                                    savePillBorderBottomColor,
                                 ),
                             ),
                             CircleShape,
                         )
-                        .semantics { contentDescription = "保存晒图卡到相册" }
+                        .semantics { contentDescription = if (isSavedSuccess) "已存相册" else "保存晒图卡到相册" }
                         .clickable(
                             interactionSource = saveInteractionSource,
                             indication = null,
-                            enabled = !isSaving && !isLoading,
+                            enabled = !isSaving && !isLoading && !isSavedSuccess,
                             role = Role.Button,
                             onClick = onSaveToGallery,
                         )
                         .padding(horizontal = 14.dp),
                 ) {
                     Spacer(modifier = Modifier.weight(1f))
-                    Icon(
-                        imageVector = MuseumVectorIcons.SaveDownload,
-                        contentDescription = null,
-                        tint = Color(0xFF241C16),
-                        modifier = Modifier.size(15.dp),
-                    )
+                    if (!isSavedSuccess) {
+                        Icon(
+                            imageVector = MuseumVectorIcons.SaveDownload,
+                            contentDescription = null,
+                            tint = savePillContentColor,
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
                     Text(
-                        text = if (isSaving) "保存中…" else "保存晒图卡",
-                        color = Color(0xFF241C16),
+                        text = when {
+                            isSavedSuccess -> "✓ 已存相册"
+                            isSaving -> "保存中…"
+                            else -> "保存晒图卡"
+                        },
+                        color = savePillContentColor,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 0.4.sp,

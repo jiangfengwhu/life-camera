@@ -81,10 +81,14 @@ class Round15EditorialTypographyPolishContractTest {
         )
 
         val rendererSrc = readSource("src/main/java/com/lifecamera/app/ui/detail/EditorialShareCardRenderer.kt")
+        val storyMetrics = com.lifecamera.app.ui.detail.EditorialShareCardRenderer
+            .resolveDoubleSidedCardVerticalMetrics("傍晚的海风吹过防波堤。")
         assertTrue(
-            "EditorialShareCardRenderer 照片白框下方分割线与日期行须下移 +6px（dividerY = 958f, cursorY = 1004f）",
-            rendererSrc.contains("val dividerY = 958f") &&
-                rendererSrc.contains("var cursorY = 1004f"),
+            "EditorialShareCardRenderer 有故事版式照片白框下方分割线与日期行须保持 dividerY = 958f, cursorY = 1004f（R20 支持无故事自适应徕卡画幅）",
+            (rendererSrc.contains("val dividerY = 958f") || rendererSrc.contains("val dividerY = verticalMetrics.dividerY")) &&
+                (rendererSrc.contains("var cursorY = 1004f") || rendererSrc.contains("var cursorY = verticalMetrics.eyebrowBaselineY")) &&
+                storyMetrics.dividerY == 958f &&
+                storyMetrics.eyebrowBaselineY == 1004f,
         )
     }
 
