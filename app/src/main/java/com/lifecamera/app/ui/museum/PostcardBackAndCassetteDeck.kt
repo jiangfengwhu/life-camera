@@ -1199,10 +1199,10 @@ internal fun PostcardRackVintageBackCard(
     Box(
         modifier = modifier
             .shadow(
-                elevation = 24.dp,
+                elevation = 28.dp,
                 shape = cardShape,
-                ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.34f),
-                spotColor = Color(0xFF2B1F14).copy(alpha = 0.44f),
+                ambientColor = Color(0xFF3B2816).copy(alpha = 0.42f),
+                spotColor = Color(0xFF24170B).copy(alpha = 0.56f),
             )
             .clip(cardShape)
             .background(Color(0xFFDAC3A6))
@@ -1636,18 +1636,12 @@ private fun PostcardCassetteTapeDeck(
                 onClick = {}, // 吞掉磁带区域点击，避免误触翻面
             ),
     ) {
-        // 1. 3D 磁带机身 + 双 3D 旋转齿轮卷轴 + 顶部纸标状态/计时器
+        // 1. 3D 磁带机身 + 双 3D 旋转齿轮卷轴 + 顶部纸标状态/计时器（接触影已离线紧贴外壳轮廓烘焙，严禁叠加外框矩形投影）
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 112.dp)
-                .aspectRatio(PbrAssetLayoutSpec.CASSETTE_ASPECT_RATIO)
-                .shadow(
-                    elevation = 4.dp,
-                    shape = RoundedCornerShape(8.dp),
-                    ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.28f),
-                    spotColor = Color(0xFF281C11).copy(alpha = 0.38f),
-                ),
+                .aspectRatio(PbrAssetLayoutSpec.CASSETTE_ASPECT_RATIO),
         ) {
             val deckW = maxWidth
             val deckH = maxHeight
@@ -1902,10 +1896,10 @@ private fun CassetteTactileButton(
                 alpha = if (enabled) 1f else 0.48f
             }
             .shadow(
-                elevation = if (depressed) 0.5.dp else 2.5.dp,
+                elevation = if (depressed) 0.5.dp else 3.dp,
                 shape = keyShape,
-                ambientColor = Color(0xFF4A3826).copy(alpha = 0.28f),
-                spotColor = Color(0xFF3A2A1A).copy(alpha = 0.34f),
+                ambientColor = Color(0xFF4A3826).copy(alpha = 0.30f),
+                spotColor = Color(0xFF2E2012).copy(alpha = 0.42f),
             )
             .clip(keyShape)
             .background(
@@ -1919,10 +1913,16 @@ private fun CassetteTactileButton(
             )
             .border(
                 width = 0.75.dp,
-                color = if (isActive) {
-                    Color(0xFFC84B36).copy(alpha = 0.55f)
+                brush = if (isActive) {
+                    SolidColor(Color(0xFFC84B36).copy(alpha = 0.55f))
                 } else {
-                    Color(0xFFBCA990).copy(alpha = 0.75f)
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFFFFFFFF).copy(alpha = 0.88f),
+                            Color(0xFFBBA88E).copy(alpha = 0.65f),
+                            Color(0xFF8C7961).copy(alpha = 0.75f),
+                        ),
+                    )
                 },
                 shape = keyShape,
             )

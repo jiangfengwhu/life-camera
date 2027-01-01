@@ -661,10 +661,10 @@ class PostcardRackGestureContractTest {
         assertEquals(0.90f, PutBackHandoffMath.computeStartScale(980f, 1000f), 1e-4f)
         assertEquals(0.46f, PutBackHandoffMath.computeStartScale(null, 1000f), 1e-4f)
 
-        // 浮动卡片投影随 p 从 26dp 平滑收敛至 2dp 轻薄接触影
+        // 浮动卡片投影随 p 从 28dp 平滑收敛至 2dp 轻薄接触影
         assertEquals(2f, PutBackHandoffMath.computeDynamicShadowElevationDp(0f), 1e-4f)
-        assertEquals(14f, PutBackHandoffMath.computeDynamicShadowElevationDp(0.5f), 1e-4f)
-        assertEquals(26f, PutBackHandoffMath.computeDynamicShadowElevationDp(1f), 1e-4f)
+        assertEquals(15f, PutBackHandoffMath.computeDynamicShadowElevationDp(0.5f), 1e-4f)
+        assertEquals(28f, PutBackHandoffMath.computeDynamicShadowElevationDp(1f), 1e-4f)
         assertEquals(2f, PutBackHandoffMath.computeDynamicShadowElevationDp(Float.NaN), 1e-4f)
     }
 
