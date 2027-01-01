@@ -44,6 +44,18 @@ android {
         compose = true
     }
 
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all { test ->
+                test.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+                System.getProperty("captureScreenshotsDir")?.let { dir ->
+                    test.systemProperty("captureScreenshotsDir", dir)
+                }
+            }
+        }
+    }
+
     lint {
         // Work around AGP 8.7.x Lint + lifecycle-livedata-core 2.9.x KaCallableMemberCall ABI mismatch
         disable += "NullSafeMutableLiveData"
@@ -90,5 +102,9 @@ dependencies {
     implementation(libs.androidx.startup.runtime)
 
     debugImplementation(libs.androidx.ui.tooling)
+    debugImplementation(libs.androidx.ui.test.manifest)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.ui.test.junit4)
 }

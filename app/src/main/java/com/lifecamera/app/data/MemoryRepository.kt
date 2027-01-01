@@ -34,6 +34,8 @@ data class MemoryRecord(
     val rating: PhotoRating? = null,
     /** 相册导入来源 MediaStore URI，用于在接触印相网格标记已导入底片防重复 */
     val sourceMediaUri: String? = null,
+    /** 关联的语音留声磁带文件路径（兼容老数据默认 null） */
+    val voiceMemoPath: String? = null,
 ) {
     companion object {
         const val EDITORIAL_LAYOUT_HORIZONTAL = "HORIZONTAL"

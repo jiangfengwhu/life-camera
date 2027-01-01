@@ -21,10 +21,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -153,8 +157,8 @@ internal object PostcardRack3DMetrics {
 @Composable
 fun PostcardRack3D(
     memories: List<MemoryRecord>,
-    rackYawDegrees: Float,
-    scrollOffsetPx: Float,
+    rackYawDegreesProvider: () -> Float,
+    scrollOffsetPxProvider: () -> Float,
     modifier: Modifier = Modifier,
     pulledOutRecordId: String? = null,
     developingRecordId: String? = null,
@@ -207,14 +211,8 @@ fun PostcardRack3D(
         val frontNormScale = (cameraDistanceZPx - halfPrismPx) / cameraDistanceZPx
         val stageCenterY = rackTopOffsetPx + visibleThreeTierHeightPx * 0.5f
 
-        val effectiveYawDeg = rackYawDegrees + PostcardRack3DMetrics.SHOWCASE_BASE_YAW_OFFSET_DEG
-        val sortedPoses = PostcardRackContract.computeSortedSideRenderPoses(effectiveYawDeg)
-        val poseBySide = remember(sortedPoses) { sortedPoses.associateBy { it.sideIndex } }
-        val backWirePoses = sortedPoses.filter { it.isBackFacing }
-        val sideWirePoses = sortedPoses.filter { !it.isBackFacing && abs(it.relativeYawDeg) >= 60f }
-        val frontWirePoses = sortedPoses.filter { !it.isBackFacing && abs(it.relativeYawDeg) < 60f }
-
         // 1. 背景层 3D 镀铬骨架（后半底框 + 背面垂直角丝 + 背面水平/双 U 托篮线框）
+        // 延迟至 draw 阶段读取 rackYawDegreesProvider / scrollOffsetPxProvider，60fps 旋转零重组
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -227,6 +225,10 @@ fun PostcardRack3D(
                     val yClipTop = -visibleThreeTierHeightPx * 0.5f - 6.dp.toPx()
                     val yClipBottom = visibleThreeTierHeightPx * 0.5f + 12.dp.toPx()
                     onDrawBehind {
+                        val effectiveYawDeg = rackYawDegreesProvider() + PostcardRack3DMetrics.SHOWCASE_BASE_YAW_OFFSET_DEG
+                        val scrollOffsetPx = scrollOffsetPxProvider()
+                        val backWirePoses = PostcardRackContract.computeSortedSideRenderPoses(effectiveYawDeg)
+                            .filter { it.isBackFacing }
                         val cx = size.width * 0.5f
                         drawRackWireBaseHalf(
                             isFrontHalf = false,
@@ -278,42 +280,38 @@ fun PostcardRack3D(
                 },
         )
 
-        // 2. 稳定四面明信片层：单一 key(sideIndex) 循环 + Modifier.zIndex 动态分层，旋转跨越 ±60°/±90° 时零销毁重建、彻底根治闪烁
+        // 2. 稳定四面明信片层：单一 key(sideIndex) 循环 + lambda provider 延迟至 graphicsLayer 读取，旋转零高频重组
         for (sideIndex in 0 until PostcardRackContract.SIDES) {
             key(sideIndex) {
-                val pose = poseBySide[sideIndex]
-                if (pose != null) {
-                    val isFrontInteractive = interactive && !pose.isBackFacing && abs(pose.relativeYawDeg) < 60f
-                    RackFacePrismLayer(
-                        pose = pose,
-                        memories = memories,
-                        tierCount = tierCount,
-                        faceWidthDp = faceWidthDp,
-                        cardWidthDp = cardWidthDp,
-                        cardHeightDp = cardHeightDp,
-                        colGapDp = colGapDp,
-                        rodInsetDp = rodInsetDp,
-                        tierGapDp = tierGapDp,
-                        visibleHeightDp = visibleThreeTierHeightDp,
-                        rackTopOffsetDp = rackTopOffsetDp,
-                        scrollOffsetPx = scrollOffsetPx,
-                        maxScrollPx = maxScrollPx,
-                        prismRadiusPx = halfPrismPx,
-                        cameraDistanceZPx = cameraDistanceZPx,
-                        frontNormScale = frontNormScale,
-                        pulledOutRecordId = pulledOutRecordId,
-                        developingRecordId = developingRecordId,
-                        developingPhotoIds = developingPhotoIds,
-                        developProgressForId = developProgressForId,
-                        timeSecondsProvider = timeSecondsProvider,
-                        enablePixelDevelop = enablePixelDevelop,
-                        interactive = isFrontInteractive,
-                        tactile = tactile,
-                        zIndexOrder = PostcardRackContract.computeFaceZIndex(pose),
-                        onPulledOutSlotRectMeasured = onPulledOutSlotRectMeasured,
-                        onSelectPostcard = onSelectPostcard,
-                    )
-                }
+                RackFacePrismLayer(
+                    sideIndex = sideIndex,
+                    rackYawDegreesProvider = rackYawDegreesProvider,
+                    scrollOffsetPxProvider = scrollOffsetPxProvider,
+                    memories = memories,
+                    tierCount = tierCount,
+                    faceWidthDp = faceWidthDp,
+                    cardWidthDp = cardWidthDp,
+                    cardHeightDp = cardHeightDp,
+                    colGapDp = colGapDp,
+                    rodInsetDp = rodInsetDp,
+                    tierGapDp = tierGapDp,
+                    visibleHeightDp = visibleThreeTierHeightDp,
+                    rackTopOffsetDp = rackTopOffsetDp,
+                    maxScrollPx = maxScrollPx,
+                    prismRadiusPx = halfPrismPx,
+                    cameraDistanceZPx = cameraDistanceZPx,
+                    frontNormScale = frontNormScale,
+                    pulledOutRecordId = pulledOutRecordId,
+                    developingRecordId = developingRecordId,
+                    developingPhotoIds = developingPhotoIds,
+                    developProgressForId = developProgressForId,
+                    timeSecondsProvider = timeSecondsProvider,
+                    enablePixelDevelop = enablePixelDevelop,
+                    rackInteractive = interactive,
+                    tactile = tactile,
+                    onPulledOutSlotRectMeasured = onPulledOutSlotRectMeasured,
+                    onSelectPostcard = onSelectPostcard,
+                )
             }
         }
 
@@ -342,6 +340,10 @@ fun PostcardRack3D(
                     val yClipTop = -visibleThreeTierHeightPx * 0.5f - 6.dp.toPx()
                     val yClipBottom = visibleThreeTierHeightPx * 0.5f + 12.dp.toPx()
                     onDrawBehind {
+                        val effectiveYawDeg = rackYawDegreesProvider() + PostcardRack3DMetrics.SHOWCASE_BASE_YAW_OFFSET_DEG
+                        val scrollOffsetPx = scrollOffsetPxProvider()
+                        val sideWirePoses = PostcardRackContract.computeSortedSideRenderPoses(effectiveYawDeg)
+                            .filter { !it.isBackFacing && abs(it.relativeYawDeg) >= 60f }
                         val cx = size.width * 0.5f
                         drawRackWireBaseHalf(
                             isFrontHalf = true,
@@ -403,6 +405,10 @@ fun PostcardRack3D(
                     val yClipTop = -visibleThreeTierHeightPx * 0.5f - 6.dp.toPx()
                     val yClipBottom = visibleThreeTierHeightPx * 0.5f + 12.dp.toPx()
                     onDrawBehind {
+                        val effectiveYawDeg = rackYawDegreesProvider() + PostcardRack3DMetrics.SHOWCASE_BASE_YAW_OFFSET_DEG
+                        val scrollOffsetPx = scrollOffsetPxProvider()
+                        val frontWirePoses = PostcardRackContract.computeSortedSideRenderPoses(effectiveYawDeg)
+                            .filter { !it.isBackFacing && abs(it.relativeYawDeg) < 60f }
                         val cx = size.width * 0.5f
                         frontWirePoses.forEach { pose ->
                             drawFaceWireBaskets(
@@ -799,11 +805,13 @@ private fun DrawScope.drawFaceWireBaskets(
 }
 
 /**
- * 3D 棱柱单个面的明信片网格层（与统一 3D 透视金属骨架严丝合缝对齐）。
+ * 3D 棱柱单个面的明信片网格层（与统一 3D 透视金属骨架严丝合缝对齐；高频旋转与滚动延迟至 graphicsLayer 读取，零重组）。
  */
 @Composable
 private fun RackFacePrismLayer(
-    pose: RackSideRenderPose,
+    sideIndex: Int,
+    rackYawDegreesProvider: () -> Float,
+    scrollOffsetPxProvider: () -> Float,
     memories: List<MemoryRecord>,
     tierCount: Int,
     faceWidthDp: Dp,
@@ -814,7 +822,6 @@ private fun RackFacePrismLayer(
     tierGapDp: Dp,
     visibleHeightDp: Dp,
     rackTopOffsetDp: Dp,
-    scrollOffsetPx: Float,
     maxScrollPx: Float,
     prismRadiusPx: Float,
     cameraDistanceZPx: Float,
@@ -825,45 +832,75 @@ private fun RackFacePrismLayer(
     developProgressForId: (String) -> Float,
     timeSecondsProvider: () -> Float,
     enablePixelDevelop: Boolean,
-    interactive: Boolean,
+    rackInteractive: Boolean,
     tactile: TactileEngine? = null,
-    zIndexOrder: Float,
     onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit,
 ) {
     val density = LocalDensity.current
-    val z3d = prismRadiusPx * pose.zDepth
-    val perspScale = (cameraDistanceZPx / (cameraDistanceZPx - z3d)) * frontNormScale
-    // 与统一 3D 透视金属骨架使用同一棱柱半径，确保明信片在任意角度严丝合缝贴合镀铬托篮内侧
-    val tx = prismRadiusPx * pose.horizontalSin * perspScale
-    // 透视俯视微偏移：复用 PostcardRackContract.computeFacePerspectiveOffsetY，与镀铬托篮 0.0px 垂直对齐
-    val tyPerspective = PostcardRackContract.computeFacePerspectiveOffsetY(
-        zDepth = pose.zDepth,
-        prismRadiusPx = prismRadiusPx,
-        perspScale = perspScale,
-    )
-    val faceAlpha = if (pose.isBackFacing) {
-        (0.60f + 0.16f * (1f + pose.zDepth)).coerceIn(0.54f, 0.76f)
-    } else {
-        (0.86f + 0.14f * pose.zDepth).coerceIn(0.84f, 1f)
+
+    fun computeCurrentPose(): RackSideRenderPose {
+        val effectiveYaw = rackYawDegreesProvider() + PostcardRack3DMetrics.SHOWCASE_BASE_YAW_OFFSET_DEG
+        val relativeYaw = PostcardRackContract.normalizeAngleSigned(sideIndex * 90f - effectiveYaw)
+        val rad = Math.toRadians(relativeYaw.toDouble())
+        return RackSideRenderPose(
+            sideIndex = sideIndex,
+            relativeYawDeg = relativeYaw,
+            zDepth = cos(rad).toFloat(),
+            horizontalSin = sin(rad).toFloat(),
+            isBackFacing = abs(relativeYaw) > 90f,
+        )
     }
 
-    // 移除非连续的 perspectiveYawCorrection 偏转，保持全角度连续平滑旋转并在 ±90° 处干净切换正反面
-    val visualRotationY = PostcardRackContract.computeVisualRotationY(pose)
+    // 仅在离散阈值跨越（±90° 正反切换、±60° 分层桶、±42° 侧缘暗化、滚动跨越整层）时触发极少数重组
+    val isBackFacing by remember(sideIndex) {
+        derivedStateOf { computeCurrentPose().isBackFacing }
+    }
+    val isSideEdge by remember(sideIndex) {
+        derivedStateOf {
+            val p = computeCurrentPose()
+            !p.isBackFacing && abs(p.relativeYawDeg) > 42f
+        }
+    }
+    val interactive by remember(sideIndex, rackInteractive) {
+        derivedStateOf {
+            val p = computeCurrentPose()
+            rackInteractive && !p.isBackFacing && abs(p.relativeYawDeg) < 60f
+        }
+    }
+    // 离散 zIndex 分层（背面 10 / 侧面 30 / 正面 50），避免每帧 zDepth 浮点微变触发重组
+    val zIndexOrder by remember(sideIndex) {
+        derivedStateOf {
+            val p = computeCurrentPose()
+            when {
+                p.isBackFacing -> 10f
+                abs(p.relativeYawDeg) >= 60f -> 30f
+                else -> 50f
+            }
+        }
+    }
 
     // 仅渲染当前视口附近的层（含上下各 1 层缓冲），保障百张以上藏品流畅滚动
     val tierStepPx = with(density) { (cardHeightDp + tierGapDp).toPx() }
-    val firstVisibleTier = if (tierStepPx > 1f) {
-        (scrollOffsetPx / tierStepPx).toInt().coerceAtLeast(0)
-    } else {
-        0
+    val firstVisibleTier by remember(tierStepPx) {
+        derivedStateOf {
+            if (tierStepPx > 1f) {
+                (scrollOffsetPxProvider() / tierStepPx).toInt().coerceAtLeast(0)
+            } else {
+                0
+            }
+        }
     }
     val renderStartTier = (firstVisibleTier - 1).coerceAtLeast(0)
     val renderEndTier = (firstVisibleTier + PostcardRackContract.DEFAULT_TIERS + 1).coerceAtMost(tierCount - 1)
 
     val hasVerticalOverflow = tierCount > PostcardRackContract.DEFAULT_TIERS
-    val needTopFeather = hasVerticalOverflow && scrollOffsetPx > 1f
-    val needBottomFeather = hasVerticalOverflow && scrollOffsetPx < (maxScrollPx - 1f).coerceAtLeast(0f)
+    val needTopFeather by remember(hasVerticalOverflow) {
+        derivedStateOf { hasVerticalOverflow && scrollOffsetPxProvider() > 1f }
+    }
+    val needBottomFeather by remember(hasVerticalOverflow, maxScrollPx) {
+        derivedStateOf { hasVerticalOverflow && scrollOffsetPxProvider() < (maxScrollPx - 1f).coerceAtLeast(0f) }
+    }
     val viewportHeightDp = visibleHeightDp + 10.dp
 
     Box(
@@ -874,11 +911,25 @@ private fun RackFacePrismLayer(
             .width(faceWidthDp + 16.dp)
             .height(viewportHeightDp)
             .graphicsLayer {
+                val pose = computeCurrentPose()
+                val z3d = prismRadiusPx * pose.zDepth
+                val perspScale = (cameraDistanceZPx / (cameraDistanceZPx - z3d)) * frontNormScale
+                val tx = prismRadiusPx * pose.horizontalSin * perspScale
+                val tyPerspective = PostcardRackContract.computeFacePerspectiveOffsetY(
+                    zDepth = pose.zDepth,
+                    prismRadiusPx = prismRadiusPx,
+                    perspScale = perspScale,
+                )
+                val faceAlpha = if (pose.isBackFacing) {
+                    (0.60f + 0.16f * (1f + pose.zDepth)).coerceIn(0.54f, 0.76f)
+                } else {
+                    (0.86f + 0.14f * pose.zDepth).coerceIn(0.84f, 1f)
+                }
                 translationX = tx
                 translationY = tyPerspective
                 scaleX = perspScale
                 scaleY = perspScale
-                rotationY = visualRotationY
+                rotationY = PostcardRackContract.computeVisualRotationY(pose)
                 cameraDistance = PostcardRack3DMetrics.FACE_LAYER_CAMERA_DISTANCE
                 alpha = faceAlpha
                 clip = false
@@ -913,7 +964,7 @@ private fun RackFacePrismLayer(
                 .width(faceWidthDp + 16.dp)
                 .height((cardHeightDp + tierGapDp) * tierCount + 16.dp)
                 .graphicsLayer {
-                    translationY = -scrollOffsetPx
+                    translationY = -scrollOffsetPxProvider()
                 },
         ) {
             for (tierIndex in renderStartTier..renderEndTier) {
@@ -929,7 +980,7 @@ private fun RackFacePrismLayer(
                 ) {
                     for (colIndex in 0 until PostcardRackContract.COLUMNS_PER_SIDE) {
                         val photoIndex = PostcardRackContract.photoIndexForSlot(
-                            sideIndex = pose.sideIndex,
+                            sideIndex = sideIndex,
                             tierIndex = tierIndex,
                             columnIndex = colIndex,
                         )
@@ -937,7 +988,7 @@ private fun RackFacePrismLayer(
                         val isPulledOut = record != null && record.id == pulledOutRecordId
                         val isDeveloping = enablePixelDevelop &&
                             record != null &&
-                            !pose.isBackFacing &&
+                            !isBackFacing &&
                             (record.id == developingRecordId || record.id in developingPhotoIds) &&
                             !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgressForId(record.id))
 
@@ -946,8 +997,8 @@ private fun RackFacePrismLayer(
                             photoIndex = photoIndex,
                             cardWidthDp = cardWidthDp,
                             cardHeightDp = cardHeightDp,
-                            isBackFacing = pose.isBackFacing,
-                            isSideEdge = abs(pose.relativeYawDeg) > 42f && !pose.isBackFacing,
+                            isBackFacing = isBackFacing,
+                            isSideEdge = isSideEdge,
                             isPulledOut = isPulledOut,
                             isDeveloping = isDeveloping,
                             developProgressProvider = {
@@ -1177,6 +1228,31 @@ private fun RackPostcardSlot(
                                     }
                                 },
                         )
+                    }
+
+                    // 正展面且含语音留声：右下角叠加轻量 14.dp 暖陶土铜圆形微章（零 Canvas），有声明信片一眼可辨
+                    if (!isSideEdge && !record.voiceMemoPath.isNullOrBlank()) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 5.dp, bottom = 5.dp)
+                                .size(14.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFC26442).copy(alpha = 0.92f))
+                                .border(
+                                    width = 0.75.dp,
+                                    color = Color(0xFFF6EFE4).copy(alpha = 0.88f),
+                                    shape = CircleShape,
+                                ),
+                        ) {
+                            Icon(
+                                imageVector = MuseumVectorIcons.MiniVinyl,
+                                contentDescription = null,
+                                tint = Color(0xFFFFFAF2),
+                                modifier = Modifier.size(9.dp),
+                            )
+                        }
                     }
 
                     // 侧面受光衰减微影，增强 3D 棱柱立体明暗感
