@@ -58,9 +58,10 @@ class Round19EditorialTypographyPolishContractTest {
         assertTrue("应存在明信片背面落款「— 像诉」", sigIdx > 0)
         val sigSnippet = backSrc.substring(sigIdx, (sigIdx + 360).coerceAtMost(backSrc.length))
         assertTrue(
-            "明信片背面落款「— 像诉」须设置 letterSpacing = 1.2.sp 并将墨色柔化至 inkBlue.copy(alpha = 0.72f)",
-            sigSnippet.contains("color = inkBlue.copy(alpha = 0.72f)") &&
-                sigSnippet.contains("letterSpacing = 1.2.sp"),
+            "明信片背面落款「— 像诉」须使用 LifeFonts.Handwriting、letterSpacing = 1.0.sp 与柔和墨色 inkBlue.copy(alpha = 0.68f)",
+            sigSnippet.contains("color = inkBlue.copy(alpha = 0.68f)") &&
+                sigSnippet.contains("letterSpacing = 1.0.sp") &&
+                sigSnippet.contains("fontFamily = LifeFonts.Handwriting"),
         )
         assertFalse(
             "落款墨色不应再停留在 0.88f 高饱和态",

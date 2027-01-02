@@ -41,40 +41,35 @@ class Round26MotionTactileContractTest {
     fun cassetteKeysAndEditPillDeferSpringReadsToGraphicsLayerWithDifferentiatedReleaseHaptics() {
         val deckSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt")
 
-        // 1. 背面「编辑 / 完成」胶囊：移除 by 委托，保留 State<Float> 并在 graphicsLayer 延迟读取 .value
+        // 1. 背面物理编辑微开关：保留 State<Float>/State<Dp> 并在 graphicsLayer 延迟读取 .value
         assertFalse(
-            "编辑/完成胶囊不得再使用 by animateFloatAsState 委托触发重组",
-            deckSrc.contains("val editPillPressScale by animateFloatAsState("),
+            "物理编辑微开关不得使用 by animateFloatAsState 委托触发重组",
+            deckSrc.contains("val pressScale by animateFloatAsState("),
         )
         assertTrue(
-            "编辑/完成胶囊须保留 editPillPressScaleState 引用并在 graphicsLayer 阶段延迟读取 .value",
-            deckSrc.contains("val editPillPressScaleState = animateFloatAsState(") &&
-                deckSrc.contains("val pressScale = editPillPressScaleState.value") &&
-                deckSrc.contains("scaleX = pressScale") &&
-                deckSrc.contains("scaleY = pressScale"),
+            "物理编辑微开关须保留 pressScaleState/pressSinkDpState 并在 graphicsLayer 阶段延迟读取 .value",
+            deckSrc.contains("val pressScaleState = animateFloatAsState(") &&
+                deckSrc.contains("val pressSinkDpState = animateDpAsState(") &&
+                deckSrc.contains("translationY = pressSinkDpState.value.toPx()"),
         )
-        // 2. 背面「编辑 / 完成」胶囊：按下上升沿 TICK + 释放差异化触觉（进入编辑 CLICK / 完成退出 CONFIRM）
+        // 2. 背面物理编辑微开关：按下上升沿 TICK + 释放差异化触觉（进入编辑 CLICK / 完成退出 CONFIRM）
         assertTrue(
-            "编辑/完成胶囊须在按下上升沿触发 TICK，并在释放时区分进入编辑(CLICK)与完成退出(CONFIRM)",
-            deckSrc.contains("if (isEditPillPressed) tactile?.haptic(HapticCue.TICK)") &&
+            "物理编辑微开关须在按下上升沿触发 TICK，并在释放时区分进入编辑(CLICK)与完成退出(CONFIRM)",
+            deckSrc.contains("tactile?.haptic(HapticCue.TICK)") &&
                 deckSrc.contains("tactile?.haptic(if (isBackEditing) HapticCue.CONFIRM else HapticCue.CLICK)"),
         )
 
-        // 3. 磁带三键（CassetteTactileButton）：移除 by 委托，保留 State<Dp>/State<Float> 并在 graphicsLayer 延迟读取
+        // 3. 细条磁带物理键（CassetteStripPrimaryRoundButton / ReRecord）：保留 State<Dp>/State<Float> 并在 graphicsLayer 延迟读取
         assertFalse(
-            "磁带按键不得再使用 by animateDpAsState 委托触发重组",
+            "磁带按键不得使用 by animateDpAsState 委托触发重组",
             deckSrc.contains("val pressOffsetY by animateDpAsState("),
         )
-        assertFalse(
-            "磁带按键不得再使用 by animateFloatAsState 委托触发重组",
-            deckSrc.contains("val keyScale by animateFloatAsState("),
-        )
         assertTrue(
-            "磁带按键须保留 pressOffsetYState 与 keyScaleState 并在 graphicsLayer 延迟读取 .value",
+            "磁带按键须保留 pressOffsetYState 与 pressScaleState 并在 graphicsLayer 延迟读取 .value",
             deckSrc.contains("val pressOffsetYState = animateDpAsState(") &&
-                deckSrc.contains("val keyScaleState = animateFloatAsState(") &&
+                deckSrc.contains("val pressScaleState = animateFloatAsState(") &&
                 deckSrc.contains("translationY = pressOffsetYState.value.toPx()") &&
-                deckSrc.contains("val s = keyScaleState.value") &&
+                deckSrc.contains("val s = pressScaleState.value") &&
                 deckSrc.contains("scaleX = s") &&
                 deckSrc.contains("scaleY = s"),
         )

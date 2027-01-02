@@ -84,8 +84,8 @@ class Round4GrowthAndPerformanceContractTest {
     fun tapToWriteAndZeroRecompositionRackRotationContractsArePreserved() {
         val backSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt")
         assertTrue(
-            "背面只读态点击故事区域须直接消费点击并切入编辑态",
-            backSrc.contains("轻点书写明信片故事") && backSrc.contains("onClick = onToggleBackEditing"),
+            "R36 升级：背面仅允许左下角独立物理编辑微开关触发编辑，只读态轻点文字不再误触编辑",
+            !backSrc.contains("轻点书写明信片故事") && backSrc.contains("PostcardPhysicalEditMicroSwitch("),
         )
 
         val rackSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PostcardRack3D.kt")

@@ -67,19 +67,15 @@ class Round27EditorialTypographyContractTest {
     @Test
     fun cassetteDeckPhysicalButtonsAlignBaselineWithLetterSpacingAndNoFontPadding() {
         val deckSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt")
-        val btnIdx = deckSrc.indexOf("private fun CassetteTactileButton(")
-        val nextFnIdx = deckSrc.indexOf("private fun PostcardAddressRuleLine(", startIndex = btnIdx.coerceAtLeast(0))
-        assertTrue("应存在 CassetteTactileButton 定义", btnIdx > 0 && nextFnIdx > btnIdx)
-        val btnBlock = deckSrc.substring(btnIdx, nextFnIdx)
+        val deckIdx = deckSrc.indexOf("private fun PostcardCassetteTapeDeck(")
+        assertTrue("应存在 PostcardCassetteTapeDeck 定义", deckIdx > 0)
+        val deckBlock = deckSrc.substring(deckIdx)
 
-        val textIdx = btnBlock.indexOf("text = label")
-        assertTrue("CassetteTactileButton 内应渲染 label 文案", textIdx > 0)
-        val textSnippet = btnBlock.substring(textIdx)
         assertTrue(
-            "磁带 3 枚物理按键文案须统一配置 letterSpacing = 0.5.sp 与 PlatformTextStyle(includeFontPadding = false)",
-            textSnippet.contains("letterSpacing = 0.5.sp") &&
-                textSnippet.contains("LocalTextStyle.current.copy(") &&
-                textSnippet.contains("PlatformTextStyle(includeFontPadding = false)"),
+            "R36 极简 46dp 细条磁带须改用纯图标物理圆钮 + 等宽 tnum 时长读数且关闭 includeFontPadding",
+            deckBlock.contains("CassetteStripPrimaryRoundButton(") &&
+                deckBlock.contains("fontFeatureSettings = \"tnum\"") &&
+                deckBlock.contains("PlatformTextStyle(includeFontPadding = false)"),
         )
     }
 

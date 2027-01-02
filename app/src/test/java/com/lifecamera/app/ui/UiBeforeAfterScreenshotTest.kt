@@ -210,7 +210,7 @@ class UiBeforeAfterScreenshotTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("轻触翻面查看明信片背面与留声").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("编辑明信片背面").performClick()
+        composeRule.onNodeWithContentDescription("编辑明信片").performClick()
         composeRule.waitForIdle()
         exportRootPng("04_detail_back_edit.png")
     }

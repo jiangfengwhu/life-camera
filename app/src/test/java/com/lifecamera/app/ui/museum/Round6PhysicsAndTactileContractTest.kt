@@ -67,14 +67,10 @@ class Round6PhysicsAndTactileContractTest {
 
         val backSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt")
         assertTrue(
-            "背面编辑/完成胶囊必须接入 0.92f 按压弹簧与按下 HapticCue.TICK",
-            backSrc.contains("back_edit_pill_press_scale") &&
-                backSrc.contains("dampingRatio = 0.70f, stiffness = 560f") &&
-                backSrc.contains("if (isEditPillPressed) tactile?.haptic(HapticCue.TICK)"),
-        )
-        assertTrue(
-            "背面只读故事区轻点进入编辑态须补发 HapticCue.TICK",
-            backSrc.contains("tactile?.haptic(HapticCue.TICK)"),
+            "背面物理编辑微开关必须接入 0.94f 按压弹簧与按下 HapticCue.TICK",
+            backSrc.contains("edit_micro_switch_scale") &&
+                backSrc.contains("targetValue = if (isPressed) 0.94f else 1f") &&
+                backSrc.contains("tactile?.haptic(HapticCue.TICK)"),
         )
     }
 

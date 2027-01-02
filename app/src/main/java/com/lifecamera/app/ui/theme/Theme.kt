@@ -42,6 +42,13 @@ object LifeFonts {
         Font(R.font.jetbrains_mono, FontWeight.SemiBold),
         Font(R.font.jetbrains_mono, FontWeight.Bold),
     )
+
+    val Handwriting: FontFamily = FontFamily(
+        Font(R.font.yozai_handwriting, FontWeight.Normal),
+        Font(R.font.yozai_handwriting, FontWeight.Medium),
+        Font(R.font.yozai_handwriting, FontWeight.SemiBold),
+        Font(R.font.yozai_handwriting, FontWeight.Bold),
+    )
 }
 
 /**

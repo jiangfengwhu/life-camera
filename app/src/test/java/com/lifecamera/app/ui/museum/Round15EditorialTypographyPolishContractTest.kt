@@ -60,9 +60,9 @@ class Round15EditorialTypographyPolishContractTest {
             platformStyleCount >= 3,
         )
         assertTrue(
-            "地点编辑框垂直内边距须微调为 top = 1.dp, bottom = 0.dp 并保留 horizontal 6.dp 零跳动补偿",
-            backSrc.contains(".bleedHorizontal(start = 6.dp, end = 0.dp)") &&
-                backSrc.contains(".padding(start = 6.dp, top = 1.dp, end = 6.dp, bottom = 0.dp)"),
+            "地点编辑框须保留 horizontal 6.dp 零跳动补偿与紧凑垂直内边距",
+            backSrc.contains(".bleedHorizontal(start = 6.dp, end = 6.dp)") &&
+                backSrc.contains(".padding(horizontal = 6.dp, vertical = 2.dp)"),
         )
     }
 

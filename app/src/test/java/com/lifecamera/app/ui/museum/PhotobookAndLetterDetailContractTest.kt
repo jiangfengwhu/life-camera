@@ -172,12 +172,12 @@ class PhotobookAndLetterDetailContractTest {
         val appRoot = if (File(cwd, "src/main/java").isDirectory) cwd else File(cwd, "app")
 
         val backCardSrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt").readText()
-        assertTrue("背面顶部区应压缩至 min=116.dp 释放故事区呼吸感", backCardSrc.contains("heightIn(min = 116.dp)"))
-        assertTrue("底部 3D 卡带高度上限应收敛至 max=112.dp", backCardSrc.contains("heightIn(max = 112.dp)"))
+        assertTrue("背面顶部区应保持紧凑释放故事区呼吸感（R36 极简留白升级至 min=80.dp）", backCardSrc.contains("heightIn(min = 80.dp)"))
+        assertTrue("底部磁带条高度应在 R36 收敛至 46dp 极简精密细条", backCardSrc.contains("PbrAssetLayoutSpec.CASSETTE_STRIP_HEIGHT_DP.dp"))
         assertTrue("背面只读态空故事占位文案应为「留白给这一刻…」", backCardSrc.contains("留白给这一刻…"))
         assertFalse("背面只读态应移除旧版说明书引导口吻", backCardSrc.contains("轻点「编辑」记下这一刻…"))
         assertTrue("背面只读态空地点占位文案应为「未记地点」", backCardSrc.contains("未记地点"))
-        assertTrue("只读态编辑胶囊应采用融纸暖牛皮色并按 top=82.dp 对齐基线", backCardSrc.contains("Color(0xFFE7D7BE).copy(alpha = 0.72f)") && backCardSrc.contains("padding(top = 82.dp)"))
+        assertTrue("背面编辑入口应在 R36 升级为无文字 PBR 物理微开关", backCardSrc.contains("PostcardPhysicalEditMicroSwitch("))
 
         val gallerySrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
         assertTrue("首页编辑抬头眉标应统一为 PHOTO MEMORIES · XIANGSU", gallerySrc.contains("PHOTO MEMORIES · XIANGSU"))

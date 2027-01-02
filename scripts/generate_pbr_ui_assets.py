@@ -3811,6 +3811,425 @@ def bake_round33_postcard_and_flange_assets() -> List[Tuple[str, Image.Image]]:
     return results
 
 
+def bake_round36_postcard_back_assets() -> List[Tuple[str, Image.Image]]:
+    """
+    Round 36 明信片背面极简 PBR 精密资产（全部 2× 超采样，外沿 >= 4px 严格 max_alpha == 0）：
+    1. pbr_btn_edit_well.webp           (144×144) — 凹槽金属/陶瓷微开关底座（内壁 AO + 底缘微反光）
+    2. pbr_btn_edit_keycap_idle.webp    (144×144) — 凸起拉丝黄铜/暖胶木立体键帽（精雕细钢笔尖 + 熄灭态微 LED）
+    3. pbr_btn_edit_keycap_active.webp  (144×144) — 下陷锁定态立体键帽（精雕对勾 + 暖琥珀 #C26442 微 LED 光晕）
+    4. pbr_cassette_strip_shell.webp    (640×120) — 46dp 极简阳极氧化暖枪灰拉丝铝细条磁带机身 + 内六角定位点
+    5. pbr_cassette_micro_reel.webp     (80×80)   — 精雕 6 齿微卷轴（graphicsLayer 零重组匀速旋转）
+    6. pbr_cassette_strip_glass.webp    (360×80)  — 烟熏亚克力 38° 斜向玻璃折光覆盖层
+    """
+    results: List[Tuple[str, Image.Image]] = []
+    guard = 6 * SS  # 下采样后 6px 严格零 alpha，稳妥满足 >= 4px 契约
+
+    # -------------------------------------------------------------------------
+    # 1. pbr_btn_edit_well.webp (144x144)
+    # -------------------------------------------------------------------------
+    tw, th = 144, 144
+    w, h = tw * SS, th * SS
+    cx, cy = w * 0.5, h * 0.5
+    well_r = int(round(w * 0.40))
+    well_img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    buf = bytearray(w * h * 4)
+    idx = 0
+    for y in range(h):
+        dy = (y - cy) / well_r
+        for x in range(w):
+            dx = (x - cx) / well_r
+            r = math.hypot(dx, dy)
+            if r <= 1.08:
+                if r <= 0.90:
+                    # 凹槽内底：顶部内壁 AO 深暗，底部受暖漫反射微亮
+                    t = max(0.0, min(1.0, (dy + 0.90) / 1.80))
+                    edge_ao = max(0.0, (r - 0.62) / 0.28)
+                    ao_dark = edge_ao * edge_ao * (1.0 - t * 0.55) * 42.0
+                    base_r = lerp(118.0, 174.0, t) - ao_dark
+                    base_g = lerp(104.0, 156.0, t) - ao_dark * 0.95
+                    base_b = lerp(88.0, 134.0, t) - ao_dark * 0.88
+                    a = 248
+                elif r <= 1.02:
+                    # 精密 CNC 倒角外环：下缘承接顶光反光，上缘微暗压
+                    bevel_t = (r - 0.90) / 0.12
+                    light_dot = (-dx * 0.42 + dy * 0.91)
+                    luma = 152.0 + light_dot * 44.0 - abs(bevel_t - 0.5) * 18.0
+                    base_r = luma + 14.0
+                    base_g = luma + 4.0
+                    base_b = luma - 10.0
+                    a = 245
+                else:
+                    # 外沿抗锯齿过渡
+                    aa = max(0.0, min(1.0, (1.08 - r) / 0.06))
+                    base_r, base_g, base_b = 112.0, 96.0, 78.0
+                    a = int(round(aa * 140.0))
+                buf[idx] = clamp255(base_r)
+                buf[idx + 1] = clamp255(base_g)
+                buf[idx + 2] = clamp255(base_b)
+                buf[idx + 3] = clamp255(a)
+            idx += 4
+    well_img = Image.frombytes("RGBA", (w, h), bytes(buf))
+    well_img = add_subtle_paper_grain(well_img, strength=1.8, seed=3601)
+    well_img = apply_edge_cosine_feather_mask(well_img, feather_fraction=0.10, zero_guard_px=guard)
+    results.append(("pbr_btn_edit_well.webp", downsample(well_img, tw, th)))
+
+    # -------------------------------------------------------------------------
+    # Helper: 立体拉丝黄铜/暖胶木圆键帽基础层
+    # -------------------------------------------------------------------------
+    def render_edit_keycap(active: bool) -> Image.Image:
+        kw, kh = tw * SS, th * SS
+        kcx = kw * 0.5
+        kcy = kh * (0.515 if active else 0.485)
+        cap_r = kw * 0.345
+        skirt_dy = int(round((2.2 if active else 5.2) * SS))
+
+        # 1) 接触影
+        sh = Image.new("RGBA", (kw, kh), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(sh)
+        sh_dy = int(round((3.0 if active else 7.0) * SS))
+        sd.ellipse(
+            (kcx - cap_r * 1.03, kcy - cap_r * 0.96 + sh_dy, kcx + cap_r * 1.03, kcy + cap_r * 1.04 + sh_dy),
+            fill=(44, 32, 20, 96 if active else 128),
+        )
+        sh = sh.filter(ImageFilter.GaussianBlur(radius=(3.2 if active else 5.0) * SS))
+
+        # 2) 立体侧壁裙边（2dp 实体厚度）
+        skirt = Image.new("RGBA", (kw, kh), (0, 0, 0, 0))
+        sk_buf = bytearray(kw * kh * 4)
+        sidx = 0
+        for y in range(kh):
+            for x in range(kw):
+                dx = (x - kcx) / cap_r
+                dy = (y - (kcy + skirt_dy)) / cap_r
+                r = math.hypot(dx, dy)
+                if r <= 1.015:
+                    aa = 1.0 if r <= 0.985 else max(0.0, (1.015 - r) / 0.03)
+                    shade = 0.5 + 0.5 * (-dx * 0.55 - dy * 0.35)
+                    if active:
+                        sr = lerp(88.0, 142.0, shade)
+                        sg = lerp(74.0, 122.0, shade)
+                        sb = lerp(58.0, 98.0, shade)
+                    else:
+                        sr = lerp(110.0, 174.0, shade)
+                        sg = lerp(94.0, 152.0, shade)
+                        sb = lerp(74.0, 122.0, shade)
+                    sk_buf[sidx] = clamp255(sr)
+                    sk_buf[sidx + 1] = clamp255(sg)
+                    sk_buf[sidx + 2] = clamp255(sb)
+                    sk_buf[sidx + 3] = clamp255(aa * 255.0)
+                sidx += 4
+        skirt = Image.frombytes("RGBA", (kw, kh), bytes(sk_buf))
+
+        # 3) 顶面微凸拉丝黄铜/暖胶木帽面 + 0.75dp 顶部倒角高光
+        cap_buf = bytearray(kw * kh * 4)
+        cidx = 0
+        for y in range(kh):
+            for x in range(kw):
+                dx = (x - kcx) / cap_r
+                dy = (y - kcy) / cap_r
+                r = math.hypot(dx, dy)
+                if r <= 1.015:
+                    aa = 1.0 if r <= 0.985 else max(0.0, (1.015 - r) / 0.03)
+                    # 同心车削拉丝微纹 + 左上主光
+                    ang = math.atan2(dy, dx)
+                    brushed = math.sin(r * 58.0) * 2.2 + math.cos(ang * 2.0 + 0.85) * 4.0
+                    dome = max(0.0, 1.0 - r * r) ** 0.5
+                    light = (-dx * 0.45 - dy * 0.62 + dome * 0.55)
+                    t = max(0.0, min(1.0, (light + 0.45) / 1.45))
+                    if active:
+                        cr = lerp(164.0, 218.0, t) + brushed
+                        cg = lerp(146.0, 198.0, t) + brushed * 0.92
+                        cb = lerp(122.0, 168.0, t) + brushed * 0.82
+                    else:
+                        cr = lerp(188.0, 244.0, t) + brushed
+                        cg = lerp(172.0, 232.0, t) + brushed * 0.94
+                        cb = lerp(148.0, 210.0, t) + brushed * 0.86
+                    # 0.75dp 顶面外沿倒角高光
+                    if 0.88 <= r <= 0.99:
+                        rim_k = math.sin(((r - 0.88) / 0.11) * math.pi)
+                        top_k = max(0.0, -dy * 0.78 - dx * 0.35 + 0.25)
+                        spec = rim_k * top_k * (46.0 if not active else 30.0)
+                        cr += spec
+                        cg += spec * 0.98
+                        cb += spec * 0.92
+                    cap_buf[cidx] = clamp255(cr)
+                    cap_buf[cidx + 1] = clamp255(cg)
+                    cap_buf[cidx + 2] = clamp255(cb)
+                    cap_buf[cidx + 3] = clamp255(aa * 255.0)
+                cidx += 4
+        cap = Image.frombytes("RGBA", (kw, kh), bytes(cap_buf))
+
+        comp = Image.alpha_composite(sh, skirt)
+        comp = Image.alpha_composite(comp, cap)
+
+        # 4) 顶面精雕图标（idle: 精雕细钢笔尖；active: 精雕对勾）+ 微钻孔 LED
+        icon_layer = Image.new("RGBA", (kw, kh), (0, 0, 0, 0))
+        d = ImageDraw.Draw(icon_layer)
+        engrave_dark = (52, 42, 33, 235) if not active else (44, 34, 26, 242)
+        engrave_hi = (255, 250, 242, 130)
+
+        if not active:
+            # 精雕细钢笔尖（斜 45° 朝左下，带笔尖开缝与气孔）
+            nib_cx, nib_cy = kcx, kcy - 2.0 * SS
+            s = cap_r * 0.44
+            # 外轮廓菱形笔尖
+            pts = [
+                (nib_cx - s * 0.62, nib_cy + s * 0.62),  # 笔尖点
+                (nib_cx - s * 0.42, nib_cy - s * 0.12),  # 左肩
+                (nib_cx + s * 0.18, nib_cy - s * 0.68),  # 笔尾左
+                (nib_cx + s * 0.68, nib_cy - s * 0.18),  # 笔尾右
+                (nib_cx + s * 0.12, nib_cy + s * 0.42),  # 右肩
+            ]
+            # 微倒角高光底描（+1.2px 下移营造 CNC 阴刻深度）
+            hi_pts = [(px + 1.0 * SS, py + 1.2 * SS) for (px, py) in pts]
+            d.polygon(hi_pts, outline=engrave_hi)
+            d.line(hi_pts + [hi_pts[0]], fill=engrave_hi, width=max(2, int(round(1.9 * SS))), joint="curve")
+            d.line(pts + [pts[0]], fill=engrave_dark, width=max(2, int(round(1.9 * SS))), joint="curve")
+            # 笔尖中缝 + 气孔圆点
+            d.line(
+                [(nib_cx - s * 0.56, nib_cy + s * 0.56), (nib_cx - s * 0.02, nib_cy + s * 0.02)],
+                fill=engrave_dark,
+                width=max(2, int(round(1.5 * SS))),
+            )
+            hr = 2.4 * SS
+            d.ellipse(
+                (nib_cx - hr, nib_cy - hr, nib_cx + hr, nib_cy + hr),
+                fill=engrave_dark,
+            )
+        else:
+            # 精雕对勾 ✓
+            ck_cx, ck_cy = kcx, kcy - 2.0 * SS
+            s = cap_r * 0.42
+            ck_pts = [
+                (ck_cx - s * 0.58, ck_cy + s * 0.02),
+                (ck_cx - s * 0.12, ck_cy + s * 0.48),
+                (ck_cx + s * 0.66, ck_cy - s * 0.44),
+            ]
+            hi_pts = [(px + 1.0 * SS, py + 1.2 * SS) for (px, py) in ck_pts]
+            d.line(hi_pts, fill=engrave_hi, width=max(3, int(round(2.6 * SS))), joint="curve")
+            d.line(ck_pts, fill=engrave_dark, width=max(3, int(round(2.6 * SS))), joint="curve")
+
+        # 5) 底部居中微钻孔 LED（idle 熄灭暗孔 / active 点亮暖琥珀 #C26442 + 光晕）
+        led_x = kcx
+        led_y = kcy + cap_r * 0.64
+        led_r = 2.6 * SS
+        if active:
+            glow = Image.new("RGBA", (kw, kh), (0, 0, 0, 0))
+            gd = ImageDraw.Draw(glow)
+            gd.ellipse(
+                (led_x - led_r * 3.4, led_y - led_r * 3.4, led_x + led_r * 3.4, led_y + led_r * 3.4),
+                fill=(194, 100, 66, 155),
+            )
+            glow = glow.filter(ImageFilter.GaussianBlur(radius=3.6 * SS))
+            comp = Image.alpha_composite(comp, glow)
+            d.ellipse(
+                (led_x - led_r * 1.15, led_y - led_r * 1.15, led_x + led_r * 1.15, led_y + led_r * 1.15),
+                fill=(194, 100, 66, 255),
+            )
+            d.ellipse(
+                (led_x - led_r * 0.55, led_y - led_r * 0.55, led_x + led_r * 0.55, led_y + led_r * 0.55),
+                fill=(255, 206, 168, 240),
+            )
+        else:
+            d.ellipse(
+                (led_x - led_r * 1.05, led_y - led_r * 1.05, led_x + led_r * 1.05, led_y + led_r * 1.05),
+                fill=(76, 66, 56, 210),
+                outline=(255, 250, 242, 110),
+                width=max(1, int(round(0.8 * SS))),
+            )
+
+        comp = Image.alpha_composite(comp, icon_layer)
+        comp = add_subtle_paper_grain(comp, strength=1.5, seed=3602 if not active else 3603)
+        comp = apply_edge_cosine_feather_mask(comp, feather_fraction=0.09, zero_guard_px=guard)
+        return downsample(comp, tw, th)
+
+    results.append(("pbr_btn_edit_keycap_idle.webp", render_edit_keycap(active=False)))
+    results.append(("pbr_btn_edit_keycap_active.webp", render_edit_keycap(active=True)))
+
+    # -------------------------------------------------------------------------
+    # 4. pbr_cassette_strip_shell.webp (640x120) — 46dp 极简阳极氧化拉丝铝细条机身
+    # -------------------------------------------------------------------------
+    sw, sh_t = 640, 120
+    cw, ch = sw * SS, sh_t * SS
+    pad_x = 8 * SS
+    pad_y = 8 * SS
+    bx0, by0, bx1, by1 = pad_x, pad_y, cw - pad_x, ch - pad_y - 2 * SS
+    rad = int(round(20 * SS))
+
+    shell_canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    # 柔和底缘接触影
+    sh_layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    ImageDraw.Draw(sh_layer).rounded_rectangle(
+        (bx0 + 1 * SS, by0 + 3 * SS, bx1 - 1 * SS, by1 + 4 * SS),
+        radius=rad,
+        fill=(38, 28, 18, 92),
+    )
+    sh_layer = sh_layer.filter(ImageFilter.GaussianBlur(radius=2.6 * SS))
+    sh_layer = apply_edge_cosine_feather_mask(sh_layer, feather_fraction=0.02, zero_guard_px=5 * SS)
+    shell_canvas = Image.alpha_composite(shell_canvas, sh_layer)
+
+    # 暖枪灰/阳极氧化拉丝铝机身渐变
+    body_mask = Image.new("L", (cw, ch), 0)
+    ImageDraw.Draw(body_mask).rounded_rectangle((bx0, by0, bx1, by1), radius=rad, fill=255)
+
+    body_grad = make_vertical_gradient(cw, ch, hex_rgb("#4C4742"), hex_rgb("#2F2B27")).convert("RGBA")
+    # 水平拉丝微纹理（极细腻，不脏不花）
+    rng = random.Random(3604)
+    brush_strip = Image.new("L", (1, ch))
+    bdata = [clamp255(128 + (rng.random() - rng.random()) * 7.5) for _ in range(ch)]
+    brush_strip.putdata(bdata)
+    brush_full = brush_strip.resize((cw, ch), Image.Resampling.NEAREST)
+    br, bg, bb, ba = body_grad.split()
+    br = ImageChops.add(br, brush_full, offset=-128)
+    bg = ImageChops.add(bg, brush_full, offset=-128)
+    bb = ImageChops.add(bb, brush_full, offset=-128)
+    body_img = Image.merge("RGBA", (br, bg, bb, body_mask))
+    shell_canvas = Image.alpha_composite(shell_canvas, body_img)
+
+    # 顶缘 1px 金属倒角高光 + 底缘深暗倒角 + 两端微缩内六角定位点
+    rim = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    rd = ImageDraw.Draw(rim)
+    rd.rounded_rectangle(
+        (bx0 + 1, by0 + 1, bx1 - 1, by1 - 1),
+        radius=max(2, rad - 1),
+        outline=(235, 224, 210, 72),
+        width=max(2, int(round(1.0 * SS))),
+    )
+    # 顶部高光线
+    rd.line(
+        [(bx0 + rad, by0 + int(round(1.5 * SS))), (bx1 - rad, by0 + int(round(1.5 * SS)))],
+        fill=(255, 248, 238, 125),
+        width=max(2, int(round(1.1 * SS))),
+    )
+    # 底部暗缘线
+    rd.line(
+        [(bx0 + rad, by1 - int(round(1.5 * SS))), (bx1 - rad, by1 - int(round(1.5 * SS)))],
+        fill=(18, 15, 12, 165),
+        width=max(2, int(round(1.2 * SS))),
+    )
+
+    # 两端微缩内六角定位螺丝（左右各 1 枚，极精致）
+    for sx in (bx0 + 9 * SS, bx1 - 9 * SS):
+        sy = (by0 + by1) * 0.5
+        sr = 3.2 * SS
+        rd.ellipse(
+            (sx - sr, sy - sr, sx + sr, sy + sr),
+            fill=(34, 30, 27, 230),
+            outline=(158, 148, 136, 120),
+            width=max(1, int(round(0.75 * SS))),
+        )
+        hex_r = 1.7 * SS
+        hex_pts = [
+            (sx + hex_r * math.cos(math.radians(60 * k + 30)), sy + hex_r * math.sin(math.radians(60 * k + 30)))
+            for k in range(6)
+        ]
+        rd.polygon(hex_pts, fill=(20, 17, 15, 240))
+
+    shell_canvas = Image.alpha_composite(shell_canvas, rim)
+    shell_canvas = apply_edge_cosine_feather_mask(shell_canvas, feather_fraction=0.012, zero_guard_px=5 * SS)
+    results.append(("pbr_cassette_strip_shell.webp", downsample(shell_canvas, sw, sh_t)))
+
+    # -------------------------------------------------------------------------
+    # 5. pbr_cassette_micro_reel.webp (80x80) — 精雕 6 齿微卷轴
+    # -------------------------------------------------------------------------
+    rw = 80
+    rcw = rw * SS
+    rcx = rcy = rcw * 0.5
+    outer_r = rcw * 0.40
+    hub_r = rcw * 0.27
+    bore_r = rcw * 0.135
+    reel_buf = bytearray(rcw * rcw * 4)
+    ridx = 0
+    for y in range(rcw):
+        dy = y - rcy
+        for x in range(rcw):
+            dx = x - rcx
+            r = math.hypot(dx, dy)
+            if r <= outer_r + 1.5:
+                ang = math.atan2(dy, dx)
+                if r > hub_r:
+                    # 深氧化铁磁带卷绕环
+                    aa = 1.0 if r <= outer_r - 1.0 else max(0.0, (outer_r + 1.5 - r) / 2.5)
+                    wind = math.sin(r * 1.4) * 5.0
+                    light = (-dx / max(outer_r, 1.0)) * 0.35 - (dy / max(outer_r, 1.0)) * 0.55
+                    cr = 58.0 + light * 22.0 + wind
+                    cg = 46.0 + light * 18.0 + wind * 0.85
+                    cb = 38.0 + light * 14.0 + wind * 0.72
+                    a = int(round(aa * 255.0))
+                elif r > bore_r:
+                    # 银白/象牙精密 6 齿轴心
+                    tooth = math.cos(ang * 6.0)
+                    in_notch = (r < bore_r + (hub_r - bore_r) * 0.56) and (tooth > 0.36)
+                    if in_notch:
+                        cr, cg, cb = 28.0, 24.0, 21.0
+                    else:
+                        light = (-dx / max(hub_r, 1.0)) * 0.45 - (dy / max(hub_r, 1.0)) * 0.65
+                        cr = 224.0 + light * 24.0
+                        cg = 216.0 + light * 22.0
+                        cb = 204.0 + light * 18.0
+                    a = 255
+                else:
+                    # 中心轴孔
+                    cr, cg, cb = 22.0, 19.0, 17.0
+                    a = 255
+                reel_buf[ridx] = clamp255(cr)
+                reel_buf[ridx + 1] = clamp255(cg)
+                reel_buf[ridx + 2] = clamp255(cb)
+                reel_buf[ridx + 3] = clamp255(a)
+            ridx += 4
+    reel_img = Image.frombytes("RGBA", (rcw, rcw), bytes(reel_buf))
+    reel_img = apply_edge_cosine_feather_mask(reel_img, feather_fraction=0.10, zero_guard_px=guard)
+    results.append(("pbr_cassette_micro_reel.webp", downsample(reel_img, rw, rw)))
+
+    # -------------------------------------------------------------------------
+    # 6. pbr_cassette_strip_glass.webp (360x80) — 烟熏亚克力 38° 斜向折光覆盖层
+    # -------------------------------------------------------------------------
+    gw, gh = 360, 80
+    gcw, gch = gw * SS, gh * SS
+    gpad = 8 * SS
+    gx0, gy0, gx1, gy1 = gpad, gpad, gcw - gpad, gch - gpad
+    grad_rad = math.radians(38.0)
+    ux, uy = math.cos(grad_rad), math.sin(grad_rad)
+    gbuf = bytearray(gcw * gch * 4)
+    gidx = 0
+    rad_g = 10 * SS
+    gmask = Image.new("L", (gcw, gch), 0)
+    ImageDraw.Draw(gmask).rounded_rectangle((gx0, gy0, gx1, gy1), radius=rad_g, fill=255)
+    gmask_px = gmask.load()
+    span_w = max(gx1 - gx0, 1)
+    span_h = max(gy1 - gy0, 1)
+    for y in range(gch):
+        ny = (y - gy0) / span_h
+        for x in range(gcw):
+            m = gmask_px[x, y]
+            if m > 0:
+                nx = (x - gx0) / span_w
+                # 38° 斜向双条玻璃高光带
+                proj = nx * ux + ny * uy * 0.45
+                band1 = math.exp(-((proj - 0.34) / 0.065) ** 2)
+                band2 = math.exp(-((proj - 0.50) / 0.025) ** 2) * 0.65
+                top_rim = math.exp(-((ny) / 0.14) ** 2) * 0.28
+                spec = min(1.0, band1 * 0.34 + band2 * 0.26 + top_rim * 0.22)
+                # 顶部内凹微暗烟熏边缘
+                smoked_top = max(0.0, 1.0 - ny * 4.5) * 0.26
+                if spec > smoked_top:
+                    r_c, g_c, b_c = 255.0, 250.0, 242.0
+                    a_c = spec * 155.0 * (m / 255.0)
+                else:
+                    r_c, g_c, b_c = 18.0, 15.0, 13.0
+                    a_c = smoked_top * 140.0 * (m / 255.0)
+                gbuf[gidx] = clamp255(r_c)
+                gbuf[gidx + 1] = clamp255(g_c)
+                gbuf[gidx + 2] = clamp255(b_c)
+                gbuf[gidx + 3] = clamp255(a_c)
+            gidx += 4
+    glass_img = Image.frombytes("RGBA", (gcw, gch), bytes(gbuf))
+    glass_img = apply_edge_cosine_feather_mask(glass_img, feather_fraction=0.06, zero_guard_px=guard)
+    results.append(("pbr_cassette_strip_glass.webp", downsample(glass_img, gw, gh)))
+
+    return results
+
+
 # =============================================================================
 # 9. 可视化校验拼图生成 (/tmp/pbr_assets_preview.png)
 # =============================================================================
@@ -3830,16 +4249,16 @@ def generate_preview_sheet(assets: dict[str, Image.Image]) -> None:
         paste_fit(assets["pbr_rack_wire_pocket.webp"], 150, row_y, 220, 92)
         paste_fit(assets["pbr_rack_wire_pocket.webp"], 430, row_y, 220, 92)
 
-    # 右侧：复古微点纹米褐明信片背面 + 齿孔邮票与波浪邮戳 + 底部 3D 拟物磁带预览
+    # 右侧：复古微点纹米褐明信片背面 + 齿孔邮票与波浪邮戳 + 底部 46dp 极简 PBR 细条磁带预览
     paste_fit(assets["pbr_postcard_kraft_back.webp"], 860, 140, 560, 812)
     paste_fit(assets["pbr_postcard_stamp_frame.webp"], 1140, 185, 250, 164)
-    cas_x, cas_y, cas_w, cas_h = 918, 650, 444, 283
-    paste_fit(assets["pbr_cassette_body_3d.webp"], cas_x, cas_y, cas_w, cas_h)
-    reel_sz = int(round(cas_h * 0.285))
-    for rx_frac in (0.325, 0.675):
-        rx = cas_x + int(round(cas_w * rx_frac)) - reel_sz // 2
-        ry = cas_y + int(round(cas_h * 0.495)) - reel_sz // 2
-        paste_fit(assets["pbr_cassette_reel_3d.webp"], rx, ry, reel_sz, reel_sz)
+    paste_fit(assets["pbr_btn_edit_well.webp"], 910, 742, 68, 68)
+    paste_fit(assets["pbr_btn_edit_keycap_idle.webp"], 910, 742, 68, 68)
+    cas_x, cas_y, cas_w, cas_h = 900, 830, 480, 90
+    paste_fit(assets["pbr_cassette_strip_shell.webp"], cas_x, cas_y, cas_w, cas_h)
+    paste_fit(assets["pbr_cassette_micro_reel.webp"], cas_x + 140, cas_y + 27, 36, 36)
+    paste_fit(assets["pbr_cassette_micro_reel.webp"], cas_x + 250, cas_y + 27, 36, 36)
+    paste_fit(assets["pbr_cassette_strip_glass.webp"], cas_x + 115, cas_y + 21, 220, 48)
 
     desk.convert("RGB").save(PREVIEW_PATH, format="PNG")
 
@@ -3848,7 +4267,7 @@ def main() -> None:
     t0 = time.perf_counter()
     all_assets: List[Tuple[str, Image.Image]] = []
 
-    print("[PBR Baker] 正在以 2× 超采样烘焙全套离线 PBR 资产（含 3D 四面旋转明信片架与 3D 磁带）...")
+    print("[PBR Baker] 正在以 2× 超采样烘焙全套离线 PBR 资产（含 3D 四面旋转明信片架与 Round 36 细条磁带/物理微开关）...")
     all_assets.append(bake_studio_desk_bg())
     all_assets.extend(bake_carrier_polaroid())
     all_assets.extend(bake_carrier_acrylic())
@@ -3861,9 +4280,9 @@ def main() -> None:
     all_assets.extend(bake_popsa_photobook_assets())
     all_assets.extend(bake_fomz_detail_assets())
     all_assets.extend(bake_postcard_rack_assets())
-    all_assets.extend(bake_cassette_3d_assets())
     all_assets.append(bake_postcard_float_shadow())
     all_assets.extend(bake_round33_postcard_and_flange_assets())
+    all_assets.extend(bake_round36_postcard_back_assets())
 
     total_bytes = 0
     asset_map: dict[str, Image.Image] = {}
@@ -3900,11 +4319,15 @@ def main() -> None:
         "pbr_popsa_btn_shutter.webp",
         "pbr_rack_wire_pocket.webp",
         "pbr_postcard_stamp_frame.webp",
-        "pbr_cassette_body_3d.webp",
-        "pbr_cassette_reel_3d.webp",
         "pbr_postcard_float_shadow.webp",
         "pbr_photo_matte_sheen.webp",
         "pbr_rack_base_flange.webp",
+        "pbr_btn_edit_well.webp",
+        "pbr_btn_edit_keycap_idle.webp",
+        "pbr_btn_edit_keycap_active.webp",
+        "pbr_cassette_strip_shell.webp",
+        "pbr_cassette_micro_reel.webp",
+        "pbr_cassette_strip_glass.webp",
     ]
     edge_failures: List[str] = []
     band = 4
