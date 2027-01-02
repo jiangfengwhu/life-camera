@@ -283,6 +283,102 @@ internal object PostcardRack3DMetrics {
 }
 
 /**
+ * 3D 书架槽位正面照片 350gsm 压裱内槽纯 Kotlin 工业材质契约（与 R54 详情页正面、R60 3:4 晒图卡同源）：
+ * - 四边内槽线宽锁定 `0.65.dp`；
+ * - 顶/左暗槽 `#2C1E12 @ 0.16f`，底/右亮边 `#FFFDF8 @ 0.38f`；
+ * - 四角像素严格退让不叠暗，保障任意非负有限尺寸下交集面积恒为 `0`。
+ */
+internal object RackSlotMountBevelSpec {
+    const val BEVEL_WIDTH_DP: Float = 0.65f
+    const val TOP_LEFT_SHADOW_ARGB: Long = 0xFF2C1E12L
+    const val TOP_LEFT_SHADOW_ALPHA: Float = 0.16f
+    const val BOTTOM_RIGHT_HIGHLIGHT_ARGB: Long = 0xFFFFFDF8L
+    const val BOTTOM_RIGHT_HIGHLIGHT_ALPHA: Float = 0.38f
+
+    internal data class BevelEdgeRect(
+        val left: Float,
+        val top: Float,
+        val width: Float,
+        val height: Float,
+    ) {
+        val right: Float get() = left + width
+        val bottom: Float get() = top + height
+    }
+
+    internal data class FourEdgeBevelGeometry(
+        val top: BevelEdgeRect,
+        val left: BevelEdgeRect,
+        val bottom: BevelEdgeRect,
+        val right: BevelEdgeRect,
+    )
+
+    /**
+     * 计算四角零重叠的四边微距压裱内槽几何矩形（单位：px）：
+     * - 顶边覆盖 `[0, W] × [0, b]`；
+     * - 左边退让顶边，覆盖 `[0, b] × [b, H]`；
+     * - 底边退让左边，覆盖 `[b, W] × [H - b, H]`；
+     * - 右边退让顶边与底边，覆盖 `[W - b, W] × [b, H - b]`。
+     */
+    fun computeFourEdgeRects(
+        widthPx: Float,
+        heightPx: Float,
+        bevelPx: Float,
+    ): FourEdgeBevelGeometry? {
+        if (!widthPx.isFinite() || !heightPx.isFinite() || !bevelPx.isFinite()) return null
+        if (widthPx <= 0f || heightPx <= 0f || bevelPx <= 0f) return null
+        val b = bevelPx.coerceAtMost(minOf(widthPx, heightPx) * 0.5f)
+        val top = BevelEdgeRect(
+            left = 0f,
+            top = 0f,
+            width = widthPx,
+            height = b,
+        )
+        val left = BevelEdgeRect(
+            left = 0f,
+            top = b,
+            width = b,
+            height = (heightPx - b).coerceAtLeast(0f),
+        )
+        val bottom = BevelEdgeRect(
+            left = b,
+            top = (heightPx - b).coerceAtLeast(0f),
+            width = (widthPx - b).coerceAtLeast(0f),
+            height = b,
+        )
+        val right = BevelEdgeRect(
+            left = (widthPx - b).coerceAtLeast(0f),
+            top = b,
+            width = b,
+            height = (heightPx - b * 2f).coerceAtLeast(0f),
+        )
+        return FourEdgeBevelGeometry(
+            top = top,
+            left = left,
+            bottom = bottom,
+            right = right,
+        )
+    }
+}
+
+/**
+ * 3D 书架卡片右上角深炭黑胶有声圆章阳极氧化微倒角纯 Kotlin 工业材质契约
+ * （由 R17 漆面微倒角 `width = 0.5.dp` / `Color.White.copy(alpha = 0.32f)` → `Color.Black.copy(alpha = 0.42f)` 演进升级）：
+ * - 阳极氧化微倒角线宽 `0.6.dp`（顶亮 `#FFFFFF @ 0.28f` → 底暗 `#000000 @ 0.44f`）；
+ * - 底部 `0.8.dp` 暖褐接触底影（`#2B1C0E @ 0.34f`），经 `drawWithCache / onDrawBehind` 零重组绘制。
+ */
+internal object RackVoiceBadgeAnodizedBevelSpec {
+    const val BEVEL_WIDTH_DP: Float = 0.6f
+    const val BEVEL_TOP_HIGHLIGHT_ARGB: Long = 0xFFFFFFFFL
+    const val BEVEL_TOP_HIGHLIGHT_ALPHA: Float = 0.28f
+    const val BEVEL_BOTTOM_SHADOW_ARGB: Long = 0xFF000000L
+    const val BEVEL_BOTTOM_SHADOW_ALPHA: Float = 0.44f
+    const val CONTACT_SHADOW_OFFSET_Y_DP: Float = 0.8f
+    const val CONTACT_SHADOW_COLOR_ARGB: Long = 0xFF2B1C0EL
+    const val CONTACT_SHADOW_ALPHA: Float = 0.34f
+    const val CONTACT_SHADOW_RADIUS_SCALE: Float = 0.58f
+}
+
+/**
  * 1:1 复刻 `docs/书架.mp4` 的真 3D 四面旋转镀铬金属明信片架（零 Compose Canvas 组件，零渐隐切换）：
  * - 统一使用 `PostcardRackContract.projectRackPoint` 3D 透视投影数学绘制：
  *   4 根极细亮银垂直角丝（顶部柔和淡入雾中，底部与方形线框底架四角严丝合缝焊接）、
@@ -1640,13 +1736,14 @@ private fun RackPostcardSlot(
                             .fillMaxSize()
                             .padding(4.dp),
                     ) {
-                        // 显影态与静态态严格共用同一 AsyncImage 与裁剪几何，零视差跳变
+                        // 显影态与静态态严格共用同一 AsyncImage 与裁剪几何，零视差跳变，叠加 0.65.dp 四边压裱内槽微影
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clip(RoundedCornerShape(1.dp))
                                 .clipToBounds()
-                                .background(PostcardRack3DMetrics.DEVELOP_WARM_PAPER_BASE),
+                                .background(PostcardRack3DMetrics.DEVELOP_WARM_PAPER_BASE)
+                                .rackSlotMountBevel(),
                         ) {
                             AsyncImage(
                                 model = request,
@@ -1683,9 +1780,15 @@ private fun RackPostcardSlot(
                             )
                         }
 
-                        // 正展面且含语音留声：右上角叠加轻量化 11.5.dp 暖炭半透微章，原位试听态点亮暖琥珀微光描边/底晕并在 graphicsLayer 中 45°/s 慢转
+                        // 正展面且含语音留声：右上角叠加轻量化 11.5.dp 暖炭半透微章（0.6.dp 阳极氧化微倒角 + 0.8.dp 暖褐接触底影），
+                        // 原位试听态点亮暖琥珀微光描边/底晕并在 graphicsLayer 中 45°/s 慢转
                         val vinylBevelBrush = Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.32f), Color.Black.copy(alpha = 0.42f)),
+                            listOf(
+                                Color(RackVoiceBadgeAnodizedBevelSpec.BEVEL_TOP_HIGHLIGHT_ARGB)
+                                    .copy(alpha = RackVoiceBadgeAnodizedBevelSpec.BEVEL_TOP_HIGHLIGHT_ALPHA),
+                                Color(RackVoiceBadgeAnodizedBevelSpec.BEVEL_BOTTOM_SHADOW_ARGB)
+                                    .copy(alpha = RackVoiceBadgeAnodizedBevelSpec.BEVEL_BOTTOM_SHADOW_ALPHA),
+                            ),
                         )
                         val playingAmberBorderBrush = Brush.verticalGradient(
                             listOf(
@@ -1696,7 +1799,11 @@ private fun RackPostcardSlot(
                         val badgeBorderMod = if (isVoicePlaying) {
                             Modifier.border(width = 0.85.dp, brush = playingAmberBorderBrush, shape = CircleShape)
                         } else {
-                            Modifier.border(width = 0.5.dp, brush = vinylBevelBrush, shape = CircleShape)
+                            Modifier.border(
+                                width = RackVoiceBadgeAnodizedBevelSpec.BEVEL_WIDTH_DP.dp,
+                                brush = vinylBevelBrush,
+                                shape = CircleShape,
+                            )
                         }
                         val badgeIconTint = if (isVoicePlaying) Color(0xFFFFE7C2) else Color(0xFFF5EDE0)
                         if (!isSideEdge && !record.voiceMemoPath.isNullOrBlank()) {
@@ -1706,6 +1813,7 @@ private fun RackPostcardSlot(
                                     .align(Alignment.TopEnd)
                                     .padding(top = 5.dp, end = 5.dp)
                                     .size(11.5.dp)
+                                    .rackVoiceBadgeContactShadow()
                                     .inlineVoiceAmberHalo(isVoicePlaying)
                                     .clip(CircleShape)
                                     .background(if (isVoicePlaying) Color(0xFF3A2816).copy(alpha = 0.92f) else Color(0xFF2B221B).copy(alpha = 0.86f))
@@ -1810,6 +1918,74 @@ private fun RackPostcardSlot(
         }
     }
 }
+
+/**
+ * 3D 书架槽位照片 0.65.dp 四边压裱内槽微影（零重组 `drawWithCache` + `onDrawWithContent`，四角像素严格退让不叠暗）。
+ */
+private fun Modifier.rackSlotMountBevel(): Modifier =
+    drawWithCache {
+        val bevelPx = RackSlotMountBevelSpec.BEVEL_WIDTH_DP.dp.toPx()
+        val geometry = RackSlotMountBevelSpec.computeFourEdgeRects(
+            widthPx = size.width,
+            heightPx = size.height,
+            bevelPx = bevelPx,
+        )
+        val topLeftShadowColor = Color(RackSlotMountBevelSpec.TOP_LEFT_SHADOW_ARGB)
+            .copy(alpha = RackSlotMountBevelSpec.TOP_LEFT_SHADOW_ALPHA)
+        val bottomRightHighlightColor = Color(RackSlotMountBevelSpec.BOTTOM_RIGHT_HIGHLIGHT_ARGB)
+            .copy(alpha = RackSlotMountBevelSpec.BOTTOM_RIGHT_HIGHLIGHT_ALPHA)
+        onDrawWithContent {
+            drawContent()
+            if (geometry != null) {
+                drawRect(
+                    color = topLeftShadowColor,
+                    topLeft = Offset(geometry.top.left, geometry.top.top),
+                    size = Size(geometry.top.width, geometry.top.height),
+                )
+                drawRect(
+                    color = topLeftShadowColor,
+                    topLeft = Offset(geometry.left.left, geometry.left.top),
+                    size = Size(geometry.left.width, geometry.left.height),
+                )
+                drawRect(
+                    color = bottomRightHighlightColor,
+                    topLeft = Offset(geometry.bottom.left, geometry.bottom.top),
+                    size = Size(geometry.bottom.width, geometry.bottom.height),
+                )
+                drawRect(
+                    color = bottomRightHighlightColor,
+                    topLeft = Offset(geometry.right.left, geometry.right.top),
+                    size = Size(geometry.right.width, geometry.right.height),
+                )
+            }
+        }
+    }
+
+/**
+ * 3D 书架右上角有声圆章 `0.8.dp` 暖褐接触底影（经 `drawWithCache / onDrawBehind` 零重组绘制）。
+ */
+private fun Modifier.rackVoiceBadgeContactShadow(): Modifier =
+    drawWithCache {
+        val offsetYPx = RackVoiceBadgeAnodizedBevelSpec.CONTACT_SHADOW_OFFSET_Y_DP.dp.toPx()
+        val shadowRadius = (size.minDimension * RackVoiceBadgeAnodizedBevelSpec.CONTACT_SHADOW_RADIUS_SCALE)
+            .coerceAtLeast(1f)
+        val shadowCenter = Offset(size.width * 0.5f, size.height * 0.5f + offsetYPx)
+        val shadowColor = Color(RackVoiceBadgeAnodizedBevelSpec.CONTACT_SHADOW_COLOR_ARGB)
+        val shadowBrush = Brush.radialGradient(
+            0.0f to shadowColor.copy(alpha = RackVoiceBadgeAnodizedBevelSpec.CONTACT_SHADOW_ALPHA),
+            0.62f to shadowColor.copy(alpha = RackVoiceBadgeAnodizedBevelSpec.CONTACT_SHADOW_ALPHA * 0.55f),
+            1.0f to Color.Transparent,
+            center = shadowCenter,
+            radius = shadowRadius,
+        )
+        onDrawBehind {
+            drawCircle(
+                brush = shadowBrush,
+                radius = shadowRadius,
+                center = shadowCenter,
+            )
+        }
+    }
 
 /**
  * 原位试听态黑胶微章暖琥珀底晕（同源 `#D89D58`，经 `drawWithCache / onDrawBehind` 零重组绘制）。
