@@ -2919,7 +2919,7 @@ private fun ShareCardPreviewOverlay(
                     label = "shareStyleThumbProgress",
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
@@ -2992,7 +2992,10 @@ private fun ShareCardPreviewOverlay(
                                         color = if (isSelected) Color(0xFF241C16) else Color(0xFFE7DCD0).copy(alpha = 0.78f),
                                         fontSize = 11.5.sp,
                                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        letterSpacing = 0.4.sp,
+                                        letterSpacing = 0.3.sp,
+                                        style = TextStyle(
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        ),
                                     )
                                 }
                             }
@@ -3076,7 +3079,7 @@ private fun ShareCardPreviewOverlay(
                                 color = if (isCaptionCopied) Color(0xFFE7EFE4) else Color(0xFFF3E9DC),
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                letterSpacing = 0.4.sp,
+                                letterSpacing = 0.3.sp,
                                 style = TextStyle(
                                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                                 ),
@@ -3203,6 +3206,9 @@ private fun ShareCardPreviewOverlay(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 0.4.sp,
+                        style = TextStyle(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
                     )
                     Spacer(modifier = Modifier.weight(1f))
                 }
@@ -3274,6 +3280,9 @@ private fun ShareCardPreviewOverlay(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 0.4.sp,
+                        style = TextStyle(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
                     )
                     Spacer(modifier = Modifier.weight(1f))
                 }
