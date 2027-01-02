@@ -931,11 +931,11 @@ object PaperJournalExporter {
         canvas.translate(cx, cy)
         canvas.rotate(note.rotationDeg)
 
-        // 克制半透明柔光底托（亮色墨水配深色微托，深色墨水配暖象牙纸托，保证照片明暗区清晰可读）
+        // 克制半透明柔光底托（亮色墨水配暖黑曜石微托，深色墨水配暖象牙纸托，保证照片明暗区清晰可读）
         val isDarkInk = isColorDark(note.colorArgb.toInt())
         val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = if (isDarkInk) Color.argb(214, 245, 239, 228) else Color.argb(118, 12, 13, 18)
+            color = if (isDarkInk) Color.argb(214, 245, 239, 228) else Color.argb(118, 30, 26, 22)
         }
         val pillRect = RectF(
             -contentW * 0.5f - padH,
@@ -950,9 +950,11 @@ object PaperJournalExporter {
         canvas.restore()
     }
 
-    private fun resolveAndroidTypeface(context: Context, style: JournalTextFontStyle): Typeface {
+    internal fun resolveAndroidTypeface(context: Context, style: JournalTextFontStyle): Typeface {
         return when (style) {
             JournalTextFontStyle.HANDWRITING_SERIF -> runCatching {
+                ResourcesCompat.getFont(context, R.font.yozai_handwriting)
+            }.getOrNull() ?: runCatching {
                 ResourcesCompat.getFont(context, R.font.lxgw_wenkai)
             }.getOrNull() ?: Typeface.SERIF
             JournalTextFontStyle.MODERN_SANS -> Typeface.SANS_SERIF
