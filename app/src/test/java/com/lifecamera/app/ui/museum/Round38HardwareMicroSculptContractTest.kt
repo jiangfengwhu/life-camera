@@ -8,8 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Round 38/100（Batch 10 首轮微雕）契约测试：
- * 1. 验证宽比例暖古铜陶土 PBR 长键贴图（`pbr_btn_bar_terracotta_well.webp`、`pbr_btn_bar_terracotta_cap.webp`）及重烘焙微雕贴图存在、外沿 4px 严格 `max_alpha == 0`、全站 PBR 总包体 < 1.5 MB（硬红线 < 2 MB）；
+ * Round 38/100（Batch 10 首轮微雕）契约测试（纯 JVM/Kotlin 实现，无外部 Python 依赖）：
+ * 1. 验证宽比例暖古铜陶土 PBR 长键贴图（`pbr_btn_bar_terracotta_well.webp`、`pbr_btn_bar_terracotta_cap.webp`）及重烘焙微雕贴图存在、外沿 4px 严格 `max_alpha == 0`、精确尺寸匹配、全站 PBR 总包体 < 1.5 MB（硬红线 < 2 MB），且均已在离线烘焙脚本 `edge_check_assets` 中注册；
  * 2. 验证 `PbrHardwarePillStyle.TERRACOTTA_BAR` 已在 `PbrAssetControls.kt` 与 `PicoEmbeddedAlbumPage.kt` 接入，且保留暖奶油白 `#FBF7F0` 底色与暖象牙白 `#FFFDF9` + `tnum` 字色；
  * 3. 验证 3:4 晒图预览层底部双 CTA 高度增至 `52.dp` 且黄铜「分享给好友」锁定纯深炭 `0xFF1C1612` 高对比字色/图标；
  * 4. 守护工程红线：零新增 Compose 绘图画布、零 `fadeIn`/`fadeOut`/`Crossfade`。
@@ -25,6 +25,11 @@ class Round38HardwareMicroSculptContractTest {
         }
     }
 
+    private fun resolveRepoRoot(): File {
+        val appRoot = resolveAppRoot()
+        return if (appRoot.name == "app" && appRoot.parentFile != null) appRoot.parentFile else appRoot
+    }
+
     private fun readSource(relativePath: String): String {
         val file = File(resolveAppRoot(), relativePath)
         assertTrue("Expected source file to exist: ${file.absolutePath}", file.isFile)
@@ -34,12 +39,13 @@ class Round38HardwareMicroSculptContractTest {
     @Test
     fun round38TerracottaBarAndRefinedAssetsExistPass4pxZeroAlphaAndStayUnder1_5Mb() {
         val drawableDir = File(resolveAppRoot(), "src/main/res/drawable-nodpi")
-        val targetAssets = listOf(
-            "pbr_btn_bar_terracotta_well.webp",
-            "pbr_btn_bar_terracotta_cap.webp",
-            "pbr_toggle_thumb_knurled.webp",
-            "pbr_btn_edit_keycap_active.webp",
+        val expectedDimensions = mapOf(
+            "pbr_btn_bar_terracotta_well.webp" to (640 to 112),
+            "pbr_btn_bar_terracotta_cap.webp" to (640 to 112),
+            "pbr_toggle_thumb_knurled.webp" to (200 to 84),
+            "pbr_btn_edit_keycap_active.webp" to (144 to 144),
         )
+        val targetAssets = expectedDimensions.keys.toList()
         targetAssets.forEach { name ->
             val f = File(drawableDir, name)
             assertTrue("缺失或损坏 Round 38 PBR 贴图: $name", f.isFile && f.length() > 128L)
@@ -60,13 +66,23 @@ class Round38HardwareMicroSculptContractTest {
             bandPx = 4,
             failureMessagePrefix = "Round 38 PBR 贴图外沿 4px 须严格 max_alpha == 0，异常",
         )
-        listOf(
-            "pbr_btn_bar_terracotta_well.webp",
-            "pbr_btn_bar_terracotta_cap.webp",
-        ).forEach { barName ->
-            val image = PbrWebpAlphaVerifier.decodeWebp(File(drawableDir, barName))
-            assertEquals("$barName 通栏宽度须为 640px", 640, image.width)
-            assertEquals("$barName 通栏高度须为 112px", 112, image.height)
+        expectedDimensions.forEach { (name, dims) ->
+            val image = PbrWebpAlphaVerifier.decodeWebp(File(drawableDir, name))
+            assertEquals("$name 宽度须为 ${dims.first}px", dims.first, image.width)
+            assertEquals("$name 高度须为 ${dims.second}px", dims.second, image.height)
+        }
+
+        val bakerScript = File(resolveRepoRoot(), "scripts/generate_pbr_ui_assets.py")
+        assertTrue("离线 PBR 烘焙脚本必须存在: ${bakerScript.absolutePath}", bakerScript.isFile)
+        val bakerSource = bakerScript.readText()
+        val edgeCheckAnchor = bakerSource.indexOf("edge_check_assets")
+        assertTrue("烘焙脚本必须定义 edge_check_assets 外沿 4px 零 alpha 校验清单", edgeCheckAnchor > 0)
+        val edgeCheckSection = bakerSource.substring(edgeCheckAnchor)
+        targetAssets.forEach { assetName ->
+            assertTrue(
+                "烘焙脚本 edge_check_assets 必须注册 $assetName 以保障外沿 4px 零 alpha",
+                edgeCheckSection.contains("\"$assetName\""),
+            )
         }
     }
 
