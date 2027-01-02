@@ -83,6 +83,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -1079,6 +1080,8 @@ fun MuseumExhibitDetailScreen(
         ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
     ),
     debugPutBackProgressOverride: Float? = null,
+    hasPreviousExhibit: Boolean? = null,
+    hasNextExhibit: Boolean? = null,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -1100,13 +1103,19 @@ fun MuseumExhibitDetailScreen(
         if (records.isNotEmpty()) records else listOf(record)
     }
     val activeRecord = record
-    val activeExhibitNumber = remember(safeRecords, activeRecord.id, exhibitNumber) {
-        val idx = safeRecords.indexOfFirst { it.id == activeRecord.id }
-        if (idx >= 0) idx + 1 else exhibitNumber.coerceAtLeast(1)
+    val activeRecordIndex = remember(safeRecords, activeRecord.id) {
+        safeRecords.indexOfFirst { it.id == activeRecord.id }
+    }
+    val activeExhibitNumber = remember(activeRecordIndex, exhibitNumber) {
+        if (activeRecordIndex >= 0) activeRecordIndex + 1 else exhibitNumber.coerceAtLeast(1)
     }
 
-    var isFlippedToBack by remember(activeRecord.id) { mutableStateOf(false) }
-    var isBackEditing by remember(activeRecord.id) { mutableStateOf(false) }
+    var isFlippedToBack by rememberSaveable(activeRecord.id) { mutableStateOf(false) }
+    var isBackEditing by rememberSaveable(activeRecord.id) { mutableStateOf(false) }
+    var isFlipDragging by remember(activeRecord.id) { mutableStateOf(false) }
+    var voiceDeleteGuardSnapshot by remember(activeRecord.id) {
+        mutableStateOf(VoiceDeleteGuardContract.reset())
+    }
     var isJournalEditing by remember(activeRecord.id) { mutableStateOf(false) }
     var isMoreMenuOpen by remember(activeRecord.id) { mutableStateOf(false) }
     var isReturningToRack by remember(activeRecord.id) { mutableStateOf(debugPutBackProgressOverride != null) }
@@ -1147,8 +1156,8 @@ fun MuseumExhibitDetailScreen(
             }
         }
     }
-    var storyDraft by remember(activeRecord.id) { mutableStateOf(activeRecord.note) }
-    var locationDraft by remember(activeRecord.id) { mutableStateOf(activeRecord.location) }
+    var storyDraft by rememberSaveable(activeRecord.id) { mutableStateOf(activeRecord.note) }
+    var locationDraft by rememberSaveable(activeRecord.id) { mutableStateOf(activeRecord.location) }
     var isStorySaving by remember(activeRecord.id) { mutableStateOf(false) }
     var isExportingToGallery by remember(activeRecord.id) { mutableStateOf(false) }
     var isPreparingShare by remember(activeRecord.id) { mutableStateOf(false) }
@@ -1305,8 +1314,10 @@ fun MuseumExhibitDetailScreen(
     val reelAngleDegProvider = remember(activeRecord.id) { { reelAngleDegState.floatValue } }
     var reelAngularVelDegPerSec by remember(activeRecord.id) { mutableFloatStateOf(0f) }
 
-    // 3D Y 轴翻面可跟手状态（支持手指 1:1 拖动、首尾 ±18° 阻尼过冲与速度连续弹簧）
-    val flipRotationAnim = remember(activeRecord.id) { Animatable(0f) }
+    // 3D Y 轴翻面可跟手状态（支持手指 1:1 拖动、首尾 ±18° 阻尼过冲与速度连续弹簧；配置变更重建后按 rememberSaveable 目标面首帧对齐）
+    val flipRotationAnim = remember(activeRecord.id) {
+        Animatable(DetailDraftPersistenceContract.resolveInitialFlipAngleDeg(isFlippedToBack))
+    }
     val flipRotationProvider = remember(activeRecord.id) { { flipRotationAnim.value } }
 
     fun animateFlipTo(targetBack: Boolean, initialVelocityDeg: Float = 0f) {
@@ -1341,9 +1352,32 @@ fun MuseumExhibitDetailScreen(
         isBackEditing = false
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        if (storyDraft != activeRecord.note || locationDraft != activeRecord.location) {
+        if (DetailDraftPersistenceContract.hasUnsavedDraftChanges(
+                recordNote = activeRecord.note,
+                recordLocation = activeRecord.location,
+                storyDraft = storyDraft,
+                locationDraft = locationDraft,
+            )
+        ) {
             onSaveRecord(activeRecord.copy(note = storyDraft, location = locationDraft))
         }
+    }
+
+    fun navigateToAdjacentExhibit(targetIndex: Int) {
+        if (targetIndex !in safeRecords.indices || targetIndex == activeRecordIndex) return
+        if (isReturningToRack || isJournalEditing || isSharePreviewOpen || cassettePhase == CassetteDeckPhase.RECORDING) return
+        autoPutBackCancelled = true
+        exitBackEditingAndSave()
+        voiceDeleteGuardSnapshot = VoiceDeleteGuardContract.reset()
+        audioController.stopAndReleaseAll(commitActiveRecording = false)
+        cassettePhase = if (hasVoiceMemo) CassetteDeckPhase.IDLE_RECORDED else CassetteDeckPhase.IDLE_EMPTY
+        resetElapsedTime()
+        isFlippedToBack = false
+        scope.launch {
+            flipRotationAnim.snapTo(DetailDraftPersistenceContract.FRONT_FACE_ANGLE_DEG)
+        }
+        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.62f)
+        onNavigateExhibit(targetIndex)
     }
 
     fun triggerPutBackToRack() {
@@ -2041,12 +2075,49 @@ fun MuseumExhibitDetailScreen(
             hasFlippedOnce = true
             hasFlippedPostcardInSession = true
             PostcardFlipGuidePrefs.markFlippedPostcardBack(context)
+        } else if (voiceDeleteGuardSnapshot.state != VoiceDeleteGuardState.IDLE) {
+            voiceDeleteGuardSnapshot = VoiceDeleteGuardContract.reset()
         }
         if (isShowingBackFace != lastCrossedBackFace) {
             lastCrossedBackFace = isShowingBackFace
             tactile.haptic(HapticCue.TICK)
         }
     }
+    LaunchedEffect(voiceDeleteGuardSnapshot, activeRecord.id) {
+        if (voiceDeleteGuardSnapshot.state != VoiceDeleteGuardState.ARMED_CONFIRM) return@LaunchedEffect
+        val remainingMs = VoiceDeleteGuardContract.remainingConfirmWindowMs(
+            current = voiceDeleteGuardSnapshot,
+            activeRecordId = activeRecord.id,
+            nowMs = SystemClock.elapsedRealtime(),
+        )
+        if (remainingMs > 0L) {
+            delay(remainingMs)
+        }
+        voiceDeleteGuardSnapshot = VoiceDeleteGuardContract.reset()
+    }
+    LaunchedEffect(activeRecord.id, hasVoiceMemo, cassettePhase) {
+        if ((!hasVoiceMemo || cassettePhase == CassetteDeckPhase.RECORDING) &&
+            voiceDeleteGuardSnapshot.state != VoiceDeleteGuardState.IDLE
+        ) {
+            voiceDeleteGuardSnapshot = VoiceDeleteGuardContract.reset()
+        }
+    }
+    val adjacentAvailability = DetailAdjacentNavigationContract.resolveAvailability(
+        currentIndex = activeRecordIndex,
+        totalCount = safeRecords.size,
+        hasPreviousOverride = hasPreviousExhibit,
+        hasNextOverride = hasNextExhibit,
+    )
+    val showAdjacentControls = DetailAdjacentNavigationContract.canShowAdjacentControls(
+        isShowingBackFace = isShowingBackFace,
+        isFlipDragging = isFlipDragging,
+        isBackEditing = isBackEditing,
+        isJournalEditing = isJournalEditing,
+        isSharePreviewOpen = isSharePreviewOpen,
+        isReturningToRack = isReturningToRack,
+        isRecording = cassettePhase == CassetteDeckPhase.RECORDING,
+        availability = adjacentAvailability,
+    )
     val topFaceLabel = resolveDetailTopFaceLabel(
         isShowingBackFace = isShowingBackFace,
         hasStory = storyDraft.isNotBlank(),
@@ -2565,6 +2636,7 @@ fun MuseumExhibitDetailScreen(
                                         detectHorizontalDragGestures(
                                             onDragStart = {
                                                 autoPutBackCancelled = true
+                                                isFlipDragging = true
                                                 swipeAccumPx = 0f
                                                 dragStartAngle = flipRotationAnim.value
                                                 lastDragAngle = dragStartAngle
@@ -2575,6 +2647,7 @@ fun MuseumExhibitDetailScreen(
                                                 scope.launch { flipRotationAnim.stop() }
                                             },
                                             onDragEnd = {
+                                                isFlipDragging = false
                                                 pendingFlipAngleChannel.tryReceive()
                                                 val velPxPerSec = velocityTracker.calculateVelocity().x
                                                 val velDegPerSec = (-velPxPerSec / targetCardWidthPx.coerceAtLeast(1f)) * 180f
@@ -2599,6 +2672,7 @@ fun MuseumExhibitDetailScreen(
                                                 dragCrossedMidline = false
                                             },
                                             onDragCancel = {
+                                                isFlipDragging = false
                                                 pendingFlipAngleChannel.tryReceive()
                                                 animateFlipTo(targetBack = isFlippedToBack)
                                                 swipeAccumPx = 0f
@@ -2970,32 +3044,44 @@ fun MuseumExhibitDetailScreen(
                                 toggleVoicePlayback(flipToBackOnFallback = false)
                             },
                             onReRecordOrDeleteVoice = {
-                                audioController.stopAndReleaseAll(commitActiveRecording = false)
-                                scope.launch {
-                                    VoiceMemoStorage.deleteVoiceMemo(context, activeRecord.id)
-                                }
-                                hasVoiceMemo = false
-                                resetElapsedTime()
-                                totalDurationMs = 0L
-                                cassettePhase = CassetteDeckPhase.IDLE_EMPTY
-                                onSaveRecord(
-                                    activeRecord.copy(
-                                        note = storyDraft,
-                                        location = locationDraft,
-                                        voiceMemoPath = null,
-                                        voiceDurationMs = 0L,
-                                    ),
+                                val tapResult = VoiceDeleteGuardContract.onDeleteKeyTapped(
+                                    current = voiceDeleteGuardSnapshot,
+                                    recordId = activeRecord.id,
+                                    nowMs = SystemClock.elapsedRealtime(),
                                 )
-                                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.75f)
-                                showToast("已删除录音")
+                                voiceDeleteGuardSnapshot = tapResult.nextSnapshot
+                                if (!tapResult.shouldExecuteDelete) {
+                                    showToast(VoiceDeleteGuardContract.ARMED_TOAST_MESSAGE)
+                                } else {
+                                    audioController.stopAndReleaseAll(commitActiveRecording = false)
+                                    scope.launch {
+                                        VoiceMemoStorage.deleteVoiceMemo(context, activeRecord.id)
+                                    }
+                                    hasVoiceMemo = false
+                                    resetElapsedTime()
+                                    totalDurationMs = 0L
+                                    cassettePhase = CassetteDeckPhase.IDLE_EMPTY
+                                    onSaveRecord(
+                                        activeRecord.copy(
+                                            note = storyDraft,
+                                            location = locationDraft,
+                                            voiceMemoPath = null,
+                                            voiceDurationMs = 0L,
+                                        ),
+                                    )
+                                    tactile.feedback(MechanicalSound.VELVET_LATCH, tapResult.hapticCue, volume = 0.75f)
+                                    showToast("已删除录音")
+                                }
                             },
                             onFlipToFront = {
                                 exitBackEditingAndSave()
+                                voiceDeleteGuardSnapshot = VoiceDeleteGuardContract.reset()
                                 tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.78f)
                                 animateFlipTo(false)
                             },
                             tactile = tactile,
                             flipRotationProvider = flipRotationProvider,
+                            voiceDeleteGuardState = voiceDeleteGuardSnapshot.state,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -3039,6 +3125,41 @@ fun MuseumExhibitDetailScreen(
                     )
                 }
                 }
+                }
+            }
+        }
+
+        // 3a. 正面只读态相邻明信片克制侧缘切换入口（仅前后存在相邻展品且非拖拽/非编辑/非手账/非晒图/非放回态显示；单张时零占位）
+        if (showAdjacentControls) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(18f)
+                    .padding(top = stageTopPadDp, bottom = stageBottomPadDp)
+                    .graphicsLayer {
+                        val p = pullOutProgress.value.coerceIn(0f, 1f)
+                        alpha = ((p - 0.78f) / 0.22f).coerceIn(0f, 1f)
+                    },
+            ) {
+                adjacentAvailability.previousIndex?.let { prevIdx ->
+                    DetailAdjacentExhibitEdgeButton(
+                        isNext = false,
+                        contentDescription = DetailAdjacentNavigationContract.PREVIOUS_CONTENT_DESCRIPTION,
+                        onClick = { navigateToAdjacentExhibit(prevIdx) },
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = DetailAdjacentNavigationContract.EDGE_BUTTON_HORIZONTAL_MARGIN_DP.dp),
+                    )
+                }
+                adjacentAvailability.nextIndex?.let { nextIdx ->
+                    DetailAdjacentExhibitEdgeButton(
+                        isNext = true,
+                        contentDescription = DetailAdjacentNavigationContract.NEXT_CONTENT_DESCRIPTION,
+                        onClick = { navigateToAdjacentExhibit(nextIdx) },
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = DetailAdjacentNavigationContract.EDGE_BUTTON_HORIZONTAL_MARGIN_DP.dp),
+                    )
                 }
             }
         }
@@ -4830,6 +4951,66 @@ internal fun PostcardRackFrontCardForTest(
         onDrawCapsuleColors = onDrawCapsuleColors,
         modifier = modifier,
     )
+}
+
+@Composable
+private fun DetailAdjacentExhibitEdgeButton(
+    isNext: Boolean,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScaleState = animateFloatAsState(
+        targetValue = if (isPressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 580f),
+        label = "detail_adjacent_edge_btn_scale",
+    )
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(DetailAdjacentNavigationContract.EDGE_BUTTON_SIZE_DP.dp)
+            .graphicsLayer {
+                val s = pressScaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .shadow(
+                elevation = 4.dp,
+                shape = CircleShape,
+                ambientColor = Color(0xFF2B2016).copy(alpha = 0.24f),
+                spotColor = Color(0xFF2B2016).copy(alpha = 0.30f),
+            )
+            .clip(CircleShape)
+            .background(Color(0xFFF6EFE4).copy(alpha = 0.86f))
+            .border(
+                width = 0.75.dp,
+                color = Color(0xFFD5C7B4).copy(alpha = 0.85f),
+                shape = CircleShape,
+            )
+            .semantics {
+                this.contentDescription = contentDescription
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+    ) {
+        Icon(
+            imageVector = MuseumVectorIcons.Back,
+            contentDescription = null,
+            tint = Color(0xFF2E241C).copy(alpha = 0.82f),
+            modifier = Modifier
+                .size(16.dp)
+                .graphicsLayer {
+                    rotationZ = if (isNext) 180f else 0f
+                },
+        )
+    }
 }
 
 private tailrec fun Context.findDetailHostActivity(): Activity? = when (this) {

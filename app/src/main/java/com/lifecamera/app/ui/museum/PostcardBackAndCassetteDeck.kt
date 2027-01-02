@@ -1343,6 +1343,7 @@ internal fun PostcardRackVintageBackCard(
     tactile: TactileEngine? = null,
     flipRotationProvider: () -> Float = { 180f },
     useInstantDeckSnap: Boolean? = null,
+    voiceDeleteGuardState: VoiceDeleteGuardState = VoiceDeleteGuardState.IDLE,
 ) {
     val context = LocalContext.current
     val resolvedInstantDeckSnap = useInstantDeckSnap ?: remember(context) {
@@ -1942,6 +1943,7 @@ internal fun PostcardRackVintageBackCard(
                         onReRecordOrDeleteVoice = onReRecordOrDeleteVoice,
                         tactile = tactile,
                         useInstantDeckSnap = resolvedInstantDeckSnap,
+                        voiceDeleteGuardState = voiceDeleteGuardState,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -2055,10 +2057,12 @@ private fun PostcardCassetteTapeDeck(
     onReRecordOrDeleteVoice: () -> Unit,
     tactile: TactileEngine? = null,
     useInstantDeckSnap: Boolean = false,
+    voiceDeleteGuardState: VoiceDeleteGuardState = VoiceDeleteGuardState.IDLE,
     modifier: Modifier = Modifier,
 ) {
     val isRecording = cassettePhase == CassetteDeckPhase.RECORDING
     val isPlaying = cassettePhase == CassetteDeckPhase.PLAYING
+    val isVoiceDeleteArmed = hasVoiceMemo && !isRecording && voiceDeleteGuardState == VoiceDeleteGuardState.ARMED_CONFIRM
 
     // 停播 180ms 飞轮惯性滑行偏角（仅在 graphicsLayer 延迟读值，零重组、零常驻协程，降动效态瞬停）
     val reelCoastOffsetDeg = remember { Animatable(0f) }
@@ -2355,14 +2359,18 @@ private fun PostcardCassetteTapeDeck(
                         }
                     }
 
-                    // 右侧等宽 tnum 时长读数（显式 lineHeight + includeFontPadding=false 保证绝对光学垂直居中，绝不折行截断）
+                    // 右侧等宽 tnum 时长读数（武装待确认态原位切换暖赤陶红「再点确认」，显式 lineHeight + includeFontPadding=false 保证零跳动）
                     Text(
-                        text = timerDisplay.text,
-                        color = Color(timerDisplay.textColorArgb),
+                        text = if (isVoiceDeleteArmed) VoiceDeleteGuardContract.ARMED_WINDOW_HINT_TEXT else timerDisplay.text,
+                        color = if (isVoiceDeleteArmed) {
+                            Color(VoiceDeleteGuardContract.ARMED_WINDOW_LABEL_ARGB)
+                        } else {
+                            Color(timerDisplay.textColorArgb)
+                        },
                         fontSize = PostcardBackAllStatesLayoutSpec.WINDOW_TIMER_FONT_SIZE_SP.sp,
                         lineHeight = PostcardBackAllStatesLayoutSpec.WINDOW_TIMER_LINE_HEIGHT_SP.sp,
                         fontFamily = LifeFonts.TechMono,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = if (isVoiceDeleteArmed) FontWeight.SemiBold else FontWeight.Medium,
                         style = TextStyle(
                             fontFeatureSettings = "tnum",
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -2421,12 +2429,13 @@ private fun PostcardCassetteTapeDeck(
                 )
             }
 
-            // === 右侧：有音频时显示 28dp 纯图标物理重录微键（无文字，两段式触觉） ===
+            // === 右侧：有音频时显示 28dp 纯图标物理重录微键（无文字，两段式防误删确认触觉） ===
             if (hasVoiceMemo && !isRecording) {
                 CassetteStripReRecordMicroButton(
                     tactile = tactile,
                     onClick = onReRecordOrDeleteVoice,
                     isReducedMotion = useInstantDeckSnap,
+                    isDeleteArmed = isVoiceDeleteArmed,
                 )
             }
         }
@@ -2644,6 +2653,7 @@ private fun CassetteStripReRecordMicroButton(
     tactile: TactileEngine?,
     onClick: () -> Unit,
     isReducedMotion: Boolean = false,
+    isDeleteArmed: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -2669,6 +2679,24 @@ private fun CassetteStripReRecordMicroButton(
         animationSpec = if (isReducedMotion) snap() else spring(dampingRatio = 0.64f, stiffness = 700f),
         label = "strip_rerecord_recess_shadow",
     )
+    // 待确认武装态微脉冲边框透明度（保留 State 引用在 drawWithCache 内延迟读取，零重组；降动效态保持静态光环不闪烁）
+    val armedPulseAlphaState: State<Float>? = if (isDeleteArmed && !isReducedMotion) {
+        val armedPulseTransition = rememberInfiniteTransition(label = "strip_rerecord_armed_pulse")
+        armedPulseTransition.animateFloat(
+            initialValue = VoiceDeleteGuardContract.ARMED_RING_PULSE_ALPHA_MIN,
+            targetValue = VoiceDeleteGuardContract.ARMED_RING_PULSE_ALPHA_MAX,
+            animationSpec = infiniteRepeatable(
+                animation = tween(
+                    durationMillis = VoiceDeleteGuardContract.ARMED_PULSE_HALF_DURATION_MS,
+                    easing = FastOutSlowInEasing,
+                ),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "strip_rerecord_armed_pulse_alpha",
+        )
+    } else {
+        null
+    }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -2692,6 +2720,10 @@ private fun CassetteStripReRecordMicroButton(
                             .copy(alpha = PostcardBackStockAndReRecordKeySpec.RERECORD_WELL_BOTTOM_LIGHT_ALPHA),
                     ),
                 )
+                val armedStrokePx = VoiceDeleteGuardContract.ARMED_RING_STROKE_DP.dp.toPx()
+                val armedRingRadius = ((size.minDimension - armedStrokePx) * 0.5f).coerceAtLeast(0f)
+                val armedRingStroke = Stroke(width = armedStrokePx)
+                val armedRingColor = Color(VoiceDeleteGuardContract.ARMED_RING_COLOR_ARGB)
                 val warmShadowColor = Color(PostcardBackStockAndReRecordKeySpec.RERECORD_RECESS_SHADOW_WARM_ARGB)
                 val recessShadowBrush = Brush.verticalGradient(
                     0.0f to warmShadowColor.copy(alpha = PostcardBackStockAndReRecordKeySpec.RERECORD_RECESS_SHADOW_MAX_ALPHA),
@@ -2715,22 +2747,34 @@ private fun CassetteStripReRecordMicroButton(
                             style = wellBevelStroke,
                         )
                     }
+                    if (isDeleteArmed && armedRingRadius > 0f) {
+                        val ringAlpha = armedPulseAlphaState?.value
+                            ?: VoiceDeleteGuardContract.ARMED_RING_REDUCED_MOTION_ALPHA
+                        drawCircle(
+                            color = armedRingColor,
+                            radius = armedRingRadius,
+                            alpha = ringAlpha.coerceIn(0f, 1f),
+                            style = armedRingStroke,
+                        )
+                    }
                 }
             }
             .semantics {
-                contentDescription = "重新录制"
+                contentDescription = VoiceDeleteGuardContract.resolveContentDescription(isDeleteArmed)
                 role = Role.Button
+                selected = isDeleteArmed
             }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = {
                     val acousticPolicy = resolveCassetteReRecordAcousticPolicy()
+                    val cue = if (isDeleteArmed) HapticCue.CONFIRM else HapticCue.TICK
                     val tickSound = acousticPolicy.sound
                     if (tickSound != null) {
-                        tactile?.feedback(tickSound, acousticPolicy.haptic, volume = acousticPolicy.volume)
+                        tactile?.feedback(tickSound, cue, volume = acousticPolicy.volume)
                     } else {
-                        tactile?.haptic(acousticPolicy.haptic)
+                        tactile?.haptic(cue)
                     }
                     onClick()
                 },
@@ -2748,14 +2792,27 @@ private fun CassetteStripReRecordMicroButton(
                 }
                 .clip(CircleShape)
                 .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFF56504A), Color(0xFF3A3530)),
-                    ),
+                    if (isDeleteArmed) {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(VoiceDeleteGuardContract.ARMED_KEYCAP_TOP_ARGB),
+                                Color(VoiceDeleteGuardContract.ARMED_KEYCAP_BOTTOM_ARGB),
+                            ),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            listOf(Color(0xFF56504A), Color(0xFF3A3530)),
+                        )
+                    },
                 )
                 .border(
                     width = 0.6.dp,
                     brush = Brush.verticalGradient(
-                        listOf(Color(0xFFA8A096).copy(alpha = 0.55f), Color(0xFF1B1815).copy(alpha = 0.80f)),
+                        if (isDeleteArmed) {
+                            listOf(Color(0xFFFFC1B4).copy(alpha = 0.72f), Color(0xFF6B1E11).copy(alpha = 0.85f))
+                        } else {
+                            listOf(Color(0xFFA8A096).copy(alpha = 0.55f), Color(0xFF1B1815).copy(alpha = 0.80f))
+                        },
                     ),
                     shape = CircleShape,
                 ),
@@ -2763,7 +2820,7 @@ private fun CassetteStripReRecordMicroButton(
             Icon(
                 imageVector = MuseumVectorIcons.Delete,
                 contentDescription = null,
-                tint = Color(0xFFE08C77),
+                tint = if (isDeleteArmed) Color(VoiceDeleteGuardContract.ARMED_ICON_TINT_ARGB) else Color(0xFFE08C77),
                 modifier = Modifier.size(12.dp),
             )
         }
