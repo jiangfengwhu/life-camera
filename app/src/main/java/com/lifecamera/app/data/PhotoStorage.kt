@@ -39,6 +39,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.math.abs
@@ -73,6 +74,75 @@ data class PhotoNaturalDimensions(
 ) {
     val isValid: Boolean
         get() = widthPx > 0 && heightPx > 0
+}
+
+/**
+ * 系统相册图片导出发现与元数据纯 Kotlin 契约（零 Android 依赖，100% JVM 可单测）：
+ * - **晒图卡必置顶 vs 原图保时间轴（双轨智能策略）**：
+ *   - 晒图卡（`recordId.trim()` 以 `_share_card` 结尾，忽略大小写）默认 `pinToGalleryTop = true`，
+ *     强制采用当前导出时刻 `exportNowMillis` 作为 `DATE_TAKEN`（防御 `<= 0L` 时回退当前系统时刻），
+ *     并与 `DATE_ADDED` / `DATE_MODIFIED`（`dateTakenMillis / 1000L`）严格同源对齐，防止旧照片晒图卡沉底；
+ *   - 普通原图备份（`pinToGalleryTop = false`）尊重原始拍摄时间 `capturedAtMillis`（`> 0L` 时保留，否则返回 `null`），
+ *     不打乱用户相册历史时间轴；
+ * - **可读标题**：晒图卡输出 `"像诉明信片 · yyyy.MM.dd"`（非法时间戳回退 `"像诉明信片"`），
+ *   普通导出输出 `"像诉 · yyyy.MM.dd"`（非法时间戳回退 `"像诉"`），绝不出现 `1970.01.01` 或 `null`。
+ */
+internal object GalleryExportDiscoverySpec {
+
+    const val SHARE_CARD_RECORD_ID_SUFFIX: String = "_share_card"
+    const val DEFAULT_SHARE_CARD_TITLE: String = "像诉明信片"
+    const val DEFAULT_PHOTO_TITLE: String = "像诉"
+
+    /** 9999-12-31T23:59:59.999Z，防御超大时间戳产生 5 位年份。 */
+    const val MAX_VALID_TIMESTAMP_MILLIS: Long = 253_402_300_799_999L
+
+    /**
+     * 识别 `trim()` 后以 `_share_card` 结尾（忽略大小写）的 3:4 明信片晒图卡导出记录。
+     */
+    fun isShareCardRecordId(recordId: String): Boolean {
+        return recordId.trim().endsWith(SHARE_CARD_RECORD_ID_SUFFIX, ignoreCase = true)
+    }
+
+    /**
+     * 解析写入 `MediaStore.Images.Media.DATE_TAKEN` 的毫秒时间戳：
+     * - [pinToGalleryTop] 为 `true` 时强制返回当前导出时刻 [exportNowMillis]（`<= 0L` 时防御回退 `System.currentTimeMillis().coerceAtLeast(1L)`）；
+     * - [pinToGalleryTop] 为 `false` 时尊重原图拍摄时间 [capturedAtMillis]（`> 0L` 返回原值，否则返回 `null`）。
+     */
+    fun resolveExportDateTakenMillis(
+        capturedAtMillis: Long,
+        exportNowMillis: Long,
+        pinToGalleryTop: Boolean,
+    ): Long? {
+        if (pinToGalleryTop) {
+            return if (exportNowMillis > 0L) {
+                exportNowMillis
+            } else {
+                System.currentTimeMillis().coerceAtLeast(1L)
+            }
+        }
+        return capturedAtMillis.takeIf { it > 0L }
+    }
+
+    /**
+     * 生成写入 `MediaStore.Images.Media.TITLE` 的可读标题：
+     * - 晒图卡：有效拍摄时间戳（`1L..253_402_300_799_999L`）输出 `"像诉明信片 · yyyy.MM.dd"`，非法/非正/超大时间戳回退 `"像诉明信片"`；
+     * - 普通导出：有效拍摄时间戳输出 `"像诉 · yyyy.MM.dd"`，非法/非正/超大时间戳回退 `"像诉"`（绝不出现 `1970.01.01` 或 `null`）。
+     */
+    fun formatGalleryImageTitle(
+        capturedAtMillis: Long,
+        isShareCard: Boolean,
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): String {
+        val baseTitle = if (isShareCard) DEFAULT_SHARE_CARD_TITLE else DEFAULT_PHOTO_TITLE
+        if (capturedAtMillis !in 1L..MAX_VALID_TIMESTAMP_MILLIS) {
+            return baseTitle
+        }
+        val formatter = SimpleDateFormat("yyyy.MM.dd", Locale.US).apply {
+            this.timeZone = timeZone
+        }
+        val dateStr = formatter.format(Date(capturedAtMillis))
+        return "$baseTitle · $dateStr"
+    }
 }
 
 /**
@@ -314,6 +384,7 @@ object PhotoStorage {
         sourcePath: String,
         recordId: String,
         capturedAtMillis: Long,
+        pinToGalleryTop: Boolean = GalleryExportDiscoverySpec.isShareCardRecordId(recordId),
     ): PhotoExportOutcome = withContext(Dispatchers.IO) {
         if (!PhotoPersistenceContract.isValidLocalImageFile(sourcePath)) {
             return@withContext PhotoExportOutcome.Failed(
@@ -332,18 +403,42 @@ object PhotoStorage {
             collisionSalt = sourceFile.length().toString(),
         )
         val resolver = context.applicationContext.contentResolver
-        val nowSeconds = System.currentTimeMillis() / 1000L
+        val exportNowMillis = System.currentTimeMillis()
+        val dateTakenMillis = GalleryExportDiscoverySpec.resolveExportDateTakenMillis(
+            capturedAtMillis = capturedAtMillis,
+            exportNowMillis = exportNowMillis,
+            pinToGalleryTop = pinToGalleryTop,
+        )
+        val nowSeconds = if (pinToGalleryTop && dateTakenMillis != null) {
+            dateTakenMillis / 1000L
+        } else {
+            exportNowMillis / 1000L
+        }
+        val isShareCard = GalleryExportDiscoverySpec.isShareCardRecordId(recordId)
+        val displayTitle = GalleryExportDiscoverySpec.formatGalleryImageTitle(
+            capturedAtMillis = capturedAtMillis,
+            isShareCard = isShareCard,
+        )
+        val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeFile(sourceFile.absolutePath, boundsOptions) }
+        val imageWidth = boundsOptions.outWidth
+        val imageHeight = boundsOptions.outHeight
 
         val publishResult = MediaStoreExifAndMigrationIntegrityContract.executeAtomicPublish(
             descriptor = descriptor,
             insertPending = { exportDesc ->
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, exportDesc.displayName)
+                    put(MediaStore.Images.Media.TITLE, displayTitle)
                     put(MediaStore.Images.Media.MIME_TYPE, exportDesc.mimeType)
                     put(MediaStore.Images.Media.RELATIVE_PATH, exportDesc.relativePath)
+                    if (imageWidth > 0 && imageHeight > 0) {
+                        put(MediaStore.Images.Media.WIDTH, imageWidth)
+                        put(MediaStore.Images.Media.HEIGHT, imageHeight)
+                    }
                     put(MediaStore.Images.Media.DATE_ADDED, nowSeconds)
                     put(MediaStore.Images.Media.DATE_MODIFIED, nowSeconds)
-                    exportDesc.dateTakenMillis?.let { takenMs ->
+                    dateTakenMillis?.let { takenMs ->
                         put(MediaStore.Images.Media.DATE_TAKEN, takenMs)
                     }
                     put(MediaStore.Images.Media.IS_PENDING, exportDesc.initialPendingFlag)
