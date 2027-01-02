@@ -114,6 +114,7 @@ import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
 import com.lifecamera.app.ui.detail.CassetteDeckPhase
 import com.lifecamera.app.ui.detail.PostcardFlipAndCassetteContract
 import com.lifecamera.app.ui.perf.CraftRenderTier
+import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -319,7 +320,7 @@ internal fun FomzLetterBackCard(
                     .fillMaxSize()
                     .padding(horizontal = 20.dp, vertical = 18.dp),
             ) {
-                // 1. 顶部极简手记抬头与保存状态
+                // 1. 顶部极简手记抬头与保存状态（光学中线齐平 + 窄屏防撞约束）
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -327,17 +328,36 @@ internal fun FomzLetterBackCard(
                 ) {
                     Text(
                         text = "XIANGSU · LETTER",
-                        color = FomzLetterDetailContract.IMPRINT_GRAY.copy(alpha = 0.78f),
-                        fontSize = 9.5.sp,
+                        color = Color(PostcardBackTp7TypographyContract.LETTER_EYEBROW_INK_ARGB),
+                        fontSize = PostcardBackTp7TypographyContract.LETTER_EYEBROW_FONT_SIZE_SP.sp,
+                        lineHeight = PostcardBackTp7TypographyContract.LETTER_HEADER_LINE_HEIGHT_SP.sp,
                         fontFamily = LifeFonts.TechMono,
-                        letterSpacing = 0.12.em,
+                        letterSpacing = PostcardBackTp7TypographyContract.LETTER_EYEBROW_LETTER_SPACING_EM.em,
+                        style = TextStyle(
+                            fontFeatureSettings = PostcardBackTp7TypographyContract.TABULAR_NUMERALS_FEATURE,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        maxLines = PostcardBackTp7TypographyContract.SINGLE_LINE_MAX_LINES,
+                        softWrap = PostcardBackTp7TypographyContract.SINGLE_LINE_SOFT_WRAP,
+                        overflow = PostcardBackTp7TypographyContract.SINGLE_LINE_OVERFLOW,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(end = PostcardBackTp7TypographyContract.HEADER_COLLISION_GAP_DP.dp),
                     )
                     if (isStorySaving) {
                         Text(
                             text = "已保存",
-                            color = FomzLetterDetailContract.GOLD_ACCENT_DEEP,
-                            fontSize = 10.sp,
+                            color = Color(PostcardBackTp7TypographyContract.LETTER_SAVING_INK_ARGB),
+                            fontSize = PostcardBackTp7TypographyContract.LETTER_SAVING_FONT_SIZE_SP.sp,
+                            lineHeight = PostcardBackTp7TypographyContract.LETTER_HEADER_LINE_HEIGHT_SP.sp,
                             fontFamily = LifeFonts.TechMono,
+                            style = TextStyle(
+                                fontFeatureSettings = PostcardBackTp7TypographyContract.TABULAR_NUMERALS_FEATURE,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                            maxLines = PostcardBackTp7TypographyContract.SINGLE_LINE_MAX_LINES,
+                            softWrap = PostcardBackTp7TypographyContract.SINGLE_LINE_SOFT_WRAP,
+                            overflow = PostcardBackTp7TypographyContract.SINGLE_LINE_OVERFLOW,
                         )
                     }
                 }
@@ -376,6 +396,7 @@ internal fun FomzLetterBackCard(
                             fontFamily = LifeFonts.DisplaySerif,
                             lineHeight = 26.sp,
                             letterSpacing = 0.02.em,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
                         cursorBrush = SolidColor(FomzLetterDetailContract.GOLD_ACCENT_DEEP),
                         modifier = Modifier
@@ -390,6 +411,9 @@ internal fun FomzLetterBackCard(
                                         fontSize = 14.5.sp,
                                         fontFamily = LifeFonts.DisplaySerif,
                                         lineHeight = 26.sp,
+                                        style = TextStyle(
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        ),
                                     )
                                 }
                                 innerTextField()
@@ -449,6 +473,7 @@ internal fun FomzLetterBackCard(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .padding(end = PostcardBackTp7TypographyContract.CAPSULE_COLLISION_GAP_DP.dp)
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
@@ -501,10 +526,24 @@ internal fun FomzLetterBackCard(
                                         hasVoiceMemo -> "点击播放 · ${formatTp7Time(totalDurationMs)}"
                                         else -> "轻点录音"
                                     },
-                                    color = if (isRecording) Color(0xFFC43925) else Color(0xFF453F37),
-                                    fontSize = 11.sp,
+                                    color = Color(
+                                        if (isRecording) {
+                                            PostcardBackTp7TypographyContract.CAPSULE_RECORDING_INK_ARGB
+                                        } else {
+                                            PostcardBackTp7TypographyContract.CAPSULE_IDLE_INK_ARGB
+                                        },
+                                    ),
+                                    fontSize = PostcardBackTp7TypographyContract.CAPSULE_STATUS_FONT_SIZE_SP.sp,
+                                    lineHeight = PostcardBackTp7TypographyContract.CAPSULE_STATUS_LINE_HEIGHT_SP.sp,
                                     fontFamily = if (hasVoiceMemo || isRecording) LifeFonts.TechMono else LifeFonts.DisplaySerif,
                                     fontWeight = FontWeight.Medium,
+                                    style = TextStyle(
+                                        fontFeatureSettings = PostcardBackTp7TypographyContract.TABULAR_NUMERALS_FEATURE,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    maxLines = PostcardBackTp7TypographyContract.SINGLE_LINE_MAX_LINES,
+                                    softWrap = PostcardBackTp7TypographyContract.SINGLE_LINE_SOFT_WRAP,
+                                    overflow = PostcardBackTp7TypographyContract.SINGLE_LINE_OVERFLOW,
                                 )
                                 // 极简迷你声波条（纯 Box，零 Canvas）
                                 Row(
@@ -551,10 +590,18 @@ internal fun FomzLetterBackCard(
                         ) {
                             Text(
                                 text = "TP-7",
-                                color = Color(0xFF5A5247),
-                                fontSize = 9.5.sp,
+                                color = Color(PostcardBackTp7TypographyContract.TP7_BADGE_INK_ARGB),
+                                fontSize = PostcardBackTp7TypographyContract.TP7_BADGE_FONT_SIZE_SP.sp,
+                                lineHeight = PostcardBackTp7TypographyContract.TP7_BADGE_LINE_HEIGHT_SP.sp,
                                 fontFamily = LifeFonts.TechMono,
                                 fontWeight = FontWeight.SemiBold,
+                                style = TextStyle(
+                                    fontFeatureSettings = PostcardBackTp7TypographyContract.TABULAR_NUMERALS_FEATURE,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                                maxLines = PostcardBackTp7TypographyContract.SINGLE_LINE_MAX_LINES,
+                                softWrap = PostcardBackTp7TypographyContract.SINGLE_LINE_SOFT_WRAP,
+                                overflow = PostcardBackTp7TypographyContract.SINGLE_LINE_OVERFLOW,
                             )
                         }
                     }
@@ -665,23 +712,44 @@ internal fun FomzLetterBackCard(
                         }
                     }
 
-                    Column(horizontalAlignment = Alignment.End) {
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(start = PostcardBackTp7TypographyContract.HEADER_COLLISION_GAP_DP.dp),
+                    ) {
                         Text(
                             text = dateImprint,
-                            color = FomzLetterDetailContract.IMPRINT_GRAY,
-                            fontSize = 9.5.sp,
+                            color = Color(PostcardBackTp7TypographyContract.LETTER_IMPRINT_INK_ARGB),
+                            fontSize = PostcardBackTp7TypographyContract.LETTER_IMPRINT_FONT_SIZE_SP.sp,
+                            lineHeight = PostcardBackTp7TypographyContract.LETTER_IMPRINT_LINE_HEIGHT_SP.sp,
                             fontFamily = LifeFonts.TechMono,
-                            letterSpacing = 0.06.em,
+                            letterSpacing = PostcardBackTp7TypographyContract.LETTER_IMPRINT_LETTER_SPACING_EM.em,
                             textAlign = TextAlign.End,
+                            style = TextStyle(
+                                fontFeatureSettings = PostcardBackTp7TypographyContract.TABULAR_NUMERALS_FEATURE,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                            maxLines = PostcardBackTp7TypographyContract.SINGLE_LINE_MAX_LINES,
+                            softWrap = PostcardBackTp7TypographyContract.SINGLE_LINE_SOFT_WRAP,
+                            overflow = PostcardBackTp7TypographyContract.SINGLE_LINE_OVERFLOW,
                         )
                         Spacer(modifier = Modifier.height(1.5.dp))
                         Text(
                             text = filmImprint,
-                            color = FomzLetterDetailContract.IMPRINT_GRAY,
-                            fontSize = 9.5.sp,
+                            color = Color(PostcardBackTp7TypographyContract.LETTER_IMPRINT_INK_ARGB),
+                            fontSize = PostcardBackTp7TypographyContract.LETTER_IMPRINT_FONT_SIZE_SP.sp,
+                            lineHeight = PostcardBackTp7TypographyContract.LETTER_IMPRINT_LINE_HEIGHT_SP.sp,
                             fontFamily = LifeFonts.TechMono,
-                            letterSpacing = 0.06.em,
+                            letterSpacing = PostcardBackTp7TypographyContract.LETTER_IMPRINT_LETTER_SPACING_EM.em,
                             textAlign = TextAlign.End,
+                            style = TextStyle(
+                                fontFeatureSettings = PostcardBackTp7TypographyContract.TABULAR_NUMERALS_FEATURE,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                            maxLines = PostcardBackTp7TypographyContract.SINGLE_LINE_MAX_LINES,
+                            softWrap = PostcardBackTp7TypographyContract.SINGLE_LINE_SOFT_WRAP,
+                            overflow = PostcardBackTp7TypographyContract.SINGLE_LINE_OVERFLOW,
                         )
                     }
                 }
@@ -737,6 +805,12 @@ private fun FomzLetterPaperAtmosphere(cardStyle: FomzCardStyle) {
                     fontSize = 34.sp,
                     fontFamily = LifeFonts.DisplaySerif,
                     fontWeight = FontWeight.Light,
+                    style = TextStyle(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    maxLines = PostcardBackTp7TypographyContract.SINGLE_LINE_MAX_LINES,
+                    softWrap = PostcardBackTp7TypographyContract.SINGLE_LINE_SOFT_WRAP,
+                    overflow = PostcardBackTp7TypographyContract.SINGLE_LINE_OVERFLOW,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = 6.dp)
@@ -927,6 +1001,9 @@ internal fun Tp7EmbeddedVoiceRecorder(
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(end = PostcardBackTp7TypographyContract.TP7_OLED_ROW_COLLISION_GAP_DP.dp),
                 ) {
                     Box(
                         modifier = Modifier
@@ -948,18 +1025,36 @@ internal fun Tp7EmbeddedVoiceRecorder(
                             hasVoiceMemo -> "VINYL"
                             else -> "READY"
                         },
-                        color = Color(0xFF5A5147),
-                        fontSize = 8.sp,
+                        color = Color(PostcardBackTp7TypographyContract.TP7_OLED_STATUS_INK_ARGB),
+                        fontSize = PostcardBackTp7TypographyContract.TP7_OLED_STATUS_FONT_SIZE_SP.sp,
+                        lineHeight = PostcardBackTp7TypographyContract.TP7_OLED_STATUS_LINE_HEIGHT_SP.sp,
+                        letterSpacing = PostcardBackTp7TypographyContract.TP7_OLED_STATUS_LETTER_SPACING_SP.sp,
                         fontFamily = LifeFonts.TechMono,
                         fontWeight = FontWeight.Bold,
+                        style = TextStyle(
+                            fontFeatureSettings = PostcardBackTp7TypographyContract.TABULAR_NUMERALS_FEATURE,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                        maxLines = PostcardBackTp7TypographyContract.SINGLE_LINE_MAX_LINES,
+                        softWrap = PostcardBackTp7TypographyContract.SINGLE_LINE_SOFT_WRAP,
+                        overflow = PostcardBackTp7TypographyContract.SINGLE_LINE_OVERFLOW,
                     )
                 }
                 Text(
                     text = formatTp7Time(if (isRecording || isPlaying) elapsedMs else totalDurationMs),
-                    color = Color(0xFF2B2620),
-                    fontSize = 10.sp,
+                    color = Color(PostcardBackTp7TypographyContract.TP7_OLED_TIMECODE_INK_ARGB),
+                    fontSize = PostcardBackTp7TypographyContract.TP7_OLED_TIMECODE_FONT_SIZE_SP.sp,
+                    lineHeight = PostcardBackTp7TypographyContract.TP7_OLED_TIMECODE_LINE_HEIGHT_SP.sp,
+                    letterSpacing = PostcardBackTp7TypographyContract.TP7_OLED_TIMECODE_LETTER_SPACING_SP.sp,
                     fontFamily = LifeFonts.TechMono,
                     fontWeight = FontWeight.SemiBold,
+                    style = TextStyle(
+                        fontFeatureSettings = PostcardBackTp7TypographyContract.TABULAR_NUMERALS_FEATURE,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    maxLines = PostcardBackTp7TypographyContract.SINGLE_LINE_MAX_LINES,
+                    softWrap = PostcardBackTp7TypographyContract.SINGLE_LINE_SOFT_WRAP,
+                    overflow = PostcardBackTp7TypographyContract.SINGLE_LINE_OVERFLOW,
                 )
             }
 
@@ -1648,8 +1743,12 @@ internal fun PostcardRackVintageBackCard(
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = 0.4.sp,
                             style = TextStyle(
+                                fontFeatureSettings = PostcardBackTp7TypographyContract.TABULAR_NUMERALS_FEATURE,
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                             ),
+                            maxLines = PostcardBackTp7TypographyContract.SINGLE_LINE_MAX_LINES,
+                            softWrap = PostcardBackTp7TypographyContract.SINGLE_LINE_SOFT_WRAP,
+                            overflow = PostcardBackTp7TypographyContract.SINGLE_LINE_OVERFLOW,
                         )
                         Text(
                             text = postmarkDate.take(6),
@@ -1660,6 +1759,9 @@ internal fun PostcardRackVintageBackCard(
                                 fontFeatureSettings = PostcardBackTypographyParitySpec.TABULAR_NUMERALS_FEATURE,
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                             ),
+                            maxLines = PostcardBackTp7TypographyContract.SINGLE_LINE_MAX_LINES,
+                            softWrap = PostcardBackTp7TypographyContract.SINGLE_LINE_SOFT_WRAP,
+                            overflow = PostcardBackTp7TypographyContract.SINGLE_LINE_OVERFLOW,
                         )
                     }
                 }
@@ -1787,6 +1889,9 @@ internal fun PostcardRackVintageBackCard(
                             style = TextStyle(
                                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                             ),
+                            maxLines = PostcardBackTp7TypographyContract.SINGLE_LINE_MAX_LINES,
+                            softWrap = PostcardBackTp7TypographyContract.SINGLE_LINE_SOFT_WRAP,
+                            overflow = PostcardBackTp7TypographyContract.SINGLE_LINE_OVERFLOW,
                             modifier = Modifier
                                 .semantics { contentDescription = "翻回照片正面" }
                                 .clickable(
@@ -3231,6 +3336,223 @@ internal object PostcardBackStockAndReRecordKeySpec {
         return (RERECORD_RECESS_SHADOW_MAX_ALPHA * pressFraction.coerceIn(0f, 1f))
             .coerceIn(0f, RERECORD_RECESS_SHADOW_MAX_ALPHA)
     }
+}
+
+/**
+ * Round 95 等宽铭牌与实时时间码字型规范快照（纯 Kotlin 不可变数据，供 JVM 单测与排版审计使用）。
+ */
+internal data class PostcardBackTp7TextSpec(
+    val id: String,
+    val fontSizeSp: Float,
+    val lineHeightSp: Float,
+    val letterSpacingSp: Float,
+    val fontFeatureSettings: String,
+    val includeFontPadding: Boolean,
+    val maxLines: Int,
+    val softWrap: Boolean,
+    val overflow: TextOverflow,
+    val foregroundArgb: Int,
+    val referenceSurfaceArgb: Int,
+)
+
+/**
+ * Round 95 明信片背面信笺与 TP-7 留声卡座排版光学基线契约（纯 Kotlin，100% JVM 可单测）：
+ * 1. 统一锁定 `fontFeatureSettings = "tnum"`、`PlatformTextStyle(includeFontPadding = false)`、
+ *    单行省略策略（`maxLines = 1`、`softWrap = false`、`overflow = TextOverflow.Ellipsis`）；
+ * 2. 保证 TP-7 OLED 状态铭牌/时间码、迷你留声胶囊、信笺抬头/保存态/暗印在各自纸面/金属基底上
+ *    均满足 WCAG 2.1 AA 对比度（`>= 4.5:1`）；
+ * 3. 定义 360dp@1.35× 窄屏大字号下状态标与时间码、抬头与保存态之间的防撞间距常量。
+ */
+internal object PostcardBackTp7TypographyContract {
+    const val TABULAR_NUMERALS_FEATURE: String = "tnum"
+    const val INCLUDE_FONT_PADDING: Boolean = false
+    const val SINGLE_LINE_MAX_LINES: Int = 1
+    const val SINGLE_LINE_SOFT_WRAP: Boolean = false
+    val SINGLE_LINE_OVERFLOW: TextOverflow = TextOverflow.Ellipsis
+    const val MIN_WCAG_AA_CONTRAST_RATIO: Double = ContrastTypographyContract.WCAG_AA_NORMAL_TEXT_MIN
+
+    // 窄屏防撞间距（dp）
+    const val TP7_OLED_ROW_COLLISION_GAP_DP: Float = 4f
+    const val HEADER_COLLISION_GAP_DP: Float = 8f
+    const val CAPSULE_COLLISION_GAP_DP: Float = 6f
+
+    // 参考表面基底色（用于 WCAG AA 静态与单测数学验证）
+    const val TP7_OLED_SURFACE_ARGB: Int = 0xFFECE6DC.toInt()
+    const val CAPSULE_SURFACE_ARGB: Int = 0xFFEBE3D6.toInt()
+    const val TP7_BADGE_SURFACE_ARGB: Int = 0xFFE4DACB.toInt()
+    const val LETTER_PAPER_SURFACE_ARGB: Int = 0xFFF5EFE4.toInt()
+
+    // TP-7 OLED 状态铭牌与实时时间码
+    const val TP7_OLED_STATUS_INK_ARGB: Int = 0xFF5A5147.toInt()
+    const val TP7_OLED_STATUS_FONT_SIZE_SP: Float = 8f
+    const val TP7_OLED_STATUS_LINE_HEIGHT_SP: Float = 10f
+    const val TP7_OLED_STATUS_LETTER_SPACING_SP: Float = 0.6f
+
+    const val TP7_OLED_TIMECODE_INK_ARGB: Int = 0xFF2B2620.toInt()
+    const val TP7_OLED_TIMECODE_FONT_SIZE_SP: Float = 10f
+    const val TP7_OLED_TIMECODE_LINE_HEIGHT_SP: Float = 12f
+    const val TP7_OLED_TIMECODE_LETTER_SPACING_SP: Float = 0.4f
+
+    // 迷你留声胶囊实时状态/时间码与 TP-7 铭牌
+    const val CAPSULE_RECORDING_INK_ARGB: Int = 0xFFB5301E.toInt()
+    const val CAPSULE_IDLE_INK_ARGB: Int = 0xFF453F37.toInt()
+    const val CAPSULE_STATUS_FONT_SIZE_SP: Float = 11f
+    const val CAPSULE_STATUS_LINE_HEIGHT_SP: Float = 14f
+
+    const val TP7_BADGE_INK_ARGB: Int = 0xFF5A5247.toInt()
+    const val TP7_BADGE_FONT_SIZE_SP: Float = 9.5f
+    const val TP7_BADGE_LINE_HEIGHT_SP: Float = 11f
+
+    // 信笺顶部抬头、保存态与右下暗印
+    const val LETTER_EYEBROW_INK_ARGB: Int = 0xFF6B6256.toInt()
+    const val LETTER_EYEBROW_FONT_SIZE_SP: Float = 9.5f
+    const val LETTER_EYEBROW_LETTER_SPACING_EM: Float = 0.12f
+
+    const val LETTER_SAVING_INK_ARGB: Int = 0xFF8A6218.toInt()
+    const val LETTER_SAVING_FONT_SIZE_SP: Float = 10f
+    const val LETTER_HEADER_LINE_HEIGHT_SP: Float = 12f
+
+    const val LETTER_IMPRINT_INK_ARGB: Int = 0xFF6E6559.toInt()
+    const val LETTER_IMPRINT_FONT_SIZE_SP: Float = 9.5f
+    const val LETTER_IMPRINT_LINE_HEIGHT_SP: Float = 11.5f
+    const val LETTER_IMPRINT_LETTER_SPACING_EM: Float = 0.06f
+
+    fun tp7OledStatusSpec(): PostcardBackTp7TextSpec = PostcardBackTp7TextSpec(
+        id = "tp7_oled_status",
+        fontSizeSp = TP7_OLED_STATUS_FONT_SIZE_SP,
+        lineHeightSp = TP7_OLED_STATUS_LINE_HEIGHT_SP,
+        letterSpacingSp = TP7_OLED_STATUS_LETTER_SPACING_SP,
+        fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+        includeFontPadding = INCLUDE_FONT_PADDING,
+        maxLines = SINGLE_LINE_MAX_LINES,
+        softWrap = SINGLE_LINE_SOFT_WRAP,
+        overflow = SINGLE_LINE_OVERFLOW,
+        foregroundArgb = TP7_OLED_STATUS_INK_ARGB,
+        referenceSurfaceArgb = TP7_OLED_SURFACE_ARGB,
+    )
+
+    fun tp7OledTimecodeSpec(): PostcardBackTp7TextSpec = PostcardBackTp7TextSpec(
+        id = "tp7_oled_timecode",
+        fontSizeSp = TP7_OLED_TIMECODE_FONT_SIZE_SP,
+        lineHeightSp = TP7_OLED_TIMECODE_LINE_HEIGHT_SP,
+        letterSpacingSp = TP7_OLED_TIMECODE_LETTER_SPACING_SP,
+        fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+        includeFontPadding = INCLUDE_FONT_PADDING,
+        maxLines = SINGLE_LINE_MAX_LINES,
+        softWrap = SINGLE_LINE_SOFT_WRAP,
+        overflow = SINGLE_LINE_OVERFLOW,
+        foregroundArgb = TP7_OLED_TIMECODE_INK_ARGB,
+        referenceSurfaceArgb = TP7_OLED_SURFACE_ARGB,
+    )
+
+    fun capsuleRecordingStatusSpec(): PostcardBackTp7TextSpec = PostcardBackTp7TextSpec(
+        id = "capsule_recording_status",
+        fontSizeSp = CAPSULE_STATUS_FONT_SIZE_SP,
+        lineHeightSp = CAPSULE_STATUS_LINE_HEIGHT_SP,
+        letterSpacingSp = 0f,
+        fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+        includeFontPadding = INCLUDE_FONT_PADDING,
+        maxLines = SINGLE_LINE_MAX_LINES,
+        softWrap = SINGLE_LINE_SOFT_WRAP,
+        overflow = SINGLE_LINE_OVERFLOW,
+        foregroundArgb = CAPSULE_RECORDING_INK_ARGB,
+        referenceSurfaceArgb = CAPSULE_SURFACE_ARGB,
+    )
+
+    fun capsuleIdleStatusSpec(): PostcardBackTp7TextSpec = PostcardBackTp7TextSpec(
+        id = "capsule_idle_status",
+        fontSizeSp = CAPSULE_STATUS_FONT_SIZE_SP,
+        lineHeightSp = CAPSULE_STATUS_LINE_HEIGHT_SP,
+        letterSpacingSp = 0f,
+        fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+        includeFontPadding = INCLUDE_FONT_PADDING,
+        maxLines = SINGLE_LINE_MAX_LINES,
+        softWrap = SINGLE_LINE_SOFT_WRAP,
+        overflow = SINGLE_LINE_OVERFLOW,
+        foregroundArgb = CAPSULE_IDLE_INK_ARGB,
+        referenceSurfaceArgb = CAPSULE_SURFACE_ARGB,
+    )
+
+    fun tp7BadgeSpec(): PostcardBackTp7TextSpec = PostcardBackTp7TextSpec(
+        id = "tp7_badge",
+        fontSizeSp = TP7_BADGE_FONT_SIZE_SP,
+        lineHeightSp = TP7_BADGE_LINE_HEIGHT_SP,
+        letterSpacingSp = 0f,
+        fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+        includeFontPadding = INCLUDE_FONT_PADDING,
+        maxLines = SINGLE_LINE_MAX_LINES,
+        softWrap = SINGLE_LINE_SOFT_WRAP,
+        overflow = SINGLE_LINE_OVERFLOW,
+        foregroundArgb = TP7_BADGE_INK_ARGB,
+        referenceSurfaceArgb = TP7_BADGE_SURFACE_ARGB,
+    )
+
+    fun letterEyebrowSpec(): PostcardBackTp7TextSpec = PostcardBackTp7TextSpec(
+        id = "letter_eyebrow",
+        fontSizeSp = LETTER_EYEBROW_FONT_SIZE_SP,
+        lineHeightSp = LETTER_HEADER_LINE_HEIGHT_SP,
+        letterSpacingSp = LETTER_EYEBROW_FONT_SIZE_SP * LETTER_EYEBROW_LETTER_SPACING_EM,
+        fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+        includeFontPadding = INCLUDE_FONT_PADDING,
+        maxLines = SINGLE_LINE_MAX_LINES,
+        softWrap = SINGLE_LINE_SOFT_WRAP,
+        overflow = SINGLE_LINE_OVERFLOW,
+        foregroundArgb = LETTER_EYEBROW_INK_ARGB,
+        referenceSurfaceArgb = LETTER_PAPER_SURFACE_ARGB,
+    )
+
+    fun letterSavingSpec(): PostcardBackTp7TextSpec = PostcardBackTp7TextSpec(
+        id = "letter_saving",
+        fontSizeSp = LETTER_SAVING_FONT_SIZE_SP,
+        lineHeightSp = LETTER_HEADER_LINE_HEIGHT_SP,
+        letterSpacingSp = 0f,
+        fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+        includeFontPadding = INCLUDE_FONT_PADDING,
+        maxLines = SINGLE_LINE_MAX_LINES,
+        softWrap = SINGLE_LINE_SOFT_WRAP,
+        overflow = SINGLE_LINE_OVERFLOW,
+        foregroundArgb = LETTER_SAVING_INK_ARGB,
+        referenceSurfaceArgb = LETTER_PAPER_SURFACE_ARGB,
+    )
+
+    fun letterImprintSpec(): PostcardBackTp7TextSpec = PostcardBackTp7TextSpec(
+        id = "letter_imprint",
+        fontSizeSp = LETTER_IMPRINT_FONT_SIZE_SP,
+        lineHeightSp = LETTER_IMPRINT_LINE_HEIGHT_SP,
+        letterSpacingSp = LETTER_IMPRINT_FONT_SIZE_SP * LETTER_IMPRINT_LETTER_SPACING_EM,
+        fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+        includeFontPadding = INCLUDE_FONT_PADDING,
+        maxLines = SINGLE_LINE_MAX_LINES,
+        softWrap = SINGLE_LINE_SOFT_WRAP,
+        overflow = SINGLE_LINE_OVERFLOW,
+        foregroundArgb = LETTER_IMPRINT_INK_ARGB,
+        referenceSurfaceArgb = LETTER_PAPER_SURFACE_ARGB,
+    )
+
+    fun allSpecs(): List<PostcardBackTp7TextSpec> = listOf(
+        tp7OledStatusSpec(),
+        tp7OledTimecodeSpec(),
+        capsuleRecordingStatusSpec(),
+        capsuleIdleStatusSpec(),
+        tp7BadgeSpec(),
+        letterEyebrowSpec(),
+        letterSavingSpec(),
+        letterImprintSpec(),
+    )
+
+    fun computeContrastRatio(spec: PostcardBackTp7TextSpec): Double =
+        ContrastTypographyContract.computeContrastRatio(
+            foregroundArgb = spec.foregroundArgb,
+            backgroundArgb = spec.referenceSurfaceArgb,
+        )
+
+    fun meetsWcagAa(spec: PostcardBackTp7TextSpec): Boolean =
+        computeContrastRatio(spec) >= MIN_WCAG_AA_CONTRAST_RATIO
+
+    fun monoTabularTextStyle(): TextStyle = TextStyle(
+        fontFeatureSettings = TABULAR_NUMERALS_FEATURE,
+        platformStyle = PlatformTextStyle(includeFontPadding = INCLUDE_FONT_PADDING),
+    )
 }
 
 /**
