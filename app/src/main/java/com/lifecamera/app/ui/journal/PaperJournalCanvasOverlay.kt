@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
@@ -104,6 +105,123 @@ private val ObsidianBevelBottomShadow = Color(0xFF000000).copy(alpha = 0.45f)
 private val ObsidianMicroBevelBrush = Brush.verticalGradient(
     colors = listOf(ObsidianBevelTopHighlight, ObsidianBevelBottomShadow),
 )
+
+/**
+ * Round 82 手账画布实体贴纸（火漆印章 / 和纸胶带 / 卡纸相角贴）与暖棉纸文字便签工业材质契约
+ * （纯 Kotlin 常量与安全数学辅助函数，零 Android 运行时依赖）：
+ * - 火漆印章 `WAX_SEAL`：落纸接触底影、融蜡圆顶偏左上受光径向渐变、压印凹环双倒角与星纹压印底边；
+ * - 和纸胶带 `WASHI_TAPE_WARM`：极轻贴合底影、顶亮底主色垂直受光渐变、克制半透纤维斜纹与微亮上沿；
+ * - 卡纸相角贴 `POLAROID_CORNER`：斜边折痕接触影、左上至斜边对角受光微渐变与 0.6.dp 纸缘受光高光；
+ * - 浅棉纸文字便签与删除微钮：0.6.dp 顶亮底暗棉纸微倒角、1.0.dp 暖褐接触微影及 0.8.dp 删除微钮暖褐底影。
+ */
+object PaperStickerAndNoteMaterialSpec {
+    // 共用暖褐接触投影基色
+    const val CONTACT_SHADOW_COLOR_ARGB: Long = 0xFF2B1C0EL
+
+    // 1. 火漆印章 WAX_SEAL 融蜡立体浮雕
+    const val WAX_SEAL_SHADOW_OFFSET_Y_FRACTION: Float = 0.06f
+    const val WAX_SEAL_SHADOW_ALPHA: Float = 0.24f
+    const val WAX_SEAL_HIGHLIGHT_OFFSET_X_FRACTION: Float = -0.22f
+    const val WAX_SEAL_HIGHLIGHT_OFFSET_Y_FRACTION: Float = -0.24f
+    const val WAX_SEAL_HIGHLIGHT_TARGET_ARGB: Long = 0xFFFFFFFFL
+    const val WAX_SEAL_HIGHLIGHT_BLEND_WEIGHT: Float = 0.18f
+    const val WAX_SEAL_EDGE_DARKEN_TARGET_ARGB: Long = 0xFF2B1C0EL
+    const val WAX_SEAL_EDGE_DARKEN_BLEND_WEIGHT: Float = 0.26f
+    const val WAX_SEAL_BODY_ALPHA: Float = 0.95f
+    const val WAX_SEAL_RECESSED_SHADOW_ARGB: Long = 0xFF2B1C0EL
+    const val WAX_SEAL_RECESSED_SHADOW_ALPHA: Float = 0.30f
+    const val WAX_SEAL_LOWER_LIP_HIGHLIGHT_ARGB: Long = 0xFFFFFDF8L
+    const val WAX_SEAL_LOWER_LIP_HIGHLIGHT_ALPHA: Float = 0.30f
+    const val WAX_SEAL_STAR_SHADOW_ARGB: Long = 0xFF2B1C0EL
+    const val WAX_SEAL_STAR_SHADOW_ALPHA: Float = 0.26f
+    const val WAX_SEAL_STAR_SHADOW_OFFSET_Y_FRACTION: Float = 0.03f
+    const val WAX_SEAL_STAR_HIGHLIGHT_ARGB: Long = 0xFFFFFDF8L
+    const val WAX_SEAL_STAR_HIGHLIGHT_ALPHA: Float = 0.84f
+
+    // 2. 和纸胶带 WASHI_TAPE_WARM 半透贴纸质感
+    const val WASHI_TAPE_SHADOW_OFFSET_Y_FRACTION: Float = 0.045f
+    const val WASHI_TAPE_SHADOW_ALPHA: Float = 0.14f
+    const val WASHI_TAPE_TOP_HIGHLIGHT_ARGB: Long = 0xFFFFFDF8L
+    const val WASHI_TAPE_TOP_HIGHLIGHT_BLEND_WEIGHT: Float = 0.12f
+    const val WASHI_TAPE_BODY_ALPHA: Float = 0.80f
+    const val WASHI_TAPE_FIBER_STRIPE_ARGB: Long = 0xFFFFFDF8L
+    const val WASHI_TAPE_FIBER_STRIPE_ALPHA: Float = 0.20f
+    const val WASHI_TAPE_TOP_RIM_HIGHLIGHT_ALPHA: Float = 0.36f
+    const val WASHI_TAPE_OUTLINE_SHADOW_ALPHA: Float = 0.14f
+
+    // 3. 卡纸相角贴 POLAROID_CORNER 立体卡纸插角
+    const val POLAROID_CORNER_CREASE_SHADOW_ARGB: Long = 0xFF2B1C0EL
+    const val POLAROID_CORNER_CREASE_SHADOW_ALPHA: Float = 0.26f
+    const val POLAROID_CORNER_CREASE_SHADOW_OFFSET_FRACTION: Float = 0.04f
+    const val POLAROID_CORNER_TOP_LIGHT_ARGB: Long = 0xFFFFFDF8L
+    const val POLAROID_CORNER_TOP_LIGHT_BLEND_WEIGHT: Float = 0.10f
+    const val POLAROID_CORNER_EDGE_DARKEN_ARGB: Long = 0xFF2B1C0EL
+    const val POLAROID_CORNER_EDGE_DARKEN_BLEND_WEIGHT: Float = 0.14f
+    const val POLAROID_CORNER_BODY_ALPHA: Float = 0.92f
+    const val POLAROID_CORNER_EDGE_HIGHLIGHT_WIDTH_DP: Float = 0.6f
+    const val POLAROID_CORNER_EDGE_HIGHLIGHT_ARGB: Long = 0xFFFFFDF8L
+    const val POLAROID_CORNER_EDGE_HIGHLIGHT_ALPHA: Float = 0.36f
+
+    // 4. 暖棉纸文字便签条（isDarkInk == true）& 删除微钮落纸闭环
+    const val COTTON_NOTE_BEVEL_WIDTH_DP: Float = 0.6f
+    const val COTTON_NOTE_BEVEL_TOP_ARGB: Long = 0xFFFFFFFFL
+    const val COTTON_NOTE_BEVEL_TOP_ALPHA: Float = 0.65f
+    const val COTTON_NOTE_BEVEL_BOTTOM_ARGB: Long = 0xFF8C7863L
+    const val COTTON_NOTE_BEVEL_BOTTOM_ALPHA: Float = 0.28f
+    const val COTTON_NOTE_CONTACT_SHADOW_HEIGHT_DP: Float = 1.0f
+    const val COTTON_NOTE_CONTACT_SHADOW_ARGB: Long = 0xFF2B1C0EL
+    const val COTTON_NOTE_CONTACT_SHADOW_ALPHA: Float = 0.18f
+
+    const val DELETE_MICRO_BUTTON_SHADOW_OFFSET_Y_DP: Float = 0.8f
+    const val DELETE_MICRO_BUTTON_SHADOW_ARGB: Long = 0xFF2B1C0EL
+    const val DELETE_MICRO_BUTTON_SHADOW_ALPHA: Float = 0.34f
+
+    /** 将混合权重安全钳位至 [0f, 1f]，防御 NaN / ±Infinity / 负值与超上限。 */
+    fun clampFraction(value: Float): Float = when {
+        value.isNaN() -> 0f
+        value <= 0f -> 0f
+        value >= 1f -> 1f
+        else -> value
+    }
+
+    /**
+     * 纯 Kotlin ARGB 通道线性混合：保留 [baseArgb] 的 Alpha 通道，将 RGB 按 [weight]（安全钳位至 0f..1f）向 [targetArgb] 混合。
+     */
+    fun blendArgb(baseArgb: Long, targetArgb: Long, weight: Float): Long {
+        val t = clampFraction(weight)
+        val invT = 1f - t
+        val baseA = (baseArgb ushr 24) and 0xFFL
+        val baseR = ((baseArgb ushr 16) and 0xFFL).toFloat()
+        val baseG = ((baseArgb ushr 8) and 0xFFL).toFloat()
+        val baseB = (baseArgb and 0xFFL).toFloat()
+
+        val targetR = ((targetArgb ushr 16) and 0xFFL).toFloat()
+        val targetG = ((targetArgb ushr 8) and 0xFFL).toFloat()
+        val targetB = (targetArgb and 0xFFL).toFloat()
+
+        val outR = (baseR * invT + targetR * t).roundToInt().coerceIn(0, 255).toLong()
+        val outG = (baseG * invT + targetG * t).roundToInt().coerceIn(0, 255).toLong()
+        val outB = (baseB * invT + targetB * t).roundToInt().coerceIn(0, 255).toLong()
+        return (baseA shl 24) or (outR shl 16) or (outG shl 8) or outB
+    }
+
+    /** 计算安全像素偏移量；非有限值或负尺寸自动归零，杜绝 NaN 与越界。 */
+    fun computeOffsetPx(dimensionPx: Float, ratio: Float): Float {
+        if (!dimensionPx.isFinite() || !ratio.isFinite() || dimensionPx <= 0f) return 0f
+        return dimensionPx * ratio
+    }
+
+    /** 计算火漆印章融蜡圆顶偏左上受光圆心 `(cx - 0.22r, cy - 0.24r)`，非有限输入安全退化。 */
+    fun computeWaxSealHighlightCenter(cx: Float, cy: Float, radius: Float): Pair<Float, Float> {
+        val safeCx = if (cx.isFinite()) cx else 0f
+        val safeCy = if (cy.isFinite()) cy else 0f
+        val safeR = if (radius.isFinite() && radius > 0f) radius else 0f
+        return Pair(
+            safeCx + safeR * WAX_SEAL_HIGHLIGHT_OFFSET_X_FRACTION,
+            safeCy + safeR * WAX_SEAL_HIGHLIGHT_OFFSET_Y_FRACTION,
+        )
+    }
+}
 
 /** 仅用于同包单测观测 Rewind 指示器组合次数的零开销内部探针；生产环境恒为 null。 */
 internal var paperRewindIndicatorRecompProbe: (() -> Unit)? = null
@@ -1033,6 +1151,56 @@ private fun TextNoteCanvasLayerItem(
         Box(
             modifier = Modifier
                 .widthIn(min = 48.dp, max = maxWidthDp)
+                .then(
+                    if (isDarkInk) {
+                        Modifier.drawWithCache {
+                            val cornerRadiusPx = 8.dp.toPx()
+                            val shadowOffsetYPx = PaperStickerAndNoteMaterialSpec.COTTON_NOTE_CONTACT_SHADOW_HEIGHT_DP.dp.toPx()
+                            val shadowColor = Color(PaperStickerAndNoteMaterialSpec.COTTON_NOTE_CONTACT_SHADOW_ARGB)
+                                .copy(alpha = PaperStickerAndNoteMaterialSpec.COTTON_NOTE_CONTACT_SHADOW_ALPHA)
+                            val bevelStrokeWidthPx = PaperStickerAndNoteMaterialSpec.COTTON_NOTE_BEVEL_WIDTH_DP.dp.toPx()
+                            val bevelInsetPx = if (isSelected) {
+                                0.5.dp.toPx() + bevelStrokeWidthPx * 0.5f
+                            } else {
+                                bevelStrokeWidthPx * 0.5f
+                            }
+                            val bevelStroke = Stroke(width = bevelStrokeWidthPx)
+                            val bevelBrush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(PaperStickerAndNoteMaterialSpec.COTTON_NOTE_BEVEL_TOP_ARGB)
+                                        .copy(alpha = PaperStickerAndNoteMaterialSpec.COTTON_NOTE_BEVEL_TOP_ALPHA),
+                                    Color(PaperStickerAndNoteMaterialSpec.COTTON_NOTE_BEVEL_BOTTOM_ARGB)
+                                        .copy(alpha = PaperStickerAndNoteMaterialSpec.COTTON_NOTE_BEVEL_BOTTOM_ALPHA),
+                                ),
+                                startY = 0f,
+                                endY = size.height.coerceAtLeast(1f),
+                            )
+                            val bevelSize = Size(
+                                width = (size.width - bevelInsetPx * 2f).coerceAtLeast(1f),
+                                height = (size.height - bevelInsetPx * 2f).coerceAtLeast(1f),
+                            )
+                            val bevelCorner = (cornerRadiusPx - bevelInsetPx).coerceAtLeast(1f)
+                            onDrawWithContent {
+                                drawRoundRect(
+                                    color = shadowColor,
+                                    topLeft = Offset(0f, shadowOffsetYPx),
+                                    size = size,
+                                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                                )
+                                drawContent()
+                                drawRoundRect(
+                                    brush = bevelBrush,
+                                    topLeft = Offset(bevelInsetPx, bevelInsetPx),
+                                    size = bevelSize,
+                                    cornerRadius = CornerRadius(bevelCorner, bevelCorner),
+                                    style = bevelStroke,
+                                )
+                            }
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
                 .clip(noteShape)
                 .background(pillColor)
                 .then(
@@ -1109,6 +1277,20 @@ private fun LayerDeleteMicroButton(
         Box(
             modifier = Modifier
                 .size(22.dp)
+                .drawWithCache {
+                    val shadowOffsetYPx = PaperStickerAndNoteMaterialSpec.DELETE_MICRO_BUTTON_SHADOW_OFFSET_Y_DP.dp.toPx()
+                    val shadowRadius = size.minDimension * 0.5f
+                    val shadowCenter = Offset(size.width * 0.5f, size.height * 0.5f + shadowOffsetYPx)
+                    val shadowColor = Color(PaperStickerAndNoteMaterialSpec.DELETE_MICRO_BUTTON_SHADOW_ARGB)
+                        .copy(alpha = PaperStickerAndNoteMaterialSpec.DELETE_MICRO_BUTTON_SHADOW_ALPHA)
+                    onDrawBehind {
+                        drawCircle(
+                            color = shadowColor,
+                            radius = shadowRadius,
+                            center = shadowCenter,
+                        )
+                    }
+                }
                 .clip(CircleShape)
                 .background(DeleteMicroBadgeBg)
                 .border(
@@ -1171,21 +1353,64 @@ private fun StickerVectorCanvas(
                         }
                         close()
                     }
-                    drawPath(path = tapePath, color = baseColor.copy(alpha = 0.78f))
+                    // 1. 沿锯齿轮廓向下偏移 h * 0.045f 的极轻贴合底影
+                    val shadowOffsetY = PaperStickerAndNoteMaterialSpec.computeOffsetPx(
+                        h,
+                        PaperStickerAndNoteMaterialSpec.WASHI_TAPE_SHADOW_OFFSET_Y_FRACTION,
+                    )
+                    withTransform({ translate(top = shadowOffsetY) }) {
+                        drawPath(
+                            path = tapePath,
+                            color = Color(PaperStickerAndNoteMaterialSpec.CONTACT_SHADOW_COLOR_ARGB)
+                                .copy(alpha = PaperStickerAndNoteMaterialSpec.WASHI_TAPE_SHADOW_ALPHA),
+                        )
+                    }
+                    // 2. 轻微垂直受光渐变主体（顶沿混 #FFFDF8 @ 0.12f → 底沿主色）
+                    val topTapeColor = Color(
+                        PaperStickerAndNoteMaterialSpec.blendArgb(
+                            baseArgb = sticker.colorArgb,
+                            targetArgb = PaperStickerAndNoteMaterialSpec.WASHI_TAPE_TOP_HIGHLIGHT_ARGB,
+                            weight = PaperStickerAndNoteMaterialSpec.WASHI_TAPE_TOP_HIGHLIGHT_BLEND_WEIGHT,
+                        ),
+                    ).copy(alpha = PaperStickerAndNoteMaterialSpec.WASHI_TAPE_BODY_ALPHA)
+                    val bottomTapeColor = baseColor.copy(alpha = PaperStickerAndNoteMaterialSpec.WASHI_TAPE_BODY_ALPHA)
+                    drawPath(
+                        path = tapePath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(topTapeColor, bottomTapeColor),
+                            startY = 0f,
+                            endY = h.coerceAtLeast(1f),
+                        ),
+                    )
+                    // 3. 克制半透纤维斜纹
+                    val fiberColor = Color(PaperStickerAndNoteMaterialSpec.WASHI_TAPE_FIBER_STRIPE_ARGB)
+                        .copy(alpha = PaperStickerAndNoteMaterialSpec.WASHI_TAPE_FIBER_STRIPE_ALPHA)
                     var x = h * 0.35f
                     while (x < w - h * 0.15f) {
                         drawLine(
-                            color = Color.White.copy(alpha = 0.24f),
+                            color = fiberColor,
                             start = Offset(x, h * 0.08f),
                             end = Offset(x - h * 0.35f, h * 0.92f),
-                            strokeWidth = (h * 0.035f).coerceAtLeast(1f),
+                            strokeWidth = (h * 0.032f).coerceAtLeast(1f),
+                            cap = StrokeCap.Round,
                         )
                         x += h * 0.42f
                     }
+                    // 4. 微亮上沿与暖褐微边
+                    val rimWidth = (h * 0.026f).coerceAtLeast(1f)
+                    drawLine(
+                        color = Color(PaperStickerAndNoteMaterialSpec.WASHI_TAPE_TOP_HIGHLIGHT_ARGB)
+                            .copy(alpha = PaperStickerAndNoteMaterialSpec.WASHI_TAPE_TOP_RIM_HIGHLIGHT_ALPHA),
+                        start = Offset(jagW, rimWidth * 0.5f),
+                        end = Offset(w - jagW, rimWidth * 0.5f),
+                        strokeWidth = rimWidth,
+                        cap = StrokeCap.Round,
+                    )
                     drawPath(
                         path = tapePath,
-                        color = Color.Black.copy(alpha = 0.14f),
-                        style = Stroke(width = (h * 0.028f).coerceAtLeast(1f)),
+                        color = Color(PaperStickerAndNoteMaterialSpec.CONTACT_SHADOW_COLOR_ARGB)
+                            .copy(alpha = PaperStickerAndNoteMaterialSpec.WASHI_TAPE_OUTLINE_SHADOW_ALPHA),
+                        style = Stroke(width = rimWidth),
                     )
                 }
 
@@ -1227,19 +1452,81 @@ private fun StickerVectorCanvas(
                         if (i == 0) sealPath.moveTo(px, py) else sealPath.lineTo(px, py)
                     }
                     sealPath.close()
-                    drawPath(path = sealPath, color = baseColor.copy(alpha = 0.94f))
+                    // 1. 落纸接触底影：沿蜡体轮廓向下偏移 r * 0.06f
+                    val shadowOffsetY = PaperStickerAndNoteMaterialSpec.computeOffsetPx(
+                        r,
+                        PaperStickerAndNoteMaterialSpec.WAX_SEAL_SHADOW_OFFSET_Y_FRACTION,
+                    )
+                    withTransform({ translate(top = shadowOffsetY) }) {
+                        drawPath(
+                            path = sealPath,
+                            color = Color(PaperStickerAndNoteMaterialSpec.CONTACT_SHADOW_COLOR_ARGB)
+                                .copy(alpha = PaperStickerAndNoteMaterialSpec.WAX_SEAL_SHADOW_ALPHA),
+                        )
+                    }
+                    // 2. 融蜡圆顶受光渐变：偏左上圆心 (-0.22r, -0.24r) 径向渐变
+                    val (hlX, hlY) = PaperStickerAndNoteMaterialSpec.computeWaxSealHighlightCenter(cx, cy, r)
+                    val highlightColor = Color(
+                        PaperStickerAndNoteMaterialSpec.blendArgb(
+                            baseArgb = sticker.colorArgb,
+                            targetArgb = PaperStickerAndNoteMaterialSpec.WAX_SEAL_HIGHLIGHT_TARGET_ARGB,
+                            weight = PaperStickerAndNoteMaterialSpec.WAX_SEAL_HIGHLIGHT_BLEND_WEIGHT,
+                        ),
+                    ).copy(alpha = PaperStickerAndNoteMaterialSpec.WAX_SEAL_BODY_ALPHA)
+                    val midWaxColor = baseColor.copy(alpha = PaperStickerAndNoteMaterialSpec.WAX_SEAL_BODY_ALPHA)
+                    val edgeDarkColor = Color(
+                        PaperStickerAndNoteMaterialSpec.blendArgb(
+                            baseArgb = sticker.colorArgb,
+                            targetArgb = PaperStickerAndNoteMaterialSpec.WAX_SEAL_EDGE_DARKEN_TARGET_ARGB,
+                            weight = PaperStickerAndNoteMaterialSpec.WAX_SEAL_EDGE_DARKEN_BLEND_WEIGHT,
+                        ),
+                    ).copy(alpha = PaperStickerAndNoteMaterialSpec.WAX_SEAL_BODY_ALPHA)
+                    drawPath(
+                        path = sealPath,
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to highlightColor,
+                                0.56f to midWaxColor,
+                                1.0f to edgeDarkColor,
+                            ),
+                            center = Offset(hlX, hlY),
+                            radius = (r * 1.28f).coerceAtLeast(1f),
+                        ),
+                    )
+                    // 3. 压印凹环双倒角：外压暗 #2B1C0E @ 0.30f + 下唇受光 #FFFDF8 @ 0.30f
+                    val recessedShadowColor = Color(PaperStickerAndNoteMaterialSpec.WAX_SEAL_RECESSED_SHADOW_ARGB)
+                        .copy(alpha = PaperStickerAndNoteMaterialSpec.WAX_SEAL_RECESSED_SHADOW_ALPHA)
+                    val lowerLipHighlightColor = Color(PaperStickerAndNoteMaterialSpec.WAX_SEAL_LOWER_LIP_HIGHLIGHT_ARGB)
+                        .copy(alpha = PaperStickerAndNoteMaterialSpec.WAX_SEAL_LOWER_LIP_HIGHLIGHT_ALPHA)
                     drawCircle(
-                        color = Color.White.copy(alpha = 0.22f),
+                        color = recessedShadowColor,
                         radius = r * 0.72f,
                         center = Offset(cx, cy),
-                        style = Stroke(width = (r * 0.12f).coerceAtLeast(2f)),
+                        style = Stroke(width = (r * 0.085f).coerceAtLeast(1.6f)),
                     )
-                    drawCircle(
-                        color = Color.Black.copy(alpha = 0.26f),
-                        radius = r * 0.64f,
-                        center = Offset(cx, cy),
-                        style = Stroke(width = (r * 0.06f).coerceAtLeast(1.2f)),
+                    val lipRadius = r * 0.64f
+                    val lipStroke = Stroke(width = (r * 0.06f).coerceAtLeast(1.2f), cap = StrokeCap.Round)
+                    val lipTopLeft = Offset(cx - lipRadius, cy - lipRadius)
+                    val lipSize = Size(lipRadius * 2f, lipRadius * 2f)
+                    drawArc(
+                        color = lowerLipHighlightColor,
+                        startAngle = 15f,
+                        sweepAngle = 150f,
+                        useCenter = false,
+                        topLeft = lipTopLeft,
+                        size = lipSize,
+                        style = lipStroke,
                     )
+                    drawArc(
+                        color = recessedShadowColor,
+                        startAngle = 195f,
+                        sweepAngle = 150f,
+                        useCenter = false,
+                        topLeft = lipTopLeft,
+                        size = lipSize,
+                        style = lipStroke,
+                    )
+                    // 4. 中央星纹追加微暗压印底边与暖白浮雕
                     val sr = r * 0.30f
                     val star = Path().apply {
                         moveTo(cx, cy - sr)
@@ -1252,7 +1539,22 @@ private fun StickerVectorCanvas(
                         lineTo(cx - sr * 0.28f, cy - sr * 0.28f)
                         close()
                     }
-                    drawPath(path = star, color = Color.White.copy(alpha = 0.78f))
+                    val starShadowOffsetY = PaperStickerAndNoteMaterialSpec.computeOffsetPx(
+                        r,
+                        PaperStickerAndNoteMaterialSpec.WAX_SEAL_STAR_SHADOW_OFFSET_Y_FRACTION,
+                    )
+                    withTransform({ translate(top = starShadowOffsetY) }) {
+                        drawPath(
+                            path = star,
+                            color = Color(PaperStickerAndNoteMaterialSpec.WAX_SEAL_STAR_SHADOW_ARGB)
+                                .copy(alpha = PaperStickerAndNoteMaterialSpec.WAX_SEAL_STAR_SHADOW_ALPHA),
+                        )
+                    }
+                    drawPath(
+                        path = star,
+                        color = Color(PaperStickerAndNoteMaterialSpec.WAX_SEAL_STAR_HIGHLIGHT_ARGB)
+                            .copy(alpha = PaperStickerAndNoteMaterialSpec.WAX_SEAL_STAR_HIGHLIGHT_ALPHA),
+                    )
                 }
 
                 JournalStickerKind.POLAROID_CORNER -> {
@@ -1262,12 +1564,56 @@ private fun StickerVectorCanvas(
                         lineTo(0f, h)
                         close()
                     }
-                    drawPath(path = corner, color = baseColor.copy(alpha = 0.88f))
+                    val minSide = min(w, h)
+                    // 1. 三角斜边下方 #2B1C0E @ 0.26f 折痕接触影
+                    val creaseOffsetPx = PaperStickerAndNoteMaterialSpec.computeOffsetPx(
+                        minSide,
+                        PaperStickerAndNoteMaterialSpec.POLAROID_CORNER_CREASE_SHADOW_OFFSET_FRACTION,
+                    )
+                    val creaseShadowColor = Color(PaperStickerAndNoteMaterialSpec.POLAROID_CORNER_CREASE_SHADOW_ARGB)
+                        .copy(alpha = PaperStickerAndNoteMaterialSpec.POLAROID_CORNER_CREASE_SHADOW_ALPHA)
+                    withTransform({ translate(left = creaseOffsetPx, top = creaseOffsetPx) }) {
+                        drawPath(path = corner, color = creaseShadowColor)
+                    }
+                    // 2. 左上角→斜边对角受光微渐变（直角顶微亮 0.10f → 斜边插口压暗 0.14f）
+                    val topLightColor = Color(
+                        PaperStickerAndNoteMaterialSpec.blendArgb(
+                            baseArgb = sticker.colorArgb,
+                            targetArgb = PaperStickerAndNoteMaterialSpec.POLAROID_CORNER_TOP_LIGHT_ARGB,
+                            weight = PaperStickerAndNoteMaterialSpec.POLAROID_CORNER_TOP_LIGHT_BLEND_WEIGHT,
+                        ),
+                    ).copy(alpha = PaperStickerAndNoteMaterialSpec.POLAROID_CORNER_BODY_ALPHA)
+                    val slotDarkColor = Color(
+                        PaperStickerAndNoteMaterialSpec.blendArgb(
+                            baseArgb = sticker.colorArgb,
+                            targetArgb = PaperStickerAndNoteMaterialSpec.POLAROID_CORNER_EDGE_DARKEN_ARGB,
+                            weight = PaperStickerAndNoteMaterialSpec.POLAROID_CORNER_EDGE_DARKEN_BLEND_WEIGHT,
+                        ),
+                    ).copy(alpha = PaperStickerAndNoteMaterialSpec.POLAROID_CORNER_BODY_ALPHA)
+                    drawPath(
+                        path = corner,
+                        brush = Brush.linearGradient(
+                            colors = listOf(topLightColor, slotDarkColor),
+                            start = Offset(0f, 0f),
+                            end = Offset(w * 0.55f, h * 0.55f),
+                        ),
+                    )
+                    // 3. 插口折痕暗线与 0.6.dp #FFFDF8 @ 0.36f 纸缘受光高光
                     drawLine(
-                        color = Color.Black.copy(alpha = 0.22f),
+                        color = creaseShadowColor,
                         start = Offset(w * 0.09f, h * 0.78f),
                         end = Offset(w * 0.78f, h * 0.09f),
-                        strokeWidth = (min(w, h) * 0.045f).coerceAtLeast(1.4f),
+                        strokeWidth = (minSide * 0.042f).coerceAtLeast(1.4f),
+                        cap = StrokeCap.Round,
+                    )
+                    val rimHighlightWidthPx = PaperStickerAndNoteMaterialSpec.POLAROID_CORNER_EDGE_HIGHLIGHT_WIDTH_DP.dp.toPx()
+                    drawLine(
+                        color = Color(PaperStickerAndNoteMaterialSpec.POLAROID_CORNER_EDGE_HIGHLIGHT_ARGB)
+                            .copy(alpha = PaperStickerAndNoteMaterialSpec.POLAROID_CORNER_EDGE_HIGHLIGHT_ALPHA),
+                        start = Offset(w * 0.03f, h * 0.97f),
+                        end = Offset(w * 0.97f, h * 0.03f),
+                        strokeWidth = rimHighlightWidthPx,
+                        cap = StrokeCap.Round,
                     )
                 }
 
@@ -1830,6 +2176,52 @@ private fun ReadOnlyTextNoteLayerItem(
                 rotationZ = effectiveRotation
             }
             .widthIn(min = minWidthDp, max = maxWidthDp)
+            .then(
+                if (isDarkInk) {
+                    Modifier.drawWithCache {
+                        val cornerRadiusPx = noteCornerDp.toPx()
+                        val shadowOffsetYPx = (PaperStickerAndNoteMaterialSpec.COTTON_NOTE_CONTACT_SHADOW_HEIGHT_DP * safeScale).dp.toPx()
+                        val shadowColor = Color(PaperStickerAndNoteMaterialSpec.COTTON_NOTE_CONTACT_SHADOW_ARGB)
+                            .copy(alpha = PaperStickerAndNoteMaterialSpec.COTTON_NOTE_CONTACT_SHADOW_ALPHA)
+                        val bevelStrokeWidthPx = PaperStickerAndNoteMaterialSpec.COTTON_NOTE_BEVEL_WIDTH_DP.dp.toPx()
+                        val bevelInsetPx = bevelStrokeWidthPx * 0.5f
+                        val bevelStroke = Stroke(width = bevelStrokeWidthPx)
+                        val bevelBrush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color(PaperStickerAndNoteMaterialSpec.COTTON_NOTE_BEVEL_TOP_ARGB)
+                                    .copy(alpha = PaperStickerAndNoteMaterialSpec.COTTON_NOTE_BEVEL_TOP_ALPHA),
+                                Color(PaperStickerAndNoteMaterialSpec.COTTON_NOTE_BEVEL_BOTTOM_ARGB)
+                                    .copy(alpha = PaperStickerAndNoteMaterialSpec.COTTON_NOTE_BEVEL_BOTTOM_ALPHA),
+                            ),
+                            startY = 0f,
+                            endY = size.height.coerceAtLeast(1f),
+                        )
+                        val bevelSize = Size(
+                            width = (size.width - bevelInsetPx * 2f).coerceAtLeast(1f),
+                            height = (size.height - bevelInsetPx * 2f).coerceAtLeast(1f),
+                        )
+                        val bevelCorner = (cornerRadiusPx - bevelInsetPx).coerceAtLeast(1f)
+                        onDrawWithContent {
+                            drawRoundRect(
+                                color = shadowColor,
+                                topLeft = Offset(0f, shadowOffsetYPx),
+                                size = size,
+                                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                            )
+                            drawContent()
+                            drawRoundRect(
+                                brush = bevelBrush,
+                                topLeft = Offset(bevelInsetPx, bevelInsetPx),
+                                size = bevelSize,
+                                cornerRadius = CornerRadius(bevelCorner, bevelCorner),
+                                style = bevelStroke,
+                            )
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            )
             .clip(readOnlyShape)
             .background(pillColor)
             .then(
