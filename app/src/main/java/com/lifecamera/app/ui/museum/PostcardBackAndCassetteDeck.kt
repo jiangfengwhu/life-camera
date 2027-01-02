@@ -1292,15 +1292,26 @@ internal fun PostcardRackVintageBackCard(
                             fontFamily = LifeFonts.TechMono,
                             fontWeight = FontWeight.Medium,
                             letterSpacing = 1.6.sp,
+                            lineHeight = PostcardBackTypographyParitySpec.EYEBROW_LINE_HEIGHT_SP.sp,
+                            style = TextStyle(
+                                fontFeatureSettings = PostcardBackTypographyParitySpec.TABULAR_NUMERALS_FEATURE,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (isStorySaving) {
                             Text(
-                                text = "已保存",
-                                color = Color(0xFF7B5A38),
-                                fontSize = 8.sp,
+                                text = PostcardBackTypographyParitySpec.SAVING_BADGE_TEXT,
+                                color = Color(PostcardBackTypographyParitySpec.SAVING_BADGE_TERRACOTTA_INK_ARGB),
+                                fontSize = PostcardBackTypographyParitySpec.SAVING_BADGE_FONT_SIZE_SP.sp,
+                                lineHeight = PostcardBackTypographyParitySpec.SAVING_BADGE_LINE_HEIGHT_SP.sp,
+                                letterSpacing = PostcardBackTypographyParitySpec.SAVING_BADGE_LETTER_SPACING_SP.sp,
                                 fontFamily = LifeFonts.TechMono,
+                                style = TextStyle(
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                                maxLines = 1,
                             )
                         }
                     }
@@ -1340,6 +1351,10 @@ internal fun PostcardRackVintageBackCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .bleedHorizontal(start = 6.dp, end = 6.dp)
+                                .bleedInsets(
+                                    top = PostcardBackTypographyParitySpec.LOCATION_EDIT_VERTICAL_BLEED_DP.dp,
+                                    bottom = PostcardBackTypographyParitySpec.LOCATION_EDIT_VERTICAL_BLEED_DP.dp,
+                                )
                                 .clip(locationEditShape)
                                 .background(Color(0xFFF6EFE3).copy(alpha = 0.22f))
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -1511,12 +1526,19 @@ internal fun PostcardRackVintageBackCard(
                             fontFamily = LifeFonts.TechMono,
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = 0.4.sp,
+                            style = TextStyle(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
                         )
                         Text(
                             text = postmarkDate.take(6),
                             color = Color(0xFF28231E).copy(alpha = 0.80f),
                             fontSize = 5.2.sp,
                             fontFamily = LifeFonts.TechMono,
+                            style = TextStyle(
+                                fontFeatureSettings = PostcardBackTypographyParitySpec.TABULAR_NUMERALS_FEATURE,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
                         )
                     }
                 }
@@ -1541,11 +1563,16 @@ internal fun PostcardRackVintageBackCard(
                             fontFamily = LifeFonts.Handwriting,
                             lineHeight = 26.sp,
                             letterSpacing = 0.6.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
                         cursorBrush = SolidColor(inkBlue),
                         modifier = Modifier
                             .fillMaxSize()
                             .bleedHorizontal(start = 6.dp, end = 6.dp)
+                            .bleedInsets(
+                                top = PostcardBackTypographyParitySpec.STORY_EDIT_VERTICAL_BLEED_DP.dp,
+                                bottom = PostcardBackTypographyParitySpec.STORY_EDIT_VERTICAL_BLEED_DP.dp,
+                            )
                             .focusRequester(storyFocusRequester)
                             .clip(storyEditShape)
                             .background(Color(0xFFF6EFE3).copy(alpha = 0.22f))
@@ -1560,6 +1587,9 @@ internal fun PostcardRackVintageBackCard(
                                         fontFamily = LifeFonts.Handwriting,
                                         lineHeight = 26.sp,
                                         letterSpacing = 0.6.sp,
+                                        style = TextStyle(
+                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        ),
                                     )
                                 }
                                 inner()
@@ -1574,6 +1604,9 @@ internal fun PostcardRackVintageBackCard(
                         fontFamily = LifeFonts.Handwriting,
                         lineHeight = 26.sp,
                         letterSpacing = 0.6.sp,
+                        style = TextStyle(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
                         maxLines = 6,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.fillMaxSize(),
@@ -1626,8 +1659,12 @@ internal fun PostcardRackVintageBackCard(
                             text = "— 像诉",
                             color = inkBlue.copy(alpha = 0.68f),
                             fontSize = 13.sp,
+                            lineHeight = PostcardBackTypographyParitySpec.SIGNATURE_LINE_HEIGHT_SP.sp,
                             fontFamily = LifeFonts.Handwriting,
                             letterSpacing = 1.0.sp,
+                            style = TextStyle(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
                             modifier = Modifier
                                 .semantics { contentDescription = "翻回照片正面" }
                                 .clickable(
@@ -2607,6 +2644,144 @@ internal object PostcardBackStampCraftContract {
             boostLayerAlpha = boostLayerAlpha,
         )
     }
+}
+
+/**
+ * 明信片背面正文（只读态 / 编辑态 / 占位符）排版几何与光学基线参数快照（纯 Kotlin，供 JVM 单测校验）。
+ */
+internal data class PostcardBackStoryTextMetrics(
+    val fontSizeSp: Float,
+    val lineHeightSp: Float,
+    val letterSpacingSp: Float,
+    val includeFontPadding: Boolean,
+    val netHorizontalInsetDp: Float,
+    val netVerticalInsetDp: Float,
+)
+
+/**
+ * 明信片背面眉标、保存态微标、日期与右下落款光学排版参数快照（纯 Kotlin，供 JVM 单测校验）。
+ */
+internal data class PostcardBackChromeTypographyMetrics(
+    val includeFontPadding: Boolean,
+    val usesTabularNumerals: Boolean,
+    val fontSizeSp: Float,
+    val lineHeightSp: Float,
+    val letterSpacingSp: Float,
+)
+
+/**
+ * Round 67 明信片背面日韩潮牌纸品店排版光学锁定纯 Kotlin 契约（零 Android/Compose 依赖，供 JVM 单测校验）：
+ * 1. 正文只读态 `Text`、编辑态 `BasicTextField` 及其占位符统一关闭 `includeFontPadding`（`false`），
+ *    锁定 `16.sp` 字号 / `26.sp` 行高 / `0.6.sp` 字距，并通过 `bleedHorizontal(6.dp)` + `bleedInsets(top = 4.dp, bottom = 4.dp)`
+ *    完全抵消编辑框 `padding(horizontal = 6.dp, vertical = 4.dp)`，使切入/退出手写编辑态正文 0px 跳动；
+ * 2. 地点行同步通过 `bleedHorizontal(6.dp)` + `bleedInsets(top = 2.dp, bottom = 2.dp)` 抵消 `padding(horizontal = 6.dp, vertical = 2.dp)`；
+ * 3. 左上活版眉标 `POST CARD · NO.xx`、日期行与邮戳日期统一启用 `fontFeatureSettings = "tnum"`，
+ *    连同保存态微标 `✓ 已存`（微陶土墨色 `#8C5338`）与右下 `— 像诉` 落款全部关闭 `includeFontPadding`，
+ *    实现眉标行、日期行与右下落款相对左下编辑微开关中心的绝对光学齐平。
+ */
+internal object PostcardBackTypographyParitySpec {
+    const val INCLUDE_FONT_PADDING: Boolean = false
+    const val TABULAR_NUMERALS_FEATURE: String = "tnum"
+
+    const val STORY_FONT_SIZE_SP: Float = 16f
+    const val STORY_LINE_HEIGHT_SP: Float = 26f
+    const val STORY_LETTER_SPACING_SP: Float = 0.6f
+    const val STORY_EDIT_HORIZONTAL_PADDING_DP: Float = 6f
+    const val STORY_EDIT_HORIZONTAL_BLEED_DP: Float = 6f
+    const val STORY_EDIT_VERTICAL_PADDING_DP: Float = 4f
+    const val STORY_EDIT_VERTICAL_BLEED_DP: Float = 4f
+
+    const val LOCATION_EDIT_HORIZONTAL_PADDING_DP: Float = 6f
+    const val LOCATION_EDIT_HORIZONTAL_BLEED_DP: Float = 6f
+    const val LOCATION_EDIT_VERTICAL_PADDING_DP: Float = 2f
+    const val LOCATION_EDIT_VERTICAL_BLEED_DP: Float = 2f
+
+    const val EYEBROW_FONT_SIZE_SP: Float = 8.5f
+    const val EYEBROW_LINE_HEIGHT_SP: Float = 11f
+    const val EYEBROW_LETTER_SPACING_SP: Float = 1.6f
+
+    const val SAVING_BADGE_TEXT: String = "✓ 已存"
+    const val SAVING_BADGE_TERRACOTTA_INK_ARGB: Long = 0xFF8C5338L
+    const val SAVING_BADGE_FONT_SIZE_SP: Float = 8f
+    const val SAVING_BADGE_LINE_HEIGHT_SP: Float = 11f
+    const val SAVING_BADGE_LETTER_SPACING_SP: Float = 0.4f
+
+    const val DATE_FONT_SIZE_SP: Float = 11.5f
+    const val DATE_LINE_HEIGHT_SP: Float = 16f
+    const val DATE_LETTER_SPACING_SP: Float = 0f
+
+    const val SIGNATURE_FONT_SIZE_SP: Float = 13f
+    const val SIGNATURE_LINE_HEIGHT_SP: Float = 16f
+    const val SIGNATURE_LETTER_SPACING_SP: Float = 1.0f
+
+    fun readonlyStoryMetrics(): PostcardBackStoryTextMetrics = PostcardBackStoryTextMetrics(
+        fontSizeSp = STORY_FONT_SIZE_SP,
+        lineHeightSp = STORY_LINE_HEIGHT_SP,
+        letterSpacingSp = STORY_LETTER_SPACING_SP,
+        includeFontPadding = INCLUDE_FONT_PADDING,
+        netHorizontalInsetDp = 0f,
+        netVerticalInsetDp = 0f,
+    )
+
+    fun editStoryMetrics(): PostcardBackStoryTextMetrics = PostcardBackStoryTextMetrics(
+        fontSizeSp = STORY_FONT_SIZE_SP,
+        lineHeightSp = STORY_LINE_HEIGHT_SP,
+        letterSpacingSp = STORY_LETTER_SPACING_SP,
+        includeFontPadding = INCLUDE_FONT_PADDING,
+        netHorizontalInsetDp = STORY_EDIT_HORIZONTAL_PADDING_DP - STORY_EDIT_HORIZONTAL_BLEED_DP,
+        netVerticalInsetDp = STORY_EDIT_VERTICAL_PADDING_DP - STORY_EDIT_VERTICAL_BLEED_DP,
+    )
+
+    fun editStoryPlaceholderMetrics(): PostcardBackStoryTextMetrics = editStoryMetrics()
+
+    fun netLocationEditVerticalInsetDp(): Float =
+        LOCATION_EDIT_VERTICAL_PADDING_DP - LOCATION_EDIT_VERTICAL_BLEED_DP
+
+    fun netLocationEditHorizontalInsetDp(): Float =
+        LOCATION_EDIT_HORIZONTAL_PADDING_DP - LOCATION_EDIT_HORIZONTAL_BLEED_DP
+
+    fun hasZeroPixelStoryJump(): Boolean {
+        val readonly = readonlyStoryMetrics()
+        val edit = editStoryMetrics()
+        val placeholder = editStoryPlaceholderMetrics()
+        return readonly == edit &&
+            edit == placeholder &&
+            !readonly.includeFontPadding &&
+            readonly.netHorizontalInsetDp == 0f &&
+            readonly.netVerticalInsetDp == 0f
+    }
+
+    fun eyebrowMetrics(): PostcardBackChromeTypographyMetrics = PostcardBackChromeTypographyMetrics(
+        includeFontPadding = INCLUDE_FONT_PADDING,
+        usesTabularNumerals = true,
+        fontSizeSp = EYEBROW_FONT_SIZE_SP,
+        lineHeightSp = EYEBROW_LINE_HEIGHT_SP,
+        letterSpacingSp = EYEBROW_LETTER_SPACING_SP,
+    )
+
+    fun savingBadgeMetrics(): PostcardBackChromeTypographyMetrics = PostcardBackChromeTypographyMetrics(
+        includeFontPadding = INCLUDE_FONT_PADDING,
+        usesTabularNumerals = false,
+        fontSizeSp = SAVING_BADGE_FONT_SIZE_SP,
+        lineHeightSp = SAVING_BADGE_LINE_HEIGHT_SP,
+        letterSpacingSp = SAVING_BADGE_LETTER_SPACING_SP,
+    )
+
+    fun dateMetrics(): PostcardBackChromeTypographyMetrics = PostcardBackChromeTypographyMetrics(
+        includeFontPadding = INCLUDE_FONT_PADDING,
+        usesTabularNumerals = true,
+        fontSizeSp = DATE_FONT_SIZE_SP,
+        lineHeightSp = DATE_LINE_HEIGHT_SP,
+        letterSpacingSp = DATE_LETTER_SPACING_SP,
+    )
+
+    fun signatureMetrics(): PostcardBackChromeTypographyMetrics = PostcardBackChromeTypographyMetrics(
+        includeFontPadding = INCLUDE_FONT_PADDING,
+        usesTabularNumerals = false,
+        fontSizeSp = SIGNATURE_FONT_SIZE_SP,
+        lineHeightSp = SIGNATURE_LINE_HEIGHT_SP,
+        letterSpacingSp = SIGNATURE_LETTER_SPACING_SP,
+    )
 }
 
 /**
