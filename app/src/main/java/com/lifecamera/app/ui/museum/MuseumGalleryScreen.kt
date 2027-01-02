@@ -61,6 +61,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -70,6 +72,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -119,6 +124,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.hypot
 
 /**
  * 首页一次性「翻面留声」微引导持久化标记：
@@ -617,6 +623,26 @@ fun MuseumGalleryScreen(
     val latestOnPullUpDragEnd by rememberUpdatedState(onPullUpDragEnd)
     val latestCanScrollVertically by rememberUpdatedState(canScrollVertically)
     val latestMaxScrollPx by rememberUpdatedState(maxScrollPx)
+    val latestMemories by rememberUpdatedState(memories)
+
+    // 实时可交互槽位根坐标查询表与单次手势点击去重守卫（双保险确保真机 3D 变换下轻点明信片 100% 必开详情页）
+    var galleryRootCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val interactiveSlotBoundsProviders = remember { LinkedHashMap<String, () -> Rect?>() }
+    var slotClickHandledInCurrentGesture by remember { mutableStateOf(false) }
+
+    val handleSelectPostcard: (MemoryRecord, Rect?) -> Unit = { record, slotRect ->
+        slotClickHandledInCurrentGesture = true
+        if (!hasSeenFlipBackGuide) {
+            hasSeenFlipBackGuide = true
+            PostcardFlipGuidePrefs.markFlippedPostcardBack(context)
+        }
+        tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.72f)
+        PostcardRackSharedState.rackYawDegrees = rackYawAnim.value
+        PostcardRackSharedState.rackScrollOffsetPx = rackScrollAnim.value
+        PostcardRackSharedState.capturePullOut(record.id, slotRect)
+        onSelectExhibit(record)
+    }
+    val latestHandleSelectPostcard by rememberUpdatedState(handleSelectPostcard)
 
     val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
@@ -642,10 +668,17 @@ fun MuseumGalleryScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                galleryRootCoordinates = coords
+            }
             .pointerInput(Unit) {
                 val densityPxPerDp = density.density.coerceAtLeast(1f)
                 val degPerPx = 0.42f / densityPxPerDp
                 val maxOverscrollPx = 56f * densityPxPerDp
+                val tapSlopPx = maxOf(
+                    viewConfiguration.touchSlop,
+                    PostcardRackGestureContract.AXIS_LOCK_THRESHOLD_DP * densityPxPerDp,
+                )
 
                 coroutineScope {
                     // 单一常驻 CONFLATED 最新值协调器：高频 90Hz/120Hz 拖动零短命协程堆积
@@ -672,6 +705,7 @@ fun MuseumGalleryScreen(
                             yawFlingJob?.cancel(); scrollFlingJob?.cancel()
                             yawSnapChannel.tryReceive(); scrollSnapChannel.tryReceive()
                             scope.launch { rackYawAnim.stop(); rackScrollAnim.stop() }
+                            slotClickHandledInCurrentGesture = false
                             val viewportH = size.height.toFloat().coerceAtLeast(1f)
                             val touchZone = PostcardRackGestureContract.resolveTouchZone(down.position.y / viewportH)
 
@@ -763,7 +797,53 @@ fun MuseumGalleryScreen(
                                                 isRackScrolling = false
                                             }
                                         }
-                                        RackGestureRoute.UNDECIDED -> Unit
+                                        RackGestureRoute.UNDECIDED -> {
+                                            // 双保险轻点兜底：若抬手时未进入旋转/滚动/上拉且子级 clickable 未触发（如真机 3D 变换命中偏差或轻微抖动），直接按实时根坐标命中正面明信片
+                                            val displacementPx = hypot(
+                                                change.position.x - down.position.x,
+                                                change.position.y - down.position.y,
+                                            )
+                                            val pathTravelPx = hypot(totalDxPx, totalDyPx)
+                                            if (!slotClickHandledInCurrentGesture &&
+                                                !change.isConsumed &&
+                                                displacementPx <= tapSlopPx &&
+                                                pathTravelPx <= tapSlopPx * 1.5f
+                                            ) {
+                                                val rootOrigin = galleryRootCoordinates
+                                                    ?.takeIf { it.isAttached }
+                                                    ?.positionInRoot()
+                                                    ?: Offset.Zero
+                                                val downRoot = rootOrigin + down.position
+                                                val upRoot = rootOrigin + change.position
+                                                val upPadPx = 4f * densityPxPerDp
+                                                val downPadPx = 12f * densityPxPerDp
+                                                val currentMemories = latestMemories
+                                                var bestRecord: MemoryRecord? = null
+                                                var bestRect: Rect? = null
+                                                var bestDistSq = Float.POSITIVE_INFINITY
+                                                for ((recordId, rectProvider) in interactiveSlotBoundsProviders) {
+                                                    val rect = rectProvider() ?: continue
+                                                    if (rect.inflate(upPadPx).contains(upRoot) &&
+                                                        rect.inflate(downPadPx).contains(downRoot)
+                                                    ) {
+                                                        val record = currentMemories.firstOrNull { it.id == recordId }
+                                                            ?: continue
+                                                        val ddx = rect.center.x - upRoot.x
+                                                        val ddy = rect.center.y - upRoot.y
+                                                        val distSq = ddx * ddx + ddy * ddy
+                                                        if (distSq < bestDistSq) {
+                                                            bestDistSq = distSq
+                                                            bestRecord = record
+                                                            bestRect = rect
+                                                        }
+                                                    }
+                                                }
+                                                if (bestRecord != null) {
+                                                    change.consume()
+                                                    latestHandleSelectPostcard(bestRecord, bestRect)
+                                                }
+                                            }
+                                        }
                                     }
                                     break
                                 }
@@ -895,17 +975,14 @@ fun MuseumGalleryScreen(
                 onTierStepPxMeasured = { step ->
                     if (step > 10f) measuredTierStepPx = step
                 },
-                onSelectPostcard = { record, slotRect ->
-                    if (!hasSeenFlipBackGuide) {
-                        hasSeenFlipBackGuide = true
-                        PostcardFlipGuidePrefs.markFlippedPostcardBack(context)
+                onInteractiveSlotBoundsProviderChanged = { recordId, provider ->
+                    if (provider != null) {
+                        interactiveSlotBoundsProviders[recordId] = provider
+                    } else {
+                        interactiveSlotBoundsProviders.remove(recordId)
                     }
-                    tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.CLICK, volume = 0.72f)
-                    PostcardRackSharedState.rackYawDegrees = rackYawAnim.value
-                    PostcardRackSharedState.rackScrollOffsetPx = rackScrollAnim.value
-                    PostcardRackSharedState.capturePullOut(record.id, slotRect)
-                    onSelectExhibit(record)
                 },
+                onSelectPostcard = handleSelectPostcard,
                 modifier = Modifier.fillMaxSize(),
             )
         }
