@@ -1,6 +1,9 @@
 package com.lifecamera.app.ui.journal
 
+import android.content.Context
+import android.provider.Settings
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -26,8 +29,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +67,8 @@ import androidx.compose.ui.unit.sp
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
+import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
+import com.lifecamera.app.ui.accessibility.ReducedMotionPolicy
 import com.lifecamera.app.ui.theme.LifeFonts
 import java.util.Locale
 
@@ -95,6 +105,18 @@ private val TrayEditorialMonoTextStyle: TextStyle = TextStyle(
     platformStyle = PlatformTextStyle(includeFontPadding = false),
 )
 
+/** 仅用于单测观测组合次数的零开销内部探针；生产环境恒为 null。 */
+internal var paperToolTrayRecompProbe: ((String) -> Unit)? = null
+
+private fun readPaperToolTrayAnimatorDurationScale(context: Context): Float =
+    runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
+        )
+    }.getOrDefault(ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE)
+
 /**
  * iOS Paper（Paper by FiftyThree / WeTransfer）风格底部悬浮拟物物理笔具托盘。
  *
@@ -127,22 +149,60 @@ fun PaperToolTray(
     undoDepth: Int = 0,
     redoDepth: Int = 0,
     onLabelTextLayout: ((String, TextLayoutResult) -> Unit)? = null,
+    motionPolicy: ReducedMotionPolicy? = null,
 ) {
-    val trayExpandProgress by animateFloatAsState(
+    val probe = paperToolTrayRecompProbe
+    if (probe != null) {
+        SideEffect { probe("tray") }
+    }
+
+    val context = LocalContext.current
+    val resolvedMotionPolicy = motionPolicy ?: remember(context) {
+        ReducedMotionAdaptationSpec.resolveMotionPolicy(
+            readPaperToolTrayAnimatorDurationScale(context),
+        )
+    }
+    val isReducedMotion = tactile.reducedMotionEnabled ||
+        resolvedMotionPolicy.isReducedMotion ||
+        !resolvedMotionPolicy.enableAmbientBreathing
+
+    val trayExpandProgressState: State<Float> = animateFloatAsState(
         targetValue = if (uiState.isTrayExpanded) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 380f),
+        animationSpec = if (isReducedMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.80f, stiffness = 380f)
+        },
         label = "paper_tool_tray_expand",
     )
 
-    val stickerStripProgress by animateFloatAsState(
+    val stickerStripProgressState: State<Float> = animateFloatAsState(
         targetValue = if (uiState.isTrayExpanded && uiState.isStickerPickerOpen) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        animationSpec = if (isReducedMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.78f, stiffness = 420f)
+        },
         label = "paper_sticker_strip_expand",
     )
 
+    val isTrayExpandedState = rememberUpdatedState(uiState.isTrayExpanded)
+    val shouldRenderTray by remember {
+        derivedStateOf {
+            isTrayExpandedState.value || trayExpandProgressState.value > 0.01f
+        }
+    }
+
     // 托盘完全收起时不占位拦截触摸
-    if (trayExpandProgress <= 0.01f && !uiState.isTrayExpanded) {
+    if (!shouldRenderTray) {
         return
+    }
+
+    val isStickerPickerOpenState = rememberUpdatedState(uiState.isStickerPickerOpen)
+    val shouldRenderStickerStrip by remember {
+        derivedStateOf {
+            isStickerPickerOpenState.value || stickerStripProgressState.value > 0.02f
+        }
     }
 
     val activeInkColor = Color(uiState.activeInk.argb)
@@ -157,11 +217,13 @@ fun PaperToolTray(
             .fillMaxWidth()
             .widthIn(max = layoutSpec.trayMaxWidthDp.dp)
             .graphicsLayer {
+                val progress = trayExpandProgressState.value
                 val hiddenOffsetPx = 240.dp.toPx()
-                translationY = (1f - trayExpandProgress) * hiddenOffsetPx
-                val s = 0.96f + 0.04f * trayExpandProgress
+                translationY = (1f - progress) * hiddenOffsetPx
+                val s = 0.96f + 0.04f * progress
                 scaleX = s
                 scaleY = s
+                alpha = progress.coerceIn(0f, 1f)
             }
             .shadow(
                 elevation = 6.dp,
@@ -275,14 +337,15 @@ fun PaperToolTray(
         TrayHairlineDivider()
 
         // 1.5 物理弹簧展开：6 枚无印极简实体贴纸与和纸胶带微选择条
-        if (stickerStripProgress > 0.02f || uiState.isStickerPickerOpen) {
+        if (shouldRenderStickerStrip) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .graphicsLayer {
-                        val p = stickerStripProgress.coerceIn(0f, 1f)
+                        val p = stickerStripProgressState.value.coerceIn(0f, 1f)
                         scaleY = (0.76f + 0.24f * p)
                         translationY = (1f - p) * 14.dp.toPx()
+                        alpha = p
                     }
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 12.dp, vertical = 4.dp),
@@ -324,6 +387,7 @@ fun PaperToolTray(
                     isSelected = isSelected,
                     isPhotoAdaptive = isPhotoAdaptive,
                     touchTargetDp = layoutSpec.swatchTouchTargetDp,
+                    isReducedMotion = isReducedMotion,
                     onClick = {
                         tactile.playPaperJournalCue(PaperTactileCue.INK_SELECT)
                         onSelectInk(index)
@@ -380,6 +444,7 @@ fun PaperToolTray(
                         dotColor = weightDotTint,
                         isSelected = uiState.strokeWeightPreset == preset,
                         touchTargetDp = layoutSpec.weightDotTouchTargetDp,
+                        isReducedMotion = isReducedMotion,
                         onTextLayout = onLabelTextLayout?.let { cb ->
                             { result -> cb("weight:${preset.name}", result) }
                         },
@@ -411,6 +476,7 @@ fun PaperToolTray(
                     targetElevationDp = uiState.toolElevationDp(tool),
                     buttonWidthDp = layoutSpec.toolButtonWidthDp,
                     buttonHeightDp = layoutSpec.toolButtonHeightDp,
+                    isReducedMotion = isReducedMotion,
                     modifier = Modifier.weight(1f),
                     onTextLayout = onLabelTextLayout?.let { cb ->
                         { result -> cb("tool:${tool.name}", result) }
@@ -442,11 +508,20 @@ private fun InkSwatchDot(
     isSelected: Boolean,
     isPhotoAdaptive: Boolean,
     touchTargetDp: Float,
+    isReducedMotion: Boolean,
     onClick: () -> Unit,
 ) {
-    val scale by animateFloatAsState(
+    val probe = paperToolTrayRecompProbe
+    if (probe != null) {
+        SideEffect { probe("swatch:${swatch.id}") }
+    }
+    val scaleState: State<Float> = animateFloatAsState(
         targetValue = if (isSelected) 1.16f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 480f),
+        animationSpec = if (isReducedMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.68f, stiffness = 480f)
+        },
         label = "ink_swatch_scale_${swatch.id}",
     )
     val swatchColor = Color(swatch.argb)
@@ -478,8 +553,9 @@ private fun InkSwatchDot(
             modifier = Modifier
                 .size(26.dp)
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
+                    val s = scaleState.value
+                    scaleX = s
+                    scaleY = s
                 }
                 .clip(CircleShape)
                 .then(
@@ -515,12 +591,21 @@ private fun StrokeWeightPresetDot(
     dotColor: Color,
     isSelected: Boolean,
     touchTargetDp: Float,
+    isReducedMotion: Boolean,
     onTextLayout: ((TextLayoutResult) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    val scale by animateFloatAsState(
+    val probe = paperToolTrayRecompProbe
+    if (probe != null) {
+        SideEffect { probe("weight:${preset.name}") }
+    }
+    val scaleState: State<Float> = animateFloatAsState(
         targetValue = if (isSelected) 1.05f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = 480f),
+        animationSpec = if (isReducedMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.70f, stiffness = 480f)
+        },
         label = "stroke_weight_scale_${preset.name}",
     )
     val interactionSource = remember { MutableInteractionSource() }
@@ -553,8 +638,9 @@ private fun StrokeWeightPresetDot(
             modifier = Modifier
                 .height(28.dp)
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
+                    val s = scaleState.value
+                    scaleX = s
+                    scaleY = s
                 }
                 .clip(pillShape)
                 .background(if (isSelected) TrayTerracottaTintColor else TrayElevatedPaperColor)
@@ -608,13 +694,22 @@ private fun PhysicalBrushInstrumentItem(
     targetElevationDp: Float,
     buttonWidthDp: Float,
     buttonHeightDp: Float,
+    isReducedMotion: Boolean,
     modifier: Modifier = Modifier,
     onTextLayout: ((TextLayoutResult) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    val animatedLiftDp by animateFloatAsState(
+    val probe = paperToolTrayRecompProbe
+    if (probe != null) {
+        SideEffect { probe("brush:${tool.name}") }
+    }
+    val animatedLiftDpState: State<Float> = animateFloatAsState(
         targetValue = targetElevationDp,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+        animationSpec = if (isReducedMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.62f, stiffness = 460f)
+        },
         label = "paper_tool_lift_${tool.name}",
     )
     val interactionSource = remember { MutableInteractionSource() }
@@ -653,7 +748,7 @@ private fun PhysicalBrushInstrumentItem(
                     .height(58.dp)
                     .graphicsLayer {
                         // 选中画具物理弹簧上浮 10dp
-                        translationY = -animatedLiftDp.dp.toPx()
+                        translationY = -animatedLiftDpState.value.dp.toPx()
                     },
             ) {
                 when (tool) {
