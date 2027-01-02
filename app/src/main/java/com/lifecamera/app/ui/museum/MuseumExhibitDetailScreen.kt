@@ -819,6 +819,7 @@ fun MuseumExhibitDetailScreen(
 
     // 3D Y 轴翻面可跟手状态（支持手指 1:1 拖动、首尾 ±18° 阻尼过冲与速度连续弹簧）
     val flipRotationAnim = remember(activeRecord.id) { Animatable(0f) }
+    val flipRotationProvider = remember(activeRecord.id) { { flipRotationAnim.value } }
 
     fun animateFlipTo(targetBack: Boolean, initialVelocityDeg: Float = 0f) {
         isFlippedToBack = targetBack
@@ -2236,6 +2237,7 @@ fun MuseumExhibitDetailScreen(
                                 animateFlipTo(false)
                             },
                             tactile = tactile,
+                            flipRotationProvider = flipRotationProvider,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }

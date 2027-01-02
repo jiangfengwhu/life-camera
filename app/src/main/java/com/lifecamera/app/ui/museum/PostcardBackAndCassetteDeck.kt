@@ -55,13 +55,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -102,6 +108,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -1165,6 +1172,7 @@ internal fun PostcardRackVintageBackCard(
     onFlipToFront: () -> Unit,
     modifier: Modifier = Modifier,
     tactile: TactileEngine? = null,
+    flipRotationProvider: () -> Float = { 180f },
 ) {
     val context = LocalContext.current
     val storyFocusRequester = remember { FocusRequester() }
@@ -1197,6 +1205,13 @@ internal fun PostcardRackVintageBackCard(
             .build()
     }
 
+    val postmarkMultiplyPaint = remember {
+        Paint().apply {
+            blendMode = BlendMode.Multiply
+            alpha = PostcardBackStampCraftContract.POSTMARK_INK_ABSORPTION_ALPHA
+        }
+    }
+
     Box(
         modifier = modifier
             .shadow(
@@ -1206,6 +1221,9 @@ internal fun PostcardRackVintageBackCard(
                 spotColor = Color(0xFF24170B).copy(alpha = 0.56f),
             )
             .clip(cardShape)
+            .graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
             .background(Color(0xFFDAC3A6))
             .border(
                 width = 0.75.dp,
@@ -1353,7 +1371,7 @@ internal fun PostcardRackVintageBackCard(
                     }
                 }
 
-                // 右侧：116dp × 76dp 锯齿邮票 + 波浪油墨邮戳（彻底取消邮票下方文字胶囊）
+                // 右侧：116dp × 76dp 锯齿邮票（3D 翻面接触微影呼吸）+ 波浪油墨邮戳（棉纸吸墨 Multiply 融纸工艺）
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -1366,6 +1384,34 @@ internal fun PostcardRackVintageBackCard(
                             .padding(top = 7.dp, end = 6.dp)
                             .width(60.dp)
                             .height(58.dp)
+                            .graphicsLayer {
+                                val shadowState = PostcardBackStampCraftContract.computeStampFlipContactShadow(
+                                    flipRotationDeg = flipRotationProvider(),
+                                )
+                                translationX = shadowState.offsetXDp.dp.toPx()
+                                alpha = shadowState.primaryLayerAlpha
+                            }
+                            .shadow(
+                                elevation = 1.2.dp,
+                                shape = RoundedCornerShape(2.dp),
+                                ambientColor = Color(0xFF3A2816).copy(alpha = 0.12f),
+                                spotColor = Color(0xFF3A2816).copy(alpha = 0.26f),
+                            ),
+                    )
+                    // 3D 翻面斜角加深补偿接触影层（静止 0°/180° 时 alpha == 0f，仅在 densityMultiplier > 1.0f 时平滑叠增至 1.15x）
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 7.dp, end = 6.dp)
+                            .width(60.dp)
+                            .height(58.dp)
+                            .graphicsLayer {
+                                val shadowState = PostcardBackStampCraftContract.computeStampFlipContactShadow(
+                                    flipRotationDeg = flipRotationProvider(),
+                                )
+                                translationX = shadowState.offsetXDp.dp.toPx()
+                                alpha = shadowState.boostLayerAlpha
+                            }
                             .shadow(
                                 elevation = 1.2.dp,
                                 shape = RoundedCornerShape(2.dp),
@@ -1395,21 +1441,60 @@ internal fun PostcardRackVintageBackCard(
                                 shape = stampPhotoShape,
                             ),
                     )
+                    // 右侧锯齿邮票纸框（保留暖白棉纸齿孔质感）
                     Image(
                         painter = painterResource(id = R.drawable.pbr_postcard_stamp_frame),
                         contentDescription = null,
                         contentScale = ContentScale.FillBounds,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithContent {
+                                clipRect(
+                                    left = size.width * PostcardBackStampCraftContract.POSTMARK_STAMP_SPLIT_FRACTION,
+                                ) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            },
                     )
+                    // 左侧棉纸邮戳油墨层（Offscreen + BlendMode.Multiply + 0.88f 柔化吸墨，与暖棉纸纤维自然微融）
+                    Image(
+                        painter = painterResource(id = R.drawable.pbr_postcard_stamp_frame),
+                        contentDescription = null,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithContent {
+                                val splitX = size.width * PostcardBackStampCraftContract.POSTMARK_STAMP_SPLIT_FRACTION
+                                val inkBounds = Rect(0f, 0f, splitX, size.height)
+                                drawContext.canvas.saveLayer(inkBounds, postmarkMultiplyPaint)
+                                try {
+                                    clipRect(right = splitX) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                } finally {
+                                    drawContext.canvas.restore()
+                                }
+                            },
+                    )
+                    // 邮戳圆心文字油墨层（与波浪邮戳一致的 Offscreen Multiply 融纸合成，兼顾纸纹渗透与清晰可读）
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .padding(start = 22.dp, top = 7.dp),
+                            .padding(start = 22.dp, top = 7.dp)
+                            .drawWithContent {
+                                val textBounds = Rect(0f, 0f, size.width, size.height)
+                                drawContext.canvas.saveLayer(textBounds, postmarkMultiplyPaint)
+                                try {
+                                    this@drawWithContent.drawContent()
+                                } finally {
+                                    drawContext.canvas.restore()
+                                }
+                            },
                     ) {
                         Text(
                             text = "XIANGSU",
-                            color = Color(0xFF28231E).copy(alpha = 0.82f),
+                            color = Color(0xFF28231E).copy(alpha = 0.84f),
                             fontSize = 5.5.sp,
                             fontFamily = LifeFonts.TechMono,
                             fontWeight = FontWeight.SemiBold,
@@ -1417,7 +1502,7 @@ internal fun PostcardRackVintageBackCard(
                         )
                         Text(
                             text = postmarkDate.take(6),
-                            color = Color(0xFF28231E).copy(alpha = 0.78f),
+                            color = Color(0xFF28231E).copy(alpha = 0.80f),
                             fontSize = 5.2.sp,
                             fontFamily = LifeFonts.TechMono,
                         )
@@ -2170,6 +2255,78 @@ private fun CassetteStripReRecordMicroButton(
 internal const val POSTCARD_BACK_ANTI_MISFLIP_PAD_TOP_DP: Float = 16f
 internal const val POSTCARD_BACK_ANTI_MISFLIP_PAD_HORIZONTAL_DP: Float = 16f
 internal const val POSTCARD_BACK_ANTI_MISFLIP_PAD_BOTTOM_DP: Float = 16f
+
+/**
+ * 明信片背面锯齿邮票在 3D 翻面角度下的接触微影状态（纯 Kotlin 不可变数据）：
+ * - [offsetXDp]：水平接触投影微移（`[-0.6f, +0.6f]` dp），静止 `0°` / `180°` 严格归零；
+ * - [densityMultiplier]：柔和阴影浓度倍率（`[0.85f, 1.15f]`），静止 `0°` / `180°` 严格为 `1.0f`；
+ * - [primaryLayerAlpha]：主 `1.2.dp` 接触影层透明度（`[0.85f, 1.0f]`）；
+ * - [boostLayerAlpha]：斜角受光加深补偿层透明度（`[0.0f, 0.15f]`），静止及减淡侧严格为 `0f`，使有效总浓度精确覆盖 `0.85f..1.15f`。
+ */
+internal data class PostcardBackStampShadowState(
+    val offsetXDp: Float,
+    val densityMultiplier: Float,
+    val primaryLayerAlpha: Float,
+    val boostLayerAlpha: Float,
+)
+
+/**
+ * Round 43 明信片背面微距材质契约（纯 Kotlin，零 Android/Compose 依赖，供 JVM 单元测试校验）：
+ * 1. 邮戳油墨与暖棉纸纤维微融参数：`BlendMode.Multiply` + `CompositingStrategy.Offscreen` + `0.88f` 吸墨实度；
+ * 2. 锯齿邮票 3D 翻面接触微影呼吸：静止 `0°`/`180°` 维持精致 `1.2.dp` 贴合接触影，斜角按 `sin(deltaFromBack)`
+ *    产生克制的 `±0.6.dp` 水平投影微移与 `0.85f..1.15f` 柔和阴影浓度呼吸。
+ */
+internal object PostcardBackStampCraftContract {
+    /** 邮戳油墨叠印在暖棉纸上的吸墨实度（`0.86f..0.90f` 区间，兼顾融纸感与文字波浪清晰度）。 */
+    const val POSTMARK_INK_ABSORPTION_ALPHA: Float = 0.88f
+
+    /** `pbr_postcard_stamp_frame` 左侧纯邮戳区与右侧锯齿邮票纸框的水平分界比例（邮票左齿孔始于 0.42）。 */
+    const val POSTMARK_STAMP_SPLIT_FRACTION: Float = 0.418f
+
+    /** 锯齿邮票静止态胶贴接触微影高度（dp）。 */
+    const val STAMP_CONTACT_SHADOW_ELEVATION_DP: Float = 1.2f
+
+    /** 3D 翻面斜角受光下的水平投影微移上限（`±0.6.dp`）。 */
+    const val STAMP_SHADOW_MAX_OFFSET_X_DP: Float = 0.6f
+
+    /** 3D 翻面斜角受光下的阴影浓度呼吸区间（`0.85f..1.15f`）。 */
+    const val STAMP_SHADOW_MIN_DENSITY_MULTIPLIER: Float = 0.85f
+    const val STAMP_SHADOW_MAX_DENSITY_MULTIPLIER: Float = 1.15f
+
+    /**
+     * 根据 3D 翻面角度（`flipRotationDeg`，`0°` 正面静止、`180°` 背面静止）计算锯齿邮票接触微影偏移与浓度。
+     * - 静止 `0°` / `180°`：`offsetXDp == 0f`、`densityMultiplier == 1f`、`primaryLayerAlpha == 1f`、`boostLayerAlpha == 0f`；
+     * - 斜角 `135°` / `225°`：相对 `180°` 产生精确对称的 `∓0.4243.dp` 偏移与 `0.894f / 1.106f` 浓度轻呼吸；
+     * - 非有限值或任意越界角度：安全夹紧至 `[-0.6f, +0.6f]` dp 与 `[0.85f, 1.15f]`。
+     */
+    fun computeStampFlipContactShadow(flipRotationDeg: Float): PostcardBackStampShadowState {
+        if (!flipRotationDeg.isFinite()) {
+            return PostcardBackStampShadowState(
+                offsetXDp = 0f,
+                densityMultiplier = 1f,
+                primaryLayerAlpha = 1f,
+                boostLayerAlpha = 0f,
+            )
+        }
+        val deltaFromBackDeg = flipRotationDeg - 180f
+        val rawSin = sin(deltaFromBackDeg * PI / 180.0).toFloat()
+        val cleanSin = if (abs(rawSin) < 1e-5f) 0f else rawSin.coerceIn(-1f, 1f)
+        val offsetXDp = (cleanSin * STAMP_SHADOW_MAX_OFFSET_X_DP)
+            .coerceIn(-STAMP_SHADOW_MAX_OFFSET_X_DP, STAMP_SHADOW_MAX_OFFSET_X_DP)
+        val densityAmplitude = (STAMP_SHADOW_MAX_DENSITY_MULTIPLIER - 1f)
+            .coerceAtMost(1f - STAMP_SHADOW_MIN_DENSITY_MULTIPLIER)
+        val densityMultiplier = (1f + cleanSin * densityAmplitude)
+            .coerceIn(STAMP_SHADOW_MIN_DENSITY_MULTIPLIER, STAMP_SHADOW_MAX_DENSITY_MULTIPLIER)
+        val primaryLayerAlpha = densityMultiplier.coerceIn(0f, 1f)
+        val boostLayerAlpha = (densityMultiplier - 1f).coerceIn(0f, STAMP_SHADOW_MAX_DENSITY_MULTIPLIER - 1f)
+        return PostcardBackStampShadowState(
+            offsetXDp = offsetXDp,
+            densityMultiplier = densityMultiplier,
+            primaryLayerAlpha = primaryLayerAlpha,
+            boostLayerAlpha = boostLayerAlpha,
+        )
+    }
+}
 
 /**
  * 四向无痕外扩修饰符：将透明防误翻触摸保护垫向四周外扩指定 dp 并按负坐标放置，
