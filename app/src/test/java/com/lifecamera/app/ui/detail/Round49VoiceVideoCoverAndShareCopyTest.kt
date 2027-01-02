@@ -4,29 +4,61 @@ import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.test.core.app.ApplicationProvider
+import com.lifecamera.app.ui.museum.PbrHardwarePillButton
+import com.lifecamera.app.ui.museum.PbrHardwarePillStyle
 import com.lifecamera.app.ui.museum.copyShareCaptionSilentlyToClipboard
 import com.lifecamera.app.ui.museum.formatShareCaptionForClipboard
+import com.lifecamera.app.ui.theme.LifeCameraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /**
- * Round 49 留声短片「高转化首帧封面」+「✓ 分享」静默携配文 + 两段式硬件触觉与确认微弹单测套件：
+ * Round 49 留声短片「高转化首帧封面」+「✓ 已存 · 分享 / ✓ 分享」静默携配文 + 两段式硬件触觉与确认微弹单测套件：
  * 1. 验证 [VoicePostcardVideoSpec.computeFrameParams] 第 0 帧封面态（`elapsedMs == voiceDurationMs`、`ledPulseAlpha >= 0.80f`、自然初始卷轴角），
  *    第 1 帧起从接近 `0` 单调递增至 `voiceDurationMs`，末尾 7 帧定格余韵不变，全片 `ptsUs` 严格单调递增；
- * 2. 验证有故事明信片点「✓ 分享」前通过 [copyShareCaptionSilentlyToClipboard] 静默写入标准小红书配文，
+ * 2. 验证有故事明信片点「✓ 已存 · 分享 / ✓ 分享」前通过 [copyShareCaptionSilentlyToClipboard] 静默写入标准小红书配文，
  *    无故事文案时不覆写用户剪贴板；
- * 3. 验证「▶ 留声短片」触觉（启动 `HapticCue.TICK`、成功 `HapticCue.CONFIRM`）与 `1.0f -> 1.03f -> 1.0f` 确认微弹源码契约与全局红线。
+ * 3. 验证 360dp 窄屏（1080p 真机）下导出完成态深绿胶囊文案（非紧凑 `✓ 已存 · 分享` / 紧凑三模块 `✓ 分享`）完整渲染零省略号；
+ * 4. 验证「▶ 留声短片」触觉（启动 `HapticCue.TICK`、成功 `HapticCue.CONFIRM`）与 `1.0f -> 1.03f -> 1.0f` 确认微弹源码契约与全局红线。
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(
+    sdk = [34],
+    qualifiers = "w360dp-h780dp-480dpi",
+    application = Application::class,
+)
 class Round49VoiceVideoCoverAndShareCopyTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     private fun resolveRepoRoot(): File {
         var dir = File(System.getProperty("user.dir") ?: ".").absoluteFile
@@ -212,7 +244,7 @@ class Round49VoiceVideoCoverAndShareCopyTest {
             "app/src/main/java/com/lifecamera/app/ui/detail/VoicePostcardVideoExporter.kt",
         ).readText()
 
-        // 1. 「✓ 分享」唤起系统分享前静默写入配文（位于 buildShareVideoIntent 之前）
+        // 1. 「✓ 已存 · 分享 / ✓ 分享」唤起系统分享前静默写入配文（位于 buildShareVideoIntent 之前）
         val exportFnStart = detailSrc.indexOf("fun exportOrShareVoiceVideoNow()")
         assertTrue("应存在 exportOrShareVoiceVideoNow 定义", exportFnStart > 0)
         val exportFnEnd = detailSrc.indexOf("fun toggleVoicePlayback(", startIndex = exportFnStart)
@@ -221,7 +253,7 @@ class Round49VoiceVideoCoverAndShareCopyTest {
 
         val silentCopyIdx = exportFnSlice.indexOf("copyShareCaptionSilentlyToClipboard(")
         val buildShareIdx = exportFnSlice.indexOf("VoicePostcardVideoExporter.buildShareVideoIntent(")
-        assertTrue("点击「✓ 分享」唤起系统分享前须调用静默携配文", silentCopyIdx > 0 && silentCopyIdx < buildShareIdx)
+        assertTrue("点击「✓ 已存 · 分享 / ✓ 分享」唤起系统分享前须调用静默携配文", silentCopyIdx > 0 && silentCopyIdx < buildShareIdx)
 
         // 2. 两段式硬件触觉对齐：压制启动 HapticCue.TICK + 导出落盘成功 HapticCue.CONFIRM
         val exportStartIdx = exportFnSlice.indexOf("voiceVideoExportPhase = VoiceVideoExportPhase.EXPORTING")
@@ -261,5 +293,111 @@ class Round49VoiceVideoCoverAndShareCopyTest {
         val pbrBytes = drawableDir.listFiles { f -> f.isFile && f.name.startsWith("pbr_") && f.name.endsWith(".webp") }
             ?.sumOf { it.length() } ?: 0L
         assertTrue("PBR 资产总体积须维持 < 1.5 MB（实测 ${pbrBytes / 1024} KB）", pbrBytes in 1L until 1_500_000L)
+    }
+
+    @Test
+    fun savedVideoActionPillRendersWithoutTruncationOn360dpNarrowScreen() {
+        val fullSavedLabel = VoicePostcardVideoSpec.formatVideoActionLabel(
+            phase = VoiceVideoExportPhase.SAVED,
+            progressFraction = 1f,
+            compactThreeWayRow = false,
+        )
+        val compactSavedLabel = VoicePostcardVideoSpec.formatVideoActionLabel(
+            phase = VoiceVideoExportPhase.SAVED,
+            progressFraction = 1f,
+            compactThreeWayRow = true,
+        )
+        assertEquals("非紧凑 2 模块行导出完成态文案须精简为 ✓ 已存 · 分享", "✓ 已存 · 分享", fullSavedLabel)
+        assertEquals("紧凑 3 模块行导出完成态文案须精简为 ✓ 分享", "✓ 分享", compactSavedLabel)
+
+        var fullLayoutResult: TextLayoutResult? = null
+        var compactLayoutResult: TextLayoutResult? = null
+
+        composeRule.setContent {
+            LifeCameraTheme {
+                // 模拟 360dp 1080p 窄屏下 2 模块行与 3 模块行的实际宽度约束与胶囊内边距
+                Box(modifier = Modifier.width(360.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PbrHardwarePillButton(
+                            onClick = {},
+                            contentDescription = "已存留声短片，点此分享",
+                            style = PbrHardwarePillStyle.OBSIDIAN,
+                            height = 38.dp,
+                            minWidth = 108.dp,
+                            contentPadding = PaddingValues(horizontal = 11.dp),
+                        ) {
+                            Text(
+                                text = fullSavedLabel,
+                                color = Color(0xFFE7F5E3),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 0.15.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    fontFeatureSettings = "tnum",
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                                onTextLayout = { fullLayoutResult = it },
+                            )
+                        }
+                        PbrHardwarePillButton(
+                            onClick = {},
+                            contentDescription = "已存留声短片，点此分享",
+                            style = PbrHardwarePillStyle.OBSIDIAN,
+                            height = 38.dp,
+                            minWidth = 82.dp,
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                        ) {
+                            Text(
+                                text = compactSavedLabel,
+                                color = Color(0xFFE7F5E3),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 0.15.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    fontFeatureSettings = "tnum",
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                                onTextLayout = { compactLayoutResult = it },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val fullLayout = fullLayoutResult
+        assertNotNull("非紧凑行导出完成态按钮文案应完成排版", fullLayout)
+        assertEquals("非紧凑行导出完成态文案须保持单行", 1, fullLayout!!.lineCount)
+        assertFalse("360dp 窄屏非紧凑行「✓ 已存 · 分享」不得发生视觉溢出", fullLayout.hasVisualOverflow)
+        assertFalse("360dp 窄屏非紧凑行「✓ 已存 · 分享」不得出现省略号截断", fullLayout.isLineEllipsized(0))
+
+        val compactLayout = compactLayoutResult
+        assertNotNull("紧凑三模块行导出完成态按钮文案应完成排版", compactLayout)
+        assertEquals("紧凑三模块行导出完成态文案须保持单行", 1, compactLayout!!.lineCount)
+        assertFalse("360dp 窄屏紧凑三模块行「✓ 分享」不得发生视觉溢出", compactLayout.hasVisualOverflow)
+        assertFalse("360dp 窄屏紧凑三模块行「✓ 分享」不得出现省略号截断", compactLayout.isLineEllipsized(0))
+
+        // 源码契约：确保 MuseumExhibitDetailScreen.kt 使用同等安全宽度与内边距
+        val detailSrc = File(
+            resolveRepoRoot(),
+            "app/src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt",
+        ).readText()
+        val overlayStart = detailSrc.indexOf("private fun ShareCardPreviewOverlay(")
+        val overlaySlice = detailSrc.substring(overlayStart)
+        assertTrue(
+            "ShareCardPreviewOverlay 非紧凑行留声短片胶囊须具备 >= 108.dp 安全宽度与 11.dp 水平内边距",
+            overlaySlice.contains("minWidth = if (hasCompactThreeWayAuxRow) 82.dp else 108.dp") &&
+                overlaySlice.contains("contentPadding = PaddingValues(horizontal = if (hasCompactThreeWayAuxRow) 10.dp else 11.dp)"),
+        )
     }
 }
