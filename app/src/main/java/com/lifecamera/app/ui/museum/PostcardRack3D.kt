@@ -1187,12 +1187,12 @@ private fun RackPostcardSlot(
         wasPressed = isPressed
     }
     val isSlotPressed = isPressed && interactive && record != null
-    val pressLiftDp by animateFloatAsState(
+    val pressLiftDpState = animateFloatAsState(
         targetValue = if (isSlotPressed) -6f else 0f,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
         label = "rackSlotPressLift",
     )
-    val pressScale by animateFloatAsState(
+    val pressScaleState = animateFloatAsState(
         targetValue = if (isSlotPressed) 0.985f else 1f,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
         label = "rackSlotPressScale",
@@ -1334,6 +1334,8 @@ private fun RackPostcardSlot(
                                     slabDepthPx = slabDepthPx,
                                 )
                                 val restFactor = abs(cos(Math.toRadians(yawDeg.toDouble())).toFloat())
+                                val pressLiftDp = pressLiftDpState.value
+                                val pressScale = pressScaleState.value
                                 translationX = (edgeShiftPx + restSlabOffsetXPx * restFactor) * layerFactor
                                 translationY = pressLiftDp.dp.toPx() + (restSlabOffsetYPx * restFactor) * layerFactor
                                 scaleX = pressScale
@@ -1370,6 +1372,8 @@ private fun RackPostcardSlot(
                             cardLayoutCoordinates = coords
                         }
                         .graphicsLayer {
+                            val pressLiftDp = pressLiftDpState.value
+                            val pressScale = pressScaleState.value
                             translationY = pressLiftDp.dp.toPx()
                             scaleX = pressScale
                             scaleY = pressScale

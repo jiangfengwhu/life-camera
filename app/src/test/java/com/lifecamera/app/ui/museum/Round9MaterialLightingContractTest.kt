@@ -1,5 +1,6 @@
 package com.lifecamera.app.ui.museum
 
+import com.lifecamera.app.PbrWebpAlphaVerifier
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,37 +54,23 @@ class Round9MaterialLightingContractTest {
             totalPbrBytes in 1L until 2_000_000L,
         )
 
-        val pilAvailable = runCatching {
-            ProcessBuilder("python3", "-c", "import PIL").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-
-        if (pilAvailable) {
-            val checkScript = """
-                from pathlib import Path
-                from PIL import Image
-                import sys
-
-                p = Path(sys.argv[1])
-                im = Image.open(p).convert("RGBA")
-                w, h = im.size
-                assert (w, h) == (256, 360), f"Expected 256x360, got {w}x{h}"
-                a = im.split()[3]
-                band = 4
-                top_max = max(a.crop((0, 0, w, band)).getdata())
-                bot_max = max(a.crop((0, h - band, w, h)).getdata())
-                left_max = max(a.crop((0, 0, band, h)).getdata())
-                right_max = max(a.crop((w - band, 0, w, h)).getdata())
-                assert max(top_max, bot_max, left_max, right_max) == 0, f"Outer 4px alpha non-zero: T={top_max} B={bot_max} L={left_max} R={right_max}"
-                center_max = max(a.crop((48, 60, w - 40, h - 40)).getdata())
-                assert center_max >= 50, f"Shadow body alpha too faint: {center_max}"
-            """.trimIndent()
-            val proc = ProcessBuilder("python3", "-c", checkScript, shadowFile.absolutePath)
-                .redirectErrorStream(true)
-                .start()
-            val out = proc.inputStream.bufferedReader().readText().trim()
-            val exitCode = proc.waitFor()
-            assertEquals("pbr_postcard_float_shadow.webp pixel verification failed: $out", 0, exitCode)
-        }
+        val shadowImage = PbrWebpAlphaVerifier.decodeWebp(shadowFile)
+        assertEquals("Expected 256x360 width", 256, shadowImage.width)
+        assertEquals("Expected 256x360 height", 360, shadowImage.height)
+        val edgeStats = PbrWebpAlphaVerifier.measureOuterEdgeMaxAlpha(shadowImage, bandPx = 4)
+        assertEquals(
+            "Outer 4px alpha non-zero: T=${edgeStats.top} B=${edgeStats.bottom} L=${edgeStats.left} R=${edgeStats.right}",
+            0,
+            edgeStats.maxAlpha,
+        )
+        val centerMax = PbrWebpAlphaVerifier.measureRegionMaxAlpha(
+            image = shadowImage,
+            xStart = 48,
+            yStart = 60,
+            xEndExclusive = shadowImage.width - 40,
+            yEndExclusive = shadowImage.height - 40,
+        )
+        assertTrue("Shadow body alpha too faint: $centerMax", centerMax >= 50)
     }
 
     @Test

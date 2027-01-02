@@ -3997,8 +3997,8 @@ def bake_round36_postcard_back_assets() -> List[Tuple[str, Image.Image]]:
                 fill=engrave_dark,
             )
         else:
-            # 精雕对勾 ✓（Round 38 微提阴刻线宽与对比度，在暖棉纸底上一眼可辨）
-            ck_cx, ck_cy = kcx, kcy - 2.2 * SS
+            # 精雕对勾 ✓（Round 39 微上移 ~1.dp / 2× 超采样 4px 并略微加粗描边，拉开与下方 #E06338 暖琥珀微灯的呼吸间距）
+            ck_cx, ck_cy = kcx, kcy - 4.2 * SS
             s = cap_r * 0.44
             ck_pts = [
                 (ck_cx - s * 0.58, ck_cy + s * 0.02),
@@ -4006,8 +4006,8 @@ def bake_round36_postcard_back_assets() -> List[Tuple[str, Image.Image]]:
                 (ck_cx + s * 0.66, ck_cy - s * 0.44),
             ]
             hi_pts = [(px + 1.0 * SS, py + 1.3 * SS) for (px, py) in ck_pts]
-            d.line(hi_pts, fill=engrave_hi, width=max(4, int(round(3.1 * SS))), joint="curve")
-            d.line(ck_pts, fill=engrave_dark, width=max(4, int(round(3.1 * SS))), joint="curve")
+            d.line(hi_pts, fill=engrave_hi, width=max(5, int(round(3.6 * SS))), joint="curve")
+            d.line(ck_pts, fill=engrave_dark, width=max(5, int(round(3.6 * SS))), joint="curve")
 
         # 5) 底部居中微钻孔 LED（idle 熄灭暗孔 / active 点亮暖琥珀 #E06338 核心亮点 + 柔和暖光晕）
         led_x = kcx

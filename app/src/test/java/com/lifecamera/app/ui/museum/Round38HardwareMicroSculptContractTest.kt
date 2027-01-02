@@ -1,5 +1,6 @@
 package com.lifecamera.app.ui.museum
 
+import com.lifecamera.app.PbrWebpAlphaVerifier
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,18 +9,12 @@ import org.junit.Test
 
 /**
  * Round 38/100（Batch 10 首轮微雕）契约测试（纯 JVM/Kotlin 实现，无外部 Python 依赖）：
- * 1. 验证宽比例暖古铜陶土 PBR 长键贴图（`pbr_btn_bar_terracotta_well.webp`、`pbr_btn_bar_terracotta_cap.webp`）及重烘焙微雕贴图存在、RIFF/WEBP 文件头与尺寸/Alpha 标志正确、全站 PBR 总包体 < 1.5 MB（硬红线 < 2 MB），且均已在离线烘焙脚本 `edge_check_assets` 中注册 4px 零 alpha 校验；
+ * 1. 验证宽比例暖古铜陶土 PBR 长键贴图（`pbr_btn_bar_terracotta_well.webp`、`pbr_btn_bar_terracotta_cap.webp`）及重烘焙微雕贴图存在、外沿 4px 严格 `max_alpha == 0`、精确尺寸匹配、全站 PBR 总包体 < 1.5 MB（硬红线 < 2 MB），且均已在离线烘焙脚本 `edge_check_assets` 中注册；
  * 2. 验证 `PbrHardwarePillStyle.TERRACOTTA_BAR` 已在 `PbrAssetControls.kt` 与 `PicoEmbeddedAlbumPage.kt` 接入，且保留暖奶油白 `#FBF7F0` 底色与暖象牙白 `#FFFDF9` + `tnum` 字色；
  * 3. 验证 3:4 晒图预览层底部双 CTA 高度增至 `52.dp` 且黄铜「分享给好友」锁定纯深炭 `0xFF1C1612` 高对比字色/图标；
  * 4. 守护工程红线：零新增 Compose 绘图画布、零 `fadeIn`/`fadeOut`/`Crossfade`。
  */
 class Round38HardwareMicroSculptContractTest {
-
-    private data class WebpHeaderInfo(
-        val width: Int,
-        val height: Int,
-        val hasAlpha: Boolean,
-    )
 
     private fun resolveAppRoot(): File {
         val cwd = File(System.getProperty("user.dir") ?: ".")
@@ -41,53 +36,8 @@ class Round38HardwareMicroSculptContractTest {
         return file.readText()
     }
 
-    private fun parseWebpHeader(file: File): WebpHeaderInfo {
-        val bytes = file.readBytes()
-        assertTrue("${file.name} 文件过小，非合法 WebP", bytes.size >= 30)
-        val riff = String(bytes, 0, 4, Charsets.US_ASCII)
-        val webp = String(bytes, 8, 4, Charsets.US_ASCII)
-        assertEquals("${file.name} 缺少 RIFF 文件头", "RIFF", riff)
-        assertEquals("${file.name} 缺少 WEBP 标识", "WEBP", webp)
-
-        val chunkType = String(bytes, 12, 4, Charsets.US_ASCII)
-        return when (chunkType) {
-            "VP8X" -> {
-                val flags = bytes[20].toInt() and 0xFF
-                val hasAlpha = (flags and 0x10) != 0
-                val width = 1 + (
-                    (bytes[24].toInt() and 0xFF) or
-                        ((bytes[25].toInt() and 0xFF) shl 8) or
-                        ((bytes[26].toInt() and 0xFF) shl 16)
-                    )
-                val height = 1 + (
-                    (bytes[27].toInt() and 0xFF) or
-                        ((bytes[28].toInt() and 0xFF) shl 8) or
-                        ((bytes[29].toInt() and 0xFF) shl 16)
-                    )
-                WebpHeaderInfo(width = width, height = height, hasAlpha = hasAlpha)
-            }
-            "VP8L" -> {
-                assertEquals("${file.name} VP8L 签名异常", 0x2F, bytes[20].toInt() and 0xFF)
-                val bits = (bytes[21].toInt() and 0xFF) or
-                    ((bytes[22].toInt() and 0xFF) shl 8) or
-                    ((bytes[23].toInt() and 0xFF) shl 16) or
-                    ((bytes[24].toInt() and 0xFF) shl 24)
-                val width = (bits and 0x3FFF) + 1
-                val height = ((bits ushr 14) and 0x3FFF) + 1
-                val hasAlpha = ((bits ushr 28) and 0x1) != 0
-                WebpHeaderInfo(width = width, height = height, hasAlpha = hasAlpha)
-            }
-            "VP8 " -> {
-                val width = ((bytes[26].toInt() and 0xFF) or ((bytes[27].toInt() and 0xFF) shl 8)) and 0x3FFF
-                val height = ((bytes[28].toInt() and 0xFF) or ((bytes[29].toInt() and 0xFF) shl 8)) and 0x3FFF
-                WebpHeaderInfo(width = width, height = height, hasAlpha = false)
-            }
-            else -> throw AssertionError("${file.name} 不支持的 WebP chunk 类型: $chunkType")
-        }
-    }
-
     @Test
-    fun round38TerracottaBarAndRefinedAssetsHaveValidWebpHeadersSizeAndBakerEdgeCheck() {
+    fun round38TerracottaBarAndRefinedAssetsExistPass4pxZeroAlphaAndStayUnder1_5Mb() {
         val drawableDir = File(resolveAppRoot(), "src/main/res/drawable-nodpi")
         val expectedDimensions = mapOf(
             "pbr_btn_bar_terracotta_well.webp" to (640 to 112),
@@ -95,13 +45,10 @@ class Round38HardwareMicroSculptContractTest {
             "pbr_toggle_thumb_knurled.webp" to (200 to 84),
             "pbr_btn_edit_keycap_active.webp" to (144 to 144),
         )
-        expectedDimensions.forEach { (name, dims) ->
+        val targetAssets = expectedDimensions.keys.toList()
+        targetAssets.forEach { name ->
             val f = File(drawableDir, name)
             assertTrue("缺失或损坏 Round 38 PBR 贴图: $name", f.isFile && f.length() > 128L)
-            val header = parseWebpHeader(f)
-            assertEquals("$name 宽度应为 ${dims.first}", dims.first, header.width)
-            assertEquals("$name 高度应为 ${dims.second}", dims.second, header.height)
-            assertTrue("$name 须包含透明 Alpha 通道（用于外沿 4px 零 alpha 羽化）", header.hasAlpha)
         }
 
         val totalPbrBytes = drawableDir
@@ -113,13 +60,25 @@ class Round38HardwareMicroSculptContractTest {
             totalPbrBytes in 1L until 1_500_000L,
         )
 
+        PbrWebpAlphaVerifier.assertOuterEdgeZeroAlpha(
+            drawableDir = drawableDir,
+            assetNames = targetAssets,
+            bandPx = 4,
+            failureMessagePrefix = "Round 38 PBR 贴图外沿 4px 须严格 max_alpha == 0，异常",
+        )
+        expectedDimensions.forEach { (name, dims) ->
+            val image = PbrWebpAlphaVerifier.decodeWebp(File(drawableDir, name))
+            assertEquals("$name 宽度须为 ${dims.first}px", dims.first, image.width)
+            assertEquals("$name 高度须为 ${dims.second}px", dims.second, image.height)
+        }
+
         val bakerScript = File(resolveRepoRoot(), "scripts/generate_pbr_ui_assets.py")
         assertTrue("离线 PBR 烘焙脚本必须存在: ${bakerScript.absolutePath}", bakerScript.isFile)
         val bakerSource = bakerScript.readText()
         val edgeCheckAnchor = bakerSource.indexOf("edge_check_assets")
         assertTrue("烘焙脚本必须定义 edge_check_assets 外沿 4px 零 alpha 校验清单", edgeCheckAnchor > 0)
         val edgeCheckSection = bakerSource.substring(edgeCheckAnchor)
-        expectedDimensions.keys.forEach { assetName ->
+        targetAssets.forEach { assetName ->
             assertTrue(
                 "烘焙脚本 edge_check_assets 必须注册 $assetName 以保障外沿 4px 零 alpha",
                 edgeCheckSection.contains("\"$assetName\""),

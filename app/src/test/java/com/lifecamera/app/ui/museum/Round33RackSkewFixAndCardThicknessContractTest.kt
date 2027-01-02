@@ -1,5 +1,6 @@
 package com.lifecamera.app.ui.museum
 
+import com.lifecamera.app.PbrWebpAlphaVerifier
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.cos
@@ -179,39 +180,13 @@ class Round33RackSkewFixAndCardThicknessContractTest {
             totalPbrBytes in 1L until 2_000_000L,
         )
 
-        // 含透明边新 PBR 资产（pbr_photo_matte_sheen / pbr_rack_base_flange）外圈 4px max_alpha == 0
-        val pilAvailable = runCatching {
-            ProcessBuilder("python3", "-c", "import PIL").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-        if (pilAvailable) {
-            val script = """
-                from pathlib import Path
-                from PIL import Image
-                import sys
-
-                d = Path(sys.argv[1])
-                band = 4
-                failures = []
-                for name in ["pbr_photo_matte_sheen.webp", "pbr_rack_base_flange.webp"]:
-                    im = Image.open(d / name).convert("RGBA")
-                    w, h = im.size
-                    a = im.split()[3]
-                    top = max(a.crop((0, 0, w, band)).getdata())
-                    bot = max(a.crop((0, h - band, w, h)).getdata())
-                    left = max(a.crop((0, 0, band, h)).getdata())
-                    right = max(a.crop((w - band, 0, w, h)).getdata())
-                    if max(top, bot, left, right) != 0:
-                        failures.append(f"{name}: T={top} B={bot} L={left} R={right}")
-                if failures:
-                    print("; ".join(failures))
-                    sys.exit(1)
-            """.trimIndent()
-            val proc = ProcessBuilder("python3", "-c", script, drawableDir.absolutePath)
-                .redirectErrorStream(true)
-                .start()
-            val out = proc.inputStream.bufferedReader().readText().trim()
-            assertEquals("Round 33 透明边 PBR 资产外圈 4px 必须严格零 alpha: $out", 0, proc.waitFor())
-        }
+        // 含透明边新 PBR 资产（pbr_photo_matte_sheen / pbr_rack_base_flange）外圈 4px max_alpha == 0（纯 JVM 校验）
+        PbrWebpAlphaVerifier.assertOuterEdgeZeroAlpha(
+            drawableDir = drawableDir,
+            assetNames = listOf("pbr_photo_matte_sheen.webp", "pbr_rack_base_flange.webp"),
+            bandPx = 4,
+            failureMessagePrefix = "Round 33 透明边 PBR 资产外圈 4px 必须严格零 alpha",
+        )
 
         // 源码工程红线与接线校验
         val rackSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PostcardRack3D.kt")
