@@ -1,5 +1,6 @@
 package com.lifecamera.app.ui.museum
 
+import com.lifecamera.app.PbrWebpAlphaVerifier
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -53,37 +54,20 @@ class Round38HardwareMicroSculptContractTest {
             totalPbrBytes in 1L until 1_500_000L,
         )
 
-        val checkScript = """
-            import sys
-            from pathlib import Path
-            from PIL import Image
-            d = Path(sys.argv[1])
-            names = sys.argv[2:]
-            band = 4
-            failures = []
-            for name in names:
-                im = Image.open(d / name).convert("RGBA")
-                w, h = im.size
-                a = im.split()[3]
-                t = max(a.crop((0, 0, w, band)).getdata())
-                b = max(a.crop((0, h - band, w, h)).getdata())
-                l = max(a.crop((0, 0, band, h)).getdata())
-                r = max(a.crop((w - band, 0, w, h)).getdata())
-                if max(t, b, l, r) != 0:
-                    failures.append(f"{name}: T={t} B={b} L={l} R={r}")
-            for bar_name in ("pbr_btn_bar_terracotta_well.webp", "pbr_btn_bar_terracotta_cap.webp"):
-                im = Image.open(d / bar_name)
-                if im.size != (640, 112):
-                    failures.append(f"{bar_name}: expected (640, 112), got {im.size}")
-            if failures:
-                print("; ".join(failures))
-                sys.exit(1)
-        """.trimIndent()
-        val proc = ProcessBuilder(listOf("python3", "-c", checkScript, drawableDir.absolutePath) + targetAssets)
-            .redirectErrorStream(true)
-            .start()
-        val output = proc.inputStream.bufferedReader().readText().trim()
-        assertEquals("Round 38 PBR 贴图外沿 4px 须严格 max_alpha == 0 且通栏尺寸 640×112，异常: $output", 0, proc.waitFor())
+        PbrWebpAlphaVerifier.assertOuterEdgeZeroAlpha(
+            drawableDir = drawableDir,
+            assetNames = targetAssets,
+            bandPx = 4,
+            failureMessagePrefix = "Round 38 PBR 贴图外沿 4px 须严格 max_alpha == 0，异常",
+        )
+        listOf(
+            "pbr_btn_bar_terracotta_well.webp",
+            "pbr_btn_bar_terracotta_cap.webp",
+        ).forEach { barName ->
+            val image = PbrWebpAlphaVerifier.decodeWebp(File(drawableDir, barName))
+            assertEquals("$barName 通栏宽度须为 640px", 640, image.width)
+            assertEquals("$barName 通栏高度须为 112px", 112, image.height)
+        }
     }
 
     @Test
