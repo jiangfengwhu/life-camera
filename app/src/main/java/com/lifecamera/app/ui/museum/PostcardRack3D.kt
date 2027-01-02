@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -225,6 +226,7 @@ fun PostcardRack3D(
     tactile: TactileEngine? = null,
     onTierStepPxMeasured: (Float) -> Unit = {},
     onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
+    onInteractiveSlotBoundsProviderChanged: ((String, (() -> Rect?)?) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit = { _, _ -> },
 ) {
     val density = LocalDensity.current
@@ -365,6 +367,7 @@ fun PostcardRack3D(
                     rackInteractive = interactive,
                     tactile = tactile,
                     onPulledOutSlotRectMeasured = onPulledOutSlotRectMeasured,
+                    onInteractiveSlotBoundsProviderChanged = onInteractiveSlotBoundsProviderChanged,
                     onSelectPostcard = onSelectPostcard,
                 )
             }
@@ -955,6 +958,7 @@ private fun RackFacePrismLayer(
     rackInteractive: Boolean,
     tactile: TactileEngine? = null,
     onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
+    onInteractiveSlotBoundsProviderChanged: ((String, (() -> Rect?)?) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -973,16 +977,16 @@ private fun RackFacePrismLayer(
     }
 
     // 仅在离散阈值跨越（±90° 正反切换、±60° 分层桶、±42° 侧缘暗化、滚动跨越整层）时触发极少数重组
-    val isBackFacing by remember(sideIndex) {
+    val isBackFacing by remember(sideIndex, rackYawDegreesProvider) {
         derivedStateOf { computeCurrentPose().isBackFacing }
     }
-    val isSideEdge by remember(sideIndex) {
+    val isSideEdge by remember(sideIndex, rackYawDegreesProvider) {
         derivedStateOf {
             val p = computeCurrentPose()
             !p.isBackFacing && abs(p.relativeYawDeg) > 42f
         }
     }
-    val sideCoreOnStartEdge by remember(sideIndex) {
+    val sideCoreOnStartEdge by remember(sideIndex, rackYawDegreesProvider) {
         derivedStateOf {
             computeCurrentPose().relativeYawDeg >= 0f
         }
@@ -993,14 +997,14 @@ private fun RackFacePrismLayer(
     val zDepthProvider = remember(sideIndex, rackYawDegreesProvider) {
         { computeCurrentPose().zDepth }
     }
-    val interactive by remember(sideIndex, rackInteractive) {
+    val interactive by remember(sideIndex, rackInteractive, rackYawDegreesProvider) {
         derivedStateOf {
             val p = computeCurrentPose()
             rackInteractive && !p.isBackFacing && abs(p.relativeYawDeg) < 60f
         }
     }
     // 离散 zIndex 分层（背面 10 / 侧面 30 / 正面 50），避免每帧 zDepth 浮点微变触发重组
-    val zIndexOrder by remember(sideIndex) {
+    val zIndexOrder by remember(sideIndex, rackYawDegreesProvider) {
         derivedStateOf {
             val p = computeCurrentPose()
             when {
@@ -1142,6 +1146,7 @@ private fun RackFacePrismLayer(
                             interactive = interactive,
                             tactile = tactile,
                             onPulledOutSlotRectMeasured = onPulledOutSlotRectMeasured,
+                            onInteractiveSlotBoundsProviderChanged = onInteractiveSlotBoundsProviderChanged,
                             onSelectPostcard = onSelectPostcard,
                         )
                     }
@@ -1174,6 +1179,7 @@ private fun RackPostcardSlot(
     interactive: Boolean,
     tactile: TactileEngine? = null,
     onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
+    onInteractiveSlotBoundsProviderChanged: ((String, (() -> Rect?)?) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit,
 ) {
     val context = LocalContext.current
@@ -1225,8 +1231,29 @@ private fun RackPostcardSlot(
             }
     }
 
-    val cardShape = RoundedCornerShape(1.5.dp)
+    // 注册正面可交互槽位的按需根坐标查询闭包（零每帧重组，抬手瞬间实时读取最新 3D 变换矩阵投影矩形）
+    DisposableEffect(record?.id, interactive, isBackFacing, isPulledOut, onInteractiveSlotBoundsProviderChanged) {
+        val activeId = record?.id
+        if (activeId != null && interactive && !isBackFacing && !isPulledOut) {
+            onInteractiveSlotBoundsProviderChanged?.invoke(activeId) { resolveLiveSlotBoundsInRoot() }
+        }
+        onDispose {
+            if (activeId != null) {
+                onInteractiveSlotBoundsProviderChanged?.invoke(activeId, null)
+            }
+        }
+    }
 
+    val cardShape = RoundedCornerShape(1.5.dp)
+    val a11yLabel = remember(photoIndex, record?.note) {
+        val note = record?.note.orEmpty()
+        if (note.isNotBlank()) {
+            "第 ${photoIndex + 1} 张明信片：${note.take(20)}"
+        } else {
+            "第 ${photoIndex + 1} 张明信片"
+        }
+    }
+    // 点击与无障碍语义锚定在稳定槽位外层容器（位于 pressLiftDp 视觉上浮层之前），避免按压瞬间热区偏移取消点击
     Box(
         contentAlignment = Alignment.BottomCenter,
         modifier = Modifier
@@ -1240,7 +1267,27 @@ private fun RackPostcardSlot(
                         onPulledOutSlotRectMeasured?.invoke(bounds)
                     }
                 }
-            },
+            }
+            .then(
+                if (record != null && interactive && !isBackFacing) {
+                    Modifier
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = a11yLabel
+                            role = Role.Button
+                            onClick(label = "抽出查看明信片") {
+                                onSelectPostcard(record, resolveLiveSlotBoundsInRoot())
+                                true
+                            }
+                        }
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            onClick = { onSelectPostcard(record, resolveLiveSlotBoundsInRoot()) },
+                        )
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         if (record != null) {
             if (isBackFacing) {
@@ -1308,13 +1355,6 @@ private fun RackPostcardSlot(
                         .precision(Precision.INEXACT)
                         .crossfade(false)
                         .build()
-                }
-                val a11yLabel = remember(photoIndex, record.note) {
-                    if (record.note.isNotBlank()) {
-                        "第 ${photoIndex + 1} 张明信片：${record.note.take(20)}"
-                    } else {
-                        "第 ${photoIndex + 1} 张明信片"
-                    }
                 }
 
                 // 双层偏移挤出 350gsm+ 立体纸芯架构（Extruded Card Slab，slabDepthDp = 3.0.dp，静止右下 +0.8/+1.2dp，旋转零重组连续显露）
@@ -1395,26 +1435,6 @@ private fun RackPostcardSlot(
                                 ),
                             ),
                             shape = cardShape,
-                        )
-                        .then(
-                            if (interactive) {
-                                Modifier
-                                    .semantics(mergeDescendants = true) {
-                                        contentDescription = a11yLabel
-                                        role = Role.Button
-                                        onClick(label = "抽出查看明信片") {
-                                            onSelectPostcard(record, resolveLiveSlotBoundsInRoot())
-                                            true
-                                        }
-                                    }
-                                    .clickable(
-                                        interactionSource = interactionSource,
-                                        indication = null,
-                                        onClick = { onSelectPostcard(record, resolveLiveSlotBoundsInRoot()) },
-                                    )
-                            } else {
-                                Modifier
-                            },
                         ),
                 ) {
                     // 冷压 350gsm 厚棉纸正面相纸框 PBR 贴图（全面替换平涂纯色纸边）
