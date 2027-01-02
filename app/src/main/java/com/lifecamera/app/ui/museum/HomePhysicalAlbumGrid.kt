@@ -1,9 +1,12 @@
 package com.lifecamera.app.ui.museum
 
+import android.content.Context
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -29,6 +32,8 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -37,10 +42,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -61,8 +71,50 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
+import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
 import java.io.File
 import kotlin.math.abs
+
+private val COVER_OVERHANG_SHAPE = RoundedCornerShape(10.dp)
+private val SPREAD_PAGER_SHAPE = RoundedCornerShape(4.dp)
+private val PHOTO_TILE_SHAPE = RoundedCornerShape(2.dp)
+
+/** 仅用于单测观测组合与绘制/合成帧读值的零开销内部探针；生产环境恒为 null。 */
+internal var homeAlbumGridComposeProbe: ((String) -> Unit)? = null
+internal var homeAlbumGridCoverColorProbe: ((Color, Color) -> Unit)? = null
+internal var homeAlbumGridBookTiltProbe: ((Float, Float, Float) -> Unit)? = null
+internal var homeAlbumGridTilePressScaleProbe: ((Int, Float) -> Unit)? = null
+
+private fun readAlbumGridSystemAnimatorDurationScale(context: Context): Float =
+    runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
+        )
+    }.getOrDefault(ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE)
+
+/**
+ * 统一解析 3D 精装画册网格的减弱动效策略：
+ * - 显式传入 [isReducedMotionOverride] 时优先采用覆写值；
+ * - 否则融合 `tactile?.reducedMotionEnabled == true` 与系统 `Settings.Global.ANIMATOR_DURATION_SCALE`
+ *   经 [ReducedMotionAdaptationSpec.resolveMotionPolicy] 解析结果，无权限/异常时安全回退 `1f`。
+ */
+@Composable
+private fun rememberAlbumGridReducedMotion(
+    tactile: TactileEngine? = null,
+    isReducedMotionOverride: Boolean? = null,
+): Boolean {
+    if (isReducedMotionOverride != null) return isReducedMotionOverride
+    if (tactile?.reducedMotionEnabled == true) return true
+    val context = LocalContext.current
+    val policy = remember(context) {
+        ReducedMotionAdaptationSpec.resolveMotionPolicy(
+            readAlbumGridSystemAnimatorDurationScale(context),
+        )
+    }
+    return policy.isReducedMotion
+}
 
 /**
  * 1:1 复刻 `popsa_07_3d_page_turn.jpg` 的 3D 立体精装画册跨页网格组件（零 Canvas、零活页环、零 `+` 号矩阵）：
@@ -90,7 +142,13 @@ internal fun HomePhysicalAlbumGrid(
     developProgressForId: ((String) -> Float)? = null,
     timeSecondsProvider: () -> Float = { 0f },
     enablePixelDevelop: Boolean = true,
+    isReducedMotion: Boolean? = null,
 ) {
+    val composeProbe = homeAlbumGridComposeProbe
+    if (composeProbe != null) {
+        SideEffect { composeProbe("grid") }
+    }
+
     var lastSettledPage by remember { mutableIntStateOf(pagerState.currentPage) }
     LaunchedEffect(pagerState.currentPage) {
         if (pagerState.currentPage != lastSettledPage) {
@@ -99,15 +157,34 @@ internal fun HomePhysicalAlbumGrid(
         }
     }
 
+    val resolvedReducedMotion = rememberAlbumGridReducedMotion(
+        tactile = tactile,
+        isReducedMotionOverride = isReducedMotion,
+    )
     val density = LocalDensity.current
-    val animatedClothColor by animateColorAsState(
-        targetValue = coverTheme.coverClothColor,
-        animationSpec = tween(durationMillis = 320),
+    val coverRimStrokePx = remember(density) { with(density) { 1.dp.toPx() } }
+    val coverCornerRadius = remember(density) {
+        val radiusPx = with(density) { 10.dp.toPx() }
+        CornerRadius(radiusPx, radiusPx)
+    }
+    val coverInnerCornerRadius = remember(density, coverRimStrokePx) {
+        val innerRadiusPx = (with(density) { 10.dp.toPx() } - coverRimStrokePx * 0.5f).coerceAtLeast(0f)
+        CornerRadius(innerRadiusPx, innerRadiusPx)
+    }
+    val coverRimStroke = remember(coverRimStrokePx) { Stroke(width = coverRimStrokePx) }
+
+    val animatedClothColorState: State<Color> = animateColorAsState(
+        targetValue = if (coverTheme == PhotobookCoverTheme.PEARL_LINEN) {
+            Color.Transparent
+        } else {
+            coverTheme.coverClothColor
+        },
+        animationSpec = if (resolvedReducedMotion) snap() else tween(durationMillis = 320),
         label = "photobookClothColor",
     )
-    val animatedRimColor by animateColorAsState(
+    val animatedRimColorState: State<Color> = animateColorAsState(
         targetValue = coverTheme.coverRimTint,
-        animationSpec = tween(durationMillis = 320),
+        animationSpec = if (resolvedReducedMotion) snap() else tween(durationMillis = 320),
         label = "photobookRimColor",
     )
 
@@ -136,11 +213,16 @@ internal fun HomePhysicalAlbumGrid(
             modifier = Modifier
                 .size(width = bookW, height = bookH)
                 .graphicsLayer {
-                    val gyroX = if (enableDynamicLight) tiltXProvider().coerceIn(-1f, 1f) else 0f
-                    val gyroY = if (enableDynamicLight) tiltYProvider().coerceIn(-1f, 1f) else 0f
-                    rotationX = HomeAlbumGridContract.BOOK_REST_ROTATION_X_DEG - gyroY * 2.8f
-                    rotationY = gyroX * 3.6f
-                    rotationZ = gyroX * 0.6f
+                    val gyroActive = enableDynamicLight && !resolvedReducedMotion
+                    val gyroX = if (gyroActive) tiltXProvider().coerceIn(-1f, 1f) else 0f
+                    val gyroY = if (gyroActive) tiltYProvider().coerceIn(-1f, 1f) else 0f
+                    val targetRotX = HomeAlbumGridContract.BOOK_REST_ROTATION_X_DEG - gyroY * 2.8f
+                    val targetRotY = gyroX * 3.6f
+                    val targetRotZ = gyroX * 0.6f
+                    homeAlbumGridBookTiltProbe?.invoke(targetRotX, targetRotY, targetRotZ)
+                    rotationX = targetRotX
+                    rotationY = targetRotY
+                    rotationZ = targetRotZ
                     cameraDistance = 18f * density.density
                     clip = false
                 },
@@ -153,26 +235,35 @@ internal fun HomePhysicalAlbumGrid(
                 modifier = Modifier.fillMaxSize(),
             )
 
-            // 层 1.5：4 套高对比布面硬壳外沿（清晰外露约 5–6dp 硬壳布面与压边，平滑过渡颜色）
-            val coverOverhangShape = RoundedCornerShape(10.dp)
+            // 层 1.5：4 套高对比布面硬壳外沿（清晰外露约 5–6dp 硬壳布面与压边，绘制阶段零重组平滑过渡颜色）
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .offset(x = bookW * 0.064f, y = bookH * 0.076f)
                     .size(width = bookW * 0.872f, height = bookH * 0.812f)
-                    .clip(coverOverhangShape)
-                    .background(
-                        if (coverTheme == PhotobookCoverTheme.PEARL_LINEN) {
-                            Color.Transparent
-                        } else {
-                            animatedClothColor
-                        },
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = animatedRimColor.copy(alpha = 0.72f),
-                        shape = coverOverhangShape,
-                    ),
+                    .clip(COVER_OVERHANG_SHAPE)
+                    .drawBehind {
+                        val clothColor = animatedClothColorState.value
+                        val rimColor = animatedRimColorState.value
+                        homeAlbumGridCoverColorProbe?.invoke(clothColor, rimColor)
+                        if (clothColor.alpha > 0.001f) {
+                            drawRoundRect(
+                                color = clothColor,
+                                cornerRadius = coverCornerRadius,
+                            )
+                        }
+                        val halfStroke = coverRimStrokePx * 0.5f
+                        drawRoundRect(
+                            color = rimColor.copy(alpha = 0.72f),
+                            topLeft = Offset(halfStroke, halfStroke),
+                            size = Size(
+                                width = (size.width - coverRimStrokePx).coerceAtLeast(0f),
+                                height = (size.height - coverRimStrokePx).coerceAtLeast(0f),
+                            ),
+                            cornerRadius = coverInnerCornerRadius,
+                            style = coverRimStroke,
+                        )
+                    },
             )
 
             // 层 2：中轴书脊 3D 卷曲翻页画册跨页（每页 2×2，跨页 8 张）
@@ -183,7 +274,7 @@ internal fun HomePhysicalAlbumGrid(
                     .align(Alignment.TopStart)
                     .offset(x = spreadLeftDp, y = spreadTopDp)
                     .size(width = spreadW, height = spreadH)
-                    .clip(RoundedCornerShape(4.dp)),
+                    .clip(SPREAD_PAGER_SHAPE),
             ) { spreadIndex ->
                 val pageOffset = (pagerState.currentPage - spreadIndex) + pagerState.currentPageOffsetFraction
                 val turnTransform = HomeAlbumGridContract.computeSpreadPageTurnTransform(pageOffset)
@@ -229,6 +320,7 @@ internal fun HomePhysicalAlbumGrid(
                                 developProgressForId = developProgressForId,
                                 timeSecondsProvider = timeSecondsProvider,
                                 enablePixelDevelop = enablePixelDevelop,
+                                isReducedMotion = resolvedReducedMotion,
                                 onSelectExhibit = onSelectExhibit,
                                 onEmptyBookTap = onEmptyBookTap,
                                 modifier = Modifier.fillMaxSize(),
@@ -279,6 +371,7 @@ internal fun HomePhysicalAlbumGrid(
                                 developProgressForId = developProgressForId,
                                 timeSecondsProvider = timeSecondsProvider,
                                 enablePixelDevelop = enablePixelDevelop,
+                                isReducedMotion = resolvedReducedMotion,
                                 onSelectExhibit = onSelectExhibit,
                                 onEmptyBookTap = onEmptyBookTap,
                                 modifier = Modifier.fillMaxSize(),
@@ -332,6 +425,7 @@ private fun PhotobookHalfPageGrid(
     developProgressForId: ((String) -> Float)?,
     timeSecondsProvider: () -> Float,
     enablePixelDevelop: Boolean,
+    isReducedMotion: Boolean,
     onSelectExhibit: (MemoryRecord) -> Unit,
     onEmptyBookTap: () -> Unit,
     modifier: Modifier = Modifier,
@@ -405,6 +499,7 @@ private fun PhotobookHalfPageGrid(
                             tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
                             onSelectExhibit(selected)
                         },
+                        isReducedMotion = isReducedMotion,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
@@ -431,31 +526,43 @@ private fun PhotobookPhotoTile(
     timeSecondsProvider: () -> Float,
     onSelectExhibit: (MemoryRecord) -> Unit,
     modifier: Modifier = Modifier,
+    isReducedMotion: Boolean? = null,
 ) {
-    val tileShape = RoundedCornerShape(2.dp)
+    val composeProbe = homeAlbumGridComposeProbe
+    if (composeProbe != null) {
+        SideEffect { composeProbe("tile_$globalIndex") }
+    }
+
     if (record == null) {
         // 空槽保持零文字/零加号，仅呈现极淡 0.5.dp 暖灰微凹相框压印
         Box(
             modifier = modifier
-                .clip(tileShape)
+                .clip(PHOTO_TILE_SHAPE)
                 .border(
                     width = 0.5.dp,
                     color = Color(0xFFC8BFB2).copy(alpha = 0.26f),
-                    shape = tileShape,
+                    shape = PHOTO_TILE_SHAPE,
                 ),
         )
         return
     }
 
     val context = LocalContext.current
+    val resolvedReducedMotion = rememberAlbumGridReducedMotion(
+        isReducedMotionOverride = isReducedMotion,
+    )
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
+    val pressScaleState: State<Float> = animateFloatAsState(
         targetValue = if (isPressed) 0.96f else 1f,
-        animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = Spring.StiffnessHigh,
-        ),
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.78f,
+                stiffness = Spring.StiffnessHigh,
+            )
+        },
         label = "photobookTilePress",
     )
 
@@ -483,10 +590,12 @@ private fun PhotobookPhotoTile(
     Box(
         modifier = modifier
             .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
+                val scale = pressScaleState.value
+                homeAlbumGridTilePressScaleProbe?.invoke(globalIndex, scale)
+                scaleX = scale
+                scaleY = scale
             }
-            .clip(tileShape)
+            .clip(PHOTO_TILE_SHAPE)
             .clipToBounds()
             .background(Color(0xFFF4F1EA))
             .semantics(mergeDescendants = true) {
