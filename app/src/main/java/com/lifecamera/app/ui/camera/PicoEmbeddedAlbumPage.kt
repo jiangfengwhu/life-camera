@@ -1,14 +1,17 @@
 package com.lifecamera.app.ui.camera
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -75,9 +78,11 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import com.lifecamera.app.R
 import com.lifecamera.app.audio.HapticCue
+import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.LocalAlbumRepository
+import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
 import com.lifecamera.app.ui.album.DarkroomMediaAccessState
 import com.lifecamera.app.ui.album.DarkroomPermissionContract
 import com.lifecamera.app.ui.darkroom.BatchImportProgress
@@ -85,6 +90,8 @@ import com.lifecamera.app.ui.darkroom.DarkroomBatchImportContract
 import com.lifecamera.app.ui.museum.PbrHardwarePillButton
 import com.lifecamera.app.ui.museum.PbrHardwarePillStyle
 import com.lifecamera.app.ui.theme.LifeFonts
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -121,6 +128,79 @@ internal data class PicoAlbumPreviewOverride(
 )
 
 /**
+ * Round 55：Pico 嵌入式相册选片机械声学动作语义。
+ */
+internal enum class PicoAlbumAction {
+    /** 底部「放入架上 (N)」主 CTA：与 3D 书架抽卡 `PAPER_FLIP` 形成入架 ↔ 出架声学对称。 */
+    IMPORT_TO_RACK,
+
+    /** 顶部「清空」按钮：克制机械拨盘轻滴声 + 轻点击触觉。 */
+    CLEAR_SELECTION,
+}
+
+/**
+ * Round 55：相册动作声学与触觉契约快照（纯 Kotlin 可测）。
+ */
+internal data class PicoAlbumAcousticSpec(
+    val sound: MechanicalSound,
+    val haptic: HapticCue,
+    val volume: Float,
+)
+
+/**
+ * Round 55：Pico 嵌入式相册选片声学闭环与满额触顶轻阻微抖契约。
+ */
+internal object PicoAlbumTactileContract {
+    const val IMPORT_VOLUME: Float = 0.72f
+    const val CLEAR_VOLUME: Float = 0.42f
+    const val LIMIT_SHAKE_AMPLITUDE_DP: Float = 4f
+    const val LIMIT_SHAKE_DURATION_MS: Int = 140
+    const val LIMIT_SHAKE_CYCLES: Float = 2f
+
+    fun resolveAcoustic(action: PicoAlbumAction): PicoAlbumAcousticSpec = when (action) {
+        PicoAlbumAction.IMPORT_TO_RACK -> PicoAlbumAcousticSpec(
+            sound = MechanicalSound.PAPER_FLIP,
+            haptic = HapticCue.CONFIRM,
+            volume = IMPORT_VOLUME,
+        )
+        PicoAlbumAction.CLEAR_SELECTION -> PicoAlbumAcousticSpec(
+            sound = MechanicalSound.DIAL_TICK,
+            haptic = HapticCue.CLICK,
+            volume = CLEAR_VOLUME,
+        )
+    }
+}
+
+/**
+ * 计算选片触达批量上限时单格缩略图的水平阻尼微抖位移（单位：dp）：
+ * - 系统减弱动效下严格返回 `0f`；
+ * - 起点 `progress <= 0f` 与终点 `progress >= 1f` 严格归零，避免残留偏移；
+ * - 全程严格限定于 `[-amplitudeDp, +amplitudeDp]`（默认 `±4.dp`），带双向阻尼收敛。
+ */
+internal fun computeAlbumLimitShakeOffsetDp(
+    progress: Float,
+    reducedMotion: Boolean = false,
+    amplitudeDp: Float = PicoAlbumTactileContract.LIMIT_SHAKE_AMPLITUDE_DP,
+): Float {
+    if (reducedMotion) return 0f
+    if (!progress.isFinite() || progress <= 0f || progress >= 1f) return 0f
+    if (!amplitudeDp.isFinite() || amplitudeDp <= 0f) return 0f
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    val envelope = 1f - clampedProgress
+    val wave = sin(clampedProgress * 2.0 * PI * PicoAlbumTactileContract.LIMIT_SHAKE_CYCLES).toFloat()
+    return (amplitudeDp * envelope * wave).coerceIn(-amplitudeDp, amplitudeDp)
+}
+
+private fun readAlbumSystemAnimatorDurationScale(context: Context): Float =
+    runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        )
+    }.getOrDefault(1f)
+
+/**
  * 嵌入在 `Pico Cam` 半屏机身内的「相册」页面（左右滑切换 `相机 ↔ 相册`）：
  * - 复用 `LocalAlbumRepository` 与系统照片选择器，视觉与首页奶油米白明信片架及纸质明信片保持一致的温润质感；
  * - 支持单选/多选批量导入（最多 `DarkroomBatchImportContract.MAX_BATCH_SELECTION` 张）；
@@ -139,6 +219,12 @@ internal fun PicoEmbeddedAlbumPage(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val systemReducedMotion = remember(context) {
+        ReducedMotionAdaptationSpec.resolveMotionPolicy(
+            readAlbumSystemAnimatorDurationScale(context),
+        ).isReducedMotion
+    }
+    val isReducedMotion = tactile.reducedMotionEnabled || systemReducedMotion
 
     fun checkAccessState(): DarkroomMediaAccessState {
         if (previewOverride != null) return previewOverride.accessState
@@ -326,8 +412,10 @@ internal fun PicoEmbeddedAlbumPage(
                     )
                     PbrHardwarePillButton(
                         onClick = {
-                            tactile.haptic(HapticCue.CLICK)
+                            val clearSpec = PicoAlbumTactileContract.resolveAcoustic(PicoAlbumAction.CLEAR_SELECTION)
+                            tactile.feedback(clearSpec.sound, clearSpec.haptic, volume = clearSpec.volume)
                             selectedUris.clear()
+                            // Round 55: 升级自 tactile.haptic(HapticCue.CLICK)，保留 CLICK 触觉并补齐 DIAL_TICK 声学
                         },
                         contentDescription = "清空已选照片",
                         style = PbrHardwarePillStyle.IVORY,
@@ -598,6 +686,7 @@ internal fun PicoEmbeddedAlbumPage(
                                 animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
                                 label = "albumTileSelectedScale",
                             )
+                            val limitShakeProgress = remember(photo.contentUri) { Animatable(0f) }
 
                             Box(
                                 modifier = Modifier
@@ -607,6 +696,10 @@ internal fun PicoEmbeddedAlbumPage(
                                         val combinedScale = tilePressScaleState.value * tileSelectedScaleState.value
                                         scaleX = combinedScale
                                         scaleY = combinedScale
+                                        translationX = computeAlbumLimitShakeOffsetDp(
+                                            progress = limitShakeProgress.value,
+                                            reducedMotion = isReducedMotion,
+                                        ).dp.toPx()
                                     }
                                     .then(
                                         if (!isSelected) {
@@ -670,6 +763,19 @@ internal fun PicoEmbeddedAlbumPage(
                                                 selectedUris.remove(photo.contentUri)
                                             } else if (selectedUris.size < DarkroomBatchImportContract.MAX_BATCH_SELECTION) {
                                                 selectedUris.add(photo.contentUri)
+                                            } else if (!isReducedMotion) {
+                                                scope.launch {
+                                                    limitShakeProgress.stop()
+                                                    limitShakeProgress.snapTo(0f)
+                                                    limitShakeProgress.animateTo(
+                                                        targetValue = 1f,
+                                                        animationSpec = tween(
+                                                            durationMillis = PicoAlbumTactileContract.LIMIT_SHAKE_DURATION_MS,
+                                                            easing = LinearEasing,
+                                                        ),
+                                                    )
+                                                    limitShakeProgress.snapTo(0f)
+                                                }
                                             }
                                         },
                                     ),
@@ -875,7 +981,8 @@ internal fun PicoEmbeddedAlbumPage(
                 val isDeniedEmpty = accessState == DarkroomMediaAccessState.DENIED
                 PbrHardwarePillButton(
                     onClick = {
-                        tactile.haptic(HapticCue.CLICK)
+                        val importSpec = PicoAlbumTactileContract.resolveAcoustic(PicoAlbumAction.IMPORT_TO_RACK)
+                        tactile.feedback(importSpec.sound, importSpec.haptic, volume = importSpec.volume)
                         val selectedPhotos = selectedUris.mapNotNull { uri ->
                             photos.firstOrNull { it.contentUri == uri }
                         }
@@ -889,7 +996,7 @@ internal fun PicoEmbeddedAlbumPage(
                         }
                     },
                     contentDescription = if (canImport) "放入架上 $count 张" else "选择照片",
-                    style = if (canImport) PbrHardwarePillStyle.TERRACOTTA_BAR else PbrHardwarePillStyle.IVORY,
+                    style = if (canImport) PbrHardwarePillStyle.TERRACOTTA_BAR else PbrHardwarePillStyle.IVORY_BAR,
                     height = 46.dp,
                     minWidth = 140.dp,
                     enabled = canImport,

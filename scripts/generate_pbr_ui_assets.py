@@ -4887,6 +4887,106 @@ def bake_round38_wide_terracotta_bar_assets() -> List[Tuple[str, Image.Image]]:
     return results
 
 
+def bake_round55_wide_ivory_bar_assets() -> List[Tuple[str, Image.Image]]:
+    """
+    Round 55 宽比例通栏暖象牙微哑陶瓷 PBR 硬件长键帽（2× 超采样，外沿 >= 4px 严格 max_alpha == 0）：
+    - pbr_btn_bar_ivory_cap.webp (640×112) — 与 pbr_btn_bar_terracotta_cap.webp 同源 640×112 宽比例几何，
+      搭配暖象牙微哑陶瓷材质（与 pbr_btn_pill_ivory_cap.webp 同源色阶），彻底消除通栏禁用态左右圆角拉伸畸变。
+    """
+    results: List[Tuple[str, Image.Image]] = []
+    guard = 6 * SS  # 下采样后外沿 6px 严格零 alpha，稳妥满足 >= 4px 契约
+
+    def pill_sdf(px: float, py: float, cx: float, cy: float, half_straight: float, radius: float) -> float:
+        dx = abs(px - cx) - half_straight
+        if dx < 0.0:
+            dx = 0.0
+        dy = py - cy
+        return math.hypot(dx, dy) - radius
+
+    tw, th = 640, 112
+    w, h = tw * SS, th * SS
+    kcx = w * 0.5
+    kcy = h * 0.468
+    cap_r = h * 0.325
+    cap_half_s = w * 0.5 - cap_r - 15.0 * SS
+    skirt_shift = 4.6 * SS  # ~2.2dp 立体侧壁裙边，与陶土宽条长键一致
+
+    sh = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sh)
+    sh_bbox = (
+        kcx - cap_half_s - cap_r,
+        kcy - cap_r + skirt_shift + 2.0 * SS,
+        kcx + cap_half_s + cap_r,
+        kcy + cap_r + skirt_shift + 4.5 * SS,
+    )
+    sd.rounded_rectangle(sh_bbox, radius=int(round(cap_r)), fill=(28, 22, 16, 116))
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=4.0 * SS))
+
+    top_rgb = (252.0, 248.0, 241.0)       # 暖象牙微哑陶瓷受光顶面
+    bot_rgb = (228.0, 217.0, 202.0)       # 暖象牙微哑陶瓷底面过渡
+    skirt_top_rgb = (196.0, 181.0, 161.0) # 立体侧壁受光面
+    skirt_bot_rgb = (156.0, 140.0, 120.0) # 立体侧壁暗面
+
+    sk_buf = bytearray(w * h * 4)
+    sidx = 0
+    for y in range(h):
+        for x in range(w):
+            d = pill_sdf(x, y, kcx, kcy + skirt_shift, cap_half_s, cap_r)
+            if d <= 1.2 * SS:
+                aa = 1.0 if d <= -0.4 * SS else max(0.0, (1.2 * SS - d) / (1.6 * SS))
+                nx = max(-1.0, min(1.0, (x - kcx) / max(1.0, cap_half_s + cap_r)))
+                shade = 0.5 + 0.5 * (-nx * 0.42)
+                sk_buf[sidx] = clamp255(lerp(skirt_bot_rgb[0], skirt_top_rgb[0], shade))
+                sk_buf[sidx + 1] = clamp255(lerp(skirt_bot_rgb[1], skirt_top_rgb[1], shade))
+                sk_buf[sidx + 2] = clamp255(lerp(skirt_bot_rgb[2], skirt_top_rgb[2], shade))
+                sk_buf[sidx + 3] = clamp255(aa * 255.0)
+            sidx += 4
+    skirt = Image.frombytes("RGBA", (w, h), bytes(sk_buf))
+
+    cap_buf = bytearray(w * h * 4)
+    cidx = 0
+    for y in range(h):
+        ny = (y - kcy) / cap_r
+        row_brush = (math.sin(y * 0.95) * 0.65 + math.sin(y * 2.35 + 1.1) * 0.35) * 1.1
+        for x in range(w):
+            d = pill_sdf(x, y, kcx, kcy, cap_half_s, cap_r)
+            if d <= 1.2 * SS:
+                aa = 1.0 if d <= -0.4 * SS else max(0.0, (1.2 * SS - d) / (1.6 * SS))
+                nx = max(-1.0, min(1.0, (x - kcx) / max(1.0, cap_half_s + cap_r)))
+                dome = max(0.0, 1.0 - ny * ny * 0.60 - nx * nx * 0.08) ** 0.5
+                t = max(0.0, min(1.0, (ny + 1.0) * 0.5 - dome * 0.14 + nx * 0.06))
+                cr = lerp(top_rgb[0], bot_rgb[0], t) + row_brush
+                cg = lerp(top_rgb[1], bot_rgb[1], t) + row_brush * 0.96
+                cb = lerp(top_rgb[2], bot_rgb[2], t) + row_brush * 0.90
+                if -3.4 * SS <= d <= 0.0:
+                    rim_k = math.sin(((d + 3.4 * SS) / (3.4 * SS)) * math.pi)
+                    top_k = max(0.0, -ny * 0.88 - nx * 0.14 + 0.16)
+                    spec = rim_k * top_k * 42.0
+                    cr += spec
+                    cg += spec * 0.98
+                    cb += spec * 0.94
+                    bot_k = max(0.0, ny * 0.85 - 0.15)
+                    cr -= rim_k * bot_k * 16.0
+                    cg -= rim_k * bot_k * 16.0
+                    cb -= rim_k * bot_k * 16.0
+                cap_buf[cidx] = clamp255(cr)
+                cap_buf[cidx + 1] = clamp255(cg)
+                cap_buf[cidx + 2] = clamp255(cb)
+                cap_buf[cidx + 3] = clamp255(aa * 255.0)
+            cidx += 4
+    cap = Image.frombytes("RGBA", (w, h), bytes(cap_buf))
+
+    cap_out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    cap_out = Image.alpha_composite(cap_out, sh)
+    cap_out = Image.alpha_composite(cap_out, skirt)
+    cap_out = Image.alpha_composite(cap_out, cap)
+    cap_out = add_subtle_paper_grain(cap_out, strength=1.4, seed=5501)
+    cap_out = apply_edge_cosine_feather_mask(cap_out, feather_fraction=0.04, zero_guard_px=guard)
+    results.append(("pbr_btn_bar_ivory_cap.webp", downsample(cap_out, tw, th)))
+
+    return results
+
+
 # =============================================================================
 # 9. 可视化校验拼图生成 (/tmp/pbr_assets_preview.png)
 # =============================================================================
@@ -4942,6 +5042,7 @@ def main() -> None:
     all_assets.extend(bake_round36_postcard_back_assets())
     all_assets.extend(bake_round37_hardware_buttons_and_pbr_assets())
     all_assets.extend(bake_round38_wide_terracotta_bar_assets())
+    all_assets.extend(bake_round55_wide_ivory_bar_assets())
 
     total_bytes = 0
     asset_map: dict[str, Image.Image] = {}
@@ -4998,6 +5099,7 @@ def main() -> None:
         "pbr_darkroom_matte_grain.webp",
         "pbr_btn_bar_terracotta_well.webp",
         "pbr_btn_bar_terracotta_cap.webp",
+        "pbr_btn_bar_ivory_cap.webp",
     ]
     edge_failures: List[str] = []
     band = 4

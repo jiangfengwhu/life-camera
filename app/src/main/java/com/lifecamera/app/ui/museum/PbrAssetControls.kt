@@ -602,6 +602,13 @@ enum class PbrHardwarePillStyle(
         wellRes = R.drawable.pbr_btn_bar_terracotta_well,
         defaultContentColor = Color(0xFFFFFDF9),
     ),
+
+    /** 宽比例通栏暖象牙微哑陶瓷长键（640×112 专属象牙键帽 + 宽比例凹槽，消除通栏禁用态左右圆角拉伸畸变） */
+    IVORY_BAR(
+        capRes = R.drawable.pbr_btn_bar_ivory_cap,
+        wellRes = R.drawable.pbr_btn_bar_terracotta_well,
+        defaultContentColor = Color(0xFF241C16),
+    ),
 }
 
 /**
