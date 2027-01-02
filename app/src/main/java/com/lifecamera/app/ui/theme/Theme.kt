@@ -5,9 +5,11 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.lifecamera.app.R
@@ -16,8 +18,7 @@ import com.lifecamera.app.R
  * 字体家族体系：
  * - ModernSans: 清爽年轻的现代无衬线字体，用于全 App 主标题、按钮、手记与卡片排版
  * - DisplaySerif: 霞鹜文楷（保留兼容引用）
- * - EditorialSerif: Cormorant Garamond（保留兼容引用）
- * - TechMono: JetBrains Mono，用于相机变焦 `1.0×`、曝光 `EV +0.0`、日期钢印 `2026.12.28`
+ * - TechMono: JetBrains Mono 可变字体（wght 100..800），用于相机变焦 `1.0×`、曝光 `EV +0.0`、日期钢印 `2026.12.28`
  */
 object LifeFonts {
     val ModernSans: FontFamily = FontFamily.SansSerif
@@ -29,18 +30,36 @@ object LifeFonts {
         Font(R.font.lxgw_wenkai, FontWeight.Bold),
     )
 
-    val EditorialSerif: FontFamily = FontFamily(
-        Font(R.font.cormorant_garamond, FontWeight.Normal),
-        Font(R.font.cormorant_garamond, FontWeight.Medium),
-        Font(R.font.cormorant_garamond, FontWeight.SemiBold),
-        Font(R.font.cormorant_garamond, FontWeight.Bold),
-    )
-
+    @OptIn(ExperimentalTextApi::class)
     val TechMono: FontFamily = FontFamily(
-        Font(R.font.jetbrains_mono, FontWeight.Normal),
-        Font(R.font.jetbrains_mono, FontWeight.Medium),
-        Font(R.font.jetbrains_mono, FontWeight.SemiBold),
-        Font(R.font.jetbrains_mono, FontWeight.Bold),
+        Font(
+            resId = R.font.jetbrains_mono,
+            weight = FontWeight.Normal,
+            variationSettings = FontVariation.Settings(
+                FontVariation.weight(FontWeight.Normal.weight),
+            ),
+        ),
+        Font(
+            resId = R.font.jetbrains_mono,
+            weight = FontWeight.Medium,
+            variationSettings = FontVariation.Settings(
+                FontVariation.weight(FontWeight.Medium.weight),
+            ),
+        ),
+        Font(
+            resId = R.font.jetbrains_mono,
+            weight = FontWeight.SemiBold,
+            variationSettings = FontVariation.Settings(
+                FontVariation.weight(FontWeight.SemiBold.weight),
+            ),
+        ),
+        Font(
+            resId = R.font.jetbrains_mono,
+            weight = FontWeight.Bold,
+            variationSettings = FontVariation.Settings(
+                FontVariation.weight(FontWeight.Bold.weight),
+            ),
+        ),
     )
 
     val Handwriting: FontFamily = FontFamily(
