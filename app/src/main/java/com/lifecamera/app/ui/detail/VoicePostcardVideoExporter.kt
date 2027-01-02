@@ -191,7 +191,7 @@ object VoicePostcardVideoSpec {
         return when (phase) {
             VoiceVideoExportPhase.IDLE -> "留声短片"
             VoiceVideoExportPhase.EXPORTING -> "生成中 $exportPercent%"
-            VoiceVideoExportPhase.SAVED -> if (compactThreeWayRow) "✓ 点此分享" else "✓ 已存 · 点此分享"
+            VoiceVideoExportPhase.SAVED -> if (compactThreeWayRow) "✓ 分享" else "✓ 已存 · 分享"
         }
     }
 

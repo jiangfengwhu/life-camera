@@ -9,7 +9,7 @@ import java.io.File
 /**
  * Round 46 留声短片 3.0s 平台保底、0.3s 末尾余韵尾帧、暗房压制进度微光底纹与辅助行微距呼吸收口纯 JVM 单测套件：
  * 1. 验证 [VoicePostcardVideoSpec] 3.0s 最短时长保底与 0.3s（7 帧）末尾余韵尾帧（总时长、总帧数、常规帧 vs 余韵帧、卷轴停稳、LED 定格、计时定格、严格单调 PTS）；
- * 2. 验证导出完成直达分享文案（`✓ 已存 · 点此分享` / 紧凑三模块 `✓ 点此分享`）与进度文案单行零截断；
+ * 2. 验证导出完成直达分享文案（`✓ 已存 · 分享` / 紧凑三模块 `✓ 分享`）与进度文案单行零截断；
  * 3. 验证黑曜石微胶囊暖琥珀进度底纹零重组（`graphicsLayer` + `TransformOrigin(0f, 0.5f)` + `#D89D58 @ 0.22f`）与三模块辅助行间距微收反哺；
  * 4. 验证全仓红线（零新增 `Canvas(`、零 `fadeIn`/`fadeOut`/`Crossfade`、PBR 资产总体积 `< 1.5 MB`）。
  */
@@ -156,8 +156,8 @@ class Round46VoiceVideoOutroAndConversionPolishTest {
             1f,
             compactThreeWayRow = true,
         )
-        assertEquals("✓ 已存 · 点此分享", fullSavedLabel)
-        assertEquals("✓ 点此分享", compactSavedLabel)
+        assertEquals("✓ 已存 · 分享", fullSavedLabel)
+        assertEquals("✓ 分享", compactSavedLabel)
         assertFalse("已存分享文案不得包含换行符", fullSavedLabel.contains('\n'))
         assertFalse("紧凑已存分享文案不得包含换行符", compactSavedLabel.contains('\n'))
         assertTrue("紧凑已存分享文案须精炼不撑爆三模块宽度", compactSavedLabel.length <= 6)
