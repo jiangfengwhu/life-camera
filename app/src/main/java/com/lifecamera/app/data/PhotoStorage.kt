@@ -272,6 +272,19 @@ internal object SafeBitmapDecodeSpec {
 }
 
 /**
+ * 单摄前置自拍水平镜像校正纯 Kotlin 契约（零 Android 依赖，100% JVM 可单测）：
+ * - 仅当处于单摄模式（`isDualCapture == false`）且使用前置镜头（`isFrontCamera == true`）时返回 `true`，
+ *   确保最终落盘成片与取景器自拍预览左右 100% 一致；
+ * - 后置镜头或双摄合成路径（已由 `DualPhotoCompositor` 负责各自镜头镜像）一律返回 `false`，避免重复翻转。
+ */
+object SelfieMirrorPolicy {
+    fun shouldMirrorSingleCapture(
+        isFrontCamera: Boolean,
+        isDualCapture: Boolean,
+    ): Boolean = isFrontCamera && !isDualCapture
+}
+
+/**
  * Copies captured or picked photos into app-private storage so records remain valid offline.
  */
 object PhotoStorage {
@@ -1144,27 +1157,31 @@ object PhotoStorage {
     }
 
     /**
-     * 按选中的 [CameraAspectRatio]（`1:1` / `3:4` / `4:3` / `16:9`）执行 100% WYSIWYG 中心裁剪与胶片色彩管线回写。
+     * 按选中的 [CameraAspectRatio]（`1:1` / `3:4` / `4:3` / `16:9`）执行 100% WYSIWYG 中心裁剪、可选前摄水平镜像与胶片色彩管线回写。
      */
     fun cropCapturedPhotoToAspectRatio(
         file: File,
         targetAspectRatio: CameraAspectRatio,
         filmStyle: FilmStyle? = null,
+        mirrorHorizontally: Boolean = false,
     ): Boolean = cropCapturedPhotoToAspectRatio(
         file = file,
         targetAspectRatio = targetAspectRatio.ratioFloat,
         filmStyle = filmStyle,
+        mirrorHorizontally = mirrorHorizontally,
     )
 
     /**
      * 将拍摄落盘的原图按 EXIF 旋转角旋正并精确中心裁剪至 [targetAspectRatio]（与 `PreviewView.ScaleType.FILL_CENTER` 几何 100% 一致），
+     * 当 [mirrorHorizontally] 为 `true` 时在 EXIF 扶正后、最终输出 JPEG 前对位图执行无损水平翻转（`Matrix.postScale(-1f, 1f)`），
      * 若传入 Pro 模式非直出 [filmStyle]，则在同一次内存管线内应用对应的 4×5 胶片色彩矩阵与克制有机银盐颗粒（零二次压缩），
-     * 以 JPEG 95 高质量回写至 [file]，写回 `ORIENTATION_NORMAL` 并无损保留原始拍摄时间、焦段与机身 EXIF 标签。
+     * 以 JPEG 95 高质量回写至 [file]，写回 `ORIENTATION_NORMAL` 并无损保留原始拍摄时间、GPS、焦段与机身 EXIF 标签。
      */
     fun cropCapturedPhotoToAspectRatio(
         file: File,
         targetAspectRatio: Float,
         filmStyle: FilmStyle? = null,
+        mirrorHorizontally: Boolean = false,
     ): Boolean {
         val bounds = probeImageBounds(file) ?: return false
         val safeRatio = targetAspectRatio.coerceAtLeast(0.01f)
@@ -1186,7 +1203,7 @@ object PhotoStorage {
             )
             val probedRatio = probedUprightW.toFloat() / probedUprightH.coerceAtLeast(1).toFloat()
             val needsCropByBounds = abs(probedRatio - safeRatio) > 0.002f
-            if (!needsCropByBounds && !needsRotationFix && !needsFilmGrade) {
+            if (!needsCropByBounds && !needsRotationFix && !needsFilmGrade && !mirrorHorizontally) {
                 if (probedUprightW > 0 && probedUprightH > 0) {
                     putCachedPhotoDimensions(
                         photoPath = file.absolutePath,
@@ -1215,7 +1232,7 @@ object PhotoStorage {
             val currentRatio = upright.width.toFloat() / upright.height.coerceAtLeast(1).toFloat()
             val needsCrop = abs(currentRatio - safeRatio) > 0.002f
 
-            if (!needsCrop && !needsRotationFix && !needsFilmGrade) {
+            if (!needsCrop && !needsRotationFix && !needsFilmGrade && !mirrorHorizontally) {
                 if (!upright.isRecycled) upright.recycle()
                 return true
             }
@@ -1230,21 +1247,36 @@ object PhotoStorage {
                 cropRect.width == upright.width &&
                 cropRect.height == upright.height)
             val cropped = try {
-                if (!needsActualCrop) {
-                    upright
-                } else {
-                    Bitmap.createBitmap(
-                        upright,
-                        cropRect.left,
-                        cropRect.top,
-                        cropRect.width,
-                        cropRect.height,
-                    )
+                when {
+                    mirrorHorizontally -> {
+                        val mirrorMatrix = Matrix().apply { postScale(-1f, 1f) }
+                        Bitmap.createBitmap(
+                            upright,
+                            cropRect.left,
+                            cropRect.top,
+                            cropRect.width,
+                            cropRect.height,
+                            mirrorMatrix,
+                            true,
+                        )
+                    }
+                    needsActualCrop -> {
+                        Bitmap.createBitmap(
+                            upright,
+                            cropRect.left,
+                            cropRect.top,
+                            cropRect.width,
+                            cropRect.height,
+                        )
+                    }
+                    else -> upright
                 }
-            } finally {
-                if (needsActualCrop && !upright.isRecycled) {
-                    upright.recycle()
-                }
+            } catch (t: Throwable) {
+                if (!upright.isRecycled) upright.recycle()
+                throw t
+            }
+            if (cropped !== upright && !upright.isRecycled) {
+                upright.recycle()
             }
 
             val finalBitmap = if (needsFilmGrade) {
