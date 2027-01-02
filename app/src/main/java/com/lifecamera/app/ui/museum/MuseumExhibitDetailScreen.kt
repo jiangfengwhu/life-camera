@@ -21,10 +21,13 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -36,6 +39,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -127,6 +131,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -551,6 +558,80 @@ internal fun computeSharePreviewHorizontalTiltDeg(
     if (!dampedOffsetPx.isFinite() || !maxOffsetPx.isFinite() || !maxTiltDeg.isFinite()) return 0f
     if (maxOffsetPx <= 0f || maxTiltDeg <= 0f) return 0f
     return (dampedOffsetPx / maxOffsetPx).coerceIn(-1f, 1f) * maxTiltDeg
+}
+
+/**
+ * 3:4 晒图预览卡左下角微缩 PBR 磁带条「一触原位试听」归一化热区与左侧 LED 光学锚点契约：
+ * - 对齐 `EditorialShareCardRenderer` 3:4（`1080×1440`）画布实测像素坐标：
+ *   `stripRect = [76..424, 1300..1356]`，左侧 LED 圆心 `(97, 1328)`；
+ * - 命中区 `[0.04f, 0.44f] × [0.87f, 0.97f]` 完整包络微缩磁带条并提供舒适指腹留白，同时远避右下「— 像诉」落款；
+ * - 试听态仅在左侧 LED 锚点叠加暖琥珀微光（`#D89D58`），减弱动效态保持静态微光不闪烁。
+ */
+internal object SharePreviewCassetteAuditionSpec {
+    const val REFERENCE_CANVAS_WIDTH_PX: Float = 1080f
+    const val REFERENCE_CANVAS_HEIGHT_PX: Float = 1440f
+
+    const val HIT_LEFT_FRACTION: Float = 0.04f
+    const val HIT_RIGHT_FRACTION: Float = 0.44f
+    const val HIT_TOP_FRACTION: Float = 0.87f
+    const val HIT_BOTTOM_FRACTION: Float = 0.97f
+
+    // 严格对齐 EditorialShareCardRenderer: ledCx = 76f + 21f = 97f, centerY = (1300f + 1356f) / 2f = 1328f
+    const val LED_CENTER_X_FRACTION: Float = 97f / REFERENCE_CANVAS_WIDTH_PX
+    const val LED_CENTER_Y_FRACTION: Float = 1328f / REFERENCE_CANVAS_HEIGHT_PX
+
+    const val LED_GLOW_RADIUS_WIDTH_FRACTION: Float = 0.028f
+    const val LED_CORE_RADIUS_WIDTH_FRACTION: Float = 0.0055f
+
+    const val LED_GLOW_COLOR_ARGB: Int = 0xFFD89D58.toInt()
+    val LED_GLOW_COLOR: Color = Color(0xFFD89D58)
+    val LED_CORE_HIGHLIGHT_COLOR: Color = Color(0xFFF2BE68)
+
+    const val BREATH_ALPHA_MIN: Float = 0.36f
+    const val BREATH_ALPHA_MAX: Float = 0.92f
+    const val REDUCED_MOTION_STATIC_ALPHA: Float = 0.72f
+    const val BREATH_CYCLE_HALF_DURATION_MS: Int = 950
+    const val AUDITION_LATCH_SOUND_VOLUME: Float = 0.50f
+}
+
+/**
+ * 判定 3:4 晒图预览卡内局部点击坐标是否落入左下角微缩 PBR 磁带条的舒适热区：
+ * - 严格防御 `cardWidthPx <= 0f`、`cardHeightPx <= 0f`、`NaN`、`Infinity` 等非法输入，一律返回 `false`。
+ */
+internal fun isTapInsideMiniCassetteStrip(
+    tapX: Float,
+    tapY: Float,
+    cardWidthPx: Float,
+    cardHeightPx: Float,
+): Boolean {
+    if (!tapX.isFinite() || !tapY.isFinite() || !cardWidthPx.isFinite() || !cardHeightPx.isFinite()) {
+        return false
+    }
+    if (cardWidthPx <= 0f || cardHeightPx <= 0f) return false
+    val normX = tapX / cardWidthPx
+    val normY = tapY / cardHeightPx
+    return normX in SharePreviewCassetteAuditionSpec.HIT_LEFT_FRACTION..SharePreviewCassetteAuditionSpec.HIT_RIGHT_FRACTION &&
+        normY in SharePreviewCassetteAuditionSpec.HIT_TOP_FRACTION..SharePreviewCassetteAuditionSpec.HIT_BOTTOM_FRACTION
+}
+
+/**
+ * 判定当前晒图预览卡是否允许响应微缩磁带条原位试听：
+ * - 仅当存在留声且未处于留声短片导出中（`VoiceVideoExportPhase.EXPORTING`）时允许响应。
+ */
+internal fun canAuditionSharePreview(
+    hasVoiceMemo: Boolean,
+    exportPhase: VoiceVideoExportPhase,
+): Boolean = hasVoiceMemo && exportPhase != VoiceVideoExportPhase.EXPORTING
+
+/**
+ * 生成 3:4 晒图预览卡微缩磁带条原位试听的无障碍语义描述。
+ */
+internal fun resolveSharePreviewCassetteAuditionContentDescription(
+    isAuditionPlaying: Boolean,
+): String = if (isAuditionPlaying) {
+    "正在试听明信片留声，轻点左下角磁带条暂停"
+} else {
+    "轻点左下角磁带条试听明信片留声"
 }
 
 internal const val DETAIL_SWIPE_DOWN_PUT_BACK_THRESHOLD_DP: Float = 84f
@@ -1247,8 +1328,51 @@ fun MuseumExhibitDetailScreen(
         exportedVoiceVideoFile = null
     }
 
+    fun stopSharePreviewAuditionIfPlaying() {
+        if (cassettePhase == CassetteDeckPhase.PLAYING) {
+            audioController.stopPlayback()
+            cassettePhase = if (hasVoiceMemo) CassetteDeckPhase.IDLE_RECORDED else CassetteDeckPhase.IDLE_EMPTY
+            resetElapsedTime()
+        }
+    }
+
+    fun toggleSharePreviewVoiceAudition() {
+        if (!canAuditionSharePreview(hasVoiceMemo, voiceVideoExportPhase)) return
+        if (cassettePhase == CassetteDeckPhase.RECORDING) return
+        if (cassettePhase == CassetteDeckPhase.PLAYING) {
+            audioController.pausePlayback()
+            cassettePhase = CassetteDeckPhase.PAUSED
+            tactile.feedback(
+                MechanicalSound.VELVET_LATCH,
+                HapticCue.CLICK,
+                volume = SharePreviewCassetteAuditionSpec.AUDITION_LATCH_SOUND_VOLUME,
+            )
+        } else {
+            val ok = audioController.startOrResumePlayback(
+                photoId = activeRecord.id,
+                onCompletion = {
+                    cassettePhase = CassetteDeckPhase.IDLE_RECORDED
+                    resetElapsedTime()
+                },
+                onError = {
+                    cassettePhase = CassetteDeckPhase.IDLE_RECORDED
+                    showToast("播放语音失败")
+                },
+            )
+            if (ok) {
+                cassettePhase = CassetteDeckPhase.PLAYING
+                tactile.feedback(
+                    MechanicalSound.VELVET_LATCH,
+                    HapticCue.CLICK,
+                    volume = SharePreviewCassetteAuditionSpec.AUDITION_LATCH_SOUND_VOLUME,
+                )
+            }
+        }
+    }
+
     fun dismissShareCardPreview() {
         if (!isSharePreviewOpen || isDismissingSharePreview) return
+        stopSharePreviewAuditionIfPlaying()
         isDismissingSharePreview = true
         shareCardSavedResetJob?.cancel()
         isShareCardSavedSuccess = false
@@ -1449,6 +1573,7 @@ fun MuseumExhibitDetailScreen(
 
     fun exportOrShareVoiceVideoNow() {
         if (!hasVoiceMemo || voiceVideoExportPhase == VoiceVideoExportPhase.EXPORTING) return
+        stopSharePreviewAuditionIfPlaying()
         val existingVideo = exportedVoiceVideoFile?.takeIf { it.isFile && it.length() > 0L }
         if (voiceVideoExportPhase == VoiceVideoExportPhase.SAVED && existingVideo != null) {
             tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
@@ -1576,6 +1701,21 @@ fun MuseumExhibitDetailScreen(
     DisposableEffect(activeRecord.id) {
         onDispose {
             audioController.stopAndReleaseAll(commitActiveRecording = true)
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                if (isSharePreviewOpen && cassettePhase == CassetteDeckPhase.PLAYING) {
+                    stopSharePreviewAuditionIfPlaying()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -2720,6 +2860,7 @@ fun MuseumExhibitDetailScreen(
                 story = storyDraft,
                 location = locationDraft,
                 hasVoiceMemo = hasVoiceMemo,
+                isAuditionPlaying = cassettePhase == CassetteDeckPhase.PLAYING,
                 voiceVideoExportPhase = voiceVideoExportPhase,
                 voiceVideoExportProgress = voiceVideoExportProgress,
                 isLoading = isSharePreviewLoading,
@@ -2735,6 +2876,8 @@ fun MuseumExhibitDetailScreen(
                 onSaveToGallery = { saveShareCardToGalleryNow() },
                 onShareToFriends = { sharePostcardNow() },
                 onExportOrShareVoiceVideo = { exportOrShareVoiceVideoNow() },
+                onToggleVoiceAudition = { toggleSharePreviewVoiceAudition() },
+                onStopVoiceAudition = { stopSharePreviewAuditionIfPlaying() },
                 motionPolicy = motionPolicy,
                 modifier = Modifier
                     .fillMaxSize()
@@ -3199,6 +3342,7 @@ private fun ShareCardPreviewOverlay(
     story: String = "",
     location: String = "",
     hasVoiceMemo: Boolean = false,
+    isAuditionPlaying: Boolean = false,
     voiceVideoExportPhase: VoiceVideoExportPhase = VoiceVideoExportPhase.IDLE,
     voiceVideoExportProgress: Float = 0f,
     isLoading: Boolean,
@@ -3214,12 +3358,16 @@ private fun ShareCardPreviewOverlay(
     onSaveToGallery: () -> Unit,
     onShareToFriends: () -> Unit,
     onExportOrShareVoiceVideo: () -> Unit = {},
+    onToggleVoiceAudition: () -> Unit = {},
+    onStopVoiceAudition: () -> Unit = {},
     motionPolicy: ReducedMotionPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(
         ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
     ),
     onVoiceVideoLabelTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onOverlayComposed: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    onOverlayComposed?.invoke()
     val cardShape = RoundedCornerShape(8.dp)
     val pillShape = CircleShape
     val overlayScope = rememberCoroutineScope()
@@ -3238,12 +3386,51 @@ private fun ShareCardPreviewOverlay(
     val latestSelectedStyle by rememberUpdatedState(selectedStyle)
     val latestOnSelectStyle by rememberUpdatedState(onSelectStyle)
     val latestMotionPolicy by rememberUpdatedState(motionPolicy)
+    val latestHasVoiceMemo by rememberUpdatedState(hasVoiceMemo)
+    val latestExportPhase by rememberUpdatedState(voiceVideoExportPhase)
+    val latestIsAuditionPlaying by rememberUpdatedState(isAuditionPlaying)
+    val latestOnToggleVoiceAudition by rememberUpdatedState(onToggleVoiceAudition)
+    val latestOnStopVoiceAudition by rememberUpdatedState(onStopVoiceAudition)
     val cardDragOffsetY = remember { Animatable(0f) }
     val cardDragOffsetX = remember { Animatable(0f) }
+    val isAuditionAllowed = canAuditionSharePreview(hasVoiceMemo, voiceVideoExportPhase)
+    val showAuditionLedGlow = isAuditionPlaying && isAuditionAllowed
+    val auditionLedGlowAlpha = remember {
+        Animatable(SharePreviewCassetteAuditionSpec.REDUCED_MOTION_STATIC_ALPHA)
+    }
+    LaunchedEffect(showAuditionLedGlow, motionPolicy.useInstantDeckSnap) {
+        if (!showAuditionLedGlow) {
+            auditionLedGlowAlpha.snapTo(SharePreviewCassetteAuditionSpec.REDUCED_MOTION_STATIC_ALPHA)
+        } else if (motionPolicy.useInstantDeckSnap) {
+            auditionLedGlowAlpha.snapTo(SharePreviewCassetteAuditionSpec.REDUCED_MOTION_STATIC_ALPHA)
+        } else {
+            auditionLedGlowAlpha.snapTo(SharePreviewCassetteAuditionSpec.BREATH_ALPHA_MIN)
+            auditionLedGlowAlpha.animateTo(
+                targetValue = SharePreviewCassetteAuditionSpec.BREATH_ALPHA_MAX,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(
+                        durationMillis = SharePreviewCassetteAuditionSpec.BREATH_CYCLE_HALF_DURATION_MS,
+                        easing = FastOutSlowInEasing,
+                    ),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            )
+        }
+    }
+    LaunchedEffect(voiceVideoExportPhase) {
+        if (voiceVideoExportPhase == VoiceVideoExportPhase.EXPORTING && latestIsAuditionPlaying) {
+            latestOnStopVoiceAudition()
+        }
+    }
     var isCaptionCopied by remember { mutableStateOf(false) }
     var captionCopiedResetJob by remember { mutableStateOf<Job?>(null) }
     DisposableEffect(Unit) {
-        onDispose { captionCopiedResetJob?.cancel() }
+        onDispose {
+            captionCopiedResetJob?.cancel()
+            if (latestIsAuditionPlaying) {
+                latestOnStopVoiceAudition()
+            }
+        }
     }
 
     // 风格切换时叠加一次极克制的 0.978f -> 1.0f 暗房换片物理微压弹（零透明度闪烁）
@@ -3609,11 +3796,41 @@ private fun ShareCardPreviewOverlay(
                                     modifier = Modifier.fillMaxSize(),
                                 )
                                 val imageBitmap = remember(safeBitmap) { safeBitmap.asImageBitmap() }
+                                val auditionSemanticsModifier = if (isAuditionAllowed) {
+                                    Modifier.semantics {
+                                        contentDescription = resolveSharePreviewCassetteAuditionContentDescription(
+                                            isAuditionPlaying = isAuditionPlaying,
+                                        )
+                                    }
+                                } else {
+                                    Modifier
+                                }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .padding(1.dp)
-                                        .clip(RoundedCornerShape(7.dp)),
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .then(auditionSemanticsModifier)
+                                        .pointerInput(Unit) {
+                                            detectTapGestures(
+                                                onTap = { tapOffset ->
+                                                    if (
+                                                        canAuditionSharePreview(
+                                                            hasVoiceMemo = latestHasVoiceMemo,
+                                                            exportPhase = latestExportPhase,
+                                                        ) &&
+                                                        isTapInsideMiniCassetteStrip(
+                                                            tapX = tapOffset.x,
+                                                            tapY = tapOffset.y,
+                                                            cardWidthPx = size.width.toFloat(),
+                                                            cardHeightPx = size.height.toFloat(),
+                                                        )
+                                                    ) {
+                                                        latestOnToggleVoiceAudition()
+                                                    }
+                                                },
+                                            )
+                                        },
                                 ) {
                                     Image(
                                         bitmap = imageBitmap,
@@ -3642,6 +3859,49 @@ private fun ShareCardPreviewOverlay(
                                             contentScale = ContentScale.Crop,
                                             alpha = 0.22f,
                                             modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                    // 试听播放态：仅在左下角微缩 PBR 磁带条左侧 LED 锚点叠加克制暖琥珀径向呼吸微光（零新增控件、延迟读值零重组）
+                                    if (showAuditionLedGlow) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    alpha = auditionLedGlowAlpha.value
+                                                }
+                                                .drawWithCache {
+                                                    val ledCenter = Offset(
+                                                        x = size.width * SharePreviewCassetteAuditionSpec.LED_CENTER_X_FRACTION,
+                                                        y = size.height * SharePreviewCassetteAuditionSpec.LED_CENTER_Y_FRACTION,
+                                                    )
+                                                    val glowRadius = (
+                                                        size.width * SharePreviewCassetteAuditionSpec.LED_GLOW_RADIUS_WIDTH_FRACTION
+                                                    ).coerceAtLeast(4f)
+                                                    val coreRadius = (
+                                                        size.width * SharePreviewCassetteAuditionSpec.LED_CORE_RADIUS_WIDTH_FRACTION
+                                                    ).coerceAtLeast(1.5f)
+                                                    val glowBrush = Brush.radialGradient(
+                                                        colorStops = arrayOf(
+                                                            0.0f to SharePreviewCassetteAuditionSpec.LED_CORE_HIGHLIGHT_COLOR,
+                                                            0.38f to SharePreviewCassetteAuditionSpec.LED_GLOW_COLOR.copy(alpha = 0.78f),
+                                                            1.0f to Color.Transparent,
+                                                        ),
+                                                        center = ledCenter,
+                                                        radius = glowRadius,
+                                                    )
+                                                    onDrawBehind {
+                                                        drawCircle(
+                                                            brush = glowBrush,
+                                                            radius = glowRadius,
+                                                            center = ledCenter,
+                                                        )
+                                                        drawCircle(
+                                                            color = SharePreviewCassetteAuditionSpec.LED_CORE_HIGHLIGHT_COLOR.copy(alpha = 0.90f),
+                                                            radius = coreRadius,
+                                                            center = ledCenter,
+                                                        )
+                                                    }
+                                                },
                                         )
                                     }
                                 }
@@ -4059,12 +4319,18 @@ internal fun ShareCardPreviewOverlayForTest(
     story: String = "",
     location: String = "",
     hasVoiceMemo: Boolean = true,
+    isAuditionPlaying: Boolean = false,
     voiceVideoExportPhase: VoiceVideoExportPhase = VoiceVideoExportPhase.SAVED,
     voiceVideoExportProgress: Float = 1f,
     tactile: TactileEngine,
     motionPolicy: ReducedMotionPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(0f),
     onSelectStyle: (ShareCardStyle) -> Unit = {},
+    onDismiss: () -> Unit = {},
+    onExportOrShareVoiceVideo: () -> Unit = {},
+    onToggleVoiceAudition: () -> Unit = {},
+    onStopVoiceAudition: () -> Unit = {},
     onVoiceVideoLabelTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    onOverlayComposed: (() -> Unit)? = null,
     modifier: Modifier = Modifier.fillMaxSize(),
 ) {
     ShareCardPreviewOverlay(
@@ -4073,6 +4339,7 @@ internal fun ShareCardPreviewOverlayForTest(
         story = story,
         location = location,
         hasVoiceMemo = hasVoiceMemo,
+        isAuditionPlaying = isAuditionPlaying,
         voiceVideoExportPhase = voiceVideoExportPhase,
         voiceVideoExportProgress = voiceVideoExportProgress,
         isLoading = false,
@@ -4084,12 +4351,15 @@ internal fun ShareCardPreviewOverlayForTest(
         navBarBottomDp = 24.dp,
         tactile = tactile,
         onSelectStyle = onSelectStyle,
-        onDismiss = {},
+        onDismiss = onDismiss,
         onSaveToGallery = {},
         onShareToFriends = {},
-        onExportOrShareVoiceVideo = {},
+        onExportOrShareVoiceVideo = onExportOrShareVoiceVideo,
+        onToggleVoiceAudition = onToggleVoiceAudition,
+        onStopVoiceAudition = onStopVoiceAudition,
         motionPolicy = motionPolicy,
         onVoiceVideoLabelTextLayout = onVoiceVideoLabelTextLayout,
+        onOverlayComposed = onOverlayComposed,
         modifier = modifier,
     )
 }
