@@ -1080,6 +1080,8 @@ fun MuseumExhibitDetailScreen(
         ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
     ),
     debugPutBackProgressOverride: Float? = null,
+    debugFlipRotationDegOverride: Float? = null,
+    debugEnableFlipPaperCoreEdge: Boolean = true,
     hasPreviousExhibit: Boolean? = null,
     hasNextExhibit: Boolean? = null,
 ) {
@@ -1316,7 +1318,15 @@ fun MuseumExhibitDetailScreen(
 
     // 3D Y 轴翻面可跟手状态（支持手指 1:1 拖动、首尾 ±18° 阻尼过冲与速度连续弹簧；配置变更重建后按 rememberSaveable 目标面首帧对齐）
     val flipRotationAnim = remember(activeRecord.id) {
-        Animatable(DetailDraftPersistenceContract.resolveInitialFlipAngleDeg(isFlippedToBack))
+        Animatable(
+            debugFlipRotationDegOverride?.coerceIn(0f, 180f)
+                ?: DetailDraftPersistenceContract.resolveInitialFlipAngleDeg(isFlippedToBack),
+        )
+    }
+    LaunchedEffect(activeRecord.id, debugFlipRotationDegOverride) {
+        if (debugFlipRotationDegOverride != null) {
+            flipRotationAnim.snapTo(debugFlipRotationDegOverride.coerceIn(0f, 180f))
+        }
     }
     val flipRotationProvider = remember(activeRecord.id) { { flipRotationAnim.value } }
 
@@ -2247,19 +2257,26 @@ fun MuseumExhibitDetailScreen(
         val screenWPx = with(density) { screenW.toPx() }
         val screenHPx = with(density) { screenH.toPx() }
 
-        // 1. 背景层：与首页完全一致的暖光灰泥墙 + 同一角度/滚距的 3D 明信片架（被抽出槽位真实空出）+ 10dp 景深虚化（延迟至 graphicsLayer 读值零重组）
+        // 1. 背景层：与首页完全一致的暖光灰泥墙 + 同一角度/滚距的 3D 明信片架（被抽出槽位真实空出）+ 量化缓存池 10dp 景深虚化（动画期零 RenderEffect 重建，API < 31 优雅降级为暖暗幕）
+        val supportsBackdropRenderEffectBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        val cachedBackdropBlurEffects = remember(density.density, supportsBackdropRenderEffectBlur) {
+            Array<androidx.compose.ui.graphics.RenderEffect?>(DetailBlurAndFlipEdgeSpec.BLUR_BUCKET_COUNT) { bucketIndex ->
+                val blurPx = with(density) { DetailBlurAndFlipEdgeSpec.blurRadiusDpForBucket(bucketIndex).dp.toPx() }
+                if (supportsBackdropRenderEffectBlur && blurPx > DetailBlurAndFlipEdgeSpec.MIN_BLUR_PX) {
+                    AndroidRenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
+                        .asComposeRenderEffect()
+                } else {
+                    null
+                }
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     val p = pullOutProgress.value.coerceIn(0f, 1f)
-                    val blurPx = (p * 10f).dp.toPx()
-                    renderEffect = if (blurPx > 0.5f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        AndroidRenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
-                            .asComposeRenderEffect()
-                    } else {
-                        null
-                    }
+                    val blurBucket = DetailBlurAndFlipEdgeSpec.resolveBlurBucketIndex(p)
+                    renderEffect = cachedBackdropBlurEffects[blurBucket]
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -2302,12 +2319,15 @@ fun MuseumExhibitDetailScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            // 极轻暖褐景深压暗层（纯 Box 背景 + graphicsLayer 延迟透明度，零 Canvas 零重组）
+            // 暖褐景深压暗层（API >= 31 为轻压暗 0.08f，API < 31 优雅降级为暖暗幕 0.34f；纯 Box + graphicsLayer 延迟透明度，零 Canvas 零重组）
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        alpha = 0.08f * pullOutProgress.value.coerceIn(0f, 1f)
+                        alpha = DetailBlurAndFlipEdgeSpec.computeBackdropScrimAlpha(
+                            progress = pullOutProgress.value,
+                            supportsRenderEffectBlur = supportsBackdropRenderEffectBlur,
+                        )
                     }
                     .background(Color(0xFF3A2818)),
             )
@@ -2814,10 +2834,16 @@ fun MuseumExhibitDetailScreen(
                                     detailSlotTopBevelPx * slotTiltBlend * (1f - layerFactor) * 0.5f
                                 translationX = animatedTx + restShiftX * (0.55f + 0.45f * posP)
                                 translationY = animatedTy + swipeDownTy - imeLiftPx + restShiftY * (0.55f + 0.45f * posP)
-                                val slabHandoffAlpha = PutBackHandoffMath.computeFloatingCardHandoffAlpha(
-                                    progress = p,
-                                    isReturningToRack = isReturningToRack,
-                                )
+                                val slabHandoffAlpha = if (
+                                    isReturningToRack && p <= PutBackHandoffMath.PUT_BACK_HANDOFF_START_PROGRESS
+                                ) {
+                                    0f
+                                } else {
+                                    PutBackHandoffMath.computeFloatingCardHandoffAlpha(
+                                        progress = p,
+                                        isReturningToRack = isReturningToRack,
+                                    )
+                                }
                                 val s = animatedScale * flipRenderState.liftScale * swipeDownScale * developSettleBreathScale.value
                                 scaleX = s
                                 scaleY = s
@@ -2918,7 +2944,12 @@ fun MuseumExhibitDetailScreen(
                                     progress = p,
                                     isReturningToRack = isReturningToRack,
                                 )
-                            },
+                            }
+                            .postcardFlip350gsmPaperCoreEdge(
+                                flipRotationProvider = flipRotationProvider,
+                                isReducedMotion = motionPolicy.isReducedMotion,
+                                enabled = debugEnableFlipPaperCoreEdge,
+                            ),
                     ) {
                 if (!isShowingBackFace) {
                     // 正面明信片（1:1 复刻 k09_6.77s.png：#E8DEC9 10dp 暖米微点纹纸质边框 + 2dp 微圆角 + 悬浮投影）
@@ -3713,6 +3744,94 @@ private fun PostcardRackFrontCard(
                 )
             }
         }
+    }
+}
+
+/**
+ * 3D 翻面 350gsm 暖褐牛皮纸芯实体侧棱绘制（`drawWithCache` + `onDrawWithContent` 延迟读取 `flipRotationProvider()`，
+ * 零组合期重组、零每帧对象分配、零新增 Compose 画布）：
+ * - 在 `rotationY ∈ (12°, 168°)` 区间于外露卡缘绘制三层 350gsm 牛皮纸芯厚棱、暖白外唇微高光与内折缝微暗线；
+ * - 静止态（`0° / 180°`）与减弱动效态严格跳过零绘制。
+ */
+private fun Modifier.postcardFlip350gsmPaperCoreEdge(
+    flipRotationProvider: () -> Float,
+    isReducedMotion: Boolean,
+    enabled: Boolean = true,
+): Modifier = this.drawWithCache {
+    val outerPlyColor = Color(0xFFD6BE9B)
+    val midKraftCoreColor = Color(0xFF9C7A52)
+    val deepKraftCenterColor = Color(0xFF7B5C3B)
+    val outerLipHighlightColor = Color(0xFFFFF7E8)
+    val innerCreaseShadowColor = Color(0xFF3A2716)
+
+    val cornerPx = 2.dp.toPx()
+    val lipWidthPx = 1.0.dp.toPx()
+    val creaseWidthPx = 0.9.dp.toPx()
+    val verticalInsetPx = 0.8.dp.toPx()
+
+    onDrawWithContent {
+        drawContent()
+        if (!enabled) return@onDrawWithContent
+
+        val optics = DetailBlurAndFlipEdgeSpec.computeFlipPaperCoreEdge(
+            rotationYDeg = flipRotationProvider(),
+            isReducedMotion = isReducedMotion,
+        )
+        if (!optics.isVisible) return@onDrawWithContent
+
+        val edgeWidthPx = optics.thicknessDp.dp.toPx().coerceIn(1f, size.width * 0.08f)
+        val edgeHeightPx = (size.height - verticalInsetPx * 2f).coerceAtLeast(1f)
+        val edgeLeft = if (optics.isOnTrailingEdge) size.width - edgeWidthPx else 0f
+
+        // 1. 外层 350gsm 暖米棉纸表皮底棱
+        drawRoundRect(
+            color = outerPlyColor.copy(alpha = optics.coreAlpha),
+            topLeft = Offset(edgeLeft, verticalInsetPx),
+            size = Size(edgeWidthPx, edgeHeightPx),
+            cornerRadius = CornerRadius(cornerPx, cornerPx),
+        )
+
+        // 2. 中层暖褐牛皮纸芯夹层（占侧棱 62% 宽度，立显三层硬卡纸纵切质感）
+        val midWidthPx = (edgeWidthPx * 0.62f).coerceAtLeast(1f)
+        val midLeft = edgeLeft + (edgeWidthPx - midWidthPx) * 0.5f
+        drawRect(
+            color = midKraftCoreColor.copy(alpha = optics.coreAlpha),
+            topLeft = Offset(midLeft, verticalInsetPx + cornerPx * 0.5f),
+            size = Size(midWidthPx, (edgeHeightPx - cornerPx).coerceAtLeast(1f)),
+        )
+
+        // 3. 芯层深褐纤维中脊微暗带（增强立体厚度层次）
+        val spineWidthPx = (edgeWidthPx * 0.24f).coerceAtLeast(0.75f)
+        val spineLeft = edgeLeft + (edgeWidthPx - spineWidthPx) * 0.5f
+        drawRect(
+            color = deepKraftCenterColor.copy(alpha = (optics.coreAlpha * 0.85f).coerceIn(0f, 1f)),
+            topLeft = Offset(spineLeft, verticalInsetPx + cornerPx * 0.5f),
+            size = Size(spineWidthPx, (edgeHeightPx - cornerPx).coerceAtLeast(1f)),
+        )
+
+        // 4. 外切面暖白微高光唇线
+        val lipLeft = if (optics.isOnTrailingEdge) {
+            (size.width - lipWidthPx).coerceAtLeast(edgeLeft)
+        } else {
+            0f
+        }
+        drawRect(
+            color = outerLipHighlightColor.copy(alpha = optics.highlightAlpha),
+            topLeft = Offset(lipLeft, verticalInsetPx + cornerPx * 0.5f),
+            size = Size(lipWidthPx.coerceAtMost(edgeWidthPx), (edgeHeightPx - cornerPx).coerceAtLeast(1f)),
+        )
+
+        // 5. 印刷卡面与纸芯交界内折缝微阴影
+        val creaseLeft = if (optics.isOnTrailingEdge) {
+            (edgeLeft - creaseWidthPx).coerceAtLeast(0f)
+        } else {
+            (edgeWidthPx).coerceAtMost((size.width - creaseWidthPx).coerceAtLeast(0f))
+        }
+        drawRect(
+            color = innerCreaseShadowColor.copy(alpha = optics.shadowAlpha),
+            topLeft = Offset(creaseLeft, verticalInsetPx + cornerPx * 0.5f),
+            size = Size(creaseWidthPx, (edgeHeightPx - cornerPx).coerceAtLeast(1f)),
+        )
     }
 }
 
