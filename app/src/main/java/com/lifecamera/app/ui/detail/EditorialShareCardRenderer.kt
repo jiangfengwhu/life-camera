@@ -331,6 +331,69 @@ internal object EditorialPhotoMountSpec {
 }
 
 /**
+ * Round 77 3:4 晒图卡与留声短片同源「照片下沿居中光学 EXIF 摄影志微标」纯 Kotlin 契约（零 Android 依赖，100% JVM 可单测）：
+ * - `DARKROOM_VINYL`（暗房黑胶）：保持既有行为不变，只要存在真实光学 EXIF 即以暖香槟金 `#DEC69E @ 0.88f`（`0xE0DEC69E`）居中排印；
+ * - `WARM_COTTON`（暖棉纸）：当 `showCassetteStrip == true`（有声明信片 / 留声短片，底栏左侧已由微缩 PBR 磁带条占据）且存在真实光学 EXIF 时，
+ *   在照片底框与细分割线间的专属留白带（`verticalMetrics.exifBaselineY`）以温润低饱和棕灰墨色 `#7D6E5D @ 0.72f`（`0xB87D6E5D`）居中呈现单行光学参数；
+ * - 无语音纯照片暖棉纸卡（`showCassetteStrip == false`）严格返回 `null`，保持底栏左侧既有 EXIF 排版不变，避免同一张卡上下重复印两次 EXIF；
+ * - 无真实光学参数或仅有分辨率时严格返回 `null`（绝不回退分辨率、绝不伪造占位）。
+ */
+internal object EditorialExifImprintSpec {
+
+    /** 暗房黑胶光学 EXIF 摄影志微标墨色十六进制值（暖香槟金）。 */
+    const val DARKROOM_VINYL_INK_HEX: String = "#DEC69E"
+
+    /** 暗房黑胶光学 EXIF 摄影志微标透明度（0.88f → alpha 0xE0）。 */
+    const val DARKROOM_VINYL_INK_ALPHA: Float = 0.88f
+
+    /** 暗房黑胶光学 EXIF 摄影志微标 ARGB 色值（#DEC69E @ 0.88f = 0xE0DEC69E）。 */
+    const val DARKROOM_VINYL_INK_ARGB: Int = 0xE0DEC69E.toInt()
+
+    /** 暖棉纸有声卡光学 EXIF 摄影志微标墨色十六进制值（温润低饱和棕灰铅字墨）。 */
+    const val WARM_COTTON_INK_HEX: String = "#7D6E5D"
+
+    /** 暖棉纸有声卡光学 EXIF 摄影志微标透明度（0.72f → alpha 0xB8）。 */
+    const val WARM_COTTON_INK_ALPHA: Float = 0.72f
+
+    /** 暖棉纸有声卡光学 EXIF 摄影志微标 ARGB 色值（#7D6E5D @ 0.72f = 0xB87D6E5D）。 */
+    const val WARM_COTTON_INK_ARGB: Int = 0xB87D6E5D.toInt()
+
+    /** 照片下沿光学 EXIF 微标字号（1080×1440 画布 px，JetBrains Mono `tnum`）。 */
+    const val TEXT_SIZE_PX: Float = 21.5f
+
+    /** 照片下沿光学 EXIF 微标字距（em）。 */
+    const val LETTER_SPACING_EM: Float = 0.08f
+
+    /**
+     * 解析照片底框与细分割线间居中呈现的光学 EXIF 摄影志微标文案：
+     * - `DARKROOM_VINYL`：沿用既有逻辑，存在真实光学参数时返回单行微标；
+     * - `WARM_COTTON`：仅当 `showCassetteStrip == true`（有声明信片 / 留声短片）且存在真实光学参数时返回单行微标，
+     *   无语音纯照片（`showCassetteStrip == false`）严格返回 `null`，避免与底栏左侧 EXIF 重复；
+     * - 无真实光学参数或仅有分辨率时严格返回 `null`。
+     */
+    fun resolvePhotoUnderlayExifImprint(
+        style: ShareCardStyle,
+        showCassetteStrip: Boolean,
+        exifSnapshot: PhotoExifSnapshot?,
+    ): String? {
+        val shouldShow = when (style) {
+            ShareCardStyle.DARKROOM_VINYL -> true
+            ShareCardStyle.WARM_COTTON -> showCassetteStrip
+        }
+        if (!shouldShow) return null
+        return EditorialShareCardRenderer.formatDarkroomExifBadge(exifSnapshot)
+    }
+
+    /** 解析双皮肤对应的照片下沿光学 EXIF 微标 ARGB 墨色。 */
+    fun resolveImprintInkArgb(style: ShareCardStyle): Int {
+        return when (style) {
+            ShareCardStyle.DARKROOM_VINYL -> DARKROOM_VINYL_INK_ARGB
+            ShareCardStyle.WARM_COTTON -> WARM_COTTON_INK_ARGB
+        }
+    }
+}
+
+/**
  * 出版级画册装裱明信片离线高分渲染器（Leica FOTOS / Halide Mark II / Glass / MUBI 质感）：
  * - 全程运行于 [Dispatchers.Default]，关键节点均执行 `coroutineContext.ensureActive()` 与 [runSuspendCatching]，保持协程取消安全；
  * - 防 OOM：先 `inJustDecodeBounds = true` 读取尺寸，按 [EditorialShareCardContract.computeInSampleSize] 精确降采样解码原图，
@@ -1350,26 +1413,31 @@ object EditorialShareCardRenderer {
         val handwritingTypeface = loadTypefaceOrFallback(context, R.font.yozai_handwriting, serifTypeface)
         val monoTypeface = loadTypefaceOrFallback(context, R.font.jetbrains_mono, Typeface.MONOSPACE)
 
-        // 2B. 暗房黑胶风格专属「EXIF 摄影志微标」：仅当包含真实拍摄参数时在照片底边与分割线间克制呈现
-        if (isDarkroom) {
-            val darkroomExifBadge = formatDarkroomExifBadge(exifSnapshot)
-            if (!darkroomExifBadge.isNullOrBlank()) {
-                val exifBadgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
-                    color = Color.argb((255 * 0.88f).roundToInt(), 0xDE, 0xC6, 0x9E)
-                    textSize = 21.5f
-                    typeface = monoTypeface
-                    fontFeatureSettings = "tnum"
-                    letterSpacing = 0.08f
-                    textAlign = Paint.Align.CENTER
-                }
-                val ellipsizedExif = TextUtils.ellipsize(
-                    darkroomExifBadge,
-                    exifBadgePaint,
-                    editorialWidth,
-                    TextUtils.TruncateAt.END,
-                ).toString()
-                canvas.drawText(ellipsizedExif, w * 0.5f, verticalMetrics.exifBaselineY, exifBadgePaint)
+        val showCassetteStrip = hasVoiceMemo || voiceDurationMs > 0L
+
+        // 2B. 照片下沿居中「EXIF 摄影志微标」：暗房黑胶常驻（有光学参数时），暖棉纸仅在有声卡（底栏左侧为微缩磁带条）时克制呈现
+        val underlayExifImprint = EditorialExifImprintSpec.resolvePhotoUnderlayExifImprint(
+            style = style,
+            showCassetteStrip = showCassetteStrip,
+            exifSnapshot = exifSnapshot,
+        )
+        if (!underlayExifImprint.isNullOrBlank()) {
+            val exifBadgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                // 暗房黑胶 0xDE, 0xC6, 0x9E @ 0.88f / 暖棉纸有声 #7D6E5D @ 0.72f
+                color = EditorialExifImprintSpec.resolveImprintInkArgb(style)
+                textSize = 21.5f
+                typeface = monoTypeface
+                fontFeatureSettings = "tnum"
+                letterSpacing = 0.08f
+                textAlign = Paint.Align.CENTER
             }
+            val ellipsizedExif = TextUtils.ellipsize(
+                underlayExifImprint,
+                exifBadgePaint,
+                editorialWidth,
+                TextUtils.TruncateAt.END,
+            ).toString()
+            canvas.drawText(ellipsizedExif, w * 0.5f, verticalMetrics.exifBaselineY, exifBadgePaint)
         }
 
         // 极细建筑分割线（照片白框下方留白 +6px / +2.dp 舒展视觉呼吸）
@@ -1482,7 +1550,6 @@ object EditorialShareCardRenderer {
         canvas.drawLine(editorialLeft, footerRuleY, editorialRight, footerRuleY, footerHairlinePaint)
 
         // 3C. 计算底部微缩磁带条区域（动态帧渲染阶段再叠加绘制，底图保留纯净相纸背景）
-        val showCassetteStrip = hasVoiceMemo || voiceDurationMs > 0L
         val stripTop = (footerBaselineY - 58f).coerceAtLeast((footerRuleY + 20f).coerceAtMost(1300f))
         val stripHeight = 56f
         val stripWidth = 348f
