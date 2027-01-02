@@ -81,9 +81,11 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -108,6 +110,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -164,6 +167,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.tanh
 
 /**
  * 实体相片载体材质主题（与持久化 `frameStyle` / `matTheme` 及既有契约测试严格兼容）。
@@ -485,6 +489,41 @@ internal fun resolveSharePreviewHorizontalSwipeTargetStyle(
         ShareCardStyle.WARM_COTTON -> ShareCardStyle.DARKROOM_VINYL
         ShareCardStyle.DARKROOM_VINYL -> ShareCardStyle.WARM_COTTON
     }
+}
+
+internal const val SHARE_PREVIEW_HORIZONTAL_MAX_OFFSET_DP: Float = 26f
+internal const val SHARE_PREVIEW_HORIZONTAL_DAMPING_SCALE_DP: Float = 84f
+internal const val SHARE_PREVIEW_HORIZONTAL_MAX_TILT_DEG: Float = 4.5f
+
+/**
+ * 计算 3:4 晒图预览卡片左右切肤手势的渐进阻尼水平位移（封顶 `±26.dp`，`maxOffsetPx * tanh(totalDragX / dampingScalePx)`）：
+ * - 非有限输入或非正参数安全归零；
+ * - 关于原点奇对称且严格单调递增，极限渐近封顶至 `±maxOffsetPx`。
+ */
+internal fun computeSharePreviewHorizontalDampedOffsetPx(
+    totalDragX: Float,
+    maxOffsetPx: Float,
+    dampingScalePx: Float,
+): Float {
+    if (!totalDragX.isFinite() || !maxOffsetPx.isFinite() || !dampingScalePx.isFinite()) return 0f
+    if (maxOffsetPx <= 0f || dampingScalePx <= 0f) return 0f
+    val damped = maxOffsetPx * tanh((totalDragX / dampingScalePx).toDouble()).toFloat()
+    return damped.coerceIn(-maxOffsetPx, maxOffsetPx)
+}
+
+/**
+ * 计算 3:4 晒图预览卡片随水平阻尼位移联动的克制 3D Y 轴侧倾角（封顶 `±4.5°`）：
+ * - 公式：`(dampedOffsetPx / maxOffsetPx).coerceIn(-1f, 1f) * maxTiltDeg`；
+ * - 非有限输入或非正参数安全归零。
+ */
+internal fun computeSharePreviewHorizontalTiltDeg(
+    dampedOffsetPx: Float,
+    maxOffsetPx: Float,
+    maxTiltDeg: Float = SHARE_PREVIEW_HORIZONTAL_MAX_TILT_DEG,
+): Float {
+    if (!dampedOffsetPx.isFinite() || !maxOffsetPx.isFinite() || !maxTiltDeg.isFinite()) return 0f
+    if (maxOffsetPx <= 0f || maxTiltDeg <= 0f) return 0f
+    return (dampedOffsetPx / maxOffsetPx).coerceIn(-1f, 1f) * maxTiltDeg
 }
 
 internal const val DETAIL_SWIPE_DOWN_PUT_BACK_THRESHOLD_DP: Float = 84f
@@ -1769,7 +1808,12 @@ fun MuseumExhibitDetailScreen(
                                 )
                             }
 
-                            // 暖棉纸质感下拉菜单（#F6EFE4 纸底 + #D9CCBC 0.75dp 描边 + #2B221A 墨色）
+                            // 暖棉纸质感下拉菜单（#F6EFE4 纸底 + #D9CCBC 0.75dp 描边 + #2B221A 墨色 + 杂志化基线对齐与暖褐分区线）
+                            val menuItemTextStyle = remember {
+                                TextStyle(
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                )
+                            }
                             DropdownMenu(
                                 expanded = isMoreMenuOpen,
                                 onDismissRequest = { isMoreMenuOpen = false },
@@ -1791,6 +1835,9 @@ fun MuseumExhibitDetailScreen(
                                             text = if (isFlippedToBack) "翻回正面" else "翻到背面",
                                             color = Color(0xFF2B221A),
                                             fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            letterSpacing = 0.4.sp,
+                                            style = menuItemTextStyle,
                                         )
                                     },
                                     onClick = {
@@ -1809,7 +1856,16 @@ fun MuseumExhibitDetailScreen(
                                             modifier = Modifier.size(17.dp),
                                         )
                                     },
-                                    text = { Text("分享明信片", color = Color(0xFF2B221A), fontSize = 13.5.sp) },
+                                    text = {
+                                        Text(
+                                            text = "分享明信片",
+                                            color = Color(0xFF2B221A),
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            letterSpacing = 0.4.sp,
+                                            style = menuItemTextStyle,
+                                        )
+                                    },
                                     onClick = {
                                         isMoreMenuOpen = false
                                         openShareCardPreview()
@@ -1824,7 +1880,16 @@ fun MuseumExhibitDetailScreen(
                                             modifier = Modifier.size(17.dp),
                                         )
                                     },
-                                    text = { Text("保存到相册", color = Color(0xFF2B221A), fontSize = 13.5.sp) },
+                                    text = {
+                                        Text(
+                                            text = "保存到相册",
+                                            color = Color(0xFF2B221A),
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            letterSpacing = 0.4.sp,
+                                            style = menuItemTextStyle,
+                                        )
+                                    },
                                     onClick = {
                                         isMoreMenuOpen = false
                                         exportToGalleryNow()
@@ -1839,12 +1904,29 @@ fun MuseumExhibitDetailScreen(
                                             modifier = Modifier.size(17.dp),
                                         )
                                     },
-                                    text = { Text("手账涂鸦", color = Color(0xFF2B221A), fontSize = 13.5.sp) },
+                                    text = {
+                                        Text(
+                                            text = "手账涂鸦",
+                                            color = Color(0xFF2B221A),
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            letterSpacing = 0.4.sp,
+                                            style = menuItemTextStyle,
+                                        )
+                                    },
                                     onClick = {
                                         isMoreMenuOpen = false
                                         animateFlipTo(false)
                                         isJournalEditing = true
                                     },
+                                )
+                                // 常规操作与底部高危删除项之间的极细暖褐分隔线（0.5.dp，#D9CCBC @ 0.60f，左右缩进 14.dp）
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 2.dp)
+                                        .height(0.5.dp)
+                                        .background(Color(0xFFD9CCBC).copy(alpha = 0.60f)),
                                 )
                                 DropdownMenuItem(
                                     leadingIcon = {
@@ -1855,7 +1937,16 @@ fun MuseumExhibitDetailScreen(
                                             modifier = Modifier.size(17.dp),
                                         )
                                     },
-                                    text = { Text("删除明信片", color = Color(0xFFA63D2E), fontSize = 13.5.sp) },
+                                    text = {
+                                        Text(
+                                            text = "删除明信片",
+                                            color = Color(0xFFA63D2E),
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            letterSpacing = 0.4.sp,
+                                            style = menuItemTextStyle,
+                                        )
+                                    },
                                     onClick = {
                                         isMoreMenuOpen = false
                                         tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.8f)
@@ -2516,6 +2607,7 @@ fun MuseumExhibitDetailScreen(
                 onSaveToGallery = { saveShareCardToGalleryNow() },
                 onShareToFriends = { sharePostcardNow() },
                 onExportOrShareVoiceVideo = { exportOrShareVoiceVideoNow() },
+                motionPolicy = motionPolicy,
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(35f),
@@ -2701,7 +2793,8 @@ private fun PostcardRackFrontCard(
                 .fillMaxSize()
                 .padding(effectiveBorderPaddingDp)
                 .clip(RoundedCornerShape(1.dp))
-                .background(if (isDevelopingShaderActive) Color(0xFF010102) else Color(0xFFD9CBB4)),
+                .background(if (isDevelopingShaderActive) Color(0xFF010102) else Color(0xFFD9CBB4))
+                .matteMountBevel(),
         ) {
             AsyncImage(
                 model = photoRequest,
@@ -2769,6 +2862,14 @@ private fun PostcardRackFrontCard(
         // 若含有语音留声，在正面右下角呈现磨砂暖炭半透声波微胶囊（直觉可点播/暂停 + 0.94f 按压弹簧 + 播放态黑胶 45°/s 匀速慢转）
         if (hasVoiceMemo && !isJournalEditing) {
             val capsuleShape = RoundedCornerShape(999.dp)
+            val anodizedBevelBrush = remember {
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFFFFFFFF).copy(alpha = 0.26f),
+                        Color(0xFF000000).copy(alpha = 0.42f),
+                    ),
+                )
+            }
             val durationLabel = remember(voiceDurationMs, isVoicePlaying, voiceElapsedMs) {
                 formatFrontVoiceCapsuleDuration(
                     durationMs = voiceDurationMs,
@@ -2830,9 +2931,11 @@ private fun PostcardRackFrontCard(
                         ambientColor = Color(0xFF3A281A).copy(alpha = 0.18f),
                         spotColor = Color(0xFF2B1D12).copy(alpha = 0.24f),
                     )
+                    .shadow(elevation = 1.dp, shape = capsuleShape, ambientColor = Color(0xFF1A120C).copy(alpha = 0.34f), spotColor = Color(0xFF0E0906).copy(alpha = 0.48f))
                     .clip(capsuleShape)
                     .background(capsuleBg)
                     .border(width = 0.6.dp, color = capsuleBorder, shape = capsuleShape)
+                    .border(width = 0.6.dp, brush = anodizedBevelBrush, shape = capsuleShape)
                     .semantics {
                         contentDescription = if (isVoicePlaying) "暂停明信片留声" else "播放明信片留声"
                     }
@@ -2866,6 +2969,39 @@ private fun PostcardRackFrontCard(
                 )
             }
         }
+    }
+}
+
+/**
+ * 350gsm 厚棉纸相纸窗框压裱内槽微影（Matte Mount Bevel，零重组 `drawWithCache` + `onDrawWithContent`）：
+ * 顶/左 `#2C1E12 @ 0.18f` 投射微暗 + 底/右 `#FFFDF8 @ 0.45f` 切边微亮，让照片真实压嵌进厚卡纸窗框。
+ */
+private fun Modifier.matteMountBevel(): Modifier = drawWithCache {
+    val bevelPx = 1.dp.toPx()
+    val topLeftShadowColor = Color(0xFF2C1E12).copy(alpha = 0.18f)
+    val bottomRightHighlightColor = Color(0xFFFFFDF8).copy(alpha = 0.45f)
+    onDrawWithContent {
+        drawContent()
+        drawRect(
+            color = topLeftShadowColor,
+            topLeft = Offset.Zero,
+            size = Size(size.width, bevelPx),
+        )
+        drawRect(
+            color = topLeftShadowColor,
+            topLeft = Offset(0f, bevelPx),
+            size = Size(bevelPx, (size.height - bevelPx).coerceAtLeast(0f)),
+        )
+        drawRect(
+            color = bottomRightHighlightColor,
+            topLeft = Offset(bevelPx, (size.height - bevelPx).coerceAtLeast(0f)),
+            size = Size((size.width - bevelPx).coerceAtLeast(0f), bevelPx),
+        )
+        drawRect(
+            color = bottomRightHighlightColor,
+            topLeft = Offset((size.width - bevelPx).coerceAtLeast(0f), bevelPx),
+            size = Size(bevelPx, (size.height - bevelPx * 2f).coerceAtLeast(0f)),
+        )
     }
 }
 
@@ -2931,6 +3067,10 @@ private fun ShareCardPreviewOverlay(
     onSaveToGallery: () -> Unit,
     onShareToFriends: () -> Unit,
     onExportOrShareVoiceVideo: () -> Unit = {},
+    motionPolicy: ReducedMotionPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(
+        ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
+    ),
+    onVoiceVideoLabelTextLayout: ((TextLayoutResult) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(8.dp)
@@ -2942,9 +3082,17 @@ private fun ShareCardPreviewOverlay(
     val horizontalSwipeThresholdPx = with(density) {
         SHARE_PREVIEW_HORIZONTAL_SWIPE_THRESHOLD_DP.dp.toPx()
     }
+    val horizontalMaxOffsetPx = with(density) {
+        SHARE_PREVIEW_HORIZONTAL_MAX_OFFSET_DP.dp.toPx()
+    }
+    val horizontalDampingScalePx = with(density) {
+        SHARE_PREVIEW_HORIZONTAL_DAMPING_SCALE_DP.dp.toPx()
+    }
     val latestSelectedStyle by rememberUpdatedState(selectedStyle)
     val latestOnSelectStyle by rememberUpdatedState(onSelectStyle)
+    val latestMotionPolicy by rememberUpdatedState(motionPolicy)
     val cardDragOffsetY = remember { Animatable(0f) }
+    val cardDragOffsetX = remember { Animatable(0f) }
     var isCaptionCopied by remember { mutableStateOf(false) }
     var captionCopiedResetJob by remember { mutableStateOf<Job?>(null) }
     DisposableEffect(Unit) {
@@ -3106,66 +3254,116 @@ private fun ShareCardPreviewOverlay(
                             }
                         }
                         .pointerInput(horizontalSwipeThresholdPx) {
-                            var dragStartPos = Offset.Zero
-                            var totalDragX = 0f
-                            var totalDragY = 0f
-                            var hasSwitchedInGesture = false
-                            detectHorizontalDragGestures(
-                                onDragStart = { startOffset ->
-                                    dragStartPos = startOffset
-                                    totalDragX = 0f
-                                    totalDragY = 0f
-                                    hasSwitchedInGesture = false
-                                },
-                                onHorizontalDrag = { change, _ ->
-                                    change.consume()
-                                    totalDragX = change.position.x - dragStartPos.x
-                                    totalDragY = change.position.y - dragStartPos.y
-                                    if (!hasSwitchedInGesture) {
-                                        val targetStyle = resolveSharePreviewHorizontalSwipeTargetStyle(
-                                            totalDragX = totalDragX,
-                                            totalDragY = totalDragY,
-                                            thresholdPx = horizontalSwipeThresholdPx,
-                                            currentStyle = latestSelectedStyle,
-                                        )
-                                        if (targetStyle != null) {
-                                            hasSwitchedInGesture = true
-                                            latestOnSelectStyle(targetStyle)
+                            coroutineScope {
+                                val dragXSnapChannel = Channel<Float>(Channel.CONFLATED)
+                                val dragXSnapJob = launch {
+                                    for (targetX in dragXSnapChannel) {
+                                        cardDragOffsetX.snapTo(targetX)
+                                    }
+                                }
+                                var horizontalSpringBackJob: Job? = null
+                                var dragStartPos = Offset.Zero
+                                var totalDragX = 0f
+                                var totalDragY = 0f
+                                var hasSwitchedInGesture = false
+                                fun settleHorizontalDrag() {
+                                    dragXSnapChannel.tryReceive()
+                                    horizontalSpringBackJob?.cancel()
+                                    horizontalSpringBackJob = overlayScope.launch {
+                                        if (latestMotionPolicy.useInstantDeckSnap) {
+                                            cardDragOffsetX.snapTo(0f)
+                                        } else {
+                                            cardDragOffsetX.animateTo(
+                                                targetValue = 0f,
+                                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+                                            )
                                         }
                                     }
-                                },
-                                onDragEnd = {
-                                    if (!hasSwitchedInGesture) {
-                                        val targetStyle = resolveSharePreviewHorizontalSwipeTargetStyle(
-                                            totalDragX = totalDragX,
-                                            totalDragY = totalDragY,
-                                            thresholdPx = horizontalSwipeThresholdPx,
-                                            currentStyle = latestSelectedStyle,
-                                        )
-                                        if (targetStyle != null) {
-                                            latestOnSelectStyle(targetStyle)
-                                        }
-                                    }
-                                    totalDragX = 0f
-                                    totalDragY = 0f
-                                    hasSwitchedInGesture = false
-                                },
-                                onDragCancel = {
-                                    totalDragX = 0f
-                                    totalDragY = 0f
-                                    hasSwitchedInGesture = false
-                                },
-                            )
+                                }
+                                try {
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { startOffset ->
+                                            horizontalSpringBackJob?.cancel()
+                                            dragXSnapChannel.tryReceive()
+                                            dragStartPos = startOffset
+                                            totalDragX = 0f
+                                            totalDragY = 0f
+                                            hasSwitchedInGesture = false
+                                        },
+                                        onHorizontalDrag = { change, _ ->
+                                            change.consume()
+                                            totalDragX = change.position.x - dragStartPos.x
+                                            totalDragY = change.position.y - dragStartPos.y
+                                            if (!latestMotionPolicy.useInstantDeckSnap) {
+                                                val dampedX = computeSharePreviewHorizontalDampedOffsetPx(
+                                                    totalDragX = totalDragX,
+                                                    maxOffsetPx = horizontalMaxOffsetPx,
+                                                    dampingScalePx = horizontalDampingScalePx,
+                                                )
+                                                dragXSnapChannel.trySend(dampedX)
+                                            }
+                                            if (!hasSwitchedInGesture) {
+                                                val targetStyle = resolveSharePreviewHorizontalSwipeTargetStyle(
+                                                    totalDragX = totalDragX,
+                                                    totalDragY = totalDragY,
+                                                    thresholdPx = horizontalSwipeThresholdPx,
+                                                    currentStyle = latestSelectedStyle,
+                                                )
+                                                if (targetStyle != null) {
+                                                    hasSwitchedInGesture = true
+                                                    tactile.haptic(HapticCue.TICK)
+                                                    latestOnSelectStyle(targetStyle)
+                                                }
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            if (!hasSwitchedInGesture) {
+                                                val targetStyle = resolveSharePreviewHorizontalSwipeTargetStyle(
+                                                    totalDragX = totalDragX,
+                                                    totalDragY = totalDragY,
+                                                    thresholdPx = horizontalSwipeThresholdPx,
+                                                    currentStyle = latestSelectedStyle,
+                                                )
+                                                if (targetStyle != null) {
+                                                    tactile.haptic(HapticCue.TICK)
+                                                    latestOnSelectStyle(targetStyle)
+                                                }
+                                            }
+                                            totalDragX = 0f
+                                            totalDragY = 0f
+                                            hasSwitchedInGesture = false
+                                            settleHorizontalDrag()
+                                        },
+                                        onDragCancel = {
+                                            totalDragX = 0f
+                                            totalDragY = 0f
+                                            hasSwitchedInGesture = false
+                                            settleHorizontalDrag()
+                                        },
+                                    )
+                                } finally {
+                                    horizontalSpringBackJob?.cancel()
+                                    dragXSnapJob.cancel()
+                                    dragXSnapChannel.close()
+                                }
+                            }
                         },
                 ) {
-                    // 内层 3:4 成片卡片：在绘制图层阶段执行跟手 translationY、下拉阻尼缩放与风格切换微压弹
+                    // 内层 3:4 成片卡片：在绘制图层阶段执行跟手 translationX/rotationY/translationY、下拉阻尼缩放与风格切换微压弹
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
                                 val dragY = cardDragOffsetY.value.coerceAtLeast(0f)
+                                val offsetX = cardDragOffsetX.value
+                                translationX = offsetX
                                 translationY = dragY
+                                rotationY = computeSharePreviewHorizontalTiltDeg(
+                                    dampedOffsetPx = offsetX,
+                                    maxOffsetPx = horizontalMaxOffsetPx,
+                                )
+                                cameraDistance = 14f * this.density
                                 val dragScale = 1f - (dragY / 900f).coerceIn(0f, 0.08f)
                                 val s = dragScale * styleSwitchCardScale.value
                                 scaleX = s
@@ -3516,10 +3714,10 @@ private fun ShareCardPreviewOverlay(
                             contentDescription = videoContentDesc,
                             style = PbrHardwarePillStyle.OBSIDIAN,
                             height = 38.dp,
-                            minWidth = if (hasCompactThreeWayAuxRow) 82.dp else 94.dp,
+                            minWidth = if (hasCompactThreeWayAuxRow) 82.dp else 108.dp,
                             enabled = !isLoading && !isExportingVideo,
                             tactile = tactile,
-                            contentPadding = PaddingValues(horizontal = if (hasCompactThreeWayAuxRow) 10.dp else 13.dp),
+                            contentPadding = PaddingValues(horizontal = if (hasCompactThreeWayAuxRow) 10.dp else 11.dp),
                             capTintOverlayProvider = { videoTintOverlayState.value },
                             extraScaleProvider = { videoSavedBounceScale.value },
                             capOverlayContent = if (isExportingVideo) {
@@ -3557,10 +3755,13 @@ private fun ShareCardPreviewOverlay(
                                     color = if (isSavedVideo) Color(0xFFE7F5E3) else Color(0xFFF3E9DC),
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Medium,
-                                    letterSpacing = 0.25.sp,
+                                    letterSpacing = if (isSavedVideo) 0.15.sp else 0.25.sp,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
+                                    onTextLayout = { layoutResult ->
+                                        onVoiceVideoLabelTextLayout?.invoke(layoutResult)
+                                    },
                                     style = TextStyle(
                                         fontFeatureSettings = "tnum",
                                         platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -3702,6 +3903,48 @@ private fun SharePreviewSavePillContent(
             ),
         )
     }
+}
+
+@Composable
+internal fun ShareCardPreviewOverlayForTest(
+    previewBitmap: Bitmap?,
+    selectedStyle: ShareCardStyle,
+    story: String = "",
+    location: String = "",
+    hasVoiceMemo: Boolean = true,
+    voiceVideoExportPhase: VoiceVideoExportPhase = VoiceVideoExportPhase.SAVED,
+    voiceVideoExportProgress: Float = 1f,
+    tactile: TactileEngine,
+    motionPolicy: ReducedMotionPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(0f),
+    onSelectStyle: (ShareCardStyle) -> Unit = {},
+    onVoiceVideoLabelTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    modifier: Modifier = Modifier.fillMaxSize(),
+) {
+    ShareCardPreviewOverlay(
+        previewBitmap = previewBitmap,
+        selectedStyle = selectedStyle,
+        story = story,
+        location = location,
+        hasVoiceMemo = hasVoiceMemo,
+        voiceVideoExportPhase = voiceVideoExportPhase,
+        voiceVideoExportProgress = voiceVideoExportProgress,
+        isLoading = false,
+        isSaving = false,
+        isSavedSuccess = false,
+        isSharing = false,
+        progressProvider = { 1f },
+        statusBarTopDp = 24.dp,
+        navBarBottomDp = 24.dp,
+        tactile = tactile,
+        onSelectStyle = onSelectStyle,
+        onDismiss = {},
+        onSaveToGallery = {},
+        onShareToFriends = {},
+        onExportOrShareVoiceVideo = {},
+        motionPolicy = motionPolicy,
+        onVoiceVideoLabelTextLayout = onVoiceVideoLabelTextLayout,
+        modifier = modifier,
+    )
 }
 
 private tailrec fun Context.findDetailHostActivity(): Activity? = when (this) {

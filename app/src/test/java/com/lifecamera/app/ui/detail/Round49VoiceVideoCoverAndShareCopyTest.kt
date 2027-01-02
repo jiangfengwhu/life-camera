@@ -17,10 +17,10 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /**
- * Round 49 留声短片「高转化首帧封面」+「✓ 点此分享」静默携配文 + 两段式硬件触觉与确认微弹单测套件：
+ * Round 49 留声短片「高转化首帧封面」+「✓ 分享」静默携配文 + 两段式硬件触觉与确认微弹单测套件：
  * 1. 验证 [VoicePostcardVideoSpec.computeFrameParams] 第 0 帧封面态（`elapsedMs == voiceDurationMs`、`ledPulseAlpha >= 0.80f`、自然初始卷轴角），
  *    第 1 帧起从接近 `0` 单调递增至 `voiceDurationMs`，末尾 7 帧定格余韵不变，全片 `ptsUs` 严格单调递增；
- * 2. 验证有故事明信片点「✓ 点此分享」前通过 [copyShareCaptionSilentlyToClipboard] 静默写入标准小红书配文，
+ * 2. 验证有故事明信片点「✓ 分享」前通过 [copyShareCaptionSilentlyToClipboard] 静默写入标准小红书配文，
  *    无故事文案时不覆写用户剪贴板；
  * 3. 验证「▶ 留声短片」触觉（启动 `HapticCue.TICK`、成功 `HapticCue.CONFIRM`）与 `1.0f -> 1.03f -> 1.0f` 确认微弹源码契约与全局红线。
  */
@@ -212,7 +212,7 @@ class Round49VoiceVideoCoverAndShareCopyTest {
             "app/src/main/java/com/lifecamera/app/ui/detail/VoicePostcardVideoExporter.kt",
         ).readText()
 
-        // 1. 「✓ 点此分享」唤起系统分享前静默写入配文（位于 buildShareVideoIntent 之前）
+        // 1. 「✓ 分享」唤起系统分享前静默写入配文（位于 buildShareVideoIntent 之前）
         val exportFnStart = detailSrc.indexOf("fun exportOrShareVoiceVideoNow()")
         assertTrue("应存在 exportOrShareVoiceVideoNow 定义", exportFnStart > 0)
         val exportFnEnd = detailSrc.indexOf("fun toggleVoicePlayback(", startIndex = exportFnStart)
@@ -221,7 +221,7 @@ class Round49VoiceVideoCoverAndShareCopyTest {
 
         val silentCopyIdx = exportFnSlice.indexOf("copyShareCaptionSilentlyToClipboard(")
         val buildShareIdx = exportFnSlice.indexOf("VoicePostcardVideoExporter.buildShareVideoIntent(")
-        assertTrue("点击「✓ 点此分享」唤起系统分享前须调用静默携配文", silentCopyIdx > 0 && silentCopyIdx < buildShareIdx)
+        assertTrue("点击「✓ 分享」唤起系统分享前须调用静默携配文", silentCopyIdx > 0 && silentCopyIdx < buildShareIdx)
 
         // 2. 两段式硬件触觉对齐：压制启动 HapticCue.TICK + 导出落盘成功 HapticCue.CONFIRM
         val exportStartIdx = exportFnSlice.indexOf("voiceVideoExportPhase = VoiceVideoExportPhase.EXPORTING")
