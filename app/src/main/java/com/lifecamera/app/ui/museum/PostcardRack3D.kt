@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -95,6 +96,7 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
+import com.lifecamera.app.ui.perf.SystemThermalObserver
 import com.lifecamera.app.ui.theme.LifeFonts
 import java.io.File
 import kotlin.math.abs
@@ -499,8 +501,40 @@ fun PostcardRack3D(
     onLongPressVoiceCard: ((MemoryRecord) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit = { _, _ -> },
     enableCenterPoleAndFlangeOpticsOverride: Boolean? = null,
+    thermalLevelProvider: (() -> Int)? = null,
+    onCompositionObserved: (() -> Unit)? = null,
 ) {
+    if (onCompositionObserved != null) {
+        SideEffect { onCompositionObserved() }
+    }
     val enableCenterPoleAndFlangeOptics = enableCenterPoleAndFlangeOpticsOverride ?: true
+    val context = LocalContext.current
+    val internalThermalObserver = remember(context, thermalLevelProvider) {
+        if (thermalLevelProvider == null) SystemThermalObserver(context) else null
+    }
+    DisposableEffect(internalThermalObserver) {
+        internalThermalObserver?.start()
+        onDispose {
+            internalThermalObserver?.dispose()
+        }
+    }
+    val effectiveThermalBudgetProvider: () -> RackThermalRenderBudget = remember(
+        thermalLevelProvider,
+        internalThermalObserver,
+    ) {
+        {
+            if (thermalLevelProvider != null) {
+                RackThermalPerformanceContract.resolveBudget(thermalLevelProvider())
+            } else {
+                val craftBudget = internalThermalObserver?.renderBudget?.value
+                if (craftBudget != null) {
+                    RackThermalPerformanceContract.resolveBudgetFromCraftBudget(craftBudget)
+                } else {
+                    RackThermalPerformanceContract.FULL_BUDGET
+                }
+            }
+        }
+    }
     val density = LocalDensity.current
     val tierCount = remember(memories.size) { PostcardRackContract.computeTierCount(memories.size) }
 
@@ -554,6 +588,7 @@ fun PostcardRack3D(
                     val yClipTop = -visibleThreeTierHeightPx * 0.5f - 6.dp.toPx()
                     val yClipBottom = visibleThreeTierHeightPx * 0.5f + 12.dp.toPx()
                     onDrawBehind {
+                        val thermalBudget = effectiveThermalBudgetProvider()
                         val effectiveYawDeg = rackYawDegreesProvider() + PostcardRack3DMetrics.SHOWCASE_BASE_YAW_OFFSET_DEG
                         val scrollOffsetPx = scrollOffsetPxProvider()
                         val backWirePoses = PostcardRackContract.computeSortedSideRenderPoses(effectiveYawDeg)
@@ -569,6 +604,7 @@ fun PostcardRack3D(
                             cameraDistanceZ = cameraDistanceZPx,
                             frontNormScale = frontNormScale,
                             strokePx = strokeBase,
+                            enableDynamicChromeSpecularSweep = thermalBudget.enableDynamicChromeSpecularSweep,
                         )
                         drawRackCornerRodsHalf(
                             isFrontHalf = false,
@@ -581,6 +617,7 @@ fun PostcardRack3D(
                             cameraDistanceZ = cameraDistanceZPx,
                             frontNormScale = frontNormScale,
                             strokePx = strokeThin,
+                            enableDynamicChromeSpecularSweep = thermalBudget.enableDynamicChromeSpecularSweep,
                         )
                         backWirePoses.forEach { pose ->
                             drawFaceWireBaskets(
@@ -603,6 +640,9 @@ fun PostcardRack3D(
                                 frontNormScale = frontNormScale,
                                 strokePx = strokeThin,
                                 depthAlpha = 0.62f,
+                                enableDynamicChromeSpecularSweep = thermalBudget.enableDynamicChromeSpecularSweep,
+                                enableFrontRetainSoftSpreadShadow = thermalBudget.enableFrontRetainSoftSpreadShadow,
+                                enableBasketWeldGlints = thermalBudget.enableBasketWeldGlints,
                             )
                         }
                     }
@@ -644,6 +684,8 @@ fun PostcardRack3D(
                     onInteractiveSlotBoundsProviderChanged = onInteractiveSlotBoundsProviderChanged,
                     onLongPressVoiceCard = onLongPressVoiceCard,
                     onSelectPostcard = onSelectPostcard,
+                    thermalBudgetProvider = effectiveThermalBudgetProvider,
+                    onCompositionObserved = onCompositionObserved,
                 )
             }
         }
@@ -662,6 +704,7 @@ fun PostcardRack3D(
                     rackYawDegreesProvider = rackYawDegreesProvider,
                     reduceMotion = reduceMotion,
                     enabled = enableCenterPoleAndFlangeOptics,
+                    thermalBudgetProvider = effectiveThermalBudgetProvider,
                 ),
         )
 
@@ -684,6 +727,7 @@ fun PostcardRack3D(
                     rackYawDegreesProvider = rackYawDegreesProvider,
                     reduceMotion = reduceMotion,
                     enabled = enableCenterPoleAndFlangeOptics,
+                    thermalBudgetProvider = effectiveThermalBudgetProvider,
                 ),
         )
 
@@ -700,6 +744,7 @@ fun PostcardRack3D(
                     val yClipTop = -visibleThreeTierHeightPx * 0.5f - 6.dp.toPx()
                     val yClipBottom = visibleThreeTierHeightPx * 0.5f + 12.dp.toPx()
                     onDrawBehind {
+                        val thermalBudget = effectiveThermalBudgetProvider()
                         val effectiveYawDeg = rackYawDegreesProvider() + PostcardRack3DMetrics.SHOWCASE_BASE_YAW_OFFSET_DEG
                         val scrollOffsetPx = scrollOffsetPxProvider()
                         val sideWirePoses = PostcardRackContract.computeSortedSideRenderPoses(effectiveYawDeg)
@@ -715,6 +760,7 @@ fun PostcardRack3D(
                             cameraDistanceZ = cameraDistanceZPx,
                             frontNormScale = frontNormScale,
                             strokePx = strokeBase,
+                            enableDynamicChromeSpecularSweep = thermalBudget.enableDynamicChromeSpecularSweep,
                         )
                         drawRackCornerRodsHalf(
                             isFrontHalf = true,
@@ -727,6 +773,7 @@ fun PostcardRack3D(
                             cameraDistanceZ = cameraDistanceZPx,
                             frontNormScale = frontNormScale,
                             strokePx = strokeThin,
+                            enableDynamicChromeSpecularSweep = thermalBudget.enableDynamicChromeSpecularSweep,
                         )
                         sideWirePoses.forEach { pose ->
                             drawFaceWireBaskets(
@@ -749,6 +796,9 @@ fun PostcardRack3D(
                                 frontNormScale = frontNormScale,
                                 strokePx = strokeThin,
                                 depthAlpha = 0.88f,
+                                enableDynamicChromeSpecularSweep = thermalBudget.enableDynamicChromeSpecularSweep,
+                                enableFrontRetainSoftSpreadShadow = thermalBudget.enableFrontRetainSoftSpreadShadow,
+                                enableBasketWeldGlints = thermalBudget.enableBasketWeldGlints,
                             )
                         }
                     }
@@ -765,6 +815,7 @@ fun PostcardRack3D(
                     val yClipTop = -visibleThreeTierHeightPx * 0.5f - 6.dp.toPx()
                     val yClipBottom = visibleThreeTierHeightPx * 0.5f + 12.dp.toPx()
                     onDrawBehind {
+                        val thermalBudget = effectiveThermalBudgetProvider()
                         val effectiveYawDeg = rackYawDegreesProvider() + PostcardRack3DMetrics.SHOWCASE_BASE_YAW_OFFSET_DEG
                         val scrollOffsetPx = scrollOffsetPxProvider()
                         val frontWirePoses = PostcardRackContract.computeSortedSideRenderPoses(effectiveYawDeg)
@@ -792,6 +843,9 @@ fun PostcardRack3D(
                                 strokePx = strokeFront,
                                 depthAlpha = 0.98f,
                                 castFrontRetainBarShadow = true,
+                                enableDynamicChromeSpecularSweep = thermalBudget.enableDynamicChromeSpecularSweep,
+                                enableFrontRetainSoftSpreadShadow = thermalBudget.enableFrontRetainSoftSpreadShadow,
+                                enableBasketWeldGlints = thermalBudget.enableBasketWeldGlints,
                             )
                         }
                     }
@@ -810,6 +864,7 @@ private fun DrawScope.drawChromeWireSegment(
     strokePx: Float,
     depthAlpha: Float,
     yawDegrees: Float,
+    enableDynamicChromeSpecularSweep: Boolean = true,
 ) {
     val dx = end.x - start.x
     val dy = end.y - start.y
@@ -817,7 +872,6 @@ private fun DrawScope.drawChromeWireSegment(
     if (len < 0.5f) return
 
     val a = depthAlpha.coerceIn(0.25f, 1f)
-    val highlightCenter = PostcardRack3DMetrics.computeChromeSpecularHighlightCenter(yawDegrees)
     // 线段单位法向量 (nx, ny) 与左上 38° 主光 (-0.62f, -0.78f) 点积
     val tx = dx / len
     val ty = dy / len
@@ -851,6 +905,28 @@ private fun DrawScope.drawChromeWireSegment(
         strokeWidth = strokePx + 1.15f,
         cap = StrokeCap.Round,
     )
+    val highlightStart = Offset(start.x + highlightOffX, start.y + highlightOffY)
+    val highlightEnd = Offset(end.x + highlightOffX, end.y + highlightOffY)
+    val baseHighlightAlpha = (0.64f + 0.28f * lightDot) * a
+    if (!enableDynamicChromeSpecularSweep) {
+        // SEVERE+ 热保帧档位：关闭动态流光渐变分配，保留清晰镀铬实体线与静谧镜面高光，视觉骨架零跳变
+        drawLine(
+            color = PostcardRack3DMetrics.CHROME_WIRE_BODY.copy(alpha = 0.95f * a),
+            start = start,
+            end = end,
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = (baseHighlightAlpha * 0.78f).coerceAtMost(1f)),
+            start = highlightStart,
+            end = highlightEnd,
+            strokeWidth = (strokePx * 0.36f).coerceAtLeast(0.75f),
+            cap = StrokeCap.Round,
+        )
+        return
+    }
+    val highlightCenter = PostcardRack3DMetrics.computeChromeSpecularHighlightCenter(yawDegrees)
     val wireStops = PostcardRack3DMetrics.CHROME_WIRE_SEGMENT_STOPS
     val bodyStopLow = (highlightCenter - 0.14f).coerceIn(0.06f, 0.72f)
     val bodyStopHigh = (highlightCenter + 0.14f).coerceIn(bodyStopLow + 0.08f, 0.94f)
@@ -870,9 +946,6 @@ private fun DrawScope.drawChromeWireSegment(
         strokeWidth = strokePx,
         cap = StrokeCap.Round,
     )
-    val highlightStart = Offset(start.x + highlightOffX, start.y + highlightOffY)
-    val highlightEnd = Offset(end.x + highlightOffX, end.y + highlightOffY)
-    val baseHighlightAlpha = (0.64f + 0.28f * lightDot) * a
     val highlightBrush = Brush.linearGradient(
         0.0f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = baseHighlightAlpha * 0.52f),
         highlightCenter to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = (baseHighlightAlpha * 1.12f).coerceAtMost(1f)),
@@ -902,6 +975,7 @@ private fun DrawScope.drawRackWireBaseHalf(
     cameraDistanceZ: Float,
     frontNormScale: Float,
     strokePx: Float,
+    enableDynamicChromeSpecularSweep: Boolean = true,
 ) {
     fun proj(x: Float, y: Float, z: Float): RackProjectedPoint =
         PostcardRackContract.projectRackPoint(
@@ -947,6 +1021,7 @@ private fun DrawScope.drawRackWireBaseHalf(
                 strokePx = strokePx * avgScale,
                 depthAlpha = depthAlpha,
                 yawDegrees = yawDegrees,
+                enableDynamicChromeSpecularSweep = enableDynamicChromeSpecularSweep,
             )
         }
     }
@@ -966,6 +1041,7 @@ private fun DrawScope.drawRackCornerRodsHalf(
     cameraDistanceZ: Float,
     frontNormScale: Float,
     strokePx: Float,
+    enableDynamicChromeSpecularSweep: Boolean = true,
 ) {
     val corners = listOf(
         -halfPrismPx to halfPrismPx,
@@ -1008,7 +1084,11 @@ private fun DrawScope.drawRackCornerRodsHalf(
             end = end,
         )
         val rodStops = PostcardRack3DMetrics.CHROME_CORNER_ROD_STOPS
-        val specularCenter = PostcardRack3DMetrics.computeChromeSpecularHighlightCenter(yawDegrees)
+        val specularCenter = if (enableDynamicChromeSpecularSweep) {
+            PostcardRack3DMetrics.computeChromeSpecularHighlightCenter(yawDegrees)
+        } else {
+            0.5f
+        }
         val rodHighlightCenter = (0.24f + specularCenter * 0.76f).coerceIn(0.32f, 0.92f)
         val rodMidStop1 = (rodHighlightCenter - 0.14f).coerceIn(0.28f, 0.74f)
         val rodMidStop2 = (rodHighlightCenter + 0.12f).coerceIn(rodMidStop1 + 0.08f, 0.95f)
@@ -1106,6 +1186,9 @@ private fun DrawScope.drawFaceWireBaskets(
     strokePx: Float,
     depthAlpha: Float,
     castFrontRetainBarShadow: Boolean = false,
+    enableDynamicChromeSpecularSweep: Boolean = true,
+    enableFrontRetainSoftSpreadShadow: Boolean = true,
+    enableBasketWeldGlints: Boolean = true,
 ) {
     fun projFace(u: Float, y: Float, w: Float): RackProjectedPoint =
         PostcardRackContract.projectRackPoint(
@@ -1192,14 +1275,16 @@ private fun DrawScope.drawFaceWireBaskets(
             frontRetainSegments.forEach { (p1, p2) ->
                 val avgScale = ((p1.scale + p2.scale) * 0.5f).coerceIn(0.72f, 1.12f)
                 val yOff = castOffsetYPx * avgScale
-                // 外层 2.5dp 柔和扩散影
-                drawLine(
-                    color = Color(0xFF2A1B0E).copy(alpha = 0.14f * tierAlpha),
-                    start = Offset(p1.x + 0.6f, p1.y + yOff),
-                    end = Offset(p2.x + 0.6f, p2.y + yOff),
-                    strokeWidth = (strokePx + castSpreadPx * 2f) * avgScale,
-                    cap = StrokeCap.Round,
-                )
+                // 外层 2.5dp 柔和扩散影（MODERATE / SEVERE+ 热降级收敛以减少重叠描边）
+                if (enableFrontRetainSoftSpreadShadow) {
+                    drawLine(
+                        color = Color(0xFF2A1B0E).copy(alpha = 0.14f * tierAlpha),
+                        start = Offset(p1.x + 0.6f, p1.y + yOff),
+                        end = Offset(p2.x + 0.6f, p2.y + yOff),
+                        strokeWidth = (strokePx + castSpreadPx * 2f) * avgScale,
+                        cap = StrokeCap.Round,
+                    )
+                }
                 // 核心暖褐落纸影（#2A1B0E @ 0.30f）
                 drawLine(
                     color = Color(0xFF2A1B0E).copy(alpha = 0.30f * tierAlpha),
@@ -1209,13 +1294,15 @@ private fun DrawScope.drawFaceWireBaskets(
                     cap = StrokeCap.Round,
                 )
                 // 贴丝内层暖棕接触微影（+1.2px, +2.6px，兼容既有材质光影契约）
-                drawLine(
-                    color = Color(0xFF281C10).copy(alpha = 0.24f * tierAlpha),
-                    start = Offset(p1.x + 1.2f, p1.y + 2.6f),
-                    end = Offset(p2.x + 1.2f, p2.y + 2.6f),
-                    strokeWidth = strokePx * 1.55f * avgScale,
-                    cap = StrokeCap.Round,
-                )
+                if (enableFrontRetainSoftSpreadShadow) {
+                    drawLine(
+                        color = Color(0xFF281C10).copy(alpha = 0.24f * tierAlpha),
+                        start = Offset(p1.x + 1.2f, p1.y + 2.6f),
+                        end = Offset(p2.x + 1.2f, p2.y + 2.6f),
+                        strokeWidth = strokePx * 1.55f * avgScale,
+                        cap = StrokeCap.Round,
+                    )
+                }
             }
         }
 
@@ -1227,39 +1314,42 @@ private fun DrawScope.drawFaceWireBaskets(
                 strokePx = strokePx * avgScale,
                 depthAlpha = tierAlpha,
                 yawDegrees = yawDegrees,
+                enableDynamicChromeSpecularSweep = enableDynamicChromeSpecularSweep,
             )
         }
 
-        // 3D 镀铬托篮底部左右拐角焊点 1.6.dp 暖白镜面珠光（与 yaw 动态流光 ±0.16f 平滑联动）
-        val weldGlintRadiusPx = PostcardRack3DMetrics.BASKET_CORNER_WELD_GLINT_RADIUS_DP.dp.toPx()
-        val weldJoints = listOf(
-            Triple(bLeftOut, true, 1.0f),
-            Triple(bRightOut, false, 1.0f),
-            Triple(blInnerOut, true, 0.78f),
-            Triple(brInnerOut, false, 0.78f),
-        )
-        weldJoints.forEach { (joint, isLeftCorner, intensityScale) ->
-            val jointScale = joint.scale.coerceIn(0.72f, 1.12f)
-            val radius = (weldGlintRadiusPx * jointScale).coerceAtLeast(1.2f)
-            val glintAlpha = PostcardRack3DMetrics.computeBasketCornerWeldGlintAlpha(
-                yawDegrees = yawDegrees,
-                isLeftCorner = isLeftCorner,
-                depthAlpha = tierAlpha * intensityScale,
+        // 3D 镀铬托篮底部左右拐角焊点 1.6.dp 暖白镜面珠光（与 yaw 动态流光 ±0.16f 平滑联动；MODERATE / SEVERE+ 热降级收敛）
+        if (enableBasketWeldGlints) {
+            val weldGlintRadiusPx = PostcardRack3DMetrics.BASKET_CORNER_WELD_GLINT_RADIUS_DP.dp.toPx()
+            val weldJoints = listOf(
+                Triple(bLeftOut, true, 1.0f),
+                Triple(bRightOut, false, 1.0f),
+                Triple(blInnerOut, true, 0.78f),
+                Triple(brInnerOut, false, 0.78f),
             )
-            if (glintAlpha > 0.02f) {
-                val center = Offset(joint.x - 0.35f, joint.y - 0.35f)
-                val glintBrush = Brush.radialGradient(
-                    0.0f to PostcardRack3DMetrics.CHROME_WELD_PEARL_HIGHLIGHT.copy(alpha = glintAlpha),
-                    0.48f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = glintAlpha * 0.58f),
-                    1.0f to Color.Transparent,
-                    center = center,
-                    radius = radius,
+            weldJoints.forEach { (joint, isLeftCorner, intensityScale) ->
+                val jointScale = joint.scale.coerceIn(0.72f, 1.12f)
+                val radius = (weldGlintRadiusPx * jointScale).coerceAtLeast(1.2f)
+                val glintAlpha = PostcardRack3DMetrics.computeBasketCornerWeldGlintAlpha(
+                    yawDegrees = yawDegrees,
+                    isLeftCorner = isLeftCorner,
+                    depthAlpha = tierAlpha * intensityScale,
                 )
-                drawCircle(
-                    brush = glintBrush,
-                    radius = radius,
-                    center = center,
-                )
+                if (glintAlpha > 0.02f) {
+                    val center = Offset(joint.x - 0.35f, joint.y - 0.35f)
+                    val glintBrush = Brush.radialGradient(
+                        0.0f to PostcardRack3DMetrics.CHROME_WELD_PEARL_HIGHLIGHT.copy(alpha = glintAlpha),
+                        0.48f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = glintAlpha * 0.58f),
+                        1.0f to Color.Transparent,
+                        center = center,
+                        radius = radius,
+                    )
+                    drawCircle(
+                        brush = glintBrush,
+                        radius = radius,
+                        center = center,
+                    )
+                }
             }
         }
     }
@@ -1301,7 +1391,12 @@ private fun RackFacePrismLayer(
     onInteractiveSlotBoundsProviderChanged: ((String, (() -> Rect?)?) -> Unit)? = null,
     onLongPressVoiceCard: ((MemoryRecord) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit,
+    thermalBudgetProvider: () -> RackThermalRenderBudget = { RackThermalPerformanceContract.FULL_BUDGET },
+    onCompositionObserved: (() -> Unit)? = null,
 ) {
+    if (onCompositionObserved != null) {
+        SideEffect { onCompositionObserved() }
+    }
     val density = LocalDensity.current
 
     fun computeCurrentPose(): RackSideRenderPose {
@@ -1462,11 +1557,15 @@ private fun RackFacePrismLayer(
                         )
                         val record = memories.getOrNull(photoIndex)
                         val isPulledOut = record != null && record.id == pulledOutRecordId
+                        // 显影进度与时钟 100% 下沉至 graphicsLayer 延迟读取，禁止在组合期解包 developProgressForId 触发全架重组
                         val isDeveloping = enablePixelDevelop &&
                             record != null &&
                             !isBackFacing &&
-                            (record.id == developingRecordId || record.id in developingPhotoIds) &&
-                            !PhotoDissolveRebuildShader.isCompleteAndZeroed(developProgressForId(record.id))
+                            (record.id == developingRecordId || record.id in developingPhotoIds)
+                        val slotRecordId = record?.id
+                        val slotDevelopProgressProvider = remember(slotRecordId, developProgressForId) {
+                            { if (slotRecordId != null) developProgressForId(slotRecordId) else 1f }
+                        }
 
                         RackPostcardSlot(
                             record = if (isPulledOut) null else record,
@@ -1484,14 +1583,13 @@ private fun RackFacePrismLayer(
                             scrollOffsetPxProvider = scrollOffsetPxProvider,
                             isPulledOut = isPulledOut,
                             isDeveloping = isDeveloping,
-                            developProgressProvider = {
-                                if (record != null) developProgressForId(record.id) else 1f
-                            },
+                            developProgressProvider = slotDevelopProgressProvider,
                             timeSecondsProvider = timeSecondsProvider,
                             interactive = interactive,
                             tactile = tactile,
                             playingVoiceRecordId = playingVoiceRecordId,
                             reduceMotion = reduceMotion,
+                            thermalBudgetProvider = thermalBudgetProvider,
                             onPulledOutSlotRectMeasured = onPulledOutSlotRectMeasured,
                             onInteractiveSlotBoundsProviderChanged = onInteractiveSlotBoundsProviderChanged,
                             onLongPressVoiceCard = onLongPressVoiceCard,
@@ -1531,6 +1629,7 @@ private fun RackPostcardSlot(
     tactile: TactileEngine? = null,
     playingVoiceRecordId: String? = null,
     reduceMotion: Boolean = false,
+    thermalBudgetProvider: () -> RackThermalRenderBudget = { RackThermalPerformanceContract.FULL_BUDGET },
     onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
     onInteractiveSlotBoundsProviderChanged: ((String, (() -> Rect?)?) -> Unit)? = null,
     onLongPressVoiceCard: ((MemoryRecord) -> Unit)? = null,
@@ -1744,12 +1843,16 @@ private fun RackPostcardSlot(
                             )
                         }
                     }
-                    // 随 zDepth 连续平滑衰减的后排空气透视压暗层（0.10f..0.19f，于 graphicsLayer 零重组驱动）
+                    // 随 zDepth 连续平滑衰减的后排空气透视压暗层（0.10f..0.19f，于 graphicsLayer 零重组驱动；SEVERE+ 热保帧关闭）
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                alpha = PostcardRack3DMetrics.computeBackFacingDepthShadeAlpha(zDepthProvider())
+                                if (thermalBudgetProvider().enableSecondaryAmbientShading) {
+                                    alpha = PostcardRack3DMetrics.computeBackFacingDepthShadeAlpha(zDepthProvider())
+                                } else {
+                                    alpha = 0f
+                                }
                             }
                             .background(Color(0xFF5C4A36)),
                     )
@@ -1818,12 +1921,14 @@ private fun RackPostcardSlot(
                                 1.0f to Color.Transparent,
                             )
                             onDrawBehind {
-                                drawRoundRect(
-                                    brush = backAoHaloBrush,
-                                    topLeft = Offset(-spreadPx * 0.5f, -spreadPx * 0.25f),
-                                    size = Size(size.width + spreadPx, size.height + spreadPx * 0.5f),
-                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(spreadPx),
-                                )
+                                if (thermalBudgetProvider().enableCardBackAoHalo) {
+                                    drawRoundRect(
+                                        brush = backAoHaloBrush,
+                                        topLeft = Offset(-spreadPx * 0.5f, -spreadPx * 0.25f),
+                                        size = Size(size.width + spreadPx, size.height + spreadPx * 0.5f),
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(spreadPx),
+                                    )
+                                }
                                 drawRoundRect(
                                     brush = backAoBrush,
                                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()),
@@ -2018,16 +2123,23 @@ private fun RackPostcardSlot(
                                             if (isDeveloping && dissolveShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                                 Modifier.graphicsLayer {
                                                     val progress = developProgressProvider().coerceIn(0f, 1f)
-                                                    renderEffect = PhotoDissolveRebuildShader
-                                                        .createRenderEffectOrNull(
-                                                            shader = dissolveShader,
-                                                            width = size.width,
-                                                            height = size.height,
-                                                            timeSeconds = timeSecondsProvider(),
-                                                            progress = progress,
-                                                            warmPaperMode = true,
-                                                        )
-                                                        ?.asComposeRenderEffect()
+                                                    if (PhotoDissolveRebuildShader.isCompleteAndZeroed(progress)) {
+                                                        renderEffect = null
+                                                    } else {
+                                                        val thermalBudget = thermalBudgetProvider()
+                                                        renderEffect = PhotoDissolveRebuildShader
+                                                            .createRenderEffectOrNull(
+                                                                shader = dissolveShader,
+                                                                width = size.width,
+                                                                height = size.height,
+                                                                timeSeconds = timeSecondsProvider(),
+                                                                progress = progress,
+                                                                densityScale = thermalBudget.developShaderDensityScale,
+                                                                enableColorDitherGuard = thermalBudget.enableDevelopColorDither,
+                                                                warmPaperMode = true,
+                                                            )
+                                                            ?.asComposeRenderEffect()
+                                                    }
                                                 }
                                             } else {
                                                 Modifier
@@ -2122,11 +2234,13 @@ private fun RackPostcardSlot(
                                     endY = contactAoTopPx + contactAoHeightPx,
                                 )
                                 onDrawBehind {
-                                    drawRect(
-                                        brush = contactAoBrush,
-                                        topLeft = Offset(0f, contactAoTopPx),
-                                        size = Size(size.width, contactAoHeightPx),
-                                    )
+                                    if (thermalBudgetProvider().enableSecondaryCardMicroShadows) {
+                                        drawRect(
+                                            brush = contactAoBrush,
+                                            topLeft = Offset(0f, contactAoTopPx),
+                                            size = Size(size.width, contactAoHeightPx),
+                                        )
+                                    }
                                 }
                             },
                     )
@@ -2143,7 +2257,9 @@ private fun RackPostcardSlot(
                                     1.0f to Color(0xFF2B1C0E).copy(alpha = 0.10f),
                                 )
                                 onDrawBehind {
-                                    drawRect(brush = tiltLightBrush)
+                                    if (thermalBudgetProvider().enableSecondaryCardMicroShadows) {
+                                        drawRect(brush = tiltLightBrush)
+                                    }
                                 }
                             },
                     )
@@ -2157,15 +2273,17 @@ private fun RackPostcardSlot(
                             .background(Color(0xFFFFFFFF).copy(alpha = 0.80f)),
                     )
 
-                    // 连续兰伯特受光衰减微影（暖褐阴影 #5A4632，零重组绘制，消除 42° 阶跃跳变）
+                    // 连续兰伯特受光衰减微影（暖褐阴影 #5A4632，零重组绘制，消除 42° 阶跃跳变；SEVERE+ 热保帧关闭）
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .drawWithContent {
-                                val absYaw = abs(relativeYawDegreesProvider())
-                                val a = PostcardRack3DMetrics.computeLambertShadeAlpha(absYaw)
-                                if (a > 0.001f) {
-                                    drawRect(color = Color(0xFF5A4632).copy(alpha = a))
+                                if (thermalBudgetProvider().enableSecondaryAmbientShading) {
+                                    val absYaw = abs(relativeYawDegreesProvider())
+                                    val a = PostcardRack3DMetrics.computeLambertShadeAlpha(absYaw)
+                                    if (a > 0.001f) {
+                                        drawRect(color = Color(0xFF5A4632).copy(alpha = a))
+                                    }
                                 }
                             },
                     )
@@ -2386,6 +2504,7 @@ private fun Modifier.rackCenterPoleAnisotropicSpecular(
     rackYawDegreesProvider: () -> Float,
     reduceMotion: Boolean,
     enabled: Boolean,
+    thermalBudgetProvider: () -> RackThermalRenderBudget = { RackThermalPerformanceContract.FULL_BUDGET },
 ): Modifier =
     drawWithCache {
         val specularColor = Color(RackCenterPoleAndFlangeOpticsSpec.POLE_SPECULAR_COLOR_ARGB)
@@ -2397,7 +2516,9 @@ private fun Modifier.rackCenterPoleAnisotropicSpecular(
         val topFadeSteps = 8
         onDrawWithContent {
             drawContent()
-            if (!enabled || size.width <= 0f || size.height <= 0f) return@onDrawWithContent
+            if (!enabled || !thermalBudgetProvider().enableCenterPoleAndFlangeOptics || size.width <= 0f || size.height <= 0f) {
+                return@onDrawWithContent
+            }
 
             val rawYaw = if (reduceMotion) 0f else rackYawDegreesProvider()
             val centerFraction = RackCenterPoleAndFlangeOpticsSpec.computePoleSpecularCenterFraction(rawYaw)
@@ -2453,6 +2574,7 @@ private fun Modifier.rackBaseFlangeOptics(
     rackYawDegreesProvider: () -> Float,
     reduceMotion: Boolean,
     enabled: Boolean,
+    thermalBudgetProvider: () -> RackThermalRenderBudget = { RackThermalPerformanceContract.FULL_BUDGET },
 ): Modifier =
     drawWithCache {
         val discLeft = size.width * RackCenterPoleAndFlangeOpticsSpec.FLANGE_DISC_LEFT_FRACTION
@@ -2514,8 +2636,9 @@ private fun Modifier.rackBaseFlangeOptics(
         val bevelGlintHalfSpanPx = (discRect.width * 0.36f).coerceAtLeast(4f)
 
         onDrawWithContent {
+            val opticsActive = enabled && thermalBudgetProvider().enableCenterPoleAndFlangeOptics
             // 底部接地接触暗影在法兰盘本体之前落笔，将底座稳固压实在十字底架交汇处
-            if (enabled && size.width > 0f && size.height > 0f) {
+            if (opticsActive && size.width > 0f && size.height > 0f) {
                 withTransform({
                     scale(
                         scaleX = 1f,
@@ -2532,7 +2655,7 @@ private fun Modifier.rackBaseFlangeOptics(
             }
 
             drawContent()
-            if (!enabled || size.width <= 0f || size.height <= 0f) return@onDrawWithContent
+            if (!opticsActive || size.width <= 0f || size.height <= 0f) return@onDrawWithContent
 
             // 严格裁剪在法兰盘实心金属内沿，绘制轴孔领口 AO 与顶沿 Yaw 联动倒角扫光
             clipPath(discClipPath) {
