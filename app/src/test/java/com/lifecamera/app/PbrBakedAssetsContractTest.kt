@@ -84,6 +84,8 @@ class PbrBakedAssetsContractTest {
         "pbr_toggle_thumb_knurled.webp",
         "pbr_badge_brushed_plaque.webp",
         "pbr_darkroom_matte_grain.webp",
+        "pbr_btn_bar_terracotta_well.webp",
+        "pbr_btn_bar_terracotta_cap.webp",
     )
 
     private fun resolveAppRoot(): File {
@@ -101,7 +103,7 @@ class PbrBakedAssetsContractTest {
         val drawableDir = File(appRoot, "src/main/res/drawable-nodpi")
         assertTrue("drawable-nodpi directory must exist at ${drawableDir.absolutePath}", drawableDir.isDirectory)
 
-        assertEquals("Expected exactly 66 baked PBR assets", 66, expectedPbrAssets.size)
+        assertEquals("Expected exactly 68 baked PBR assets", 68, expectedPbrAssets.size)
 
         var totalBytes = 0L
         expectedPbrAssets.forEach { fileName ->
@@ -299,6 +301,8 @@ class PbrBakedAssetsContractTest {
             "pbr_toggle_thumb_knurled.webp",
             "pbr_badge_brushed_plaque.webp",
             "pbr_darkroom_matte_grain.webp",
+            "pbr_btn_bar_terracotta_well.webp",
+            "pbr_btn_bar_terracotta_cap.webp",
         )
         val failures = mutableListOf<String>()
         allFourEdges.forEach { name ->
