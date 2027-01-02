@@ -348,6 +348,143 @@ object DualCompositeGeometryContract {
 }
 
 /**
+ * 双摄合成单摄回退与失败原因码（纯 Kotlin，JVM 可单测）：
+ * - 当副摄超时、缺失或解码失败时，明确回退至真实主摄单图，绝不伪造镜像假双摄图；
+ * - 上层可依据 [gentleNoticeZh] 向用户发出克制温和提示。
+ */
+enum class DualFallbackReason(
+    val isSingleCameraFallback: Boolean,
+    val gentleNoticeZh: String?,
+) {
+    /** 正常双摄合成，未发生单摄回退。 */
+    NONE(
+        isSingleCameraFallback = false,
+        gentleNoticeZh = null,
+    ),
+
+    /** 副摄未就绪（抓拍超时、取消或未产出副摄文件）。 */
+    SECONDARY_NOT_PROVIDED(
+        isSingleCameraFallback = true,
+        gentleNoticeZh = DualPhotoCompositorContract.SINGLE_CAMERA_FALLBACK_NOTICE_ZH,
+    ),
+
+    /** 副摄文件不存在或为空文件（0 字节）。 */
+    SECONDARY_FILE_MISSING_OR_EMPTY(
+        isSingleCameraFallback = true,
+        gentleNoticeZh = DualPhotoCompositorContract.SINGLE_CAMERA_FALLBACK_NOTICE_ZH,
+    ),
+
+    /** 副摄文件存在但解码失败或数据损坏。 */
+    SECONDARY_DECODE_FAILED(
+        isSingleCameraFallback = true,
+        gentleNoticeZh = DualPhotoCompositorContract.SINGLE_CAMERA_FALLBACK_NOTICE_ZH,
+    ),
+
+    /** 主摄文件解码失败，无法产出成片。 */
+    PRIMARY_DECODE_FAILED(
+        isSingleCameraFallback = false,
+        gentleNoticeZh = null,
+    ),
+
+    /** 成片编码或磁盘落盘失败。 */
+    OUTPUT_WRITE_FAILED(
+        isSingleCameraFallback = false,
+        gentleNoticeZh = null,
+    ),
+}
+
+/**
+ * 双摄合成落盘结果契约（纯 Kotlin，JVM 可单测）：
+ * 明确暴露是否回退至单摄（[fellBackToSingleCamera]）、回退原因码（[fallbackReason]）、
+ * 用户温和提示（[fallbackNotice]）以及主副两路原图路径，供上层提示与详情页无损互换视角使用。
+ */
+data class DualCompositeResult(
+    val outputFile: File?,
+    val fellBackToSingleCamera: Boolean,
+    val fallbackReason: DualFallbackReason,
+    val fallbackNotice: String? = fallbackReason.gentleNoticeZh,
+    val primarySourcePath: String? = null,
+    val secondarySourcePath: String? = null,
+    val widthPx: Int = 0,
+    val heightPx: Int = 0,
+) {
+    val isSuccess: Boolean
+        get() = outputFile != null && outputFile.exists() && outputFile.length() > 0L
+
+    val canSwapPerspectives: Boolean
+        get() = isSuccess &&
+            !fellBackToSingleCamera &&
+            fallbackReason == DualFallbackReason.NONE &&
+            !primarySourcePath.isNullOrBlank() &&
+            !secondarySourcePath.isNullOrBlank()
+}
+
+/**
+ * 双摄原图互换离屏合成布局规格（纯 Kotlin，JVM 可单测）：
+ * - [swapped] 默认为 `true`（主图与画中画副窗 / 分屏半幅互换视角）；
+ * - 调用 [toggled] 可在原始视角与互换视角间无损往返切换。
+ */
+data class DualSwapLayoutSpec(
+    val shape: DualLayoutShape = DualLayoutShape.SQUIRCLE,
+    val anchor: PipAnchor = PipAnchor.TOP_END,
+    val pipCorner: PipCorner = PipCorner.fromPipAnchor(anchor),
+    val primaryIsFront: Boolean = false,
+    val secondaryIsFront: Boolean = true,
+    val targetAspectRatio: Float? = null,
+    val filmStyle: FilmStyle? = null,
+    val swapped: Boolean = true,
+    val maxLongEdge: Int = DualPhotoCompositorContract.MAX_OUTPUT_LONG_EDGE,
+) {
+    fun toggled(): DualSwapLayoutSpec = copy(swapped = !swapped)
+}
+
+/**
+ * 双摄伴生主副原图元数据契约（纯 Kotlin，JVM 可单测）：
+ * 用于在不修改外部存储表结构的前提下，表达主副两路原图路径与合成布局的完整关联。
+ */
+data class DualCompanionSources(
+    val primaryPath: String,
+    val secondaryPath: String,
+    val layoutSpec: DualSwapLayoutSpec = DualSwapLayoutSpec(swapped = false),
+)
+
+/**
+ * 双摄主副原图路径校验状态码（纯 Kotlin，JVM 可单测）。
+ */
+enum class DualSourceValidationStatus {
+    VALID,
+    PRIMARY_PATH_BLANK,
+    SECONDARY_PATH_BLANK,
+    SAME_SOURCE_PATH,
+    PRIMARY_FILE_MISSING_OR_EMPTY,
+    SECONDARY_FILE_MISSING_OR_EMPTY,
+}
+
+/**
+ * 双摄主副原图路径校验结果（纯 Kotlin，JVM 可单测）。
+ */
+data class DualSourceValidationResult(
+    val isValid: Boolean,
+    val status: DualSourceValidationStatus,
+    val primaryPath: String?,
+    val secondaryPath: String?,
+    val reasonMessage: String? = null,
+)
+
+/**
+ * 主副视角互换绑定解析结果（纯 Kotlin，JVM 可单测）：
+ * 精确映射互换后用于主画布与副窗的实际原图路径、水平镜像与前后置标志。
+ */
+data class DualResolvedSwapBinding(
+    val effectivePrimaryPath: String,
+    val effectiveSecondaryPath: String,
+    val mirrorPrimary: Boolean,
+    val mirrorSecondary: Boolean,
+    val primaryIsBack: Boolean,
+    val isSwapped: Boolean,
+)
+
+/**
  * 同框高清合成管线纯数学契约（支持 JVM 单测校验，向后兼容既有测试调用）。
  */
 object DualPhotoCompositorContract {
@@ -357,6 +494,7 @@ object DualPhotoCompositorContract {
     const val PIP_SAFE_SIDE_RATIO: Float = 0.045f
     const val PIP_SAFE_TOP_RATIO: Float = 0.055f
     const val PIP_SAFE_BOTTOM_RATIO: Float = 0.065f
+    const val SINGLE_CAMERA_FALLBACK_NOTICE_ZH: String = "副摄未就绪，已保存主摄单图"
 
     /**
      * 按原图纵横比（或显式指定的 [targetAspectRatio]）计算合成输出分辨率，长边限制在 [maxLongEdge] 以内，保证高清且不 OOM。
@@ -425,6 +563,113 @@ object DualPhotoCompositorContract {
         return (outputWidth.coerceAtLeast(1) * (baseDp / referenceWidthDp.coerceAtLeast(1f)))
             .coerceAtLeast(1.5f)
     }
+
+    /**
+     * 校验主副两路原图路径是否具备无损互换合成条件：
+     * 1. 主副路径均非空；
+     * 2. 规范化后的主副路径不得指向同一文件（防止把同一张图误绑定成伪双摄）；
+     * 3. 当 [checkFileExistence] 为 `true` 时，校验两路原图文件均真实存在且字节数大于 0。
+     */
+    fun validateDualSourcePaths(
+        primaryPath: String?,
+        secondaryPath: String?,
+        checkFileExistence: Boolean = true,
+    ): DualSourceValidationResult {
+        val trimmedPrimary = primaryPath?.trim()
+        if (trimmedPrimary.isNullOrEmpty()) {
+            return DualSourceValidationResult(
+                isValid = false,
+                status = DualSourceValidationStatus.PRIMARY_PATH_BLANK,
+                primaryPath = primaryPath,
+                secondaryPath = secondaryPath,
+                reasonMessage = "主摄原图路径为空",
+            )
+        }
+        val trimmedSecondary = secondaryPath?.trim()
+        if (trimmedSecondary.isNullOrEmpty()) {
+            return DualSourceValidationResult(
+                isValid = false,
+                status = DualSourceValidationStatus.SECONDARY_PATH_BLANK,
+                primaryPath = trimmedPrimary,
+                secondaryPath = secondaryPath,
+                reasonMessage = "副摄原图路径为空",
+            )
+        }
+        if (normalizePathForComparison(trimmedPrimary) == normalizePathForComparison(trimmedSecondary)) {
+            return DualSourceValidationResult(
+                isValid = false,
+                status = DualSourceValidationStatus.SAME_SOURCE_PATH,
+                primaryPath = trimmedPrimary,
+                secondaryPath = trimmedSecondary,
+                reasonMessage = "主副原图路径相同，禁止伪造同源双摄",
+            )
+        }
+        if (checkFileExistence) {
+            val primaryFile = File(trimmedPrimary)
+            if (!primaryFile.isFile || primaryFile.length() <= 0L) {
+                return DualSourceValidationResult(
+                    isValid = false,
+                    status = DualSourceValidationStatus.PRIMARY_FILE_MISSING_OR_EMPTY,
+                    primaryPath = trimmedPrimary,
+                    secondaryPath = trimmedSecondary,
+                    reasonMessage = "主摄原图文件不存在或为空",
+                )
+            }
+            val secondaryFile = File(trimmedSecondary)
+            if (!secondaryFile.isFile || secondaryFile.length() <= 0L) {
+                return DualSourceValidationResult(
+                    isValid = false,
+                    status = DualSourceValidationStatus.SECONDARY_FILE_MISSING_OR_EMPTY,
+                    primaryPath = trimmedPrimary,
+                    secondaryPath = trimmedSecondary,
+                    reasonMessage = "副摄原图文件不存在或为空",
+                )
+            }
+        }
+        return DualSourceValidationResult(
+            isValid = true,
+            status = DualSourceValidationStatus.VALID,
+            primaryPath = trimmedPrimary,
+            secondaryPath = trimmedSecondary,
+            reasonMessage = null,
+        )
+    }
+
+    /**
+     * 根据 [DualSwapLayoutSpec] 解析互换视角后主画布与副窗的实际原图绑定及镜像规则（纯 Kotlin，JVM 可单测）。
+     */
+    fun resolveSwappedSourceBinding(
+        primaryPath: String,
+        secondaryPath: String,
+        layoutSpec: DualSwapLayoutSpec,
+    ): DualResolvedSwapBinding {
+        val trimmedPrimary = primaryPath.trim()
+        val trimmedSecondary = secondaryPath.trim()
+        return if (layoutSpec.swapped) {
+            DualResolvedSwapBinding(
+                effectivePrimaryPath = trimmedSecondary,
+                effectiveSecondaryPath = trimmedPrimary,
+                mirrorPrimary = shouldMirrorHorizontally(layoutSpec.secondaryIsFront),
+                mirrorSecondary = shouldMirrorHorizontally(layoutSpec.primaryIsFront),
+                primaryIsBack = !layoutSpec.secondaryIsFront,
+                isSwapped = true,
+            )
+        } else {
+            DualResolvedSwapBinding(
+                effectivePrimaryPath = trimmedPrimary,
+                effectiveSecondaryPath = trimmedSecondary,
+                mirrorPrimary = shouldMirrorHorizontally(layoutSpec.primaryIsFront),
+                mirrorSecondary = shouldMirrorHorizontally(layoutSpec.secondaryIsFront),
+                primaryIsBack = !layoutSpec.primaryIsFront,
+                isSwapped = false,
+            )
+        }
+    }
+
+    private fun normalizePathForComparison(rawPath: String): String {
+        val file = File(rawPath)
+        return runCatching { file.canonicalPath }.getOrElse { file.absoluteFile.normalize().path }
+    }
 }
 
 /**
@@ -439,7 +684,8 @@ object DualPhotoCompositorContract {
 object DualPhotoCompositor {
 
     /**
-     * 解码主副文件（若副文件为空或损坏，自动对主图水平镜像并微裁切兜底），合成光学镜框高清 JPEG 并无损保留主摄 EXIF。
+     * 向后兼容入口：解码主副文件并保存成片；若副摄不可用或解码失败，明确回退输出真实主摄单图（绝不伪造镜像图）。
+     * 如需读取单摄回退状态、原因码与提示文案，请调用 [composeAndSaveDetailed]。
      */
     fun composeAndSave(
         context: Context,
@@ -455,6 +701,42 @@ object DualPhotoCompositor {
         filmStyle: FilmStyle? = null,
         pipCorner: PipCorner = PipCorner.fromPipAnchor(anchor),
     ): File? {
+        return composeAndSaveDetailed(
+            context = context,
+            primaryFile = primaryFile,
+            secondaryFile = secondaryFile,
+            shape = shape,
+            anchor = anchor,
+            primaryIsFront = primaryIsFront,
+            secondaryIsFront = secondaryIsFront,
+            focalLengthMm = focalLengthMm,
+            timestampMillis = timestampMillis,
+            targetAspectRatio = targetAspectRatio,
+            filmStyle = filmStyle,
+            pipCorner = pipCorner,
+        ).outputFile
+    }
+
+    /**
+     * 解码主副文件并保存高清成片，返回完整 [DualCompositeResult]：
+     * - 当副摄文件为空、缺失、0 字节或解码失败时，绝不伪造主摄镜像图，而是明确回退输出真实主摄单图，
+     *   并在结果对象中暴露 `fellBackToSingleCamera = true`、精确原因码及温和提示文案；
+     * - 正常双摄合成时返回 `fellBackToSingleCamera = false` 与主副原图路径，支持后续无损互换视角。
+     */
+    fun composeAndSaveDetailed(
+        context: Context,
+        primaryFile: File,
+        secondaryFile: File?,
+        shape: DualLayoutShape,
+        anchor: PipAnchor,
+        primaryIsFront: Boolean,
+        secondaryIsFront: Boolean,
+        focalLengthMm: Int = 35,
+        timestampMillis: Long = System.currentTimeMillis(),
+        targetAspectRatio: Float? = null,
+        filmStyle: FilmStyle? = null,
+        pipCorner: PipCorner = PipCorner.fromPipAnchor(anchor),
+    ): DualCompositeResult {
         // 先提取主图完整 EXIF（包含焦距/光圈/ISO/快门/机身/镜头/时间/GPS）
         val sourceExifAttributes = PhotoStorage.readPreservedExifAttributes(primaryFile)
         val normalizedExifAttributes = PhotoStorage.normalizePreservedExifAttributes(
@@ -466,36 +748,71 @@ object DualPhotoCompositor {
         val primaryBitmap = decodeNormalizedBitmap(
             file = primaryFile,
             maxLongEdge = DualPhotoCompositorContract.MAX_OUTPUT_LONG_EDGE,
-        ) ?: return null
+        ) ?: return DualCompositeResult(
+            outputFile = null,
+            fellBackToSingleCamera = false,
+            fallbackReason = DualFallbackReason.PRIMARY_DECODE_FAILED,
+            primarySourcePath = primaryFile.absolutePath,
+            secondarySourcePath = secondaryFile?.absolutePath,
+        )
 
         var secondaryBitmap: Bitmap? = null
         var composed: Bitmap? = null
+        val fallbackReason: DualFallbackReason
+        val fellBackToSingleCamera: Boolean
         try {
-            val secondaryRaw = secondaryFile?.takeIf { it.exists() && it.length() > 0L }?.let {
-                decodeNormalizedBitmap(it, maxLongEdge = DualPhotoCompositorContract.MAX_OUTPUT_LONG_EDGE)
+            val secondaryState: Pair<Bitmap?, DualFallbackReason> = when {
+                secondaryFile == null -> null to DualFallbackReason.SECONDARY_NOT_PROVIDED
+                !secondaryFile.exists() || secondaryFile.length() <= 0L -> {
+                    null to DualFallbackReason.SECONDARY_FILE_MISSING_OR_EMPTY
+                }
+                else -> {
+                    val decodedSecondary = decodeNormalizedBitmap(
+                        file = secondaryFile,
+                        maxLongEdge = DualPhotoCompositorContract.MAX_OUTPUT_LONG_EDGE,
+                    )
+                    if (decodedSecondary != null) {
+                        decodedSecondary to DualFallbackReason.NONE
+                    } else {
+                        null to DualFallbackReason.SECONDARY_DECODE_FAILED
+                    }
+                }
             }
-            secondaryBitmap = secondaryRaw ?: createMirroredFallbackBitmap(primaryBitmap)
-            val effectiveSecondaryMirror = if (secondaryRaw != null) {
-                DualPhotoCompositorContract.shouldMirrorHorizontally(secondaryIsFront)
-            } else {
-                false // 兜底图本身已完成水平镜像与微裁切
-            }
+            secondaryBitmap = secondaryState.first
+            fallbackReason = secondaryState.second
+            fellBackToSingleCamera = secondaryBitmap == null
 
-            composed = composeBitmaps(
-                primary = primaryBitmap,
-                secondary = secondaryBitmap,
-                shape = shape,
-                anchor = pipCorner.toPipAnchor(),
-                mirrorPrimary = DualPhotoCompositorContract.shouldMirrorHorizontally(primaryIsFront),
-                mirrorSecondary = effectiveSecondaryMirror,
-                targetAspectRatio = targetAspectRatio,
-                filmStyle = filmStyle,
-                pipCorner = pipCorner,
-                primaryIsBack = !primaryIsFront,
-            )
+            composed = if (secondaryBitmap != null) {
+                composeBitmaps(
+                    primary = primaryBitmap,
+                    secondary = secondaryBitmap,
+                    shape = shape,
+                    anchor = pipCorner.toPipAnchor(),
+                    mirrorPrimary = DualPhotoCompositorContract.shouldMirrorHorizontally(primaryIsFront),
+                    mirrorSecondary = DualPhotoCompositorContract.shouldMirrorHorizontally(secondaryIsFront),
+                    targetAspectRatio = targetAspectRatio,
+                    filmStyle = filmStyle,
+                    pipCorner = pipCorner,
+                    primaryIsBack = !primaryIsFront,
+                )
+            } else {
+                // 副摄不可用或解码失败：绝不伪造镜像副窗，直接输出真实主摄单图
+                composeSinglePrimaryBitmap(
+                    primary = primaryBitmap,
+                    mirrorPrimary = DualPhotoCompositorContract.shouldMirrorHorizontally(primaryIsFront),
+                    targetAspectRatio = targetAspectRatio,
+                    filmStyle = filmStyle,
+                )
+            }
         } catch (_: Throwable) {
             composed?.let { if (!it.isRecycled) it.recycle() }
-            return null
+            return DualCompositeResult(
+                outputFile = null,
+                fellBackToSingleCamera = false,
+                fallbackReason = DualFallbackReason.OUTPUT_WRITE_FAILED,
+                primarySourcePath = primaryFile.absolutePath,
+                secondarySourcePath = secondaryFile?.absolutePath,
+            )
         } finally {
             secondaryBitmap?.let { sec ->
                 if (sec !== primaryBitmap && !sec.isRecycled) sec.recycle()
@@ -538,7 +855,140 @@ object DualPhotoCompositor {
                 dimensions = PhotoNaturalDimensions(widthPx = finalWidthPx, heightPx = finalHeightPx),
             )
         }
-        return if (saved) outFile else null
+        return if (saved) {
+            DualCompositeResult(
+                outputFile = outFile,
+                fellBackToSingleCamera = fellBackToSingleCamera,
+                fallbackReason = fallbackReason,
+                fallbackNotice = fallbackReason.gentleNoticeZh,
+                primarySourcePath = primaryFile.absolutePath,
+                secondarySourcePath = if (fellBackToSingleCamera) null else secondaryFile?.absolutePath,
+                widthPx = finalWidthPx,
+                heightPx = finalHeightPx,
+            )
+        } else {
+            DualCompositeResult(
+                outputFile = null,
+                fellBackToSingleCamera = fellBackToSingleCamera,
+                fallbackReason = DualFallbackReason.OUTPUT_WRITE_FAILED,
+                fallbackNotice = null,
+                primarySourcePath = primaryFile.absolutePath,
+                secondarySourcePath = if (fellBackToSingleCamera) null else secondaryFile?.absolutePath,
+            )
+        }
+    }
+
+    /**
+     * 单摄明确回退离屏渲染：仅按目标纵横比与胶片色彩渲染真实主摄画面，绝不叠加任何伪造画中画副窗或分屏隔断。
+     */
+    fun composeSinglePrimaryBitmap(
+        primary: Bitmap,
+        mirrorPrimary: Boolean,
+        targetAspectRatio: Float? = null,
+        filmStyle: FilmStyle? = null,
+        maxLongEdge: Int = DualPhotoCompositorContract.MAX_OUTPUT_LONG_EDGE,
+    ): Bitmap {
+        val (outW, outH) = DualPhotoCompositorContract.computeOutputDimensions(
+            primaryWidth = primary.width,
+            primaryHeight = primary.height,
+            maxLongEdge = maxLongEdge,
+            targetAspectRatio = targetAspectRatio,
+        )
+        val filmProfile = filmStyle?.let { FilmColorScienceContract.profileFor(it) }
+            ?.takeUnless { it.isOriginalBypass }
+
+        val output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        try {
+            val canvas = Canvas(output)
+            canvas.drawColor(Color.parseColor("#060609"))
+
+            val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
+                if (filmProfile != null) {
+                    colorFilter = ColorMatrixColorFilter(ColorMatrix(filmProfile.copyColorMatrix4x5()))
+                }
+            }
+            drawCenterCroppedBitmap(
+                canvas = canvas,
+                bitmap = primary,
+                dst = RectF(0f, 0f, outW.toFloat(), outH.toFloat()),
+                mirrorHorizontal = mirrorPrimary,
+                paint = bitmapPaint,
+            )
+            if (filmProfile != null && filmProfile.grainStrength > 0.001f) {
+                PhotoStorage.drawOrganicFilmGrain(
+                    canvas = canvas,
+                    width = outW,
+                    height = outH,
+                    grainStrength = filmProfile.grainStrength,
+                    seed = filmProfile.id.hashCode(),
+                )
+            }
+            return output
+        } catch (t: Throwable) {
+            if (!output.isRecycled) output.recycle()
+            throw t
+        }
+    }
+
+    /**
+     * 主副视角无损互换离屏合成接口：
+     * 1. 先通过 [DualPhotoCompositorContract.validateDualSourcePaths] 严格校验主副两路原图路径合法性；
+     * 2. 根据 [layoutSpec] 解析互换后的主副原图与镜像规则并分别解码；
+     * 3. 任一路原图缺失或解码失败直接返回 `null`（绝不伪造镜像图），成功则返回全新离屏合成 [Bitmap]。
+     */
+    fun composeSwappedDualBitmap(
+        primaryPath: String,
+        secondaryPath: String,
+        layoutSpec: DualSwapLayoutSpec = DualSwapLayoutSpec(),
+    ): Bitmap? {
+        val validation = DualPhotoCompositorContract.validateDualSourcePaths(
+            primaryPath = primaryPath,
+            secondaryPath = secondaryPath,
+            checkFileExistence = true,
+        )
+        if (!validation.isValid) return null
+
+        val binding = DualPhotoCompositorContract.resolveSwappedSourceBinding(
+            primaryPath = primaryPath,
+            secondaryPath = secondaryPath,
+            layoutSpec = layoutSpec,
+        )
+        val effectivePrimaryFile = File(binding.effectivePrimaryPath)
+        val effectiveSecondaryFile = File(binding.effectiveSecondaryPath)
+
+        val effectivePrimaryBitmap = decodeNormalizedBitmap(
+            file = effectivePrimaryFile,
+            maxLongEdge = layoutSpec.maxLongEdge,
+        ) ?: return null
+
+        var effectiveSecondaryBitmap: Bitmap? = null
+        return try {
+            effectiveSecondaryBitmap = decodeNormalizedBitmap(
+                file = effectiveSecondaryFile,
+                maxLongEdge = layoutSpec.maxLongEdge,
+            ) ?: return null
+
+            composeBitmaps(
+                primary = effectivePrimaryBitmap,
+                secondary = effectiveSecondaryBitmap,
+                shape = layoutSpec.shape,
+                anchor = layoutSpec.pipCorner.toPipAnchor(),
+                mirrorPrimary = binding.mirrorPrimary,
+                mirrorSecondary = binding.mirrorSecondary,
+                targetAspectRatio = layoutSpec.targetAspectRatio,
+                filmStyle = layoutSpec.filmStyle,
+                pipCorner = layoutSpec.pipCorner,
+                primaryIsBack = binding.primaryIsBack,
+                maxLongEdge = layoutSpec.maxLongEdge,
+            )
+        } catch (_: Throwable) {
+            null
+        } finally {
+            effectiveSecondaryBitmap?.let { sec ->
+                if (sec !== effectivePrimaryBitmap && !sec.isRecycled) sec.recycle()
+            }
+            if (!effectivePrimaryBitmap.isRecycled) effectivePrimaryBitmap.recycle()
+        }
     }
 
     /**
@@ -555,6 +1005,7 @@ object DualPhotoCompositor {
         filmStyle: FilmStyle? = null,
         pipCorner: PipCorner = PipCorner.fromPipAnchor(anchor),
         primaryIsBack: Boolean = !mirrorPrimary,
+        maxLongEdge: Int = DualPhotoCompositorContract.MAX_OUTPUT_LONG_EDGE,
     ): Bitmap {
         val layout = DualCompositeGeometryContract.computeLayout(
             primaryWidth = primary.width,
@@ -562,6 +1013,7 @@ object DualPhotoCompositor {
             shape = shape,
             anchor = pipCorner.toPipAnchor(),
             targetAspectRatio = targetAspectRatio,
+            maxLongEdge = maxLongEdge,
             pipCorner = pipCorner,
             primaryIsBack = primaryIsBack,
         )
@@ -1075,19 +1527,5 @@ object DualPhotoCompositor {
                 transformed
             }
         }.getOrNull()
-    }
-
-    /**
-     * 模拟器单侧镜头不可用或超时时的优雅兜底：对主图做水平镜像 + 1.12× 微裁切，确保 100% 成片。
-     */
-    private fun createMirroredFallbackBitmap(primary: Bitmap): Bitmap {
-        val w = primary.width.coerceAtLeast(1)
-        val h = primary.height.coerceAtLeast(1)
-        val cropW = (w / 1.12f).roundToInt().coerceIn(1, w)
-        val cropH = (h / 1.12f).roundToInt().coerceIn(1, h)
-        val left = ((w - cropW) / 2).coerceAtLeast(0)
-        val top = ((h - cropH) / 2).coerceAtLeast(0)
-        val matrix = Matrix().apply { postScale(-1f, 1f) }
-        return Bitmap.createBitmap(primary, left, top, cropW, cropH, matrix, true)
     }
 }
