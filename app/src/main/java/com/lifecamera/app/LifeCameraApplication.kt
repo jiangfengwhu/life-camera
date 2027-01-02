@@ -4,8 +4,6 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
 import android.os.Bundle
-import android.util.Log
-import app.rive.runtime.kotlin.core.Rive
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -23,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 「像诉」全局自定义 `Application` 入口：
- * 1. 启动时零同步磁盘 I/O，轻量化初始化 Rive 原生状态机运行时（失败时无缝回退至 AGSL/Canvas 物理渲染）；
+ * 1. 启动时零同步磁盘 I/O，不执行无 `.riv` 资产空转的原生状态机初始化，直走轻量 AGSL/Canvas 物理渲染；
  * 2. 实现 Coil [ImageLoaderFactory]，依据 [ImageCacheBudgetContract] 动态配置分层内存缓存与独立磁盘缓存（`coil_image_cache`），
  *    关闭冗余 HTTP 缓存头校验与默认淡入淡出，启用本地文件硬件位图解码并隔离像素采样路径；
  * 3. 监听系统 [onTrimMemory] / [onLowMemory] 回调，接入 [AppColdStartAndMemoryPressureContract.computeMemoryTrimActionPlan]，
@@ -60,12 +58,6 @@ class LifeCameraApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         registerActivityLifecycleCallbacks(foregroundTracker)
         activeCacheBudget = resolveDeviceCacheBudget()
-        isRiveInitialized = runCatching {
-            Rive.init(applicationContext)
-            true
-        }.onFailure { error ->
-            Log.w(TAG, "Rive 运行时初始化失败，已自动回退至 AGSL/Canvas 物理渲染", error)
-        }.getOrDefault(false)
     }
 
     override fun newImageLoader(): ImageLoader {
@@ -157,13 +149,6 @@ class LifeCameraApplication : Application(), ImageLoaderFactory {
     }
 
     companion object {
-        private const val TAG = "LifeCameraApplication"
-
-        /** Rive 原生状态机运行时是否初始化成功。 */
-        @Volatile
-        var isRiveInitialized: Boolean = false
-            internal set
-
         /** 当前应用是否处于前台活跃状态（由轻量 ActivityLifecycleCallbacks 无 I/O 维护）。 */
         @Volatile
         var isAppForeground: Boolean = false

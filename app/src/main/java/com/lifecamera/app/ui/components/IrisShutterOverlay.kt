@@ -14,7 +14,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import app.rive.runtime.kotlin.core.Fit
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -104,7 +103,7 @@ fun IrisShutterOverlay(
         inputs = RiveMechanicalState(
             numbers = mapOf("closure" to mechanicalClosure.coerceIn(0f, 1f) * 100f),
         ),
-        fit = Fit.COVER,
+        fit = RiveMechanicalFit.COVER,
         modifier = modifier,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
