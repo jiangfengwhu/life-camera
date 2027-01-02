@@ -52,10 +52,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1027,7 +1029,7 @@ private fun BackEditImeLiftObserver(
     }
     val backEditImeLiftDpState = animateDpAsState(
         targetValue = if (isShowingBackFace && isBackEditing && imeBottomDp > 0.dp) {
-            (imeBottomDp * 0.35f).coerceAtMost(96.dp)
+            (imeBottomDp * PostcardBackAllStatesLayoutSpec.IME_FINE_LIFT_RATIO).coerceAtMost(96.dp)
         } else {
             0.dp
         },
@@ -2529,11 +2531,20 @@ fun MuseumExhibitDetailScreen(
         ) {
             var swipeAccumPx by remember { mutableFloatStateOf(0f) }
 
-            // 外层未施加 rotationY 的全屏正交世界坐标包装容器（避免 alpha < 1f 触发 offscreen saveLayer 时被居中卡片盒裁切）
+            // 外层未施加 rotationY 的全屏正交世界坐标包装容器（避免 alpha < 1f 触发 offscreen saveLayer 时被居中卡片盒裁切；
+            // 仅背面编辑态挂载 imePadding() 避让软键盘，完全不改动外层 measuredStageCenterInRoot 与放回架上动画）
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
+                    .consumeWindowInsets(PaddingValues(bottom = stageBottomPadDp))
+                    .then(
+                        if (isShowingBackFace && isBackEditing) {
+                            Modifier.imePadding()
+                        } else {
+                            Modifier
+                        },
+                    )
                     .then(
                         if (!isJournalEditing && !isReturningToRack && !isBackEditing) {
                             Modifier.pointerInput(activeRecord.id, targetCardWidthPx) {
