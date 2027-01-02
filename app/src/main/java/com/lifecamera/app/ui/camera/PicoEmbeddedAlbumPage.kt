@@ -51,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +60,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -68,8 +70,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -108,6 +113,8 @@ import com.lifecamera.app.ui.museum.PbrHardwarePillStyle
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -273,6 +280,7 @@ internal data class PicoAlbumPreviewOverride(
     val initialSelectedBucketId: String = ContactSheetContract.BUCKET_ALL_ID,
     val onResumeCheckAccessOverride: (() -> DarkroomMediaAccessState)? = null,
     val onResumeMediaRefreshOverride: ((selectedBucketId: String, showLoading: Boolean) -> Unit)? = null,
+    val initialLimitNoticeVisible: Boolean = false,
 )
 
 /**
@@ -354,6 +362,7 @@ private fun readAlbumSystemAnimatorDurationScale(context: Context): Float =
  * - 支持单选/多选批量导入（最多 `DarkroomBatchImportContract.MAX_BATCH_SELECTION` 张）；
  * - 导入完成后自动回调关闭 `Pico Cam` 并在展品详情页触发像素针孔瀑布显影后自动放回架上。
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun PicoEmbeddedAlbumPage(
     importedSourceUris: Set<String>,
@@ -428,6 +437,43 @@ internal fun PicoEmbeddedAlbumPage(
     }
     val gridState = rememberLazyGridState()
     val bucketListState = rememberLazyListState()
+
+    // R115：单次 9 张上限克制微提示（Animatable + graphicsLayer 合成层驱动，零 fadeIn/fadeOut/Crossfade 与零重组）
+    val limitNoticeAlpha = remember(previewOverride) {
+        Animatable(if (previewOverride?.initialLimitNoticeVisible == true) 1f else 0f)
+    }
+    var isLimitNoticeVisible by remember(previewOverride) {
+        mutableStateOf(previewOverride?.initialLimitNoticeVisible == true)
+    }
+    var limitNoticeLastShownAtMs by remember { mutableLongStateOf(-1L) }
+    var limitNoticeHideJob by remember { mutableStateOf<Job?>(null) }
+
+    fun triggerSelectionLimitNotice() {
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val decision = DualFormBackAndLayoutContract.evaluateSelectionLimitNotice(
+            nowMs = nowMs,
+            lastShownAtMs = limitNoticeLastShownAtMs,
+            isNoticeCurrentlyVisible = isLimitNoticeVisible,
+        )
+        if (!decision.shouldShowOrRefresh) return
+        limitNoticeLastShownAtMs = decision.nextLastShownAtMs
+        isLimitNoticeVisible = true
+        limitNoticeHideJob?.cancel()
+        limitNoticeHideJob = scope.launch {
+            if (isReducedMotion) {
+                limitNoticeAlpha.snapTo(1f)
+            } else {
+                limitNoticeAlpha.animateTo(1f, tween(durationMillis = 150, easing = LinearEasing))
+            }
+            delay(DualFormBackAndLayoutContract.SELECTION_LIMIT_NOTICE_DURATION_MS)
+            if (isReducedMotion) {
+                limitNoticeAlpha.snapTo(0f)
+            } else {
+                limitNoticeAlpha.animateTo(0f, tween(durationMillis = 180, easing = LinearEasing))
+            }
+            isLimitNoticeVisible = false
+        }
+    }
 
     val displayedPhotos = remember(photos, selectedBucketId, previewOverride) {
         if (previewOverride != null) {
@@ -1203,6 +1249,7 @@ internal fun PicoEmbeddedAlbumPage(
                                                 tactile.playDarkroomTactileEvent(
                                                     PicoAlbumDarkroomSfxContract.resolveDarkroomEvent(PicoAlbumInteraction.SELECTION_LIMIT_REACHED),
                                                 )
+                                                triggerSelectionLimitNotice()
                                                 if (!isReducedMotion) {
                                                     scope.launch {
                                                         limitShakeProgress.stop()
@@ -1370,6 +1417,51 @@ internal fun PicoEmbeddedAlbumPage(
                                 ),
                             ),
                     )
+                    // R115：单次 9 张上限暖棉纸/深炭克制微提示胶囊（graphicsLayer 合成层驱动，1.8s 自动消隐，含无障碍播报语义）
+                    val limitNoticeShape = RoundedCornerShape(999.dp)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .graphicsLayer {
+                                val a = limitNoticeAlpha.value.coerceIn(0f, 1f)
+                                alpha = a
+                                translationY = (1f - a) * 6.dp.toPx()
+                            }
+                            .semantics(mergeDescendants = true) {
+                                if (isLimitNoticeVisible) {
+                                    liveRegion = LiveRegionMode.Polite
+                                    contentDescription = DualFormBackAndLayoutContract.SELECTION_LIMIT_NOTICE_TEXT
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    invisibleToUser()
+                                }
+                            }
+                            .clip(limitNoticeShape)
+                            .background(Color(0xFF2B221B).copy(alpha = 0.90f))
+                            .border(
+                                width = 0.75.dp,
+                                color = creamSurface.copy(alpha = 0.24f),
+                                shape = limitNoticeShape,
+                            )
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = DualFormBackAndLayoutContract.SELECTION_LIMIT_NOTICE_TEXT,
+                            color = Color(0xFFFBF7F0),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.3.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            style = LocalTextStyle.current.copy(
+                                fontFeatureSettings = "tnum",
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                    }
                 }
             }
         }
