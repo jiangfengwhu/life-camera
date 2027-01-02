@@ -62,6 +62,24 @@ data class RackProjectedPoint(
 )
 
 /**
+ * 3D 书架 90° 磁吸归正落位触觉判定结果（纯状态边沿触发 + 冷却防重）。
+ */
+data class RackSnapSettleEval(
+    val isCurrentlySettled: Boolean,
+    val shouldTriggerHaptic: Boolean,
+    val nextLastHapticUptimeMs: Long,
+)
+
+/**
+ * 3D 书架纵向翻层棘轮触觉判定结果（按整数层索引变化触发 + 冷却防重）。
+ */
+data class RackTierRatchetEval(
+    val currentTierIndex: Int,
+    val shouldTriggerHaptic: Boolean,
+    val nextLastHapticUptimeMs: Long,
+)
+
+/**
  * 3D 四面旋转镀铬金属明信片架核心几何、槽位映射与状态文案契约（纯 Kotlin，支持 JVM 单测）。
  *
  * 严格对标 `docs/书架.mp4`：
@@ -88,6 +106,15 @@ object PostcardRackContract {
 
     /** 旋转惯性甩动后磁吸至最近 90° 面的速度预测时间窗（秒）。 */
     const val FLING_PROJECTION_SEC: Float = 0.22f
+
+    /** 3D 书架旋转松手后 90° 磁吸归正落位判定容差（度）。 */
+    const val RACK_SNAP_SETTLE_TOLERANCE_DEG: Float = 1.5f
+
+    /** 3D 书架 90° 磁吸归正落位微震防重冷却窗口（毫秒，防止弹簧微小过冲回弹双震）。 */
+    const val RACK_SNAP_SETTLE_COOLDOWN_MS: Long = 220L
+
+    /** 3D 书架纵向跨层棘轮微震防重冷却窗口（毫秒，防止层界边缘抖动连震）。 */
+    const val RACK_TIER_RATCHET_COOLDOWN_MS: Long = 80L
 
     /** 3 层托篮主立面与明信片严格采用水平一点透视（归零假俯视斜切，根治旋转 45° 时卡片四角斜穿铁丝篮）。 */
     const val RACK_PITCH_TILT_SINE: Float = 0.0f
@@ -306,6 +333,96 @@ object PostcardRackContract {
         val clampedVel = velocityDegPerSec.coerceIn(-FLING_MAX_VEL_DEG_PER_SEC, FLING_MAX_VEL_DEG_PER_SEC)
         val projected = currentYawDegrees + clampedVel * FLING_PROJECTION_SEC
         return (projected / 90f).roundToInt() * 90f
+    }
+
+    /**
+     * 计算当前偏航角距离最近 90° 正面磁吸位的绝对夹角（度，非有限输入安全返回正无穷）。
+     */
+    fun computeYawDistanceToNearestSnapDeg(yawDegrees: Float): Float {
+        if (!yawDegrees.isFinite()) return Float.POSITIVE_INFINITY
+        val nearestSnap = (yawDegrees / 90f).roundToInt() * 90f
+        return abs(yawDegrees - nearestSnap)
+    }
+
+    /**
+     * 评估 3D 书架是否首次收敛落稳至任意 90° 正面磁吸位并触发 1 次低强度 `HapticCue.TICK`：
+     * - 仅在松手非拖动期（`!isUserDraggingYaw`）由非落稳态（`!wasSettled`）首次进入 `|relativeYawDeg| < toleranceDeg`；
+     * - 受 `cooldownMs`（默认 `220ms`）防重冷却保护，彻底杜绝弹簧微小过冲回弹二次连震。
+     */
+    fun evaluateRackSnapSettleHaptic(
+        yawDegrees: Float,
+        wasSettled: Boolean,
+        isUserDraggingYaw: Boolean,
+        nowUptimeMs: Long,
+        lastHapticUptimeMs: Long,
+        toleranceDeg: Float = RACK_SNAP_SETTLE_TOLERANCE_DEG,
+        cooldownMs: Long = RACK_SNAP_SETTLE_COOLDOWN_MS,
+    ): RackSnapSettleEval {
+        val distanceDeg = computeYawDistanceToNearestSnapDeg(yawDegrees)
+        val isSettled = toleranceDeg.isFinite() && toleranceDeg > 0f && distanceDeg < toleranceDeg
+        if (isUserDraggingYaw) {
+            return RackSnapSettleEval(
+                isCurrentlySettled = isSettled,
+                shouldTriggerHaptic = false,
+                nextLastHapticUptimeMs = lastHapticUptimeMs,
+            )
+        }
+        val cooldownPassed = lastHapticUptimeMs <= 0L || (nowUptimeMs - lastHapticUptimeMs) >= cooldownMs
+        val shouldTrigger = !wasSettled && isSettled && cooldownPassed
+        return RackSnapSettleEval(
+            isCurrentlySettled = isSettled,
+            shouldTriggerHaptic = shouldTrigger,
+            nextLastHapticUptimeMs = if (shouldTrigger) nowUptimeMs else lastHapticUptimeMs,
+        )
+    }
+
+    /**
+     * 计算纵向滚动偏移对应的整数层刻度索引（用于跨层棘轮微触觉节拍）。
+     */
+    fun computeRackScrollTierIndex(
+        scrollOffsetPx: Float,
+        tierStepPx: Float,
+    ): Int {
+        if (!scrollOffsetPx.isFinite() || !tierStepPx.isFinite() || tierStepPx <= 1f) return 0
+        return floor((scrollOffsetPx.coerceAtLeast(0f) / tierStepPx).toDouble()).toInt().coerceAtLeast(0)
+    }
+
+    /**
+     * 评估 3D 书架纵向滚动是否跨过单层高度刻度并触发 1 次极轻 `HapticCue.TICK` 棘轮微震：
+     * - 仅在可纵向滚动（`canScrollVertically == true`）且 `tierStepPx > 1f` 时生效；
+     * - 首次观测（`previousTierIndex == null`）仅锁存基准层号不触发；
+     * - 整数层索引变化且通过 `cooldownMs`（默认 `80ms`）防重冷却时触发 1 次。
+     */
+    fun evaluateRackTierRatchetHaptic(
+        scrollOffsetPx: Float,
+        tierStepPx: Float,
+        canScrollVertically: Boolean,
+        previousTierIndex: Int?,
+        nowUptimeMs: Long,
+        lastHapticUptimeMs: Long,
+        cooldownMs: Long = RACK_TIER_RATCHET_COOLDOWN_MS,
+    ): RackTierRatchetEval {
+        if (!canScrollVertically || !scrollOffsetPx.isFinite() || !tierStepPx.isFinite() || tierStepPx <= 1f) {
+            return RackTierRatchetEval(
+                currentTierIndex = 0,
+                shouldTriggerHaptic = false,
+                nextLastHapticUptimeMs = lastHapticUptimeMs,
+            )
+        }
+        val currentTier = computeRackScrollTierIndex(scrollOffsetPx, tierStepPx)
+        if (previousTierIndex == null || currentTier == previousTierIndex) {
+            return RackTierRatchetEval(
+                currentTierIndex = currentTier,
+                shouldTriggerHaptic = false,
+                nextLastHapticUptimeMs = lastHapticUptimeMs,
+            )
+        }
+        val cooldownPassed = lastHapticUptimeMs <= 0L || (nowUptimeMs - lastHapticUptimeMs) >= cooldownMs
+        return RackTierRatchetEval(
+            currentTierIndex = currentTier,
+            shouldTriggerHaptic = cooldownPassed,
+            nextLastHapticUptimeMs = if (cooldownPassed) nowUptimeMs else lastHapticUptimeMs,
+        )
     }
 
     /**

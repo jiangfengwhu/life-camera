@@ -388,14 +388,54 @@ fun MuseumGalleryScreen(
     var lastTopEdgeReleaseUptimeMs by remember { mutableLongStateOf(0L) }
     var measuredTierStepPx by remember { mutableFloatStateOf(with(density) { 172.dp.toPx() }) }
     val maxScrollPx = PostcardRack3DMetrics.computeMaxScrollOffsetPx(tierCount, measuredTierStepPx)
+    // 非 Compose 状态载体：在 snapshotFlow 与手势协程内记录磁吸归正与跨层棘轮边沿状态，60fps/120fps 零重组
+    val rackHapticState = remember {
+        RackMechanicalHapticState(
+            wasYawSettled = PostcardRackContract.computeYawDistanceToNearestSnapDeg(rackYawAnim.value) <
+                PostcardRackContract.RACK_SNAP_SETTLE_TOLERANCE_DEG,
+        )
+    }
 
-    // 通过 snapshotFlow 静默同步跨页共享状态，避免每帧触发首页主干重组
-    LaunchedEffect(maxScrollPx) {
-        snapshotFlow { rackYawAnim.value to rackScrollAnim.value.coerceIn(0f, maxScrollPx) }
-            .collect { (yaw, scroll) ->
-                PostcardRackSharedState.rackYawDegrees = yaw
-                PostcardRackSharedState.rackScrollOffsetPx = scroll
+    // 通过 snapshotFlow 静默同步跨页共享状态并驱动 90° 磁吸归正与垂直翻层棘轮微触觉，避免每帧触发首页主干重组
+    LaunchedEffect(maxScrollPx, canScrollVertically) {
+        snapshotFlow {
+            Triple(
+                rackYawAnim.value,
+                rackScrollAnim.value.coerceIn(0f, maxScrollPx),
+                measuredTierStepPx,
+            )
+        }.collect { (yaw, scroll, tierStepPx) ->
+            PostcardRackSharedState.rackYawDegrees = yaw
+            PostcardRackSharedState.rackScrollOffsetPx = scroll
+
+            val nowMs = SystemClock.uptimeMillis()
+            val snapEval = PostcardRackContract.evaluateRackSnapSettleHaptic(
+                yawDegrees = yaw,
+                wasSettled = rackHapticState.wasYawSettled,
+                isUserDraggingYaw = rackHapticState.isUserDraggingYaw,
+                nowUptimeMs = nowMs,
+                lastHapticUptimeMs = rackHapticState.lastSnapHapticUptimeMs,
+            )
+            rackHapticState.wasYawSettled = snapEval.isCurrentlySettled
+            rackHapticState.lastSnapHapticUptimeMs = snapEval.nextLastHapticUptimeMs
+            if (snapEval.shouldTriggerHaptic) {
+                tactile.haptic(HapticCue.TICK)
             }
+
+            val tierEval = PostcardRackContract.evaluateRackTierRatchetHaptic(
+                scrollOffsetPx = scroll,
+                tierStepPx = tierStepPx,
+                canScrollVertically = canScrollVertically,
+                previousTierIndex = rackHapticState.lastScrollTierIndex,
+                nowUptimeMs = nowMs,
+                lastHapticUptimeMs = rackHapticState.lastTierHapticUptimeMs,
+            )
+            rackHapticState.lastScrollTierIndex = if (canScrollVertically) tierEval.currentTierIndex else null
+            rackHapticState.lastTierHapticUptimeMs = tierEval.nextLastHapticUptimeMs
+            if (tierEval.shouldTriggerHaptic) {
+                tactile.haptic(HapticCue.TICK)
+            }
+        }
     }
 
     // 照片数量缩减时夹紧滚动偏移
@@ -741,6 +781,7 @@ fun MuseumGalleryScreen(
                                         RackGestureRoute.PULL_DOWN_ALBUM -> Unit
                                         RackGestureRoute.PULL_UP_CAMERA -> latestOnPullUpDragEnd(vel.y)
                                         RackGestureRoute.RACK_ROTATE_HORIZONTAL -> {
+                                            rackHapticState.isUserDraggingYaw = false
                                             // 360° 铬钢轴承惯性滑行 + 90° 磁吸棘轮落位（允许大力横甩自然滑过 1~2 个展面）
                                             val velDegPerSec = (-vel.x * degPerPx).coerceIn(
                                                 -PostcardRackContract.FLING_MAX_VEL_DEG_PER_SEC,
@@ -873,6 +914,7 @@ fun MuseumGalleryScreen(
                                         topEdgeCooldownActive = topEdgeCooldownActive,
                                     )
                                     if (activeRoute == RackGestureRoute.RACK_ROTATE_HORIZONTAL) {
+                                        rackHapticState.isUserDraggingYaw = true
                                         dragYaw = rackYawAnim.value
                                     } else if (activeRoute == RackGestureRoute.RACK_SCROLL_VERTICAL) {
                                         dragScroll = rackScrollAnim.value
@@ -921,6 +963,7 @@ fun MuseumGalleryScreen(
                             }
                         }
                     } finally {
+                        rackHapticState.isUserDraggingYaw = false
                         yawFlingJob?.cancel()
                         scrollFlingJob?.cancel()
                         yawSnapJob.cancel()
@@ -1217,6 +1260,14 @@ fun MuseumGalleryScreen(
         }
     }
 }
+
+private class RackMechanicalHapticState(
+    var isUserDraggingYaw: Boolean = false,
+    var wasYawSettled: Boolean = true,
+    var lastSnapHapticUptimeMs: Long = 0L,
+    var lastScrollTierIndex: Int? = null,
+    var lastTierHapticUptimeMs: Long = 0L,
+)
 
 private tailrec fun Context.findGalleryHostActivity(): Activity? = when (this) {
     is Activity -> this
