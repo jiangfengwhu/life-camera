@@ -31,18 +31,24 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -103,6 +109,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.Disposable
 import coil.request.ImageRequest
@@ -936,10 +943,37 @@ fun MuseumGalleryScreen(
         PostcardRackSharedState.clearPullOut()
     }
 
+    // 首页「藏品索引与时间轴」筛选状态与底部暖棉纸抽屉展开进度（Animatable 零重组下沉至 graphicsLayer）
+    var archiveFilter by remember { mutableStateOf(GalleryArchiveFilter.ALL) }
+    var isTimelineDrawerOpen by remember { mutableStateOf(false) }
+    val drawerProgressAnim = remember { Animatable(0f) }
+
+    LaunchedEffect(memories.isEmpty()) {
+        if (memories.isEmpty()) {
+            archiveFilter = GalleryArchiveFilter.ALL
+            isTimelineDrawerOpen = false
+        }
+    }
+    LaunchedEffect(isTimelineDrawerOpen, motionPolicy.isReducedMotion) {
+        val target = if (isTimelineDrawerOpen) 1f else 0f
+        if (motionPolicy.isReducedMotion) {
+            drawerProgressAnim.snapTo(target)
+        } else {
+            drawerProgressAnim.animateTo(
+                targetValue = target,
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+            )
+        }
+    }
+
+    val displayedMemories = remember(memories, archiveFilter) {
+        GalleryArchiveFilterContract.applyFilter(memories, archiveFilter)
+    }
+
     val safeIndex = if (memories.isEmpty()) 0 else currentIndex.coerceIn(0, memories.lastIndex)
-    val tierCount = remember(memories.size) { PostcardRackContract.computeTierCount(memories.size) }
-    val canScrollVertically = remember(memories.size) {
-        PostcardRackGestureContract.canRackScrollVertically(memories.size)
+    val tierCount = remember(displayedMemories.size) { PostcardRackContract.computeTierCount(displayedMemories.size) }
+    val canScrollVertically = remember(displayedMemories.size) {
+        PostcardRackGestureContract.canRackScrollVertically(displayedMemories.size)
     }
 
     // 3D 架体连续偏航角（度）、纵向滚动偏移（px）与顶部/底部橡皮筋弹性过冲（px）
@@ -1000,6 +1034,13 @@ fun MuseumGalleryScreen(
         }
     }
 
+    // 筛选条件切换时将纵向滚动归零，确保第一时间呈现匹配的正面藏品
+    LaunchedEffect(archiveFilter) {
+        if (rackScrollAnim.value > 0f) {
+            rackScrollAnim.snapTo(0f)
+        }
+    }
+
     // 照片数量缩减时夹紧滚动偏移
     LaunchedEffect(maxScrollPx) {
         if (rackScrollAnim.value > maxScrollPx) {
@@ -1016,10 +1057,12 @@ fun MuseumGalleryScreen(
         if (frontSideIndex != lastHapticSide) {
             lastHapticSide = frontSideIndex
             tactile.haptic(HapticCue.TICK)
-            if (memories.isNotEmpty()) {
+            if (displayedMemories.isNotEmpty()) {
                 val firstOnSide = PostcardRackContract.photoIndexForSlot(frontSideIndex, 0, 0)
-                    .coerceIn(0, memories.lastIndex)
-                onCurrentIndexChange(firstOnSide)
+                    .coerceIn(0, displayedMemories.lastIndex)
+                val targetId = displayedMemories[firstOnSide].id
+                val globalIndex = memories.indexOfFirst { it.id == targetId }
+                onCurrentIndexChange(if (globalIndex >= 0) globalIndex else firstOnSide.coerceIn(0, memories.lastIndex))
                 onInterruptDevelop?.invoke()
             }
         }
@@ -1195,6 +1238,9 @@ fun MuseumGalleryScreen(
     }
     val flipGuideAlphaAnim = remember { Animatable(0f) }
     val shouldShowFlipBackGuide = memories.isNotEmpty() &&
+        displayedMemories.isNotEmpty() &&
+        !archiveFilter.isActive &&
+        !isTimelineDrawerOpen &&
         !hasSeenFlipBackGuide &&
         pendingDeletion == null &&
         storageGuardNotice.isNullOrBlank()
@@ -1225,7 +1271,8 @@ fun MuseumGalleryScreen(
     val latestOnPullUpDragEnd by rememberUpdatedState(onPullUpDragEnd)
     val latestCanScrollVertically by rememberUpdatedState(canScrollVertically)
     val latestMaxScrollPx by rememberUpdatedState(maxScrollPx)
-    val latestMemories by rememberUpdatedState(memories)
+    val latestMemories by rememberUpdatedState(displayedMemories)
+    val latestIsTimelineDrawerOpen by rememberUpdatedState(isTimelineDrawerOpen)
 
     // 实时可交互槽位根坐标查询表与单次手势点击去重守卫（双保险确保真机 3D 变换下轻点明信片 100% 必开详情页）
     var galleryRootCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -1310,7 +1357,7 @@ fun MuseumGalleryScreen(
         }
     }
     val statusCapsuleText = PostcardRackContract.formatGalleryStatusCapsule(
-        totalPhotos = memories.size,
+        totalPhotos = displayedMemories.size,
         currentSideZeroBased = frontSideIndex,
         tierCount = tierCount,
         topVisibleTierOneBased = visibleTierRange.first,
@@ -1358,6 +1405,7 @@ fun MuseumGalleryScreen(
                             yawFlingJob?.cancel(); scrollFlingJob?.cancel()
                             yawSnapChannel.tryReceive(); scrollSnapChannel.tryReceive()
                             scope.launch { rackYawAnim.stop(); rackScrollAnim.stop() }
+                            if (latestIsTimelineDrawerOpen) return@awaitEachGesture
                             slotClickHandledInCurrentGesture = false
                             rackHapticState.isUserDraggingYaw = false
                             val viewportH = size.height.toFloat().coerceAtLeast(1f)
@@ -1613,7 +1661,7 @@ fun MuseumGalleryScreen(
                 },
         ) {
             PostcardRack3D(
-                memories = memories,
+                memories = displayedMemories,
                 rackYawDegreesProvider = { rackYawAnim.value },
                 scrollOffsetPxProvider = { rackScrollAnim.value },
                 pulledOutRecordId = PostcardRackSharedState.pulledOutRecordId,
@@ -1653,8 +1701,9 @@ fun MuseumGalleryScreen(
             )
         }
 
-        // 3. 顶部左对齐编辑衬线抬头（短按状态铭牌顺时针旋转 90° 切面；>= 2 张时长按盲抽一张旧回忆）
-        val canSerendipityDraw = memories.size >= 2
+        // 3. 顶部左对齐编辑衬线抬头（短按状态铭牌顺时针旋转 90° 切面；>= 2 张时长按盲抽一张旧回忆；右侧极克制 INDEX 索引触发器）
+        val serendipityPool = if (archiveFilter.isActive) displayedMemories else memories
+        val canSerendipityDraw = serendipityPool.size >= 2
         PostcardRackEditorialHeader(
             statusCapsuleText = statusCapsuleText,
             statusBarTopDp = statusBarTopDp,
@@ -1662,6 +1711,27 @@ fun MuseumGalleryScreen(
             statusCapsuleLongClickLabel = if (canSerendipityDraw) "随机重温一张旧回忆" else null,
             reducedMotion = motionPolicy.isReducedMotion,
             tactile = tactile,
+            trailingAction = if (memories.isNotEmpty()) {
+                {
+                    GalleryArchiveIndexTrigger(
+                        filter = archiveFilter,
+                        matchedCount = displayedMemories.size,
+                        reducedMotion = motionPolicy.isReducedMotion,
+                        tactile = tactile,
+                        onOpenDrawer = {
+                            stopInlineVoicePreview(RackInlineVoiceStopReason.OPEN_CAMERA_OR_ALBUM)
+                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.52f)
+                            isTimelineDrawerOpen = true
+                        },
+                        onResetFilter = {
+                            tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.48f)
+                            archiveFilter = GalleryArchiveFilter.ALL
+                        },
+                    )
+                }
+            } else {
+                null
+            },
             onStatusCapsuleClick = {
                 stopInlineVoicePreview(RackInlineVoiceStopReason.RACK_DRAG_OR_ROTATE)
                 val rotateCue = HeaderPlaqueAcousticContract.cueFor(HeaderPlaqueAction.ROTATE_FACE_90)
@@ -1675,17 +1745,19 @@ fun MuseumGalleryScreen(
                         animationSpec = spring(dampingRatio = 0.80f, stiffness = 220f),
                     )
                 }
-                if (memories.isNotEmpty()) {
+                if (displayedMemories.isNotEmpty()) {
                     val idx = PostcardRackContract.photoIndexForSlot(nextSide, 0, 0)
-                        .coerceIn(0, memories.lastIndex)
-                    onCurrentIndexChange(idx)
+                        .coerceIn(0, displayedMemories.lastIndex)
+                    val targetId = displayedMemories[idx].id
+                    val globalIndex = memories.indexOfFirst { it.id == targetId }
+                    onCurrentIndexChange(if (globalIndex >= 0) globalIndex else idx.coerceIn(0, memories.lastIndex))
                 }
             },
             onStatusCapsuleLongClick = if (canSerendipityDraw) {
                 {
                     stopInlineVoicePreview(RackInlineVoiceStopReason.OPEN_POSTCARD_DETAIL)
                     val picked = pickWeightedSerendipityRecord(
-                        records = memories,
+                        records = serendipityPool,
                         lastPickedId = SerendipityDrawState.lastSerendipityRecordId,
                     )
                     if (picked != null) {
@@ -1835,6 +1907,29 @@ fun MuseumGalleryScreen(
             }
         }
 
+        // 4.2. 筛选结果为空态：克制日系暖棉纸索引签 + 一键重置筛选（仅在存在藏品且当前筛选无结果、抽屉收起时展示）
+        if (memories.isNotEmpty() &&
+            displayedMemories.isEmpty() &&
+            archiveFilter.isActive &&
+            !isTimelineDrawerOpen &&
+            !bottomOverlayLayout.showUndoCapsule
+        ) {
+            GalleryEmptyFilterPlaque(
+                onResetFilter = {
+                    tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.54f)
+                    archiveFilter = GalleryArchiveFilter.ALL
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        bottom = navBarBottomDp + bottomOverlayLayout.emptyRackCardBottomPaddingDp.dp,
+                        start = 24.dp,
+                        end = 24.dp,
+                    )
+                    .zIndex(16f),
+            )
+        }
+
         // 4.5. 有照片入架后的一次性「翻面留声」拉丝铭牌微提示（复用同源 pbr_badge_brushed_plaque 与 0.5.dp 方向性微倒角，约 3.5s 后经 graphicsLayer 透明度轻柔收起）
         if (shouldShowFlipBackGuide) {
             val guideSpec = HomeGuidePlaqueMaterialSpec
@@ -1961,6 +2056,37 @@ fun MuseumGalleryScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0xFF1A1612).copy(alpha = dimAlpha)),
+            )
+        }
+
+        // 6.5. 底部暖棉纸「藏品索引与时间轴」抽屉（仅在展开或收起过渡时挂载，纯 Compose 容器零自绘与零过渡淡入淡出）
+        if (isTimelineDrawerOpen || drawerProgressAnim.value > 0.005f) {
+            GalleryTimelineFilterDrawer(
+                allMemories = memories,
+                displayedMemories = displayedMemories,
+                filter = archiveFilter,
+                progressProvider = { drawerProgressAnim.value },
+                navBarBottomDp = navBarBottomDp,
+                tactile = tactile,
+                onFilterChange = { nextFilter ->
+                    archiveFilter = nextFilter
+                },
+                onSelectRecord = { record ->
+                    isTimelineDrawerOpen = false
+                    val globalIndex = memories.indexOfFirst { it.id == record.id }
+                    if (globalIndex >= 0) {
+                        onCurrentIndexChange(globalIndex)
+                    }
+                    val slotRect = interactiveSlotBoundsProviders[record.id]?.invoke()
+                    handleSelectPostcard(record, slotRect)
+                },
+                onDismiss = {
+                    tactile.haptic(HapticCue.TICK)
+                    isTimelineDrawerOpen = false
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(35f),
             )
         }
 
@@ -2149,3 +2275,989 @@ fun MuseumStorageGuardCapsuleHost(
         )
     }
 }
+
+/**
+ * 首页刊头右侧极克制 `TechMono` 暖棉纸索引触发器（仅在存在 `>= 1` 张明信片时显示）：
+ * - 常态：单枚极简 `INDEX` 微胶囊（`#F6EFE4 @ 0.88f` + `0.6.dp` 顶亮底暗微倒角）；
+ * - 激活筛选态：清晰呈现暖陶土微点 + 当前筛选标签与匹配张数，并在 `0.5.dp` 细竖分隔线右侧提供一键「全部」复位。
+ */
+@Composable
+internal fun GalleryArchiveIndexTrigger(
+    filter: GalleryArchiveFilter,
+    matchedCount: Int,
+    reducedMotion: Boolean,
+    tactile: TactileEngine?,
+    onOpenDrawer: () -> Unit,
+    onResetFilter: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spec = GalleryTimelineDrawerSpec
+    val shape = remember { RoundedCornerShape(spec.CHIP_CORNER_RADIUS_DP.dp) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    var wasPressed by remember { mutableStateOf(false) }
+    LaunchedEffect(isPressed) {
+        if (isPressed && !wasPressed) {
+            tactile?.haptic(HapticCue.TICK)
+        }
+        wasPressed = isPressed
+    }
+    val pressScaleState = animateFloatAsState(
+        targetValue = if (isPressed) 0.95f else 1f,
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.74f, stiffness = 820f),
+        label = "galleryIndexTriggerPressScale",
+    )
+    val label = remember(filter, matchedCount) {
+        GalleryArchiveFilterContract.formatIndexTriggerLabel(filter, matchedCount)
+    }
+    val isFiltered = filter.isActive
+    val bevelBrush = remember(isFiltered) {
+        Brush.verticalGradient(
+            colors = if (isFiltered) {
+                listOf(
+                    Color(spec.BEVEL_TOP_HIGHLIGHT_ARGB).copy(alpha = 0.92f),
+                    Color(spec.ACCENT_TERRACOTTA_ARGB).copy(alpha = 0.36f),
+                )
+            } else {
+                listOf(
+                    Color(spec.BEVEL_TOP_HIGHLIGHT_ARGB).copy(alpha = spec.BEVEL_TOP_HIGHLIGHT_ALPHA),
+                    Color(spec.BEVEL_BOTTOM_SHADOW_ARGB).copy(alpha = spec.BEVEL_BOTTOM_SHADOW_ALPHA),
+                )
+            },
+        )
+    }
+    val bgColor = if (isFiltered) {
+        Color(spec.CARD_BG_ARGB).copy(alpha = 0.94f)
+    } else {
+        Color(spec.SHEET_BG_ARGB).copy(alpha = 0.86f)
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .graphicsLayer {
+                val scale = pressScaleState.value
+                scaleX = scale
+                scaleY = scale
+            }
+            .height(28.dp)
+            .shadow(
+                elevation = 4.dp,
+                shape = shape,
+                ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.14f),
+                spotColor = Color(0xFF2B1C10).copy(alpha = 0.18f),
+            )
+            .clip(shape)
+            .background(bgColor)
+            .border(
+                width = spec.BEVEL_WIDTH_DP.dp,
+                brush = bevelBrush,
+                shape = shape,
+            ),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier
+                .semantics {
+                    contentDescription = if (isFiltered) {
+                        "打开藏品索引与时间轴，当前筛选 $label"
+                    } else {
+                        "打开藏品索引与时间轴"
+                    }
+                }
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onOpenDrawer,
+                )
+                .padding(
+                    start = 10.dp,
+                    end = if (isFiltered) 8.dp else 10.dp,
+                    top = 4.dp,
+                    bottom = 4.dp,
+                ),
+        ) {
+            if (isFiltered) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(Color(spec.ACCENT_TERRACOTTA_ARGB)),
+                )
+            }
+            Text(
+                text = label,
+                color = Color(spec.INK_PRIMARY_ARGB),
+                fontSize = 10.sp,
+                fontFamily = LifeFonts.TechMono,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = if (isFiltered) 0.5.sp else 1.4.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    fontFeatureSettings = "tnum",
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                ),
+            )
+        }
+        if (isFiltered) {
+            Box(
+                modifier = Modifier
+                    .width(spec.DIVIDER_THICKNESS_DP.dp)
+                    .height(12.dp)
+                    .background(Color(spec.DIVIDER_ARGB).copy(alpha = 0.65f)),
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .semantics {
+                        contentDescription = "重置筛选，显示全部明信片"
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onResetFilter,
+                    )
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = spec.RESET_ACTION_LABEL,
+                    color = Color(spec.ACCENT_TERRACOTTA_ARGB),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.3.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 筛选结果为空时的日系暖棉纸索引签提示（与冷启动 `NO.00` 卡同源纸品美学，提供一键复位）。
+ */
+@Composable
+internal fun GalleryEmptyFilterPlaque(
+    onResetFilter: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spec = GalleryTimelineDrawerSpec
+    val cardShape = remember { RoundedCornerShape(16.dp) }
+    val bevelBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(spec.BEVEL_TOP_HIGHLIGHT_ARGB).copy(alpha = spec.BEVEL_TOP_HIGHLIGHT_ALPHA),
+                Color(spec.BEVEL_BOTTOM_SHADOW_ARGB).copy(alpha = spec.BEVEL_BOTTOM_SHADOW_ALPHA),
+            ),
+        )
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = modifier
+            .shadow(
+                elevation = 8.dp,
+                shape = cardShape,
+                ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.16f),
+                spotColor = Color(0xFF2B1C10).copy(alpha = 0.22f),
+            )
+            .clip(cardShape)
+            .background(Color(spec.CARD_BG_ARGB).copy(alpha = 0.94f))
+            .border(
+                width = spec.BEVEL_WIDTH_DP.dp,
+                brush = bevelBrush,
+                shape = cardShape,
+            )
+            .semantics {
+                contentDescription = "当前筛选暂无明信片，轻点清除筛选恢复全部明信片"
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onResetFilter,
+            )
+            .padding(horizontal = 24.dp, vertical = 13.dp),
+    ) {
+        Text(
+            text = spec.EMPTY_FILTER_EYEBROW,
+            color = Color(spec.INK_MUTED_ARGB),
+            fontSize = 9.5.sp,
+            fontFamily = LifeFonts.TechMono,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 1.6.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            style = TextStyle(
+                fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+        Text(
+            text = spec.EMPTY_FILTER_TITLE,
+            color = Color(spec.INK_PRIMARY_ARGB),
+            fontSize = 15.sp,
+            fontFamily = LifeFonts.DisplaySerif,
+            fontWeight = FontWeight.Normal,
+            letterSpacing = 0.4.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            style = TextStyle(
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+        Text(
+            text = spec.CLEAR_FILTER_LABEL,
+            color = Color(spec.ACCENT_TERRACOTTA_ARGB),
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.4.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            style = TextStyle(
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+    }
+}
+
+/**
+ * 底部暖棉纸「藏品索引与时间轴」抽屉（风格 100% 统一 `PaperToolTray` / `Editorial` 日系纸品店美学）：
+ * - `#F6EFE4` / `#FBF7F0` 暖棉纸面 + `0.6.dp` 顶亮底暗微倒角 + `0.5.dp` 细分隔线；
+ * - 动画进度通过 `progressProvider` 下沉至 `graphicsLayer`，零组合期动画委托与零自绘过渡；
+ * - 抽屉内缩略图严格采用 `160px` 轻量化尺寸解码（`Precision.INEXACT`）避免大内存抖动。
+ */
+@Composable
+internal fun GalleryTimelineFilterDrawer(
+    allMemories: List<MemoryRecord>,
+    displayedMemories: List<MemoryRecord>,
+    filter: GalleryArchiveFilter,
+    progressProvider: () -> Float,
+    navBarBottomDp: Dp,
+    tactile: TactileEngine?,
+    onFilterChange: (GalleryArchiveFilter) -> Unit,
+    onSelectRecord: (MemoryRecord) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val spec = GalleryTimelineDrawerSpec
+    val sheetShape = remember {
+        RoundedCornerShape(
+            topStart = spec.SHEET_CORNER_RADIUS_DP.dp,
+            topEnd = spec.SHEET_CORNER_RADIUS_DP.dp,
+        )
+    }
+    val cardShape = remember { RoundedCornerShape(spec.CARD_CORNER_RADIUS_DP.dp) }
+    val chipShape = remember { RoundedCornerShape(spec.CHIP_CORNER_RADIUS_DP.dp) }
+    val bevelBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(spec.BEVEL_TOP_HIGHLIGHT_ARGB).copy(alpha = spec.BEVEL_TOP_HIGHLIGHT_ALPHA),
+                Color(spec.BEVEL_BOTTOM_SHADOW_ARGB).copy(alpha = spec.BEVEL_BOTTOM_SHADOW_ALPHA),
+            ),
+        )
+    }
+
+    val summary = remember(allMemories, filter) {
+        GalleryArchiveFilterContract.summarize(allMemories, filter)
+    }
+    // 抽屉内时间轴保留跨月切换能力：先应用声/文/稀有度筛选再按年月分组；若当前组合筛选总数为 0 则呈现空筛选提示
+    val facetFilteredWithoutMonth = remember(allMemories, filter.requireVoice, filter.requireStory, filter.requireRare) {
+        GalleryArchiveFilterContract.applyFilter(
+            records = allMemories,
+            filter = filter.copy(selectedYearMonth = null),
+        )
+    }
+    val timelineGroups = remember(facetFilteredWithoutMonth) {
+        GalleryArchiveFilterContract.groupByYearMonth(facetFilteredWithoutMonth)
+    }
+
+    Box(modifier = modifier) {
+        // 半透暖炭暗幕（graphicsLayer 驱动零重组）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = GalleryArchiveFilterContract.computeDrawerScrimAlpha(progressProvider())
+                }
+                .background(Color(spec.SCRIM_ARGB))
+                .semantics {
+                    contentDescription = "轻点空白处关闭藏品索引抽屉"
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+        )
+
+        // 底部暖棉纸抽屉主体
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .graphicsLayer {
+                    val progress = progressProvider().coerceIn(0f, 1f)
+                    translationY = size.height * GalleryArchiveFilterContract.computeDrawerTranslationYFraction(progress)
+                    alpha = progress
+                }
+                .shadow(
+                    elevation = 16.dp,
+                    shape = sheetShape,
+                    ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.22f),
+                    spotColor = Color(0xFF2B1C10).copy(alpha = 0.28f),
+                )
+                .clip(sheetShape)
+                .background(Color(spec.SHEET_BG_ARGB))
+                .border(
+                    width = spec.BEVEL_WIDTH_DP.dp,
+                    brush = bevelBrush,
+                    shape = sheetShape,
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
+                .padding(top = 10.dp),
+        ) {
+            // 顶部极简暖砂把手微条
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(34.dp)
+                    .height(3.5.dp)
+                    .clip(chipShape)
+                    .background(Color(spec.DIVIDER_ARGB).copy(alpha = 0.72f)),
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 抽屉刊头区：眉标 + 衬线主标 + 实时计数 + 清除筛选/收起
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(
+                        text = spec.DRAWER_EYEBROW,
+                        color = Color(spec.INK_MUTED_ARGB),
+                        fontSize = 9.sp,
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 1.6.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            fontFeatureSettings = "tnum",
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                    Text(
+                        text = spec.DRAWER_TITLE,
+                        color = Color(spec.INK_PRIMARY_ARGB),
+                        fontSize = 20.sp,
+                        fontFamily = LifeFonts.DisplaySerif,
+                        fontWeight = FontWeight.Normal,
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
+
+                Text(
+                    text = "${summary.matchedCount}/${summary.totalCount} 张",
+                    color = Color(spec.INK_SECONDARY_ARGB),
+                    fontSize = 11.sp,
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.4.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+
+                if (filter.isActive) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(chipShape)
+                            .background(Color(spec.CARD_BG_ARGB))
+                            .border(
+                                width = spec.BEVEL_WIDTH_DP.dp,
+                                color = Color(spec.ACCENT_TERRACOTTA_ARGB).copy(alpha = 0.42f),
+                                shape = chipShape,
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Button,
+                                onClick = {
+                                    tactile?.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.48f)
+                                    onFilterChange(GalleryArchiveFilter.ALL)
+                                },
+                            )
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = spec.CLEAR_FILTER_LABEL,
+                            color = Color(spec.ACCENT_TERRACOTTA_ARGB),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.3.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                    }
+                }
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(chipShape)
+                        .background(Color(spec.CARD_BG_ARGB))
+                        .border(
+                            width = spec.BEVEL_WIDTH_DP.dp,
+                            brush = bevelBrush,
+                            shape = chipShape,
+                        )
+                        .semantics {
+                            contentDescription = "关闭藏品索引抽屉"
+                        }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Button,
+                            onClick = onDismiss,
+                        )
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = "收起",
+                        color = Color(spec.INK_SECONDARY_ARGB),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.3.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 0.5dp 暖纸细分隔线
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .height(spec.DIVIDER_THICKNESS_DP.dp)
+                    .background(Color(spec.DIVIDER_ARGB).copy(alpha = spec.DIVIDER_ALPHA)),
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 快捷筛选胶囊行（支持单选与多维组合）
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                item(key = "filter_all") {
+                    GalleryDrawerFilterChip(
+                        label = GalleryArchiveQuickFilter.ALL.label,
+                        count = summary.totalCount,
+                        selected = !filter.isActive,
+                        bevelBrush = bevelBrush,
+                        onClick = {
+                            tactile?.haptic(HapticCue.TICK)
+                            onFilterChange(GalleryArchiveFilter.ALL)
+                        },
+                    )
+                }
+                item(key = "filter_voice") {
+                    GalleryDrawerFilterChip(
+                        label = GalleryArchiveQuickFilter.VOICE.label,
+                        count = summary.voiceCount,
+                        selected = filter.requireVoice,
+                        bevelBrush = bevelBrush,
+                        onClick = {
+                            tactile?.haptic(HapticCue.TICK)
+                            onFilterChange(filter.toggleVoice())
+                        },
+                    )
+                }
+                item(key = "filter_story") {
+                    GalleryDrawerFilterChip(
+                        label = GalleryArchiveQuickFilter.STORY.label,
+                        count = summary.storyCount,
+                        selected = filter.requireStory,
+                        bevelBrush = bevelBrush,
+                        onClick = {
+                            tactile?.haptic(HapticCue.TICK)
+                            onFilterChange(filter.toggleStory())
+                        },
+                    )
+                }
+                item(key = "filter_rare") {
+                    GalleryDrawerFilterChip(
+                        label = GalleryArchiveQuickFilter.RARE.label,
+                        count = summary.rareCount,
+                        selected = filter.requireRare,
+                        bevelBrush = bevelBrush,
+                        onClick = {
+                            tactile?.haptic(HapticCue.TICK)
+                            onFilterChange(filter.toggleRare())
+                        },
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 0.5dp 暖纸细分隔线
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .height(spec.DIVIDER_THICKNESS_DP.dp)
+                    .background(Color(spec.DIVIDER_ARGB).copy(alpha = spec.DIVIDER_ALPHA)),
+            )
+
+            // 按年月分组时间轴列表（含空筛选态优雅索引签提示）
+            LazyColumn(
+                contentPadding = PaddingValues(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = 12.dp,
+                    bottom = navBarBottomDp + 20.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+            ) {
+                if (displayedMemories.isEmpty()) {
+                    item(key = "drawer_empty_filter") {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(cardShape)
+                                .background(Color(spec.CARD_BG_ARGB))
+                                .border(
+                                    width = spec.BEVEL_WIDTH_DP.dp,
+                                    brush = bevelBrush,
+                                    shape = cardShape,
+                                )
+                                .padding(horizontal = 20.dp, vertical = 22.dp),
+                        ) {
+                            Text(
+                                text = spec.EMPTY_FILTER_EYEBROW,
+                                color = Color(spec.INK_MUTED_ARGB),
+                                fontSize = 9.5.sp,
+                                fontFamily = LifeFonts.TechMono,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 1.6.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    fontFeatureSettings = "tnum",
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                            )
+                            Text(
+                                text = spec.EMPTY_FILTER_TITLE,
+                                color = Color(spec.INK_PRIMARY_ARGB),
+                                fontSize = 15.sp,
+                                fontFamily = LifeFonts.DisplaySerif,
+                                fontWeight = FontWeight.Normal,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                            )
+                            Text(
+                                text = spec.EMPTY_FILTER_SUBTITLE,
+                                color = Color(spec.INK_MUTED_ARGB),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Normal,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .clip(chipShape)
+                                    .background(Color(spec.CHIP_SELECTED_BG_ARGB))
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        role = Role.Button,
+                                        onClick = {
+                                            tactile?.feedback(MechanicalSound.DIAL_TICK, HapticCue.CLICK, volume = 0.50f)
+                                            onFilterChange(GalleryArchiveFilter.ALL)
+                                        },
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    text = "重置筛选 · 查看全部",
+                                    color = Color(spec.CHIP_SELECTED_TEXT_ARGB),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    letterSpacing = 0.4.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = TextStyle(
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                items(
+                    items = timelineGroups,
+                    key = { group -> "month_${group.yearMonth}" },
+                ) { group ->
+                    val isMonthSelected = filter.selectedYearMonth == group.yearMonth
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(cardShape)
+                            .background(Color(spec.CARD_BG_ARGB))
+                            .border(
+                                width = spec.BEVEL_WIDTH_DP.dp,
+                                brush = if (isMonthSelected) {
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color(spec.ACCENT_TERRACOTTA_ARGB).copy(alpha = 0.52f),
+                                            Color(spec.ACCENT_TERRACOTTA_ARGB).copy(alpha = 0.28f),
+                                        ),
+                                    )
+                                } else {
+                                    bevelBrush
+                                },
+                                shape = cardShape,
+                            )
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = {
+                                        tactile?.feedback(MechanicalSound.DIAL_TICK, HapticCue.TICK, volume = 0.44f)
+                                        onFilterChange(filter.toggleYearMonth(group.yearMonth))
+                                    },
+                                ),
+                        ) {
+                            Text(
+                                text = group.formatHeader(),
+                                color = Color(spec.INK_PRIMARY_ARGB),
+                                fontSize = 12.5.sp,
+                                fontFamily = LifeFonts.TechMono,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 0.6.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(
+                                    fontFeatureSettings = "tnum",
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .clip(chipShape)
+                                    .background(
+                                        if (isMonthSelected) {
+                                            Color(spec.ACCENT_TERRACOTTA_ARGB)
+                                        } else {
+                                            Color(spec.SHEET_BG_ARGB)
+                                        },
+                                    )
+                                    .border(
+                                        width = spec.BEVEL_WIDTH_DP.dp,
+                                        color = if (isMonthSelected) {
+                                            Color(spec.ACCENT_TERRACOTTA_ARGB)
+                                        } else {
+                                            Color(spec.DIVIDER_ARGB).copy(alpha = 0.6f)
+                                        },
+                                        shape = chipShape,
+                                    )
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = if (isMonthSelected) "已选此月" else "按月筛选",
+                                    color = if (isMonthSelected) {
+                                        Color(spec.CHIP_SELECTED_TEXT_ARGB)
+                                    } else {
+                                        Color(spec.INK_SECONDARY_ARGB)
+                                    },
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    letterSpacing = 0.3.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = TextStyle(
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                )
+                            }
+                        }
+
+                        // 该月轻量缩略条目横向预览带（点击直接定位并展开对应明信片）
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            items(
+                                items = group.records,
+                                key = { rec -> "thumb_${group.yearMonth}_${rec.id}" },
+                            ) { record ->
+                                val thumbRequest = remember(record.photoPath) {
+                                    ImageRequest.Builder(context)
+                                        .data(File(record.photoPath))
+                                        .size(spec.THUMB_DECODE_PX)
+                                        .precision(Precision.INEXACT)
+                                        .crossfade(false)
+                                        .build()
+                                }
+                                val dayLabel = remember(record.timestampMillis) {
+                                    GalleryArchiveFilterContract.formatShortMonthDay(record.timestampMillis)
+                                }
+                                val hasVoice = GalleryArchiveFilterContract.hasVoice(record)
+                                val hasStory = GalleryArchiveFilterContract.hasStory(record)
+                                val isRare = GalleryArchiveFilterContract.isRare(record)
+                                val thumbShape = remember { RoundedCornerShape(8.dp) }
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .width(spec.THUMB_WIDTH_DP.dp)
+                                        .semantics {
+                                            contentDescription = "打开 ${group.yearMonth} 的明信片 $dayLabel"
+                                        }
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            role = Role.Button,
+                                            onClick = { onSelectRecord(record) },
+                                        ),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(
+                                                width = spec.THUMB_WIDTH_DP.dp,
+                                                height = spec.THUMB_HEIGHT_DP.dp,
+                                            )
+                                            .clip(thumbShape)
+                                            .background(Color(spec.SHEET_BG_ARGB))
+                                            .border(
+                                                width = spec.BEVEL_WIDTH_DP.dp,
+                                                brush = bevelBrush,
+                                                shape = thumbShape,
+                                            ),
+                                    ) {
+                                        AsyncImage(
+                                            model = thumbRequest,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Text(
+                                            text = dayLabel,
+                                            color = Color(spec.INK_MUTED_ARGB),
+                                            fontSize = 9.sp,
+                                            fontFamily = LifeFonts.TechMono,
+                                            fontWeight = FontWeight.Normal,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = TextStyle(
+                                                fontFeatureSettings = "tnum",
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                            ),
+                                        )
+                                        if (hasVoice) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(4.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(spec.ACCENT_TERRACOTTA_ARGB)),
+                                            )
+                                        }
+                                        if (hasStory) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(4.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(spec.INK_SECONDARY_ARGB).copy(alpha = 0.72f)),
+                                            )
+                                        }
+                                        if (isRare) {
+                                            val rarityColor = record.rating?.resolvedRarity()?.primaryColor
+                                                ?: Color(0xFFC8925A)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(4.dp)
+                                                    .clip(CircleShape)
+                                                    .background(rarityColor),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GalleryDrawerFilterChip(
+    label: String,
+    count: Int,
+    selected: Boolean,
+    bevelBrush: Brush,
+    onClick: () -> Unit,
+) {
+    val spec = GalleryTimelineDrawerSpec
+    val chipShape = remember { RoundedCornerShape(spec.CHIP_CORNER_RADIUS_DP.dp) }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+            .clip(chipShape)
+            .background(
+                if (selected) Color(spec.CHIP_SELECTED_BG_ARGB) else Color(spec.CHIP_UNSELECTED_BG_ARGB),
+            )
+            .border(
+                width = spec.BEVEL_WIDTH_DP.dp,
+                brush = if (selected) {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFFFFF6E8).copy(alpha = 0.24f),
+                            Color(0xFF000000).copy(alpha = 0.42f),
+                        ),
+                    )
+                } else {
+                    bevelBrush
+                },
+                shape = chipShape,
+            )
+            .semantics {
+                contentDescription = "$label $count 张"
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color(spec.CHIP_SELECTED_TEXT_ARGB) else Color(spec.INK_PRIMARY_ARGB),
+            fontSize = 11.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            letterSpacing = 0.3.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+        Text(
+            text = "$count",
+            color = if (selected) {
+                Color(spec.CHIP_SELECTED_TEXT_ARGB).copy(alpha = 0.78f)
+            } else {
+                Color(spec.INK_MUTED_ARGB)
+            },
+            fontSize = 10.5.sp,
+            fontFamily = LifeFonts.TechMono,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(
+                fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
+        )
+    }
+}
+
