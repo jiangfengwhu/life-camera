@@ -259,91 +259,64 @@ class PbrBakedAssetsContractTest {
             bakerSource.contains("apply_edge_cosine_feather_mask(sh, feather_fraction=0.12, edges=(\"bottom\",))"),
         )
 
-        // 若运行环境安装了 Python3 + Pillow，执行逐像素四边零 alpha 回归校验
-        val pilAvailable = runCatching {
-            val probe = ProcessBuilder("python3", "-c", "import PIL")
-                .redirectErrorStream(true)
-                .start()
-            probe.waitFor() == 0
-        }.getOrDefault(false)
-
-        if (pilAvailable) {
-            val drawableDir = File(appRoot, "src/main/res/drawable-nodpi").absolutePath
-            val checkScript = """
-                from pathlib import Path
-                from PIL import Image
-                import sys
-
-                d = Path(sys.argv[1])
-                all_four_edges = [
-                    "pbr_carrier_polaroid_base.webp",
-                    "pbr_carrier_acrylic_base.webp",
-                    "pbr_carrier_ceramic_base.webp",
-                    "pbr_postcard_linen_back.webp",
-                    "pbr_album_hardcover_base.webp",
-                    "pbr_tp7_chassis.webp",
-                    "pbr_btn_circle_up.webp",
-                    "pbr_btn_pill_up.webp",
-                    "pbr_swatch_polaroid.webp",
-                    "pbr_swatch_acrylic.webp",
-                    "pbr_swatch_ceramic.webp",
-                    "pbr_tp7_key_rec_up.webp",
-                    "pbr_tp7_key_play_up.webp",
-                    "pbr_tp7_key_stop_up.webp",
-                    "pbr_photobook_spread_base.webp",
-                    "pbr_popsa_btn_small.webp",
-                    "pbr_popsa_btn_shutter.webp",
-                    "pbr_rack_wire_pocket.webp",
-                    "pbr_postcard_stamp_frame.webp",
-                    "pbr_postcard_float_shadow.webp",
-                    "pbr_photo_matte_sheen.webp",
-                    "pbr_rack_base_flange.webp",
-                    "pbr_btn_edit_well.webp",
-                    "pbr_btn_edit_keycap_idle.webp",
-                    "pbr_btn_edit_keycap_active.webp",
-                    "pbr_cassette_strip_shell.webp",
-                    "pbr_cassette_micro_reel.webp",
-                    "pbr_cassette_strip_glass.webp",
-                    "pbr_btn_pill_obsidian_well.webp",
-                    "pbr_btn_pill_obsidian_cap.webp",
-                    "pbr_btn_pill_ivory_cap.webp",
-                    "pbr_btn_pill_brass_cap.webp",
-                    "pbr_btn_round_metal_cap.webp",
-                    "pbr_toggle_track_recessed.webp",
-                    "pbr_toggle_thumb_knurled.webp",
-                    "pbr_badge_brushed_plaque.webp",
-                    "pbr_darkroom_matte_grain.webp",
-                ]
-                failures = []
-                for name in all_four_edges:
-                    im = Image.open(d / name).convert("RGBA")
-                    w, h = im.size
-                    a = im.split()[3]
-                    top = max(a.getpixel((x, 0)) for x in range(w))
-                    bot = max(a.getpixel((x, h - 1)) for x in range(w))
-                    left = max(a.getpixel((0, y)) for y in range(h))
-                    right = max(a.getpixel((w - 1, y)) for y in range(h))
-                    if max(top, bot, left, right) != 0:
-                        failures.append(f"{name}: T={top} B={bot} L={left} R={right}")
-
-                tray = Image.open(d / "pbr_lightbox_tray.webp").convert("RGBA")
-                tw, th = tray.size
-                ta = tray.split()[3]
-                tray_bot = max(ta.getpixel((x, th - 1)) for x in range(tw))
-                if tray_bot != 0:
-                    failures.append(f"pbr_lightbox_tray.webp: B={tray_bot}")
-
-                if failures:
-                    print("; ".join(failures))
-                    sys.exit(1)
-            """.trimIndent()
-            val proc = ProcessBuilder("python3", "-c", checkScript, drawableDir)
-                .redirectErrorStream(true)
-                .start()
-            val output = proc.inputStream.bufferedReader().readText().trim()
-            val exitCode = proc.waitFor()
-            assertEquals("Shadowed PBR assets must have 0 alpha on outer edges, got: $output", 0, exitCode)
+        // 纯 JVM ImageIO 逐像素四边零 alpha 回归校验（不依赖宿主机 Python/Pillow）
+        val drawableDir = File(appRoot, "src/main/res/drawable-nodpi")
+        val allFourEdges = listOf(
+            "pbr_carrier_polaroid_base.webp",
+            "pbr_carrier_acrylic_base.webp",
+            "pbr_carrier_ceramic_base.webp",
+            "pbr_postcard_linen_back.webp",
+            "pbr_album_hardcover_base.webp",
+            "pbr_tp7_chassis.webp",
+            "pbr_btn_circle_up.webp",
+            "pbr_btn_pill_up.webp",
+            "pbr_swatch_polaroid.webp",
+            "pbr_swatch_acrylic.webp",
+            "pbr_swatch_ceramic.webp",
+            "pbr_tp7_key_rec_up.webp",
+            "pbr_tp7_key_play_up.webp",
+            "pbr_tp7_key_stop_up.webp",
+            "pbr_photobook_spread_base.webp",
+            "pbr_popsa_btn_small.webp",
+            "pbr_popsa_btn_shutter.webp",
+            "pbr_rack_wire_pocket.webp",
+            "pbr_postcard_stamp_frame.webp",
+            "pbr_postcard_float_shadow.webp",
+            "pbr_photo_matte_sheen.webp",
+            "pbr_rack_base_flange.webp",
+            "pbr_btn_edit_well.webp",
+            "pbr_btn_edit_keycap_idle.webp",
+            "pbr_btn_edit_keycap_active.webp",
+            "pbr_cassette_strip_shell.webp",
+            "pbr_cassette_micro_reel.webp",
+            "pbr_cassette_strip_glass.webp",
+            "pbr_btn_pill_obsidian_well.webp",
+            "pbr_btn_pill_obsidian_cap.webp",
+            "pbr_btn_pill_ivory_cap.webp",
+            "pbr_btn_pill_brass_cap.webp",
+            "pbr_btn_round_metal_cap.webp",
+            "pbr_toggle_track_recessed.webp",
+            "pbr_toggle_thumb_knurled.webp",
+            "pbr_badge_brushed_plaque.webp",
+            "pbr_darkroom_matte_grain.webp",
+        )
+        val failures = mutableListOf<String>()
+        allFourEdges.forEach { name ->
+            val image = PbrWebpAlphaVerifier.decodeWebp(File(drawableDir, name))
+            val stats = PbrWebpAlphaVerifier.measureOuterEdgeMaxAlpha(image, bandPx = 1)
+            if (stats.maxAlpha != 0) {
+                failures += "$name: T=${stats.top} B=${stats.bottom} L=${stats.left} R=${stats.right}"
+            }
         }
+        val trayImage = PbrWebpAlphaVerifier.decodeWebp(File(drawableDir, "pbr_lightbox_tray.webp"))
+        val trayBottom = PbrWebpAlphaVerifier.measureOuterEdgeMaxAlpha(trayImage, bandPx = 1).bottom
+        if (trayBottom != 0) {
+            failures += "pbr_lightbox_tray.webp: B=$trayBottom"
+        }
+        assertTrue(
+            "Shadowed PBR assets must have 0 alpha on outer edges, got: ${failures.joinToString("; ")}",
+            failures.isEmpty(),
+        )
     }
 
     @Test

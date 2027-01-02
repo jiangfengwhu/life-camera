@@ -1,5 +1,6 @@
 package com.lifecamera.app.ui.museum
 
+import com.lifecamera.app.PbrWebpAlphaVerifier
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -58,33 +59,12 @@ class Round37HardwareButtonsAndFullPbrContractTest {
             totalPbrBytes in 1L until 1_500_000L,
         )
 
-        val checkScript = """
-            import sys
-            from pathlib import Path
-            from PIL import Image
-            d = Path(sys.argv[1])
-            names = sys.argv[2:]
-            band = 4
-            failures = []
-            for name in names:
-                im = Image.open(d / name).convert("RGBA")
-                w, h = im.size
-                a = im.split()[3]
-                t = max(a.crop((0, 0, w, band)).getdata())
-                b = max(a.crop((0, h - band, w, h)).getdata())
-                l = max(a.crop((0, 0, band, h)).getdata())
-                r = max(a.crop((w - band, 0, w, h)).getdata())
-                if max(t, b, l, r) != 0:
-                    failures.append(f"{name}: T={t} B={b} L={l} R={r}")
-            if failures:
-                print("; ".join(failures))
-                sys.exit(1)
-        """.trimIndent()
-        val proc = ProcessBuilder(listOf("python3", "-c", checkScript, drawableDir.absolutePath) + newAssets)
-            .redirectErrorStream(true)
-            .start()
-        val output = proc.inputStream.bufferedReader().readText().trim()
-        assertEquals("Round 37 PBR 贴图外沿 4px 须严格 max_alpha == 0，异常: $output", 0, proc.waitFor())
+        PbrWebpAlphaVerifier.assertOuterEdgeZeroAlpha(
+            drawableDir = drawableDir,
+            assetNames = newAssets,
+            bandPx = 4,
+            failureMessagePrefix = "Round 37 PBR 贴图外沿 4px 须严格 max_alpha == 0，异常",
+        )
     }
 
     @Test
