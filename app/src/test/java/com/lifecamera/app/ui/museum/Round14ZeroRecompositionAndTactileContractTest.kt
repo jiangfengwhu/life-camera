@@ -95,14 +95,16 @@ class Round14ZeroRecompositionAndTactileContractTest {
                 detailSrc.contains("if (!isSharePreviewOpen || isDismissingSharePreview) return") &&
                 detailSrc.contains("dampingRatio = 0.92f, stiffness = 520f"),
         )
+        val controlsSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PbrAssetControls.kt")
         assertTrue(
-            "关闭圆钮与保存/分享双胶囊须在 isPressed 上升沿统一补发 HapticCue.TICK",
-            detailSrc.contains("var wasClosePressed by remember") &&
-                detailSrc.contains("if (isClosePressed && !wasClosePressed)") &&
-                detailSrc.contains("var wasSavePressed by remember") &&
-                detailSrc.contains("if (isSavePressed && !wasSavePressed") &&
-                detailSrc.contains("var wasShareFriendPressed by remember") &&
-                detailSrc.contains("if (isShareFriendPressed && !wasShareFriendPressed"),
+            "关闭圆钮与保存/分享双胶囊须通过 PBR 硬件按钮在 isPressed 上升沿统一补发 HapticCue.TICK",
+            detailSrc.contains("PbrHardwareRoundButton(") &&
+                detailSrc.contains("PbrHardwarePillButton(") &&
+                detailSrc.contains("sharePreviewClosePress") &&
+                detailSrc.contains("sharePreviewSavePress") &&
+                detailSrc.contains("sharePreviewFriendPress") &&
+                controlsSrc.contains("if (isPressed && !wasPressed && enabled)") &&
+                controlsSrc.contains("tactile?.haptic(HapticCue.TICK)"),
         )
     }
 

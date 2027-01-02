@@ -38,20 +38,22 @@ class Round22MotionAndHapticPolishContractTest {
     @Test
     fun picoAlbumClearCapsuleUsesTwoStagePressTickAndReleaseClickHaptics() {
         val picoSrc = readSource("src/main/java/com/lifecamera/app/ui/camera/PicoEmbeddedAlbumPage.kt")
-        val clearSectionStart = picoSrc.indexOf("val clearInteractionSource = remember { MutableInteractionSource() }")
-        assertTrue("应存在清空微胶囊交互定义", clearSectionStart > 0)
-        val clearSectionEnd = picoSrc.indexOf("selectedUris.clear()", clearSectionStart)
-        assertTrue("应存在 selectedUris.clear() 回调", clearSectionEnd > clearSectionStart)
-        val clearBlock = picoSrc.substring(clearSectionStart, clearSectionEnd + "selectedUris.clear()".length)
+        val controlsSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PbrAssetControls.kt")
+        val clearSectionStart = picoSrc.indexOf("contentDescription = \"清空已选照片\"")
+        assertTrue("应存在清空微键定义", clearSectionStart > 0)
+        val clearBlock = picoSrc.substring((clearSectionStart - 300).coerceAtLeast(0), (clearSectionStart + 450).coerceAtMost(picoSrc.length))
 
         assertTrue(
-            "清空微胶囊按下上升沿须保持 HapticCue.TICK",
-            clearBlock.contains("if (isClearPressed && !wasClearPressed)") &&
-                clearBlock.contains("tactile.haptic(HapticCue.TICK)"),
+            "清空微键按下上升沿须通过 PbrHardwarePillButton 保持 HapticCue.TICK",
+            clearBlock.contains("pressLabel = \"albumClearCapsulePressScale\"") &&
+                clearBlock.contains("tactile = tactile") &&
+                controlsSrc.contains("if (isPressed && !wasPressed && enabled)") &&
+                controlsSrc.contains("tactile?.haptic(HapticCue.TICK)"),
         )
         assertTrue(
-            "清空微胶囊 onClick 释放处须升级为 HapticCue.CLICK",
-            clearBlock.contains("tactile.haptic(HapticCue.CLICK)\n                                selectedUris.clear()"),
+            "清空微键 onClick 释放处须保持 HapticCue.CLICK",
+            clearBlock.contains("tactile.haptic(HapticCue.CLICK)") &&
+                clearBlock.contains("selectedUris.clear()"),
         )
     }
 
@@ -70,10 +72,8 @@ class Round22MotionAndHapticPolishContractTest {
                 overlaySrc.contains("dampingRatio = 0.62f, stiffness = 540f"),
         )
         assertTrue(
-            "保存按钮微弹缩放须在 graphicsLayer 阶段与 savePressScale 叠乘（零重组）",
-            overlaySrc.contains("val combinedScale = savePressScale * saveSuccessBounceScale.value") &&
-                overlaySrc.contains("scaleX = combinedScale") &&
-                overlaySrc.contains("scaleY = combinedScale"),
+            "保存按钮微弹缩放须通过 extraScaleProvider 在 graphicsLayer 阶段消费 saveSuccessBounceScale.value（零重组）",
+            overlaySrc.contains("extraScaleProvider = { saveSuccessBounceScale.value }"),
         )
     }
 

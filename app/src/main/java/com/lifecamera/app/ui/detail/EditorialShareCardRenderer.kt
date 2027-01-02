@@ -547,7 +547,7 @@ object EditorialShareCardRenderer {
         val h = canvasH.toFloat()
         val isDarkroom = style == ShareCardStyle.DARKROOM_VINYL
 
-        // 1. 底纸材质渐变 + 极轻纸面柔光（暖棉纸 vs 暗房黑胶）
+        // 1. 底纸材质：暗房黑胶接入 pbr_darkroom_matte_grain 真实磨砂相纸 PBR 贴图，暖棉纸保留渐变 + 柔光
         val paperBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f,
@@ -560,6 +560,30 @@ object EditorialShareCardRenderer {
             )
         }
         canvas.drawRect(0f, 0f, w, h, paperBgPaint)
+
+        if (isDarkroom) {
+            val darkroomGrainBmp = runCatching {
+                BitmapFactory.decodeResource(context.resources, R.drawable.pbr_darkroom_matte_grain)
+            }.getOrNull()
+            if (darkroomGrainBmp != null) {
+                try {
+                    val cropX = (darkroomGrainBmp.width * 0.05f).roundToInt().coerceAtLeast(6)
+                    val cropY = (darkroomGrainBmp.height * 0.05f).roundToInt().coerceAtLeast(6)
+                    val grainSrc = Rect(
+                        cropX,
+                        cropY,
+                        (darkroomGrainBmp.width - cropX).coerceAtLeast(cropX + 1),
+                        (darkroomGrainBmp.height - cropY).coerceAtLeast(cropY + 1),
+                    )
+                    val grainPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                        alpha = 72
+                    }
+                    canvas.drawBitmap(darkroomGrainBmp, grainSrc, RectF(0f, 0f, w, h), grainPaint)
+                } finally {
+                    if (!darkroomGrainBmp.isRecycled) darkroomGrainBmp.recycle()
+                }
+            }
+        }
 
         val warmGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(

@@ -100,11 +100,11 @@ class Round19EditorialTypographyPolishContractTest {
                 overlaySrc.contains("bottom = navBarBottomDp + 34.dp"),
         )
 
-        val switcherIdx = overlaySrc.indexOf("val styleTrackShape = RoundedCornerShape(999.dp)")
+        val switcherIdx = overlaySrc.indexOf("R.drawable.pbr_toggle_track_recessed")
         val ctaIdx = overlaySrc.indexOf("保存晒图卡")
         assertTrue("应存在双风格滑块与底部双胶囊区域", switcherIdx > 0 && ctaIdx > switcherIdx)
 
-        val beforeSwitcher = overlaySrc.substring((switcherIdx - 180).coerceAtLeast(0), switcherIdx)
+        val beforeSwitcher = overlaySrc.substring((switcherIdx - 1600).coerceAtLeast(0), switcherIdx)
         val betweenSwitcherAndCta = overlaySrc.substring(switcherIdx, ctaIdx)
         assertTrue(
             "3:4 晒图成片底边 → 双风格切换滑块的垂直间距须为 16.dp",
@@ -115,11 +115,11 @@ class Round19EditorialTypographyPolishContractTest {
             betweenSwitcherAndCta.contains("Spacer(modifier = Modifier.height(14.dp))"),
         )
 
-        // 确认完整保留 R17/R21 轨道内凹槽/暖金倒角与 R18 坐标外置、暗幕联动及单滑块弹簧
+        // 确认完整保留 R17/R18/R21/R37 轨道内凹槽 PBR、暖金倒角、下拉坐标外置、暗幕联动与单滑块弹簧
         assertTrue(
-            "须完整保留 R17/R18/R21 轨道内凹槽、暖金倒角、下拉坐标外置、暗幕联动与滑动弹簧滑块",
+            "须完整保留 R17/R18/R21/R37 轨道内凹槽 PBR、暖金倒角、下拉坐标外置、暗幕联动与滑动弹簧滑块",
             overlaySrc.contains("Color(0xFFD8BC8E).copy(alpha = 0.28f)") &&
-                overlaySrc.contains("Color.Black.copy(alpha = 0.45f)") &&
+                overlaySrc.contains("R.drawable.pbr_toggle_track_recessed") &&
                 overlaySrc.contains(".pointerInput(dismissDragThresholdPx)") &&
                 overlaySrc.contains("cardDragOffsetY.value.coerceAtLeast(0f) / 700f") &&
                 overlaySrc.contains("translationX = thumbProgress * tabStepPx"),

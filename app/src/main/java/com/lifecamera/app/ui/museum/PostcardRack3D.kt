@@ -382,7 +382,7 @@ fun PostcardRack3D(
                 .fillMaxHeight(),
         )
 
-        // 3b. 底座中心拉丝镀铬微倒角法兰盘 PBR 贴图（严格锁定中心轴与方形底座十字交汇点，零 Canvas）
+        // 3b. 底座中心拉丝镀铬微倒角法兰盘 PBR 贴图（严格锁定中心轴与方形底座十字交汇点，scaleY = 0.62f 透视压扁贴合水平底架，零 Canvas）
         val baseFlangeCenterYPx = stageCenterY + (visibleThreeTierHeightPx * 0.5f + with(density) { 44.dp.toPx() }) * frontNormScale
         Image(
             painter = painterResource(id = R.drawable.pbr_rack_base_flange),
@@ -394,6 +394,7 @@ fun PostcardRack3D(
                 .width(54.dp)
                 .height(40.dp)
                 .graphicsLayer {
+                    scaleY = 0.62f
                     translationY = baseFlangeCenterYPx - size.height * 0.52f
                 },
         )

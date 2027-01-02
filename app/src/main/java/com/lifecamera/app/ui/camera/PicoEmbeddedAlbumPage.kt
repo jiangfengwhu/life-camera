@@ -12,6 +12,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -71,6 +73,7 @@ import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
+import com.lifecamera.app.R
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.LocalAlbumPhoto
@@ -79,6 +82,8 @@ import com.lifecamera.app.ui.album.DarkroomMediaAccessState
 import com.lifecamera.app.ui.album.DarkroomPermissionContract
 import com.lifecamera.app.ui.darkroom.BatchImportProgress
 import com.lifecamera.app.ui.darkroom.DarkroomBatchImportContract
+import com.lifecamera.app.ui.museum.PbrHardwarePillButton
+import com.lifecamera.app.ui.museum.PbrHardwarePillStyle
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -307,6 +312,10 @@ internal fun PicoEmbeddedAlbumPage(
                     fontFamily = if (count > 0) FontFamily.SansSerif else LifeFonts.DisplaySerif,
                     fontWeight = if (count > 0) FontWeight.Medium else FontWeight.SemiBold,
                     letterSpacing = 0.6.sp,
+                    style = LocalTextStyle.current.copy(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                 )
                 if (count > 0 && !isBatchRunning) {
                     Box(
@@ -315,115 +324,57 @@ internal fun PicoEmbeddedAlbumPage(
                             .height(11.dp)
                             .background(inkMuted.copy(alpha = 0.28f)),
                     )
-                    val clearInteractionSource = remember { MutableInteractionSource() }
-                    val isClearPressed by clearInteractionSource.collectIsPressedAsState()
-                    var wasClearPressed by remember { mutableStateOf(false) }
-                    LaunchedEffect(isClearPressed) {
-                        if (isClearPressed && !wasClearPressed) {
-                            tactile.haptic(HapticCue.TICK)
-                        }
-                        wasClearPressed = isClearPressed
-                    }
-                    val clearPressScaleState = animateFloatAsState(
-                        targetValue = if (isClearPressed) 0.94f else 1f,
-                        animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
-                        label = "albumClearCapsulePressScale",
-                    )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .heightIn(min = 28.dp)
-                            .graphicsLayer {
-                                val clearPressScale = clearPressScaleState.value
-                                scaleX = clearPressScale
-                                scaleY = clearPressScale
-                            }
-                            .semantics {
-                                role = Role.Button
-                                contentDescription = "清空已选照片"
-                            }
-                            .clickable(
-                                interactionSource = clearInteractionSource,
-                                indication = null,
-                            ) {
-                                tactile.haptic(HapticCue.CLICK)
-                                selectedUris.clear()
-                            },
+                    PbrHardwarePillButton(
+                        onClick = {
+                            tactile.haptic(HapticCue.CLICK)
+                            selectedUris.clear()
+                        },
+                        contentDescription = "清空已选照片",
+                        style = PbrHardwarePillStyle.IVORY,
+                        height = 30.dp,
+                        minWidth = 54.dp,
+                        tactile = tactile,
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        pressLabel = "albumClearCapsulePressScale",
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(26.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color(0xFFF0E6D8))
-                                .padding(horizontal = 10.dp),
-                        ) {
-                            Text(
-                                text = "清空",
-                                color = Color(0xFF6B5948),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                style = LocalTextStyle.current.copy(
-                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                                ),
-                            )
-                        }
+                        Text(
+                            text = "清空",
+                            color = Color(0xFF5A4839),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            style = LocalTextStyle.current.copy(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
                     }
                 }
             }
 
-            val moreAlbumInteractionSource = remember { MutableInteractionSource() }
-            val isMoreAlbumPressed by moreAlbumInteractionSource.collectIsPressedAsState()
-            var wasMoreAlbumPressed by remember { mutableStateOf(false) }
-            LaunchedEffect(isMoreAlbumPressed) {
-                if (isMoreAlbumPressed && !wasMoreAlbumPressed && !isBatchRunning) {
-                    tactile.haptic(HapticCue.TICK)
-                }
-                wasMoreAlbumPressed = isMoreAlbumPressed
-            }
-            val moreAlbumPressScaleState = animateFloatAsState(
-                targetValue = if (isMoreAlbumPressed && !isBatchRunning) 0.95f else 1f,
-                animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
-                label = "albumMoreCapsulePressScale",
-            )
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .heightIn(min = 28.dp)
-                    .graphicsLayer {
-                        val moreAlbumPressScale = moreAlbumPressScaleState.value
-                        scaleX = moreAlbumPressScale
-                        scaleY = moreAlbumPressScale
-                    }
-                    .clickable(
-                        interactionSource = moreAlbumInteractionSource,
-                        indication = null,
-                        enabled = !isBatchRunning,
-                    ) {
-                        tactile.haptic(HapticCue.CLICK)
-                        systemPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
-                    },
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .height(26.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(warmSand)
-                        .padding(horizontal = 10.dp),
-                ) {
-                    Text(
-                        text = if (accessState == DarkroomMediaAccessState.PARTIAL_SELECTED) "管理照片" else "更多相册",
-                        color = Color(0xFF5D4C40),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        style = LocalTextStyle.current.copy(
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        ),
+            PbrHardwarePillButton(
+                onClick = {
+                    tactile.haptic(HapticCue.CLICK)
+                    systemPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                     )
-                }
+                },
+                contentDescription = if (accessState == DarkroomMediaAccessState.PARTIAL_SELECTED) "管理照片" else "更多相册",
+                style = PbrHardwarePillStyle.IVORY,
+                height = 30.dp,
+                minWidth = 76.dp,
+                enabled = !isBatchRunning,
+                tactile = tactile,
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                pressLabel = "albumMoreCapsulePressScale",
+            ) {
+                Text(
+                    text = if (accessState == DarkroomMediaAccessState.PARTIAL_SELECTED) "管理照片" else "更多相册",
+                    color = Color(0xFF4D3E32),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = LocalTextStyle.current.copy(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
             }
         }
 
@@ -477,52 +428,60 @@ internal fun PicoEmbeddedAlbumPage(
                         )
                         Spacer(modifier = Modifier.height(20.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(accentTerracotta)
-                                    .clickable {
-                                        tactile.haptic(HapticCue.CLICK)
-                                        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                                            arrayOf(
-                                                Manifest.permission.READ_MEDIA_IMAGES,
-                                                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
-                                            )
-                                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                            arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
-                                        } else {
-                                            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-                                        }
-                                        permissionLauncher.launch(perms)
+                            PbrHardwarePillButton(
+                                onClick = {
+                                    tactile.haptic(HapticCue.CLICK)
+                                    val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                                        arrayOf(
+                                            Manifest.permission.READ_MEDIA_IMAGES,
+                                            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+                                        )
+                                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+                                    } else {
+                                        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
                                     }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    permissionLauncher.launch(perms)
+                                },
+                                contentDescription = "允许访问相册",
+                                style = PbrHardwarePillStyle.BRASS,
+                                height = 40.dp,
+                                minWidth = 96.dp,
+                                tactile = tactile,
+                                contentPadding = PaddingValues(horizontal = 18.dp),
                             ) {
                                 Text(
                                     text = "允许访问",
-                                    color = Color(0xFFFFFAF5),
+                                    color = Color(0xFF241A10),
                                     fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = LocalTextStyle.current.copy(
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
                                 )
                             }
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(warmSand)
-                                    .clickable {
-                                        tactile.haptic(HapticCue.CLICK)
-                                        systemPickerLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                        )
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            PbrHardwarePillButton(
+                                onClick = {
+                                    tactile.haptic(HapticCue.CLICK)
+                                    systemPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                    )
+                                },
+                                contentDescription = "打开系统相册",
+                                style = PbrHardwarePillStyle.IVORY,
+                                height = 40.dp,
+                                minWidth = 96.dp,
+                                tactile = tactile,
+                                contentPadding = PaddingValues(horizontal = 18.dp),
                             ) {
                                 Text(
                                     text = "系统相册",
                                     color = inkPrimary,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Medium,
+                                    style = LocalTextStyle.current.copy(
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
                                 )
                             }
                         }
@@ -670,6 +629,14 @@ internal fun PicoEmbeddedAlbumPage(
                                             alpha = if (isImported && !isSelected) 0.72f else 1f
                                         },
                                 )
+                                // 轻叠冲印相纸微光 PBR（0.18f），与主架明信片材质同源统一
+                                Image(
+                                    painter = painterResource(id = R.drawable.pbr_photo_matte_sheen),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.FillBounds,
+                                    alpha = 0.18f,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                                 if (isImported && !isSelected) {
                                     Box(
                                         modifier = Modifier
@@ -800,89 +767,69 @@ internal fun PicoEmbeddedAlbumPage(
                         fontFamily = LifeFonts.TechMono,
                         fontWeight = FontWeight.Medium,
                     )
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(17.dp))
-                            .background(warmSand)
-                            .clickable { onCancelBatchImport() }
-                            .padding(horizontal = 14.dp),
+                    PbrHardwarePillButton(
+                        onClick = { onCancelBatchImport() },
+                        contentDescription = "取消批量放入",
+                        style = PbrHardwarePillStyle.IVORY,
+                        height = 36.dp,
+                        minWidth = 68.dp,
+                        tactile = tactile,
+                        contentPadding = PaddingValues(horizontal = 14.dp),
                     ) {
                         Text(
                             text = "取消",
                             color = inkPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
+                            style = LocalTextStyle.current.copy(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
                         )
                     }
                 }
             } else {
                 val count = selectedUris.size
                 val canImport = count > 0
-                val ctaInteractionSource = remember { MutableInteractionSource() }
-                val isCtaPressed by ctaInteractionSource.collectIsPressedAsState()
-                var wasCtaPressed by remember { mutableStateOf(false) }
-                LaunchedEffect(isCtaPressed) {
-                    if (isCtaPressed && !wasCtaPressed && canImport) {
-                        tactile.haptic(HapticCue.TICK)
-                    }
-                    wasCtaPressed = isCtaPressed
-                }
-                val ctaPressScaleState = animateFloatAsState(
-                    targetValue = if (isCtaPressed && canImport) 0.95f else 1f,
-                    animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
-                    label = "albumCtaPressScale",
-                )
-                val ctaBgColor by animateColorAsState(
-                    targetValue = if (canImport) accentTerracotta else warmSand,
-                    animationSpec = tween(durationMillis = 180),
-                    label = "albumCtaBgColor",
-                )
-                val ctaContentColor by animateColorAsState(
-                    targetValue = if (canImport) Color(0xFFFFFAF5) else inkMuted,
-                    animationSpec = tween(durationMillis = 180),
-                    label = "albumCtaContentColor",
-                )
                 val isDeniedEmpty = accessState == DarkroomMediaAccessState.DENIED
-                Box(
-                    contentAlignment = Alignment.Center,
+                PbrHardwarePillButton(
+                    onClick = {
+                        tactile.haptic(HapticCue.CLICK)
+                        val selectedPhotos = selectedUris.mapNotNull { uri ->
+                            photos.firstOrNull { it.contentUri == uri }
+                        }
+                        if (selectedPhotos.size == 1) {
+                            val single = selectedPhotos.first()
+                            selectedUris.clear()
+                            onSelectPhoto(Uri.parse(single.contentUri), single.dateTakenMillis)
+                        } else if (selectedPhotos.size > 1) {
+                            selectedUris.clear()
+                            onBatchImportPhotos(selectedPhotos)
+                        }
+                    },
+                    contentDescription = if (canImport) "放入架上 $count 张" else "选择照片",
+                    style = if (canImport) PbrHardwarePillStyle.BRASS else PbrHardwarePillStyle.IVORY,
+                    height = 44.dp,
+                    minWidth = 140.dp,
+                    enabled = canImport,
+                    tactile = tactile,
+                    contentPadding = PaddingValues(horizontal = 24.dp),
+                    pressLabel = "albumCtaPressScale",
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(40.dp)
                         .graphicsLayer {
-                            val ctaPressScale = ctaPressScaleState.value
-                            scaleX = ctaPressScale
-                            scaleY = ctaPressScale
-                            alpha = if (isDeniedEmpty && !canImport) 0.42f else 1f
-                        }
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(ctaBgColor)
-                        .clickable(
-                            interactionSource = ctaInteractionSource,
-                            indication = null,
-                            enabled = canImport,
-                        ) {
-                            tactile.haptic(HapticCue.CLICK)
-                            val selectedPhotos = selectedUris.mapNotNull { uri ->
-                                photos.firstOrNull { it.contentUri == uri }
-                            }
-                            if (selectedPhotos.size == 1) {
-                                val single = selectedPhotos.first()
-                                selectedUris.clear()
-                                onSelectPhoto(Uri.parse(single.contentUri), single.dateTakenMillis)
-                            } else if (selectedPhotos.size > 1) {
-                                selectedUris.clear()
-                                onBatchImportPhotos(selectedPhotos)
-                            }
+                            alpha = if (isDeniedEmpty && !canImport) 0.48f else 1f
                         },
                 ) {
                     Text(
                         text = if (canImport) "放入架上 ($count)" else "选择照片",
-                        color = ctaContentColor,
+                        color = if (canImport) Color(0xFF241A10) else inkMuted,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.8.sp,
+                        style = LocalTextStyle.current.copy(
+                            fontFeatureSettings = "tnum",
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
                     )
                 }
             }

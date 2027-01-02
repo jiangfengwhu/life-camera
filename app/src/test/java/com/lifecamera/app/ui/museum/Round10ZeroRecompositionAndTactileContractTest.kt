@@ -135,12 +135,13 @@ class Round10ZeroRecompositionAndTactileContractTest {
                 picoSrc.contains("val inkMuted = Color(0xFF8B7B6D)") &&
                 picoSrc.contains("val accentTerracotta = Color(0xFFC25B3A)"),
         )
+        val controlsSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PbrAssetControls.kt")
         assertTrue(
-            "底部 CTA 须接入 animateColorAsState(tween(180)) 并与顶部更多相册胶囊统一在按下上升沿补发 HapticCue.TICK",
-            picoSrc.contains("animateColorAsState(") &&
-                picoSrc.contains("tween(durationMillis = 180)") &&
-                picoSrc.contains("wasCtaPressed") &&
-                picoSrc.contains("wasMoreAlbumPressed"),
+            "底部 CTA 与顶部更多相册胶囊须通过 PbrHardwarePillButton 统一在按下上升沿补发 HapticCue.TICK",
+            picoSrc.contains("PbrHardwarePillButton(") &&
+                picoSrc.contains("tactile = tactile") &&
+                controlsSrc.contains("if (isPressed && !wasPressed && enabled)") &&
+                controlsSrc.contains("tactile?.haptic(HapticCue.TICK)"),
         )
         assertTrue(
             "已选照片格位须增加 0.965f 轻微内收弹簧（dampingRatio = 0.72f, stiffness = 520f）",

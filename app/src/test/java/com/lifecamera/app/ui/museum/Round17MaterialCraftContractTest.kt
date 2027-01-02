@@ -73,11 +73,9 @@ class Round17MaterialCraftContractTest {
                 detailSrc.contains("Color(0xFF5A4936).copy(alpha = 0.18f)"),
         )
         assertTrue(
-            "双风格切换轨道须叠加 0.6.dp 内凹槽微边与选中项 0.6.dp 顶亮微倒角",
-            detailSrc.contains("Color.Black.copy(alpha = 0.45f)") &&
-                detailSrc.contains("Color.White.copy(alpha = 0.14f)") &&
-                detailSrc.contains("Color.White.copy(alpha = 0.85f)") &&
-                detailSrc.contains("Color(0xFFCBBBA4).copy(alpha = 0.45f)"),
+            "双风格切换轨道须升级为 R37 内凹 PBR 金属拨杆轨道与滚花金属滑块",
+            detailSrc.contains("R.drawable.pbr_toggle_track_recessed") &&
+                detailSrc.contains("R.drawable.pbr_toggle_thumb_knurled"),
         )
 
         val rendererSrc = readSource("src/main/java/com/lifecamera/app/ui/detail/EditorialShareCardRenderer.kt")
@@ -100,14 +98,11 @@ class Round17MaterialCraftContractTest {
 
         val detailSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt")
         assertTrue(
-            "02/03 详情页浅色顶栏分享/更多圆钮须补齐 0.6.dp 半透微倒角",
-            detailSrc.contains("Color.White.copy(alpha = 0.65f)") &&
-                detailSrc.contains("Color(0xFF7A6752).copy(alpha = 0.25f)"),
-        )
-        assertTrue(
-            "06 晒图预览右上角深色关闭圆钮须补齐 0.6.dp 金属微倒角",
-            detailSrc.contains("Color.White.copy(alpha = 0.24f)") &&
-                detailSrc.contains("Color.White.copy(alpha = 0.06f)"),
+            "02/03 详情页顶栏分享/更多圆钮与 06 关闭圆钮须升级为 R37 PBR 车削金属圆形硬件键",
+            detailSrc.contains("PbrHardwareRoundButton(") &&
+                detailSrc.contains("detailSharePressScale") &&
+                detailSrc.contains("detailMorePressScale") &&
+                detailSrc.contains("sharePreviewClosePress"),
         )
     }
 
