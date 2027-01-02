@@ -36,6 +36,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -43,6 +44,7 @@ import java.util.TimeZone
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
@@ -142,6 +144,130 @@ internal object GalleryExportDiscoverySpec {
         }
         val dateStr = formatter.format(Date(capturedAtMillis))
         return "$baseTitle · $dateStr"
+    }
+}
+
+/**
+ * 高像素图片安全降采样与 OOM 降级重试纯 Kotlin 契约（零 Android 依赖，100% JVM 可单测）：
+ * - 基于 `inJustDecodeBounds = true` 读取的原始像素宽高，按安全长边上限（默认 `4096px`）
+ *   计算 2 的幂次 `inSampleSize`，避免 48MP/50MP/108MP 照片直解 `ARGB_8888` 触发 OOM；
+ * - 解码阶段若仍遭遇 `OutOfMemoryError`，自动以 `inSampleSize * 2` 升级降采样并安全重试；
+ * - 对损坏或非图片伪扩展名文件（`widthPx <= 0 || heightPx <= 0` 或解码返回 `null`）立即拦截拒绝。
+ */
+internal object SafeBitmapDecodeSpec {
+
+    /** 单次 `ARGB_8888` 安全解码长边上限（4096px：12MP 直通，48MP/50MP 自动 2x 降采样，108MP+ 自动 4x）。 */
+    const val DEFAULT_MAX_DECODE_LONG_EDGE_PX: Int = 4096
+
+    /** 2 的幂次降采样倍率上限，防止极端尺寸或重试时整数溢出。 */
+    const val MAX_IN_SAMPLE_SIZE: Int = 1024
+
+    /** 默认 OOM 安全升级重试最大尝试次数（含首次尝试）。 */
+    const val DEFAULT_OOM_RETRY_ATTEMPTS: Int = 4
+
+    /** 校验 `inJustDecodeBounds = true` 探测到的像素尺寸是否有效。 */
+    fun isValidDecodedBounds(widthPx: Int, heightPx: Int): Boolean {
+        return widthPx > 0 && heightPx > 0
+    }
+
+    /**
+     * 校验文件头魔数是否属于 Android 支持的合法图片容器格式（JPEG / PNG / WebP / GIF / BMP / HEIF·AVIF / TIFF·DNG），
+     * 在调用原生解码器前快速拦截纯文本、HTML 或随机字节伪装 `.jpg` 的非图片文件。
+     */
+    fun hasRecognizedImageSignature(header: ByteArray, length: Int = header.size): Boolean {
+        val len = length.coerceAtMost(header.size)
+        if (len < 3) return false
+        fun b(index: Int): Int = header[index].toInt() and 0xFF
+
+        // JPEG: FF D8 FF
+        if (b(0) == 0xFF && b(1) == 0xD8 && b(2) == 0xFF) return true
+        // PNG: 89 50 4E 47 0D 0A 1A 0A
+        if (len >= 8 &&
+            b(0) == 0x89 && b(1) == 0x50 && b(2) == 0x4E && b(3) == 0x47 &&
+            b(4) == 0x0D && b(5) == 0x0A && b(6) == 0x1A && b(7) == 0x0A
+        ) return true
+        // WebP: RIFF....WEBP
+        if (len >= 12 &&
+            b(0) == 0x52 && b(1) == 0x49 && b(2) == 0x46 && b(3) == 0x46 &&
+            b(8) == 0x57 && b(9) == 0x45 && b(10) == 0x42 && b(11) == 0x50
+        ) return true
+        // GIF: GIF87a / GIF89a
+        if (len >= 6 &&
+            b(0) == 0x47 && b(1) == 0x49 && b(2) == 0x46 && b(3) == 0x38 &&
+            (b(4) == 0x37 || b(4) == 0x39) && b(5) == 0x61
+        ) return true
+        // BMP: BM
+        if (b(0) == 0x42 && b(1) == 0x4D) return true
+        // HEIF / HEIC / AVIF (ISO Base Media File Format): ....ftyp
+        if (len >= 12 &&
+            b(4) == 0x66 && b(5) == 0x74 && b(6) == 0x79 && b(7) == 0x70
+        ) return true
+        // TIFF / DNG: II*\0 or MM\0*
+        if (len >= 4 &&
+            ((b(0) == 0x49 && b(1) == 0x49 && b(2) == 0x2A && b(3) == 0x00) ||
+                (b(0) == 0x4D && b(1) == 0x4D && b(2) == 0x00 && b(3) == 0x2A))
+        ) return true
+        return false
+    }
+
+    /**
+     * 按安全长边上限计算 2 的幂次 `inSampleSize`：
+     * - 原始宽高非法（`<= 0`）时安全返回 `1`；
+     * - `maxLongEdgePx <= 0` 时回退至 [DEFAULT_MAX_DECODE_LONG_EDGE_PX]；
+     * - 使用 `Long` 乘法规避极端像素值溢出，保证返回值恒为 `[1, MAX_IN_SAMPLE_SIZE]` 内的 2 的幂次。
+     */
+    fun calculateSafeInSampleSize(
+        rawWidth: Int,
+        rawHeight: Int,
+        maxLongEdgePx: Int = DEFAULT_MAX_DECODE_LONG_EDGE_PX,
+    ): Int {
+        if (!isValidDecodedBounds(rawWidth, rawHeight)) return 1
+        val safeMaxEdge = if (maxLongEdgePx > 0) maxLongEdgePx else DEFAULT_MAX_DECODE_LONG_EDGE_PX
+        val longEdge = max(rawWidth, rawHeight).toLong()
+        var sampleSize = 1
+        while (sampleSize < MAX_IN_SAMPLE_SIZE && longEdge > safeMaxEdge.toLong() * sampleSize.toLong()) {
+            sampleSize *= 2
+        }
+        return sampleSize
+    }
+
+    /**
+     * 将任意初始采样率规范化为 `[1, MAX_IN_SAMPLE_SIZE]` 内的 2 的幂次（向下/向上取最近合法值）。
+     */
+    fun normalizePowerOfTwoSampleSize(sampleSize: Int): Int {
+        if (sampleSize <= 1) return 1
+        if (sampleSize >= MAX_IN_SAMPLE_SIZE) return MAX_IN_SAMPLE_SIZE
+        var power = 1
+        while (power < sampleSize && power < MAX_IN_SAMPLE_SIZE) {
+            power *= 2
+        }
+        return power
+    }
+
+    /**
+     * OOM 自动升级降采样重试执行器：
+     * - 捕获 `OutOfMemoryError` 时将 `inSampleSize` 翻倍（上限 [MAX_IN_SAMPLE_SIZE]）并重试；
+     * - 若 `decodeAttempt` 返回 `null`（如文件损坏/格式无效）或成功返回非空结果，立即返回不重试；
+     * - 重试次数耗尽仍 OOM 时安全返回 `null`。
+     */
+    inline fun <T> decodeWithOomRetry(
+        initialSampleSize: Int,
+        maxAttempts: Int = DEFAULT_OOM_RETRY_ATTEMPTS,
+        decodeAttempt: (sampleSize: Int) -> T?,
+    ): T? {
+        var sampleSize = normalizePowerOfTwoSampleSize(initialSampleSize)
+        val attempts = maxAttempts.coerceAtLeast(1)
+        for (attempt in 0 until attempts) {
+            try {
+                return decodeAttempt(sampleSize)
+            } catch (_: OutOfMemoryError) {
+                if (attempt == attempts - 1 || sampleSize >= MAX_IN_SAMPLE_SIZE) {
+                    return null
+                }
+                sampleSize = (sampleSize * 2).coerceAtMost(MAX_IN_SAMPLE_SIZE)
+            }
+        }
+        return null
     }
 }
 
@@ -530,7 +656,10 @@ object PhotoStorage {
                         output.flush()
                     }
                 }
-                if (cachedCopy.length() <= 0L) return@runSuspendCatching null
+                if (cachedCopy.length() <= 0L) {
+                    runCatching { if (cachedCopy.exists()) cachedCopy.delete() }
+                    return@runSuspendCatching null
+                }
                 cachedCopy
             }
 
@@ -596,15 +725,89 @@ object PhotoStorage {
     }
 
     fun copyFromUri(context: Context, uri: Uri): File? {
-        return runCatching {
-            val target = File(photosDir(context), "pick_${UUID.randomUUID()}.jpg")
-            context.contentResolver.openInputStream(uri)?.use { input ->
+        val target = File(photosDir(context), "pick_${UUID.randomUUID()}.jpg")
+        return copyStreamToFile(target) {
+            context.contentResolver.openInputStream(uri)
+        }
+    }
+
+    /**
+     * 将输入流安全拷贝至目标文件；若流打开返回 `null`、写入异常或落盘后 `target.length() <= 0L`，
+     * 务必执行 `target.delete()` 清理残留空文件/半成品并返回 `null`。
+     */
+    internal fun copyStreamToFile(
+        target: File,
+        openInputStream: () -> InputStream?,
+    ): File? {
+        return try {
+            val copied = openInputStream()?.use { input ->
                 target.outputStream().use { output ->
                     input.copyTo(output)
+                    output.flush()
                 }
-            } ?: return null
-            if (target.length() > 0L) target else null
+                true
+            } ?: false
+            if (copied && target.exists() && target.length() > 0L) {
+                target
+            } else {
+                runCatching { if (target.exists()) target.delete() }
+                null
+            }
+        } catch (_: Throwable) {
+            runCatching { if (target.exists()) target.delete() }
+            null
+        }
+    }
+
+    /**
+     * 零像素分配校验文件是否为有效可解码图片，并返回原始未旋转像素边界；
+     * 文件不存在、0 字节、损坏或非图片伪扩展名文件一律返回 `null`。
+     */
+    internal fun probeImageBounds(file: File): PhotoNaturalDimensions? {
+        if (!file.exists() || !file.isFile || file.length() <= 0L) return null
+        return runCatching {
+            val header = ByteArray(16)
+            val bytesRead = file.inputStream().use { input -> input.read(header) }
+            if (bytesRead <= 0 || !SafeBitmapDecodeSpec.hasRecognizedImageSignature(header, bytesRead)) {
+                return@runCatching null
+            }
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+            if (!SafeBitmapDecodeSpec.isValidDecodedBounds(opts.outWidth, opts.outHeight)) {
+                return@runCatching null
+            }
+            PhotoNaturalDimensions(widthPx = opts.outWidth, heightPx = opts.outHeight)
         }.getOrNull()
+    }
+
+    /**
+     * 高像素安全降采样位图解码：
+     * - 先以 `inJustDecodeBounds = true` 验证文件确为有效图片并读取原始宽高；
+     * - 按 [maxLongEdgePx] 计算 2 的幂次 `inSampleSize`；
+     * - 若解码仍遇 `OutOfMemoryError`，自动按 `inSampleSize * 2` 安全升级重试。
+     */
+    internal fun decodeBitmapSafely(
+        file: File,
+        bounds: PhotoNaturalDimensions? = null,
+        maxLongEdgePx: Int = SafeBitmapDecodeSpec.DEFAULT_MAX_DECODE_LONG_EDGE_PX,
+    ): Bitmap? {
+        val resolvedBounds = bounds?.takeIf { it.isValid } ?: probeImageBounds(file) ?: return null
+        val initialSampleSize = SafeBitmapDecodeSpec.calculateSafeInSampleSize(
+            rawWidth = resolvedBounds.widthPx,
+            rawHeight = resolvedBounds.heightPx,
+            maxLongEdgePx = maxLongEdgePx,
+        )
+        return SafeBitmapDecodeSpec.decodeWithOomRetry(
+            initialSampleSize = initialSampleSize,
+        ) { sampleSize ->
+            BitmapFactory.decodeFile(
+                file.absolutePath,
+                BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                },
+            )
+        }
     }
 
     /**
@@ -625,10 +828,13 @@ object PhotoStorage {
                 val file = copyFromUri(context, uri) ?: return@runSuspendCatching null
                 copiedFile = file
                 coroutineContext.ensureActive()
-                normalizeImportedPhotoOrientationAndExif(
+                val normalized = normalizeImportedPhotoOrientationAndExif(
                     file = file,
                     fallbackTimestampMillis = fallbackTimestampMillis,
                 )
+                if (!normalized) {
+                    return@runSuspendCatching null
+                }
                 coroutineContext.ensureActive()
                 if (!PhotoPersistenceContract.isValidLocalImageFile(file.absolutePath)) {
                     return@runSuspendCatching null
@@ -657,14 +863,16 @@ object PhotoStorage {
 
     /**
      * 安全规范化从本地相册导入的照片方向与 EXIF 元数据：
-     * - 若源图带有非正常 EXIF 旋转/翻转角，则旋正烘焙像素后原子覆盖，无损保留摄影/机身/GPS EXIF 并写回 `ORIENTATION_NORMAL`；
-     * - 若源图本身已为正向，则零重编码直通，完整保留原始画质并极速入框显影。
+     * - 先以 `inJustDecodeBounds = true` 严格校验文件确为有效图片，拒绝损坏/非图片伪扩展名文件；
+     * - 若源图带有非正常 EXIF 旋转/翻转角，则经高像素安全降采样与 OOM 自动重试解码后旋正烘焙像素并原子覆盖，
+     *   无损保留摄影/机身/GPS EXIF 并写回 `ORIENTATION_NORMAL`；
+     * - 若源图本身已为正向有效图片，则零重编码直通，完整保留原始画质并极速入框显影。
      */
     fun normalizeImportedPhotoOrientationAndExif(
         file: File,
         fallbackTimestampMillis: Long = System.currentTimeMillis(),
     ): Boolean {
-        if (!file.exists() || file.length() <= 0L) return false
+        val bounds = probeImageBounds(file) ?: return false
         return runCatching {
             val originalExif = runCatching { ExifInterface(file.absolutePath) }.getOrNull()
             val orientation = originalExif?.getAttributeInt(
@@ -677,9 +885,9 @@ object PhotoStorage {
             if (!needsRotationFix) return true
 
             val preservedAttributes = readPreservedExifAttributes(file)
-            val decoded = BitmapFactory.decodeFile(
-                file.absolutePath,
-                BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 },
+            val decoded = decodeBitmapSafely(
+                file = file,
+                bounds = bounds,
             ) ?: return false
 
             val upright = try {
@@ -693,31 +901,36 @@ object PhotoStorage {
             }
 
             val tempFile = File(file.parentFile ?: file.absoluteFile.parentFile, "${file.name}.orient.tmp")
-            val compressed = try {
-                tempFile.outputStream().use { out ->
-                    upright.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            try {
+                val compressed = try {
+                    tempFile.outputStream().use { out ->
+                        upright.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    }
+                } finally {
+                    if (!upright.isRecycled) upright.recycle()
                 }
+
+                if (!compressed || !tempFile.exists() || tempFile.length() <= 0L) {
+                    return false
+                }
+
+                writeExifAttributes(
+                    targetFile = tempFile,
+                    attributes = normalizePreservedExifAttributes(
+                        sourceAttributes = preservedAttributes,
+                        fallbackTimestampMillis = fallbackTimestampMillis,
+                    ),
+                )
+                if (!tempFile.renameTo(file)) {
+                    tempFile.copyTo(file, overwrite = true)
+                    runCatching { tempFile.delete() }
+                }
+                file.exists() && file.length() > 0L
             } finally {
-                if (!upright.isRecycled) upright.recycle()
+                if (tempFile.exists()) {
+                    runCatching { tempFile.delete() }
+                }
             }
-
-            if (!compressed || !tempFile.exists() || tempFile.length() <= 0L) {
-                runCatching { tempFile.delete() }
-                return false
-            }
-
-            writeExifAttributes(
-                targetFile = tempFile,
-                attributes = normalizePreservedExifAttributes(
-                    sourceAttributes = preservedAttributes,
-                    fallbackTimestampMillis = fallbackTimestampMillis,
-                ),
-            )
-            if (!tempFile.renameTo(file)) {
-                tempFile.copyTo(file, overwrite = true)
-                runCatching { tempFile.delete() }
-            }
-            file.exists() && file.length() > 0L
         }.getOrDefault(false)
     }
 
@@ -953,7 +1166,7 @@ object PhotoStorage {
         targetAspectRatio: Float,
         filmStyle: FilmStyle? = null,
     ): Boolean {
-        if (!file.exists() || file.length() <= 0L) return false
+        val bounds = probeImageBounds(file) ?: return false
         val safeRatio = targetAspectRatio.coerceAtLeast(0.01f)
         val filmProfile = filmStyle?.let { FilmColorScienceContract.profileFor(it) }
         val needsFilmGrade = filmProfile != null && !filmProfile.isOriginalBypass
@@ -963,11 +1176,30 @@ object PhotoStorage {
                 ExifInterface.TAG_ORIENTATION,
                 ExifInterface.ORIENTATION_NORMAL,
             ) ?: ExifInterface.ORIENTATION_NORMAL
-            val preservedAttributes = readPreservedExifAttributes(file)
+            val needsRotationFix = MediaStoreExifAndMigrationIntegrityContract
+                .resolveExifOrientationTransform(orientation)
+                .needsTransform
+            val (probedUprightW, probedUprightH) = MuseumFrameAspectContract.applyExifOrientationDimensions(
+                widthPx = bounds.widthPx,
+                heightPx = bounds.heightPx,
+                exifOrientation = orientation,
+            )
+            val probedRatio = probedUprightW.toFloat() / probedUprightH.coerceAtLeast(1).toFloat()
+            val needsCropByBounds = abs(probedRatio - safeRatio) > 0.002f
+            if (!needsCropByBounds && !needsRotationFix && !needsFilmGrade) {
+                if (probedUprightW > 0 && probedUprightH > 0) {
+                    putCachedPhotoDimensions(
+                        photoPath = file.absolutePath,
+                        dimensions = PhotoNaturalDimensions(widthPx = probedUprightW, heightPx = probedUprightH),
+                    )
+                }
+                return true
+            }
 
-            val decoded = BitmapFactory.decodeFile(
-                file.absolutePath,
-                BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 },
+            val preservedAttributes = readPreservedExifAttributes(file)
+            val decoded = decodeBitmapSafely(
+                file = file,
+                bounds = bounds,
             ) ?: return false
 
             val upright = try {
@@ -982,9 +1214,6 @@ object PhotoStorage {
 
             val currentRatio = upright.width.toFloat() / upright.height.coerceAtLeast(1).toFloat()
             val needsCrop = abs(currentRatio - safeRatio) > 0.002f
-            val needsRotationFix = MediaStoreExifAndMigrationIntegrityContract
-                .resolveExifOrientationTransform(orientation)
-                .needsTransform
 
             if (!needsCrop && !needsRotationFix && !needsFilmGrade) {
                 if (!upright.isRecycled) upright.recycle()
@@ -1031,36 +1260,41 @@ object PhotoStorage {
             val finalWidthPx = finalBitmap.width
             val finalHeightPx = finalBitmap.height
             val tempFile = File(file.parentFile ?: file.absoluteFile.parentFile, "${file.name}.crop.tmp")
-            val compressed = try {
-                tempFile.outputStream().use { out ->
-                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            try {
+                val compressed = try {
+                    tempFile.outputStream().use { out ->
+                        finalBitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    }
+                } finally {
+                    if (!finalBitmap.isRecycled) finalBitmap.recycle()
                 }
-            } finally {
-                if (!finalBitmap.isRecycled) finalBitmap.recycle()
-            }
 
-            if (!compressed || !tempFile.exists() || tempFile.length() <= 0L) {
-                runCatching { tempFile.delete() }
-                return false
-            }
+                if (!compressed || !tempFile.exists() || tempFile.length() <= 0L) {
+                    return false
+                }
 
-            writeExifAttributes(
-                targetFile = tempFile,
-                attributes = normalizePreservedExifAttributes(preservedAttributes),
-            )
-
-            if (!tempFile.renameTo(file)) {
-                tempFile.copyTo(file, overwrite = true)
-                runCatching { tempFile.delete() }
-            }
-            val saved = file.exists() && file.length() > 0L
-            if (saved && finalWidthPx > 0 && finalHeightPx > 0) {
-                putCachedPhotoDimensions(
-                    photoPath = file.absolutePath,
-                    dimensions = PhotoNaturalDimensions(widthPx = finalWidthPx, heightPx = finalHeightPx),
+                writeExifAttributes(
+                    targetFile = tempFile,
+                    attributes = normalizePreservedExifAttributes(preservedAttributes),
                 )
+
+                if (!tempFile.renameTo(file)) {
+                    tempFile.copyTo(file, overwrite = true)
+                    runCatching { tempFile.delete() }
+                }
+                val saved = file.exists() && file.length() > 0L
+                if (saved && finalWidthPx > 0 && finalHeightPx > 0) {
+                    putCachedPhotoDimensions(
+                        photoPath = file.absolutePath,
+                        dimensions = PhotoNaturalDimensions(widthPx = finalWidthPx, heightPx = finalHeightPx),
+                    )
+                }
+                saved
+            } finally {
+                if (tempFile.exists()) {
+                    runCatching { tempFile.delete() }
+                }
             }
-            saved
         }.getOrDefault(false)
     }
 
