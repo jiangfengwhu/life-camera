@@ -1839,16 +1839,44 @@ private fun PostcardCassetteTapeDeck(
         label = "cassette_rec_led_alpha",
     )
 
-    val displayTimeMs = when {
-        isRecording || isPlaying -> elapsedMs
-        hasVoiceMemo -> totalDurationMs
-        else -> 0L
+    val timerDisplay = CassetteRecordingCountdownSpec.resolveTimerDisplay(
+        isRecording = isRecording,
+        isPlaying = isPlaying,
+        hasVoiceMemo = hasVoiceMemo,
+        elapsedMs = elapsedMs,
+        totalDurationMs = totalDurationMs,
+    )
+
+    // 60 秒录音末段 5 秒（55s..60s）每跨越 1 个整数剩余秒触发一次轻触觉 HapticCue.TICK（严格去重、绝对零音频防串音）
+    var lastCountdownTickSec by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(isRecording, timerDisplay.remainingCountdownSec) {
+        val currentSec = timerDisplay.remainingCountdownSec
+        if (!isRecording || currentSec == null) {
+            lastCountdownTickSec = null
+        } else if (
+            CassetteRecordingCountdownSpec.shouldTriggerCountdownTick(
+                isRecording = isRecording,
+                remainingCountdownSec = currentSec,
+                lastTickedRemainingSec = lastCountdownTickSec,
+            )
+        ) {
+            lastCountdownTickSec = currentSec
+            tactile?.haptic(HapticCue.TICK)
+        }
     }
-    val displayTimeText = if (!isRecording && !isPlaying && hasVoiceMemo && displayTimeMs <= 0L) {
-        "--:--"
-    } else {
-        formatTp7Time(displayTimeMs)
+
+    val handlePrimaryToggle: () -> Unit = {
+        if (hasVoiceMemo && !isRecording) {
+            onTogglePlayPause()
+        } else {
+            onToggleRecord()
+        }
     }
+    val windowContentDesc = resolveCassetteWindowContentDescription(
+        hasVoiceMemo = hasVoiceMemo,
+        isRecording = isRecording,
+        isPlaying = isPlaying,
+    )
 
     val stripShape = RoundedCornerShape(PbrAssetLayoutSpec.CASSETTE_STRIP_CORNER_DP.dp)
 
@@ -1889,13 +1917,7 @@ private fun PostcardCassetteTapeDeck(
                     isPlaying = isPlaying,
                     hasVoiceMemo = hasVoiceMemo,
                     tactile = tactile,
-                    onClick = {
-                        if (hasVoiceMemo && !isRecording) {
-                            onTogglePlayPause()
-                        } else {
-                            onToggleRecord()
-                        }
-                    },
+                    onClick = handlePrimaryToggle,
                 )
 
                 // 4dp 钻孔录/放微 LED
@@ -1938,8 +1960,22 @@ private fun PostcardCassetteTapeDeck(
                 }
             }
 
-            // === 中段：24dp 高内陷烟熏亚克力观察窗（双 16dp 旋转微卷轴 + 1.5dp 氧化铁磁带丝 + tnum 时长） ===
+            // === 中段：24dp 高内陷烟熏亚克力观察窗（双 16dp 旋转微卷轴 + 1.5dp 氧化铁磁带丝 + tnum 时长；窗内一触即录/放、外框防误翻） ===
             val windowShape = RoundedCornerShape(6.dp)
+            val triggerWindowPrimaryAction: () -> Unit = {
+                val acousticPolicy = resolveCassettePrimaryAcousticPolicy(
+                    hasVoiceMemo = hasVoiceMemo,
+                    isRecording = isRecording,
+                    isPlaying = isPlaying,
+                )
+                val latchSound = acousticPolicy.sound
+                if (latchSound != null) {
+                    tactile?.feedback(latchSound, acousticPolicy.haptic, volume = acousticPolicy.volume)
+                } else {
+                    tactile?.haptic(acousticPolicy.haptic)
+                }
+                handlePrimaryToggle()
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -1955,7 +1991,23 @@ private fun PostcardCassetteTapeDeck(
                             ),
                         ),
                         shape = windowShape,
-                    ),
+                    )
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = windowContentDesc
+                        role = Role.Button
+                        selected = isRecording || isPlaying
+                    }
+                    .pointerInput(hasVoiceMemo, isRecording, isPlaying, tactile) {
+                        detectTapGestures(
+                            onTap = { tapOffset ->
+                                val inWindowBounds = tapOffset.x in 0f..size.width.toFloat() &&
+                                    tapOffset.y in 0f..size.height.toFloat()
+                                if (inWindowBounds) {
+                                    triggerWindowPrimaryAction()
+                                }
+                            },
+                        )
+                    },
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -2036,10 +2088,10 @@ private fun PostcardCassetteTapeDeck(
                         )
                     }
 
-                    // 右侧等宽 tnum 时长读数
+                    // 右侧等宽 tnum 时长读数（录音末段 5 秒无缝切换为暖朱红 -00:05 → -00:01 余量倒计）
                     Text(
-                        text = displayTimeText,
-                        color = if (isRecording) Color(0xFFF28572) else Color(0xFFE6DCCE),
+                        text = timerDisplay.text,
+                        color = Color(timerDisplay.textColorArgb),
                         fontSize = 10.sp,
                         fontFamily = LifeFonts.TechMono,
                         fontWeight = FontWeight.Medium,
@@ -2048,6 +2100,7 @@ private fun PostcardCassetteTapeDeck(
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
                         maxLines = 1,
+                        softWrap = false,
                     )
                 }
 
@@ -2562,6 +2615,122 @@ internal object CassettePrimaryKeyRecessShadowSpec {
         return (RECESS_SHADOW_MAX_ALPHA * pressFraction.coerceIn(0f, 1f))
             .coerceIn(0f, RECESS_SHADOW_MAX_ALPHA)
     }
+}
+
+/**
+ * 46dp 极简磁带观察窗右侧时间码渲染快照（纯 Kotlin 不可变数据）：
+ * - [text]：等宽 `tnum` 时间码字符串（常规 `MM:SS`、已录未知时长 `--:--`、录音末段 5 秒倒计 `-00:05`..`-00:01`）；
+ * - [isCountdownWarning]：是否处于 60 秒录音末段 5 秒（`55_000L..60_000L`）硬件余量倒计预警态；
+ * - [remainingCountdownSec]：倒计预警态剩余整秒（`5..1`），非倒计态为 `null`；
+ * - [textColorArgb]：时间码显示色（空闲/播放 `#E6DCCE`、常规录音 `#F28572`、末段倒计暖朱红 `#E0523A`）。
+ */
+internal data class CassetteTimerDisplayState(
+    val text: String,
+    val isCountdownWarning: Boolean,
+    val remainingCountdownSec: Int?,
+    val textColorArgb: Long,
+)
+
+/**
+ * Round 69 60 秒录音末段 5 秒（`55_000L..60_000L`）硬件余量倒计与每秒轻 `HapticCue.TICK` 纯 Kotlin 契约（零 Android/Compose 依赖）：
+ * - 录音进行中且 `elapsedMs >= 55_000L` 时无缝切换为 `-00:05` → `-00:01` 与暖朱红 `#E0523A`，与左壁暖红 LED 呼应；
+ * - 录音 `< 55_000L` 及播放/空闲态 100% 保持既有 `MM:SS` / `--:--` 与配色不变；
+ * - [shouldTriggerCountdownTick] 严格按整数剩余秒（5→4→3→2→1）去重，确保每秒仅触发一次纯触觉 `HapticCue.TICK` 且绝对零音频。
+ */
+internal object CassetteRecordingCountdownSpec {
+    const val MAX_RECORDING_DURATION_MS: Long = 60_000L
+    const val COUNTDOWN_THRESHOLD_MS: Long = 55_000L
+    const val COUNTDOWN_WINDOW_SECONDS: Int = 5
+
+    const val NORMAL_IDLE_TEXT_ARGB: Long = 0xFFE6DCCEL
+    const val NORMAL_RECORDING_TEXT_ARGB: Long = 0xFFF28572L
+    const val COUNTDOWN_WARNING_TEXT_ARGB: Long = 0xFFE0523AL
+
+    fun resolveTimerDisplay(
+        isRecording: Boolean,
+        isPlaying: Boolean,
+        hasVoiceMemo: Boolean,
+        elapsedMs: Long,
+        totalDurationMs: Long,
+    ): CassetteTimerDisplayState {
+        if (isRecording) {
+            val safeElapsed = elapsedMs.coerceAtLeast(0L)
+            if (safeElapsed >= COUNTDOWN_THRESHOLD_MS) {
+                val clampedMs = safeElapsed.coerceAtMost(MAX_RECORDING_DURATION_MS)
+                val remainingSec = (((MAX_RECORDING_DURATION_MS - clampedMs + 999L) / 1000L).toInt())
+                    .coerceIn(1, COUNTDOWN_WINDOW_SECONDS)
+                return CassetteTimerDisplayState(
+                    text = "-00:%02d".format(Locale.US, remainingSec),
+                    isCountdownWarning = true,
+                    remainingCountdownSec = remainingSec,
+                    textColorArgb = COUNTDOWN_WARNING_TEXT_ARGB,
+                )
+            }
+            return CassetteTimerDisplayState(
+                text = formatTp7Time(safeElapsed),
+                isCountdownWarning = false,
+                remainingCountdownSec = null,
+                textColorArgb = NORMAL_RECORDING_TEXT_ARGB,
+            )
+        }
+        val displayTimeMs = when {
+            isPlaying -> elapsedMs
+            hasVoiceMemo -> totalDurationMs
+            else -> 0L
+        }
+        val displayText = if (!isPlaying && hasVoiceMemo && displayTimeMs <= 0L) {
+            "--:--"
+        } else {
+            formatTp7Time(displayTimeMs)
+        }
+        return CassetteTimerDisplayState(
+            text = displayText,
+            isCountdownWarning = false,
+            remainingCountdownSec = null,
+            textColorArgb = NORMAL_IDLE_TEXT_ARGB,
+        )
+    }
+
+    fun shouldTriggerCountdownTick(
+        isRecording: Boolean,
+        remainingCountdownSec: Int?,
+        lastTickedRemainingSec: Int?,
+    ): Boolean {
+        if (!isRecording || remainingCountdownSec == null) return false
+        if (remainingCountdownSec !in 1..COUNTDOWN_WINDOW_SECONDS) return false
+        return remainingCountdownSec != lastTickedRemainingSec
+    }
+}
+
+/**
+ * 格式化 46dp 极简磁带观察窗时间码的纯 Kotlin 便捷入口（委托至 [CassetteRecordingCountdownSpec.resolveTimerDisplay]）。
+ */
+internal fun formatCassetteTimerDisplay(
+    isRecording: Boolean,
+    isPlaying: Boolean,
+    hasVoiceMemo: Boolean,
+    elapsedMs: Long,
+    totalDurationMs: Long = 0L,
+): CassetteTimerDisplayState = CassetteRecordingCountdownSpec.resolveTimerDisplay(
+    isRecording = isRecording,
+    isPlaying = isPlaying,
+    hasVoiceMemo = hasVoiceMemo,
+    elapsedMs = elapsedMs,
+    totalDurationMs = totalDurationMs,
+)
+
+/**
+ * 解析 46dp 极简磁带烟熏亚克力观察窗四态无障碍语义文案。
+ */
+internal fun resolveCassetteWindowContentDescription(
+    hasVoiceMemo: Boolean,
+    isRecording: Boolean,
+    isPlaying: Boolean,
+): String = when {
+    isRecording -> "轻点观察窗停止录音"
+    isPlaying -> "轻点观察窗暂停播放"
+    hasVoiceMemo -> "轻点观察窗播放语音"
+    else -> "轻点观察窗录制语音"
 }
 
 private fun readCassetteSystemAnimatorDurationScale(context: Context): Float {
