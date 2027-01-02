@@ -1,9 +1,12 @@
 package com.lifecamera.app.ui.museum
 
+import android.content.Context
+import android.provider.Settings
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -27,6 +30,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,12 +40,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -52,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.lifecamera.app.R
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.TactileEngine
+import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
 
 /**
  * 与离线 3D PBR 烘焙脚本 `scripts/generate_pbr_ui_assets.py` 严格 1:1 同步的归一化 UV 坐标与资源映射。
@@ -162,6 +170,42 @@ fun PbrStudioDeskBackground(
     )
 }
 
+/** 仅用于单测观测组合与绘制/变换帧读值的零开销内部探针；生产环境恒为 null。 */
+internal var pbrControlsComposeProbe: ((String) -> Unit)? = null
+internal var pbrControlsTintColorProbe: ((Color) -> Unit)? = null
+internal var pbrControlsTransformProbe: ((String, Float) -> Unit)? = null
+
+private fun readPbrControlsSystemAnimatorDurationScale(context: Context): Float =
+    runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
+        )
+    }.getOrDefault(ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE)
+
+/**
+ * 统一解析全站 PBR 硬件控件库的减弱动效策略：
+ * - 显式传入 [isReducedMotionOverride] 时优先采用覆写值；
+ * - 否则融合 `tactile?.reducedMotionEnabled == true` 与系统 `Settings.Global.ANIMATOR_DURATION_SCALE`
+ *   经 [ReducedMotionAdaptationSpec.resolveMotionPolicy] 解析结果，无权限/异常时安全回退 `1f`。
+ */
+@Composable
+fun rememberPbrControlsReducedMotion(
+    tactile: TactileEngine? = null,
+    isReducedMotionOverride: Boolean? = null,
+): Boolean {
+    if (isReducedMotionOverride != null) return isReducedMotionOverride
+    if (tactile?.reducedMotionEnabled == true) return true
+    val context = LocalContext.current
+    val policy = remember(context) {
+        ReducedMotionAdaptationSpec.resolveMotionPolicy(
+            readPbrControlsSystemAnimatorDurationScale(context),
+        )
+    }
+    return policy.isReducedMotion
+}
+
 /**
  * Popsa 暖珍珠摄影棚画廊背景（#F9F7F3 -> #EFECE6，离线 3D PBR 烘焙资产，支持布面主题平滑过渡）。
  */
@@ -169,26 +213,38 @@ fun PbrStudioDeskBackground(
 fun PbrPopsaGalleryBackground(
     modifier: Modifier = Modifier,
     tintOverlay: Color = Color.Transparent,
+    isReducedMotion: Boolean? = null,
 ) {
-    val animatedTint by animateColorAsState(
+    val composeProbe = pbrControlsComposeProbe
+    if (composeProbe != null) {
+        SideEffect { composeProbe("popsaGalleryBg") }
+    }
+    val resolvedReducedMotion = rememberPbrControlsReducedMotion(
+        isReducedMotionOverride = isReducedMotion,
+    )
+    val animatedTintState: State<Color> = animateColorAsState(
         targetValue = tintOverlay,
-        animationSpec = tween(durationMillis = 320),
+        animationSpec = if (resolvedReducedMotion) snap() else tween(durationMillis = 320),
         label = "popsaGalleryBgTint",
     )
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithContent {
+                drawContent()
+                val tint = animatedTintState.value
+                pbrControlsTintColorProbe?.invoke(tint)
+                if (tint.alpha > 0.001f) {
+                    drawRect(color = tint)
+                }
+            },
+    ) {
         Image(
             painter = painterResource(id = R.drawable.pbr_popsa_gallery_bg),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
-        if (animatedTint.alpha > 0.001f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(animatedTint),
-            )
-        }
     }
 }
 
@@ -232,17 +288,25 @@ fun PopsaFloatingCircleButton(
     @DrawableRes backgroundRes: Int,
     size: Dp,
     modifier: Modifier = Modifier,
+    isReducedMotion: Boolean? = null,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
+    val resolvedReducedMotion = rememberPbrControlsReducedMotion(
+        isReducedMotionOverride = isReducedMotion,
+    )
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScaleState = animateFloatAsState(
         targetValue = if (isPressed) 0.92f else 1f,
-        animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = Spring.StiffnessHigh,
-        ),
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.78f,
+                stiffness = Spring.StiffnessHigh,
+            )
+        },
         label = "popsaCircleBtnScale",
     )
 
@@ -300,17 +364,25 @@ fun PbrCircleActionButton(
     size: Dp = 44.dp,
     isActive: Boolean = false,
     enabled: Boolean = true,
+    isReducedMotion: Boolean? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val resolvedReducedMotion = rememberPbrControlsReducedMotion(
+        isReducedMotionOverride = isReducedMotion,
+    )
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressedOrActive = isPressed || isActive
     val pressScaleState = animateFloatAsState(
         targetValue = if (isPressed) 0.94f else 1f,
-        animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = Spring.StiffnessHigh,
-        ),
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.78f,
+                stiffness = Spring.StiffnessHigh,
+            )
+        },
         label = "pbrCirclePressScale",
     )
 
@@ -369,17 +441,25 @@ fun PbrPillActionButton(
     isActive: Boolean = false,
     enabled: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp),
+    isReducedMotion: Boolean? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val resolvedReducedMotion = rememberPbrControlsReducedMotion(
+        isReducedMotionOverride = isReducedMotion,
+    )
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressedOrActive = isPressed || isActive
     val pressScaleState = animateFloatAsState(
         targetValue = if (isPressed) 0.965f else 1f,
-        animationSpec = spring(
-            dampingRatio = 0.80f,
-            stiffness = Spring.StiffnessHigh,
-        ),
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.80f,
+                stiffness = Spring.StiffnessHigh,
+            )
+        },
         label = "pbrPillPressScale",
     )
 
@@ -436,7 +516,11 @@ fun PbrMaterialSwatchButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 44.dp,
+    isReducedMotion: Boolean? = null,
 ) {
+    val resolvedReducedMotion = rememberPbrControlsReducedMotion(
+        isReducedMotionOverride = isReducedMotion,
+    )
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scaleState = animateFloatAsState(
@@ -445,10 +529,14 @@ fun PbrMaterialSwatchButton(
             selected -> 1.07f
             else -> 0.95f
         },
-        animationSpec = spring(
-            dampingRatio = 0.76f,
-            stiffness = Spring.StiffnessMedium,
-        ),
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.76f,
+                stiffness = Spring.StiffnessMedium,
+            )
+        },
         label = "pbrSwatchScale",
     )
 
@@ -458,6 +546,7 @@ fun PbrMaterialSwatchButton(
             .size(size)
             .graphicsLayer {
                 val scale = scaleState.value
+                pbrControlsTransformProbe?.invoke("swatch_${theme.name}", scale)
                 scaleX = scale
                 scaleY = scale
                 alpha = if (selected) 1f else 0.78f
@@ -635,8 +724,13 @@ fun PbrHardwarePillButton(
     capOverlayContent: (@Composable BoxScope.() -> Unit)? = null,
     extraScaleProvider: () -> Float = { 1f },
     pressLabel: String = "pbrHardwarePillPress",
+    isReducedMotion: Boolean? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val resolvedReducedMotion = rememberPbrControlsReducedMotion(
+        tactile = tactile,
+        isReducedMotionOverride = isReducedMotion,
+    )
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     var wasPressed by remember { mutableStateOf(false) }
@@ -648,7 +742,11 @@ fun PbrHardwarePillButton(
     }
     val pressProgressState = animateFloatAsState(
         targetValue = if (isPressed && enabled) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.72f, stiffness = 560f)
+        },
         label = pressLabel,
     )
 
@@ -688,6 +786,7 @@ fun PbrHardwarePillButton(
                 .matchParentSize()
                 .graphicsLayer {
                     val p = pressProgressState.value
+                    pbrControlsTransformProbe?.invoke(pressLabel, p)
                     translationY = p * 1.8.dp.toPx()
                     val s = 1f - 0.015f * p
                     scaleX = s
@@ -740,8 +839,13 @@ fun PbrHardwareRoundButton(
     enabled: Boolean = true,
     tactile: TactileEngine? = null,
     pressLabel: String = "pbrHardwareRoundPress",
+    isReducedMotion: Boolean? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val resolvedReducedMotion = rememberPbrControlsReducedMotion(
+        tactile = tactile,
+        isReducedMotionOverride = isReducedMotion,
+    )
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     var wasPressed by remember { mutableStateOf(false) }
@@ -753,7 +857,11 @@ fun PbrHardwareRoundButton(
     }
     val pressProgressState = animateFloatAsState(
         targetValue = if (isPressed && enabled) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.70f, stiffness = 560f)
+        },
         label = pressLabel,
     )
 
@@ -789,6 +897,7 @@ fun PbrHardwareRoundButton(
                 .fillMaxSize()
                 .graphicsLayer {
                     val p = pressProgressState.value
+                    pbrControlsTransformProbe?.invoke(pressLabel, p)
                     translationY = p * 1.8.dp.toPx()
                     val s = 1f - 0.015f * p
                     scaleX = s
