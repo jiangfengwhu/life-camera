@@ -3965,8 +3965,8 @@ def bake_round36_postcard_back_assets() -> List[Tuple[str, Image.Image]]:
         # 4) 顶面精雕图标（idle: 精雕细钢笔尖；active: 精雕对勾）+ 微钻孔 LED
         icon_layer = Image.new("RGBA", (kw, kh), (0, 0, 0, 0))
         d = ImageDraw.Draw(icon_layer)
-        engrave_dark = (52, 42, 33, 235) if not active else (44, 34, 26, 242)
-        engrave_hi = (255, 250, 242, 130)
+        engrave_dark = (52, 42, 33, 235) if not active else (28, 21, 15, 252)
+        engrave_hi = (255, 250, 242, 130) if not active else (255, 251, 244, 175)
 
         if not active:
             # 精雕细钢笔尖（斜 45° 朝左下，带笔尖开缝与气孔）
@@ -3997,38 +3997,44 @@ def bake_round36_postcard_back_assets() -> List[Tuple[str, Image.Image]]:
                 fill=engrave_dark,
             )
         else:
-            # 精雕对勾 ✓
-            ck_cx, ck_cy = kcx, kcy - 2.0 * SS
-            s = cap_r * 0.42
+            # 精雕对勾 ✓（Round 38 微提阴刻线宽与对比度，在暖棉纸底上一眼可辨）
+            ck_cx, ck_cy = kcx, kcy - 2.2 * SS
+            s = cap_r * 0.44
             ck_pts = [
                 (ck_cx - s * 0.58, ck_cy + s * 0.02),
                 (ck_cx - s * 0.12, ck_cy + s * 0.48),
                 (ck_cx + s * 0.66, ck_cy - s * 0.44),
             ]
-            hi_pts = [(px + 1.0 * SS, py + 1.2 * SS) for (px, py) in ck_pts]
-            d.line(hi_pts, fill=engrave_hi, width=max(3, int(round(2.6 * SS))), joint="curve")
-            d.line(ck_pts, fill=engrave_dark, width=max(3, int(round(2.6 * SS))), joint="curve")
+            hi_pts = [(px + 1.0 * SS, py + 1.3 * SS) for (px, py) in ck_pts]
+            d.line(hi_pts, fill=engrave_hi, width=max(4, int(round(3.1 * SS))), joint="curve")
+            d.line(ck_pts, fill=engrave_dark, width=max(4, int(round(3.1 * SS))), joint="curve")
 
-        # 5) 底部居中微钻孔 LED（idle 熄灭暗孔 / active 点亮暖琥珀 #C26442 + 光晕）
+        # 5) 底部居中微钻孔 LED（idle 熄灭暗孔 / active 点亮暖琥珀 #E06338 核心亮点 + 柔和暖光晕）
         led_x = kcx
         led_y = kcy + cap_r * 0.64
-        led_r = 2.6 * SS
+        led_r = (3.3 if active else 2.6) * SS
         if active:
             glow = Image.new("RGBA", (kw, kh), (0, 0, 0, 0))
             gd = ImageDraw.Draw(glow)
             gd.ellipse(
-                (led_x - led_r * 3.4, led_y - led_r * 3.4, led_x + led_r * 3.4, led_y + led_r * 3.4),
-                fill=(194, 100, 66, 155),
+                (led_x - led_r * 3.8, led_y - led_r * 3.8, led_x + led_r * 3.8, led_y + led_r * 3.8),
+                fill=(224, 99, 56, 200),
             )
-            glow = glow.filter(ImageFilter.GaussianBlur(radius=3.6 * SS))
+            glow = glow.filter(ImageFilter.GaussianBlur(radius=4.4 * SS))
             comp = Image.alpha_composite(comp, glow)
+            # 微孔暗边环增强光点边界对比
             d.ellipse(
-                (led_x - led_r * 1.15, led_y - led_r * 1.15, led_x + led_r * 1.15, led_y + led_r * 1.15),
-                fill=(194, 100, 66, 255),
+                (led_x - led_r * 1.32, led_y - led_r * 1.32, led_x + led_r * 1.32, led_y + led_r * 1.32),
+                fill=(62, 34, 22, 235),
+            )
+            # #E06338 暖琥珀/赤陶核心亮点
+            d.ellipse(
+                (led_x - led_r * 1.12, led_y - led_r * 1.12, led_x + led_r * 1.12, led_y + led_r * 1.12),
+                fill=(224, 99, 56, 255),
             )
             d.ellipse(
-                (led_x - led_r * 0.55, led_y - led_r * 0.55, led_x + led_r * 0.55, led_y + led_r * 0.55),
-                fill=(255, 206, 168, 240),
+                (led_x - led_r * 0.56, led_y - led_r * 0.56, led_x + led_r * 0.56, led_y + led_r * 0.56),
+                fill=(255, 224, 186, 252),
             )
         else:
             d.ellipse(
@@ -4597,12 +4603,23 @@ def bake_round37_hardware_buttons_and_pbr_assets() -> List[Tuple[str, Image.Imag
                 cg = lerp(244.0, 214.0, t) + row_brush * 0.95
                 cb = lerp(234.0, 198.0, t) + row_brush * 0.90
                 abs_nx = abs(nx)
-                if 0.64 <= abs_nx <= 0.86 and abs(ny) <= 0.56:
-                    knurl_env = math.sin(((abs_nx - 0.64) / 0.22) * math.pi) * math.cos((ny / 0.56) * math.pi * 0.5)
-                    knurl = math.sin(x * 0.88) * 14.0 * knurl_env
-                    cr += knurl
-                    cg += knurl * 0.96
-                    cb += knurl * 0.90
+                if 0.60 <= abs_nx <= 0.89 and abs(ny) <= 0.62:
+                    # Round 38: 拨钮左右两侧各 3 条清晰竖向机加工滚花防滑棱线（高光峰 + 暗槽谷）
+                    y_env = math.cos((ny / 0.62) * math.pi * 0.5) ** 0.7
+                    ridge_delta = 0.0
+                    for rc in (0.66, 0.75, 0.84):
+                        u = (abs_nx - rc) / 0.034
+                        if -1.0 <= u <= 1.0:
+                            # 左侧受光高光棱、右侧背光暗槽，形成一眼可辨的 CNC 滚花立体感
+                            side_u = u if nx >= 0.0 else -u
+                            groove = -math.sin(side_u * math.pi) * 38.0
+                            crest = (1.0 - abs(side_u)) * 10.0
+                            ridge_delta = (groove + crest) * y_env
+                            break
+                    if ridge_delta != 0.0:
+                        cr += ridge_delta
+                        cg += ridge_delta * 0.96
+                        cb += ridge_delta * 0.90
                 if -3.0 * SS <= d <= 0.0:
                     rim_k = math.sin(((d + 3.0 * SS) / (3.0 * SS)) * math.pi)
                     top_k = max(0.0, -ny * 0.82 - nx * 0.18 + 0.20)
@@ -4728,6 +4745,148 @@ def bake_round37_hardware_buttons_and_pbr_assets() -> List[Tuple[str, Image.Imag
     return results
 
 
+def bake_round38_wide_terracotta_bar_assets() -> List[Tuple[str, Image.Image]]:
+    """
+    Round 38 宽比例通栏暖古铜陶土 PBR 硬件长键（2× 超采样，外沿 >= 4px 严格 max_alpha == 0）：
+    1. pbr_btn_bar_terracotta_well.webp (640×112) — 宽比例通栏 CNC 精密凹槽底座，端头圆角饱满不拉扁
+    2. pbr_btn_bar_terracotta_cap.webp  (640×112) — 暖古铜陶土阳极氧化金属键帽（与 #C25B3A 呼应，带顶缘 1px 拉丝高光倒角与 2.2dp 立体裙边）
+    """
+    results: List[Tuple[str, Image.Image]] = []
+    guard = 6 * SS  # 下采样后外沿 6px 严格零 alpha，稳妥满足 >= 4px 契约
+
+    def pill_sdf(px: float, py: float, cx: float, cy: float, half_straight: float, radius: float) -> float:
+        dx = abs(px - cx) - half_straight
+        if dx < 0.0:
+            dx = 0.0
+        dy = py - cy
+        return math.hypot(dx, dy) - radius
+
+    tw, th = 640, 112
+    w, h = tw * SS, th * SS
+    cx, cy = w * 0.5, h * 0.5
+
+    # 1. pbr_btn_bar_terracotta_well.webp (640×112) — 宽比例暖深古铜 CNC 凹槽底座
+    well_r = h * 0.365
+    well_half_s = w * 0.5 - well_r - 12.0 * SS
+    wbuf = bytearray(w * h * 4)
+    idx = 0
+    for y in range(h):
+        ny = (y - cy) / well_r
+        for x in range(w):
+            d = pill_sdf(x, y, cx, cy, well_half_s, well_r)
+            if d <= 4.5 * SS:
+                if d <= 0.0:
+                    t = max(0.0, min(1.0, (ny + 1.0) * 0.5))
+                    wall = max(0.0, 1.0 + d / (10.0 * SS))
+                    ao = wall * wall * (1.0 - t * 0.52) * 32.0
+                    br = lerp(46.0, 74.0, t) - ao
+                    bg = lerp(32.0, 52.0, t) - ao * 0.92
+                    bb = lerp(26.0, 42.0, t) - ao * 0.85
+                    a = 248
+                elif d <= 2.4 * SS:
+                    bevel_k = 1.0 - abs(d / (2.4 * SS) - 0.5) * 1.6
+                    top_light = max(-1.0, min(1.0, ny))
+                    luma = 84.0 + top_light * 44.0 + bevel_k * 12.0
+                    br, bg, bb = luma + 14.0, luma + 4.0, luma - 6.0
+                    a = 242
+                else:
+                    aa = max(0.0, min(1.0, (4.5 * SS - d) / (2.1 * SS)))
+                    br, bg, bb = 44.0, 31.0, 24.0
+                    a = int(round(aa * 108.0))
+                wbuf[idx] = clamp255(br)
+                wbuf[idx + 1] = clamp255(bg)
+                wbuf[idx + 2] = clamp255(bb)
+                wbuf[idx + 3] = clamp255(a)
+            idx += 4
+    well_img = Image.frombytes("RGBA", (w, h), bytes(wbuf))
+    well_img = add_subtle_paper_grain(well_img, strength=1.3, seed=3801)
+    well_img = apply_edge_cosine_feather_mask(well_img, feather_fraction=0.04, zero_guard_px=guard)
+    results.append(("pbr_btn_bar_terracotta_well.webp", downsample(well_img, tw, th)))
+
+    # 2. pbr_btn_bar_terracotta_cap.webp (640×112) — 暖古铜陶土阳极氧化金属键帽
+    kcx = w * 0.5
+    kcy = h * 0.468
+    cap_r = h * 0.325
+    cap_half_s = w * 0.5 - cap_r - 15.0 * SS
+    skirt_shift = 4.6 * SS  # ~2.2dp 立体侧壁裙边
+
+    sh = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sh)
+    sh_bbox = (
+        kcx - cap_half_s - cap_r,
+        kcy - cap_r + skirt_shift + 2.0 * SS,
+        kcx + cap_half_s + cap_r,
+        kcy + cap_r + skirt_shift + 4.5 * SS,
+    )
+    sd.rounded_rectangle(sh_bbox, radius=int(round(cap_r)), fill=(32, 18, 12, 124))
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=4.0 * SS))
+
+    top_rgb = (206.0, 108.0, 74.0)       # 暖古铜陶土顶面受光（与 #C25B3A 自然呼应）
+    bot_rgb = (154.0, 66.0, 42.0)        # 暖古铜陶土底面深沉阳极氧化金属
+    skirt_top_rgb = (128.0, 54.0, 34.0)  # 立体侧壁受光面
+    skirt_bot_rgb = (82.0, 32.0, 20.0)   # 立体侧壁暗面
+
+    sk_buf = bytearray(w * h * 4)
+    sidx = 0
+    for y in range(h):
+        for x in range(w):
+            d = pill_sdf(x, y, kcx, kcy + skirt_shift, cap_half_s, cap_r)
+            if d <= 1.2 * SS:
+                aa = 1.0 if d <= -0.4 * SS else max(0.0, (1.2 * SS - d) / (1.6 * SS))
+                nx = max(-1.0, min(1.0, (x - kcx) / max(1.0, cap_half_s + cap_r)))
+                shade = 0.5 + 0.5 * (-nx * 0.42)
+                sk_buf[sidx] = clamp255(lerp(skirt_bot_rgb[0], skirt_top_rgb[0], shade))
+                sk_buf[sidx + 1] = clamp255(lerp(skirt_bot_rgb[1], skirt_top_rgb[1], shade))
+                sk_buf[sidx + 2] = clamp255(lerp(skirt_bot_rgb[2], skirt_top_rgb[2], shade))
+                sk_buf[sidx + 3] = clamp255(aa * 255.0)
+            sidx += 4
+    skirt = Image.frombytes("RGBA", (w, h), bytes(sk_buf))
+
+    cap_buf = bytearray(w * h * 4)
+    cidx = 0
+    for y in range(h):
+        ny = (y - kcy) / cap_r
+        row_brush = (math.sin(y * 0.95) * 0.65 + math.sin(y * 2.35 + 1.1) * 0.35) * 2.6
+        for x in range(w):
+            d = pill_sdf(x, y, kcx, kcy, cap_half_s, cap_r)
+            if d <= 1.2 * SS:
+                aa = 1.0 if d <= -0.4 * SS else max(0.0, (1.2 * SS - d) / (1.6 * SS))
+                nx = max(-1.0, min(1.0, (x - kcx) / max(1.0, cap_half_s + cap_r)))
+                dome = max(0.0, 1.0 - ny * ny * 0.60 - nx * nx * 0.08) ** 0.5
+                t = max(0.0, min(1.0, (ny + 1.0) * 0.5 - dome * 0.14 + nx * 0.06))
+                cr = lerp(top_rgb[0], bot_rgb[0], t) + row_brush
+                cg = lerp(top_rgb[1], bot_rgb[1], t) + row_brush * 0.88
+                cb = lerp(top_rgb[2], bot_rgb[2], t) + row_brush * 0.78
+                # 顶部 1px 拉丝高光倒角与底沿微暗收口
+                if -3.4 * SS <= d <= 0.0:
+                    rim_k = math.sin(((d + 3.4 * SS) / (3.4 * SS)) * math.pi)
+                    top_k = max(0.0, -ny * 0.88 - nx * 0.14 + 0.16)
+                    spec = rim_k * top_k * 64.0
+                    cr += spec
+                    cg += spec * 0.84
+                    cb += spec * 0.72
+                    bot_k = max(0.0, ny * 0.85 - 0.15)
+                    cr -= rim_k * bot_k * 18.0
+                    cg -= rim_k * bot_k * 15.0
+                    cb -= rim_k * bot_k * 12.0
+                cap_buf[cidx] = clamp255(cr)
+                cap_buf[cidx + 1] = clamp255(cg)
+                cap_buf[cidx + 2] = clamp255(cb)
+                cap_buf[cidx + 3] = clamp255(aa * 255.0)
+            cidx += 4
+    cap = Image.frombytes("RGBA", (w, h), bytes(cap_buf))
+
+    cap_out = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    cap_out = Image.alpha_composite(cap_out, sh)
+    cap_out = Image.alpha_composite(cap_out, skirt)
+    cap_out = Image.alpha_composite(cap_out, cap)
+    cap_out = add_subtle_paper_grain(cap_out, strength=1.4, seed=3802)
+    cap_out = apply_edge_cosine_feather_mask(cap_out, feather_fraction=0.04, zero_guard_px=guard)
+    results.append(("pbr_btn_bar_terracotta_cap.webp", downsample(cap_out, tw, th)))
+
+    return results
+
+
 # =============================================================================
 # 9. 可视化校验拼图生成 (/tmp/pbr_assets_preview.png)
 # =============================================================================
@@ -4782,6 +4941,7 @@ def main() -> None:
     all_assets.extend(bake_round33_postcard_and_flange_assets())
     all_assets.extend(bake_round36_postcard_back_assets())
     all_assets.extend(bake_round37_hardware_buttons_and_pbr_assets())
+    all_assets.extend(bake_round38_wide_terracotta_bar_assets())
 
     total_bytes = 0
     asset_map: dict[str, Image.Image] = {}
@@ -4836,6 +4996,8 @@ def main() -> None:
         "pbr_toggle_thumb_knurled.webp",
         "pbr_badge_brushed_plaque.webp",
         "pbr_darkroom_matte_grain.webp",
+        "pbr_btn_bar_terracotta_well.webp",
+        "pbr_btn_bar_terracotta_cap.webp",
     ]
     edge_failures: List[str] = []
     band = 4
