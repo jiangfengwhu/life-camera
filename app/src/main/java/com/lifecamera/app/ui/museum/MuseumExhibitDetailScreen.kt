@@ -28,6 +28,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -82,10 +84,12 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -95,6 +99,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -299,6 +305,63 @@ internal fun computeFlipSweepCenterFraction(rotationYDeg: Float): Float {
         deg < 165f -> 0.15f + ((deg - 105f) / 60f) * 0.70f
         else -> 0.85f
     }
+}
+
+/**
+ * 解析详情页左上角状态胶囊副标签（零新增 UI 自然唤起翻面留声）：
+ * - 背面态（`isShowingBackFace == true`）：固定 `"背面"`；
+ * - 正面态且既无故事文本也无语音留声（`!hasStory && !hasVoiceMemo`）：升级为 `"翻面留声"`；
+ * - 正面态且已写入故事或录下语音：自动恢复为克制的 `"正面"`。
+ */
+internal fun resolveDetailTopFaceLabel(
+    isShowingBackFace: Boolean,
+    hasStory: Boolean,
+    hasVoiceMemo: Boolean,
+): String {
+    if (isShowingBackFace) return "背面"
+    return if (!hasStory && !hasVoiceMemo) "翻面留声" else "正面"
+}
+
+/**
+ * 格式化晒图预览一键「复制配文」发帖文案（去 AI 味，适配小红书/朋友圈直发）：
+ * - 有地点：`「故事正文」 · 地点 #像诉`
+ * - 无地点：`「故事正文」 #像诉`
+ * - 空故事返回空串。
+ */
+internal fun formatShareCaptionForClipboard(
+    story: String?,
+    location: String?,
+): String {
+    val cleanStory = story?.trim().orEmpty()
+    if (cleanStory.isEmpty()) return ""
+    val cleanLocation = location?.trim().orEmpty()
+    return if (cleanLocation.isNotEmpty()) {
+        "「$cleanStory」 · $cleanLocation #像诉"
+    } else {
+        "「$cleanStory」 #像诉"
+    }
+}
+
+internal const val DETAIL_SWIPE_DOWN_PUT_BACK_THRESHOLD_DP: Float = 84f
+internal const val DETAIL_SWIPE_DOWN_VERTICAL_DOMINANCE_RATIO: Float = 1.4f
+
+/**
+ * 判定详情页单手下滑手势是否满足「轻滑下拉放回架上」触发条件：
+ * - 仅在允许交互态（`!isBackEditing && !isJournalEditing && !isSharePreviewOpen` 且未录音/未归位）生效；
+ * - 纵向累计下滑距离严格大于 `thresholdPx`（`84.dp`）；
+ * - 纵向主导比 `abs(totalY) > abs(totalX) * 1.4f`，不干扰横向 3D 翻面拖动手势与背面输入框滚动。
+ */
+internal fun shouldTriggerDetailSwipeDownPutBack(
+    totalX: Float,
+    totalY: Float,
+    thresholdPx: Float,
+    canDismissBySwipeDown: Boolean,
+): Boolean {
+    if (!canDismissBySwipeDown) return false
+    if (!totalX.isFinite() || !totalY.isFinite() || !thresholdPx.isFinite() || thresholdPx <= 0f) {
+        return false
+    }
+    return totalY > thresholdPx && abs(totalY) > abs(totalX) * DETAIL_SWIPE_DOWN_VERTICAL_DOMINANCE_RATIO
 }
 
 /**
@@ -1110,10 +1173,18 @@ fun MuseumExhibitDetailScreen(
             tactile.haptic(HapticCue.TICK)
         }
     }
-    val statusCapsuleText = PostcardRackContract.formatDetailStatusCapsule(
-        timestampMillis = activeRecord.timestampMillis,
-        isFlippedToBack = isShowingBackFace,
+    val topFaceLabel = resolveDetailTopFaceLabel(
+        isShowingBackFace = isShowingBackFace,
+        hasStory = storyDraft.isNotBlank(),
+        hasVoiceMemo = hasVoiceMemo,
     )
+    val statusCapsuleText = "${PostcardRackContract.formatMonthDayChinese(activeRecord.timestampMillis)} · $topFaceLabel"
+    val canDismissBySwipeDown = !isBackEditing &&
+        !isJournalEditing &&
+        !isSharePreviewOpen &&
+        cassettePhase != CassetteDeckPhase.RECORDING &&
+        !isReturningToRack
+    val swipeDownPutBackThresholdPx = with(density) { DETAIL_SWIPE_DOWN_PUT_BACK_THRESHOLD_DP.dp.toPx() }
     // 背面手写编辑态软键盘上抬隔离状态：顶层 Composable 绝不直接读取软键盘 Insets，
     // 仅由轻量隔离作用域 BackEditImeLiftObserver 在背面编辑态下驱动，并延迟至 graphicsLayer 读取（整页零重组）
     val backEditImeLiftDpState = remember(activeRecord.id) { mutableStateOf(0.dp) }
@@ -1123,7 +1194,58 @@ fun MuseumExhibitDetailScreen(
         liftDpState = backEditImeLiftDpState,
     )
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .then(
+                if (canDismissBySwipeDown) {
+                    Modifier.pointerInput(activeRecord.id, swipeDownPutBackThresholdPx, canDismissBySwipeDown) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var totalX = 0f
+                            var totalY = 0f
+                            var aborted = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    break
+                                }
+                                if (change.isConsumed) {
+                                    aborted = true
+                                    break
+                                }
+                                val delta = change.positionChange()
+                                totalX += delta.x
+                                totalY += delta.y
+                                if (abs(totalX) > viewConfiguration.touchSlop && abs(totalX) >= abs(totalY)) {
+                                    aborted = true
+                                    break
+                                }
+                                if (totalY > viewConfiguration.touchSlop &&
+                                    abs(totalY) > abs(totalX) * DETAIL_SWIPE_DOWN_VERTICAL_DOMINANCE_RATIO
+                                ) {
+                                    change.consume()
+                                }
+                            }
+                            if (!aborted &&
+                                shouldTriggerDetailSwipeDownPutBack(
+                                    totalX = totalX,
+                                    totalY = totalY,
+                                    thresholdPx = swipeDownPutBackThresholdPx,
+                                    canDismissBySwipeDown = canDismissBySwipeDown,
+                                )
+                            ) {
+                                tactile.haptic(HapticCue.TICK)
+                                triggerPutBackToRack()
+                            }
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
         val screenW = maxWidth
         val screenH = maxHeight
         val screenWPx = with(density) { screenW.toPx() }
@@ -1962,6 +2084,8 @@ fun MuseumExhibitDetailScreen(
             ShareCardPreviewOverlay(
                 previewBitmap = sharePreviewBitmap,
                 selectedStyle = selectedShareCardStyle,
+                story = storyDraft,
+                location = locationDraft,
                 isLoading = isSharePreviewLoading,
                 isSaving = isSavingShareCard,
                 isSavedSuccess = isShareCardSavedSuccess,
@@ -2328,6 +2452,8 @@ private class ElapsedMsHolder(
 private fun ShareCardPreviewOverlay(
     previewBitmap: Bitmap?,
     selectedStyle: ShareCardStyle,
+    story: String = "",
+    location: String = "",
     isLoading: Boolean,
     isSaving: Boolean,
     isSavedSuccess: Boolean = false,
@@ -2346,8 +2472,14 @@ private fun ShareCardPreviewOverlay(
     val pillShape = CircleShape
     val overlayScope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val clipboardManager = LocalClipboardManager.current
     val dismissDragThresholdPx = with(density) { 110.dp.toPx() }
     val cardDragOffsetY = remember { Animatable(0f) }
+    var isCaptionCopied by remember { mutableStateOf(false) }
+    var captionCopiedResetJob by remember { mutableStateOf<Job?>(null) }
+    DisposableEffect(Unit) {
+        onDispose { captionCopiedResetJob?.cancel() }
+    }
 
     // 风格切换时叠加一次极克制的 0.978f -> 1.0f 暗房换片物理微压弹（零透明度闪烁）
     val styleSwitchCardScale = remember { Animatable(1f) }
@@ -2666,78 +2798,169 @@ private fun ShareCardPreviewOverlay(
                     animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
                     label = "shareStyleThumbProgress",
                 )
-                Box(
-                    modifier = Modifier
-                        .clip(styleTrackShape)
-                        .background(Color(0xFF2B221B).copy(alpha = 0.78f))
-                        .border(
-                            width = 0.6.dp,
-                            brush = Brush.verticalGradient(
-                                listOf(
-                                    Color.Black.copy(alpha = 0.45f),
-                                    Color.White.copy(alpha = 0.14f),
-                                ),
-                            ),
-                            shape = styleTrackShape,
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                        )
-                        .padding(3.dp),
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // 单一底层白色滑块：经 graphicsLayer { translationX } 平滑滑动，保留 0.6.dp 顶亮微倒角
                     Box(
                         modifier = Modifier
-                            .width(styleTabWidthDp)
-                            .height(styleTabHeightDp)
-                            .graphicsLayer {
-                                translationX = thumbProgress * tabStepPx
-                            }
                             .clip(styleTrackShape)
-                            .background(Color(0xFFF6EFE4))
+                            .background(Color(0xFF2B221B).copy(alpha = 0.78f))
                             .border(
                                 width = 0.6.dp,
                                 brush = Brush.verticalGradient(
                                     listOf(
-                                        Color.White.copy(alpha = 0.85f),
-                                        Color(0xFFCBBBA4).copy(alpha = 0.45f),
+                                        Color.Black.copy(alpha = 0.45f),
+                                        Color.White.copy(alpha = 0.14f),
                                     ),
                                 ),
                                 shape = styleTrackShape,
-                            ),
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(styleTabGapDp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            )
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            )
+                            .padding(3.dp),
                     ) {
-                        ShareCardStyle.entries.forEach { style ->
-                            val isSelected = selectedStyle == style
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .width(styleTabWidthDp)
-                                    .height(styleTabHeightDp)
-                                    .clip(styleTrackShape)
-                                    .semantics {
-                                        contentDescription = "切换晒图风格：${style.displayLabel}"
-                                    }
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        role = Role.Button,
-                                        onClick = { onSelectStyle(style) },
+                        // 单一底层白色滑块：经 graphicsLayer { translationX } 平滑滑动，保留 0.6.dp 顶亮微倒角
+                        Box(
+                            modifier = Modifier
+                                .width(styleTabWidthDp)
+                                .height(styleTabHeightDp)
+                                .graphicsLayer {
+                                    translationX = thumbProgress * tabStepPx
+                                }
+                                .clip(styleTrackShape)
+                                .background(Color(0xFFF6EFE4))
+                                .border(
+                                    width = 0.6.dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(
+                                            Color.White.copy(alpha = 0.85f),
+                                            Color(0xFFCBBBA4).copy(alpha = 0.45f),
+                                        ),
                                     ),
-                            ) {
-                                Text(
-                                    text = style.displayLabel,
-                                    color = if (isSelected) Color(0xFF241C16) else Color(0xFFE7DCD0).copy(alpha = 0.78f),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                    letterSpacing = 0.4.sp,
-                                )
+                                    shape = styleTrackShape,
+                                ),
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(styleTabGapDp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ShareCardStyle.entries.forEach { style ->
+                                val isSelected = selectedStyle == style
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .width(styleTabWidthDp)
+                                        .height(styleTabHeightDp)
+                                        .clip(styleTrackShape)
+                                        .semantics {
+                                            contentDescription = "切换晒图风格：${style.displayLabel}"
+                                        }
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            role = Role.Button,
+                                            onClick = { onSelectStyle(style) },
+                                        ),
+                                ) {
+                                    Text(
+                                        text = style.displayLabel,
+                                        color = if (isSelected) Color(0xFF241C16) else Color(0xFFE7DCD0).copy(alpha = 0.78f),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        letterSpacing = 0.4.sp,
+                                    )
+                                }
                             }
+                        }
+                    }
+
+                    // 有故事时右侧极克制暖沙磨砂微胶囊「复制配文」（小红书/朋友圈一键发帖助攻，1.4s 自动复原）
+                    if (story.isNotBlank()) {
+                        val copyInteractionSource = remember { MutableInteractionSource() }
+                        val isCopyPressed by copyInteractionSource.collectIsPressedAsState()
+                        val copyPressScale by animateFloatAsState(
+                            targetValue = if (isCopyPressed) 0.94f else 1f,
+                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
+                            label = "sharePreviewCopyCaptionPressScale",
+                        )
+                        val copyBgColor by animateColorAsState(
+                            targetValue = if (isCaptionCopied) {
+                                Color(0xFF2D4A2B).copy(alpha = 0.88f)
+                            } else {
+                                Color(0xFF2B221B).copy(alpha = 0.78f)
+                            },
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+                            label = "sharePreviewCopyCaptionBgColor",
+                        )
+                        val copyBorderTopColor by animateColorAsState(
+                            targetValue = if (isCaptionCopied) {
+                                Color(0xFF9DB896).copy(alpha = 0.55f)
+                            } else {
+                                Color(0xFFD8BC8E).copy(alpha = 0.30f)
+                            },
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+                            label = "sharePreviewCopyCaptionBorderTopColor",
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(styleTabHeightDp + 6.dp)
+                                .graphicsLayer {
+                                    scaleX = copyPressScale
+                                    scaleY = copyPressScale
+                                }
+                                .clip(styleTrackShape)
+                                .background(copyBgColor)
+                                .border(
+                                    width = 0.6.dp,
+                                    brush = Brush.verticalGradient(
+                                        listOf(
+                                            copyBorderTopColor,
+                                            Color.White.copy(alpha = 0.10f),
+                                        ),
+                                    ),
+                                    shape = styleTrackShape,
+                                )
+                                .semantics {
+                                    contentDescription = if (isCaptionCopied) "已复制配文" else "复制配文"
+                                }
+                                .clickable(
+                                    interactionSource = copyInteractionSource,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = {
+                                        val formattedCaption = formatShareCaptionForClipboard(
+                                            story = story,
+                                            location = location,
+                                        )
+                                        if (formattedCaption.isNotEmpty()) {
+                                            clipboardManager.setText(AnnotatedString(formattedCaption))
+                                            tactile.haptic(HapticCue.TICK)
+                                            isCaptionCopied = true
+                                            captionCopiedResetJob?.cancel()
+                                            captionCopiedResetJob = overlayScope.launch {
+                                                delay(1400L)
+                                                isCaptionCopied = false
+                                            }
+                                        }
+                                    },
+                                )
+                                .padding(horizontal = 12.dp),
+                        ) {
+                            Text(
+                                text = if (isCaptionCopied) "✓ 已复制" else "复制配文",
+                                color = if (isCaptionCopied) Color(0xFFE7EFE4) else Color(0xFFF3E9DC),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 0.4.sp,
+                                style = TextStyle(
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                ),
+                            )
                         }
                     }
                 }
