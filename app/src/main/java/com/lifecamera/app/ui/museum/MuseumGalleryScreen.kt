@@ -511,6 +511,76 @@ internal object GalleryObsidianCapsuleSpec {
 }
 
 /**
+ * 首页底部三类浮层（空架 `POST CARD · NO.00` 索引签、可撤销删除黑曜石浮标、低磁盘预警黑曜石浮标）
+ * 单槽互斥与纵向智能错层避让解析结果（纯 Kotlin 不可变数据契约）。
+ */
+internal data class GalleryBottomOverlaySlotLayout(
+    val showEmptyRackCard: Boolean,
+    val emptyRackCardBottomPaddingDp: Float,
+    val showUndoCapsule: Boolean,
+    val undoCapsuleBottomPaddingDp: Float,
+    val showStorageGuardCapsule: Boolean,
+    val storageGuardBottomPaddingDp: Float,
+)
+
+/**
+ * 首页底部浮层单槽互斥与纵向智能错层避让契约（纯 Kotlin，支持 JVM 独立单测）：
+ * - 当删除最后一张明信片且处于 4.5s 撤销窗口（`hasActiveUndoCapsule == true`）时，静默让位隐藏底部
+ *   `POST CARD · NO.00` 空架行动卡，彻底根除双卡重影穿插；撤销结束或恢复后无缝复现；
+ * - 低磁盘预警浮标根据当前主底槽占位自动纵向错层抬升：
+ *   - 与空架索引签并存时抬升至 `navBarBottomDp + 130.dp`（实测空架卡高 ~81.7.dp，360dp 窄屏下与空架卡顶缘严格零叠压且呼吸间距 ≥ 12.dp）；
+ *   - 与撤销胶囊并存时抬升至 `navBarBottomDp + 96.dp`（与撤销胶囊顶缘严格零叠压且呼吸间距 ≥ 12.dp）；
+ *   - 单独出现时维持默认 `navBarBottomDp + 44.dp`。
+ */
+internal object GalleryBottomOverlaySlotContract {
+    const val EMPTY_RACK_CARD_BOTTOM_PADDING_DP: Float = 34f
+    const val UNDO_CAPSULE_BOTTOM_PADDING_DP: Float = 44f
+    const val STORAGE_GUARD_DEFAULT_BOTTOM_PADDING_DP: Float = 44f
+    const val STORAGE_GUARD_ABOVE_UNDO_BOTTOM_PADDING_DP: Float = 96f
+    const val STORAGE_GUARD_ABOVE_EMPTY_CARD_BOTTOM_PADDING_DP: Float = 130f
+    const val MIN_VERTICAL_BREATHING_GAP_DP: Float = 12f
+
+    fun shouldShowEmptyRackCard(
+        isMemoriesEmpty: Boolean,
+        hasActiveUndoCapsule: Boolean,
+    ): Boolean = isMemoriesEmpty && !hasActiveUndoCapsule
+
+    fun resolveStorageGuardBottomPaddingDp(
+        showEmptyRackCard: Boolean,
+        showUndoCapsule: Boolean,
+    ): Float = when {
+        showEmptyRackCard -> STORAGE_GUARD_ABOVE_EMPTY_CARD_BOTTOM_PADDING_DP
+        showUndoCapsule -> STORAGE_GUARD_ABOVE_UNDO_BOTTOM_PADDING_DP
+        else -> STORAGE_GUARD_DEFAULT_BOTTOM_PADDING_DP
+    }
+
+    fun resolveLayout(
+        isMemoriesEmpty: Boolean,
+        hasActiveUndoCapsule: Boolean,
+        hasStorageWarning: Boolean,
+    ): GalleryBottomOverlaySlotLayout {
+        val showEmptyRackCard = shouldShowEmptyRackCard(
+            isMemoriesEmpty = isMemoriesEmpty,
+            hasActiveUndoCapsule = hasActiveUndoCapsule,
+        )
+        val showUndoCapsule = hasActiveUndoCapsule
+        val showStorageGuardCapsule = hasStorageWarning
+        val storageGuardBottomPaddingDp = resolveStorageGuardBottomPaddingDp(
+            showEmptyRackCard = showEmptyRackCard,
+            showUndoCapsule = showUndoCapsule,
+        )
+        return GalleryBottomOverlaySlotLayout(
+            showEmptyRackCard = showEmptyRackCard,
+            emptyRackCardBottomPaddingDp = EMPTY_RACK_CARD_BOTTOM_PADDING_DP,
+            showUndoCapsule = showUndoCapsule,
+            undoCapsuleBottomPaddingDp = UNDO_CAPSULE_BOTTOM_PADDING_DP,
+            showStorageGuardCapsule = showStorageGuardCapsule,
+            storageGuardBottomPaddingDp = storageGuardBottomPaddingDp,
+        )
+    }
+}
+
+/**
  * 首页与详情页 1:1 共享的编辑衬线抬头组件（像素级复刻 `docs/书架.mp4` 左对齐层次与比例，跨页零跳动）。
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -1584,108 +1654,119 @@ fun MuseumGalleryScreen(
         )
 
         // 4. 空架冷启动态三层日系「NO.00 索引签」行动卡片：同源暖棉纸 0.6.dp 顶亮底暗微倒角 + 暖棕轻浮投影 + 两段式按压反馈（State<Float> 零重组缩放 + TICK -> CLICK 触觉）
+        val bottomOverlayLayout = GalleryBottomOverlaySlotContract.resolveLayout(
+            isMemoriesEmpty = memories.isEmpty(),
+            hasActiveUndoCapsule = pendingDeletion != null && onUndoPendingDeletion != null,
+            hasStorageWarning = !storageGuardNotice.isNullOrBlank(),
+        )
         if (memories.isEmpty()) {
-            val emptyCardShape = RoundedCornerShape(16.dp)
-            val emptyCardInteractionSource = remember { MutableInteractionSource() }
-            val isEmptyCardPressed by emptyCardInteractionSource.collectIsPressedAsState()
-            var wasEmptyCardPressed by remember { mutableStateOf(false) }
-            LaunchedEffect(isEmptyCardPressed) {
-                if (isEmptyCardPressed && !wasEmptyCardPressed) {
-                    tactile.haptic(HapticCue.TICK)
+            if (bottomOverlayLayout.showEmptyRackCard) {
+                val emptyCardShape = RoundedCornerShape(16.dp)
+                val emptyCardInteractionSource = remember { MutableInteractionSource() }
+                val isEmptyCardPressed by emptyCardInteractionSource.collectIsPressedAsState()
+                var wasEmptyCardPressed by remember { mutableStateOf(false) }
+                LaunchedEffect(isEmptyCardPressed) {
+                    if (isEmptyCardPressed && !wasEmptyCardPressed) {
+                        tactile.haptic(HapticCue.TICK)
+                    }
+                    wasEmptyCardPressed = isEmptyCardPressed
                 }
-                wasEmptyCardPressed = isEmptyCardPressed
-            }
-            val emptyCardPressScaleState = animateFloatAsState(
-                targetValue = if (isEmptyCardPressed) 0.96f else 1f,
-                animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
-                label = "emptyRackCardPressScale",
-            )
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.5.dp),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = navBarBottomDp + 34.dp, start = 24.dp, end = 24.dp)
-                    .zIndex(16f)
-                    .graphicsLayer {
-                        val emptyCardPressScale = emptyCardPressScaleState.value
-                        scaleX = emptyCardPressScale
-                        scaleY = emptyCardPressScale
-                    }
-                    .shadow(
-                        elevation = 8.dp,
-                        shape = emptyCardShape,
-                        ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.18f),
-                        spotColor = Color(0xFF2B1C10).copy(alpha = 0.24f),
-                    )
-                    .clip(emptyCardShape)
-                    .background(Color(0xFFF4ECE0).copy(alpha = 0.88f))
-                    .border(
-                        width = 0.6.dp,
-                        brush = Brush.verticalGradient(
-                            listOf(
-                                Color(0xFFFFFDF9).copy(alpha = 0.82f),
-                                Color(0xFF9C856B).copy(alpha = 0.34f),
+                val emptyCardPressScaleState = animateFloatAsState(
+                    targetValue = if (isEmptyCardPressed) 0.96f else 1f,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
+                    label = "emptyRackCardPressScale",
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.5.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            bottom = navBarBottomDp + bottomOverlayLayout.emptyRackCardBottomPaddingDp.dp,
+                            start = 24.dp,
+                            end = 24.dp,
+                        )
+                        .zIndex(16f)
+                        .graphicsLayer {
+                            val emptyCardPressScale = emptyCardPressScaleState.value
+                            scaleX = emptyCardPressScale
+                            scaleY = emptyCardPressScale
+                        }
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = emptyCardShape,
+                            ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.18f),
+                            spotColor = Color(0xFF2B1C10).copy(alpha = 0.24f),
+                        )
+                        .clip(emptyCardShape)
+                        .background(Color(0xFFF4ECE0).copy(alpha = 0.88f))
+                        .border(
+                            width = 0.6.dp,
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFFFFFDF9).copy(alpha = 0.82f),
+                                    Color(0xFF9C856B).copy(alpha = 0.34f),
+                                ),
                             ),
+                            shape = emptyCardShape,
+                        )
+                        .semantics {
+                            contentDescription = "还没有明信片，轻点打开相机拍摄"
+                        }
+                        .clickable(
+                            interactionSource = emptyCardInteractionSource,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = {
+                                tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK, volume = 0.78f)
+                                onTriggerPullDownCamera()
+                            },
+                        )
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                ) {
+                    Text(
+                        text = "POST CARD · NO.00",
+                        color = Color(0xFF766959),
+                        fontSize = 9.5.sp,
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 1.8.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        style = TextStyle(
+                            fontFeatureSettings = "tnum",
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
-                        shape = emptyCardShape,
                     )
-                    .semantics {
-                        contentDescription = "还没有明信片，轻点打开相机拍摄"
-                    }
-                    .clickable(
-                        interactionSource = emptyCardInteractionSource,
-                        indication = null,
-                        role = Role.Button,
-                        onClick = {
-                            tactile.feedback(MechanicalSound.SHUTTER_CLACK, HapticCue.CLICK, volume = 0.78f)
-                            onTriggerPullDownCamera()
-                        },
+                    Text(
+                        text = "还没有明信片",
+                        color = Color(0xFF241C16),
+                        fontSize = 16.sp,
+                        fontFamily = LifeFonts.Handwriting,
+                        fontWeight = FontWeight.Normal,
+                        letterSpacing = 0.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        style = TextStyle(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
                     )
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-            ) {
-                Text(
-                    text = "POST CARD · NO.00",
-                    color = Color(0xFF766959),
-                    fontSize = 9.5.sp,
-                    fontFamily = LifeFonts.TechMono,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 1.8.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    style = TextStyle(
-                        fontFeatureSettings = "tnum",
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-                Text(
-                    text = "还没有明信片",
-                    color = Color(0xFF241C16),
-                    fontSize = 16.sp,
-                    fontFamily = LifeFonts.Handwriting,
-                    fontWeight = FontWeight.Normal,
-                    letterSpacing = 0.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    style = TextStyle(
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
-                Text(
-                    text = "轻点快门 · 或左滑挑片",
-                    color = Color(0xFFC25B3A),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.3.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    style = TextStyle(
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    ),
-                )
+                    Text(
+                        text = "轻点快门 · 或左滑挑片",
+                        color = Color(0xFFC25B3A),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.3.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        style = TextStyle(
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        ),
+                    )
+                }
             }
         }
 
@@ -1811,7 +1892,7 @@ fun MuseumGalleryScreen(
         }
 
         // 7. 可撤销删除阳极黑曜石微倒角浮标（仅在删除后 4.5s 窗口内出现）
-        if (pendingDeletion != null && onUndoPendingDeletion != null) {
+        if (bottomOverlayLayout.showUndoCapsule && onUndoPendingDeletion != null) {
             GalleryUndoDeletionCapsule(
                 onUndo = {
                     tactile.haptic(HapticCue.CLICK)
@@ -1819,19 +1900,27 @@ fun MuseumGalleryScreen(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = navBarBottomDp + 44.dp, start = 20.dp, end = 20.dp)
+                    .padding(
+                        bottom = navBarBottomDp + bottomOverlayLayout.undoCapsuleBottomPaddingDp.dp,
+                        start = 20.dp,
+                        end = 20.dp,
+                    )
                     .zIndex(40f),
             )
         }
 
-        // 8. 低磁盘空间提醒微胶囊
-        if (!storageGuardNotice.isNullOrBlank()) {
+        // 8. 低磁盘空间提醒微胶囊（由 GalleryBottomOverlaySlotContract 自动纵向错层避让）
+        if (bottomOverlayLayout.showStorageGuardCapsule && !storageGuardNotice.isNullOrBlank()) {
             MuseumStorageGuardCapsuleHost(
                 message = storageGuardNotice,
                 onDismiss = { onDismissStorageGuardNotice?.invoke() },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = navBarBottomDp + 44.dp, start = 20.dp, end = 20.dp)
+                    .padding(
+                        bottom = navBarBottomDp + bottomOverlayLayout.storageGuardBottomPaddingDp.dp,
+                        start = 20.dp,
+                        end = 20.dp,
+                    )
                     .zIndex(45f),
             )
         }
