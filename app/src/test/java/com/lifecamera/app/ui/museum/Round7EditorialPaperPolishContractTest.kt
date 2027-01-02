@@ -100,10 +100,11 @@ class Round7EditorialPaperPolishContractTest {
 
         // 日韩画册编辑感排版
         assertTrue(
-            "未授权空态顶部须增加细字距英文眉标 PHOTO ARCHIVE（10.sp / letterSpacing = 2.sp）",
+            "未授权空态顶部须增加细字距英文眉标 PHOTO ARCHIVE（R50 升级为 LifeFonts.TechMono / 9.5.sp / letterSpacing = 1.8.sp）",
             picoSrc.contains("\"PHOTO ARCHIVE\"") &&
-                picoSrc.contains("fontSize = 10.sp") &&
-                picoSrc.contains("letterSpacing = 2.sp"),
+                picoSrc.contains("fontFamily = LifeFonts.TechMono") &&
+                picoSrc.contains("fontSize = 9.5.sp") &&
+                picoSrc.contains("letterSpacing = 1.8.sp"),
         )
         assertTrue(
             "未授权空态主标题须使用 LifeFonts.DisplaySerif 渲染「翻开你的相册」",

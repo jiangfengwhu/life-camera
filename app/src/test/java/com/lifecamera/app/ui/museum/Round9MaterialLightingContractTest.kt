@@ -143,11 +143,11 @@ class Round9MaterialLightingContractTest {
                 picoSrc.contains("val accentTerracotta = Color(0xFFC25B3A)"),
         )
         assertTrue(
-            "PicoEmbeddedAlbumPage 未选中态缩略卡须叠加 0.5dp 垂直渐变微倒角与 1.5dp 浅暖棕底影",
-            picoSrc.contains("width = 0.5.dp") &&
+            "PicoEmbeddedAlbumPage 未选中态缩略卡须叠加 R50 0.75.dp 顶暗底亮压槽微倒角与 1.5dp 浅暖棕底影",
+            picoSrc.contains("width = 0.75.dp") &&
                 picoSrc.contains("Brush.verticalGradient") &&
-                picoSrc.contains("Color(0xFFFFFFFF).copy(alpha = 0.45f)") &&
-                picoSrc.contains("Color(0xFF4A3828).copy(alpha = 0.14f)") &&
+                picoSrc.contains("Color(0xFF6A523B).copy(alpha = 0.14f)") &&
+                picoSrc.contains("Color(0xFFFFFFFF).copy(alpha = 0.55f)") &&
                 picoSrc.contains("elevation = 1.5.dp") &&
                 picoSrc.contains("Color(0xFF3E2D1D).copy(alpha = 0.16f)") &&
                 picoSrc.contains("Color(0xFF3E2D1D).copy(alpha = 0.18f)"),

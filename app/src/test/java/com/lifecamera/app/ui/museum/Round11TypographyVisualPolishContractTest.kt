@@ -49,10 +49,11 @@ class Round11TypographyVisualPolishContractTest {
     fun picoAlbumImportedBadgeUpgradedToFrostedWarmCharcoalMicroCapsule() {
         val picoSrc = readSource("src/main/java/com/lifecamera/app/ui/camera/PicoEmbeddedAlbumPage.kt")
         assertTrue(
-            "「已在架上」角标须升级为 RoundedCornerShape(999.dp) 磨砂暖炭半透微胶囊",
+            "「已在架上」角标须升级为 RoundedCornerShape(999.dp) 磨砂暖炭半透微胶囊（R50 补齐 0.6.dp 暗铜阳极氧化顶亮底暗微倒角）",
             picoSrc.contains("val importedBadgeShape = RoundedCornerShape(999.dp)") &&
                 picoSrc.contains("Color(0xFF2B221B).copy(alpha = 0.62f)") &&
-                picoSrc.contains("Color(0xFFFBF8F3).copy(alpha = 0.22f)") &&
+                picoSrc.contains("Color(0xFFFFFFFF).copy(alpha = 0.22f)") &&
+                picoSrc.contains("Color(0xFF000000).copy(alpha = 0.34f)") &&
                 picoSrc.contains("Color(0xFFFBF8F3).copy(alpha = 0.94f)") &&
                 picoSrc.contains("fontSize = 9.sp") &&
                 picoSrc.contains("padding(horizontal = 6.dp, vertical = 2.5.dp)"),
