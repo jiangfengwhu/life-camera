@@ -102,8 +102,10 @@ class Round31EditorialOpticalBaselineContractTest {
         val toolbarSrc = overlaySrc.substring(thumbStart, ctaStart)
 
         assertTrue(
-            "双风格轨道与「复制配文」微胶囊所在 Row 须精确锁定 horizontalArrangement = Arrangement.spacedBy(10.dp)",
-            toolbarSrc.contains("horizontalArrangement = Arrangement.spacedBy(10.dp)"),
+            "双风格轨道与「复制配文」微胶囊所在 Row 须保留两模块 10.dp / 三模块紧凑 8.dp 间距契约",
+            toolbarSrc.contains("horizontalArrangement = Arrangement.spacedBy(10.dp)") ||
+                (overlaySrc.contains("val auxRowSpacingDp = if (hasCompactThreeWayAuxRow) 8.dp else 10.dp") &&
+                    toolbarSrc.contains("horizontalArrangement = Arrangement.spacedBy(auxRowSpacingDp)")),
         )
 
         val styleLabelIdx = toolbarSrc.indexOf("text = style.displayLabel,")

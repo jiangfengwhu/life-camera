@@ -73,13 +73,15 @@ data class VoicePostcardFrameParams(
     val rightReelAngleDeg: Float,
     val ledPulseAlpha: Float,
     val progressFraction: Float,
+    val isOutroHoldFrame: Boolean = false,
 )
 
 /**
  * 有声明信片「留声短片」纯 Kotlin 编码与动画契约（零 Android 依赖，100% JVM 可单测）：
  * - 分辨率：`720 × 960`（严格 3:4 竖屏且宽高均为 16 整数倍，兼顾全机型硬件 AVC 编码器兼容性与极速高清导出）；
  * - 帧率：`24 fps`，码率 `4.0 Mbps`（3.5~4.5 Mbps 区间），关键帧间隔 `1s`；
- * - 时长安全夹紧：`[2500ms, 60000ms]`；
+ * - 时长安全夹紧：`[3000ms, 60000ms]`，确保超短留声在各大短视频平台均 100% 兼容并支持正常循环；
+ * - 末尾 `0.3s`（`OUTRO_HOLD_MS = 300L`，约 7 帧）静态余韵尾帧：卷轴停稳于终点角度、暖琥珀 LED 保持柔和定格亮度、计时定格在总时长，让循环播放首尾丝滑无截断感；
  * - 双卷轴真实差速旋转：左卷轴匀速 `120°/s`，右卷轴 `1.07x` 差速微旋转并保留 `28°` 初始机械错位角；
  * - 暖琥珀指示灯呼吸微光：平滑余弦呼吸于 `[0.52f, 1.0f]` 区间内。
  */
@@ -91,8 +93,15 @@ object VoicePostcardVideoSpec {
     const val VIDEO_BITRATE_BPS: Int = 4_000_000
     const val VIDEO_IFRAME_INTERVAL_SEC: Int = 1
 
-    const val MIN_DURATION_MS: Long = 2_500L
+    /** 短视频平台兼容保底最短音频时长（3.0s）。 */
+    const val MIN_DURATION_MS: Long = 3_000L
     const val MAX_DURATION_MS: Long = 60_000L
+
+    /** 语音播完后的末尾静态余韵尾帧时长（0.3s，24fps 下为 7 帧）。 */
+    const val OUTRO_HOLD_MS: Long = 300L
+
+    /** 末尾余韵尾帧期间暖琥珀 LED 的柔和定格亮度。 */
+    const val OUTRO_HOLD_LED_ALPHA: Float = 0.78f
 
     /** 左卷轴匀速旋转角速度（度/秒，每 3 秒优雅旋转一整圈）。 */
     const val LEFT_REEL_DEG_PER_SEC: Float = 120f
@@ -117,17 +126,33 @@ object VoicePostcardVideoSpec {
     /** 系统相册视频相对路径。 */
     const val GALLERY_RELATIVE_PATH: String = "Movies/像诉"
 
-    /** 将原始语音时长安全夹紧至 `[MIN_DURATION_MS, MAX_DURATION_MS]`（`2.5s ~ 60s`）。 */
+    /** 将原始语音时长安全夹紧至 `[MIN_DURATION_MS, MAX_DURATION_MS]`（`3.0s ~ 60s`）。 */
     fun clampDurationMs(rawDurationMs: Long): Long {
         if (rawDurationMs <= 0L) return MIN_DURATION_MS
         return rawDurationMs.coerceIn(MIN_DURATION_MS, MAX_DURATION_MS)
     }
 
-    /** 计算给定夹紧时长与帧率下的总渲染帧数（至少 1 帧）。 */
-    fun computeTotalFrames(durationMs: Long, fps: Int = VIDEO_FPS): Int {
+    /** 计算包含末尾 `0.3s` 余韵尾帧在内的留声短片总时长（毫秒）。 */
+    fun computeTotalVideoDurationMs(durationMs: Long): Long {
+        return clampDurationMs(durationMs) + OUTRO_HOLD_MS
+    }
+
+    /** 计算常规语音播放阶段的渲染帧数（不含末尾余韵尾帧，至少 1 帧）。 */
+    fun computeActiveFrames(durationMs: Long, fps: Int = VIDEO_FPS): Int {
         val safeDuration = clampDurationMs(durationMs)
         val safeFps = fps.coerceAtLeast(1)
         return max(1, ((safeDuration * safeFps) / 1000L).toInt())
+    }
+
+    /** 计算末尾 `0.3s` 静态余韵尾帧的帧数（24fps 下为 7 帧，至少 1 帧）。 */
+    fun computeOutroHoldFrames(fps: Int = VIDEO_FPS): Int {
+        val safeFps = fps.coerceAtLeast(1)
+        return max(1, ((OUTRO_HOLD_MS * safeFps) / 1000L).toInt())
+    }
+
+    /** 计算给定夹紧时长与帧率下的总渲染帧数（常规帧 + 末尾余韵尾帧）。 */
+    fun computeTotalFrames(durationMs: Long, fps: Int = VIDEO_FPS): Int {
+        return computeActiveFrames(durationMs, fps) + computeOutroHoldFrames(fps)
     }
 
     /** 计算第 [frameIndex] 帧的精确微秒时间戳（严格单调递增）。 */
@@ -151,7 +176,22 @@ object VoicePostcardVideoSpec {
             .coerceIn(LED_MIN_ALPHA, LED_MAX_ALPHA)
     }
 
-    /** 计算第 [frameIndex] 帧的完整动态渲染参数。 */
+    /** 构造「留声短片」微胶囊按钮在不同导出阶段与行宽布局下的单行文案。 */
+    fun formatVideoActionLabel(
+        phase: VoiceVideoExportPhase,
+        progressFraction: Float,
+        compactThreeWayRow: Boolean,
+    ): String {
+        val safeProgress = if (progressFraction.isFinite()) progressFraction.coerceIn(0f, 1f) else 0f
+        val exportPercent = (safeProgress * 100f).roundToInt().coerceIn(0, 99)
+        return when (phase) {
+            VoiceVideoExportPhase.IDLE -> "留声短片"
+            VoiceVideoExportPhase.EXPORTING -> "生成中 $exportPercent%"
+            VoiceVideoExportPhase.SAVED -> if (compactThreeWayRow) "✓ 点此分享" else "✓ 已存 · 点此分享"
+        }
+    }
+
+    /** 计算第 [frameIndex] 帧的完整动态渲染参数（自动区分常规帧与末尾 `0.3s` 余韵停稳帧）。 */
     fun computeFrameParams(
         frameIndex: Int,
         totalFrames: Int,
@@ -161,12 +201,25 @@ object VoicePostcardVideoSpec {
         val safeTotal = totalFrames.coerceAtLeast(1)
         val safeIndex = frameIndex.coerceIn(0, safeTotal - 1)
         val safeDuration = clampDurationMs(durationMs)
+        val activeFrames = computeActiveFrames(safeDuration, fps).coerceAtMost(safeTotal)
+        val isOutro = safeIndex >= activeFrames
         val ptsUs = computeFramePtsUs(safeIndex, fps)
-        val elapsedMs = (ptsUs / 1_000L).coerceIn(0L, safeDuration)
-        val timeSec = ptsUs.toFloat() / 1_000_000f
-        val leftAngle = timeSec * LEFT_REEL_DEG_PER_SEC
+        val elapsedMs: Long
+        val leftAngle: Float
+        val ledAlpha: Float
+        if (isOutro) {
+            // 末尾 0.3s 余韵尾帧：卷轴柔和停稳在终点角度，LED 保持柔和定格亮度，计时定格在总时长
+            val endTimeSec = safeDuration.toFloat() / 1_000f
+            elapsedMs = safeDuration
+            leftAngle = endTimeSec * LEFT_REEL_DEG_PER_SEC
+            ledAlpha = OUTRO_HOLD_LED_ALPHA
+        } else {
+            val timeSec = ptsUs.toFloat() / 1_000_000f
+            elapsedMs = (ptsUs / 1_000L).coerceIn(0L, safeDuration)
+            leftAngle = timeSec * LEFT_REEL_DEG_PER_SEC
+            ledAlpha = computeLedPulseAlpha(timeSec)
+        }
         val rightAngle = computeRightReelAngleDeg(leftAngle)
-        val ledAlpha = computeLedPulseAlpha(timeSec)
         val progress = ((safeIndex + 1).toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f)
         return VoicePostcardFrameParams(
             frameIndex = safeIndex,
@@ -176,6 +229,7 @@ object VoicePostcardVideoSpec {
             rightReelAngleDeg = rightAngle,
             ledPulseAlpha = ledAlpha,
             progressFraction = progress,
+            isOutroHoldFrame = isOutro,
         )
     }
 }
@@ -262,6 +316,7 @@ object VoicePostcardVideoExporter {
             // 1. 探测并读取真实语音时长与音频轨
             val probedDurationMs = probeAudioDurationMs(audioFile, fallbackMs = voiceDurationMs)
             val clampedDurationMs = VoicePostcardVideoSpec.clampDurationMs(probedDurationMs)
+            val totalVideoDurationMs = VoicePostcardVideoSpec.computeTotalVideoDurationMs(clampedDurationMs)
             val totalFrames = VoicePostcardVideoSpec.computeTotalFrames(
                 durationMs = clampedDurationMs,
                 fps = VoicePostcardVideoSpec.VIDEO_FPS,
@@ -488,14 +543,14 @@ object VoicePostcardVideoExporter {
                 videoFile = targetFile,
                 recordId = recordId,
                 timestampMillis = timestampMillis,
-                durationMs = clampedDurationMs,
+                durationMs = totalVideoDurationMs,
             )
             onProgress(1f)
             VoiceVideoExportOutcome.Success(
                 cacheFile = targetFile,
                 galleryUri = galleryUri,
                 savedToGallery = galleryUri != null,
-                durationMs = clampedDurationMs,
+                durationMs = totalVideoDurationMs,
             )
         } catch (t: Throwable) {
             runCatching { if (workingTemp.exists()) workingTemp.delete() }

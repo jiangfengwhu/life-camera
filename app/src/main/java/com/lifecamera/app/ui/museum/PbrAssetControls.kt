@@ -625,6 +625,7 @@ fun PbrHardwarePillButton(
     contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp),
     capTintOverlay: Color = Color.Transparent,
     capTintOverlayProvider: () -> Color = { capTintOverlay },
+    capOverlayContent: (@Composable BoxScope.() -> Unit)? = null,
     extraScaleProvider: () -> Float = { 1f },
     pressLabel: String = "pbrHardwarePillPress",
     content: @Composable BoxScope.() -> Unit,
@@ -703,7 +704,9 @@ fun PbrHardwarePillButton(
                             drawRect(color = tint)
                         }
                     },
-            )
+            ) {
+                capOverlayContent?.invoke(this)
+            }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
