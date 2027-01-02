@@ -1,9 +1,11 @@
 package com.lifecamera.app.ui.album
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -17,6 +19,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -51,6 +54,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,8 +65,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -88,6 +94,8 @@ import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.LocalAlbumRepository
+import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
+import com.lifecamera.app.ui.accessibility.ReducedMotionPolicy
 import com.lifecamera.app.ui.darkroom.BatchImportProgress
 import com.lifecamera.app.ui.museum.MuseumVectorIcons
 import com.lifecamera.app.ui.museum.PbrPillActionButton
@@ -208,10 +216,19 @@ fun DarkroomContactSheetDrawer(
     onBatchImportPhotos: ((List<LocalAlbumPhoto>) -> Unit)? = null,
     onCancelBatchImport: (() -> Unit)? = null,
     renderTier: CraftRenderTier = CraftRenderTier.ULTRA,
+    motionPolicy: ReducedMotionPolicy? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val resolvedMotionPolicy = motionPolicy ?: remember(context) {
+        ReducedMotionAdaptationSpec.resolveMotionPolicy(
+            readDarkroomSystemAnimatorDurationScale(context),
+        )
+    }
+    val isReducedMotion = tactile.reducedMotionEnabled ||
+        resolvedMotionPolicy.isReducedMotion ||
+        !resolvedMotionPolicy.enableAmbientBreathing
 
     fun checkAccessState(): DarkroomMediaAccessState {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -668,6 +685,8 @@ fun DarkroomContactSheetDrawer(
                                             selectedUris.add(uriStr)
                                         }
                                     },
+                                    motionPolicy = resolvedMotionPolicy,
+                                    isReducedMotion = isReducedMotion,
                                 )
                             }
                         }
@@ -759,41 +778,68 @@ fun DarkroomContactSheetDrawer(
     }
 }
 
+private fun readDarkroomSystemAnimatorDurationScale(context: Context): Float =
+    runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
+        )
+    }.getOrDefault(ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE)
+
+private val LightboxTileOuterShape = RoundedCornerShape(6.dp)
+private val LightboxTileFrameShape = RoundedCornerShape(4.5.dp)
+private val LightboxTileImageShape = RoundedCornerShape(3.5.dp)
+private val LightboxWarmPlaceholderBase = Color(0xFFECE5D9)
+private val LightboxWarmShimmerPeak = Color(0xFFF7F3EA)
+private val LightboxWarmShimmerEdge = Color(0x00F7F3EA)
+
 @Composable
-private fun LightboxPhotoTile(
+internal fun LightboxPhotoTile(
     photo: LocalAlbumPhoto,
     isImported: Boolean,
     selectionOrder: Int?,
     onClick: () -> Unit,
+    motionPolicy: ReducedMotionPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(
+        ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
+    ),
+    isReducedMotion: Boolean = motionPolicy.isReducedMotion || !motionPolicy.enableAmbientBreathing,
 ) {
     val context = LocalContext.current
     val isChecked = selectionOrder != null
-    val shape = RoundedCornerShape(6.dp)
     var isImageReady by remember(photo.contentUri) { mutableStateOf(false) }
-    val selectedScale by animateFloatAsState(
+    val selectedScaleState: State<Float> = animateFloatAsState(
         targetValue = if (isChecked) 0.965f else 1f,
-        animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = 420f,
-        ),
+        animationSpec = if (isReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.78f,
+                stiffness = 420f,
+            )
+        },
         label = "lightboxTileSelectScale",
     )
-    val badgeAlpha by animateFloatAsState(
+    val badgeAlphaState: State<Float> = animateFloatAsState(
         targetValue = if (isImageReady) 1f else 0f,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = if (isReducedMotion) {
+            snap()
+        } else {
+            tween(durationMillis = 180)
+        },
         label = "lightboxTileBadgeAlpha",
     )
-    val request = remember(photo.contentUri) {
+    val request = remember(photo.contentUri, isReducedMotion) {
         ImageRequest.Builder(context)
             .data(photo.contentUri)
             .size(256)
             .precision(Precision.INEXACT)
-            .crossfade(180)
+            .crossfade(if (isReducedMotion) 0 else 180)
             .build()
     }
-    val shimmerPhase = if (!isImageReady) {
+    val shimmerPhaseState: State<Float>? = if (!isImageReady && !isReducedMotion) {
         val shimmerTransition = rememberInfiniteTransition(label = "lightboxWarmShimmer")
-        val anim by shimmerTransition.animateFloat(
+        shimmerTransition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -802,30 +848,30 @@ private fun LightboxPhotoTile(
             ),
             label = "lightboxWarmShimmerPhase",
         )
-        anim
     } else {
-        0f
+        null
     }
 
     Box(
         modifier = Modifier
             .aspectRatio(1f)
             .graphicsLayer {
-                scaleX = selectedScale
-                scaleY = selectedScale
+                val scale = selectedScaleState.value
+                scaleX = scale
+                scaleY = scale
             }
-            .clip(shape)
+            .clip(LightboxTileOuterShape)
             .background(
                 when {
                     isChecked -> Color(0xFFFFFEFB)
                     isImageReady -> Color(0xFFEDE7DC)
-                    else -> Color(0xFFECE5D9)
+                    else -> LightboxWarmPlaceholderBase
                 },
             )
             .border(
                 width = 1.5.dp,
                 color = if (isChecked) Color(0xFFD06040) else Color(0xFFFDFBF7),
-                shape = shape,
+                shape = LightboxTileOuterShape,
             )
             .clickable(onClick = onClick),
     ) {
@@ -833,13 +879,29 @@ private fun LightboxPhotoTile(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            0.0f to Color(0xFFECE5D9),
-                            (0.25f + shimmerPhase * 0.5f) to Color(0xFFF7F3EA),
-                            1.0f to Color(0xFFECE5D9),
-                        ),
-                    ),
+                    .drawWithCache {
+                        val shimmerBrush = if (shimmerPhaseState != null) {
+                            Brush.horizontalGradient(
+                                0.0f to LightboxWarmShimmerEdge,
+                                0.5f to LightboxWarmShimmerPeak,
+                                1.0f to LightboxWarmShimmerEdge,
+                                startX = 0f,
+                                endX = size.width.coerceAtLeast(1f),
+                            )
+                        } else {
+                            null
+                        }
+                        onDrawBehind {
+                            drawRect(color = LightboxWarmPlaceholderBase)
+                            if (shimmerPhaseState != null && shimmerBrush != null) {
+                                val phase = shimmerPhaseState.value
+                                val shiftX = (phase - 0.5f) * size.width * 0.5f
+                                translate(left = shiftX) {
+                                    drawRect(brush = shimmerBrush)
+                                }
+                            }
+                        }
+                    },
             )
         }
         // 选中态呈现 1.5dp 暖白拍立得内边框浮起质感
@@ -847,7 +909,7 @@ private fun LightboxPhotoTile(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(if (isChecked) 3.dp else 1.5.dp)
-                .clip(RoundedCornerShape(4.5.dp))
+                .clip(LightboxTileFrameShape)
                 .background(if (isChecked) Color(0xFFFFFEFB) else Color.Transparent),
         ) {
             AsyncImage(
@@ -859,18 +921,18 @@ private fun LightboxPhotoTile(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(if (isChecked) 1.5.dp else 0.dp)
-                    .clip(RoundedCornerShape(3.5.dp)),
+                    .clip(LightboxTileImageShape),
             )
         }
 
-        if (selectionOrder != null && badgeAlpha > 0.01f) {
+        if (selectionOrder != null) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(5.dp)
                     .size(20.dp)
-                    .graphicsLayer { alpha = badgeAlpha }
+                    .graphicsLayer { alpha = badgeAlphaState.value }
                     .clip(CircleShape)
                     .background(Color(0xFFD06040))
                     .border(1.2.dp, Color(0xFFFFFEFB), CircleShape),
@@ -883,14 +945,14 @@ private fun LightboxPhotoTile(
                     fontWeight = FontWeight.Bold,
                 )
             }
-        } else if (isImported && badgeAlpha > 0.01f) {
+        } else if (isImported) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(5.dp)
                     .size(18.dp)
-                    .graphicsLayer { alpha = badgeAlpha }
+                    .graphicsLayer { alpha = badgeAlphaState.value }
                     .clip(CircleShape)
                     .background(Color(0xCC3A3632)),
             ) {
