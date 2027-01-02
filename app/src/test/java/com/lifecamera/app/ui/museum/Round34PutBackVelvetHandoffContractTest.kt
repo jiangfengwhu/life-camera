@@ -91,11 +91,11 @@ class Round34PutBackVelvetHandoffContractTest {
     }
 
     @Test
-    fun floatingCardHandoffAlphaSmoothlyDissolvesInFinalTenPercentTailWithoutJumps() {
-        assertEquals(0.10f, PutBackHandoffMath.PUT_BACK_HANDOFF_START_PROGRESS, 1e-6f)
+    fun floatingCardHandoffAlphaSmoothlyDissolvesInFinalSixPercentTailWithoutJumps() {
+        assertEquals(0.06f, PutBackHandoffMath.PUT_BACK_HANDOFF_START_PROGRESS, 1e-6f)
 
         // 非回架态（抽卡入场或详情浏览）恒为 1f
-        for (p in listOf(0f, 0.03f, 0.05f, 0.10f, 0.50f, 1.0f)) {
+        for (p in listOf(0f, 0.03f, 0.06f, 0.10f, 0.50f, 1.0f)) {
             assertEquals(
                 "非回架态 p=$p 浮卡透明度须恒为 1f",
                 1f,
@@ -104,12 +104,12 @@ class Round34PutBackVelvetHandoffContractTest {
             )
         }
 
-        // 回架态：p >= 0.10f 为 1f，p = 0.05f 为 0.5f，p = 0f 为 0f
+        // 回架态：p >= 0.06f 为 1f，p = 0.03f 为 0.5f，p = 0f 为 0f
         assertEquals(1f, PutBackHandoffMath.computeFloatingCardHandoffAlpha(1.0f, isReturningToRack = true), 1e-6f)
         assertEquals(1f, PutBackHandoffMath.computeFloatingCardHandoffAlpha(0.50f, isReturningToRack = true), 1e-6f)
-        assertEquals(1f, PutBackHandoffMath.computeFloatingCardHandoffAlpha(0.15f, isReturningToRack = true), 1e-6f)
         assertEquals(1f, PutBackHandoffMath.computeFloatingCardHandoffAlpha(0.10f, isReturningToRack = true), 1e-6f)
-        assertEquals(0.5f, PutBackHandoffMath.computeFloatingCardHandoffAlpha(0.05f, isReturningToRack = true), 1e-5f)
+        assertEquals(1f, PutBackHandoffMath.computeFloatingCardHandoffAlpha(0.06f, isReturningToRack = true), 1e-6f)
+        assertEquals(0.5f, PutBackHandoffMath.computeFloatingCardHandoffAlpha(0.03f, isReturningToRack = true), 1e-5f)
         assertEquals(0f, PutBackHandoffMath.computeFloatingCardHandoffAlpha(0.0f, isReturningToRack = true), 1e-6f)
 
         // 单调递增且无阶跃跳变
@@ -120,7 +120,7 @@ class Round34PutBackVelvetHandoffContractTest {
             assertTrue("handoffAlpha 须落在 [0, 1]，实测 $a", a in 0f..1f)
             assertTrue("handoffAlpha 须随 p 单调不减 (p=$p, prev=$prev, cur=$a)", a >= prev - 1e-6f)
             if (prev >= 0f) {
-                assertTrue("相邻 0.01 步长透明度变化不得超过 0.11 (p=$p)", a - prev <= 0.11f)
+                assertTrue("相邻 0.01 步长透明度变化不得超过 0.17 (p=$p)", a - prev <= 0.17f)
             }
             prev = a
         }

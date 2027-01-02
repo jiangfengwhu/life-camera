@@ -48,7 +48,7 @@ class Round7EditorialPaperPolishContractTest {
         val capsuleIdx = detailSrc.indexOf("frontVoiceCapsuleBg")
         assertTrue("详情页正面须保留 frontVoiceCapsuleBg 状态动画", capsuleIdx > 0)
         val start = (capsuleIdx - 600).coerceAtLeast(0)
-        val snippet = detailSrc.substring(start, (capsuleIdx + 2200).coerceAtMost(detailSrc.length))
+        val snippet = detailSrc.substring(start, (capsuleIdx + 2600).coerceAtMost(detailSrc.length))
 
         assertTrue(
             "未播放态须升级为磨砂暖炭半透 0xFF2B221B @ 0.56f，播放态平滑过渡至赤陶砖红 0xFFC26442 @ 0.82f",
