@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -84,8 +85,195 @@ private val TrayControlDisabledColor = Color(0xFF8C7863).copy(alpha = 0.36f)
 private val TrayTerracottaBevelTopColor = Color(0xFFE87852)
 private val TrayTerracottaBevelBottomColor = Color(0xFFA83E20)
 private val TrayTerracottaTintColor = Color(0xFFC25B3A).copy(alpha = 0.11f)
-private val TrayPhotoAdaptiveGoldColor = Color(0xFFC79B4B)
 private val TraySwatchOutlineColor = Color(0xFF8C7863).copy(alpha = 0.28f)
+
+/**
+ * Round 78 画具上浮物理接触影插值结果（纯 Kotlin 值对象，零 Android 依赖）。
+ */
+data class BrushContactShadowSpec(
+    val alpha: Float,
+    val widthFraction: Float,
+    val heightDp: Float,
+)
+
+/**
+ * Round 78 手账画具托盘工业材质与物理投影契约（纯 Kotlin 常量与物理插值函数，零 Android 依赖）：
+ * - 陶瓷凹槽颜料皿（釉面柔光高光 + 0.85dp 凹槽内微影 + 选中外环 0.8dp 暖褐接触微影 + 香槟金微倒角）；
+ * - 画具上浮物理投影联动（0dp 静止落槽 → 10dp 选中上浮线性扩散变浅）；
+ * - 托盘顶光微倒角（0.8dp 暖白顶光高光）与铭牌/笔触胶囊轻接触微影（0.7dp 暖褐微影）。
+ */
+object PaperToolTrayMaterialSpec {
+    // 陶瓷凹槽颜料皿（InkSwatchDot）
+    const val CERAMIC_GLAZE_HIGHLIGHT_COLOR_ARGB: Long = 0xFFFFFFFFL
+    const val CERAMIC_GLAZE_HIGHLIGHT_ALPHA: Float = 0.24f
+    const val CERAMIC_GLAZE_CENTER_OFFSET_X_FRACTION: Float = -0.18f
+    const val CERAMIC_GLAZE_CENTER_OFFSET_Y_FRACTION: Float = -0.22f
+    const val CERAMIC_GLAZE_RADIUS_FRACTION: Float = 0.64f
+
+    const val CERAMIC_WELL_STROKE_WIDTH_DP: Float = 0.85f
+    const val CERAMIC_WELL_TOP_LEFT_SHADOW_ARGB: Long = 0xFF2C1E12L
+    const val CERAMIC_WELL_TOP_LEFT_SHADOW_ALPHA: Float = 0.20f
+    const val CERAMIC_WELL_BOTTOM_RIGHT_HIGHLIGHT_ARGB: Long = 0xFFFFFDF8L
+    const val CERAMIC_WELL_BOTTOM_RIGHT_HIGHLIGHT_ALPHA: Float = 0.28f
+
+    const val SWATCH_SELECTED_CONTACT_SHADOW_HEIGHT_DP: Float = 0.8f
+    const val SWATCH_SELECTED_CONTACT_SHADOW_ARGB: Long = 0xFF2B1C0EL
+    const val SWATCH_SELECTED_CONTACT_SHADOW_ALPHA: Float = 0.20f
+
+    const val PHOTO_ADAPTIVE_CHAMPAGNE_GOLD_TOP_ARGB: Long = 0xFFE4C178L
+    const val PHOTO_ADAPTIVE_CHAMPAGNE_GOLD_BOTTOM_ARGB: Long = 0xFFB58635L
+
+    // 画具上浮物理接触影（PhysicalBrushInstrumentItem）
+    const val MIN_LIFT_DP: Float = 0f
+    const val MAX_LIFT_DP: Float = 10f
+    const val BRUSH_SHADOW_COLOR_ARGB: Long = 0xFF2B1C0EL
+    const val BRUSH_SHADOW_REST_ALPHA: Float = 0.18f
+    const val BRUSH_SHADOW_LIFTED_ALPHA: Float = 0.08f
+    const val BRUSH_SHADOW_REST_WIDTH_FRACTION: Float = 0.56f
+    const val BRUSH_SHADOW_LIFTED_WIDTH_FRACTION: Float = 0.76f
+    const val BRUSH_SHADOW_REST_HEIGHT_DP: Float = 3.2f
+    const val BRUSH_SHADOW_LIFTED_HEIGHT_DP: Float = 4.6f
+
+    // 托盘顶光沿 & 编号/笔触胶囊轻接触微影
+    const val TRAY_TOP_RIM_HIGHLIGHT_WIDTH_DP: Float = 0.8f
+    const val TRAY_TOP_RIM_HIGHLIGHT_ARGB: Long = 0xFFFFFDF8L
+    const val TRAY_TOP_RIM_HIGHLIGHT_ALPHA: Float = 0.55f
+
+    const val CAPSULE_CONTACT_SHADOW_HEIGHT_DP: Float = 0.7f
+    const val CAPSULE_CONTACT_SHADOW_ARGB: Long = 0xFF2B1C0EL
+    const val CAPSULE_CONTACT_SHADOW_ALPHA: Float = 0.12f
+
+    /**
+     * 根据画具当前上浮高度（dp）线性插值计算底座接触影参数：
+     * - `liftDp` 安全钳位在 `[0f, 10f]`（`NaN`/负值按 `0f`，超上限按 `10f`）；
+     * - 随 `liftDp` 增大：`alpha` 单调递减，`widthFraction` 与 `heightDp` 单调递增。
+     */
+    fun computeBrushShadow(liftDp: Float): BrushContactShadowSpec {
+        val safeLift = if (liftDp.isNaN()) MIN_LIFT_DP else liftDp.coerceIn(MIN_LIFT_DP, MAX_LIFT_DP)
+        val t = (safeLift - MIN_LIFT_DP) / (MAX_LIFT_DP - MIN_LIFT_DP)
+        return BrushContactShadowSpec(
+            alpha = BRUSH_SHADOW_REST_ALPHA + (BRUSH_SHADOW_LIFTED_ALPHA - BRUSH_SHADOW_REST_ALPHA) * t,
+            widthFraction = BRUSH_SHADOW_REST_WIDTH_FRACTION +
+                (BRUSH_SHADOW_LIFTED_WIDTH_FRACTION - BRUSH_SHADOW_REST_WIDTH_FRACTION) * t,
+            heightDp = BRUSH_SHADOW_REST_HEIGHT_DP +
+                (BRUSH_SHADOW_LIFTED_HEIGHT_DP - BRUSH_SHADOW_REST_HEIGHT_DP) * t,
+        )
+    }
+}
+
+private val TrayPhotoAdaptiveGoldBevelBrush: Brush = Brush.verticalGradient(
+    colors = listOf(
+        Color(PaperToolTrayMaterialSpec.PHOTO_ADAPTIVE_CHAMPAGNE_GOLD_TOP_ARGB),
+        Color(PaperToolTrayMaterialSpec.PHOTO_ADAPTIVE_CHAMPAGNE_GOLD_BOTTOM_ARGB),
+    ),
+)
+
+private val TrayBrushContactShadowColor: Color = Color(PaperToolTrayMaterialSpec.BRUSH_SHADOW_COLOR_ARGB)
+
+private fun Modifier.trayTopLightRimHighlight(cornerRadiusDp: Float): Modifier =
+    this.drawWithCache {
+        val rimWidthPx = PaperToolTrayMaterialSpec.TRAY_TOP_RIM_HIGHLIGHT_WIDTH_DP.dp.toPx()
+        val cornerPx = cornerRadiusDp.dp.toPx()
+        val rimColor = Color(PaperToolTrayMaterialSpec.TRAY_TOP_RIM_HIGHLIGHT_ARGB)
+            .copy(alpha = PaperToolTrayMaterialSpec.TRAY_TOP_RIM_HIGHLIGHT_ALPHA)
+        val rimBrush = Brush.verticalGradient(
+            colors = listOf(rimColor, Color.Transparent),
+            startY = 0f,
+            endY = cornerPx.coerceAtLeast(1f),
+        )
+        val rimStroke = Stroke(width = rimWidthPx)
+        val inset = rimWidthPx * 0.5f
+        val innerCorner = (cornerPx - inset).coerceAtLeast(0f)
+        onDrawWithContent {
+            drawContent()
+            drawRoundRect(
+                brush = rimBrush,
+                topLeft = Offset(inset, inset),
+                size = Size(
+                    (size.width - rimWidthPx).coerceAtLeast(0f),
+                    (size.height - rimWidthPx).coerceAtLeast(0f),
+                ),
+                cornerRadius = CornerRadius(innerCorner, innerCorner),
+                style = rimStroke,
+            )
+        }
+    }
+
+private fun Modifier.capsuleBottomContactShadow(): Modifier =
+    this.drawWithCache {
+        val shadowHeightPx = PaperToolTrayMaterialSpec.CAPSULE_CONTACT_SHADOW_HEIGHT_DP.dp.toPx()
+        val shadowColor = Color(PaperToolTrayMaterialSpec.CAPSULE_CONTACT_SHADOW_ARGB)
+            .copy(alpha = PaperToolTrayMaterialSpec.CAPSULE_CONTACT_SHADOW_ALPHA)
+        val horizontalInset = size.width * 0.08f
+        val stripWidth = (size.width - horizontalInset * 2f).coerceAtLeast(0f)
+        val stripHeight = shadowHeightPx * 1.4f
+        val corner = CornerRadius(stripHeight * 0.5f, stripHeight * 0.5f)
+        onDrawBehind {
+            drawRoundRect(
+                color = shadowColor,
+                topLeft = Offset(horizontalInset, size.height - shadowHeightPx * 0.4f),
+                size = Size(stripWidth, stripHeight),
+                cornerRadius = corner,
+            )
+        }
+    }
+
+private fun Modifier.selectedSwatchBottomContactShadow(): Modifier =
+    this.drawWithCache {
+        val shadowOffsetY = PaperToolTrayMaterialSpec.SWATCH_SELECTED_CONTACT_SHADOW_HEIGHT_DP.dp.toPx()
+        val shadowColor = Color(PaperToolTrayMaterialSpec.SWATCH_SELECTED_CONTACT_SHADOW_ARGB)
+            .copy(alpha = PaperToolTrayMaterialSpec.SWATCH_SELECTED_CONTACT_SHADOW_ALPHA)
+        val radius = size.minDimension * 0.49f
+        val center = Offset(size.width * 0.5f, size.height * 0.5f + shadowOffsetY)
+        onDrawBehind {
+            drawCircle(
+                color = shadowColor,
+                radius = radius,
+                center = center,
+            )
+        }
+    }
+
+private fun Modifier.ceramicPaintPanCore(): Modifier =
+    this.drawWithCache {
+        val glazeCenter = Offset(
+            size.width * (0.5f + PaperToolTrayMaterialSpec.CERAMIC_GLAZE_CENTER_OFFSET_X_FRACTION),
+            size.height * (0.5f + PaperToolTrayMaterialSpec.CERAMIC_GLAZE_CENTER_OFFSET_Y_FRACTION),
+        )
+        val glazeRadius = (size.minDimension * PaperToolTrayMaterialSpec.CERAMIC_GLAZE_RADIUS_FRACTION)
+            .coerceAtLeast(1f)
+        val glazeBrush = Brush.radialGradient(
+            colors = listOf(
+                Color(PaperToolTrayMaterialSpec.CERAMIC_GLAZE_HIGHLIGHT_COLOR_ARGB)
+                    .copy(alpha = PaperToolTrayMaterialSpec.CERAMIC_GLAZE_HIGHLIGHT_ALPHA),
+                Color.Transparent,
+            ),
+            center = glazeCenter,
+            radius = glazeRadius,
+        )
+        val wellStrokePx = PaperToolTrayMaterialSpec.CERAMIC_WELL_STROKE_WIDTH_DP.dp.toPx()
+        val wellBrush = Brush.linearGradient(
+            colors = listOf(
+                Color(PaperToolTrayMaterialSpec.CERAMIC_WELL_TOP_LEFT_SHADOW_ARGB)
+                    .copy(alpha = PaperToolTrayMaterialSpec.CERAMIC_WELL_TOP_LEFT_SHADOW_ALPHA),
+                Color(PaperToolTrayMaterialSpec.CERAMIC_WELL_BOTTOM_RIGHT_HIGHLIGHT_ARGB)
+                    .copy(alpha = PaperToolTrayMaterialSpec.CERAMIC_WELL_BOTTOM_RIGHT_HIGHLIGHT_ALPHA),
+            ),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height),
+        )
+        val wellStroke = Stroke(width = wellStrokePx)
+        val wellRadius = ((size.minDimension - wellStrokePx) * 0.5f).coerceAtLeast(0f)
+        onDrawWithContent {
+            drawContent()
+            drawCircle(brush = glazeBrush)
+            drawCircle(
+                brush = wellBrush,
+                radius = wellRadius,
+                style = wellStroke,
+            )
+        }
+    }
 
 private val TrayPaperBevelBrush: Brush = Brush.verticalGradient(
     colors = listOf(TrayBevelHighlightColor, TrayBevelShadowColor),
@@ -233,6 +421,7 @@ fun PaperToolTray(
             )
             .clip(trayShape)
             .background(TraySurfaceColor)
+            .trayTopLightRimHighlight(cornerRadiusDp = 26f)
             .border(width = 0.6.dp, brush = TrayPaperBevelBrush, shape = trayShape)
             .padding(top = 8.dp, bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -413,6 +602,7 @@ fun PaperToolTray(
             val indexChipShape = RoundedCornerShape(10.dp)
             Box(
                 modifier = Modifier
+                    .capsuleBottomContactShadow()
                     .clip(indexChipShape)
                     .background(TrayElevatedPaperColor)
                     .border(width = 0.6.dp, brush = TrayPaperBevelBrush, shape = indexChipShape)
@@ -557,6 +747,13 @@ private fun InkSwatchDot(
                     scaleX = s
                     scaleY = s
                 }
+                .then(
+                    if (isSelected) {
+                        Modifier.selectedSwatchBottomContactShadow()
+                    } else {
+                        Modifier
+                    },
+                )
                 .clip(CircleShape)
                 .then(
                     when {
@@ -567,7 +764,7 @@ private fun InkSwatchDot(
                         )
                         isPhotoAdaptive -> Modifier.border(
                             width = 0.75.dp,
-                            color = TrayPhotoAdaptiveGoldColor,
+                            brush = TrayPhotoAdaptiveGoldBevelBrush,
                             shape = CircleShape,
                         )
                         else -> Modifier.border(
@@ -580,6 +777,7 @@ private fun InkSwatchDot(
                 .padding(if (isSelected) 3.dp else if (isPhotoAdaptive) 2.dp else 1.5.dp)
                 .clip(CircleShape)
                 .background(swatchColor)
+                .ceramicPaintPanCore()
                 .border(width = 0.5.dp, color = TraySwatchOutlineColor, shape = CircleShape),
         )
     }
@@ -642,6 +840,7 @@ private fun StrokeWeightPresetDot(
                     scaleX = s
                     scaleY = s
                 }
+                .capsuleBottomContactShadow()
                 .clip(pillShape)
                 .background(if (isSelected) TrayTerracottaTintColor else TrayElevatedPaperColor)
                 .then(
@@ -739,6 +938,22 @@ private fun PhysicalBrushInstrumentItem(
         contentAlignment = Alignment.BottomCenter,
     ) {
         Column(
+            modifier = Modifier.drawWithCache {
+                val brushWidthPx = 40.dp.toPx()
+                val brushHeightPx = 58.dp.toPx()
+                onDrawBehind {
+                    val shadowSpec = PaperToolTrayMaterialSpec.computeBrushShadow(animatedLiftDpState.value)
+                    val shadowWidthPx = brushWidthPx * shadowSpec.widthFraction
+                    val shadowHeightPx = shadowSpec.heightDp.dp.toPx()
+                    val centerX = size.width * 0.5f
+                    val topY = brushHeightPx - shadowHeightPx * 0.45f
+                    drawOval(
+                        color = TrayBrushContactShadowColor.copy(alpha = shadowSpec.alpha),
+                        topLeft = Offset(centerX - shadowWidthPx * 0.5f, topY),
+                        size = Size(shadowWidthPx, shadowHeightPx),
+                    )
+                }
+            },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Bottom,
         ) {
