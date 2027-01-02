@@ -55,6 +55,9 @@ android {
                 System.getProperty("captureRackAnglesDir")?.let { dir ->
                     test.systemProperty("captureRackAnglesDir", dir)
                 }
+                System.getProperty("capturePutBackHandoffDir")?.let { dir ->
+                    test.systemProperty("capturePutBackHandoffDir", dir)
+                }
             }
         }
     }

@@ -239,6 +239,11 @@ internal object PutBackHandoffMath {
     const val PUT_BACK_ARC_PEAK_LIFT_DP: Float = 14f
     const val CARD_SHADOW_EXPANDED_DP: Float = 28f
     const val CARD_SHADOW_SLOT_DP: Float = 2f
+    const val PUT_BACK_HANDOFF_START_PROGRESS: Float = 0.10f
+    const val OPEN_CARD_BORDER_DP: Float = 10f
+    const val SLOT_CARD_BORDER_DP: Float = 4f
+    const val OPEN_CARD_CORNER_DP: Float = 2f
+    const val SLOT_CARD_CORNER_DP: Float = 1.5f
 
     fun resolveLatchedOriginRect(
         currentLatched: Rect?,
@@ -273,6 +278,65 @@ internal object PutBackHandoffMath {
     fun computeDynamicShadowElevationDp(progress: Float): Float {
         val p = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
         return CARD_SHADOW_SLOT_DP + (CARD_SHADOW_EXPANDED_DP - CARD_SHADOW_SLOT_DP) * p
+    }
+
+    /**
+     * 计算屏幕像素级等效白边内边距（dp）：
+     * 当 `p = 0f` 时返回 `slotBorderDp / safeStartScale`，叠乘 `startScale` 后屏幕实际白边严格等于 `slotBorderDp`（4.0dp），
+     * 彻底消除交接瞬间白边从 1.47dp 暴涨至 4.0dp 的内缩跳变。
+     */
+    fun computeEquivalentBorderPaddingDp(
+        progress: Float,
+        startScale: Float,
+        openBorderDp: Float = OPEN_CARD_BORDER_DP,
+        slotBorderDp: Float = SLOT_CARD_BORDER_DP,
+    ): Float {
+        val p = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+        val safeStartScale = if (startScale.isFinite()) {
+            startScale.coerceIn(START_SCALE_MIN, START_SCALE_MAX)
+        } else {
+            DEFAULT_FALLBACK_START_SCALE
+        }
+        val currentScale = safeStartScale + (1f - safeStartScale) * p
+        val targetScreenBorderDp = slotBorderDp + (openBorderDp - slotBorderDp) * p
+        return targetScreenBorderDp / currentScale
+    }
+
+    /**
+     * 计算屏幕像素级等效裁纸圆角（dp）：
+     * 当 `p = 0f` 时返回 `slotCornerDp / safeStartScale`，叠乘 `startScale` 后屏幕实际圆角严格等于 `slotCornerDp`（1.5dp）。
+     */
+    fun computeEquivalentCornerRadiusDp(
+        progress: Float,
+        startScale: Float,
+        openCornerDp: Float = OPEN_CARD_CORNER_DP,
+        slotCornerDp: Float = SLOT_CARD_CORNER_DP,
+    ): Float {
+        val p = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+        val safeStartScale = if (startScale.isFinite()) {
+            startScale.coerceIn(START_SCALE_MIN, START_SCALE_MAX)
+        } else {
+            DEFAULT_FALLBACK_START_SCALE
+        }
+        val currentScale = safeStartScale + (1f - safeStartScale) * p
+        val targetScreenCornerDp = slotCornerDp + (openCornerDp - slotCornerDp) * p
+        return targetScreenCornerDp / currentScale
+    }
+
+    /**
+     * 计算回架末段（`p <= 0.10f`）上层浮卡在 `graphicsLayer` 中的平滑溶出透明度：
+     * - 非回架阶段（`!isReturningToRack`）或 `p >= 0.10f` 严格返回 `1f`；
+     * - 回架最后 10% 尾段线性溶出至 `0f`，使位于金属前挡丝后方的真实槽位卡片柔和显露，视觉呈现前挡丝平滑扣住卡片下沿。
+     */
+    fun computeFloatingCardHandoffAlpha(
+        progress: Float,
+        isReturningToRack: Boolean,
+    ): Float {
+        if (!isReturningToRack) return 1f
+        if (!progress.isFinite()) return 0f
+        val p = progress.coerceIn(0f, 1f)
+        if (p >= PUT_BACK_HANDOFF_START_PROGRESS) return 1f
+        return (p / PUT_BACK_HANDOFF_START_PROGRESS).coerceIn(0f, 1f)
     }
 }
 
@@ -510,6 +574,7 @@ fun MuseumExhibitDetailScreen(
     motionPolicy: ReducedMotionPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(
         ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
     ),
+    debugPutBackProgressOverride: Float? = null,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -540,7 +605,7 @@ fun MuseumExhibitDetailScreen(
     var isBackEditing by remember(activeRecord.id) { mutableStateOf(false) }
     var isJournalEditing by remember(activeRecord.id) { mutableStateOf(false) }
     var isMoreMenuOpen by remember(activeRecord.id) { mutableStateOf(false) }
-    var isReturningToRack by remember(activeRecord.id) { mutableStateOf(false) }
+    var isReturningToRack by remember(activeRecord.id) { mutableStateOf(debugPutBackProgressOverride != null) }
     var isSlotHandedOff by remember(activeRecord.id) { mutableStateOf(false) }
     var latchedOriginRect by remember(activeRecord.id) {
         mutableStateOf(PostcardRackSharedState.pulledOutSlotRect)
@@ -551,6 +616,32 @@ fun MuseumExhibitDetailScreen(
             incomingRect = PostcardRackSharedState.pulledOutSlotRect,
             isSlotHandedOff = isSlotHandedOff,
         )
+    }
+    // 若进入详情页时背景书架存在非 90° 整数倍残余偏角，后台平滑归正至最近 90° 整数面以保证回落角度严丝合缝
+    LaunchedEffect(activeRecord.id) {
+        val initialYaw = PostcardRackSharedState.rackYawDegrees
+        val snappedYaw = PostcardRackContract.computeSnapTargetYawDegrees(
+            currentYawDegrees = initialYaw,
+            velocityDegPerSec = 0f,
+        )
+        if (abs(snappedYaw - initialYaw) > 0.05f) {
+            if (motionPolicy.useInstantDeckSnap) {
+                PostcardRackSharedState.rackYawDegrees = snappedYaw
+            } else {
+                val alignAnim = Animatable(initialYaw)
+                alignAnim.animateTo(
+                    targetValue = snappedYaw,
+                    animationSpec = spring(
+                        dampingRatio = 0.92f,
+                        stiffness = 260f,
+                        visibilityThreshold = 0.05f,
+                    ),
+                ) {
+                    PostcardRackSharedState.rackYawDegrees = value
+                }
+                PostcardRackSharedState.rackYawDegrees = snappedYaw
+            }
+        }
     }
     var storyDraft by remember(activeRecord.id) { mutableStateOf(activeRecord.note) }
     var locationDraft by remember(activeRecord.id) { mutableStateOf(activeRecord.location) }
@@ -586,11 +677,25 @@ fun MuseumExhibitDetailScreen(
     // 抽卡入场 / 归位退场进度：0f（在架体原槽位中）↔ 1f（屏幕正中放大 + 背景架体虚化 10dp）
     // 自动显影模式下直接以大卡居中形态进入（1f），显影完成后自动丝滑回架
     val pullOutProgress = remember(activeRecord.id, autoDevelopAndPutBack) {
-        Animatable(if (motionPolicy.useInstantDeckSnap || autoDevelopAndPutBack) 1f else 0f)
+        Animatable(
+            debugPutBackProgressOverride?.coerceIn(0f, 1f)
+                ?: if (motionPolicy.useInstantDeckSnap || autoDevelopAndPutBack) 1f else 0f,
+        )
     }
-    // 底部「放回架上」胶囊独立退出透明度：点击放回时前 120ms 优先退出
-    val putBackCapsuleExitAlpha = remember(activeRecord.id) { Animatable(1f) }
-    LaunchedEffect(activeRecord.id, autoDevelopAndPutBack) {
+    // 底部「放回架上」胶囊独立退出透明度：点击放回时与翻正/入槽三轨并行退场
+    val putBackCapsuleExitAlpha = remember(activeRecord.id) {
+        Animatable(if (debugPutBackProgressOverride != null && debugPutBackProgressOverride < 0.99f) 0f else 1f)
+    }
+    LaunchedEffect(activeRecord.id, autoDevelopAndPutBack, debugPutBackProgressOverride) {
+        if (debugPutBackProgressOverride != null) {
+            val clamped = debugPutBackProgressOverride.coerceIn(0f, 1f)
+            isReturningToRack = true
+            isSlotHandedOff = false
+            PostcardRackSharedState.pulledOutRecordId = activeRecord.id
+            pullOutProgress.snapTo(clamped)
+            putBackCapsuleExitAlpha.snapTo(if (clamped >= 0.99f) 1f else 0f)
+            return@LaunchedEffect
+        }
         PostcardRackSharedState.pulledOutRecordId = activeRecord.id
         putBackCapsuleExitAlpha.snapTo(1f)
         if (motionPolicy.useInstantDeckSnap || autoDevelopAndPutBack) {
@@ -752,51 +857,61 @@ fun MuseumExhibitDetailScreen(
         tactile.feedback(MechanicalSound.PAPER_FLIP, HapticCue.TICK, volume = 0.72f)
         scope.launch {
             if (!motionPolicy.useInstantDeckSnap) {
-                // 放回胶囊前 110ms 优先优雅退出
-                putBackCapsuleExitAlpha.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = 110),
-                )
-            } else {
-                putBackCapsuleExitAlpha.snapTo(0f)
-            }
-            if (isFlippedToBack || abs(flipRotationAnim.value) > 1f) {
-                isFlippedToBack = false
-                if (!motionPolicy.useInstantDeckSnap) {
-                    flipRotationAnim.animateTo(
-                        targetValue = 0f,
-                        animationSpec = spring(
-                            dampingRatio = 0.84f,
-                            stiffness = 380f,
-                        ),
-                    )
-                } else {
-                    flipRotationAnim.snapTo(0f)
+                // 三轨并行丝绒回架（1:1 复刻 docs/书架.mp4 f1249..f1271）：
+                // 按钮柔和退场 + 背面 180°→0° 3D 翻正 + 临界阻尼亚像素收敛入槽同步推进，零串行割裂等待
+                val needsFlipBack = isFlippedToBack || abs(flipRotationAnim.value) > 1f
+                if (needsFlipBack) {
+                    isFlippedToBack = false
                 }
-            }
-            if (!motionPolicy.useInstantDeckSnap) {
-                // 弹簧归位曲线，入槽临界点（p <= 0.02f）补发落槽轻震闭环
-                var landingTickFired = false
-                pullOutProgress.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(
-                        dampingRatio = 0.86f,
-                        stiffness = 260f,
-                    ),
-                ) {
-                    if (!landingTickFired && value <= 0.02f) {
-                        landingTickFired = true
-                        tactile.haptic(HapticCue.TICK)
+                coroutineScope {
+                    launch {
+                        putBackCapsuleExitAlpha.animateTo(
+                            targetValue = 0f,
+                            animationSpec = tween(durationMillis = 120),
+                        )
+                    }
+                    if (needsFlipBack) {
+                        launch {
+                            flipRotationAnim.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.92f,
+                                    stiffness = 280f,
+                                    visibilityThreshold = 0.25f,
+                                ),
+                            )
+                        }
+                    }
+                    launch {
+                        var landingTickFired = false
+                        pullOutProgress.animateTo(
+                            targetValue = 0f,
+                            animationSpec = spring(
+                                dampingRatio = 1.0f,
+                                stiffness = 190f,
+                                visibilityThreshold = 0.0005f,
+                            ),
+                        ) {
+                            if (!landingTickFired && value <= 0.015f) {
+                                landingTickFired = true
+                                tactile.haptic(HapticCue.TICK)
+                            }
+                        }
+                        if (!landingTickFired) {
+                            tactile.haptic(HapticCue.TICK)
+                        }
                     }
                 }
-                if (!landingTickFired) {
-                    tactile.haptic(HapticCue.TICK)
-                }
             } else {
+                putBackCapsuleExitAlpha.snapTo(0f)
+                if (isFlippedToBack || abs(flipRotationAnim.value) > 1f) {
+                    isFlippedToBack = false
+                    flipRotationAnim.snapTo(0f)
+                }
                 pullOutProgress.snapTo(0f)
                 tactile.haptic(HapticCue.TICK)
             }
-            // 同一帧内无缝交接：底层真槽位卡片瞬间显形、上层浮动卡片瞬间隐身，等待交接帧上屏后再卸载详情页
+            // 浮卡已于 p <= 0.10f 尾段零重组平滑溶出，等待最终帧上屏后再卸载详情页
             isSlotHandedOff = true
             PostcardRackSharedState.clearPullOut()
             withFrameNanos { }
@@ -1398,6 +1513,12 @@ fun MuseumExhibitDetailScreen(
                 ),
         ) {
             PbrRackSunlitWallBackground()
+            val shouldReleaseUnderlyingSlot by remember(activeRecord.id) {
+                derivedStateOf {
+                    isSlotHandedOff ||
+                        (isReturningToRack && pullOutProgress.value <= PutBackHandoffMath.PUT_BACK_HANDOFF_START_PROGRESS)
+                }
+            }
             Box(
                 contentAlignment = Alignment.TopCenter,
                 modifier = Modifier
@@ -1408,7 +1529,7 @@ fun MuseumExhibitDetailScreen(
                     memories = safeRecords,
                     rackYawDegreesProvider = { PostcardRackSharedState.rackYawDegrees },
                     scrollOffsetPxProvider = { PostcardRackSharedState.rackScrollOffsetPx },
-                    pulledOutRecordId = if (isSlotHandedOff) null else activeRecord.id,
+                    pulledOutRecordId = if (shouldReleaseUnderlyingSlot) null else activeRecord.id,
                     enablePixelDevelop = false,
                     interactive = false,
                     onPulledOutSlotRectMeasured = { rect ->
@@ -1716,12 +1837,11 @@ fun MuseumExhibitDetailScreen(
         ) {
             var swipeAccumPx by remember { mutableFloatStateOf(0f) }
 
-            // 外层未施加 rotationY 的正交世界坐标包装容器，彻底消除过 90° 局部透视压缩与反向跳变
+            // 外层未施加 rotationY 的全屏正交世界坐标包装容器（避免 alpha < 1f 触发 offscreen saveLayer 时被居中卡片盒裁切）
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .width(targetCardWidthDp)
-                    .aspectRatio(PostcardRackContract.POSTCARD_ASPECT_RATIO)
+                    .fillMaxSize()
                     .then(
                         if (!isJournalEditing && !isReturningToRack && !isBackEditing) {
                             Modifier.pointerInput(activeRecord.id, targetCardWidthPx) {
@@ -1813,7 +1933,8 @@ fun MuseumExhibitDetailScreen(
                     contentDescription = null,
                     contentScale = ContentScale.FillBounds,
                     modifier = Modifier
-                        .fillMaxSize()
+                        .width(targetCardWidthDp)
+                        .aspectRatio(PostcardRackContract.POSTCARD_ASPECT_RATIO)
                         .graphicsLayer {
                             val p = pullOutProgress.value.coerceIn(0f, 1f)
                             val flipRotationY = flipRotationAnim.value
@@ -1836,6 +1957,10 @@ fun MuseumExhibitDetailScreen(
                                 1f
                             }
                             val shadowAlpha = if (isSlotHandedOff) 0f else (p * (1f - flipEdgeShadeAlpha * 0.5f)).coerceIn(0f, 1f)
+                            val handoffAlpha = PutBackHandoffMath.computeFloatingCardHandoffAlpha(
+                                progress = p,
+                                isReturningToRack = isReturningToRack,
+                            )
                             val swipeDownTransform = computeDetailSwipeDownTransform(
                                 rawDragY = detailSwipeDownOffsetY.value,
                                 thresholdPx = swipeDownPutBackThresholdPx,
@@ -1849,7 +1974,7 @@ fun MuseumExhibitDetailScreen(
                             scaleX = s * 1.48f
                             scaleY = s * 1.44f
                             rotationY = shadowRotY
-                            alpha = shadowAlpha * sharePreviewCardAlpha
+                            alpha = shadowAlpha * sharePreviewCardAlpha * handoffAlpha
                             cameraDistance = 16f * density.density
                             clip = false
                         },
@@ -1862,7 +1987,8 @@ fun MuseumExhibitDetailScreen(
                 listOf(1.0f, 0.5f).forEach { layerFactor ->
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .width(targetCardWidthDp)
+                            .aspectRatio(PostcardRackContract.POSTCARD_ASPECT_RATIO)
                             .graphicsLayer {
                                 val p = pullOutProgress.value.coerceIn(0f, 1f)
                                 val flipRotationY = flipRotationAnim.value
@@ -1896,11 +2022,17 @@ fun MuseumExhibitDetailScreen(
                                 val imeLiftPx = if (isShowingBackFace) backEditImeLiftDpState.value.toPx() else 0f
                                 translationX = animatedTx + (edgeShiftPx + detailRestSlabOffsetXPx * restFactor) * layerFactor * p
                                 translationY = animatedTy + swipeDownTy - imeLiftPx + (detailRestSlabOffsetYPx * restFactor) * layerFactor * p
+                                // 回架进入末段交接窗（p <= 0.10f）前提前淡出双层纸芯，避免浮卡半透明溶出时底层深色纸芯透色重影
+                                val slabHandoffAlpha = if (isReturningToRack) {
+                                    ((p - PutBackHandoffMath.PUT_BACK_HANDOFF_START_PROGRESS) / 0.10f).coerceIn(0f, 1f)
+                                } else {
+                                    1f
+                                }
                                 val s = animatedScale * flipRenderState.liftScale * swipeDownScale
                                 scaleX = s
                                 scaleY = s
                                 rotationY = flipRotationY
-                                alpha = if (isSlotHandedOff) 0f else sharePreviewCardAlpha
+                                alpha = if (isSlotHandedOff) 0f else sharePreviewCardAlpha * slabHandoffAlpha
                                 cameraDistance = 16f * density.density
                                 clip = false
                             }
@@ -1928,7 +2060,8 @@ fun MuseumExhibitDetailScreen(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .fillMaxSize()
+                        .width(targetCardWidthDp)
+                        .aspectRatio(PostcardRackContract.POSTCARD_ASPECT_RATIO)
                         .graphicsLayer {
                             val p = pullOutProgress.value.coerceIn(0f, 1f)
                             val flipRotationY = flipRotationAnim.value
@@ -1965,6 +2098,18 @@ fun MuseumExhibitDetailScreen(
                             clip = false
                         },
                 ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val p = pullOutProgress.value.coerceIn(0f, 1f)
+                                alpha = PutBackHandoffMath.computeFloatingCardHandoffAlpha(
+                                    progress = p,
+                                    isReturningToRack = isReturningToRack,
+                                )
+                            },
+                    ) {
                 if (!isShowingBackFace) {
                     // 正面明信片（1:1 复刻 k09_6.77s.png：#E8DEC9 10dp 暖米微点纹纸质边框 + 2dp 微圆角 + 悬浮投影）
                     PostcardRackFrontCard(
@@ -1981,6 +2126,7 @@ fun MuseumExhibitDetailScreen(
                         developProgress = developProgressAnim.value,
                         developTimeSeconds = developTimeSeconds,
                         pullOutProgressProvider = pullOutProgressProvider,
+                        startScale = startScale,
                         onStrokeCommitted = { stroke ->
                             undoStack = (undoStack + journalDoc).takeLast(24)
                             redoStack = emptyList()
@@ -2152,6 +2298,7 @@ fun MuseumExhibitDetailScreen(
                                 ),
                             ),
                     )
+                }
                 }
                 }
             }
@@ -2354,8 +2501,9 @@ private fun PostcardRackFrontCard(
     developProgress: Float = 1f,
     developTimeSeconds: Float = 0f,
     pullOutProgressProvider: (() -> Float)? = null,
+    startScale: Float = PutBackHandoffMath.DEFAULT_FALLBACK_START_SCALE,
     borderPaddingDp: Dp = 10.dp,
-    cardCornerDp: Dp = 1.dp,
+    cardCornerDp: Dp = 2.dp,
     cardShadowElevationDp: Dp = 28.dp,
     onStrokeCommitted: (com.lifecamera.app.ui.journal.PaperStroke) -> Unit,
     onTapVoiceCapsule: () -> Unit = {},
@@ -2365,8 +2513,22 @@ private fun PostcardRackFrontCard(
 ) {
     val context = LocalContext.current
     val resolvedPullOutP = pullOutProgressProvider?.invoke()?.coerceIn(0f, 1f)
-    val effectiveBorderPaddingDp = if (resolvedPullOutP != null) (3.5f + (10f - 3.5f) * resolvedPullOutP).dp else borderPaddingDp
-    val effectiveCardCornerDp = if (resolvedPullOutP != null) (1.5f + (1.0f - 1.5f) * resolvedPullOutP).dp else cardCornerDp
+    val effectiveBorderPaddingDp = if (resolvedPullOutP != null) {
+        PutBackHandoffMath.computeEquivalentBorderPaddingDp(
+            progress = resolvedPullOutP,
+            startScale = startScale,
+        ).dp
+    } else {
+        borderPaddingDp
+    }
+    val effectiveCardCornerDp = if (resolvedPullOutP != null) {
+        PutBackHandoffMath.computeEquivalentCornerRadiusDp(
+            progress = resolvedPullOutP,
+            startScale = startScale,
+        ).dp
+    } else {
+        cardCornerDp
+    }
     val effectiveShadowElevationDp = if (resolvedPullOutP != null) {
         PutBackHandoffMath.computeDynamicShadowElevationDp(resolvedPullOutP).dp
     } else {
