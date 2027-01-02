@@ -60,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -228,6 +229,16 @@ internal fun PostcardRackEditorialHeader(
                     .height(27.dp)
                     .clip(capsuleShape)
                     .background(Color(0xFFB39D86).copy(alpha = 0.42f))
+                    .border(
+                        width = 0.5.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color(0xFFFFFFFF).copy(alpha = 0.42f),
+                                Color(0xFF6E5A44).copy(alpha = 0.16f),
+                            ),
+                        ),
+                        shape = capsuleShape,
+                    )
                     .then(
                         if (onStatusCapsuleClick != null) {
                             Modifier
