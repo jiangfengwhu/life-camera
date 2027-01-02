@@ -438,6 +438,53 @@ internal fun resolveDetailTopFaceLabel(
     return if (!hasStory && !hasVoiceMemo) "翻面留声" else "正面"
 }
 
+private val SHARE_CAPTION_WHITESPACE_REGEX = Regex("[\\s\\u3000]+")
+private val SHARE_CAPTION_OUTER_QUOTE_PAIRS = listOf(
+    '「' to '」',
+    '『' to '』',
+    '“' to '”',
+)
+
+/**
+ * 净化晒图故事正文（纯 Kotlin，100% 兼容既有空故事契约）：
+ * - 将 `\r\n` / `\n` 及连续空白折叠为单个空格并 trim；
+ * - 若故事首尾已由成对 `「…」`、`『…』` 或 `“…”` 完整包裹，仅剥离最外层成对引号再 trim，杜绝外层排印出现双引号套娃；
+ * - 单边不成对引号或分段独立引号原样保留，不做误裁；
+ * - 空串、`null`、纯空白或仅成对空引号（如 `「」` / `『』` / `“”`）严格返回 `""`。
+ */
+internal fun sanitizeShareCaptionStory(rawStory: String?): String {
+    val collapsed = rawStory?.replace(SHARE_CAPTION_WHITESPACE_REGEX, " ")?.trim().orEmpty()
+    if (collapsed.isEmpty()) return ""
+    if (collapsed.length >= 2) {
+        val first = collapsed.first()
+        val last = collapsed.last()
+        val matchedPair = SHARE_CAPTION_OUTER_QUOTE_PAIRS.firstOrNull { (open, close) ->
+            first == open && last == close
+        }
+        if (matchedPair != null) {
+            val (open, close) = matchedPair
+            var depth = 0
+            var wrappedBySingleOuterPair = true
+            for (index in collapsed.indices) {
+                when (collapsed[index]) {
+                    open -> depth++
+                    close -> {
+                        depth--
+                        if (depth == 0 && index < collapsed.lastIndex) {
+                            wrappedBySingleOuterPair = false
+                            break
+                        }
+                    }
+                }
+            }
+            if (wrappedBySingleOuterPair && depth == 0) {
+                return collapsed.substring(1, collapsed.lastIndex).trim()
+            }
+        }
+    }
+    return collapsed
+}
+
 /**
  * 格式化晒图预览一键「复制配文」发帖文案（去 AI 味，适配小红书/朋友圈直发）：
  * - 有地点：`「故事正文」 · 地点 #像诉`
@@ -448,7 +495,7 @@ internal fun formatShareCaptionForClipboard(
     story: String?,
     location: String?,
 ): String {
-    val cleanStory = story?.trim().orEmpty()
+    val cleanStory = sanitizeShareCaptionStory(story)
     if (cleanStory.isEmpty()) return ""
     val cleanLocation = location?.trim().orEmpty()
     return if (cleanLocation.isNotEmpty()) {
@@ -483,6 +530,23 @@ internal fun copyShareCaptionSilentlyToClipboard(
  */
 internal fun resolveSavedShareCardToastMessage(captionCopied: Boolean): String {
     return if (captionCopied) "已存相册 · 配文已复制" else "已存相册"
+}
+
+/**
+ * 解析留声短片导出成功落盘后的阳极黑曜石轻提示文案（4 种组合均 <= 14 字，适配 360dp 窄屏单行不截断）：
+ * - 落盘相册且静默复制配文：`"留声短片已存 · 配文已复制"`
+ * - 落盘相册但无故事未写剪贴板：`"留声短片已存相册，再点可分享"`
+ * - 仅缓存生成且静默复制配文：`"短片已生成 · 配文已复制"`
+ * - 仅缓存生成且无故事未写剪贴板：`"留声短片已生成，再点可分享"`
+ */
+internal fun resolveSavedVoiceVideoToastMessage(
+    savedToGallery: Boolean,
+    captionCopied: Boolean,
+): String = when {
+    savedToGallery && captionCopied -> "留声短片已存 · 配文已复制"
+    savedToGallery -> "留声短片已存相册，再点可分享"
+    captionCopied -> "短片已生成 · 配文已复制"
+    else -> "留声短片已生成，再点可分享"
 }
 
 /**
@@ -1774,8 +1838,18 @@ fun MuseumExhibitDetailScreen(
                     exportedVoiceVideoFile = outcome.cacheFile
                     voiceVideoExportProgress = 1f
                     voiceVideoExportPhase = VoiceVideoExportPhase.SAVED
+                    val captionCopied = runCatching {
+                        copyShareCaptionSilentlyToClipboard(
+                            context = context,
+                            story = storyDraft,
+                            location = locationDraft,
+                        )
+                    }.getOrDefault(false)
                     showToast(
-                        if (outcome.savedToGallery) "留声短片已存相册，再点可分享" else "留声短片已生成，再点可分享",
+                        resolveSavedVoiceVideoToastMessage(
+                            savedToGallery = outcome.savedToGallery,
+                            captionCopied = captionCopied,
+                        ),
                     )
                 }
                 is VoiceVideoExportOutcome.Failed -> {
