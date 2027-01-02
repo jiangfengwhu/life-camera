@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ (API 31+) 数据提取与云备份规则：
+     采用白名单策略，仅保留轻量数据库、偏好设置与 filesDir 下的结构化元数据（store / paper_journals）；
+     显式排除大体积用户原图（photos）与留声音频（voice_memos），且不纳入 root/cache（图片解码与分享导出缓存）与 external 目录，
+     避免超出 25MB 系统云备份配额导致配置与元数据备份失败。 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="database" path="." />
+        <include domain="sharedpref" path="." />
+        <include domain="file" path="." />
+        <!-- 排除大体积用户原图与留声音频目录 -->
+        <exclude domain="file" path="photos" />
+        <exclude domain="file" path="voice_memos" />
+    </cloud-backup>
+
+    <device-transfer>
+        <include domain="database" path="." />
+        <include domain="sharedpref" path="." />
+        <include domain="file" path="." />
+        <exclude domain="file" path="photos" />
+        <exclude domain="file" path="voice_memos" />
+    </device-transfer>
+</data-extraction-rules>

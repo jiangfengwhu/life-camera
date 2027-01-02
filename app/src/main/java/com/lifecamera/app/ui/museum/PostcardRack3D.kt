@@ -1994,6 +1994,9 @@ private fun RackPostcardSlot(
                             .padding(4.dp),
                     ) {
                         // 显影态与静态态严格共用同一 AsyncImage 与裁剪几何，零视差跳变，叠加 0.65.dp 四边压裱内槽微影
+                        var isImageLoadError by remember(record.photoPath) {
+                            mutableStateOf(record.photoPath.isBlank())
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -2002,32 +2005,41 @@ private fun RackPostcardSlot(
                                 .background(PostcardRack3DMetrics.DEVELOP_WARM_PAPER_BASE)
                                 .rackSlotMountBevel(),
                         ) {
-                            AsyncImage(
-                                model = request,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .then(
-                                        if (isDeveloping && dissolveShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                            Modifier.graphicsLayer {
-                                                val progress = developProgressProvider().coerceIn(0f, 1f)
-                                                renderEffect = PhotoDissolveRebuildShader
-                                                    .createRenderEffectOrNull(
-                                                        shader = dissolveShader,
-                                                        width = size.width,
-                                                        height = size.height,
-                                                        timeSeconds = timeSecondsProvider(),
-                                                        progress = progress,
-                                                        warmPaperMode = true,
-                                                    )
-                                                    ?.asComposeRenderEffect()
-                                            }
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
-                            )
+                            if (record.photoPath.isNotBlank()) {
+                                AsyncImage(
+                                    model = request,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    onSuccess = { isImageLoadError = false },
+                                    onError = { isImageLoadError = true },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(
+                                            if (isDeveloping && dissolveShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                Modifier.graphicsLayer {
+                                                    val progress = developProgressProvider().coerceIn(0f, 1f)
+                                                    renderEffect = PhotoDissolveRebuildShader
+                                                        .createRenderEffectOrNull(
+                                                            shader = dissolveShader,
+                                                            width = size.width,
+                                                            height = size.height,
+                                                            timeSeconds = timeSecondsProvider(),
+                                                            progress = progress,
+                                                            warmPaperMode = true,
+                                                        )
+                                                        ?.asComposeRenderEffect()
+                                                }
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                )
+                            }
+                            if (isImageLoadError) {
+                                PostcardRackBrokenPhotoPlaceholder(
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                             // 哈内姆勒艺术微喷丝绒相纸 38° 柔和斜向漫反射镀膜（alpha = 0.10f，立显纸面受光）
                             Image(
                                 painter = painterResource(id = R.drawable.pbr_photo_matte_sheen),
@@ -2746,3 +2758,66 @@ internal fun PostcardRackSlotFrontWireOverlay(
         )
     }
 }
+
+/**
+ * 3D 明信片架坏图 / 空图温和纸品店档案风降级占位（零绘制画布、正常有图态不参与组合）：
+ * 暖棉纸柔光底色 + 0.6.dp 内框细线 + 纤细相框矢量图标 + 「相片暂缺」档案字样。
+ */
+@Composable
+private fun PostcardRackBrokenPhotoPlaceholder(
+    modifier: Modifier = Modifier,
+) {
+    val innerBorderShape = RoundedCornerShape(1.5.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFF3ECE0),
+                        Color(0xFFEAE0CF),
+                    ),
+                ),
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = "相片暂缺"
+            },
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(5.dp)
+                .border(
+                    width = 0.6.dp,
+                    color = Color(0xFF9E8D78).copy(alpha = 0.30f),
+                    shape = innerBorderShape,
+                ),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                modifier = Modifier.padding(horizontal = 4.dp),
+            ) {
+                Icon(
+                    imageVector = MuseumVectorIcons.FrameMaterial,
+                    contentDescription = null,
+                    tint = Color(0xFF7A6A57).copy(alpha = 0.72f),
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "相片暂缺",
+                    color = Color(0xFF756553).copy(alpha = 0.88f),
+                    fontSize = 8.5.sp,
+                    fontFamily = LifeFonts.DisplaySerif,
+                    fontWeight = FontWeight.Normal,
+                    maxLines = 1,
+                    style = TextStyle(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
+            }
+        }
+    }
+}
+
