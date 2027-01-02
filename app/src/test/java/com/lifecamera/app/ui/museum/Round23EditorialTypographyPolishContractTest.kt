@@ -50,21 +50,14 @@ class Round23EditorialTypographyPolishContractTest {
             backSrc.contains("\"No.%02d\""),
         )
 
-        val serialIdx = backSrc.indexOf("text = serialLine")
-        assertTrue("应存在地址线 3 的 serialLine 文本渲染", serialIdx > 0)
-        val serialSnippet = backSrc.substring(serialIdx, (serialIdx + 280).coerceAtMost(backSrc.length))
+        val headerIdx = backSrc.indexOf("text = \"POST CARD  ·  \$serialLine\"")
+        assertTrue("应存在左上角活版眉标 POST CARD  ·  NO.xx", headerIdx > 0)
+        val headerSnippet = backSrc.substring(headerIdx, (headerIdx + 360).coerceAtMost(backSrc.length))
         assertTrue(
-            "地址线 3 编号须采用等宽字体 LifeFonts.TechMono",
-            serialSnippet.contains("fontFamily = LifeFonts.TechMono"),
-        )
-
-        val eyebrowIdx = backSrc.indexOf("text = \"POST CARD\"")
-        assertTrue("应存在左上角 POST CARD 眉标", eyebrowIdx > 0)
-        val eyebrowSnippet = backSrc.substring(eyebrowIdx, (eyebrowIdx + 380).coerceAtMost(backSrc.length))
-        assertTrue(
-            "POST CARD 眉标字距须微增至 1.8.sp 且墨色透明度收束至 inkMuted.copy(alpha = 0.62f)",
-            eyebrowSnippet.contains("color = inkMuted.copy(alpha = 0.62f)") &&
-                eyebrowSnippet.contains("letterSpacing = 1.8.sp"),
+            "POST CARD  ·  NO.xx 眉标须采用 LifeFonts.TechMono、letterSpacing = 1.6.sp 与暖褐墨色 letterpressHeaderInk",
+            headerSnippet.contains("fontFamily = LifeFonts.TechMono") &&
+                headerSnippet.contains("color = letterpressHeaderInk") &&
+                headerSnippet.contains("letterSpacing = 1.6.sp"),
         )
     }
 

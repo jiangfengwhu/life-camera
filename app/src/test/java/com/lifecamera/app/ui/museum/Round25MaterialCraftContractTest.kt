@@ -90,11 +90,10 @@ class Round25MaterialCraftContractTest {
     fun cassetteDeckActiveLedHasRadialAmbientGlowDrivenInGraphicsLayer() {
         val backSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt")
         assertTrue(
-            "PostcardCassetteTapeDeck 顶栏 LED 须仅在 isRecording || isPlaying 时叠加 10.dp 暖红/琥珀径向微光晕并在 graphicsLayer 驱动零重组",
-            backSrc.contains("val ledGlowColor = if (isRecording) Color(0xFFD93B26) else Color(0xFFC58932)") &&
-                backSrc.contains(".size(10.dp)") &&
+            "PostcardCassetteTapeDeck 4dp 钻孔微 LED 须在 isRecording || isPlaying 时叠加径向微光晕并在 graphicsLayer 驱动零重组",
+            backSrc.contains("val glowColor = if (isRecording) Color(0xFFDF442E) else Color(0xFFE2A84B)") &&
+                backSrc.contains(".size(4.dp)") &&
                 backSrc.contains("Brush.radialGradient") &&
-                backSrc.contains("ledGlowColor.copy(alpha = 0.32f)") &&
                 backSrc.contains("alpha = if (isRecording) recLedAlphaState.value else 1f"),
         )
     }

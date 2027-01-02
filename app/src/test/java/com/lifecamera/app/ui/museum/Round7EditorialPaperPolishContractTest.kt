@@ -71,20 +71,15 @@ class Round7EditorialPaperPolishContractTest {
     @Test
     fun postcardBackEditFieldsBlendIntoPaperWithGenerousSignatureBreathingRoom() {
         val backSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PostcardBackAndCassetteDeck.kt")
-        val locationEditCount = backSrc.split("Color(0xFFF6EFE3).copy(alpha = 0.28f)").size - 1
-        val borderCount = backSrc.split("Color(0xFF8C7A64).copy(alpha = 0.34f)").size - 1
+        val paperHighlightCount = backSrc.split("Color(0xFFF6EFE3).copy(alpha = 0.22f)").size - 1
 
         assertTrue(
-            "背面编辑态地点区与故事区均须采用极轻融纸暖米底色 0xFFF6EFE3 @ 0.28f",
-            locationEditCount >= 2,
+            "R36 升级：背面编辑态地点区与故事区均须采用无边框极淡暖纸微高亮底色 0xFFF6EFE3 @ 0.22f",
+            paperHighlightCount >= 2,
         )
         assertTrue(
-            "背面编辑态地点区与故事区均须收敛为 0.5.dp 细暖褐描边 0xFF8C7A64 @ 0.34f",
-            borderCount >= 2 && backSrc.contains("width = 0.5.dp"),
-        )
-        assertTrue(
-            "故事输入区底部须预留 bottom = 22.dp 呼吸区，避免与右下角「— 像诉」落款碰撞",
-            backSrc.contains("padding(bottom = 22.dp)"),
+            "R36 升级：书写区与底部落款/微开关通过独立底栏分离，彻底避免碰撞",
+            backSrc.contains("PostcardPhysicalEditMicroSwitch(") && backSrc.contains("text = \"— 像诉\""),
         )
     }
 

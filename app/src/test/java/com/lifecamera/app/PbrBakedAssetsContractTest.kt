@@ -64,13 +64,17 @@ class PbrBakedAssetsContractTest {
         "pbr_rack_wire_pocket.webp",
         "pbr_postcard_kraft_back.webp",
         "pbr_postcard_stamp_frame.webp",
-        "pbr_cassette_body_3d.webp",
-        "pbr_cassette_reel_3d.webp",
         "pbr_postcard_float_shadow.webp",
         "pbr_postcard_edge_core.webp",
         "pbr_postcard_front_frame.webp",
         "pbr_photo_matte_sheen.webp",
         "pbr_rack_base_flange.webp",
+        "pbr_btn_edit_well.webp",
+        "pbr_btn_edit_keycap_idle.webp",
+        "pbr_btn_edit_keycap_active.webp",
+        "pbr_cassette_strip_shell.webp",
+        "pbr_cassette_micro_reel.webp",
+        "pbr_cassette_strip_glass.webp",
     )
 
     private fun resolveAppRoot(): File {
@@ -88,7 +92,7 @@ class PbrBakedAssetsContractTest {
         val drawableDir = File(appRoot, "src/main/res/drawable-nodpi")
         assertTrue("drawable-nodpi directory must exist at ${drawableDir.absolutePath}", drawableDir.isDirectory)
 
-        assertEquals("Expected exactly 53 baked PBR assets", 53, expectedPbrAssets.size)
+        assertEquals("Expected exactly 57 baked PBR assets", 57, expectedPbrAssets.size)
 
         var totalBytes = 0L
         expectedPbrAssets.forEach { fileName ->
@@ -157,21 +161,24 @@ class PbrBakedAssetsContractTest {
             "MDVINYL_TONEARM_PIVOT_Y must be in (0, 1)",
             PbrAssetLayoutSpec.MDVINYL_TONEARM_PIVOT_Y in 0.0f..1.0f,
         )
-        assertTrue(
-            "CASSETTE_LEFT_REEL_CENTER_X must be in (0, 0.5)",
-            PbrAssetLayoutSpec.CASSETTE_LEFT_REEL_CENTER_X in 0.1f..0.48f,
+        assertEquals(
+            "CASSETTE_STRIP_HEIGHT_DP must be 46dp",
+            46,
+            PbrAssetLayoutSpec.CASSETTE_STRIP_HEIGHT_DP,
+        )
+        assertEquals(
+            "CASSETTE_STRIP_CORNER_DP must be 10dp",
+            10,
+            PbrAssetLayoutSpec.CASSETTE_STRIP_CORNER_DP,
         )
         assertTrue(
-            "CASSETTE_RIGHT_REEL_CENTER_X must be in (0.5, 1)",
-            PbrAssetLayoutSpec.CASSETTE_RIGHT_REEL_CENTER_X in 0.52f..0.9f,
+            "CASSETTE_MICRO_REEL_DP must be in 12..20",
+            PbrAssetLayoutSpec.CASSETTE_MICRO_REEL_DP in 12..20,
         )
         assertTrue(
-            "CASSETTE_REEL_CENTER_Y must be in (0, 1)",
-            PbrAssetLayoutSpec.CASSETTE_REEL_CENTER_Y in 0.1f..0.9f,
-        )
-        assertTrue(
-            "CASSETTE_REEL_DIAMETER_HEIGHT_FRAC must be in (0.1, 0.6)",
-            PbrAssetLayoutSpec.CASSETTE_REEL_DIAMETER_HEIGHT_FRAC in 0.1f..0.6f,
+            "EDIT_MICRO_SWITCH_VISUAL_DP must be in 32..34 and touch target >= 44",
+            PbrAssetLayoutSpec.EDIT_MICRO_SWITCH_VISUAL_DP in 32..34 &&
+                PbrAssetLayoutSpec.EDIT_MICRO_SWITCH_TOUCH_DP >= 44,
         )
     }
 
@@ -279,11 +286,15 @@ class PbrBakedAssetsContractTest {
                     "pbr_popsa_btn_shutter.webp",
                     "pbr_rack_wire_pocket.webp",
                     "pbr_postcard_stamp_frame.webp",
-                    "pbr_cassette_body_3d.webp",
-                    "pbr_cassette_reel_3d.webp",
                     "pbr_postcard_float_shadow.webp",
                     "pbr_photo_matte_sheen.webp",
                     "pbr_rack_base_flange.webp",
+                    "pbr_btn_edit_well.webp",
+                    "pbr_btn_edit_keycap_idle.webp",
+                    "pbr_btn_edit_keycap_active.webp",
+                    "pbr_cassette_strip_shell.webp",
+                    "pbr_cassette_micro_reel.webp",
+                    "pbr_cassette_strip_glass.webp",
                 ]
                 failures = []
                 for name in all_four_edges:
