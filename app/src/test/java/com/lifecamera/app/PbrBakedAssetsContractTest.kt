@@ -61,7 +61,6 @@ class PbrBakedAssetsContractTest {
         "pbr_fomz_paper_surface.webp",
         "pbr_rack_sunlit_wall.webp",
         "pbr_rack_center_pole.webp",
-        "pbr_rack_wire_pocket.webp",
         "pbr_postcard_kraft_back.webp",
         "pbr_postcard_stamp_frame.webp",
         "pbr_postcard_float_shadow.webp",
@@ -103,7 +102,7 @@ class PbrBakedAssetsContractTest {
         val drawableDir = File(appRoot, "src/main/res/drawable-nodpi")
         assertTrue("drawable-nodpi directory must exist at ${drawableDir.absolutePath}", drawableDir.isDirectory)
 
-        assertEquals("Expected exactly 68 baked PBR assets", 68, expectedPbrAssets.size)
+        assertEquals("Expected exactly 67 baked PBR assets", 67, expectedPbrAssets.size)
 
         var totalBytes = 0L
         expectedPbrAssets.forEach { fileName ->
@@ -281,7 +280,6 @@ class PbrBakedAssetsContractTest {
             "pbr_photobook_spread_base.webp",
             "pbr_popsa_btn_small.webp",
             "pbr_popsa_btn_shutter.webp",
-            "pbr_rack_wire_pocket.webp",
             "pbr_postcard_stamp_frame.webp",
             "pbr_postcard_float_shadow.webp",
             "pbr_photo_matte_sheen.webp",
@@ -307,7 +305,7 @@ class PbrBakedAssetsContractTest {
         val failures = mutableListOf<String>()
         allFourEdges.forEach { name ->
             val image = PbrWebpAlphaVerifier.decodeWebp(File(drawableDir, name))
-            val stats = PbrWebpAlphaVerifier.measureOuterEdgeMaxAlpha(image, bandPx = 1)
+            val stats = PbrWebpAlphaVerifier.measureOuterEdgeMaxAlpha(image, bandPx = 4)
             if (stats.maxAlpha != 0) {
                 failures += "$name: T=${stats.top} B=${stats.bottom} L=${stats.left} R=${stats.right}"
             }
@@ -343,6 +341,48 @@ class PbrBakedAssetsContractTest {
         assertTrue(
             "PostcardBackAndCassetteDeck must retain flip-to-front action and MuseumExhibitDetailScreen must use Fomz darkroom vector icons",
             content.contains("翻回照片正面") && detailContent.contains("MuseumVectorIcons.FlipCard"),
+        )
+    }
+
+    @Test
+    fun removedUnusedBadgesWirePocketAndLegacyAlbumGridStayDeleted() {
+        val appRoot = resolveAppRoot()
+        val badgesDir = File(appRoot, "src/main/assets/badges")
+        assertFalse(
+            "Zero-reference legacy badges directory must stay deleted",
+            badgesDir.exists() && badgesDir.listFiles().orEmpty().isNotEmpty(),
+        )
+
+        val wirePocket = File(appRoot, "src/main/res/drawable-nodpi/pbr_rack_wire_pocket.webp")
+        assertFalse("Zero-reference pbr_rack_wire_pocket.webp must stay deleted", wirePocket.exists())
+
+        val legacyGrid = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/HomePhysicalAlbumGrid.kt")
+        assertFalse("Legacy 4x4 HomePhysicalAlbumGrid.kt must stay deleted", legacyGrid.exists())
+
+        val drawableDir = File(appRoot, "src/main/res/drawable-nodpi")
+        val allPbrFiles = drawableDir.listFiles { f -> f.isFile && f.name.startsWith("pbr_") && f.name.endsWith(".webp") }
+            ?.toList()
+            .orEmpty()
+        assertTrue("drawable-nodpi must contain remaining pbr_*.webp assets", allPbrFiles.isNotEmpty())
+        val totalAllPbrBytes = allPbrFiles.sumOf { it.length() }
+        assertTrue(
+            "All remaining pbr_*.webp total size (${totalAllPbrBytes / 1024} KB) must stay strictly under 2 MB",
+            totalAllPbrBytes < 2_000_000L,
+        )
+
+        // 保留原 Round96 的 ui/museum/ 全包零组合期 by animate*AsState 委托守卫
+        val museumDir = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum")
+        val animateAsStateDelegateRegex = Regex("""by\s+animate(?:Float|Dp|Color|Int|Offset)AsState\s*\(""")
+        val residualAcrossMuseum = museumDir
+            .listFiles { file -> file.isFile && file.extension == "kt" }
+            .orEmpty()
+            .flatMap { file ->
+                animateAsStateDelegateRegex.findAll(file.readText()).map { "${file.name}: ${it.value}" }.toList()
+            }
+        assertEquals(
+            "整个 ui/museum/ 包须保持 100% 零组合期 by animate*AsState 委托，当前残留：$residualAcrossMuseum",
+            0,
+            residualAcrossMuseum.size,
         )
     }
 }

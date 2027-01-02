@@ -139,10 +139,8 @@ class PhotobookAndLetterDetailContractTest {
         val cwd = File(System.getProperty("user.dir") ?: ".")
         val appRoot = if (File(cwd, "src/main/java").isDirectory) cwd else File(cwd, "app")
 
-        val gridSrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/HomePhysicalAlbumGrid.kt").readText()
-        assertFalse("3D 精装画册必须彻底废除金属活页环资产", gridSrc.contains("pbr_album_chrome_rings"))
-        assertFalse("3D 精装画册必须彻底废除空槽 + 占位符", gridSrc.contains("empty_slot_plus"))
-        assertTrue("3D 精装画册必须接入原位像素瀑布显影着色器", gridSrc.contains("PhotoDissolveRebuildShader"))
+        val legacyGridFile = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/HomePhysicalAlbumGrid.kt")
+        assertFalse("废弃的旧版 4×4 HomePhysicalAlbumGrid.kt 须保持删除状态", legacyGridFile.exists())
 
         val gallerySrc = File(appRoot, "src/main/java/com/lifecamera/app/ui/museum/MuseumGalleryScreen.kt").readText()
         assertTrue("首页画廊必须使用暖阳地中海灰泥墙背景", gallerySrc.contains("PbrRackSunlitWallBackground"))
