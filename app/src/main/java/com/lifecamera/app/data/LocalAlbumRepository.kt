@@ -257,15 +257,156 @@ object ContactSheetContract {
 }
 
 /**
+ * 轻量相册分桶原始媒体行（用于 `BUCKET_ID / BUCKET_DISPLAY_NAME` 聚合与纯 JVM 单测）。
+ */
+data class BucketMediaRow(
+    val mediaId: Long,
+    val bucketId: String,
+    val bucketName: String,
+    val timestampMillis: Long,
+)
+
+/**
  * 基于 `ContentResolver` + `MediaStore.Images.Media` 的异步本地相册分页读取仓库。
  * 严格在 `Dispatchers.IO` 后台执行，且 `Cursor` 统一通过 `use {}` 立即释放防止资源泄漏。
  */
 object LocalAlbumRepository {
 
+    /**
+     * 构造参数化 MediaStore 筛选条件（纯 Kotlin 可测）：
+     * - 选「全部照片」或空分桶 ID 时仅过滤 `SIZE > 0`；
+     * - 选定具体系统相册桶时追加 `BUCKET_ID = ?` 参数化条件，避免 SQL 拼接风险。
+     */
+    fun buildPhotosQuerySelection(bucketId: String?): Pair<String, Array<String>?> {
+        val trimmed = bucketId?.trim().orEmpty()
+        return if (trimmed.isEmpty() || trimmed == DarkroomBucketContract.ALL_BUCKET_ID) {
+            "${MediaStore.Images.Media.SIZE} > 0" to null
+        } else {
+            "${MediaStore.Images.Media.SIZE} > 0 AND ${MediaStore.Images.Media.BUCKET_ID} = ?" to arrayOf(trimmed)
+        }
+    }
+
+    /**
+     * 将轻量媒体行聚合为「全部照片」+ 各真实系统相册分桶（纯 Kotlin 可测）：
+     * - 按 `mediaId` 去重，过滤空名/隐藏目录（如 `.thumbnails`）与控制字符；
+     * - 首项恒为「全部照片」（`DarkroomBucketContract.ALL_BUCKET_ID`）；
+     * - 其余分桶按照片数降序 → 最新拍摄时间降序 → 名称字典序稳定排序。
+     */
+    fun aggregateBucketSummaries(rows: List<BucketMediaRow>): List<LocalAlbumBucket> {
+        val seenIds = HashSet<Long>(rows.size)
+        var totalCount = 0
+        var latestAll = 0L
+        val counts = LinkedHashMap<String, Int>()
+        val displayNames = HashMap<String, String>()
+        val latestByBucket = HashMap<String, Long>()
+
+        for (row in rows) {
+            if (row.mediaId > 0L && !seenIds.add(row.mediaId)) continue
+            totalCount++
+            if (row.timestampMillis > latestAll) {
+                latestAll = row.timestampMillis
+            }
+            val cleanId = row.bucketId.trim()
+            val cleanName = row.bucketName.trim()
+            if (!DarkroomBucketContract.isValidBucket(cleanId, cleanName)) continue
+            counts[cleanId] = (counts[cleanId] ?: 0) + 1
+            if (cleanId !in displayNames) {
+                displayNames[cleanId] = cleanName
+            }
+            val prevTs = latestByBucket[cleanId] ?: 0L
+            if (row.timestampMillis > prevTs) {
+                latestByBucket[cleanId] = row.timestampMillis
+            }
+        }
+
+        val allBucket = LocalAlbumBucket(
+            id = DarkroomBucketContract.ALL_BUCKET_ID,
+            displayName = ContactSheetContract.BUCKET_ALL_LABEL,
+            count = totalCount,
+            latestTimestampMillis = latestAll,
+        )
+        if (counts.isEmpty()) return listOf(allBucket)
+
+        val realBuckets = counts.entries.mapNotNull { (bucketId, count) ->
+            val name = displayNames[bucketId] ?: return@mapNotNull null
+            LocalAlbumBucket(
+                id = bucketId,
+                displayName = name,
+                count = count,
+                latestTimestampMillis = latestByBucket[bucketId] ?: 0L,
+            )
+        }.sortedWith(
+            compareByDescending<LocalAlbumBucket> { it.count }
+                .thenByDescending { it.latestTimestampMillis }
+                .thenBy { it.displayName.lowercase(Locale.US) }
+                .thenBy { it.id },
+        )
+
+        return listOf(allBucket) + realBuckets
+    }
+
+    /**
+     * 轻量查询系统相册分桶（仅投影 `_ID / BUCKET_ID / BUCKET_DISPLAY_NAME / DATE_TAKEN / DATE_MODIFIED`），
+     * 返回以「全部照片」为首的完整分桶列表，供 Pico 内嵌相册顶栏快速筛选。
+     */
+    suspend fun loadAlbumBuckets(context: Context): List<LocalAlbumBucket> = withContext(Dispatchers.IO) {
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.BUCKET_ID,
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Images.Media.DATE_TAKEN,
+            MediaStore.Images.Media.DATE_MODIFIED,
+        )
+        val selection = "${MediaStore.Images.Media.SIZE} > 0"
+        val sortOrder = "${MediaStore.Images.Media.DATE_TAKEN} DESC, ${MediaStore.Images.Media.DATE_MODIFIED} DESC"
+        val rows = ArrayList<BucketMediaRow>(256)
+
+        runSuspendCatching {
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                null,
+                sortOrder,
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                val bucketIdCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_ID)
+                val bucketNameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+                val takenCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
+                val modifiedCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
+
+                if (!cursor.moveToFirst()) return@use
+                do {
+                    coroutineContext.ensureActive()
+                    val mediaId = cursor.getLong(idCol)
+                    val bucketId = cursor.getString(bucketIdCol).orEmpty().trim()
+                    val bucketName = cursor.getString(bucketNameCol).orEmpty().trim()
+                    val dateTaken = cursor.getLong(takenCol)
+                    val dateModifiedSec = cursor.getLong(modifiedCol)
+                    val timestampMillis = when {
+                        dateTaken > 0L -> dateTaken
+                        dateModifiedSec > 0L -> dateModifiedSec * 1000L
+                        else -> 0L
+                    }
+                    rows.add(
+                        BucketMediaRow(
+                            mediaId = mediaId,
+                            bucketId = bucketId,
+                            bucketName = bucketName,
+                            timestampMillis = timestampMillis,
+                        ),
+                    )
+                } while (cursor.moveToNext())
+            }
+        }
+        aggregateBucketSummaries(rows)
+    }
+
     suspend fun loadPhotosPage(
         context: Context,
         offset: Int = 0,
         limit: Int = 180,
+        bucketId: String? = null,
     ): List<LocalAlbumPhoto> = withContext(Dispatchers.IO) {
         val safeOffset = offset.coerceAtLeast(0)
         val safeLimit = limit.coerceIn(1, 500)
@@ -278,7 +419,7 @@ object LocalAlbumRepository {
             MediaStore.Images.Media.WIDTH,
             MediaStore.Images.Media.HEIGHT,
         )
-        val selection = "${MediaStore.Images.Media.SIZE} > 0"
+        val (selection, selectionArgs) = buildPhotosQuerySelection(bucketId)
         val sortOrder = "${MediaStore.Images.Media.DATE_TAKEN} DESC, ${MediaStore.Images.Media.DATE_MODIFIED} DESC"
         val results = ArrayList<LocalAlbumPhoto>(safeLimit.coerceAtMost(256))
 
@@ -287,7 +428,7 @@ object LocalAlbumRepository {
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 projection,
                 selection,
-                null,
+                selectionArgs,
                 sortOrder,
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)

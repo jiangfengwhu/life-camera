@@ -35,6 +35,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items as lazyRowItems
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -44,9 +48,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,6 +71,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -75,6 +82,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -82,6 +92,9 @@ import com.lifecamera.app.R
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
+import com.lifecamera.app.data.ContactSheetContract
+import com.lifecamera.app.data.DarkroomBucketContract
+import com.lifecamera.app.data.LocalAlbumBucket
 import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.LocalAlbumRepository
 import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
@@ -89,6 +102,7 @@ import com.lifecamera.app.ui.album.DarkroomMediaAccessState
 import com.lifecamera.app.ui.album.DarkroomPermissionContract
 import com.lifecamera.app.ui.darkroom.BatchImportProgress
 import com.lifecamera.app.ui.darkroom.DarkroomBatchImportContract
+import com.lifecamera.app.ui.darkroom.DarkroomTactileEvent
 import com.lifecamera.app.ui.museum.PbrHardwarePillButton
 import com.lifecamera.app.ui.museum.PbrHardwarePillStyle
 import com.lifecamera.app.ui.theme.LifeFonts
@@ -161,8 +175,91 @@ internal object PicoAlbumLoadingAndBatchTypographySpec {
 }
 
 /**
+ * Round 110：Pico 内嵌相册 `ON_RESUME` 生命周期恢复动作决策契约（纯 Kotlin 可测）：
+ * - 首次挂载同步重放不重复加载；
+ * - 权限由拒绝切为已授权时执行完整冷加载；
+ * - 权限由已授权切为拒绝时清空相册与选中态；
+ * - 权限保持已授权返回（如系统设置调整部分照片或外部新增照片）时静默刷新，不触发加载态闪烁。
+ */
+internal enum class PicoAlbumResumeAction {
+    NONE,
+    LOAD_AFTER_PERMISSION_GRANTED,
+    CLEAR_AFTER_PERMISSION_REVOKED,
+    SILENT_REFRESH_MEDIA,
+}
+
+internal object PicoAlbumResumeRefreshContract {
+    fun decideResumeAction(
+        previousAccessState: DarkroomMediaAccessState,
+        latestAccessState: DarkroomMediaAccessState,
+        hasInitializedResume: Boolean,
+    ): PicoAlbumResumeAction {
+        if (!hasInitializedResume) return PicoAlbumResumeAction.NONE
+        val wasGranted = previousAccessState != DarkroomMediaAccessState.DENIED
+        val isGranted = latestAccessState != DarkroomMediaAccessState.DENIED
+        return when {
+            !wasGranted && isGranted -> PicoAlbumResumeAction.LOAD_AFTER_PERMISSION_GRANTED
+            wasGranted && !isGranted -> PicoAlbumResumeAction.CLEAR_AFTER_PERMISSION_REVOKED
+            wasGranted && isGranted -> PicoAlbumResumeAction.SILENT_REFRESH_MEDIA
+            else -> PicoAlbumResumeAction.NONE
+        }
+    }
+}
+
+/**
+ * Round 110：Pico 内嵌相册全交互暗房克制微音效映射契约（纯 Kotlin 可测）：
+ * - 统一委托 `TactileEngine.playDarkroomTactileEvent(...)` 享受防抖、静音礼貌与热降级风暴抑制，
+ *   保持轻巧清脆、避免高频过密震动。
+ */
+internal enum class PicoAlbumInteraction {
+    SELECT_PHOTO,
+    DESELECT_PHOTO,
+    SELECTION_LIMIT_REACHED,
+    SWITCH_BUCKET,
+    OPEN_MORE_ALBUMS,
+    REQUEST_PERMISSION,
+    OPEN_SYSTEM_PICKER,
+    SYSTEM_PICKER_CONFIRMED,
+    CANCEL_BATCH_IMPORT,
+}
+
+internal object PicoAlbumDarkroomSfxContract {
+    fun resolveDarkroomEvent(interaction: PicoAlbumInteraction): DarkroomTactileEvent = when (interaction) {
+        PicoAlbumInteraction.SELECT_PHOTO,
+        PicoAlbumInteraction.DESELECT_PHOTO,
+        -> DarkroomTactileEvent.MULTI_SELECT_TOGGLE
+
+        PicoAlbumInteraction.SELECTION_LIMIT_REACHED,
+        PicoAlbumInteraction.SWITCH_BUCKET,
+        PicoAlbumInteraction.OPEN_MORE_ALBUMS,
+        PicoAlbumInteraction.OPEN_SYSTEM_PICKER,
+        PicoAlbumInteraction.CANCEL_BATCH_IMPORT,
+        -> DarkroomTactileEvent.SELECT_ALL_OR_CLEAR
+
+        PicoAlbumInteraction.REQUEST_PERMISSION -> DarkroomTactileEvent.LOUPE_PEEK_ACTIVATE
+
+        PicoAlbumInteraction.SYSTEM_PICKER_CONFIRMED -> DarkroomTactileEvent.BATCH_IMPORT_COMPLETE
+    }
+}
+
+/**
+ * Round 110：Pico 内嵌相册顶栏轻量暖奶白纸品风分桶胶囊条排版与色彩契约（纯 Kotlin 可测）。
+ */
+internal object PicoAlbumBucketStripSpec {
+    const val STRIP_HEIGHT_DP: Float = 36f
+    const val CAPSULE_HEIGHT_DP: Float = 26f
+    const val CAPSULE_MAX_WIDTH_DP: Float = 132f
+    const val CAPSULE_HORIZONTAL_PADDING_DP: Float = 10f
+    const val CAPSULE_FONT_SIZE_SP: Float = 11.5f
+    const val STRIP_SURFACE_ARGB: Int = 0xFFFBF8F3.toInt()
+
+    fun formatBucketCapsuleLabel(bucket: LocalAlbumBucket): String =
+        if (bucket.count > 0) "${bucket.displayName} ${bucket.count}" else bucket.displayName
+}
+
+/**
  * 纯测试/预览态覆盖配置（默认 `null` 时生产路径 100% 不变）：
- * 允许在 Robolectric 实渲或 Compose 预览中直接注入已授权状态、模拟照片列表、加载态与初始选中项。
+ * 允许在 Robolectric 实渲或 Compose 预览中直接注入已授权状态、模拟照片列表、分桶列表、加载态与初始选中项。
  */
 internal data class PicoAlbumPreviewOverride(
     val accessState: DarkroomMediaAccessState = DarkroomMediaAccessState.FULL,
@@ -172,6 +269,10 @@ internal data class PicoAlbumPreviewOverride(
     val onLoadingEyebrowTextLayout: ((TextLayoutResult) -> Unit)? = null,
     val onLoadingTitleTextLayout: ((TextLayoutResult) -> Unit)? = null,
     val onBatchProgressTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    val buckets: List<LocalAlbumBucket>? = null,
+    val initialSelectedBucketId: String = ContactSheetContract.BUCKET_ALL_ID,
+    val onResumeCheckAccessOverride: (() -> DarkroomMediaAccessState)? = null,
+    val onResumeMediaRefreshOverride: ((selectedBucketId: String, showLoading: Boolean) -> Unit)? = null,
 )
 
 /**
@@ -265,6 +366,7 @@ internal fun PicoEmbeddedAlbumPage(
     previewOverride: PicoAlbumPreviewOverride? = null,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val systemReducedMotion = remember(context) {
         ReducedMotionAdaptationSpec.resolveMotionPolicy(
@@ -274,7 +376,9 @@ internal fun PicoEmbeddedAlbumPage(
     val isReducedMotion = tactile.reducedMotionEnabled || systemReducedMotion
 
     fun checkAccessState(): DarkroomMediaAccessState {
-        if (previewOverride != null) return previewOverride.accessState
+        if (previewOverride != null) {
+            return previewOverride.onResumeCheckAccessOverride?.invoke() ?: previewOverride.accessState
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val full = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
             val selected = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
@@ -290,6 +394,18 @@ internal fun PicoEmbeddedAlbumPage(
 
     var accessState by remember(previewOverride) { mutableStateOf(checkAccessState()) }
     var photos by remember(previewOverride) { mutableStateOf(previewOverride?.photos ?: emptyList()) }
+    var loadedBuckets by remember(previewOverride) {
+        mutableStateOf(
+            previewOverride?.buckets
+                ?: previewOverride?.let { ContactSheetContract.buildBuckets(it.photos) }
+                ?: emptyList(),
+        )
+    }
+    var selectedBucketId by remember(previewOverride) {
+        mutableStateOf(
+            previewOverride?.initialSelectedBucketId ?: ContactSheetContract.BUCKET_ALL_ID,
+        )
+    }
     var isLoading by remember(previewOverride) { mutableStateOf(previewOverride?.isLoading ?: false) }
     var isLoadingMore by remember { mutableStateOf(false) }
     var hasMorePages by remember(previewOverride) { mutableStateOf(previewOverride == null) }
@@ -298,21 +414,62 @@ internal fun PicoEmbeddedAlbumPage(
             previewOverride?.initialSelectedUris?.let { addAll(it) }
         }
     }
+    val selectedPhotoCache = remember(previewOverride) {
+        mutableStateMapOf<String, LocalAlbumPhoto>().apply {
+            val initialSet = previewOverride?.initialSelectedUris?.toHashSet().orEmpty()
+            if (initialSet.isNotEmpty()) {
+                previewOverride?.photos?.forEach { photo ->
+                    if (photo.contentUri in initialSet) {
+                        put(photo.contentUri, photo)
+                    }
+                }
+            }
+        }
+    }
     val gridState = rememberLazyGridState()
+    val bucketListState = rememberLazyListState()
 
-    suspend fun reloadPhotos() {
+    val displayedPhotos = remember(photos, selectedBucketId, previewOverride) {
+        if (previewOverride != null) {
+            DarkroomBucketContract.filterPhotosByBucket(photos, selectedBucketId)
+        } else {
+            photos
+        }
+    }
+
+    suspend fun reloadPhotos(
+        bucketId: String = selectedBucketId,
+        showLoading: Boolean = true,
+        refreshBuckets: Boolean = true,
+    ) {
         if (previewOverride != null) return
-        isLoading = true
+        val shouldShowLoading = showLoading && photos.isEmpty()
+        if (shouldShowLoading) {
+            isLoading = true
+        }
         try {
+            var activeBucketId = bucketId
+            if (refreshBuckets) {
+                val latestBuckets = LocalAlbumRepository.loadAlbumBuckets(context)
+                loadedBuckets = latestBuckets
+                val resolvedBucketId = DarkroomBucketContract.resolveActiveBucketId(latestBuckets, bucketId)
+                if (resolvedBucketId != bucketId) {
+                    activeBucketId = resolvedBucketId
+                    selectedBucketId = resolvedBucketId
+                }
+            }
             val firstPage = LocalAlbumRepository.loadPhotosPage(
                 context = context,
                 offset = 0,
                 limit = PicoAlbumPaginationContract.PAGE_SIZE,
+                bucketId = activeBucketId,
             )
             photos = firstPage
             hasMorePages = firstPage.size >= PicoAlbumPaginationContract.PAGE_SIZE
         } finally {
-            isLoading = false
+            if (shouldShowLoading) {
+                isLoading = false
+            }
         }
     }
 
@@ -325,6 +482,7 @@ internal fun PicoEmbeddedAlbumPage(
                 context = context,
                 offset = photos.size,
                 limit = PicoAlbumPaginationContract.PAGE_SIZE,
+                bucketId = selectedBucketId,
             )
             if (nextPage.isEmpty()) {
                 hasMorePages = false
@@ -346,7 +504,7 @@ internal fun PicoEmbeddedAlbumPage(
     ) {
         accessState = checkAccessState()
         if (accessState != DarkroomMediaAccessState.DENIED) {
-            scope.launch { reloadPhotos() }
+            scope.launch { reloadPhotos(bucketId = selectedBucketId, showLoading = true, refreshBuckets = true) }
         }
     }
 
@@ -356,7 +514,9 @@ internal fun PicoEmbeddedAlbumPage(
         ),
     ) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        tactile.haptic(HapticCue.CLICK)
+        tactile.playDarkroomTactileEvent(
+            PicoAlbumDarkroomSfxContract.resolveDarkroomEvent(PicoAlbumInteraction.SYSTEM_PICKER_CONFIRMED),
+        )
         if (uris.size == 1) {
             onSelectPhoto(uris.first(), System.currentTimeMillis())
         } else {
@@ -373,14 +533,76 @@ internal fun PicoEmbeddedAlbumPage(
         }
     }
 
-    LaunchedEffect(accessState, previewOverride) {
+    LaunchedEffect(accessState, selectedBucketId, previewOverride) {
         if (previewOverride == null && accessState != DarkroomMediaAccessState.DENIED) {
-            reloadPhotos()
+            reloadPhotos(
+                bucketId = selectedBucketId,
+                showLoading = photos.isEmpty(),
+                refreshBuckets = loadedBuckets.isEmpty(),
+            )
+        }
+    }
+
+    // Round 110：监听 ON_RESUME，从系统设置修改相册权限返回或外部新增照片时自动刷新权限态与媒体库（无权限切换时不产生无谓闪烁）
+    DisposableEffect(lifecycleOwner, previewOverride) {
+        if (previewOverride != null && previewOverride.onResumeCheckAccessOverride == null && previewOverride.onResumeMediaRefreshOverride == null) {
+            onDispose {}
+        } else {
+            var hasInitializedResume = false
+            val observer = LifecycleEventObserver { _, event ->
+                if (event != Lifecycle.Event.ON_RESUME) return@LifecycleEventObserver
+                val previous = accessState
+                val latest = checkAccessState()
+                val action = PicoAlbumResumeRefreshContract.decideResumeAction(
+                    previousAccessState = previous,
+                    latestAccessState = latest,
+                    hasInitializedResume = hasInitializedResume,
+                )
+                hasInitializedResume = true
+                when (action) {
+                    PicoAlbumResumeAction.NONE -> Unit
+                    PicoAlbumResumeAction.LOAD_AFTER_PERMISSION_GRANTED -> {
+                        accessState = latest
+                        if (previewOverride != null) {
+                            previewOverride.onResumeMediaRefreshOverride?.invoke(selectedBucketId, true)
+                        }
+                    }
+                    PicoAlbumResumeAction.CLEAR_AFTER_PERMISSION_REVOKED -> {
+                        accessState = latest
+                        photos = emptyList()
+                        loadedBuckets = emptyList()
+                        selectedBucketId = ContactSheetContract.BUCKET_ALL_ID
+                        selectedUris.clear()
+                        selectedPhotoCache.clear()
+                    }
+                    PicoAlbumResumeAction.SILENT_REFRESH_MEDIA -> {
+                        val accessChanged = latest != previous
+                        if (accessChanged) {
+                            accessState = latest
+                        }
+                        if (previewOverride != null) {
+                            previewOverride.onResumeMediaRefreshOverride?.invoke(selectedBucketId, false)
+                        } else if (!accessChanged) {
+                            scope.launch {
+                                reloadPhotos(
+                                    bucketId = selectedBucketId,
+                                    showLoading = false,
+                                    refreshBuckets = true,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+            }
         }
     }
 
     // 滚底渐进分页：接近底部时自动追加 +180 张，突破 180 张硬上限
-    LaunchedEffect(gridState, accessState, previewOverride) {
+    LaunchedEffect(gridState, accessState, selectedBucketId, previewOverride) {
         if (previewOverride != null || accessState == DarkroomMediaAccessState.DENIED) return@LaunchedEffect
         snapshotFlow {
             val layoutInfo = gridState.layoutInfo
@@ -465,6 +687,7 @@ internal fun PicoEmbeddedAlbumPage(
                             val clearSpec = PicoAlbumTactileContract.resolveAcoustic(PicoAlbumAction.CLEAR_SELECTION)
                             tactile.feedback(clearSpec.sound, clearSpec.haptic, volume = clearSpec.volume)
                             selectedUris.clear()
+                            selectedPhotoCache.clear()
                             // Round 55: 升级自 tactile.haptic(HapticCue.CLICK)，保留 CLICK 触觉并补齐 DIAL_TICK 声学
                         },
                         contentDescription = "清空已选照片",
@@ -493,7 +716,9 @@ internal fun PicoEmbeddedAlbumPage(
 
             PbrHardwarePillButton(
                 onClick = {
-                    tactile.haptic(HapticCue.CLICK)
+                    tactile.playDarkroomTactileEvent(
+                        PicoAlbumDarkroomSfxContract.resolveDarkroomEvent(PicoAlbumInteraction.OPEN_MORE_ALBUMS),
+                    )
                     systemPickerLauncher.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                     )
@@ -529,6 +754,85 @@ internal fun PicoEmbeddedAlbumPage(
                 .height(1.dp)
                 .background(Color(0xFFEDE4D6)),
         )
+
+        // 1.5 轻量奶白纸品风相册分桶胶囊条（仅在已授权且存在多个分桶时展示，严守 #FBF8F3 暖奶白配色）
+        if (accessState != DarkroomMediaAccessState.DENIED && loadedBuckets.size > 1) {
+            LazyRow(
+                state = bucketListState,
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(PicoAlbumBucketStripSpec.STRIP_HEIGHT_DP.dp)
+                    .background(Color(PicoAlbumBucketStripSpec.STRIP_SURFACE_ARGB)),
+            ) {
+                lazyRowItems(
+                    items = loadedBuckets,
+                    key = { it.id },
+                    contentType = { "album_bucket_capsule" },
+                ) { bucket ->
+                    val isBucketSelected = bucket.id == selectedBucketId
+                    val capsuleShape = RoundedCornerShape(999.dp)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(PicoAlbumBucketStripSpec.CAPSULE_HEIGHT_DP.dp)
+                            .widthIn(max = PicoAlbumBucketStripSpec.CAPSULE_MAX_WIDTH_DP.dp)
+                            .clip(capsuleShape)
+                            .background(
+                                if (isBucketSelected) warmSand else Color(PicoAlbumBucketStripSpec.STRIP_SURFACE_ARGB),
+                            )
+                            .border(
+                                width = if (isBucketSelected) 0.9.dp else 0.75.dp,
+                                color = if (isBucketSelected) accentTerracotta.copy(alpha = 0.48f) else hairlineBorder,
+                                shape = capsuleShape,
+                            )
+                            .semantics {
+                                role = Role.Tab
+                                selected = isBucketSelected
+                                contentDescription = "相册分桶 ${bucket.displayName}"
+                            }
+                            .clickable(
+                                enabled = !isBatchRunning,
+                                onClick = {
+                                    if (bucket.id != selectedBucketId) {
+                                        tactile.playDarkroomTactileEvent(
+                                            PicoAlbumDarkroomSfxContract.resolveDarkroomEvent(PicoAlbumInteraction.SWITCH_BUCKET),
+                                        )
+                                        selectedBucketId = bucket.id
+                                        scope.launch {
+                                            gridState.scrollToItem(0)
+                                        }
+                                    }
+                                },
+                            )
+                            .padding(horizontal = PicoAlbumBucketStripSpec.CAPSULE_HORIZONTAL_PADDING_DP.dp),
+                    ) {
+                        Text(
+                            text = PicoAlbumBucketStripSpec.formatBucketCapsuleLabel(bucket),
+                            color = if (isBucketSelected) accentTerracotta else inkPrimary.copy(alpha = 0.80f),
+                            fontSize = PicoAlbumBucketStripSpec.CAPSULE_FONT_SIZE_SP.sp,
+                            fontWeight = if (isBucketSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            letterSpacing = 0.3.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            style = LocalTextStyle.current.copy(
+                                fontFeatureSettings = "tnum",
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(Color(0xFFEDE4D6)),
+            )
+        }
 
         // 2. 奶油米白圆角三列照片网格
         Box(
@@ -593,7 +897,9 @@ internal fun PicoEmbeddedAlbumPage(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             PbrHardwarePillButton(
                                 onClick = {
-                                    tactile.haptic(HapticCue.CLICK)
+                                    tactile.playDarkroomTactileEvent(
+                                        PicoAlbumDarkroomSfxContract.resolveDarkroomEvent(PicoAlbumInteraction.REQUEST_PERMISSION),
+                                    )
                                     val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                                         arrayOf(
                                             Manifest.permission.READ_MEDIA_IMAGES,
@@ -629,7 +935,9 @@ internal fun PicoEmbeddedAlbumPage(
                             }
                             PbrHardwarePillButton(
                                 onClick = {
-                                    tactile.haptic(HapticCue.CLICK)
+                                    tactile.playDarkroomTactileEvent(
+                                        PicoAlbumDarkroomSfxContract.resolveDarkroomEvent(PicoAlbumInteraction.OPEN_SYSTEM_PICKER),
+                                    )
                                     systemPickerLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
                                     )
@@ -710,7 +1018,8 @@ internal fun PicoEmbeddedAlbumPage(
                         )
                     }
                 }
-                photos.isEmpty() -> {
+                displayedPhotos.isEmpty() -> {
+                    // 空相册态（兼容 Round 50 契约：原 photos.isEmpty() -> 分支）
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
@@ -775,7 +1084,7 @@ internal fun PicoEmbeddedAlbumPage(
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         items(
-                            items = photos,
+                            items = displayedPhotos,
                             key = { it.contentUri },
                             contentType = { "album_photo_tile" },
                         ) { photo ->
@@ -878,23 +1187,35 @@ internal fun PicoEmbeddedAlbumPage(
                                         indication = null,
                                         enabled = !isBatchRunning,
                                         onClick = {
-                                            tactile.haptic(HapticCue.TICK)
                                             if (isSelected) {
+                                                tactile.playDarkroomTactileEvent(
+                                                    PicoAlbumDarkroomSfxContract.resolveDarkroomEvent(PicoAlbumInteraction.DESELECT_PHOTO),
+                                                )
                                                 selectedUris.remove(photo.contentUri)
+                                                selectedPhotoCache.remove(photo.contentUri)
                                             } else if (selectedUris.size < DarkroomBatchImportContract.MAX_BATCH_SELECTION) {
+                                                tactile.playDarkroomTactileEvent(
+                                                    PicoAlbumDarkroomSfxContract.resolveDarkroomEvent(PicoAlbumInteraction.SELECT_PHOTO),
+                                                )
                                                 selectedUris.add(photo.contentUri)
-                                            } else if (!isReducedMotion) {
-                                                scope.launch {
-                                                    limitShakeProgress.stop()
-                                                    limitShakeProgress.snapTo(0f)
-                                                    limitShakeProgress.animateTo(
-                                                        targetValue = 1f,
-                                                        animationSpec = tween(
-                                                            durationMillis = PicoAlbumTactileContract.LIMIT_SHAKE_DURATION_MS,
-                                                            easing = LinearEasing,
-                                                        ),
-                                                    )
-                                                    limitShakeProgress.snapTo(0f)
+                                                selectedPhotoCache[photo.contentUri] = photo
+                                            } else {
+                                                tactile.playDarkroomTactileEvent(
+                                                    PicoAlbumDarkroomSfxContract.resolveDarkroomEvent(PicoAlbumInteraction.SELECTION_LIMIT_REACHED),
+                                                )
+                                                if (!isReducedMotion) {
+                                                    scope.launch {
+                                                        limitShakeProgress.stop()
+                                                        limitShakeProgress.snapTo(0f)
+                                                        limitShakeProgress.animateTo(
+                                                            targetValue = 1f,
+                                                            animationSpec = tween(
+                                                                durationMillis = PicoAlbumTactileContract.LIMIT_SHAKE_DURATION_MS,
+                                                                easing = LinearEasing,
+                                                            ),
+                                                        )
+                                                        limitShakeProgress.snapTo(0f)
+                                                    }
                                                 }
                                             }
                                         },
@@ -1096,7 +1417,12 @@ internal fun PicoEmbeddedAlbumPage(
                             .padding(end = PicoAlbumLoadingAndBatchTypographySpec.BATCH_PROGRESS_END_PADDING_DP.dp),
                     )
                     PbrHardwarePillButton(
-                        onClick = { onCancelBatchImport() },
+                        onClick = {
+                            tactile.playDarkroomTactileEvent(
+                                PicoAlbumDarkroomSfxContract.resolveDarkroomEvent(PicoAlbumInteraction.CANCEL_BATCH_IMPORT),
+                            )
+                            onCancelBatchImport()
+                        },
                         contentDescription = "取消批量放入",
                         style = PbrHardwarePillStyle.IVORY,
                         height = 36.dp,
@@ -1127,14 +1453,16 @@ internal fun PicoEmbeddedAlbumPage(
                         val importSpec = PicoAlbumTactileContract.resolveAcoustic(PicoAlbumAction.IMPORT_TO_RACK)
                         tactile.feedback(importSpec.sound, importSpec.haptic, volume = importSpec.volume)
                         val selectedPhotos = selectedUris.mapNotNull { uri ->
-                            photos.firstOrNull { it.contentUri == uri }
+                            selectedPhotoCache[uri] ?: photos.firstOrNull { it.contentUri == uri }
                         }
                         if (selectedPhotos.size == 1) {
                             val single = selectedPhotos.first()
                             selectedUris.clear()
+                            selectedPhotoCache.clear()
                             onSelectPhoto(Uri.parse(single.contentUri), single.dateTakenMillis)
                         } else if (selectedPhotos.size > 1) {
                             selectedUris.clear()
+                            selectedPhotoCache.clear()
                             onBatchImportPhotos(selectedPhotos)
                         }
                     },
