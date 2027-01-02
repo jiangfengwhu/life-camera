@@ -2510,6 +2510,8 @@ fun MuseumExhibitDetailScreen(
         )
         val startOffsetX = if (originRect != null) originRect.center.x - stageCenterInRoot.x else 0f
         val startOffsetY = if (originRect != null) originRect.center.y - stageCenterInRoot.y else with(density) { 48.dp.toPx() }
+        val slotCardHeightPx = originRect?.height?.takeIf { it > 10f }
+            ?: ((targetCardWidthPx / PostcardRackContract.POSTCARD_ASPECT_RATIO) * startScale)
         val pullOutProgressProvider = remember(pullOutProgress) { { pullOutProgress.value } }
 
         Box(
@@ -2633,13 +2635,17 @@ fun MuseumExhibitDetailScreen(
                                 rotationYDeg = flipRotationY,
                                 reduceMotion = motionPolicy.useInstantDeckSnap,
                             )
-                            val pullOutArcLiftPx = PostcardRackContract.computePutBackThreeStageArcOffsetDp(
+                            val kinematics = PostcardRackContract.computePutBackKinematics(
                                 progress = p,
-                                peakLiftDp = 22f,
-                            ).dp.toPx()
-                            val animatedScale = startScale + (1f - startScale) * posP
-                            val animatedTx = startOffsetX * (1f - posP)
-                            val animatedTy = startOffsetY * (1f - posP) + pullOutArcLiftPx
+                                startOffsetXPx = startOffsetX,
+                                startOffsetYPx = startOffsetY,
+                                startScale = startScale,
+                                slotCardHeightPx = slotCardHeightPx,
+                                density = this.density,
+                            )
+                            val animatedScale = kinematics.scale
+                            val animatedTx = kinematics.translationXPx
+                            val animatedTy = kinematics.translationYPx
                             val flipEdgeShadeAlpha = sin((abs(flipRotationY).coerceIn(0f, 180f) * PI / 180.0)).toFloat() * 0.28f
                             val shadowRotY = if (flipRotationY > 90f) flipRotationY - 180f else flipRotationY
                             val sharePreviewCardAlpha = if (isSharePreviewOpen) {
@@ -2689,13 +2695,17 @@ fun MuseumExhibitDetailScreen(
                                     rotationYDeg = flipRotationY,
                                     reduceMotion = motionPolicy.useInstantDeckSnap,
                                 )
-                                val pullOutArcLiftPx = PostcardRackContract.computePutBackThreeStageArcOffsetDp(
+                                val kinematics = PostcardRackContract.computePutBackKinematics(
                                     progress = p,
-                                    peakLiftDp = 22f,
-                                ).dp.toPx()
-                                val animatedScale = startScale + (1f - startScale) * posP
-                                val animatedTx = startOffsetX * (1f - posP)
-                                val animatedTy = startOffsetY * (1f - posP) + pullOutArcLiftPx
+                                    startOffsetXPx = startOffsetX,
+                                    startOffsetYPx = startOffsetY,
+                                    startScale = startScale,
+                                    slotCardHeightPx = slotCardHeightPx,
+                                    density = this.density,
+                                )
+                                val animatedScale = kinematics.scale
+                                val animatedTx = kinematics.translationXPx
+                                val animatedTy = kinematics.translationYPx
                                 val sharePreviewCardAlpha = if (isSharePreviewOpen) {
                                     1f - (1f - 0.12f) * sharePreviewProgress.value.coerceIn(0f, 1f)
                                 } else {
@@ -2735,7 +2745,10 @@ fun MuseumExhibitDetailScreen(
                                 val p = pullOutProgress.value.coerceIn(0f, 1f)
                                 transformOrigin = TransformOrigin(0.5f, 1.0f)
                                 rotationX = PostcardRackContract.computePutBackTiltRotationX(p)
-                                cameraDistance = PostcardRackContract.computeSlotCardTiltCameraDistance(size.height)
+                                cameraDistance = PostcardRackContract.computeSlotCardTiltCameraDistance(
+                                    cardHeightPx = size.height,
+                                    density = this.density,
+                                )
                             }
                             .clip(RoundedCornerShape(1.5.dp)),
                     ) {
@@ -2771,13 +2784,17 @@ fun MuseumExhibitDetailScreen(
                                 rotationYDeg = flipRotationY,
                                 reduceMotion = motionPolicy.useInstantDeckSnap,
                             )
-                            val pullOutArcLiftPx = PostcardRackContract.computePutBackThreeStageArcOffsetDp(
+                            val kinematics = PostcardRackContract.computePutBackKinematics(
                                 progress = p,
-                                peakLiftDp = 22f,
-                            ).dp.toPx()
-                            val animatedScale = startScale + (1f - startScale) * posP
-                            val animatedTx = startOffsetX * (1f - posP)
-                            val animatedTy = startOffsetY * (1f - posP) + pullOutArcLiftPx
+                                startOffsetXPx = startOffsetX,
+                                startOffsetYPx = startOffsetY,
+                                startScale = startScale,
+                                slotCardHeightPx = slotCardHeightPx,
+                                density = this.density,
+                            )
+                            val animatedScale = kinematics.scale
+                            val animatedTx = kinematics.translationXPx
+                            val animatedTy = kinematics.translationYPx
                             val sharePreviewCardAlpha = if (isSharePreviewOpen) {
                                 1f - (1f - 0.12f) * sharePreviewProgress.value.coerceIn(0f, 1f)
                             } else {
@@ -2808,7 +2825,10 @@ fun MuseumExhibitDetailScreen(
                                 val p = pullOutProgress.value.coerceIn(0f, 1f)
                                 transformOrigin = TransformOrigin(0.5f, 1.0f)
                                 rotationX = PostcardRackContract.computePutBackTiltRotationX(p)
-                                cameraDistance = PostcardRackContract.computeSlotCardTiltCameraDistance(size.height)
+                                cameraDistance = PostcardRackContract.computeSlotCardTiltCameraDistance(
+                                    cardHeightPx = size.height,
+                                    density = this.density,
+                                )
                                 alpha = PutBackHandoffMath.computeFloatingCardHandoffAlpha(
                                     progress = p,
                                     isReturningToRack = isReturningToRack,
@@ -3457,12 +3477,11 @@ private fun PostcardRackFrontCard(
                     .padding(end = 15.dp, bottom = 15.dp)
                     .graphicsLayer {
                         val voiceCapsulePressScale = voiceCapsulePressScaleState.value
+                        val p = pullOutProgressProvider?.invoke() ?: 1f
                         scaleX = voiceCapsulePressScale
                         scaleY = voiceCapsulePressScale
-                        alpha = PutBackHandoffMath.computeFrontVoiceCapsulePutBackAlpha(
-                            progress = pullOutProgressProvider?.invoke() ?: 1f,
-                            isReturningToRack = isReturningToRack,
-                        )
+                        alpha = PutBackHandoffMath.computeFrontVoiceCapsulePutBackAlpha(p, isReturningToRack) *
+                            PostcardRackContract.computePutBackVoiceCapsuleAlpha(p, isReturningToRack)
                     }
                     .shadow(
                         elevation = 3.dp,
@@ -3511,6 +3530,54 @@ private fun PostcardRackFrontCard(
                         fontFeatureSettings = "tnum",
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
+                )
+            }
+
+            // 放回末段（p: 0.24 -> 0.08）在浮卡右上角平滑淡入与底层槽位 100% 同位置同尺寸的圆形留声微标（graphicsLayer 零重组，根治 p=0.05->0.00 闪现）
+            val invSlotScale = 1f / startScale.coerceIn(
+                PutBackHandoffMath.START_SCALE_MIN,
+                PutBackHandoffMath.START_SCALE_MAX,
+            )
+            val slotBadgeInsetDp = (9f * invSlotScale).dp
+            val slotBadgeSizeDp = (11.5f * invSlotScale).dp
+            val slotBadgeIconSizeDp = (7f * invSlotScale).dp
+            val slotBadgeBorderWidthDp = (RackVoiceBadgeAnodizedBevelSpec.BEVEL_WIDTH_DP * invSlotScale).dp
+            val slotBadgeBevelBrush = remember {
+                Brush.verticalGradient(
+                    listOf(
+                        Color(RackVoiceBadgeAnodizedBevelSpec.BEVEL_TOP_HIGHLIGHT_ARGB)
+                            .copy(alpha = RackVoiceBadgeAnodizedBevelSpec.BEVEL_TOP_HIGHLIGHT_ALPHA),
+                        Color(RackVoiceBadgeAnodizedBevelSpec.BEVEL_BOTTOM_SHADOW_ARGB)
+                            .copy(alpha = RackVoiceBadgeAnodizedBevelSpec.BEVEL_BOTTOM_SHADOW_ALPHA),
+                    ),
+                )
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = slotBadgeInsetDp, end = slotBadgeInsetDp)
+                    .size(slotBadgeSizeDp)
+                    .graphicsLayer {
+                        val p = pullOutProgressProvider?.invoke() ?: 1f
+                        alpha = PostcardRackContract.computePutBackSlotVoiceBadgeAlpha(
+                            progress = p,
+                            isReturningToRack = isReturningToRack,
+                        )
+                    }
+                    .clip(CircleShape)
+                    .background(Color(0xFF2B221B).copy(alpha = 0.86f))
+                    .border(
+                        width = slotBadgeBorderWidthDp,
+                        brush = slotBadgeBevelBrush,
+                        shape = CircleShape,
+                    ),
+            ) {
+                Icon(
+                    imageVector = MuseumVectorIcons.MiniVinyl,
+                    contentDescription = null,
+                    tint = Color(0xFFF5EDE0),
+                    modifier = Modifier.size(slotBadgeIconSizeDp),
                 )
             }
         }
