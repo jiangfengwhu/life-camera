@@ -25,6 +25,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -82,8 +83,11 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -92,6 +96,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -2447,6 +2452,7 @@ fun MuseumExhibitDetailScreen(
                             }
                         },
                         tactile = tactile,
+                        isReducedMotion = motionPolicy.isReducedMotion,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -2779,8 +2785,12 @@ private fun PostcardRackFrontCard(
     onTapVoiceCapsule: () -> Unit = {},
     onTapToFlip: () -> Unit,
     tactile: TactileEngine? = null,
+    isReducedMotion: Boolean = false,
+    onCardComposed: (() -> Unit)? = null,
+    onDrawCapsuleColors: ((bg: Color, border: Color) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    onCardComposed?.invoke()
     val context = LocalContext.current
     val resolvedPullOutP = pullOutProgressProvider?.invoke()?.coerceIn(0f, 1f)
     val effectiveBorderPaddingDp = if (resolvedPullOutP != null) {
@@ -3002,25 +3012,21 @@ private fun PostcardRackFrontCard(
             }
             val voiceCapsulePressScaleState = animateFloatAsState(
                 targetValue = if (isVoiceCapsulePressed) 0.94f else 1f,
-                animationSpec = spring(dampingRatio = 0.68f, stiffness = 580f),
+                animationSpec = if (isReducedMotion) snap() else spring(dampingRatio = 0.68f, stiffness = 580f),
                 label = "frontVoiceCapsulePressScale",
             )
-            val capsuleBg by animateColorAsState(
+            val capsuleBgState: State<Color> = animateColorAsState(
                 targetValue = if (isVoicePlaying) {
                     Color(0xFFC26442).copy(alpha = 0.82f)
                 } else {
                     Color(0xFF2B221B).copy(alpha = 0.56f)
                 },
-                animationSpec = tween(durationMillis = 180),
+                animationSpec = if (isReducedMotion) snap() else tween(durationMillis = 180),
                 label = "frontVoiceCapsuleBg",
             )
-            val capsuleBorder by animateColorAsState(
-                targetValue = if (isVoicePlaying) {
-                    Color(0xFFF5EDE0).copy(alpha = 0.36f)
-                } else {
-                    Color(0xFFF5EDE0).copy(alpha = 0.28f)
-                },
-                animationSpec = tween(durationMillis = 180),
+            val capsuleBorderState: State<Color> = animateColorAsState(
+                targetValue = if (isVoicePlaying) Color(0xFFF5EDE0).copy(alpha = 0.36f) else Color(0xFFF5EDE0).copy(alpha = 0.28f),
+                animationSpec = if (isReducedMotion) snap() else tween(durationMillis = 180),
                 label = "frontVoiceCapsuleBorder",
             )
             val capsuleContentColor = Color(0xFFF5EDE0).copy(alpha = 0.92f)
@@ -3047,8 +3053,8 @@ private fun PostcardRackFrontCard(
                     )
                     .shadow(elevation = 1.dp, shape = capsuleShape, ambientColor = Color(0xFF1A120C).copy(alpha = 0.34f), spotColor = Color(0xFF0E0906).copy(alpha = 0.48f))
                     .clip(capsuleShape)
-                    .background(capsuleBg)
-                    .border(width = 0.6.dp, color = capsuleBorder, shape = capsuleShape)
+                    .drawBehind { drawRect(color = capsuleBgState.value) }
+                    .frontVoiceCapsuleBorder(capsuleBgState, capsuleBorderState, onDrawCapsuleColors)
                     .border(width = 0.6.dp, brush = anodizedBevelBrush, shape = capsuleShape)
                     .semantics {
                         contentDescription = if (isVoicePlaying) "暂停明信片留声" else "播放明信片留声"
@@ -3083,6 +3089,33 @@ private fun PostcardRackFrontCard(
                 )
             }
         }
+    }
+}
+
+/**
+ * 正面留声微胶囊 `0.6.dp` 描边延迟绘制（在 `drawWithContent` 末段延迟读取 `capsuleBorderState.value`，
+ * 半像素内缩防裁切，实现 180ms 播/停切换期间整个 `PostcardRackFrontCard` 严格零重组）。
+ */
+private fun Modifier.frontVoiceCapsuleBorder(
+    capsuleBgState: State<Color>,
+    capsuleBorderState: State<Color>,
+    onDrawCapsuleColors: ((bg: Color, border: Color) -> Unit)? = null,
+): Modifier = this.drawWithContent {
+    drawContent()
+    val strokeWidthPx = 0.6.dp.toPx()
+    val halfStrokePx = strokeWidthPx * 0.5f
+    val insetWidth = (size.width - strokeWidthPx).coerceAtLeast(0f)
+    val insetHeight = (size.height - strokeWidthPx).coerceAtLeast(0f)
+    val borderColor = capsuleBorderState.value
+    onDrawCapsuleColors?.invoke(capsuleBgState.value, borderColor)
+    if (insetWidth > 0f && insetHeight > 0f) {
+        drawRoundRect(
+            color = borderColor,
+            topLeft = Offset(halfStrokePx, halfStrokePx),
+            size = Size(insetWidth, insetHeight),
+            cornerRadius = CornerRadius(size.height * 0.5f),
+            style = Stroke(width = strokeWidthPx),
+        )
     }
 }
 
@@ -4057,6 +4090,42 @@ internal fun ShareCardPreviewOverlayForTest(
         onExportOrShareVoiceVideo = {},
         motionPolicy = motionPolicy,
         onVoiceVideoLabelTextLayout = onVoiceVideoLabelTextLayout,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun PostcardRackFrontCardForTest(
+    record: MemoryRecord,
+    hasVoiceMemo: Boolean = true,
+    isVoicePlaying: Boolean = false,
+    voiceDurationMs: Long = 12_000L,
+    voiceElapsedMs: Long = 0L,
+    isReducedMotion: Boolean = false,
+    onTapVoiceCapsule: () -> Unit = {},
+    onTapToFlip: () -> Unit = {},
+    onCardComposed: (() -> Unit)? = null,
+    onDrawCapsuleColors: ((bg: Color, border: Color) -> Unit)? = null,
+    tactile: TactileEngine? = null,
+    modifier: Modifier = Modifier,
+) {
+    PostcardRackFrontCard(
+        record = record,
+        hasVoiceMemo = hasVoiceMemo,
+        isVoicePlaying = isVoicePlaying,
+        voiceDurationMs = voiceDurationMs,
+        voiceElapsedMs = voiceElapsedMs,
+        journalDocument = null,
+        isJournalEditing = false,
+        journalUiState = PaperJournalUiState(),
+        renderTier = CraftRenderTier.ULTRA,
+        onStrokeCommitted = {},
+        onTapVoiceCapsule = onTapVoiceCapsule,
+        onTapToFlip = onTapToFlip,
+        tactile = tactile,
+        isReducedMotion = isReducedMotion,
+        onCardComposed = onCardComposed,
+        onDrawCapsuleColors = onDrawCapsuleColors,
         modifier = modifier,
     )
 }
