@@ -310,4 +310,46 @@ class AudioModeRespectContractTest {
                 mainActivitySrc.contains("tactile.refreshAudioEnvironment()"),
         )
     }
+
+    @Test
+    fun unifiedEventPolitenessEliminatesDivergenceWithChoreographyContract() {
+        val envs = listOf(
+            AudioEnvironmentSnapshot(ringerMode = SystemRingerMode.NORMAL, mediaVolumeFraction = 0.8f),
+            AudioEnvironmentSnapshot(ringerMode = SystemRingerMode.VIBRATE, mediaVolumeFraction = 0.8f),
+            AudioEnvironmentSnapshot(ringerMode = SystemRingerMode.SILENT, mediaVolumeFraction = 0.8f),
+            AudioEnvironmentSnapshot(ringerMode = SystemRingerMode.NORMAL, isDndBlockingSounds = true, mediaVolumeFraction = 0.8f),
+            AudioEnvironmentSnapshot(ringerMode = SystemRingerMode.NORMAL, isMusicActive = true, mediaVolumeFraction = 0.8f),
+            AudioEnvironmentSnapshot(ringerMode = SystemRingerMode.NORMAL, mediaVolumeFraction = 0f),
+            AudioEnvironmentSnapshot(ringerMode = SystemRingerMode.NORMAL, isInCommunicationCall = true, mediaVolumeFraction = 0.8f),
+            AudioEnvironmentSnapshot(ringerMode = SystemRingerMode.NORMAL, mediaVolumeFraction = 0.8f, hapticsEnabledBySystem = false),
+        )
+        for (env in envs) {
+            val basePolicy = contract.resolveTactilePolicy(env)
+            val spec = SystemAudioPolitenessSpec.fromAudioEnvironment(env)
+            for (event in TactileAcousticEvent.entries) {
+                val unified = contract.resolveEventPoliteness(env = env, isCriticalHaptic = event.isCriticalHaptic)
+                val choreo = UnifiedTactileAndAcousticChoreographyContract.evaluateOutputPolicy(event, spec)
+                assertEquals(
+                    "两份契约的音频放行裁决必须完全一致: env=$env, event=$event",
+                    basePolicy.playMechanicalSound,
+                    unified.allowAudio,
+                )
+                assertEquals(
+                    "编排契约必须与唯一权威契约的音频放行一致: env=$env, event=$event",
+                    unified.allowAudio,
+                    choreo.allowAudio,
+                )
+                assertEquals(
+                    "编排契约必须与唯一权威契约的触觉放行一致: env=$env, event=$event",
+                    unified.allowHaptic,
+                    choreo.allowHaptic,
+                )
+                assertEquals(
+                    "抑制原因必须统一对齐: env=$env, event=$event",
+                    unified.suppressReason,
+                    choreo.suppressReason,
+                )
+            }
+        }
+    }
 }

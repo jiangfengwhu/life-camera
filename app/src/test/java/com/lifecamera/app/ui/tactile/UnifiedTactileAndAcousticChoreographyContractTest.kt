@@ -393,5 +393,11 @@ class UnifiedTactileAndAcousticChoreographyContractTest {
             "MainActivity 必须同步 motionPolicy.isReducedMotion 至 tactile.reducedMotionEnabled",
             mainActivitySrc.contains("tactile.reducedMotionEnabled = motionPolicy.isReducedMotion"),
         )
+
+        val choreoSrc = File("src/main/java/com/lifecamera/app/ui/tactile/UnifiedTactileAndAcousticChoreographyContract.kt").readText()
+        assertTrue(
+            "UnifiedTactileAndAcousticChoreographyContract 必须委托 AudioModeRespectContract.resolveEventPoliteness 统一礼貌裁决",
+            choreoSrc.contains("AudioModeRespectContract.resolveEventPoliteness("),
+        )
     }
 }
