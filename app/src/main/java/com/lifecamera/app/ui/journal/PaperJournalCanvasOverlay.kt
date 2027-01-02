@@ -42,6 +42,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
@@ -61,6 +62,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -81,11 +83,18 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+internal val WarmObsidianSurfaceBase = Color(0xFF1E1A16)
 private val SelectionWarmIvoryBorder = Color(0xFFF5EFE4)
-private val DeleteMicroBadgeBg = Color(0xE6181A22)
+private val DeleteMicroBadgeBg = WarmObsidianSurfaceBase.copy(alpha = 0.90f)
 private val RewindArcIvoryColor = Color(0xFFF5EFE4)
 private val RewindArcBoundaryColor = Color(0xFFE7C582)
-private val RewindBadgeSurface = Color(0xD814151B)
+private val RewindBadgeSurface = WarmObsidianSurfaceBase.copy(alpha = 0.85f)
+private val TextNoteDarkPillSurface = WarmObsidianSurfaceBase.copy(alpha = 0.46f)
+private val ObsidianBevelTopHighlight = Color(0xFFFFFFFF).copy(alpha = 0.24f)
+private val ObsidianBevelBottomShadow = Color(0xFF000000).copy(alpha = 0.45f)
+private val ObsidianMicroBevelBrush = Brush.verticalGradient(
+    colors = listOf(ObsidianBevelTopHighlight, ObsidianBevelBottomShadow),
+)
 
 /**
  * 叠加在全屏整张照片之上的 iOS Paper 风格非破坏性手账画布（手绘笔迹 + 贴纸/和纸胶带 + 可拖拽文字便签）。
@@ -568,16 +577,30 @@ private fun RewindArcMicroIndicator(
                 val arcTopLeft = Offset(inset, inset)
                 val center = Offset(size.width * 0.5f, size.height * 0.5f)
                 val radius = arcSize.minDimension * 0.5f
+                val badgeRadius = radius + 2.dp.toPx()
+                val bevelStrokeWidthPx = 0.6.dp.toPx()
+                val bevelStroke = Stroke(width = bevelStrokeWidthPx)
+                val bevelBrush = Brush.verticalGradient(
+                    colors = listOf(ObsidianBevelTopHighlight, ObsidianBevelBottomShadow),
+                    startY = center.y - badgeRadius,
+                    endY = center.y + badgeRadius,
+                )
                 val tickOuterR = radius - 3.dp.toPx()
                 val tickInnerR = radius - 8.dp.toPx()
                 val tickStrokePx = 1.1.dp.toPx()
 
                 onDrawBehind {
-                    // 极克制微暗圆轨底环
+                    // 极克制暖黑曜石圆轨底环 + 0.6.dp 顶象牙/底深炭方向性微倒角
                     drawCircle(
                         color = RewindBadgeSurface,
-                        radius = radius + 2.dp.toPx(),
+                        radius = badgeRadius,
                         center = center,
+                    )
+                    drawCircle(
+                        brush = bevelBrush,
+                        radius = badgeRadius - bevelStrokeWidthPx * 0.5f,
+                        center = center,
+                        style = bevelStroke,
                     )
                     drawArc(
                         color = RewindArcIvoryColor.copy(alpha = 0.20f),
@@ -628,6 +651,7 @@ private fun RewindArcMicroIndicator(
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
                 fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
             maxLines = 1,
         )
@@ -831,7 +855,7 @@ private fun TextNoteCanvasLayerItem(
     val fontSizeSp = with(density) { fontSizePx.toSp() }
     val textColor = Color(note.colorArgb)
     val isDarkInk = textColor.luminance() < 0.36f
-    val pillColor = if (isDarkInk) Color(0xD6F5EFE4) else Color(0x760C0D12)
+    val pillColor = if (isDarkInk) Color(0xD6F5EFE4) else TextNoteDarkPillSurface
     val fontFamily = remember(note.fontStyle) { resolveComposeFontFamily(note.fontStyle) }
     val maxWidthDp = with(density) { (canvasWidthPx * 0.78f).coerceAtLeast(120f).toDp() }
 
@@ -941,14 +965,18 @@ private fun TextNoteCanvasLayerItem(
                 .clip(noteShape)
                 .background(pillColor)
                 .then(
-                    if (isSelected) {
-                        Modifier.border(
+                    when {
+                        isSelected -> Modifier.border(
                             width = 0.5.dp,
                             color = SelectionWarmIvoryBorder.copy(alpha = 0.90f),
                             shape = noteShape,
                         )
-                    } else {
-                        Modifier
+                        !isDarkInk -> Modifier.border(
+                            width = 0.6.dp,
+                            brush = ObsidianMicroBevelBrush,
+                            shape = noteShape,
+                        )
+                        else -> Modifier
                     },
                 )
                 .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -962,6 +990,8 @@ private fun TextNoteCanvasLayerItem(
                     fontSize = fontSizeSp,
                     lineHeight = (fontSizeSp.value * 1.24f).sp,
                     textAlign = TextAlign.Center,
+                    fontFeatureSettings = "tnum",
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
                     shadow = Shadow(
                         color = Color(0x80000000),
                         offset = Offset(0f, 1.5f),
@@ -1010,7 +1040,11 @@ private fun LayerDeleteMicroButton(
                 .size(22.dp)
                 .clip(CircleShape)
                 .background(DeleteMicroBadgeBg)
-                .border(0.5.dp, SelectionWarmIvoryBorder.copy(alpha = 0.85f), CircleShape),
+                .border(
+                    width = 0.6.dp,
+                    brush = ObsidianMicroBevelBrush,
+                    shape = CircleShape,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Canvas(modifier = Modifier.size(10.dp)) {
@@ -1229,6 +1263,8 @@ private fun StickerVectorCanvas(
                     fontFamily = LifeFonts.TechMono,
                     fontSize = (11f * sticker.scale * safeFontScale).coerceIn(5.5f, 24f).sp,
                     letterSpacing = (1f * safeFontScale).sp,
+                    fontFeatureSettings = "tnum",
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
                 maxLines = 1,
             )
@@ -1236,8 +1272,8 @@ private fun StickerVectorCanvas(
     }
 }
 
-private fun resolveComposeFontFamily(style: JournalTextFontStyle): FontFamily = when (style) {
-    JournalTextFontStyle.HANDWRITING_SERIF -> LifeFonts.DisplaySerif
+internal fun resolveComposeFontFamily(style: JournalTextFontStyle): FontFamily = when (style) {
+    JournalTextFontStyle.HANDWRITING_SERIF -> LifeFonts.Handwriting
     JournalTextFontStyle.MODERN_SANS -> LifeFonts.ModernSans
     JournalTextFontStyle.TYPEWRITER_MONO -> LifeFonts.TechMono
 }
@@ -1695,7 +1731,7 @@ private fun ReadOnlyTextNoteLayerItem(
     val fontSizeSp = with(density) { fontSizePx.toSp() }
     val textColor = Color(note.colorArgb)
     val isDarkInk = textColor.luminance() < 0.36f
-    val pillColor = if (isDarkInk) Color(0xD6F5EFE4) else Color(0x760C0D12)
+    val pillColor = if (isDarkInk) Color(0xD6F5EFE4) else TextNoteDarkPillSurface
     val fontFamily = remember(note.fontStyle) { resolveComposeFontFamily(note.fontStyle) }
     val maxWidthDp = with(density) { (canvasWidthPx * 0.78f).coerceAtLeast(64f).toDp() }
     val safeScale = scaleFactor.coerceIn(0.35f, 1.25f)
@@ -1708,6 +1744,7 @@ private fun ReadOnlyTextNoteLayerItem(
     val centerY = note.y * canvasHeightPx
     val effectiveRotation = PaperJournalStickerAndExportContract.sanitizeRotationDeg(note.rotationDeg)
 
+    val readOnlyShape = RoundedCornerShape(noteCornerDp)
     Box(
         modifier = Modifier
             .onSizeChanged { measuredSizePx = it }
@@ -1722,8 +1759,19 @@ private fun ReadOnlyTextNoteLayerItem(
                 rotationZ = effectiveRotation
             }
             .widthIn(min = minWidthDp, max = maxWidthDp)
-            .clip(RoundedCornerShape(noteCornerDp))
+            .clip(readOnlyShape)
             .background(pillColor)
+            .then(
+                if (!isDarkInk) {
+                    Modifier.border(
+                        width = 0.6.dp,
+                        brush = ObsidianMicroBevelBrush,
+                        shape = readOnlyShape,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = padHorizontalDp, vertical = padVerticalDp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1735,6 +1783,8 @@ private fun ReadOnlyTextNoteLayerItem(
                 fontSize = fontSizeSp,
                 lineHeight = (fontSizeSp.value * 1.24f).sp,
                 textAlign = TextAlign.Center,
+                fontFeatureSettings = "tnum",
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
                 shadow = Shadow(
                     color = Color(0x80000000),
                     offset = Offset(0f, 1.5f * safeScale),
