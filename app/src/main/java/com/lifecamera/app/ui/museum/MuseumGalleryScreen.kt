@@ -420,6 +420,97 @@ internal object HomeCameraHandleGlazeSpec {
 }
 
 /**
+ * 首页与详情页共享刊头 `PostcardRackEditorialHeader` 活版字体与基线契约（纯 Kotlin，支持 JVM 独立单测）：
+ * - 眉标 `PHOTO MEMORIES · XIANGSU` 与下方状态铭牌、`NO.00 / NO.01` 编码大一统为 `LifeFonts.TechMono`
+ *   （`9.5.sp`、`letterSpacing = 1.9.sp`、`tnum`、`includeFontPadding = false`、`maxLines = 1`）；
+ * - 主标题「明信片架」（`LifeFonts.DisplaySerif 30.sp`）补齐 `includeFontPadding = false` 与 `maxLines = 1`，
+ *   消除上下冗余行框留白并微收眉标与主标视觉间距至 `3.dp`。
+ */
+internal object GalleryEditorialHeaderSpec {
+    const val EYEBROW_TEXT: String = "PHOTO MEMORIES · XIANGSU"
+    val EYEBROW_FONT_FAMILY: FontFamily = LifeFonts.TechMono
+    const val EYEBROW_FONT_SIZE_SP: Float = 9.5f
+    const val EYEBROW_LETTER_SPACING_SP: Float = 1.9f
+    const val EYEBROW_FONT_FEATURE_SETTINGS: String = "tnum"
+    const val EYEBROW_INCLUDE_FONT_PADDING: Boolean = false
+    const val EYEBROW_MAX_LINES: Int = 1
+    const val EYEBROW_COLOR_ARGB: Long = 0xFF5B4636L
+    const val EYEBROW_ALPHA: Float = 0.88f
+
+    const val EYEBROW_TO_TITLE_GAP_DP: Float = 3f
+
+    const val TITLE_TEXT: String = "明信片架"
+    val TITLE_FONT_FAMILY: FontFamily = LifeFonts.DisplaySerif
+    const val TITLE_FONT_SIZE_SP: Float = 30f
+    const val TITLE_LINE_HEIGHT_SP: Float = 35f
+    const val TITLE_LETTER_SPACING_SP: Float = 1.2f
+    const val TITLE_INCLUDE_FONT_PADDING: Boolean = false
+    const val TITLE_MAX_LINES: Int = 1
+    const val TITLE_COLOR_ARGB: Long = 0xFF1A1410L
+
+    const val TITLE_TO_CAPSULE_GAP_DP: Float = 8f
+}
+
+/**
+ * 首页瞬态操作与预警浮标阳极黑曜石材质与日韩编辑部排版契约（对齐 R58 `DetailToastPlaqueSpec`）：
+ * - 暖黑曜石底 `#1E1A16 @ 0.94f` + `0.6.dp` 顶暖象牙微光/底深炭渐变微倒角 + 柔和暖棕阴影；
+ * - 文本统一 `includeFontPadding = false`、`letterSpacing = 0.4.sp`、`FontWeight.Medium` 与 `tnum`；
+ * - 可撤销删除浮标在「已移除」与暖陶土「撤回」间嵌入 `0.5.dp × 12.dp` 暖象牙 `#FFFDF9 @ 0.22f` 竖分隔线。
+ */
+internal object GalleryObsidianCapsuleSpec {
+    const val CORNER_RADIUS_DP: Float = 999f
+    const val BACKGROUND_ARGB: Long = 0xFF1E1A16L
+    const val BACKGROUND_ALPHA: Float = 0.94f
+    val BACKGROUND_COLOR: Color = Color(BACKGROUND_ARGB).copy(alpha = BACKGROUND_ALPHA)
+
+    const val BEVEL_STROKE_WIDTH_DP: Float = 0.6f
+    const val BEVEL_TOP_ARGB: Long = 0xFFFFF6E8L
+    const val BEVEL_TOP_ALPHA: Float = 0.24f
+    val BEVEL_TOP_COLOR: Color = Color(BEVEL_TOP_ARGB).copy(alpha = BEVEL_TOP_ALPHA)
+    const val BEVEL_BOTTOM_ARGB: Long = 0xFF000000L
+    const val BEVEL_BOTTOM_ALPHA: Float = 0.42f
+    val BEVEL_BOTTOM_COLOR: Color = Color(BEVEL_BOTTOM_ARGB).copy(alpha = BEVEL_BOTTOM_ALPHA)
+
+    const val SHADOW_ELEVATION_DP: Float = 6f
+    const val SHADOW_AMBIENT_ARGB: Long = 0xFF3A281AL
+    const val SHADOW_AMBIENT_ALPHA: Float = 0.24f
+    val SHADOW_AMBIENT_COLOR: Color = Color(SHADOW_AMBIENT_ARGB).copy(alpha = SHADOW_AMBIENT_ALPHA)
+    const val SHADOW_SPOT_ARGB: Long = 0xFF26180DL
+    const val SHADOW_SPOT_ALPHA: Float = 0.30f
+    val SHADOW_SPOT_COLOR: Color = Color(SHADOW_SPOT_ARGB).copy(alpha = SHADOW_SPOT_ALPHA)
+
+    const val INCLUDE_FONT_PADDING: Boolean = false
+    const val LETTER_SPACING_SP: Float = 0.4f
+    const val FONT_FEATURE_SETTINGS: String = "tnum"
+    val MESSAGE_FONT_WEIGHT: FontWeight = FontWeight.Medium
+    val ACTION_FONT_WEIGHT: FontWeight = FontWeight.SemiBold
+
+    const val UNDO_FONT_SIZE_SP: Float = 13f
+    const val STORAGE_FONT_SIZE_SP: Float = 12f
+    const val UNDO_MAX_LINES: Int = 1
+    const val STORAGE_MAX_LINES: Int = 2
+
+    const val PRIMARY_TEXT_ARGB: Long = 0xFFF7F2E8L
+    val PRIMARY_TEXT_COLOR: Color = Color(PRIMARY_TEXT_ARGB)
+    const val STORAGE_TEXT_ARGB: Long = 0xFFF8F3EAL
+    val STORAGE_TEXT_COLOR: Color = Color(STORAGE_TEXT_ARGB)
+    const val UNDO_ACTION_ARGB: Long = 0xFFFF8F73L
+    val UNDO_ACTION_COLOR: Color = Color(UNDO_ACTION_ARGB)
+
+    const val DIVIDER_WIDTH_DP: Float = 0.5f
+    const val DIVIDER_HEIGHT_DP: Float = 12f
+    const val DIVIDER_ARGB: Long = 0xFFFFFDF9L
+    const val DIVIDER_ALPHA: Float = 0.22f
+    val DIVIDER_COLOR: Color = Color(DIVIDER_ARGB).copy(alpha = DIVIDER_ALPHA)
+
+    const val UNDO_HORIZONTAL_PADDING_DP: Float = 18f
+    const val UNDO_VERTICAL_PADDING_DP: Float = 10f
+    const val UNDO_CONTENT_SPACING_DP: Float = 10f
+    const val STORAGE_HORIZONTAL_PADDING_DP: Float = 16f
+    const val STORAGE_VERTICAL_PADDING_DP: Float = 10f
+}
+
+/**
  * 首页与详情页 1:1 共享的编辑衬线抬头组件（像素级复刻 `docs/书架.mp4` 左对齐层次与比例，跨页零跳动）。
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -472,25 +563,37 @@ internal fun PostcardRackEditorialHeader(
                 .align(Alignment.TopStart)
                 .fillMaxWidth(),
         ) {
+            val headerSpec = GalleryEditorialHeaderSpec
             Text(
-                text = "PHOTO MEMORIES · XIANGSU",
-                color = Color(0xFF5B4636).copy(alpha = 0.88f),
-                fontSize = 10.sp,
-                fontFamily = FontFamily.SansSerif,
+                text = headerSpec.EYEBROW_TEXT,
+                color = Color(headerSpec.EYEBROW_COLOR_ARGB).copy(alpha = headerSpec.EYEBROW_ALPHA),
+                fontSize = headerSpec.EYEBROW_FONT_SIZE_SP.sp,
+                fontFamily = headerSpec.EYEBROW_FONT_FAMILY,
                 fontWeight = FontWeight.Medium,
-                letterSpacing = 1.9.sp,
+                letterSpacing = headerSpec.EYEBROW_LETTER_SPACING_SP.sp,
+                maxLines = headerSpec.EYEBROW_MAX_LINES,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    fontFeatureSettings = headerSpec.EYEBROW_FONT_FEATURE_SETTINGS,
+                    platformStyle = PlatformTextStyle(includeFontPadding = headerSpec.EYEBROW_INCLUDE_FONT_PADDING),
+                ),
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(headerSpec.EYEBROW_TO_TITLE_GAP_DP.dp))
             Text(
-                text = "明信片架",
-                color = Color(0xFF1A1410),
-                fontSize = 30.sp,
+                text = headerSpec.TITLE_TEXT,
+                color = Color(headerSpec.TITLE_COLOR_ARGB),
+                fontSize = headerSpec.TITLE_FONT_SIZE_SP.sp,
                 lineHeight = 35.sp,
                 fontFamily = LifeFonts.DisplaySerif,
                 fontWeight = FontWeight.Normal,
-                letterSpacing = 1.2.sp,
+                letterSpacing = headerSpec.TITLE_LETTER_SPACING_SP.sp,
+                maxLines = headerSpec.TITLE_MAX_LINES,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(
+                    platformStyle = PlatformTextStyle(includeFontPadding = headerSpec.TITLE_INCLUDE_FONT_PADDING),
+                ),
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(headerSpec.TITLE_TO_CAPSULE_GAP_DP.dp))
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -1707,36 +1810,18 @@ fun MuseumGalleryScreen(
             )
         }
 
-        // 7. 可撤销删除微胶囊（仅在删除后 4.5s 窗口内出现）
+        // 7. 可撤销删除阳极黑曜石微倒角浮标（仅在删除后 4.5s 窗口内出现）
         if (pendingDeletion != null && onUndoPendingDeletion != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            GalleryUndoDeletionCapsule(
+                onUndo = {
+                    tactile.haptic(HapticCue.CLICK)
+                    onUndoPendingDeletion()
+                },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBarBottomDp + 44.dp, start = 20.dp, end = 20.dp)
-                    .zIndex(40f)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xEE2B2723))
-                    .padding(horizontal = 18.dp, vertical = 10.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-            ) {
-                Text(
-                    text = "已移除",
-                    color = Color(0xFFF7F2E8),
-                    fontSize = 13.sp,
-                )
-                Text(
-                    text = "撤回",
-                    color = Color(0xFFFF8F73),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable {
-                        tactile.haptic(HapticCue.CLICK)
-                        onUndoPendingDeletion()
-                    },
-                )
-            }
+                    .zIndex(40f),
+            )
         }
 
         // 8. 低磁盘空间提醒微胶囊
@@ -1768,7 +1853,81 @@ private tailrec fun Context.findGalleryHostActivity(): Activity? = when (this) {
 }
 
 /**
- * 低存储空间安全预警微胶囊（供首页、相机与选片台复用）。
+ * 首页可撤销删除阳极黑曜石微倒角浮标（「已移除」与暖陶土「撤回」间以 `0.5.dp × 12.dp` 暖象牙竖分隔线区隔）。
+ */
+@Composable
+internal fun GalleryUndoDeletionCapsule(
+    onUndo: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spec = GalleryObsidianCapsuleSpec
+    val capsuleShape = remember { RoundedCornerShape(spec.CORNER_RADIUS_DP.dp) }
+    val bevelBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(spec.BEVEL_TOP_COLOR, spec.BEVEL_BOTTOM_COLOR),
+        )
+    }
+    val textStyle = remember {
+        TextStyle(
+            fontFeatureSettings = spec.FONT_FEATURE_SETTINGS,
+            platformStyle = PlatformTextStyle(includeFontPadding = spec.INCLUDE_FONT_PADDING),
+        )
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(spec.UNDO_CONTENT_SPACING_DP.dp),
+        modifier = modifier
+            .shadow(
+                elevation = spec.SHADOW_ELEVATION_DP.dp,
+                shape = capsuleShape,
+                ambientColor = spec.SHADOW_AMBIENT_COLOR,
+                spotColor = spec.SHADOW_SPOT_COLOR,
+            )
+            .clip(capsuleShape)
+            .background(spec.BACKGROUND_COLOR)
+            .border(
+                width = spec.BEVEL_STROKE_WIDTH_DP.dp,
+                brush = bevelBrush,
+                shape = capsuleShape,
+            )
+            .padding(
+                horizontal = spec.UNDO_HORIZONTAL_PADDING_DP.dp,
+                vertical = spec.UNDO_VERTICAL_PADDING_DP.dp,
+            )
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Text(
+            text = "已移除",
+            color = spec.PRIMARY_TEXT_COLOR,
+            fontSize = spec.UNDO_FONT_SIZE_SP.sp,
+            fontWeight = spec.MESSAGE_FONT_WEIGHT,
+            letterSpacing = spec.LETTER_SPACING_SP.sp,
+            maxLines = spec.UNDO_MAX_LINES,
+            overflow = TextOverflow.Ellipsis,
+            style = textStyle,
+        )
+        Box(
+            modifier = Modifier
+                .width(spec.DIVIDER_WIDTH_DP.dp)
+                .height(spec.DIVIDER_HEIGHT_DP.dp)
+                .background(spec.DIVIDER_COLOR),
+        )
+        Text(
+            text = "撤回",
+            color = spec.UNDO_ACTION_COLOR,
+            fontSize = spec.UNDO_FONT_SIZE_SP.sp,
+            fontWeight = spec.ACTION_FONT_WEIGHT,
+            letterSpacing = spec.LETTER_SPACING_SP.sp,
+            maxLines = spec.UNDO_MAX_LINES,
+            overflow = TextOverflow.Ellipsis,
+            style = textStyle,
+            modifier = Modifier.clickable(onClick = onUndo),
+        )
+    }
+}
+
+/**
+ * 低存储空间安全预警阳极黑曜石微倒角浮标（供首页、相机与选片台复用）。
  */
 @Composable
 fun MuseumStorageGuardCapsuleHost(
@@ -1777,20 +1936,52 @@ fun MuseumStorageGuardCapsuleHost(
     modifier: Modifier = Modifier,
 ) {
     if (message.isNullOrBlank()) return
+    val spec = GalleryObsidianCapsuleSpec
+    val capsuleShape = remember { RoundedCornerShape(spec.CORNER_RADIUS_DP.dp) }
+    val bevelBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(spec.BEVEL_TOP_COLOR, spec.BEVEL_BOTTOM_COLOR),
+        )
+    }
+    val textStyle = remember {
+        TextStyle(
+            fontFeatureSettings = spec.FONT_FEATURE_SETTINGS,
+            platformStyle = PlatformTextStyle(includeFontPadding = spec.INCLUDE_FONT_PADDING),
+        )
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xEE2B2723))
+            .shadow(
+                elevation = spec.SHADOW_ELEVATION_DP.dp,
+                shape = capsuleShape,
+                ambientColor = spec.SHADOW_AMBIENT_COLOR,
+                spotColor = spec.SHADOW_SPOT_COLOR,
+            )
+            .clip(capsuleShape)
+            .background(spec.BACKGROUND_COLOR)
+            .border(
+                width = spec.BEVEL_STROKE_WIDTH_DP.dp,
+                brush = bevelBrush,
+                shape = capsuleShape,
+            )
             .clickable(onClick = onDismiss)
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(
+                horizontal = spec.STORAGE_HORIZONTAL_PADDING_DP.dp,
+                vertical = spec.STORAGE_VERTICAL_PADDING_DP.dp,
+            )
             .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Text(
             text = message,
-            color = Color(0xFFF8F3EA),
-            fontSize = 12.sp,
+            color = spec.STORAGE_TEXT_COLOR,
+            fontSize = spec.STORAGE_FONT_SIZE_SP.sp,
+            fontWeight = spec.MESSAGE_FONT_WEIGHT,
+            letterSpacing = spec.LETTER_SPACING_SP.sp,
+            maxLines = spec.STORAGE_MAX_LINES,
+            overflow = TextOverflow.Ellipsis,
+            style = textStyle,
         )
     }
 }
