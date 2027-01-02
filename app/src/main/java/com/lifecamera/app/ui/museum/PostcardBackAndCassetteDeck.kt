@@ -1,5 +1,7 @@
 package com.lifecamera.app.ui.museum
 
+import android.content.Context
+import android.provider.Settings
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -95,11 +97,13 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import com.lifecamera.app.R
 import com.lifecamera.app.audio.HapticCue
+import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import java.io.File
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.shaders.PbrGyroOpticsShader
 import com.lifecamera.app.shaders.pbrGyroOpticsOverlay
+import com.lifecamera.app.ui.accessibility.ReducedMotionAdaptationSpec
 import com.lifecamera.app.ui.detail.CassetteDeckPhase
 import com.lifecamera.app.ui.detail.PostcardFlipAndCassetteContract
 import com.lifecamera.app.ui.perf.CraftRenderTier
@@ -1173,8 +1177,14 @@ internal fun PostcardRackVintageBackCard(
     modifier: Modifier = Modifier,
     tactile: TactileEngine? = null,
     flipRotationProvider: () -> Float = { 180f },
+    useInstantDeckSnap: Boolean? = null,
 ) {
     val context = LocalContext.current
+    val resolvedInstantDeckSnap = useInstantDeckSnap ?: remember(context) {
+        ReducedMotionAdaptationSpec.resolveMotionPolicy(
+            readCassetteSystemAnimatorDurationScale(context),
+        ).useInstantDeckSnap
+    }
     val storyFocusRequester = remember { FocusRequester() }
     val cardShape = RoundedCornerShape(1.dp)
     val inkBlue = Color(0xFF242D42)
@@ -1641,6 +1651,7 @@ internal fun PostcardRackVintageBackCard(
                         onTogglePlayPause = onTogglePlayPause,
                         onReRecordOrDeleteVoice = onReRecordOrDeleteVoice,
                         tactile = tactile,
+                        useInstantDeckSnap = resolvedInstantDeckSnap,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -1753,10 +1764,29 @@ private fun PostcardCassetteTapeDeck(
     onTogglePlayPause: () -> Unit,
     onReRecordOrDeleteVoice: () -> Unit,
     tactile: TactileEngine? = null,
+    useInstantDeckSnap: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val isRecording = cassettePhase == CassetteDeckPhase.RECORDING
     val isPlaying = cassettePhase == CassetteDeckPhase.PLAYING
+
+    // 停播 180ms 飞轮惯性滑行偏角（仅在 graphicsLayer 延迟读值，零重组、零常驻协程，降动效态瞬停）
+    val reelCoastOffsetDeg = remember { Animatable(0f) }
+    var wasPlaying by remember { mutableStateOf(isPlaying) }
+    LaunchedEffect(isPlaying, useInstantDeckSnap) {
+        val stoppedFromPlaying = wasPlaying && !isPlaying
+        wasPlaying = isPlaying
+        val coastDeltaDeg = resolveCassetteStopCoastDeltaDeg(useInstantDeckSnap = useInstantDeckSnap)
+        if (stoppedFromPlaying && coastDeltaDeg > 0f) {
+            reelCoastOffsetDeg.animateTo(
+                targetValue = reelCoastOffsetDeg.value + coastDeltaDeg,
+                animationSpec = tween(
+                    durationMillis = CASSETTE_STOP_COAST_DURATION_MS,
+                    easing = FastOutSlowInEasing,
+                ),
+            )
+        }
+    }
 
     // 录音中柔和呼吸红灯动画（保留 State 引用在 graphicsLayer 阶段延迟读值，零重组）
     val recBlinkTransition = rememberInfiniteTransition(label = "cassette_rec_led")
@@ -1906,7 +1936,7 @@ private fun PostcardCassetteTapeDeck(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .size(PbrAssetLayoutSpec.CASSETTE_MICRO_REEL_DP.dp)
-                                .graphicsLayer { rotationZ = reelAngleDegProvider() },
+                                .graphicsLayer { rotationZ = reelAngleDegProvider() + reelCoastOffsetDeg.value },
                         )
 
                         Box(
@@ -1961,7 +1991,8 @@ private fun PostcardCassetteTapeDeck(
                             modifier = Modifier
                                 .size(PbrAssetLayoutSpec.CASSETTE_MICRO_REEL_DP.dp)
                                 .graphicsLayer {
-                                    rotationZ = PostcardFlipAndCassetteContract.computeRightReelAngleDeg(reelAngleDegProvider())
+                                    rotationZ = PostcardFlipAndCassetteContract.computeRightReelAngleDeg(reelAngleDegProvider()) +
+                                        reelCoastOffsetDeg.value
                                 },
                         )
                     }
@@ -2068,7 +2099,17 @@ private fun CassetteStripPrimaryRoundButton(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = {
-                    tactile?.haptic(HapticCue.CLICK)
+                    val acousticPolicy = resolveCassettePrimaryAcousticPolicy(
+                        hasVoiceMemo = hasVoiceMemo,
+                        isRecording = isRecording,
+                        isPlaying = isPlaying,
+                    )
+                    val latchSound = acousticPolicy.sound
+                    if (latchSound != null) {
+                        tactile?.feedback(latchSound, acousticPolicy.haptic, volume = acousticPolicy.volume)
+                    } else {
+                        tactile?.haptic(acousticPolicy.haptic)
+                    }
                     onClick()
                 },
             ),
@@ -2213,7 +2254,13 @@ private fun CassetteStripReRecordMicroButton(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = {
-                    tactile?.haptic(HapticCue.CLICK)
+                    val acousticPolicy = resolveCassetteReRecordAcousticPolicy()
+                    val tickSound = acousticPolicy.sound
+                    if (tickSound != null) {
+                        tactile?.feedback(tickSound, acousticPolicy.haptic, volume = acousticPolicy.volume)
+                    } else {
+                        tactile?.haptic(acousticPolicy.haptic)
+                    }
                     onClick()
                 },
             ),
@@ -2255,6 +2302,82 @@ private fun CassetteStripReRecordMicroButton(
 internal const val POSTCARD_BACK_ANTI_MISFLIP_PAD_TOP_DP: Float = 16f
 internal const val POSTCARD_BACK_ANTI_MISFLIP_PAD_HORIZONTAL_DP: Float = 16f
 internal const val POSTCARD_BACK_ANTI_MISFLIP_PAD_BOTTOM_DP: Float = 16f
+
+/** 背面微缩磁带条主控圆钮播放/暂停机械锁扣音量（VELVET_LATCH）。 */
+internal const val CASSETTE_PRIMARY_LATCH_VOLUME: Float = 0.56f
+
+/** 背面微缩磁带条次级重录微键机械刻度音量（DIAL_TICK）。 */
+internal const val CASSETTE_RERECORD_TICK_VOLUME: Float = 0.46f
+
+/** 停播微卷轴飞轮惯性滑行角度增量（度）与减速时长（毫秒）。 */
+internal const val CASSETTE_STOP_COAST_DEG: Float = 16f
+internal const val CASSETTE_STOP_COAST_DURATION_MS: Int = 180
+
+/**
+ * 背面微缩磁带条机械按键声学与触觉策略契约（纯 Kotlin 不可变数据）：
+ * - [sound] 为 `null` 时严格静音，仅触发触觉，彻底杜绝录音启动/停止时的麦克风串音；
+ * - [haptic] 指定触觉原语；
+ * - [volume] 指定机械音效增益（静音态恒为 `0f`）。
+ */
+internal data class CassetteButtonAcousticPolicy(
+    val sound: MechanicalSound?,
+    val haptic: HapticCue,
+    val volume: Float,
+)
+
+/**
+ * 解析主控圆钮的防串音机械声学策略：
+ * - 播放/暂停态（`hasVoiceMemo && !isRecording`）：`VELVET_LATCH` @ `0.56f` + `HapticCue.CLICK`；
+ * - 开始录音或录音中停录态（`!hasVoiceMemo || isRecording`）：严格静音（`sound = null, volume = 0f`），仅 `HapticCue.CLICK`。
+ */
+internal fun resolveCassettePrimaryAcousticPolicy(
+    hasVoiceMemo: Boolean,
+    isRecording: Boolean,
+    isPlaying: Boolean,
+): CassetteButtonAcousticPolicy {
+    val isPlaybackToggle = hasVoiceMemo && !isRecording
+    return if (isPlaybackToggle) {
+        CassetteButtonAcousticPolicy(
+            sound = MechanicalSound.VELVET_LATCH,
+            haptic = HapticCue.CLICK,
+            volume = CASSETTE_PRIMARY_LATCH_VOLUME,
+        )
+    } else {
+        CassetteButtonAcousticPolicy(
+            sound = null,
+            haptic = HapticCue.CLICK,
+            volume = 0f,
+        )
+    }
+}
+
+/**
+ * 解析次级重录微键的机械声学策略：`DIAL_TICK` @ `0.46f` + `HapticCue.CLICK`。
+ */
+internal fun resolveCassetteReRecordAcousticPolicy(): CassetteButtonAcousticPolicy =
+    CassetteButtonAcousticPolicy(
+        sound = MechanicalSound.DIAL_TICK,
+        haptic = HapticCue.CLICK,
+        volume = CASSETTE_RERECORD_TICK_VOLUME,
+    )
+
+/**
+ * 解析停播瞬间微卷轴飞轮惯性滑行角度增量：
+ * - 正常动效态返回 [CASSETTE_STOP_COAST_DEG]（`16f`）；
+ * - 系统降动效态（`useInstantDeckSnap == true`）返回 `0f` 瞬停。
+ */
+internal fun resolveCassetteStopCoastDeltaDeg(useInstantDeckSnap: Boolean): Float =
+    if (useInstantDeckSnap) 0f else CASSETTE_STOP_COAST_DEG
+
+private fun readCassetteSystemAnimatorDurationScale(context: Context): Float {
+    return runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE,
+        )
+    }.getOrDefault(ReducedMotionAdaptationSpec.DEFAULT_DURATION_SCALE)
+}
 
 /**
  * 明信片背面锯齿邮票在 3D 翻面角度下的接触微影状态（纯 Kotlin 不可变数据）：

@@ -160,7 +160,7 @@ class Round46VoiceVideoOutroAndConversionPolishTest {
         assertEquals("✓ 分享", compactSavedLabel)
         assertFalse("已存分享文案不得包含换行符", fullSavedLabel.contains('\n'))
         assertFalse("紧凑已存分享文案不得包含换行符", compactSavedLabel.contains('\n'))
-        assertTrue("紧凑已存分享文案须精炼不撑爆三模块宽度", compactSavedLabel.length <= 6)
+        assertTrue("紧凑已存分享文案须精炼不撑爆三模块宽度", compactSavedLabel.length <= 4)
     }
 
     @Test

@@ -404,10 +404,14 @@ internal fun PicoEmbeddedAlbumPage(
                         Text(
                             text = "PHOTO ARCHIVE",
                             color = inkMuted.copy(alpha = 0.78f),
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 9.5.sp,
+                            fontFamily = LifeFonts.TechMono,
                             fontWeight = FontWeight.Medium,
-                            letterSpacing = 2.sp,
+                            letterSpacing = 1.8.sp,
+                            style = LocalTextStyle.current.copy(
+                                fontFeatureSettings = "tnum",
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
@@ -417,6 +421,9 @@ internal fun PicoEmbeddedAlbumPage(
                             fontFamily = LifeFonts.DisplaySerif,
                             fontWeight = FontWeight.Normal,
                             letterSpacing = 0.8.sp,
+                            style = LocalTextStyle.current.copy(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
@@ -425,6 +432,9 @@ internal fun PicoEmbeddedAlbumPage(
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
                             textAlign = TextAlign.Center,
+                            style = LocalTextStyle.current.copy(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
                         )
                         Spacer(modifier = Modifier.height(20.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -452,9 +462,10 @@ internal fun PicoEmbeddedAlbumPage(
                             ) {
                                 Text(
                                     text = "允许访问",
-                                    color = Color(0xFF241A10),
+                                    color = Color(0xFF1C1612),
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.4.sp,
                                     style = LocalTextStyle.current.copy(
                                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                                     ),
@@ -476,9 +487,10 @@ internal fun PicoEmbeddedAlbumPage(
                             ) {
                                 Text(
                                     text = "系统相册",
-                                    color = inkPrimary,
+                                    color = Color(0xFF241C16),
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Medium,
+                                    letterSpacing = 0.4.sp,
                                     style = LocalTextStyle.current.copy(
                                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                                     ),
@@ -500,15 +512,48 @@ internal fun PicoEmbeddedAlbumPage(
                     }
                 }
                 photos.isEmpty() -> {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize(),
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp),
                     ) {
                         Text(
+                            text = "ALBUM · EMPTY",
+                            color = inkMuted.copy(alpha = 0.78f),
+                            fontSize = 9.5.sp,
+                            fontFamily = LifeFonts.TechMono,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 1.8.sp,
+                            style = LocalTextStyle.current.copy(
+                                fontFeatureSettings = "tnum",
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
                             text = "相册里还没有照片",
+                            color = inkPrimary,
+                            fontSize = 16.sp,
+                            fontFamily = LifeFonts.Handwriting,
+                            fontWeight = FontWeight.Normal,
+                            letterSpacing = 0.5.sp,
+                            style = LocalTextStyle.current.copy(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "向右滑去拍一张，或点右上角切换相册",
                             color = inkMuted,
-                            fontSize = 12.5.sp,
-                            lineHeight = 18.sp,
+                            fontSize = 11.5.sp,
+                            lineHeight = 17.sp,
+                            letterSpacing = 0.3.sp,
+                            textAlign = TextAlign.Center,
+                            style = LocalTextStyle.current.copy(
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
                         )
                     }
                 }
@@ -572,7 +617,12 @@ internal fun PicoEmbeddedAlbumPage(
                                                 spotColor = Color(0xFF3E2D1D).copy(alpha = 0.18f),
                                             )
                                         } else {
-                                            Modifier
+                                            Modifier.shadow(
+                                                elevation = 2.dp,
+                                                shape = tileShape,
+                                                ambientColor = Color(0xFF9A3C1E).copy(alpha = 0.22f),
+                                                spotColor = Color(0xFF9A3C1E).copy(alpha = 0.22f),
+                                            )
                                         },
                                     )
                                     .clip(tileShape)
@@ -580,17 +630,22 @@ internal fun PicoEmbeddedAlbumPage(
                                     .then(
                                         if (isSelected) {
                                             Modifier.border(
-                                                width = 2.dp,
-                                                color = accentTerracotta,
+                                                width = 1.5.dp,
+                                                brush = Brush.verticalGradient(
+                                                    listOf(
+                                                        Color(0xFFE87852),
+                                                        Color(0xFFA83E20),
+                                                    ),
+                                                ),
                                                 shape = tileShape,
                                             )
                                         } else {
                                             Modifier.border(
-                                                width = 0.5.dp,
+                                                width = 0.75.dp,
                                                 brush = Brush.verticalGradient(
                                                     listOf(
-                                                        Color(0xFFFFFFFF).copy(alpha = 0.45f),
-                                                        Color(0xFF4A3828).copy(alpha = 0.14f),
+                                                        Color(0xFF6A523B).copy(alpha = 0.14f),
+                                                        Color(0xFFFFFFFF).copy(alpha = 0.55f),
                                                     ),
                                                 ),
                                                 shape = tileShape,
@@ -672,12 +727,31 @@ internal fun PicoEmbeddedAlbumPage(
                                             .background(accentTerracotta)
                                             .border(1.2.dp, creamSurface, CircleShape),
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(1.2.dp)
+                                                .border(
+                                                    width = 0.6.dp,
+                                                    brush = Brush.verticalGradient(
+                                                        listOf(
+                                                            Color(0xFFFFFFFF).copy(alpha = 0.42f),
+                                                            Color(0xFF7A2810).copy(alpha = 0.24f),
+                                                        ),
+                                                    ),
+                                                    shape = CircleShape,
+                                                ),
+                                        )
                                         Text(
                                             text = "${selectedIndex + 1}",
                                             color = Color(0xFFFFFAF5),
                                             fontSize = 10.sp,
                                             fontFamily = LifeFonts.TechMono,
                                             fontWeight = FontWeight.SemiBold,
+                                            style = LocalTextStyle.current.copy(
+                                                fontFeatureSettings = "tnum",
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                            ),
                                         )
                                     }
                                 } else if (isImported) {
@@ -689,8 +763,13 @@ internal fun PicoEmbeddedAlbumPage(
                                             .clip(importedBadgeShape)
                                             .background(Color(0xFF2B221B).copy(alpha = 0.62f))
                                             .border(
-                                                width = 0.5.dp,
-                                                color = Color(0xFFFBF8F3).copy(alpha = 0.22f),
+                                                width = 0.6.dp,
+                                                brush = Brush.verticalGradient(
+                                                    listOf(
+                                                        Color(0xFFFFFFFF).copy(alpha = 0.22f),
+                                                        Color(0xFF000000).copy(alpha = 0.34f),
+                                                    ),
+                                                ),
                                                 shape = importedBadgeShape,
                                             )
                                             .padding(horizontal = 6.dp, vertical = 2.5.dp),
@@ -700,6 +779,9 @@ internal fun PicoEmbeddedAlbumPage(
                                             color = Color(0xFFFBF8F3).copy(alpha = 0.94f),
                                             fontSize = 9.sp,
                                             fontWeight = FontWeight.Medium,
+                                            style = LocalTextStyle.current.copy(
+                                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                            ),
                                         )
                                     }
                                 }
