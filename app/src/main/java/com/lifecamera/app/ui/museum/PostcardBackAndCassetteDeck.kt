@@ -1300,17 +1300,49 @@ internal fun PostcardRackVintageBackCard(
                 compositingStrategy = CompositingStrategy.Offscreen
             }
             .background(Color(0xFFDAC3A6))
-            .border(
-                width = 0.75.dp,
-                brush = Brush.verticalGradient(
-                    listOf(
-                        Color(0xFFFFFBF2).copy(alpha = 0.72f),
-                        Color(0xFFD6C7B2).copy(alpha = 0.35f),
-                        Color(0xFF7B6750).copy(alpha = 0.55f),
-                    ),
-                ),
-                shape = cardShape,
-            )
+            .drawWithCache {
+                val bevelThicknessPx = PostcardBackStockAndReRecordKeySpec.CARD_BEVEL_THICKNESS_DP.dp.toPx()
+                val bevelEdges = PostcardBackStockAndReRecordKeySpec.computeZeroOverlapBevelEdges(
+                    widthPx = size.width,
+                    heightPx = size.height,
+                    thicknessPx = bevelThicknessPx,
+                )
+                val topLeftColor = Color(PostcardBackStockAndReRecordKeySpec.CARD_BEVEL_TOP_LEFT_ARGB)
+                    .copy(alpha = PostcardBackStockAndReRecordKeySpec.CARD_BEVEL_TOP_LEFT_ALPHA)
+                val bottomRightColor = Color(PostcardBackStockAndReRecordKeySpec.CARD_BEVEL_BOTTOM_RIGHT_ARGB)
+                    .copy(alpha = PostcardBackStockAndReRecordKeySpec.CARD_BEVEL_BOTTOM_RIGHT_ALPHA)
+                onDrawWithContent {
+                    drawContent()
+                    if (bevelEdges.topEdge.hasPositiveArea()) {
+                        drawRect(
+                            color = topLeftColor,
+                            topLeft = Offset(bevelEdges.topEdge.left, bevelEdges.topEdge.top),
+                            size = Size(bevelEdges.topEdge.width, bevelEdges.topEdge.height),
+                        )
+                    }
+                    if (bevelEdges.leftEdge.hasPositiveArea()) {
+                        drawRect(
+                            color = topLeftColor,
+                            topLeft = Offset(bevelEdges.leftEdge.left, bevelEdges.leftEdge.top),
+                            size = Size(bevelEdges.leftEdge.width, bevelEdges.leftEdge.height),
+                        )
+                    }
+                    if (bevelEdges.bottomEdge.hasPositiveArea()) {
+                        drawRect(
+                            color = bottomRightColor,
+                            topLeft = Offset(bevelEdges.bottomEdge.left, bevelEdges.bottomEdge.top),
+                            size = Size(bevelEdges.bottomEdge.width, bevelEdges.bottomEdge.height),
+                        )
+                    }
+                    if (bevelEdges.rightEdge.hasPositiveArea()) {
+                        drawRect(
+                            color = bottomRightColor,
+                            topLeft = Offset(bevelEdges.rightEdge.left, bevelEdges.rightEdge.top),
+                            size = Size(bevelEdges.rightEdge.width, bevelEdges.rightEdge.height),
+                        )
+                    }
+                }
+            }
             .clickable(
                 enabled = !isBackEditing,
                 interactionSource = remember { MutableInteractionSource() },
@@ -1318,12 +1350,37 @@ internal fun PostcardRackVintageBackCard(
                 onClick = onFlipToFront,
             ),
     ) {
-        // 1. 复古再生微点纹米褐卡纸纹理底图（离线 PBR 烘焙）
+        // 1. 复古再生微点纹米褐卡纸纹理底图（离线 PBR 烘焙）+ 顶部 0%..18% 暖白自然窗光微漫射
         Image(
             painter = painterResource(id = R.drawable.pbr_postcard_kraft_back),
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val lightStartY = size.height * PostcardBackStockAndReRecordKeySpec.WINDOW_LIGHT_TOP_FRACTION
+                    val lightEndY = size.height * PostcardBackStockAndReRecordKeySpec.WINDOW_LIGHT_BOTTOM_FRACTION
+                    val lightHeight = (lightEndY - lightStartY).coerceAtLeast(0f)
+                    val windowLightColor = Color(PostcardBackStockAndReRecordKeySpec.WINDOW_LIGHT_ARGB)
+                    val windowLightBrush = Brush.verticalGradient(
+                        colors = listOf(
+                            windowLightColor.copy(alpha = PostcardBackStockAndReRecordKeySpec.WINDOW_LIGHT_START_ALPHA),
+                            windowLightColor.copy(alpha = PostcardBackStockAndReRecordKeySpec.WINDOW_LIGHT_END_ALPHA),
+                        ),
+                        startY = lightStartY,
+                        endY = lightEndY,
+                    )
+                    onDrawWithContent {
+                        drawContent()
+                        if (lightHeight > 0f) {
+                            drawRect(
+                                brush = windowLightBrush,
+                                topLeft = Offset(0f, lightStartY),
+                                size = Size(size.width, lightHeight),
+                            )
+                        }
+                    }
+                },
         )
 
         // 2. 黄金三段式留白构图（零横线，Top ~22% : Writing ~62% : Slim Cassette ~16%）
@@ -1420,6 +1477,7 @@ internal fun PostcardRackVintageBackCard(
                                 )
                                 .clip(locationEditShape)
                                 .background(Color(0xFFF6EFE3).copy(alpha = 0.22f))
+                                .postcardEditSlotPaperIndent()
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                             decorationBox = { inner ->
                                 Box(modifier = Modifier.fillMaxWidth()) {
@@ -1639,6 +1697,7 @@ internal fun PostcardRackVintageBackCard(
                             .focusRequester(storyFocusRequester)
                             .clip(storyEditShape)
                             .background(Color(0xFFF6EFE3).copy(alpha = 0.22f))
+                            .postcardEditSlotPaperIndent()
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                         decorationBox = { inner ->
                             Box(modifier = Modifier.fillMaxSize()) {
@@ -2220,6 +2279,7 @@ private fun PostcardCassetteTapeDeck(
                 CassetteStripReRecordMicroButton(
                     tactile = tactile,
                     onClick = onReRecordOrDeleteVoice,
+                    isReducedMotion = useInstantDeckSnap,
                 )
             }
         }
@@ -2436,6 +2496,7 @@ private fun CassetteStripPrimaryRoundButton(
 private fun CassetteStripReRecordMicroButton(
     tactile: TactileEngine?,
     onClick: () -> Unit,
+    isReducedMotion: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -2448,13 +2509,18 @@ private fun CassetteStripReRecordMicroButton(
     }
     val pressOffsetYState = animateDpAsState(
         targetValue = if (isPressed) 1.5.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.64f, stiffness = 700f),
+        animationSpec = if (isReducedMotion) snap() else spring(dampingRatio = 0.64f, stiffness = 700f),
         label = "strip_rerecord_btn_y",
     )
     val pressScaleState = animateFloatAsState(
         targetValue = if (isPressed) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = 0.64f, stiffness = 700f),
+        animationSpec = if (isReducedMotion) snap() else spring(dampingRatio = 0.64f, stiffness = 700f),
         label = "strip_rerecord_btn_scale",
+    )
+    val recessShadowProgressState: State<Float> = animateFloatAsState(
+        targetValue = if (isPressed) 1f else 0f,
+        animationSpec = if (isReducedMotion) snap() else spring(dampingRatio = 0.64f, stiffness = 700f),
+        label = "strip_rerecord_recess_shadow",
     )
 
     Box(
@@ -2467,11 +2533,43 @@ private fun CassetteStripReRecordMicroButton(
                     listOf(Color(0xFF1D1A18), Color(0xFF332F2B)),
                 ),
             )
-            .border(
-                width = 0.55.dp,
-                color = Color(0xFF6B655D).copy(alpha = 0.52f),
-                shape = CircleShape,
-            )
+            .drawWithCache {
+                val strokePx = PostcardBackStockAndReRecordKeySpec.RERECORD_WELL_BEVEL_WIDTH_DP.dp.toPx()
+                val bevelRadius = ((size.minDimension - strokePx) * 0.5f).coerceAtLeast(0f)
+                val wellBevelStroke = Stroke(width = strokePx)
+                val wellBevelBrush = Brush.verticalGradient(
+                    listOf(
+                        Color(PostcardBackStockAndReRecordKeySpec.RERECORD_WELL_TOP_SHADOW_ARGB)
+                            .copy(alpha = PostcardBackStockAndReRecordKeySpec.RERECORD_WELL_TOP_SHADOW_ALPHA),
+                        Color(PostcardBackStockAndReRecordKeySpec.RERECORD_WELL_BOTTOM_LIGHT_ARGB)
+                            .copy(alpha = PostcardBackStockAndReRecordKeySpec.RERECORD_WELL_BOTTOM_LIGHT_ALPHA),
+                    ),
+                )
+                val warmShadowColor = Color(PostcardBackStockAndReRecordKeySpec.RERECORD_RECESS_SHADOW_WARM_ARGB)
+                val recessShadowBrush = Brush.verticalGradient(
+                    0.0f to warmShadowColor.copy(alpha = PostcardBackStockAndReRecordKeySpec.RERECORD_RECESS_SHADOW_MAX_ALPHA),
+                    0.55f to warmShadowColor.copy(alpha = PostcardBackStockAndReRecordKeySpec.RERECORD_RECESS_SHADOW_MAX_ALPHA * 0.65f),
+                    1.0f to warmShadowColor.copy(alpha = PostcardBackStockAndReRecordKeySpec.RERECORD_RECESS_SHADOW_MAX_ALPHA * 0.25f),
+                )
+                onDrawWithContent {
+                    drawContent()
+                    val shadowAlpha = PostcardBackStockAndReRecordKeySpec.resolveReRecordRecessShadowAlpha(
+                        pressFraction = recessShadowProgressState.value,
+                    )
+                    if (shadowAlpha > 0f && PostcardBackStockAndReRecordKeySpec.RERECORD_RECESS_SHADOW_MAX_ALPHA > 0f) {
+                        val normalizedAlpha = (shadowAlpha / PostcardBackStockAndReRecordKeySpec.RERECORD_RECESS_SHADOW_MAX_ALPHA)
+                            .coerceIn(0f, 1f)
+                        drawCircle(brush = recessShadowBrush, alpha = normalizedAlpha)
+                    }
+                    if (bevelRadius > 0f) {
+                        drawCircle(
+                            brush = wellBevelBrush,
+                            radius = bevelRadius,
+                            style = wellBevelStroke,
+                        )
+                    }
+                }
+            }
             .semantics {
                 contentDescription = "重新录制"
                 role = Role.Button
@@ -3014,6 +3112,173 @@ internal object PostcardBackTypographyParitySpec {
         lineHeightSp = SIGNATURE_LINE_HEIGHT_SP,
         letterSpacingSp = SIGNATURE_LETTER_SPACING_SP,
     )
+}
+
+/**
+ * Round 90 纯 Kotlin 半开矩形边界模型（零 Android/Compose 依赖，供四边零重叠微倒角与纸槽压痕单测使用）。
+ */
+internal data class PostcardBevelRectBounds(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+) {
+    val width: Float get() = (right - left).coerceAtLeast(0f)
+    val height: Float get() = (bottom - top).coerceAtLeast(0f)
+
+    fun hasPositiveArea(): Boolean = right > left && bottom > top
+
+    /** 计算两个半开矩形的交集面积（共享边界不计重叠，恒为 >= 0f）。 */
+    fun intersectionArea(other: PostcardBevelRectBounds): Float {
+        if (!hasPositiveArea() || !other.hasPositiveArea()) return 0f
+        val overlapW = (minOf(right, other.right) - maxOf(left, other.left)).coerceAtLeast(0f)
+        val overlapH = (minOf(bottom, other.bottom) - maxOf(top, other.top)).coerceAtLeast(0f)
+        return overlapW * overlapH
+    }
+}
+
+/**
+ * Round 90 四边零重叠微倒角几何快照：
+ * 顶/底边覆盖完整宽度 `[0, w)`，左/右边严格收缩在 `[t, h - t)` 之间，确保四个内角交集面积恒为 `0f`。
+ */
+internal data class PostcardZeroOverlapBevelEdges(
+    val topEdge: PostcardBevelRectBounds,
+    val bottomEdge: PostcardBevelRectBounds,
+    val leftEdge: PostcardBevelRectBounds,
+    val rightEdge: PostcardBevelRectBounds,
+    val effectiveThicknessPx: Float,
+)
+
+/**
+ * Round 90 明信片背面再生卡纸外沿微倒角 + 顶部窗光漫射 + 重录微键 CNC 凹槽倒角/按压暗影收紧 + 编辑态纸槽压痕
+ * 纯 Kotlin 工业材质契约（零 Android/Compose 依赖，100% JVM 可单测）：
+ * 1. 背面再生卡纸外沿：`0.75.dp` 四边零重叠微倒角（顶/左 `#FFF9EE @ 0.45f`、底/右 `#3B2A1A @ 0.28f`）+ 顶部 `0%..18%` 暖白窗光漫射（`#FFFDF6 @ 0.045f → 0f`）；
+ * 2. 重录微键 CNC 凹槽倒角：`0.6.dp` 垂直凹槽倒角（上沿 `#120F0D @ 0.72f` → 下沿 `#A89E92 @ 0.46f`）+ 按压暖暗影收紧（`#140F0A`，峰值 `0.08f`）；
+ * 3. 编辑态纸面书写槽微压痕：`0.6.dp` 四边零重叠内微影（顶/左 `#5C4530 @ 0.14f`、底/右 `#FFFDF8 @ 0.34f`），零内边距/行高/字体改动。
+ */
+internal object PostcardBackStockAndReRecordKeySpec {
+    // 1. 背面再生卡纸外沿零重叠微倒角与顶部窗光漫射
+    const val CARD_BEVEL_THICKNESS_DP: Float = 0.75f
+    const val CARD_BEVEL_TOP_LEFT_ARGB: Long = 0xFFFFF9EEL
+    const val CARD_BEVEL_TOP_LEFT_ALPHA: Float = 0.45f
+    const val CARD_BEVEL_BOTTOM_RIGHT_ARGB: Long = 0xFF3B2A1AL
+    const val CARD_BEVEL_BOTTOM_RIGHT_ALPHA: Float = 0.28f
+
+    const val WINDOW_LIGHT_TOP_FRACTION: Float = 0.0f
+    const val WINDOW_LIGHT_BOTTOM_FRACTION: Float = 0.18f
+    const val WINDOW_LIGHT_ARGB: Long = 0xFFFFFDF6L
+    const val WINDOW_LIGHT_START_ALPHA: Float = 0.045f
+    const val WINDOW_LIGHT_END_ALPHA: Float = 0.0f
+
+    // 2. 重录微键 CNC 凹槽垂直倒角与按压暖暗影收紧
+    const val RERECORD_WELL_BEVEL_WIDTH_DP: Float = 0.6f
+    const val RERECORD_WELL_TOP_SHADOW_ARGB: Long = 0xFF120F0DL
+    const val RERECORD_WELL_TOP_SHADOW_ALPHA: Float = 0.72f
+    const val RERECORD_WELL_BOTTOM_LIGHT_ARGB: Long = 0xFFA89E92L
+    const val RERECORD_WELL_BOTTOM_LIGHT_ALPHA: Float = 0.46f
+
+    const val RERECORD_RECESS_SHADOW_WARM_ARGB: Long = 0xFF140F0AL
+    const val RERECORD_RECESS_SHADOW_MAX_ALPHA: Float = 0.08f
+
+    // 3. 编辑态纸面书写槽四边零重叠微压痕
+    const val EDIT_SLOT_INDENT_THICKNESS_DP: Float = 0.6f
+    const val EDIT_SLOT_INDENT_TOP_LEFT_ARGB: Long = 0xFF5C4530L
+    const val EDIT_SLOT_INDENT_TOP_LEFT_ALPHA: Float = 0.14f
+    const val EDIT_SLOT_INDENT_BOTTOM_RIGHT_ARGB: Long = 0xFFFFFDF8L
+    const val EDIT_SLOT_INDENT_BOTTOM_RIGHT_ALPHA: Float = 0.34f
+
+    /**
+     * 计算四边零重叠微倒角/压痕的精确半开矩形边界：
+     * - 顶边 `[0, w) × [0, t)`、底边 `[0, w) × [h - t, h)`；
+     * - 左边 `[0, t) × [t, h - t)`、右边 `[w - t, w) × [t, h - t)`；
+     * - 任意两边内角交集面积恒为 `0f`。
+     */
+    fun computeZeroOverlapBevelEdges(
+        widthPx: Float,
+        heightPx: Float,
+        thicknessPx: Float,
+    ): PostcardZeroOverlapBevelEdges {
+        val safeW = if (widthPx.isFinite()) widthPx.coerceAtLeast(0f) else 0f
+        val safeH = if (heightPx.isFinite()) heightPx.coerceAtLeast(0f) else 0f
+        val rawT = if (thicknessPx.isFinite()) thicknessPx.coerceAtLeast(0f) else 0f
+        val t = rawT.coerceAtMost(minOf(safeW, safeH) * 0.5f)
+        if (t <= 0f || safeW <= 0f || safeH <= 0f) {
+            val empty = PostcardBevelRectBounds(0f, 0f, 0f, 0f)
+            return PostcardZeroOverlapBevelEdges(
+                topEdge = empty,
+                bottomEdge = empty,
+                leftEdge = empty,
+                rightEdge = empty,
+                effectiveThicknessPx = 0f,
+            )
+        }
+        val innerTop = t
+        val innerBottom = (safeH - t).coerceAtLeast(innerTop)
+        return PostcardZeroOverlapBevelEdges(
+            topEdge = PostcardBevelRectBounds(0f, 0f, safeW, t),
+            bottomEdge = PostcardBevelRectBounds(0f, safeH - t, safeW, safeH),
+            leftEdge = PostcardBevelRectBounds(0f, innerTop, t, innerBottom),
+            rightEdge = PostcardBevelRectBounds(safeW - t, innerTop, safeW, innerBottom),
+            effectiveThicknessPx = t,
+        )
+    }
+
+    /**
+     * 解析重录微键按压凹槽暖暗影收紧透明度（`pressFraction ∈ [0f, 1f]` 单调递增至 `0.08f`，非有限或负值安全归零）。
+     */
+    fun resolveReRecordRecessShadowAlpha(pressFraction: Float): Float {
+        if (!pressFraction.isFinite()) return 0f
+        return (RERECORD_RECESS_SHADOW_MAX_ALPHA * pressFraction.coerceIn(0f, 1f))
+            .coerceIn(0f, RERECORD_RECESS_SHADOW_MAX_ALPHA)
+    }
+}
+
+/**
+ * 编辑态纸面书写槽内沿 0.6.dp 四边零重叠微压痕（`drawWithCache { onDrawWithContent }` 零重组绘制，
+ * 绝不改动任何内边距、行高与字体参数，100% 保持 R67 零像素文字跳动契约）。
+ */
+private fun Modifier.postcardEditSlotPaperIndent(): Modifier = this.drawWithCache {
+    val indentThicknessPx = PostcardBackStockAndReRecordKeySpec.EDIT_SLOT_INDENT_THICKNESS_DP.dp.toPx()
+    val edges = PostcardBackStockAndReRecordKeySpec.computeZeroOverlapBevelEdges(
+        widthPx = size.width,
+        heightPx = size.height,
+        thicknessPx = indentThicknessPx,
+    )
+    val topLeftShadowColor = Color(PostcardBackStockAndReRecordKeySpec.EDIT_SLOT_INDENT_TOP_LEFT_ARGB)
+        .copy(alpha = PostcardBackStockAndReRecordKeySpec.EDIT_SLOT_INDENT_TOP_LEFT_ALPHA)
+    val bottomRightLightColor = Color(PostcardBackStockAndReRecordKeySpec.EDIT_SLOT_INDENT_BOTTOM_RIGHT_ARGB)
+        .copy(alpha = PostcardBackStockAndReRecordKeySpec.EDIT_SLOT_INDENT_BOTTOM_RIGHT_ALPHA)
+    onDrawWithContent {
+        drawContent()
+        if (edges.topEdge.hasPositiveArea()) {
+            drawRect(
+                color = topLeftShadowColor,
+                topLeft = Offset(edges.topEdge.left, edges.topEdge.top),
+                size = Size(edges.topEdge.width, edges.topEdge.height),
+            )
+        }
+        if (edges.leftEdge.hasPositiveArea()) {
+            drawRect(
+                color = topLeftShadowColor,
+                topLeft = Offset(edges.leftEdge.left, edges.leftEdge.top),
+                size = Size(edges.leftEdge.width, edges.leftEdge.height),
+            )
+        }
+        if (edges.bottomEdge.hasPositiveArea()) {
+            drawRect(
+                color = bottomRightLightColor,
+                topLeft = Offset(edges.bottomEdge.left, edges.bottomEdge.top),
+                size = Size(edges.bottomEdge.width, edges.bottomEdge.height),
+            )
+        }
+        if (edges.rightEdge.hasPositiveArea()) {
+            drawRect(
+                color = bottomRightLightColor,
+                topLeft = Offset(edges.rightEdge.left, edges.rightEdge.top),
+                size = Size(edges.rightEdge.width, edges.rightEdge.height),
+            )
+        }
+    }
 }
 
 /**
