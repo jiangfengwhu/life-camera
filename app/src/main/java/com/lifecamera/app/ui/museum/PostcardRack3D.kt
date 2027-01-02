@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +48,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -67,8 +69,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -77,6 +83,7 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
+import com.lifecamera.app.ui.theme.LifeFonts
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.cos
@@ -107,6 +114,18 @@ internal object PostcardRack3DMetrics {
     val CHROME_WIRE_BODY: Color = Color(0xFF9E988E)
     val CHROME_WIRE_HIGHLIGHT: Color = Color(0xFFF4EFE6)
     val CHROME_WIRE_WELD_SHADOW: Color = Color(0xFF2E261E)
+    /** 前景镀铬 U 形挡丝压卡接触微影色（暖褐 #2A1E12）、峰值透明度（0.14f）与高度（1.5.dp）。 */
+    val FRONT_WIRE_CONTACT_AO_COLOR: Color = Color(0xFF2A1E12)
+    const val FRONT_WIRE_CONTACT_AO_ALPHA: Float = 0.14f
+    const val FRONT_WIRE_CONTACT_AO_HEIGHT_DP: Float = 1.5f
+
+    /** 镀铬托篮底部左右拐角焊点镜面珠光半径（1.6.dp）与暖白珠光色（#FFFBF2）。 */
+    const val BASKET_CORNER_WELD_GLINT_RADIUS_DP: Float = 1.6f
+    val CHROME_WELD_PEARL_HIGHLIGHT: Color = Color(0xFFFFFBF2)
+
+    /** 空槽 / 抽卡金属蚀刻槽位序号基础透明度（0.16f）与暖铬蚀刻墨色（#3D342B）。 */
+    const val ETCHED_SLOT_INDEX_ALPHA: Float = 0.16f
+    val ETCHED_SLOT_INDEX_COLOR: Color = Color(0xFF3D342B)
     val CHROME_WIRE_SEGMENT_STOPS: List<Color> = listOf(
         Color(0xFF6B655D),
         Color(0xFF9E988E),
@@ -196,6 +215,44 @@ internal object PostcardRack3DMetrics {
         if (!zDepth.isFinite()) return 0.14f
         val backDepthFraction = (-zDepth).coerceIn(0f, 1f)
         return (0.10f + 0.09f * backDepthFraction).coerceIn(0.10f, 0.19f)
+    }
+
+    /**
+     * 计算前景镀铬 U 形横丝与已入架明信片交界下缘的接触微影起始纵坐标（px）：
+     * 严格对齐 `FRONT_RETAIN_BAR_HEIGHT_RATIO`（距卡片底缘 18% 处），非有限或非正高度安全返回 `0f`。
+     */
+    fun computeFrontWireContactAoTopPx(cardHeightPx: Float): Float {
+        if (!cardHeightPx.isFinite() || cardHeightPx <= 0f) return 0f
+        return (cardHeightPx * (1f - FRONT_RETAIN_BAR_HEIGHT_RATIO)).coerceIn(0f, cardHeightPx)
+    }
+
+    /**
+     * 计算 3D 镀铬托篮底部左右拐角焊点镜面珠光透明度，与既有 `yaw` 动态流光（`±0.16f`）平滑联动：
+     * - `0°` 时左右拐角保持均衡珠光基准（`0.72f * depthAlpha`）；
+     * - 随 `computeChromeSpecularHighlightCenter(yawDegrees)` 在 `±0.16f` 范围内左右扫掠，左右拐角珠光明暗对称联动；
+     * - 非有限输入安全回退至 `0.72f`。
+     */
+    fun computeBasketCornerWeldGlintAlpha(
+        yawDegrees: Float,
+        isLeftCorner: Boolean,
+        depthAlpha: Float = 1f,
+    ): Float {
+        if (!yawDegrees.isFinite() || !depthAlpha.isFinite()) return 0.72f
+        val highlightCenter = computeChromeSpecularHighlightCenter(yawDegrees)
+        val yawPhase = highlightCenter - 0.5f
+        val directionalBias = if (isLeftCorner) -yawPhase else yawPhase
+        val baseGlint = (0.72f + directionalBias * 1.25f).coerceIn(0.46f, 0.94f)
+        return (baseGlint * depthAlpha.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+    }
+
+    /**
+     * 格式化 3D 展架单面空槽 / 抽卡槽位金属蚀刻等宽序号（默认 3×2 槽位为 `01`..`06`，超 3 层继续递增两位零填充）。
+     */
+    fun formatEtchedSlotIndex(tierIndex: Int, columnIndex: Int): String {
+        val safeTier = tierIndex.coerceAtLeast(0)
+        val safeCol = columnIndex.coerceIn(0, PostcardRackContract.COLUMNS_PER_SIDE - 1)
+        val slotNumber = safeTier * PostcardRackContract.COLUMNS_PER_SIDE + safeCol + 1
+        return slotNumber.toString().padStart(2, '0')
     }
 }
 
@@ -924,6 +981,39 @@ private fun DrawScope.drawFaceWireBaskets(
                 yawDegrees = yawDegrees,
             )
         }
+
+        // 3D 镀铬托篮底部左右拐角焊点 1.6.dp 暖白镜面珠光（与 yaw 动态流光 ±0.16f 平滑联动）
+        val weldGlintRadiusPx = PostcardRack3DMetrics.BASKET_CORNER_WELD_GLINT_RADIUS_DP.dp.toPx()
+        val weldJoints = listOf(
+            Triple(bLeftOut, true, 1.0f),
+            Triple(bRightOut, false, 1.0f),
+            Triple(blInnerOut, true, 0.78f),
+            Triple(brInnerOut, false, 0.78f),
+        )
+        weldJoints.forEach { (joint, isLeftCorner, intensityScale) ->
+            val jointScale = joint.scale.coerceIn(0.72f, 1.12f)
+            val radius = (weldGlintRadiusPx * jointScale).coerceAtLeast(1.2f)
+            val glintAlpha = PostcardRack3DMetrics.computeBasketCornerWeldGlintAlpha(
+                yawDegrees = yawDegrees,
+                isLeftCorner = isLeftCorner,
+                depthAlpha = tierAlpha * intensityScale,
+            )
+            if (glintAlpha > 0.02f) {
+                val center = Offset(joint.x - 0.35f, joint.y - 0.35f)
+                val glintBrush = Brush.radialGradient(
+                    0.0f to PostcardRack3DMetrics.CHROME_WELD_PEARL_HIGHLIGHT.copy(alpha = glintAlpha),
+                    0.48f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = glintAlpha * 0.58f),
+                    1.0f to Color.Transparent,
+                    center = center,
+                    radius = radius,
+                )
+                drawCircle(
+                    brush = glintBrush,
+                    radius = radius,
+                    center = center,
+                )
+            }
+        }
     }
 }
 
@@ -1128,6 +1218,8 @@ private fun RackFacePrismLayer(
                         RackPostcardSlot(
                             record = if (isPulledOut) null else record,
                             photoIndex = photoIndex,
+                            tierIndex = tierIndex,
+                            columnIndex = colIndex,
                             cardWidthDp = cardWidthDp,
                             cardHeightDp = cardHeightDp,
                             isBackFacing = isBackFacing,
@@ -1163,6 +1255,8 @@ private fun RackFacePrismLayer(
 private fun RackPostcardSlot(
     record: MemoryRecord?,
     photoIndex: Int,
+    tierIndex: Int = 0,
+    columnIndex: Int = 0,
     cardWidthDp: Dp,
     cardHeightDp: Dp,
     isBackFacing: Boolean,
@@ -1517,6 +1611,34 @@ private fun RackPostcardSlot(
                         }
                     }
 
+                    // 前景镀铬 U 形横丝压卡接触微影（1.5.dp 暖褐 #2A1E12 @ 0.14f，仅于 drawWithCache / onDrawBehind 零重组绘制）
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithCache {
+                                val contactAoTopPx = PostcardRack3DMetrics.computeFrontWireContactAoTopPx(size.height)
+                                val contactAoHeightPx = PostcardRack3DMetrics.FRONT_WIRE_CONTACT_AO_HEIGHT_DP.dp.toPx()
+                                val contactAoBrush = Brush.verticalGradient(
+                                    0.0f to PostcardRack3DMetrics.FRONT_WIRE_CONTACT_AO_COLOR.copy(
+                                        alpha = PostcardRack3DMetrics.FRONT_WIRE_CONTACT_AO_ALPHA,
+                                    ),
+                                    0.72f to PostcardRack3DMetrics.FRONT_WIRE_CONTACT_AO_COLOR.copy(
+                                        alpha = PostcardRack3DMetrics.FRONT_WIRE_CONTACT_AO_ALPHA * 0.65f,
+                                    ),
+                                    1.0f to Color.Transparent,
+                                    startY = contactAoTopPx,
+                                    endY = contactAoTopPx + contactAoHeightPx,
+                                )
+                                onDrawBehind {
+                                    drawRect(
+                                        brush = contactAoBrush,
+                                        topLeft = Offset(0f, contactAoTopPx),
+                                        size = Size(size.width, contactAoHeightPx),
+                                    )
+                                }
+                            },
+                    )
+
                     // 连续兰伯特受光衰减微影（暖褐阴影 #5A4632，于 graphicsLayer 零重组计算，消除 42° 阶跃跳变）
                     Box(
                         modifier = Modifier
@@ -1541,6 +1663,35 @@ private fun RackPostcardSlot(
                             .background(Color(0xFFFFFDF7)),
                     )
                 }
+            }
+        } else if (!isBackFacing) {
+            // 空槽或抽卡态（isPulledOut）：托篮中心背板淡现金属蚀刻等宽槽位序号（01~06，alpha = 0.16f，启用 tnum 与 includeFontPadding = false）
+            val etchedSlotLabel = remember(tierIndex, columnIndex) {
+                PostcardRack3DMetrics.formatEtchedSlotIndex(tierIndex, columnIndex)
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = cardHeightDp * (PostcardRack3DMetrics.FRONT_RETAIN_BAR_HEIGHT_RATIO * 0.5f))
+                    .graphicsLayer {
+                        alpha = PostcardRack3DMetrics.ETCHED_SLOT_INDEX_ALPHA
+                    },
+            ) {
+                Text(
+                    text = etchedSlotLabel,
+                    color = PostcardRack3DMetrics.ETCHED_SLOT_INDEX_COLOR,
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 18.sp,
+                    letterSpacing = 2.4.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    style = TextStyle(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
             }
         }
     }
