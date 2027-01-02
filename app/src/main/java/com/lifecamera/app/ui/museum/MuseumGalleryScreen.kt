@@ -126,6 +126,7 @@ import com.lifecamera.app.ui.album.ContactSheetDrawerPhysics
 import com.lifecamera.app.ui.perf.CraftRenderBudget
 import com.lifecamera.app.ui.perf.CraftRenderTier
 import com.lifecamera.app.ui.perf.ThermalAndBatteryCraftContract
+import com.lifecamera.app.ui.theme.ContrastTypographyContract
 import com.lifecamera.app.ui.theme.LifeFonts
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -452,6 +453,62 @@ internal object GalleryEditorialHeaderSpec {
 }
 
 /**
+ * 终极收官首页第一眼主画布排版契约（纯 Kotlin 零 Android 依赖，支持 JVM 独立单测）：
+ * - 固化首页底部首用引导铭牌（`"轻点明信片，翻到背面写信留声"`）与首页共享刊头状态铭牌（`statusCapsuleText`）
+ *   的等宽数字（`tnum`）、光学基线（`includeFontPadding = false`）、严格单行防折行省略与 `>= 8.dp` 顶栏左右防撞间距；
+ * - 复用 `ContrastTypographyContract.computeContrastRatio` 锁定两处拉丝金属铭牌文本与底色满足 WCAG 2.1 AA（`>= 4.5:1`）。
+ */
+internal object HomeGalleryEditorialFinishContract {
+    const val TABULAR_NUMERALS_FEATURE: String = "tnum"
+    const val INCLUDE_FONT_PADDING: Boolean = false
+    const val SINGLE_LINE_MAX_LINES: Int = 1
+    const val SINGLE_LINE_SOFT_WRAP: Boolean = false
+    val SINGLE_LINE_OVERFLOW: TextOverflow = TextOverflow.Ellipsis
+
+    /** 顶栏左侧刊头列与右侧操作区之间的最小呼吸防撞间距（dp） */
+    const val HEADER_COLLISION_GAP_DP: Float = 8f
+
+    /** WCAG 2.1 AA 正文最低对比度门槛（4.5:1） */
+    const val MIN_WCAG_AA_CONTRAST_RATIO: Double = ContrastTypographyContract.WCAG_AA_NORMAL_TEXT_MIN
+
+    // 底部首用引导铭牌排版与对比度令牌
+    const val GUIDE_PLAQUE_TEXT: String = "轻点明信片，翻到背面写信留声"
+    const val GUIDE_PLAQUE_FONT_SIZE_SP: Float = 11f
+    const val GUIDE_PLAQUE_LETTER_SPACING_SP: Float = 0.4f
+    const val GUIDE_PLAQUE_HORIZONTAL_PADDING_DP: Float = 14f
+    const val GUIDE_PLAQUE_VERTICAL_PADDING_DP: Float = 6f
+    const val GUIDE_PLAQUE_OUTER_HORIZONTAL_MARGIN_DP: Float = 24f
+
+    /** 底部引导铭牌文字前景色（`#3A2D22 @ 0.90f` -> `0xE63A2D22`） */
+    const val GUIDE_PLAQUE_TEXT_ARGB: Int = 0xE63A2D22.toInt()
+
+    /** 拉丝香槟金属/暖硫酸纸铭牌参考底色（`#E8DEC9`，对应 `pbr_badge_brushed_plaque` 与 `#F4ECE0` 叠加后最暗参考面） */
+    const val GUIDE_PLAQUE_SURFACE_REF_ARGB: Int = 0xFFE8DEC9.toInt()
+
+    // 共享刊头顶栏状态铭牌排版与对比度令牌
+    const val HEADER_STATUS_FONT_SIZE_SP: Float = 11.5f
+    const val HEADER_STATUS_LETTER_SPACING_SP: Float = 0.3f
+    const val HEADER_STATUS_TEXT_ARGB: Int = 0xFF241C16.toInt()
+    const val HEADER_STATUS_SURFACE_REF_ARGB: Int = 0xFFE8DEC9.toInt()
+
+    fun guidePlaqueContrastRatio(): Double = ContrastTypographyContract.computeContrastRatio(
+        foregroundArgb = GUIDE_PLAQUE_TEXT_ARGB,
+        backgroundArgb = GUIDE_PLAQUE_SURFACE_REF_ARGB,
+    )
+
+    fun headerStatusContrastRatio(): Double = ContrastTypographyContract.computeContrastRatio(
+        foregroundArgb = HEADER_STATUS_TEXT_ARGB,
+        backgroundArgb = HEADER_STATUS_SURFACE_REF_ARGB,
+    )
+
+    fun meetsWcagAa(foregroundArgb: Int, backgroundArgb: Int): Boolean =
+        ContrastTypographyContract.computeContrastRatio(
+            foregroundArgb = foregroundArgb,
+            backgroundArgb = backgroundArgb,
+        ) >= MIN_WCAG_AA_CONTRAST_RATIO
+}
+
+/**
  * 首页瞬态操作与预警浮标阳极黑曜石材质与日韩编辑部排版契约（对齐 R58 `DetailToastPlaqueSpec`）：
  * - 暖黑曜石底 `#1E1A16 @ 0.94f` + `0.6.dp` 顶暖象牙微光/底深炭渐变微倒角 + 柔和暖棕阴影；
  * - 文本统一 `includeFontPadding = false`、`letterSpacing = 0.4.sp`、`FontWeight.Medium` 与 `tnum`；
@@ -618,7 +675,10 @@ internal fun PostcardRackEditorialHeader(
         },
         label = "headerStatusCapsulePressScale",
     )
-    Box(
+    val finishContract = HomeGalleryEditorialFinishContract
+    Row(
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(finishContract.HEADER_COLLISION_GAP_DP.dp),
         modifier = modifier
             .fillMaxWidth()
             .padding(
@@ -629,9 +689,7 @@ internal fun PostcardRackEditorialHeader(
     ) {
         Column(
             horizontalAlignment = Alignment.Start,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth(),
+            modifier = Modifier.weight(1f),
         ) {
             val headerSpec = GalleryEditorialHeaderSpec
             Text(
@@ -642,7 +700,8 @@ internal fun PostcardRackEditorialHeader(
                 fontWeight = FontWeight.Medium,
                 letterSpacing = headerSpec.EYEBROW_LETTER_SPACING_SP.sp,
                 maxLines = headerSpec.EYEBROW_MAX_LINES,
-                overflow = TextOverflow.Ellipsis,
+                softWrap = finishContract.SINGLE_LINE_SOFT_WRAP,
+                overflow = finishContract.SINGLE_LINE_OVERFLOW,
                 style = TextStyle(
                     fontFeatureSettings = headerSpec.EYEBROW_FONT_FEATURE_SETTINGS,
                     platformStyle = PlatformTextStyle(includeFontPadding = headerSpec.EYEBROW_INCLUDE_FONT_PADDING),
@@ -658,7 +717,8 @@ internal fun PostcardRackEditorialHeader(
                 fontWeight = FontWeight.Normal,
                 letterSpacing = headerSpec.TITLE_LETTER_SPACING_SP.sp,
                 maxLines = headerSpec.TITLE_MAX_LINES,
-                overflow = TextOverflow.Ellipsis,
+                softWrap = finishContract.SINGLE_LINE_SOFT_WRAP,
+                overflow = finishContract.SINGLE_LINE_OVERFLOW,
                 style = TextStyle(
                     platformStyle = PlatformTextStyle(includeFontPadding = headerSpec.TITLE_INCLUDE_FONT_PADDING),
                 ),
@@ -715,27 +775,31 @@ internal fun PostcardRackEditorialHeader(
                     modifier = Modifier.padding(
                         start = 15.dp,
                         end = if (statusCapsuleTrailingIcon != null) 13.dp else 15.dp,
-                        top = 4.dp,
-                        bottom = 5.dp,
+                        top = 2.dp,
+                        bottom = 3.dp,
                     ),
                 ) {
                     Text(
                         text = statusCapsuleText,
-                        color = Color(0xFF241C16),
-                        fontSize = 11.5.sp,
-                        fontFamily = LifeFonts.TechMono,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 0.3.sp,
                         style = TextStyle(
                             fontFeatureSettings = "tnum",
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
                         ),
+                        color = Color(finishContract.HEADER_STATUS_TEXT_ARGB),
+                        fontSize = finishContract.HEADER_STATUS_FONT_SIZE_SP.sp,
+                        fontFamily = LifeFonts.TechMono,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = finishContract.HEADER_STATUS_LETTER_SPACING_SP.sp,
+                        maxLines = finishContract.SINGLE_LINE_MAX_LINES,
+                        softWrap = finishContract.SINGLE_LINE_SOFT_WRAP,
+                        overflow = finishContract.SINGLE_LINE_OVERFLOW,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     if (statusCapsuleTrailingIcon != null) {
                         Icon(
                             imageVector = statusCapsuleTrailingIcon,
                             contentDescription = null,
-                            tint = Color(0xFF241C16).copy(alpha = 0.76f),
+                            tint = Color(finishContract.HEADER_STATUS_TEXT_ARGB).copy(alpha = 0.76f),
                             modifier = Modifier.size(11.dp).offset(y = 0.5.dp),
                         )
                     }
@@ -745,9 +809,7 @@ internal fun PostcardRackEditorialHeader(
 
         if (trailingAction != null) {
             Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 14.dp),
+                modifier = Modifier.padding(top = 14.dp),
             ) {
                 trailingAction()
             }
@@ -1731,8 +1793,9 @@ fun MuseumGalleryScreen(
                         fontFamily = LifeFonts.TechMono,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 1.8.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = HomeGalleryEditorialFinishContract.SINGLE_LINE_MAX_LINES,
+                        softWrap = HomeGalleryEditorialFinishContract.SINGLE_LINE_SOFT_WRAP,
+                        overflow = HomeGalleryEditorialFinishContract.SINGLE_LINE_OVERFLOW,
                         textAlign = TextAlign.Center,
                         style = TextStyle(
                             fontFeatureSettings = "tnum",
@@ -1746,8 +1809,9 @@ fun MuseumGalleryScreen(
                         fontFamily = LifeFonts.Handwriting,
                         fontWeight = FontWeight.Normal,
                         letterSpacing = 0.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = HomeGalleryEditorialFinishContract.SINGLE_LINE_MAX_LINES,
+                        softWrap = HomeGalleryEditorialFinishContract.SINGLE_LINE_SOFT_WRAP,
+                        overflow = HomeGalleryEditorialFinishContract.SINGLE_LINE_OVERFLOW,
                         textAlign = TextAlign.Center,
                         style = TextStyle(
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -1759,8 +1823,9 @@ fun MuseumGalleryScreen(
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = 0.3.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        maxLines = HomeGalleryEditorialFinishContract.SINGLE_LINE_MAX_LINES,
+                        softWrap = HomeGalleryEditorialFinishContract.SINGLE_LINE_SOFT_WRAP,
+                        overflow = HomeGalleryEditorialFinishContract.SINGLE_LINE_OVERFLOW,
                         textAlign = TextAlign.Center,
                         style = TextStyle(
                             platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -1815,12 +1880,20 @@ fun MuseumGalleryScreen(
                             scaleY = guideSpec.PBR_BLEED_SCALE_Y
                         },
                 )
+                val guideFinish = HomeGalleryEditorialFinishContract
                 Text(
-                    text = "轻点明信片，翻到背面写信留声",
+                    text = guideFinish.GUIDE_PLAQUE_TEXT,
                     color = Color(guideSpec.TEXT_INK_ARGB).copy(alpha = guideSpec.TEXT_INK_ALPHA),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Normal,
                     letterSpacing = 0.4.sp,
+                    maxLines = guideFinish.SINGLE_LINE_MAX_LINES,
+                    softWrap = guideFinish.SINGLE_LINE_SOFT_WRAP,
+                    overflow = guideFinish.SINGLE_LINE_OVERFLOW,
+                    textAlign = TextAlign.Center,
+                    style = TextStyle(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                 )
             }
@@ -1992,7 +2065,8 @@ internal fun GalleryUndoDeletionCapsule(
             fontWeight = spec.MESSAGE_FONT_WEIGHT,
             letterSpacing = spec.LETTER_SPACING_SP.sp,
             maxLines = spec.UNDO_MAX_LINES,
-            overflow = TextOverflow.Ellipsis,
+            softWrap = HomeGalleryEditorialFinishContract.SINGLE_LINE_SOFT_WRAP,
+            overflow = HomeGalleryEditorialFinishContract.SINGLE_LINE_OVERFLOW,
             style = textStyle,
         )
         Box(
@@ -2008,7 +2082,8 @@ internal fun GalleryUndoDeletionCapsule(
             fontWeight = spec.ACTION_FONT_WEIGHT,
             letterSpacing = spec.LETTER_SPACING_SP.sp,
             maxLines = spec.UNDO_MAX_LINES,
-            overflow = TextOverflow.Ellipsis,
+            softWrap = HomeGalleryEditorialFinishContract.SINGLE_LINE_SOFT_WRAP,
+            overflow = HomeGalleryEditorialFinishContract.SINGLE_LINE_OVERFLOW,
             style = textStyle,
             modifier = Modifier.clickable(onClick = onUndo),
         )
