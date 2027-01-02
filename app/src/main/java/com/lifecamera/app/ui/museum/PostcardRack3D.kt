@@ -4,10 +4,12 @@ import android.os.Build
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,6 +70,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
@@ -80,6 +84,7 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import com.lifecamera.app.R
 import com.lifecamera.app.audio.HapticCue
+import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
@@ -126,6 +131,14 @@ internal object PostcardRack3DMetrics {
     /** 空槽 / 抽卡金属蚀刻槽位序号基础透明度（0.16f）与暖铬蚀刻墨色（#3D342B）。 */
     const val ETCHED_SLOT_INDEX_ALPHA: Float = 0.16f
     val ETCHED_SLOT_INDEX_COLOR: Color = Color(0xFF3D342B)
+
+    /** 3D 书架原位试听态黑胶微章暖琥珀微光色（同源 #D89D58）与 45°/s 匀速慢转角速度。 */
+    val VOICE_PREVIEW_AMBER_GLOW: Color = Color(0xFFD89D58)
+    const val VOICE_PREVIEW_VINYL_SPIN_DEG_PER_SEC: Float = 45f
+
+    /** 无障碍长按语义文案（原位试听 / 停止原位试听）。 */
+    const val A11Y_LONG_PRESS_PLAY_VOICE: String = "原位试听明信片留声"
+    const val A11Y_LONG_PRESS_STOP_VOICE: String = "停止原位试听"
     val CHROME_WIRE_SEGMENT_STOPS: List<Color> = listOf(
         Color(0xFF6B655D),
         Color(0xFF9E988E),
@@ -254,6 +267,19 @@ internal object PostcardRack3DMetrics {
         val slotNumber = safeTier * PostcardRackContract.COLUMNS_PER_SIDE + safeCol + 1
         return slotNumber.toString().padStart(2, '0')
     }
+
+    /**
+     * 计算原位试听态黑胶微章在 `graphicsLayer { rotationZ }` 阶段的匀速旋转角（`45°/s`，归约至 `[0f, 360f)`）：
+     * - 降动效态（`reduceMotion = true`）固定返回 `0f`，保持静态暖琥珀微光不旋转；
+     * - 非有限或非正时长安全返回 `0f`。
+     */
+    fun computeInlineVoiceVinylRotationDeg(
+        elapsedSeconds: Float,
+        reduceMotion: Boolean = false,
+    ): Float {
+        if (reduceMotion || !elapsedSeconds.isFinite() || elapsedSeconds <= 0f) return 0f
+        return (elapsedSeconds * VOICE_PREVIEW_VINYL_SPIN_DEG_PER_SEC) % 360f
+    }
 }
 
 /**
@@ -281,9 +307,12 @@ fun PostcardRack3D(
     enablePixelDevelop: Boolean = true,
     interactive: Boolean = true,
     tactile: TactileEngine? = null,
+    playingVoiceRecordId: String? = null,
+    reduceMotion: Boolean = false,
     onTierStepPxMeasured: (Float) -> Unit = {},
     onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
     onInteractiveSlotBoundsProviderChanged: ((String, (() -> Rect?)?) -> Unit)? = null,
+    onLongPressVoiceCard: ((MemoryRecord) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit = { _, _ -> },
 ) {
     val density = LocalDensity.current
@@ -423,8 +452,11 @@ fun PostcardRack3D(
                     enablePixelDevelop = enablePixelDevelop,
                     rackInteractive = interactive,
                     tactile = tactile,
+                    playingVoiceRecordId = playingVoiceRecordId,
+                    reduceMotion = reduceMotion,
                     onPulledOutSlotRectMeasured = onPulledOutSlotRectMeasured,
                     onInteractiveSlotBoundsProviderChanged = onInteractiveSlotBoundsProviderChanged,
+                    onLongPressVoiceCard = onLongPressVoiceCard,
                     onSelectPostcard = onSelectPostcard,
                 )
             }
@@ -1047,8 +1079,11 @@ private fun RackFacePrismLayer(
     enablePixelDevelop: Boolean,
     rackInteractive: Boolean,
     tactile: TactileEngine? = null,
+    playingVoiceRecordId: String? = null,
+    reduceMotion: Boolean = false,
     onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
     onInteractiveSlotBoundsProviderChanged: ((String, (() -> Rect?)?) -> Unit)? = null,
+    onLongPressVoiceCard: ((MemoryRecord) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -1237,8 +1272,11 @@ private fun RackFacePrismLayer(
                             timeSecondsProvider = timeSecondsProvider,
                             interactive = interactive,
                             tactile = tactile,
+                            playingVoiceRecordId = playingVoiceRecordId,
+                            reduceMotion = reduceMotion,
                             onPulledOutSlotRectMeasured = onPulledOutSlotRectMeasured,
                             onInteractiveSlotBoundsProviderChanged = onInteractiveSlotBoundsProviderChanged,
+                            onLongPressVoiceCard = onLongPressVoiceCard,
                             onSelectPostcard = onSelectPostcard,
                         )
                     }
@@ -1251,6 +1289,7 @@ private fun RackFacePrismLayer(
 /**
  * 单个明信片槽位：实体暖白窄纸边明信片（或背面牛皮卡纸 / 空槽），外侧由统一 3D 镀铬金属托篮承托。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RackPostcardSlot(
     record: MemoryRecord?,
@@ -1272,8 +1311,11 @@ private fun RackPostcardSlot(
     timeSecondsProvider: () -> Float,
     interactive: Boolean,
     tactile: TactileEngine? = null,
+    playingVoiceRecordId: String? = null,
+    reduceMotion: Boolean = false,
     onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
     onInteractiveSlotBoundsProviderChanged: ((String, (() -> Rect?)?) -> Unit)? = null,
+    onLongPressVoiceCard: ((MemoryRecord) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit,
 ) {
     val context = LocalContext.current
@@ -1338,6 +1380,30 @@ private fun RackPostcardSlot(
         }
     }
 
+    val hasValidVoice = record?.voiceMemoPath?.isNotBlank() == true
+    val isVoicePlaying = hasValidVoice && record?.id != null && record.id == playingVoiceRecordId
+    val canLongPressVoice = hasValidVoice && onLongPressVoiceCard != null
+    val voiceSpinDegState = remember(record?.id) { mutableFloatStateOf(0f) }
+    LaunchedEffect(isVoicePlaying, reduceMotion) {
+        if (!isVoicePlaying || reduceMotion) {
+            voiceSpinDegState.floatValue = 0f
+            return@LaunchedEffect
+        }
+        var elapsedSec = 0f
+        var lastNanos = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                lastNanos = now
+                elapsedSec += dt
+                voiceSpinDegState.floatValue = PostcardRack3DMetrics.computeInlineVoiceVinylRotationDeg(
+                    elapsedSeconds = elapsedSec,
+                    reduceMotion = false,
+                )
+            }
+        }
+    }
+
     val cardShape = RoundedCornerShape(1.5.dp)
     val a11yLabel = remember(photoIndex, record?.note) {
         val note = record?.note.orEmpty()
@@ -1346,6 +1412,11 @@ private fun RackPostcardSlot(
         } else {
             "第 ${photoIndex + 1} 张明信片"
         }
+    }
+    val longPressVoiceLabel = if (isVoicePlaying) {
+        PostcardRack3DMetrics.A11Y_LONG_PRESS_STOP_VOICE
+    } else {
+        PostcardRack3DMetrics.A11Y_LONG_PRESS_PLAY_VOICE
     }
     // 点击与无障碍语义锚定在稳定槽位外层容器（位于 pressLiftDp 视觉上浮层之前），避免按压瞬间热区偏移取消点击
     Box(
@@ -1364,6 +1435,14 @@ private fun RackPostcardSlot(
             }
             .then(
                 if (record != null && interactive && !isBackFacing) {
+                    val triggerLongPressVoice: () -> Unit = {
+                        tactile?.feedback(
+                            MechanicalSound.VELVET_LATCH,
+                            HapticCue.CLICK,
+                            volume = 0.50f,
+                        )
+                        onLongPressVoiceCard?.invoke(record)
+                    }
                     Modifier
                         .semantics(mergeDescendants = true) {
                             contentDescription = a11yLabel
@@ -1372,11 +1451,29 @@ private fun RackPostcardSlot(
                                 onSelectPostcard(record, resolveLiveSlotBoundsInRoot())
                                 true
                             }
+                            if (canLongPressVoice) {
+                                onLongClick(label = longPressVoiceLabel) {
+                                    triggerLongPressVoice()
+                                    true
+                                }
+                            }
                         }
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                            onClick = { onSelectPostcard(record, resolveLiveSlotBoundsInRoot()) },
+                        .then(
+                            if (canLongPressVoice) {
+                                Modifier.combinedClickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    onLongClickLabel = longPressVoiceLabel,
+                                    onLongClick = triggerLongPressVoice,
+                                    onClick = { onSelectPostcard(record, resolveLiveSlotBoundsInRoot()) },
+                                )
+                            } else {
+                                Modifier.clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    onClick = { onSelectPostcard(record, resolveLiveSlotBoundsInRoot()) },
+                                )
+                            },
                         )
                 } else {
                     Modifier
@@ -1586,10 +1683,22 @@ private fun RackPostcardSlot(
                             )
                         }
 
-                        // 正展面且含语音留声：右上角叠加轻量化 11.5.dp 暖炭半透微章，补齐 0.5.dp 顶亮底暗漆面微倒角
+                        // 正展面且含语音留声：右上角叠加轻量化 11.5.dp 暖炭半透微章，原位试听态点亮暖琥珀微光描边/底晕并在 graphicsLayer 中 45°/s 慢转
                         val vinylBevelBrush = Brush.verticalGradient(
                             listOf(Color.White.copy(alpha = 0.32f), Color.Black.copy(alpha = 0.42f)),
                         )
+                        val playingAmberBorderBrush = Brush.verticalGradient(
+                            listOf(
+                                Color(0xFFFFE7C2).copy(alpha = 0.92f),
+                                PostcardRack3DMetrics.VOICE_PREVIEW_AMBER_GLOW.copy(alpha = 0.95f),
+                            ),
+                        )
+                        val badgeBorderMod = if (isVoicePlaying) {
+                            Modifier.border(width = 0.85.dp, brush = playingAmberBorderBrush, shape = CircleShape)
+                        } else {
+                            Modifier.border(width = 0.5.dp, brush = vinylBevelBrush, shape = CircleShape)
+                        }
+                        val badgeIconTint = if (isVoicePlaying) Color(0xFFFFE7C2) else Color(0xFFF5EDE0)
                         if (!isSideEdge && !record.voiceMemoPath.isNullOrBlank()) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -1597,15 +1706,20 @@ private fun RackPostcardSlot(
                                     .align(Alignment.TopEnd)
                                     .padding(top = 5.dp, end = 5.dp)
                                     .size(11.5.dp)
+                                    .inlineVoiceAmberHalo(isVoicePlaying)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF2B221B).copy(alpha = 0.86f))
-                                    .border(width = 0.5.dp, brush = vinylBevelBrush, shape = CircleShape),
+                                    .background(if (isVoicePlaying) Color(0xFF3A2816).copy(alpha = 0.92f) else Color(0xFF2B221B).copy(alpha = 0.86f))
+                                    .then(badgeBorderMod),
                             ) {
                                 Icon(
                                     imageVector = MuseumVectorIcons.MiniVinyl,
                                     contentDescription = null,
-                                    tint = Color(0xFFF5EDE0),
-                                    modifier = Modifier.size(7.dp),
+                                    tint = badgeIconTint,
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .graphicsLayer {
+                                            rotationZ = if (isVoicePlaying && !reduceMotion) voiceSpinDegState.floatValue else 0f
+                                        },
                                 )
                             }
                         }
@@ -1696,3 +1810,25 @@ private fun RackPostcardSlot(
         }
     }
 }
+
+/**
+ * 原位试听态黑胶微章暖琥珀底晕（同源 `#D89D58`，经 `drawWithCache / onDrawBehind` 零重组绘制）。
+ */
+private fun Modifier.inlineVoiceAmberHalo(isPlaying: Boolean): Modifier =
+    drawWithCache {
+        val haloRadius = size.minDimension * 0.92f
+        val haloBrush = Brush.radialGradient(
+            0.0f to PostcardRack3DMetrics.VOICE_PREVIEW_AMBER_GLOW.copy(alpha = 0.56f),
+            0.58f to PostcardRack3DMetrics.VOICE_PREVIEW_AMBER_GLOW.copy(alpha = 0.26f),
+            1.0f to Color.Transparent,
+            radius = haloRadius,
+        )
+        onDrawBehind {
+            if (isPlaying) {
+                drawCircle(
+                    brush = haloBrush,
+                    radius = haloRadius,
+                )
+            }
+        }
+    }
