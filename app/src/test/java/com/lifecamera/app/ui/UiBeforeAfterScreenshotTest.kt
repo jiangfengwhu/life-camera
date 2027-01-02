@@ -79,11 +79,12 @@ class UiBeforeAfterScreenshotTest {
     fun setUp() {
         val rawDir = System.getProperty(CAPTURE_DIR_PROPERTY)?.trim().orEmpty()
         val rawAnglesDir = System.getProperty(CAPTURE_ANGLES_DIR_PROPERTY)?.trim().orEmpty()
+        val rawPutBackDir = System.getProperty(CAPTURE_PUTBACK_HANDOFF_DIR_PROPERTY)?.trim().orEmpty()
         assumeTrue(
-            "未指定 -D$CAPTURE_DIR_PROPERTY 或 -D$CAPTURE_ANGLES_DIR_PROPERTY，跳过 UI 对比截图抓拍以保持单测快速通过",
-            rawDir.isNotEmpty() || rawAnglesDir.isNotEmpty(),
+            "未指定 -D$CAPTURE_DIR_PROPERTY / -D$CAPTURE_ANGLES_DIR_PROPERTY / -D$CAPTURE_PUTBACK_HANDOFF_DIR_PROPERTY，跳过 UI 对比截图抓拍以保持单测快速通过",
+            rawDir.isNotEmpty() || rawAnglesDir.isNotEmpty() || rawPutBackDir.isNotEmpty(),
         )
-        outputDir = File(rawDir.ifEmpty { rawAnglesDir }).apply { mkdirs() }
+        outputDir = File(rawDir.ifEmpty { rawAnglesDir.ifEmpty { rawPutBackDir } }).apply { mkdirs() }
         appContext = ApplicationProvider.getApplicationContext()
 
         // 使用同步主线程调度 + 软件位图配置 Coil，确保 Robolectric 原生渲染下 AsyncImage 100% 实图出帧
@@ -403,6 +404,52 @@ class UiBeforeAfterScreenshotTest {
         }
     }
 
+    @Test
+    fun capture_putback_handoff_frames() {
+        val rawPutBackDir = System.getProperty(CAPTURE_PUTBACK_HANDOFF_DIR_PROPERTY)?.trim().orEmpty()
+        assumeTrue("未指定 -D$CAPTURE_PUTBACK_HANDOFF_DIR_PROPERTY，跳过回架 5 关键帧实渲", rawPutBackDir.isNotEmpty())
+        val putBackOutDir = File(rawPutBackDir).apply { mkdirs() }
+        val instantPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(0f)
+        val voicedRecord = sampleMemories.first()
+        val keyframes = listOf(
+            1.00f to "putback_p100.png",
+            0.50f to "putback_p050.png",
+            0.15f to "putback_p015.png",
+            0.05f to "putback_p005.png",
+            0.00f to "putback_p000.png",
+        )
+        val activeProgressState = androidx.compose.runtime.mutableFloatStateOf(1.00f)
+        composeRule.setContent {
+            LifeCameraTheme {
+                MuseumExhibitDetailScreen(
+                    record = voicedRecord,
+                    exhibitNumber = 1,
+                    records = sampleMemories,
+                    totalExhibitCount = sampleMemories.size,
+                    frameStyle = MuseumFrameStyle.WALNUT,
+                    tactile = tactile,
+                    onSaveRecord = {},
+                    onDeleteRecord = {},
+                    onNavigateExhibit = {},
+                    onBack = {},
+                    motionPolicy = instantPolicy,
+                    debugPutBackProgressOverride = activeProgressState.floatValue,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        for ((progress, fileName) in keyframes) {
+            composeRule.runOnUiThread {
+                activeProgressState.floatValue = progress
+            }
+            composeRule.waitForIdle()
+            val prevOutDir = outputDir
+            outputDir = putBackOutDir
+            exportRootPng(fileName)
+            outputDir = prevOutDir
+        }
+    }
+
     private fun exportRootPng(fileName: String) {
         val androidRule = composeRule as? AndroidComposeTestRule<*, *>
         val bitmap: Bitmap = if (androidRule != null) {
@@ -595,5 +642,6 @@ class UiBeforeAfterScreenshotTest {
     companion object {
         const val CAPTURE_DIR_PROPERTY = "captureScreenshotsDir"
         const val CAPTURE_ANGLES_DIR_PROPERTY = "captureRackAnglesDir"
+        const val CAPTURE_PUTBACK_HANDOFF_DIR_PROPERTY = "capturePutBackHandoffDir"
     }
 }

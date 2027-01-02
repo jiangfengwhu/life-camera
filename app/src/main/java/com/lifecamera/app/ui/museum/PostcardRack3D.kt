@@ -34,6 +34,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -1127,6 +1130,8 @@ private fun RackFacePrismLayer(
                             sideCoreOnStartEdge = sideCoreOnStartEdge,
                             relativeYawDegreesProvider = relativeYawDegreesProvider,
                             zDepthProvider = zDepthProvider,
+                            rackYawDegreesProvider = rackYawDegreesProvider,
+                            scrollOffsetPxProvider = scrollOffsetPxProvider,
                             isPulledOut = isPulledOut,
                             isDeveloping = isDeveloping,
                             developProgressProvider = {
@@ -1159,6 +1164,8 @@ private fun RackPostcardSlot(
     sideCoreOnStartEdge: Boolean = true,
     relativeYawDegreesProvider: () -> Float = { 0f },
     zDepthProvider: () -> Float = { -1f },
+    rackYawDegreesProvider: () -> Float = { 0f },
+    scrollOffsetPxProvider: () -> Float = { 0f },
     isPulledOut: Boolean = false,
     isDeveloping: Boolean,
     developProgressProvider: () -> Float,
@@ -1189,7 +1196,33 @@ private fun RackPostcardSlot(
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
         label = "rackSlotPressScale",
     )
-    var slotBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+    var slotLayoutCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var cardLayoutCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    fun resolveLiveSlotBoundsInRoot(): Rect? {
+        val fromSlot = slotLayoutCoordinates
+            ?.takeIf { it.isAttached }
+            ?.boundsInRoot()
+            ?.takeIf { it.width > 10f }
+        if (fromSlot != null) return fromSlot
+        return cardLayoutCoordinates
+            ?.takeIf { it.isAttached }
+            ?.boundsInRoot()
+            ?.takeIf { it.width > 10f }
+    }
+
+    // 当该槽位处于抽出态且面向前侧时，实时响应书架旋转归正与滚动偏移变化，现场通过 LayoutCoordinates.boundsInRoot() 精确回传终点矩形
+    LaunchedEffect(isPulledOut, isBackFacing, slotLayoutCoordinates) {
+        if (!isPulledOut || isBackFacing) return@LaunchedEffect
+        snapshotFlow { rackYawDegreesProvider() to scrollOffsetPxProvider() }
+            .collect {
+                withFrameNanos { }
+                val liveBounds = resolveLiveSlotBoundsInRoot()
+                if (liveBounds != null) {
+                    onPulledOutSlotRectMeasured?.invoke(liveBounds)
+                }
+            }
+    }
 
     val cardShape = RoundedCornerShape(1.5.dp)
 
@@ -1199,7 +1232,8 @@ private fun RackPostcardSlot(
             .width(cardWidthDp)
             .height(cardHeightDp)
             .onGloballyPositioned { coords ->
-                if (isPulledOut && !isBackFacing) {
+                slotLayoutCoordinates = coords
+                if (isPulledOut && !isBackFacing && coords.isAttached) {
                     val bounds = coords.boundsInRoot()
                     if (bounds.width > 10f) {
                         onPulledOutSlotRectMeasured?.invoke(bounds)
@@ -1332,9 +1366,7 @@ private fun RackPostcardSlot(
                         .width(cardWidthDp)
                         .height(cardHeightDp)
                         .onGloballyPositioned { coords ->
-                            if (interactive) {
-                                slotBoundsInRoot = coords.boundsInRoot()
-                            }
+                            cardLayoutCoordinates = coords
                         }
                         .graphicsLayer {
                             translationY = pressLiftDp.dp.toPx()
@@ -1366,14 +1398,14 @@ private fun RackPostcardSlot(
                                         contentDescription = a11yLabel
                                         role = Role.Button
                                         onClick(label = "抽出查看明信片") {
-                                            onSelectPostcard(record, slotBoundsInRoot)
+                                            onSelectPostcard(record, resolveLiveSlotBoundsInRoot())
                                             true
                                         }
                                     }
                                     .clickable(
                                         interactionSource = interactionSource,
                                         indication = null,
-                                        onClick = { onSelectPostcard(record, slotBoundsInRoot) },
+                                        onClick = { onSelectPostcard(record, resolveLiveSlotBoundsInRoot()) },
                                     )
                             } else {
                                 Modifier
