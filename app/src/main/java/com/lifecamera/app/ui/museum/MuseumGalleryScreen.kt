@@ -15,6 +15,7 @@ import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -312,6 +313,64 @@ internal object PostcardFlipGuidePrefs {
 }
 
 /**
+ * 首页顶栏状态铭牌双阶交互动作类型（轻按旋转 90° 切面 vs 长按盲抽旧回忆）。
+ */
+internal enum class HeaderPlaqueAction {
+    ROTATE_FACE_90,
+    SERENDIPITY_DRAW,
+}
+
+/**
+ * 顶栏状态铭牌双阶机械声学反馈配置（纯 Kotlin 数据契约）。
+ */
+internal data class HeaderPlaqueAcousticCue(
+    val sound: MechanicalSound,
+    val haptic: HapticCue,
+    val volume: Float,
+)
+
+/**
+ * 顶栏状态铭牌物理下沉键程与双阶机械声学契约：
+ * - 单击旋转 90° 切面：轻按拨盘切面（`DIAL_TICK + CLICK @ 0.46f`）；
+ * - 长按盲抽旧回忆：长按重扣盲抽（`DIAL_TICK + CONFIRM @ 0.78f`）。
+ */
+internal object HeaderPlaqueAcousticContract {
+    const val PRESS_SINK_MAX_DP: Float = 1.2f
+    const val PRESS_SINK_FULL_SCALE: Float = 0.96f
+    const val ROTATE_FACE_90_VOLUME: Float = 0.46f
+    const val SERENDIPITY_DRAW_VOLUME: Float = 0.78f
+
+    fun cueFor(action: HeaderPlaqueAction): HeaderPlaqueAcousticCue = when (action) {
+        HeaderPlaqueAction.ROTATE_FACE_90 -> HeaderPlaqueAcousticCue(
+            sound = MechanicalSound.DIAL_TICK,
+            haptic = HapticCue.CLICK,
+            volume = ROTATE_FACE_90_VOLUME,
+        )
+        HeaderPlaqueAction.SERENDIPITY_DRAW -> HeaderPlaqueAcousticCue(
+            sound = MechanicalSound.DIAL_TICK,
+            haptic = HapticCue.CONFIRM,
+            volume = SERENDIPITY_DRAW_VOLUME,
+        )
+    }
+}
+
+/**
+ * 计算顶栏拉丝金属状态铭牌在按压缩放下的物理下沉键程（dp）：
+ * - `scale = 1.0f` 时为 `0f` dp；
+ * - `scale` 降至 `0.96f` 及以下时平滑下沉至 `1.2f` dp 并钳位防过冲；
+ * - 系统减弱动效开启（`reducedMotion = true`）或非法非有限数值严格返回 `0f` dp。
+ */
+internal fun computeHeaderPlaquePressSinkDp(
+    scale: Float,
+    reducedMotion: Boolean = false,
+): Float {
+    if (reducedMotion || !scale.isFinite()) return 0f
+    val span = 1f - HeaderPlaqueAcousticContract.PRESS_SINK_FULL_SCALE
+    val progress = ((1f - scale) / span).coerceIn(0f, 1f)
+    return progress * HeaderPlaqueAcousticContract.PRESS_SINK_MAX_DP
+}
+
+/**
  * 首页与详情页 1:1 共享的编辑衬线抬头组件（像素级复刻 `docs/书架.mp4` 左对齐层次与比例，跨页零跳动）。
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -325,6 +384,7 @@ internal fun PostcardRackEditorialHeader(
     statusCapsuleLongClickLabel: String? = null,
     statusCapsuleTrailingIcon: ImageVector? = null,
     statusCapsuleClickEnabled: Boolean = true,
+    reducedMotion: Boolean = false,
     tactile: TactileEngine? = null,
     trailingAction: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -339,9 +399,13 @@ internal fun PostcardRackEditorialHeader(
         }
         wasCapsulePressed = isCapsulePressed
     }
-    val capsulePressScale by animateFloatAsState(
+    val capsulePressScaleState = animateFloatAsState(
         targetValue = if (onStatusCapsuleClick != null && statusCapsuleClickEnabled && isCapsulePressed) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = 560f),
+        animationSpec = if (reducedMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.72f, stiffness = 900f)
+        },
         label = "headerStatusCapsulePressScale",
     )
     Box(
@@ -382,8 +446,13 @@ internal fun PostcardRackEditorialHeader(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .graphicsLayer {
-                        scaleX = capsulePressScale
-                        scaleY = capsulePressScale
+                        val pressScale = capsulePressScaleState.value
+                        scaleX = pressScale
+                        scaleY = pressScale
+                        translationY = computeHeaderPlaquePressSinkDp(
+                            scale = pressScale,
+                            reducedMotion = reducedMotion,
+                        ).dp.toPx()
                         alpha = if (onStatusCapsuleClick != null && !statusCapsuleClickEnabled) 0.55f else 1f
                     }
                     .height(31.dp)
@@ -1307,10 +1376,12 @@ fun MuseumGalleryScreen(
             statusBarTopDp = statusBarTopDp,
             statusCapsuleA11y = "$statusCapsuleText，轻触旋转至下一面",
             statusCapsuleLongClickLabel = if (canSerendipityDraw) "随机重温一张旧回忆" else null,
+            reducedMotion = motionPolicy.isReducedMotion,
             tactile = tactile,
             onStatusCapsuleClick = {
                 stopInlineVoicePreview(RackInlineVoiceStopReason.RACK_DRAG_OR_ROTATE)
-                tactile.haptic(HapticCue.TICK)
+                val rotateCue = HeaderPlaqueAcousticContract.cueFor(HeaderPlaqueAction.ROTATE_FACE_90)
+                tactile.feedback(rotateCue.sound, rotateCue.haptic, volume = rotateCue.volume)
                 val nextSide = (frontSideIndex + 1) % PostcardRackContract.SIDES
                 val targetYaw = rackYawAnim.value + 90f
                 val snapped = PostcardRackContract.computeSnapTargetYawDegrees(targetYaw)
@@ -1339,7 +1410,8 @@ fun MuseumGalleryScreen(
                             hasSeenFlipBackGuide = true
                             PostcardFlipGuidePrefs.markFlippedPostcardBack(context)
                         }
-                        tactile.feedback(MechanicalSound.DIAL_TICK, HapticCue.CONFIRM, volume = 0.78f)
+                        val drawCue = HeaderPlaqueAcousticContract.cueFor(HeaderPlaqueAction.SERENDIPITY_DRAW)
+                        tactile.feedback(drawCue.sound, drawCue.haptic, volume = drawCue.volume)
                         PostcardRackSharedState.rackYawDegrees = rackYawAnim.value
                         PostcardRackSharedState.rackScrollOffsetPx = rackScrollAnim.value
                         val slotRect = interactiveSlotBoundsProviders[picked.id]?.invoke()
