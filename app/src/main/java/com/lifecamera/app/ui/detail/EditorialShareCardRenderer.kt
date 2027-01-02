@@ -67,6 +67,23 @@ object EditorialShareCardRenderer {
     /** 无故事照片自适应「徕卡画幅」时的胶片照片卡下沿（px）。 */
     internal const val STORYLESS_LEICA_CARD_BOTTOM_Y: Float = 1120f
 
+    /** 暖棉纸风格内嵌照片外围相纸底色（保持原有 #FDFBF7 原貌不变）。 */
+    internal const val WARM_COTTON_PHOTO_FRAME_PAPER_HEX: String = "#FDFBF7"
+    internal const val WARM_COTTON_PHOTO_FRAME_PAPER_ARGB: Int = 0xFFFDFBF7.toInt()
+
+    /** 暗房黑胶风格内嵌照片外围暖象牙相纸底色（#F4EFE6），消除深炭黑胶底纸上的刺眼冷白反差。 */
+    internal const val DARKROOM_VINYL_PHOTO_FRAME_IVORY_HEX: String = "#F4EFE6"
+    internal const val DARKROOM_VINYL_PHOTO_FRAME_IVORY_ARGB: Int = 0xFFF4EFE6.toInt()
+
+    /** 解析 3:4 双面晒图卡内嵌照片外围相纸框底色 ARGB（暗房黑胶统一落于暖象牙 `#F4EFE6`）。 */
+    internal fun resolvePhotoFramePaperArgb(style: ShareCardStyle): Int {
+        return if (style == ShareCardStyle.DARKROOM_VINYL) {
+            DARKROOM_VINYL_PHOTO_FRAME_IVORY_ARGB
+        } else {
+            WARM_COTTON_PHOTO_FRAME_PAPER_ARGB
+        }
+    }
+
     /** 3:4 双面晒图卡纵向排版几何快照（纯数值模型，供渲染与单测共用验证无重叠）。 */
     internal data class DoubleSidedCardVerticalMetrics(
         val isStoryless: Boolean,
@@ -572,10 +589,10 @@ object EditorialShareCardRenderer {
             contactShadowPaint,
         )
 
-        // 胶片相纸底板（暖棉纸 #FDFBF7 / 暗房黑胶极轻暖纸白 #F4EFE6）
+        // 胶片相纸底板（暖棉纸 #FDFBF7 / 暗房黑胶温润暖象牙相纸 #F4EFE6）
         val printPaperPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.style = Paint.Style.FILL
-            color = if (isDarkroom) Color.parseColor("#F4EFE6") else Color.parseColor("#FDFBF7")
+            color = if (isDarkroom) Color.rgb(0xF4, 0xEF, 0xE6) else Color.parseColor(WARM_COTTON_PHOTO_FRAME_PAPER_HEX)
         }
         canvas.drawRoundRect(printCardRect, 4f, 4f, printPaperPaint)
 
