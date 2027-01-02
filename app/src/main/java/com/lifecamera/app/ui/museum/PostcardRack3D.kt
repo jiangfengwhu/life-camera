@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -1675,12 +1676,17 @@ private fun RackPostcardSlot(
     ) {
         if (record != null) {
             if (isBackFacing) {
-                // 背面视角：透过前排缝隙隐约可见温润暖米棉纸背面、复古邮票剪影与极细地址横线
+                // 背面视角：透过前排缝隙隐约可见温润暖米棉纸背面、复古邮票剪影与极细地址横线（同步施加镜像后仰倾角）
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .width(cardWidthDp)
                         .height(cardHeightDp)
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0.5f, 1.0f)
+                            rotationX = PostcardRackContract.computeSlotCardRestRotationX(isBackFacing = true)
+                            cameraDistance = PostcardRackContract.computeSlotCardTiltCameraDistance(size.height)
+                        }
                         .clip(cardShape)
                         .background(Color(0xFFE5DAC8)),
                 ) {
@@ -1741,11 +1747,84 @@ private fun RackPostcardSlot(
                         .build()
                 }
 
-                // 双层偏移挤出 350gsm+ 立体纸芯架构（Extruded Card Slab，slabDepthDp = 3.0.dp，静止右下 +0.8/+1.2dp，旋转零重组连续显露）
-                val slabDepthPx = with(LocalDensity.current) { 3.0.dp.toPx() }
-                val restSlabOffsetXPx = with(LocalDensity.current) { 0.8.dp.toPx() }
-                val restSlabOffsetYPx = with(LocalDensity.current) { 1.2.dp.toPx() }
-                listOf(1.0f, 0.5f).forEach { layerFactor ->
+                // 1. 背面靠在镀铬背丝上的定向接触投影（AO）：位于卡纸厚芯之后，呈现卡片向后仰靠背框的实体接触阴影
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .width(cardWidthDp)
+                        .height(cardHeightDp)
+                        .graphicsLayer {
+                            val pressLiftDp = pressLiftDpState.value
+                            val pressScale = pressScaleState.value
+                            transformOrigin = TransformOrigin(0.5f, 1.0f)
+                            rotationX = PostcardRackContract.computeSlotCardRestRotationX(isBackFacing = false)
+                            cameraDistance = PostcardRackContract.computeSlotCardTiltCameraDistance(size.height)
+                            translationX = 3.6.dp.toPx()
+                            translationY = pressLiftDp.dp.toPx() + 4.2.dp.toPx()
+                            scaleX = pressScale * 1.02f
+                            scaleY = pressScale * 1.015f
+                        }
+                        .drawWithCache {
+                            val backAoBrush = Brush.verticalGradient(
+                                0.0f to Color(0xFF281B10).copy(alpha = 0.30f),
+                                0.52f to Color(0xFF2B1D11).copy(alpha = 0.36f),
+                                0.88f to Color(0xFF20140A).copy(alpha = 0.42f),
+                                1.0f to Color.Transparent,
+                            )
+                            onDrawBehind {
+                                drawRoundRect(
+                                    brush = backAoBrush,
+                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.5.dp.toPx()),
+                                )
+                            }
+                        },
+                )
+
+                // 2. 三层分层挤出 350gsm+ 实体棉纸卡纸架构（象牙白棉纸表层 + 牛皮纸芯夹层 + 顶缘受顶光轻扫暖白斜切厚棱）
+                val slabDepthPx = with(LocalDensity.current) { PostcardRackContract.SLOT_CARD_SLAB_DEPTH_DP.dp.toPx() }
+                val restSlabOffsetXPx = with(LocalDensity.current) { PostcardRackContract.SLOT_CARD_REST_SLAB_OFFSET_X_DP.dp.toPx() }
+                val restSlabOffsetYPx = with(LocalDensity.current) { PostcardRackContract.SLOT_CARD_REST_SLAB_OFFSET_Y_DP.dp.toPx() }
+                val topBevelDepthPx = with(LocalDensity.current) { PostcardRackContract.SLOT_CARD_TOP_BEVEL_DEPTH_DP.dp.toPx() }
+                // 顶部受顶光轻扫的暖白卡纸斜切厚棱（正面 0° 与斜角 35°~45° 均清晰呈现厚纸顶缘）
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .width(cardWidthDp)
+                        .height(cardHeightDp)
+                        .graphicsLayer {
+                            val yawDeg = relativeYawDegreesProvider()
+                            val edgeShiftPx = PostcardRackContract.computePostcardSlabEdgeShiftPx(
+                                rotationYDeg = yawDeg,
+                                slabDepthPx = slabDepthPx * 0.45f,
+                            )
+                            val restFactor = abs(cos(Math.toRadians(yawDeg.toDouble())).toFloat())
+                            val pressLiftDp = pressLiftDpState.value
+                            val pressScale = pressScaleState.value
+                            transformOrigin = TransformOrigin(0.5f, 1.0f)
+                            rotationX = PostcardRackContract.computeSlotCardRestRotationX(isBackFacing = false)
+                            cameraDistance = PostcardRackContract.computeSlotCardTiltCameraDistance(size.height)
+                            translationX = edgeShiftPx + restSlabOffsetXPx * 0.55f * restFactor
+                            translationY = pressLiftDp.dp.toPx() - topBevelDepthPx
+                            scaleX = pressScale
+                            scaleY = pressScale
+                        }
+                        .clip(cardShape)
+                        .background(
+                            brush = Brush.verticalGradient(
+                                0.0f to Color(0xFFFFFEF9),
+                                0.04f to Color(0xFFF3E9D8),
+                                0.12f to Color(0xFFD4C1A6),
+                                1.0f to Color(0xFFC2AD90),
+                            ),
+                        )
+                        .border(
+                            width = 0.6.dp,
+                            color = Color(0xFF9D876C).copy(alpha = 0.42f),
+                            shape = cardShape,
+                        ),
+                )
+                // 三层牛皮/象牙白棉纸夹层厚纸侧/底截面
+                listOf(1.0f, 0.62f, 0.30f).forEachIndexed { plyIndex, layerFactor ->
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -1760,6 +1839,9 @@ private fun RackPostcardSlot(
                                 val restFactor = abs(cos(Math.toRadians(yawDeg.toDouble())).toFloat())
                                 val pressLiftDp = pressLiftDpState.value
                                 val pressScale = pressScaleState.value
+                                transformOrigin = TransformOrigin(0.5f, 1.0f)
+                                rotationX = PostcardRackContract.computeSlotCardRestRotationX(isBackFacing = false)
+                                cameraDistance = PostcardRackContract.computeSlotCardTiltCameraDistance(size.height)
                                 translationX = (edgeShiftPx + restSlabOffsetXPx * restFactor) * layerFactor
                                 translationY = pressLiftDp.dp.toPx() + (restSlabOffsetYPx * restFactor) * layerFactor
                                 scaleX = pressScale
@@ -1773,20 +1855,32 @@ private fun RackPostcardSlot(
                             contentScale = ContentScale.FillBounds,
                             modifier = Modifier.fillMaxSize(),
                         )
+                        // 最外背层深暖牛皮暗棱 + 中间象牙白棉纸夹层 + 内层微影，立显 350gsm 多层压合厚纸截面
+                        val plyTintColor = when (plyIndex) {
+                            0 -> Color(0xFF6B5239)
+                            1 -> Color(0xFFF6ECDC)
+                            else -> Color(0xFF4A3724)
+                        }
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    alpha = PostcardRackContract.computePostcardSlabEdgeShadeAlpha(
-                                        relativeYawDegreesProvider(),
-                                    ) * layerFactor
+                                    alpha = when (plyIndex) {
+                                        0 -> (PostcardRackContract.computePostcardSlabEdgeShadeAlpha(
+                                            relativeYawDegreesProvider(),
+                                        ) + 0.34f).coerceIn(0.38f, 0.68f)
+                                        1 -> 0.56f
+                                        else -> PostcardRackContract.computePostcardSlabEdgeShadeAlpha(
+                                            relativeYawDegreesProvider(),
+                                        ) * 0.72f
+                                    }
                                 }
-                                .background(Color(0xFF4A3724)),
+                                .background(plyTintColor),
                         )
                     }
                 }
 
-                // 正面与侧面实体明信片：冷压 350gsm 厚棉纸 PBR 相纸框 + 1.5.dp 精致微圆角 + 柔和暖棕实体阴影
+                // 正面与侧面实体明信片：冷压 350gsm 厚棉纸 PBR 相纸框 + 绕底缘支点自然向后仰靠倾角 rotationX + 柔和暖棕实体阴影
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -1798,6 +1892,9 @@ private fun RackPostcardSlot(
                         .graphicsLayer {
                             val pressLiftDp = pressLiftDpState.value
                             val pressScale = pressScaleState.value
+                            transformOrigin = TransformOrigin(0.5f, 1.0f)
+                            rotationX = PostcardRackContract.computeSlotCardRestRotationX(isBackFacing = false)
+                            cameraDistance = PostcardRackContract.computeSlotCardTiltCameraDistance(size.height)
                             translationY = pressLiftDp.dp.toPx()
                             scaleX = pressScale
                             scaleY = pressScale
@@ -1813,9 +1910,9 @@ private fun RackPostcardSlot(
                             width = 0.75.dp,
                             brush = Brush.verticalGradient(
                                 listOf(
-                                    Color(0xFFFFFBF2).copy(alpha = 0.72f),
-                                    Color(0xFFD6C7B2).copy(alpha = 0.35f),
-                                    Color(0xFF7B6750).copy(alpha = 0.55f),
+                                    Color(0xFFFFFBF2).copy(alpha = 0.84f),
+                                    Color(0xFFD6C7B2).copy(alpha = 0.42f),
+                                    Color(0xFF7B6750).copy(alpha = 0.62f),
                                 ),
                             ),
                             shape = cardShape,
@@ -2303,3 +2400,178 @@ private fun Modifier.rackBaseFlangeOptics(
             }
         }
     }
+
+/**
+ * 详情页「放回架上 / 抽出」入槽阶段的目标槽位前景镀铬挡丝遮挡层（与 `PostcardRack3D` 100% 同源 3D 透视投影，零重组）：
+ * - 挂载于详情页浮卡之上（`zIndex = 16f`），仅在 `overlayAlphaProvider() > 0f` 时于 `drawWithCache / onDrawBehind` 绘制目标槽位的
+ *   前景镀铬 U 形挡丝、底部承托丝与压卡接触投影；
+ * - 让明信片沿倾角滑入槽位口袋时，前景镀铬挡丝真实压在卡片下半部前方，彻底根治「浮在金属丝外淡出」的穿帮感。
+ */
+@Composable
+internal fun PostcardRackSlotFrontWireOverlay(
+    memories: List<MemoryRecord>,
+    targetRecordId: String,
+    rackYawDegreesProvider: () -> Float,
+    scrollOffsetPxProvider: () -> Float,
+    overlayAlphaProvider: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val targetSlot = remember(memories, targetRecordId) {
+        PostcardRackContract.findSlotForRecordId(memories, targetRecordId)
+    } ?: return
+
+    BoxWithConstraints(
+        contentAlignment = Alignment.TopCenter,
+        modifier = modifier.fillMaxSize(),
+    ) {
+        val stageW = maxWidth
+        val stageH = maxHeight
+
+        val faceWidthDp: Dp = (stageW * 0.56f).coerceIn(200.dp, 264.dp)
+        val colGapDp: Dp = 15.dp
+        val rodInsetDp: Dp = 6.dp
+        val cardWidthDp: Dp = (faceWidthDp - colGapDp - rodInsetDp * 2) / 2f
+        val cardHeightDp: Dp = cardWidthDp / PostcardRackContract.POSTCARD_ASPECT_RATIO
+        val tierGapDp: Dp = 24.dp
+        val tierStepDp: Dp = cardHeightDp + tierGapDp
+        val visibleThreeTierHeightDp: Dp = cardHeightDp * 3 + tierGapDp * 2
+        val rackTopOffsetDp: Dp = ((stageH - visibleThreeTierHeightDp - 104.dp) * 0.36f).coerceIn(20.dp, 68.dp)
+
+        val tierStepPx = with(density) { tierStepDp.toPx() }
+        val faceWidthPx = with(density) { faceWidthDp.toPx() }
+        val colGapPx = with(density) { colGapDp.toPx() }
+        val rodInsetPx = with(density) { rodInsetDp.toPx() }
+        val pocketInsetPx = rodInsetPx * 0.45f
+        val cardHeightPx = with(density) { cardHeightDp.toPx() }
+        val visibleThreeTierHeightPx = with(density) { visibleThreeTierHeightDp.toPx() }
+        val rackTopOffsetPx = with(density) { rackTopOffsetDp.toPx() }
+        val halfPrismPx = faceWidthPx * 0.5f
+        val basketProtrudePx = faceWidthPx * 0.145f
+        val cameraDistanceZPx = halfPrismPx * 8.6f
+        val frontNormScale = (cameraDistanceZPx - halfPrismPx) / cameraDistanceZPx
+        val stageCenterY = rackTopOffsetPx + visibleThreeTierHeightPx * 0.5f
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val strokeFront = 2.1.dp.toPx()
+                    val yClipTop = -visibleThreeTierHeightPx * 0.5f - 6.dp.toPx()
+                    val yClipBottom = visibleThreeTierHeightPx * 0.5f + 12.dp.toPx()
+                    val weldGlintRadiusPx = PostcardRack3DMetrics.BASKET_CORNER_WELD_GLINT_RADIUS_DP.dp.toPx()
+                    onDrawBehind {
+                        val overlayAlpha = overlayAlphaProvider().coerceIn(0f, 1f)
+                        if (overlayAlpha <= 0.005f) return@onDrawBehind
+
+                        val effectiveYawDeg = rackYawDegreesProvider() + PostcardRack3DMetrics.SHOWCASE_BASE_YAW_OFFSET_DEG
+                        val scrollOffsetPx = scrollOffsetPxProvider()
+                        val relativeYaw = PostcardRackContract.normalizeAngleSigned(
+                            targetSlot.sideIndex * 90f - effectiveYawDeg,
+                        )
+                        if (abs(relativeYaw) >= 60f) return@onDrawBehind
+
+                        val yCardBottom = -visibleThreeTierHeightPx * 0.5f +
+                            targetSlot.tierIndex * tierStepPx + cardHeightPx - scrollOffsetPx
+                        if (yCardBottom < yClipTop || yCardBottom > yClipBottom) return@onDrawBehind
+
+                        val yBottomBar = yCardBottom + 2.5f
+                        val yRetainBar = (yCardBottom - cardHeightPx * PostcardRack3DMetrics.FRONT_RETAIN_BAR_HEIGHT_RATIO)
+                            .coerceAtLeast(yClipTop)
+
+                        val edgeFadeTop = ((yCardBottom - yClipTop) / (cardHeightPx * 0.35f)).coerceIn(0f, 1f)
+                        val edgeFadeBottom = ((yClipBottom - yCardBottom) / (cardHeightPx * 0.20f)).coerceIn(0f, 1f)
+                        val tierAlpha = 0.98f * overlayAlpha * minOf(edgeFadeTop, edgeFadeBottom)
+                        if (tierAlpha <= 0.02f) return@onDrawBehind
+
+                        val cx = size.width * 0.5f
+                        fun projFace(u: Float, y: Float, w: Float): RackProjectedPoint =
+                            PostcardRackContract.projectRackPoint(
+                                point = faceLocalToRackPoint(targetSlot.sideIndex, u, y, w),
+                                yawDegrees = effectiveYawDeg,
+                                centerX = cx,
+                                centerY = stageCenterY,
+                                cameraDistanceZ = cameraDistanceZPx,
+                                frontNormScale = frontNormScale,
+                            )
+
+                        val wInner = halfPrismPx
+                        val wOuter = halfPrismPx + basketProtrudePx
+                        val (leftSpan, rightSpan) = PostcardRack3DMetrics.computeDualPocketHorizontalSpans(
+                            halfPrismPx = halfPrismPx,
+                            pocketInsetPx = pocketInsetPx,
+                            centerGapPx = colGapPx,
+                        )
+                        val (uOuter, uInner) = if (targetSlot.columnIndex == 0) {
+                            leftSpan.first to leftSpan.second
+                        } else {
+                            rightSpan.second to rightSpan.first
+                        }
+                        val uBarLeft = minOf(uOuter, uInner)
+                        val uBarRight = maxOf(uOuter, uInner)
+
+                        val bLeftOut = projFace(uBarLeft, yBottomBar, wOuter)
+                        val bRightOut = projFace(uBarRight, yBottomBar, wOuter)
+                        val rLeftOut = projFace(uBarLeft, yRetainBar, wOuter)
+                        val rRightOut = projFace(uBarRight, yRetainBar, wOuter)
+                        val rLeftIn = projFace(uBarLeft, yRetainBar, wInner)
+                        val rRightIn = projFace(uBarRight, yRetainBar, wInner)
+
+                        // 压在卡片表面的前挡丝金属投影（与 PostcardRack3D 完全一致）
+                        val retainAvgScale = ((rLeftOut.scale + rRightOut.scale) * 0.5f).coerceIn(0.72f, 1.12f)
+                        drawLine(
+                            color = Color(0xFF281C10).copy(alpha = 0.24f * tierAlpha),
+                            start = Offset(rLeftOut.x + 1.2f, rLeftOut.y + 2.6f),
+                            end = Offset(rRightOut.x + 1.2f, rRightOut.y + 2.6f),
+                            strokeWidth = strokeFront * 1.55f * retainAvgScale,
+                            cap = StrokeCap.Round,
+                        )
+
+                        val pocketWirePairs = listOf(
+                            bLeftOut to bRightOut,
+                            bLeftOut to rLeftOut,
+                            bRightOut to rRightOut,
+                            rLeftIn to rLeftOut,
+                            rLeftOut to rRightOut,
+                            rRightOut to rRightIn,
+                        )
+                        pocketWirePairs.forEach { (p1, p2) ->
+                            val avgScale = ((p1.scale + p2.scale) * 0.5f).coerceIn(0.72f, 1.12f)
+                            drawChromeWireSegment(
+                                start = Offset(p1.x, p1.y),
+                                end = Offset(p2.x, p2.y),
+                                strokePx = strokeFront * avgScale,
+                                depthAlpha = tierAlpha,
+                                yawDegrees = effectiveYawDeg,
+                            )
+                        }
+
+                        // 底部左右拐角焊点珠光同步补全
+                        listOf(Triple(bLeftOut, true, 0.92f), Triple(bRightOut, false, 0.92f)).forEach { (joint, isLeft, scaleFactor) ->
+                            val jointScale = joint.scale.coerceIn(0.72f, 1.12f)
+                            val radius = (weldGlintRadiusPx * jointScale).coerceAtLeast(1.2f)
+                            val glintAlpha = PostcardRack3DMetrics.computeBasketCornerWeldGlintAlpha(
+                                yawDegrees = effectiveYawDeg,
+                                isLeftCorner = isLeft,
+                                depthAlpha = tierAlpha * scaleFactor,
+                            )
+                            if (glintAlpha > 0.02f) {
+                                val center = Offset(joint.x - 0.35f, joint.y - 0.35f)
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        0.0f to PostcardRack3DMetrics.CHROME_WELD_PEARL_HIGHLIGHT.copy(alpha = glintAlpha),
+                                        0.48f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = glintAlpha * 0.58f),
+                                        1.0f to Color.Transparent,
+                                        center = center,
+                                        radius = radius,
+                                    ),
+                                    radius = radius,
+                                    center = center,
+                                )
+                            }
+                        }
+                    }
+                },
+        )
+    }
+}
