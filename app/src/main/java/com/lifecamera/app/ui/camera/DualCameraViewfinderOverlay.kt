@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -110,11 +111,39 @@ private val DualCoolSilverMid = Color(0xFF9AA5B8)
 private val DualOpticalInnerSeam = Color(0xFF060609)
 private val DualAnodizedGold = Color(0xFFC8AE7E)
 private const val DUAL_STAGE2_REDUCED_MOTION_PULSE_ALPHA = 0.78f
+private val DualCapsulePillShape = RoundedCornerShape(999.dp)
+private val DualCapsuleBarBackgroundBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color(0xFF1D1E26).copy(alpha = 0.84f),
+        Color(0xFF101116).copy(alpha = 0.88f),
+    ),
+)
+private val DualCapsuleBarBorderBrush = Brush.verticalGradient(
+    colors = listOf(
+        DualCoolSilverRim.copy(alpha = 0.36f),
+        DualCoolSilverMid.copy(alpha = 0.12f),
+        Color(0xFF0A0A0D).copy(alpha = 0.50f),
+    ),
+)
+private val DualCapsuleSliderBackgroundBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color(0xFF333642).copy(alpha = 0.92f),
+        Color(0xFF21232C).copy(alpha = 0.94f),
+    ),
+)
+private val DualCapsuleSliderBorderBrush = Brush.verticalGradient(
+    colors = listOf(
+        DualCoolSilverRim.copy(alpha = 0.42f),
+        Color.Transparent,
+    ),
+)
 
 /** 仅用于单测观测组合与绘制/变换帧读值的零开销内部探针；生产环境恒为 null。 */
 internal var dualOverlayComposeProbe: ((String) -> Unit)? = null
 internal var dualOverlayStageTwoPulseProbe: ((Float) -> Unit)? = null
 internal var dualOverlayPipTransformProbe: ((Float, Float, Float) -> Unit)? = null
+internal var dualOverlayCapsuleRevealProbe: ((Float) -> Unit)? = null
+internal var dualOverlayCapsuleSliderProbe: ((Float) -> Unit)? = null
 
 private fun readDualCameraSystemAnimatorDurationScale(context: Context): Float =
     runCatching {
@@ -1260,24 +1289,45 @@ internal fun DualLayoutShapeCapsuleBar(
     tactile: TactileEngine,
     onSelectShape: (DualLayoutShape) -> Unit,
     modifier: Modifier = Modifier,
+    isReducedMotion: Boolean? = null,
 ) {
-    val reveal by animateFloatAsState(
+    val composeProbe = dualOverlayComposeProbe
+    if (composeProbe != null) {
+        SideEffect { composeProbe("dualShapeCapsuleBar") }
+    }
+    val resolvedReducedMotion = rememberDualCameraReducedMotion(
+        tactile = tactile,
+        isReducedMotionOverride = isReducedMotion,
+    )
+    val revealState: State<Float> = animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = DualCameraContract.SWAP_SPRING_DAMPING,
-            stiffness = DualCameraContract.SWAP_SPRING_STIFFNESS,
-        ),
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = DualCameraContract.SWAP_SPRING_DAMPING,
+                stiffness = DualCameraContract.SWAP_SPRING_STIFFNESS,
+            )
+        },
         label = "dual_shape_capsule_reveal",
     )
-    if (reveal <= 0.01f) return
+    val latestVisible = rememberUpdatedState(visible)
+    val shouldRender by remember {
+        derivedStateOf { latestVisible.value || revealState.value > 0.01f }
+    }
+    if (!shouldRender) return
 
     val selectedIndex = DualLayoutShape.entries.indexOf(selectedShape).coerceAtLeast(0)
-    val animatedSlotIndex by animateFloatAsState(
+    val animatedSlotIndexState: State<Float> = animateFloatAsState(
         targetValue = selectedIndex.toFloat(),
-        animationSpec = spring(
-            dampingRatio = 0.76f,
-            stiffness = 520f,
-        ),
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.76f,
+                stiffness = 520f,
+            )
+        },
         label = "dual_shape_capsule_spring_indicator",
     )
 
@@ -1285,70 +1335,50 @@ internal fun DualLayoutShapeCapsuleBar(
     val slotSizeDp = 28.dp
     val slotGapDp = 4.dp
     val slotStepPx = with(density) { (slotSizeDp + slotGapDp).toPx() }
-    val capsuleShape = RoundedCornerShape(999.dp)
 
     Box(
         contentAlignment = Alignment.CenterStart,
         modifier = modifier
             .graphicsLayer {
+                val reveal = revealState.value
                 val s = 0.86f + 0.14f * reveal
                 scaleX = s
                 scaleY = s
                 translationY = (1f - reveal) * 18.dp.toPx()
                 alpha = reveal.coerceIn(0f, 1f)
+                dualOverlayCapsuleRevealProbe?.invoke(reveal)
             }
             .shadow(
                 elevation = 10.dp,
-                shape = capsuleShape,
+                shape = DualCapsulePillShape,
                 ambientColor = Color.Black.copy(alpha = 0.62f),
                 spotColor = Color.Black.copy(alpha = 0.78f),
             )
             .height(36.dp)
-            .clip(capsuleShape)
+            .clip(DualCapsulePillShape)
             // chrisbanes/haze 风格暗黑磨砂玻璃层：深炭黑半透基底 + 自上而下冷银漫射微光
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF1D1E26).copy(alpha = 0.84f),
-                        Color(0xFF101116).copy(alpha = 0.88f),
-                    ),
-                ),
-            )
+            .background(DualCapsuleBarBackgroundBrush)
             .border(
                 width = 0.75.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        DualCoolSilverRim.copy(alpha = 0.36f),
-                        DualCoolSilverMid.copy(alpha = 0.12f),
-                        Color(0xFF0A0A0D).copy(alpha = 0.50f),
-                    ),
-                ),
-                shape = capsuleShape,
+                brush = DualCapsuleBarBorderBrush,
+                shape = DualCapsulePillShape,
             )
             .padding(horizontal = 5.dp),
     ) {
-        // 平滑弹簧位移高亮磨砂胶囊指示器
+        // 平滑弹簧位移高亮磨砂胶囊指示器（下沉至合成层 translationX，60fps 零重组且零额外布局）
         Box(
             modifier = Modifier
-                .offset { IntOffset((animatedSlotIndex * slotStepPx).roundToInt(), 0) }
+                .graphicsLayer {
+                    val tx = animatedSlotIndexState.value * slotStepPx
+                    translationX = tx
+                    dualOverlayCapsuleSliderProbe?.invoke(tx)
+                }
                 .size(slotSizeDp)
                 .clip(CircleShape)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF333642).copy(alpha = 0.92f),
-                            Color(0xFF21232C).copy(alpha = 0.94f),
-                        ),
-                    ),
-                )
+                .background(DualCapsuleSliderBackgroundBrush)
                 .border(
                     width = 0.5.dp,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            DualCoolSilverRim.copy(alpha = 0.42f),
-                            Color.Transparent,
-                        ),
-                    ),
+                    brush = DualCapsuleSliderBorderBrush,
                     shape = CircleShape,
                 ),
         )
@@ -1358,6 +1388,9 @@ internal fun DualLayoutShapeCapsuleBar(
             horizontalArrangement = Arrangement.spacedBy(slotGapDp),
         ) {
             for (shape in DualLayoutShape.entries) {
+                if (composeProbe != null) {
+                    SideEffect { composeProbe("dualShapeCapsuleSlot:${shape.name}") }
+                }
                 val active = shape == selectedShape
                 val shapeLabel = when (shape) {
                     DualLayoutShape.CIRCLE -> "圆形画中画"
