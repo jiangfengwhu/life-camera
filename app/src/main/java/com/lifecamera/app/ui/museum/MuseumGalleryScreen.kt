@@ -371,6 +371,55 @@ internal fun computeHeaderPlaquePressSinkDp(
 }
 
 /**
+ * 首页底部一次性引导提示条「拉丝铭牌 PBR 化」工业材质契约（与顶栏状态铭牌同源 `pbr_badge_brushed_plaque` 上下呼应）：
+ * - 复用 `R.drawable.pbr_badge_brushed_plaque` 拉丝底纹并施加克制透明度（`0.62f`），在暖硫酸纸底色之上呈现细腻拉丝金属质感且不抢 3D 书架主体焦点；
+ * - 统一应用 `0.5.dp` 顶亮 `#FFFFFF @ 0.42f` → 底暗 `#6E5A44 @ 0.16f` 方向性微倒角与柔和暖棕接触底影。
+ */
+internal object HomeGuidePlaqueMaterialSpec {
+    const val CORNER_RADIUS_DP: Float = 12f
+    const val BASE_VELLUM_ARGB: Long = 0xFFF4ECE0L
+    const val BASE_VELLUM_ALPHA: Float = 0.72f
+    const val PBR_TEXTURE_ALPHA: Float = 0.62f
+    const val PBR_BLEED_SCALE_X: Float = 1.08f
+    const val PBR_BLEED_SCALE_Y: Float = 1.36f
+    const val BEVEL_BORDER_WIDTH_DP: Float = 0.5f
+    const val BEVEL_TOP_HIGHLIGHT_ARGB: Long = 0xFFFFFFFFL
+    const val BEVEL_TOP_HIGHLIGHT_ALPHA: Float = 0.42f
+    const val BEVEL_BOTTOM_SHADOW_ARGB: Long = 0xFF6E5A44L
+    const val BEVEL_BOTTOM_SHADOW_ALPHA: Float = 0.16f
+    const val SHADOW_ELEVATION_DP: Float = 5f
+    const val SHADOW_AMBIENT_ARGB: Long = 0xFF3E2D1DL
+    const val SHADOW_AMBIENT_ALPHA: Float = 0.16f
+    const val SHADOW_SPOT_ARGB: Long = 0xFF2B1C10L
+    const val SHADOW_SPOT_ALPHA: Float = 0.24f
+    const val TEXT_INK_ARGB: Long = 0xFF3A2D22L
+    const val TEXT_INK_ALPHA: Float = 0.90f
+}
+
+/**
+ * 首页底部上滑相机拉环微条釉面微高光与柔和暖棕接触底影契约（保持 `Pico Cam` 暖陶土色系不变）：
+ * - 主体维持 `28.dp × 3.5.dp` 暖陶土红微胶囊，外包裹 `56.dp × 32.dp` 透明易触热区；
+ * - 补齐 `0.5.dp` 暖陶土釉面方向性微高光（顶亮 `#FFF6EC @ 0.46f` → 底暗 `#7A2E1A @ 0.24f`）与克制暖棕接触底影。
+ */
+internal object HomeCameraHandleGlazeSpec {
+    const val WIDTH_DP: Float = 28f
+    const val HEIGHT_DP: Float = 3.5f
+    const val CORNER_RADIUS_DP: Float = 1.75f
+    const val BASE_TERRACOTTA_ARGB: Long = 0xFFC84336L
+    const val BASE_TERRACOTTA_ALPHA: Float = 0.66f
+    const val GLAZE_BORDER_WIDTH_DP: Float = 0.5f
+    const val GLAZE_TOP_HIGHLIGHT_ARGB: Long = 0xFFFFF6ECL
+    const val GLAZE_TOP_HIGHLIGHT_ALPHA: Float = 0.46f
+    const val GLAZE_BOTTOM_SHADOW_ARGB: Long = 0xFF7A2E1AL
+    const val GLAZE_BOTTOM_SHADOW_ALPHA: Float = 0.24f
+    const val SHADOW_ELEVATION_DP: Float = 3f
+    const val SHADOW_AMBIENT_ARGB: Long = 0xFF4A2A1AL
+    const val SHADOW_AMBIENT_ALPHA: Float = 0.22f
+    const val SHADOW_SPOT_ARGB: Long = 0xFF3A1D11L
+    const val SHADOW_SPOT_ALPHA: Float = 0.28f
+}
+
+/**
  * 首页与详情页 1:1 共享的编辑衬线抬头组件（像素级复刻 `docs/书架.mp4` 左对齐层次与比例，跨页零跳动）。
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -1537,40 +1586,64 @@ fun MuseumGalleryScreen(
             }
         }
 
-        // 4.5. 有照片入架后的一次性「翻面留声」极简杂志感微提示（约 3.5s 后经 graphicsLayer 透明度轻柔收起）
+        // 4.5. 有照片入架后的一次性「翻面留声」拉丝铭牌微提示（复用同源 pbr_badge_brushed_plaque 与 0.5.dp 方向性微倒角，约 3.5s 后经 graphicsLayer 透明度轻柔收起）
         if (shouldShowFlipBackGuide) {
-            val flipGuideShape = RoundedCornerShape(12.dp)
+            val guideSpec = HomeGuidePlaqueMaterialSpec
+            val flipGuideShape = RoundedCornerShape(guideSpec.CORNER_RADIUS_DP.dp)
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBarBottomDp + 46.dp, start = 24.dp, end = 24.dp)
-                    .graphicsLayer {
-                        alpha = flipGuideAlphaAnim.value
-                    }
+                    .graphicsLayer { alpha = flipGuideAlphaAnim.value }
                     .shadow(
-                        elevation = 4.dp,
+                        elevation = guideSpec.SHADOW_ELEVATION_DP.dp,
                         shape = flipGuideShape,
                         ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.16f),
-                        spotColor = Color(0xFF3E2D1D).copy(alpha = 0.16f),
+                        spotColor = Color(guideSpec.SHADOW_SPOT_ARGB).copy(alpha = guideSpec.SHADOW_SPOT_ALPHA),
                     )
                     .clip(flipGuideShape)
                     .background(Color(0xFFF4ECE0).copy(alpha = 0.72f))
                     .border(0.75.dp, Color(0xFFD6C7B2), flipGuideShape)
                     .border(0.5.dp, Color(0xFFFFFDF9).copy(alpha = 0.50f), flipGuideShape)
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .border(
+                        width = guideSpec.BEVEL_BORDER_WIDTH_DP.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color(guideSpec.BEVEL_TOP_HIGHLIGHT_ARGB).copy(alpha = guideSpec.BEVEL_TOP_HIGHLIGHT_ALPHA),
+                                Color(guideSpec.BEVEL_BOTTOM_SHADOW_ARGB).copy(alpha = guideSpec.BEVEL_BOTTOM_SHADOW_ALPHA),
+                            ),
+                        ),
+                        shape = flipGuideShape,
+                    )
                     .zIndex(16f),
             ) {
+                // 复用与顶栏状态铭牌同源的拉丝金属/硫酸纸铭牌底纹（克制透明度叠加，上下材质呼应且不抢 3D 书架主体焦点）
+                Image(
+                    painter = painterResource(id = R.drawable.pbr_badge_brushed_plaque),
+                    contentDescription = null,
+                    contentScale = ContentScale.FillBounds,
+                    alpha = guideSpec.PBR_TEXTURE_ALPHA,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer {
+                            scaleX = guideSpec.PBR_BLEED_SCALE_X
+                            scaleY = guideSpec.PBR_BLEED_SCALE_Y
+                        },
+                )
                 Text(
                     text = "轻点明信片，翻到背面写信留声",
-                    color = Color(0xFF4A3A2C).copy(alpha = 0.84f),
+                    color = Color(guideSpec.TEXT_INK_ARGB).copy(alpha = guideSpec.TEXT_INK_ALPHA),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Normal,
                     letterSpacing = 0.4.sp,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                 )
             }
         }
 
-        // 5. 底部居中极克制暖陶土红上滑相机指示微胶囊（视觉 28dp x 3.5dp，包裹于 56dp x 32dp 透明易触热区）
+        // 5. 底部居中暖陶土红上滑相机拉环微条（视觉 28dp x 3.5dp + 0.5dp 釉面微高光与暖棕接触底影，包裹于 56dp x 32dp 透明易触热区）
+        val cameraHandleShape = RoundedCornerShape(HomeCameraHandleGlazeSpec.CORNER_RADIUS_DP.dp)
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -1594,10 +1667,33 @@ fun MuseumGalleryScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .width(28.dp)
-                    .height(3.5.dp)
-                    .clip(RoundedCornerShape(1.75.dp))
-                    .background(Color(0xFFC84336).copy(alpha = 0.55f)),
+                    .width(HomeCameraHandleGlazeSpec.WIDTH_DP.dp)
+                    .height(HomeCameraHandleGlazeSpec.HEIGHT_DP.dp)
+                    .shadow(
+                        elevation = HomeCameraHandleGlazeSpec.SHADOW_ELEVATION_DP.dp,
+                        shape = cameraHandleShape,
+                        ambientColor = Color(HomeCameraHandleGlazeSpec.SHADOW_AMBIENT_ARGB)
+                            .copy(alpha = HomeCameraHandleGlazeSpec.SHADOW_AMBIENT_ALPHA),
+                        spotColor = Color(HomeCameraHandleGlazeSpec.SHADOW_SPOT_ARGB)
+                            .copy(alpha = HomeCameraHandleGlazeSpec.SHADOW_SPOT_ALPHA),
+                    )
+                    .clip(cameraHandleShape)
+                    .background(
+                        Color(HomeCameraHandleGlazeSpec.BASE_TERRACOTTA_ARGB)
+                            .copy(alpha = HomeCameraHandleGlazeSpec.BASE_TERRACOTTA_ALPHA),
+                    )
+                    .border(
+                        width = HomeCameraHandleGlazeSpec.GLAZE_BORDER_WIDTH_DP.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color(HomeCameraHandleGlazeSpec.GLAZE_TOP_HIGHLIGHT_ARGB)
+                                    .copy(alpha = HomeCameraHandleGlazeSpec.GLAZE_TOP_HIGHLIGHT_ALPHA),
+                                Color(HomeCameraHandleGlazeSpec.GLAZE_BOTTOM_SHADOW_ARGB)
+                                    .copy(alpha = HomeCameraHandleGlazeSpec.GLAZE_BOTTOM_SHADOW_ALPHA),
+                            ),
+                        ),
+                        shape = cameraHandleShape,
+                    ),
             )
         }
 
