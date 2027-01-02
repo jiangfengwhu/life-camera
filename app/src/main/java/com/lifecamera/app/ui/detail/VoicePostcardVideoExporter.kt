@@ -29,7 +29,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
-import java.util.UUID
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -330,6 +333,114 @@ object VoicePostcardVideoSpec {
 }
 
 /**
+ * 留声短片系统相册发现与归档命名纯 Kotlin 契约（零 Android 依赖，100% JVM 可单测）：
+ * - 相册“最近项目”置顶：`DATE_TAKEN` 强制采用当前导出落盘时刻 `exportNowMillis`（防御 `<= 0L` 回退），
+ *   并与 `DATE_ADDED` / `DATE_MODIFIED`（`dateTakenMillis / 1000L`）严格一致，确保给旧照片录留声导出短片后在小红书 / 抖音 / 微信选片页 100% 稳居第 1 位；
+ * - 可读标题：`像诉留声 · yyyy.MM.dd · 地点`（无地点时 `像诉留声 · yyyy.MM.dd`，非法 / 负数 / `<= 0L` 时间戳回退 `像诉留声`，绝不出现 `1970.01.01` 或 `null`）；
+ * - 出版级 ASCII 安全归档文件名：`XiangSu_Voice_<yyyyMMdd>_<shortId>_<suffix>.mp4`（无效拍摄日期回退 `XiangSu_Voice_<shortId>_<suffix>.mp4`），100% 仅含 `[A-Za-z0-9_.-]`。
+ */
+internal object VoicePostcardPublishSpec {
+
+    const val DEFAULT_GALLERY_TITLE: String = "像诉留声"
+    const val FILE_NAME_PREFIX: String = "XiangSu_Voice"
+    const val FILE_NAME_EXTENSION: String = ".mp4"
+    const val MAX_TITLE_LOCATION_LENGTH: Int = 24
+
+    /** 9999-12-31T23:59:59.999Z，避免非法超大时间戳产出 5 位年份。 */
+    private const val MAX_VALID_TIMESTAMP_MILLIS: Long = 253_402_300_799_999L
+    private val PATH_ILLEGAL_CHARS = setOf('/', '\\', ':', '*', '?', '\u0022', '<', '>', '|')
+
+    /**
+     * 解析写入 `MediaStore.Video.Media.DATE_TAKEN` 的导出时刻（毫秒）：
+     * 强制采用当前导出落盘时刻 [exportNowMillis] 而非原照片拍摄时间，防御 `<= 0L` 时回退当前系统时刻。
+     */
+    fun resolveGalleryDateTakenMillis(exportNowMillis: Long): Long {
+        return if (exportNowMillis > 0L) {
+            exportNowMillis
+        } else {
+            System.currentTimeMillis().coerceAtLeast(1L)
+        }
+    }
+
+    /**
+     * 生成写入 `MediaStore.Video.Media.TITLE` 的可读标题：
+     * - 有效拍摄日期 + 地点：`像诉留声 · yyyy.MM.dd · 地点`
+     * - 有效拍摄日期 + 无地点：`像诉留声 · yyyy.MM.dd`
+     * - 非法 / 负数 / `<= 0L` 时间戳：`像诉留声`（绝不出现 `1970.01.01` 或 `null`）
+     */
+    fun formatGalleryDisplayTitle(
+        capturedAtMillis: Long,
+        location: String?,
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): String {
+        if (!isValidCapturedTimestamp(capturedAtMillis)) {
+            return DEFAULT_GALLERY_TITLE
+        }
+        val dateStr = formatDate(capturedAtMillis, "yyyy.MM.dd", timeZone)
+        val safeLocation = sanitizeTitleLocation(location)
+        return if (safeLocation.isEmpty()) {
+            "$DEFAULT_GALLERY_TITLE · $dateStr"
+        } else {
+            "$DEFAULT_GALLERY_TITLE · $dateStr · $safeLocation"
+        }
+    }
+
+    /**
+     * 生成出版级全 ASCII 安全归档文件名（100% 仅含 `[A-Za-z0-9_.-]`）：
+     * - 有效拍摄日期：`XiangSu_Voice_<yyyyMMdd>_<shortId>_<suffix>.mp4`
+     * - 无效拍摄日期：`XiangSu_Voice_<shortId>_<suffix>.mp4`
+     */
+    fun formatExportFileName(
+        recordId: String,
+        capturedAtMillis: Long,
+        exportNowMillis: Long,
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): String {
+        val safeShortId = PhotoExportContract.sanitizeShortId(recordId)
+        val safeSuffix = resolveGalleryDateTakenMillis(exportNowMillis).toString()
+        return if (isValidCapturedTimestamp(capturedAtMillis)) {
+            val dateStamp = formatDate(capturedAtMillis, "yyyyMMdd", timeZone)
+            "${FILE_NAME_PREFIX}_${dateStamp}_${safeShortId}_${safeSuffix}${FILE_NAME_EXTENSION}"
+        } else {
+            "${FILE_NAME_PREFIX}_${safeShortId}_${safeSuffix}${FILE_NAME_EXTENSION}"
+        }
+    }
+
+    private fun isValidCapturedTimestamp(timestampMillis: Long): Boolean {
+        return timestampMillis in 1L..MAX_VALID_TIMESTAMP_MILLIS
+    }
+
+    private fun formatDate(timestampMillis: Long, pattern: String, timeZone: TimeZone): String {
+        val formatter = SimpleDateFormat(pattern, Locale.US).apply {
+            this.timeZone = timeZone
+        }
+        return formatter.format(Date(timestampMillis))
+    }
+
+    private fun sanitizeTitleLocation(rawLocation: String?): String {
+        if (rawLocation.isNullOrBlank()) return ""
+        val cleaned = buildString(rawLocation.length) {
+            var lastWasSpace = false
+            for (ch in rawLocation) {
+                val isControlOrIllegal = ch.isISOControl() || ch < ' ' || ch in PATH_ILLEGAL_CHARS
+                if (isControlOrIllegal || ch.isWhitespace()) {
+                    if (isNotEmpty() && !lastWasSpace) {
+                        append(' ')
+                        lastWasSpace = true
+                    }
+                } else {
+                    append(ch)
+                    lastWasSpace = false
+                }
+            }
+        }.trim()
+        if (cleaned.isEmpty()) return ""
+        if (cleaned.length <= MAX_TITLE_LOCATION_LENGTH) return cleaned
+        return cleaned.take(MAX_TITLE_LOCATION_LENGTH - 1).trimEnd() + "…"
+    }
+}
+
+/**
  * 纯 Android 原生有声明信片「留声短片」MP4 导出器：
  * - 视频轨：使用 `MediaCodec`（`video/avc` Surface 输入，`720×960` 3:4 竖屏，`24fps`，`4 Mbps`），
  *   预渲染 1 张可复用 3:4 晒图底图，单帧仅重绘底部旋转双卷轴 PBR 磁带条、暖琥珀呼吸灯与递增 `tnum` 时间读数；
@@ -391,8 +502,12 @@ object VoicePostcardVideoExporter {
 
         val cacheDir = sharedVideosCacheDir(appCtx)
         pruneStaleVideoCache(cacheDir, maxKeep = VoicePostcardVideoSpec.MAX_CACHED_VIDEOS)
-        val safeShortId = PhotoExportContract.sanitizeShortId(recordId)
-        val fileName = "XiangSu_Voice_${safeShortId}_${UUID.randomUUID().toString().take(8)}.mp4"
+        val cacheExportNowMillis = System.currentTimeMillis()
+        val fileName = VoicePostcardPublishSpec.formatExportFileName(
+            recordId = recordId,
+            capturedAtMillis = timestampMillis,
+            exportNowMillis = cacheExportNowMillis,
+        )
         val targetFile = File(cacheDir, fileName)
         val workingTemp = File(cacheDir, "$fileName.tmp")
 
@@ -637,6 +752,7 @@ object VoicePostcardVideoExporter {
                 context = appCtx,
                 videoFile = targetFile,
                 recordId = recordId,
+                location = location,
                 timestampMillis = timestampMillis,
                 durationMs = totalVideoDurationMs,
             )
@@ -768,22 +884,33 @@ object VoicePostcardVideoExporter {
         context: Context,
         videoFile: File,
         recordId: String,
+        location: String?,
         timestampMillis: Long,
         durationMs: Long,
     ): Uri? {
         val resolver = context.contentResolver
-        val safeShortId = PhotoExportContract.sanitizeShortId(recordId)
-        val displayName = "XiangSu_Voice_${safeShortId}_${System.currentTimeMillis()}.mp4"
-        val nowSeconds = System.currentTimeMillis() / 1000L
+        val exportNowMillis = System.currentTimeMillis()
+        val dateTakenMillis = VoicePostcardPublishSpec.resolveGalleryDateTakenMillis(exportNowMillis)
+        val nowSeconds = dateTakenMillis / 1000L
+        val displayName = VoicePostcardPublishSpec.formatExportFileName(
+            recordId = recordId,
+            capturedAtMillis = timestampMillis,
+            exportNowMillis = dateTakenMillis,
+        )
+        val displayTitle = VoicePostcardPublishSpec.formatGalleryDisplayTitle(
+            capturedAtMillis = timestampMillis,
+            location = location,
+        )
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Video.Media.TITLE, displayTitle)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
             put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/像诉")
+            put(MediaStore.Video.Media.WIDTH, VoicePostcardVideoSpec.VIDEO_WIDTH_PX)
+            put(MediaStore.Video.Media.HEIGHT, VoicePostcardVideoSpec.VIDEO_HEIGHT_PX)
             put(MediaStore.Video.Media.DATE_ADDED, nowSeconds)
             put(MediaStore.Video.Media.DATE_MODIFIED, nowSeconds)
-            if (timestampMillis > 0L) {
-                put(MediaStore.Video.Media.DATE_TAKEN, timestampMillis)
-            }
+            put(MediaStore.Video.Media.DATE_TAKEN, dateTakenMillis)
             put(MediaStore.Video.Media.DURATION, durationMs)
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
