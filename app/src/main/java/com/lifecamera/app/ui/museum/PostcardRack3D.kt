@@ -501,6 +501,7 @@ fun PostcardRack3D(
     onLongPressVoiceCard: ((MemoryRecord) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit = { _, _ -> },
     enableCenterPoleAndFlangeOpticsOverride: Boolean? = null,
+    enablePaperEdgeAndChromeOpticsOverride: Boolean? = null,
     thermalLevelProvider: (() -> Int)? = null,
     onCompositionObserved: (() -> Unit)? = null,
 ) {
@@ -508,6 +509,7 @@ fun PostcardRack3D(
         SideEffect { onCompositionObserved() }
     }
     val enableCenterPoleAndFlangeOptics = enableCenterPoleAndFlangeOpticsOverride ?: true
+    val enablePaperEdgeAndChromeOptics = enablePaperEdgeAndChromeOpticsOverride ?: true
     val context = LocalContext.current
     val internalThermalObserver = remember(context, thermalLevelProvider) {
         if (thermalLevelProvider == null) SystemThermalObserver(context) else null
@@ -594,6 +596,19 @@ fun PostcardRack3D(
                         val backWirePoses = PostcardRackContract.computeSortedSideRenderPoses(effectiveYawDeg)
                             .filter { it.isBackFacing }
                         val cx = size.width * 0.5f
+                        if (enablePaperEdgeAndChromeOptics) {
+                            drawRackSunlitWallCastShadow(
+                                centerX = cx,
+                                centerY = stageCenterY,
+                                halfPrismPx = halfPrismPx,
+                                visibleThreeTierHeightPx = visibleThreeTierHeightPx,
+                                yTopLocal = yTopLocal,
+                                yBaseLocal = yBaseLocal,
+                                frontNormScale = frontNormScale,
+                                yawDegrees = effectiveYawDeg,
+                                thermalBudget = thermalBudget,
+                            )
+                        }
                         drawRackWireBaseHalf(
                             isFrontHalf = false,
                             halfPrismPx = halfPrismPx,
@@ -605,6 +620,8 @@ fun PostcardRack3D(
                             frontNormScale = frontNormScale,
                             strokePx = strokeBase,
                             enableDynamicChromeSpecularSweep = thermalBudget.enableDynamicChromeSpecularSweep,
+                            thermalBudget = thermalBudget,
+                            enableDualFrequencyChromeOptics = enablePaperEdgeAndChromeOptics,
                         )
                         drawRackCornerRodsHalf(
                             isFrontHalf = false,
@@ -643,6 +660,8 @@ fun PostcardRack3D(
                                 enableDynamicChromeSpecularSweep = thermalBudget.enableDynamicChromeSpecularSweep,
                                 enableFrontRetainSoftSpreadShadow = thermalBudget.enableFrontRetainSoftSpreadShadow,
                                 enableBasketWeldGlints = thermalBudget.enableBasketWeldGlints,
+                                thermalBudget = thermalBudget,
+                                enableDualFrequencyChromeOptics = enablePaperEdgeAndChromeOptics,
                             )
                         }
                     }
@@ -684,6 +703,7 @@ fun PostcardRack3D(
                     onInteractiveSlotBoundsProviderChanged = onInteractiveSlotBoundsProviderChanged,
                     onLongPressVoiceCard = onLongPressVoiceCard,
                     onSelectPostcard = onSelectPostcard,
+                    enablePaperEdgeAndChromeOptics = enablePaperEdgeAndChromeOptics,
                     thermalBudgetProvider = effectiveThermalBudgetProvider,
                     onCompositionObserved = onCompositionObserved,
                 )
@@ -761,6 +781,8 @@ fun PostcardRack3D(
                             frontNormScale = frontNormScale,
                             strokePx = strokeBase,
                             enableDynamicChromeSpecularSweep = thermalBudget.enableDynamicChromeSpecularSweep,
+                            thermalBudget = thermalBudget,
+                            enableDualFrequencyChromeOptics = enablePaperEdgeAndChromeOptics,
                         )
                         drawRackCornerRodsHalf(
                             isFrontHalf = true,
@@ -799,6 +821,8 @@ fun PostcardRack3D(
                                 enableDynamicChromeSpecularSweep = thermalBudget.enableDynamicChromeSpecularSweep,
                                 enableFrontRetainSoftSpreadShadow = thermalBudget.enableFrontRetainSoftSpreadShadow,
                                 enableBasketWeldGlints = thermalBudget.enableBasketWeldGlints,
+                                thermalBudget = thermalBudget,
+                                enableDualFrequencyChromeOptics = enablePaperEdgeAndChromeOptics,
                             )
                         }
                     }
@@ -846,11 +870,143 @@ fun PostcardRack3D(
                                 enableDynamicChromeSpecularSweep = thermalBudget.enableDynamicChromeSpecularSweep,
                                 enableFrontRetainSoftSpreadShadow = thermalBudget.enableFrontRetainSoftSpreadShadow,
                                 enableBasketWeldGlints = thermalBudget.enableBasketWeldGlints,
+                                thermalBudget = thermalBudget,
+                                enableDualFrequencyChromeOptics = enablePaperEdgeAndChromeOptics,
                             )
                         }
                     }
                 },
         )
+    }
+}
+
+/**
+ * 绘制书架中轴、托篮主体与方形底座投射到暖阳背景墙的柔和漫反射方向软影（顺左上 38° 午后斜阳朝右下方极克制投射）：
+ * - 100% 置于 `Z_INDEX_BACK_WIRES` 的 `drawWithCache / onDrawBehind` 阶段绘制，零额外重组、零 Compose 绘制画布；
+ * - 严格受 R117 [RackThermalRenderBudget] 门控：`FULL` 三段柔和落影，`MODERATE_TRIMMED` 衰减单层，`SEVERE_GUARD` 完全跳过。
+ */
+private fun DrawScope.drawRackSunlitWallCastShadow(
+    centerX: Float,
+    centerY: Float,
+    halfPrismPx: Float,
+    visibleThreeTierHeightPx: Float,
+    yTopLocal: Float,
+    yBaseLocal: Float,
+    frontNormScale: Float,
+    yawDegrees: Float,
+    thermalBudget: RackThermalRenderBudget,
+) {
+    val spec = RackPaperEdgeAndChromeOpticsSpec.computeWallCastShadowSpec(
+        yawDegrees = yawDegrees,
+        thermalBudget = thermalBudget,
+    )
+    if (!spec.enabled) return
+
+    val shadowColor = Color(RackPaperEdgeAndChromeOpticsSpec.WALL_CAST_SHADOW_COLOR_ARGB)
+    val offsetXPx = spec.offsetXDp.dp.toPx()
+    val offsetYPx = spec.offsetYDp.dp.toPx()
+
+    // 1. 中心主轴投射在暖阳墙面的竖向柔和漫反射软影
+    if (spec.poleShadowAlpha > 0.002f) {
+        val poleHalfW = (halfPrismPx * 0.22f).coerceAtLeast(14.dp.toPx())
+        val poleShadowCx = centerX + offsetXPx * 0.85f
+        val poleTopY = (centerY + yTopLocal * frontNormScale + offsetYPx * 0.45f).coerceAtLeast(0f)
+        val poleBottomY = (centerY + yBaseLocal * frontNormScale + offsetYPx * 0.85f).coerceAtMost(size.height)
+        if (poleBottomY > poleTopY) {
+            val poleBrush = Brush.horizontalGradient(
+                0.0f to Color.Transparent,
+                0.35f to shadowColor.copy(alpha = spec.poleShadowAlpha * 0.65f),
+                0.5f to shadowColor.copy(alpha = spec.poleShadowAlpha),
+                0.65f to shadowColor.copy(alpha = spec.poleShadowAlpha * 0.65f),
+                1.0f to Color.Transparent,
+                startX = poleShadowCx - poleHalfW,
+                endX = poleShadowCx + poleHalfW,
+            )
+            drawRect(
+                brush = poleBrush,
+                topLeft = Offset(poleShadowCx - poleHalfW, poleTopY),
+                size = Size(poleHalfW * 2f, poleBottomY - poleTopY),
+            )
+        }
+    }
+
+    // 2. 书架三层托篮与明信片体投射在暖阳墙面的柔和漫反射洗影（FULL 态开启双层柔边，MODERATE 态单层收敛）
+    if (spec.rackBodyWashAlpha > 0.002f) {
+        val washCenter = Offset(centerX + offsetXPx, centerY + offsetYPx)
+        val washRadiusX = (halfPrismPx * 1.38f).coerceAtLeast(48f)
+        val washRadiusY = (visibleThreeTierHeightPx * 0.60f).coerceAtLeast(64f)
+        val washScaleY = (washRadiusY / washRadiusX).coerceIn(0.6f, 2.6f)
+        val bodyBrush = Brush.radialGradient(
+            0.0f to shadowColor.copy(alpha = spec.rackBodyWashAlpha),
+            0.55f to shadowColor.copy(alpha = spec.rackBodyWashAlpha * 0.48f),
+            1.0f to Color.Transparent,
+            center = washCenter,
+            radius = washRadiusX,
+        )
+        withTransform({
+            scale(
+                scaleX = 1f,
+                scaleY = washScaleY,
+                pivot = washCenter,
+            )
+        }) {
+            drawCircle(
+                brush = bodyBrush,
+                radius = washRadiusX,
+                center = washCenter,
+            )
+        }
+        if (spec.enableLayeredSoftWash) {
+            val outerRadiusX = washRadiusX * 1.24f
+            val outerBrush = Brush.radialGradient(
+                0.0f to shadowColor.copy(alpha = spec.rackBodyWashAlpha * 0.42f),
+                0.62f to shadowColor.copy(alpha = spec.rackBodyWashAlpha * 0.18f),
+                1.0f to Color.Transparent,
+                center = Offset(washCenter.x + 4.dp.toPx(), washCenter.y + 3.dp.toPx()),
+                radius = outerRadiusX,
+            )
+            withTransform({
+                scale(
+                    scaleX = 1f,
+                    scaleY = washScaleY,
+                    pivot = washCenter,
+                )
+            }) {
+                drawCircle(
+                    brush = outerBrush,
+                    radius = outerRadiusX,
+                    center = Offset(washCenter.x + 4.dp.toPx(), washCenter.y + 3.dp.toPx()),
+                )
+            }
+        }
+    }
+
+    // 3. 方形线框底座接地落墙椭圆柔影
+    if (spec.baseGroundShadowAlpha > 0.002f) {
+        val baseY = centerY + yBaseLocal * frontNormScale + offsetYPx * 0.55f
+        val baseCenter = Offset(centerX + offsetXPx * 0.72f, baseY)
+        val baseRadiusX = (halfPrismPx * 1.22f).coerceAtLeast(36f)
+        val baseScaleY = 0.24f
+        val baseBrush = Brush.radialGradient(
+            0.0f to shadowColor.copy(alpha = spec.baseGroundShadowAlpha),
+            0.58f to shadowColor.copy(alpha = spec.baseGroundShadowAlpha * 0.44f),
+            1.0f to Color.Transparent,
+            center = baseCenter,
+            radius = baseRadiusX,
+        )
+        withTransform({
+            scale(
+                scaleX = 1f,
+                scaleY = baseScaleY,
+                pivot = baseCenter,
+            )
+        }) {
+            drawCircle(
+                brush = baseBrush,
+                radius = baseRadiusX,
+                center = baseCenter,
+            )
+        }
     }
 }
 
@@ -865,6 +1021,8 @@ private fun DrawScope.drawChromeWireSegment(
     depthAlpha: Float,
     yawDegrees: Float,
     enableDynamicChromeSpecularSweep: Boolean = true,
+    thermalBudget: RackThermalRenderBudget = RackThermalPerformanceContract.FULL_BUDGET,
+    enableDualFrequencyChromeOptics: Boolean = true,
 ) {
     val dx = end.x - start.x
     val dy = end.y - start.y
@@ -960,6 +1118,54 @@ private fun DrawScope.drawChromeWireSegment(
         strokeWidth = (strokePx * 0.36f).coerceAtLeast(0.75f),
         cap = StrokeCap.Round,
     )
+    if (enableDualFrequencyChromeOptics) {
+        val dualFreq = RackPaperEdgeAndChromeOpticsSpec.computeChromeDualFrequencyHighlight(
+            lightDot = lightDot,
+            depthAlpha = a,
+            thermalBudget = thermalBudget,
+        )
+        // 背侧暖金环境反光（承接暖阳墙与奶油白纸面次级漫反射，受 R117 热预算门控）
+        if (dualFreq.enableWarmAmbientBounce) {
+            val warmShift = strokePx * dualFreq.warmAmbientShiftScale
+            val warmStart = Offset(start.x - nx * warmShift, start.y - ny * warmShift)
+            val warmEnd = Offset(end.x - nx * warmShift, end.y - ny * warmShift)
+            val warmColor = Color(RackPaperEdgeAndChromeOpticsSpec.CHROME_WARM_AMBIENT_COLOR_ARGB)
+            val warmBrush = Brush.linearGradient(
+                0.0f to warmColor.copy(alpha = dualFreq.warmAmbientAlpha * 0.45f),
+                highlightCenter to warmColor.copy(alpha = dualFreq.warmAmbientAlpha),
+                1.0f to warmColor.copy(alpha = dualFreq.warmAmbientAlpha * 0.45f),
+                start = warmStart,
+                end = warmEnd,
+            )
+            drawLine(
+                brush = warmBrush,
+                start = warmStart,
+                end = warmEnd,
+                strokeWidth = (strokePx * dualFreq.warmAmbientWidthScale).coerceAtLeast(0.7f),
+                cap = StrokeCap.Round,
+            )
+        }
+        // 核心锐白掠射丝光（高光中心峰锐利过渡）
+        val sharpColor = Color(RackPaperEdgeAndChromeOpticsSpec.CHROME_SHARP_CORE_COLOR_ARGB)
+        val sharpLow = (highlightCenter - 0.18f).coerceIn(0.02f, 0.78f)
+        val sharpHigh = (highlightCenter + 0.18f).coerceIn(sharpLow + 0.06f, 0.98f)
+        val sharpBrush = Brush.linearGradient(
+            0.0f to Color.Transparent,
+            sharpLow to sharpColor.copy(alpha = dualFreq.sharpCoreAlpha * 0.28f),
+            highlightCenter to sharpColor.copy(alpha = dualFreq.sharpCoreAlpha),
+            sharpHigh to sharpColor.copy(alpha = dualFreq.sharpCoreAlpha * 0.28f),
+            1.0f to Color.Transparent,
+            start = highlightStart,
+            end = highlightEnd,
+        )
+        drawLine(
+            brush = sharpBrush,
+            start = highlightStart,
+            end = highlightEnd,
+            strokeWidth = (strokePx * dualFreq.sharpCoreWidthScale).coerceAtLeast(0.6f),
+            cap = StrokeCap.Round,
+        )
+    }
 }
 
 /**
@@ -976,6 +1182,8 @@ private fun DrawScope.drawRackWireBaseHalf(
     frontNormScale: Float,
     strokePx: Float,
     enableDynamicChromeSpecularSweep: Boolean = true,
+    thermalBudget: RackThermalRenderBudget = RackThermalPerformanceContract.FULL_BUDGET,
+    enableDualFrequencyChromeOptics: Boolean = true,
 ) {
     fun proj(x: Float, y: Float, z: Float): RackProjectedPoint =
         PostcardRackContract.projectRackPoint(
@@ -1022,6 +1230,8 @@ private fun DrawScope.drawRackWireBaseHalf(
                 depthAlpha = depthAlpha,
                 yawDegrees = yawDegrees,
                 enableDynamicChromeSpecularSweep = enableDynamicChromeSpecularSweep,
+                thermalBudget = thermalBudget,
+                enableDualFrequencyChromeOptics = enableDualFrequencyChromeOptics,
             )
         }
     }
@@ -1189,6 +1399,8 @@ private fun DrawScope.drawFaceWireBaskets(
     enableDynamicChromeSpecularSweep: Boolean = true,
     enableFrontRetainSoftSpreadShadow: Boolean = true,
     enableBasketWeldGlints: Boolean = true,
+    thermalBudget: RackThermalRenderBudget = RackThermalPerformanceContract.FULL_BUDGET,
+    enableDualFrequencyChromeOptics: Boolean = true,
 ) {
     fun projFace(u: Float, y: Float, w: Float): RackProjectedPoint =
         PostcardRackContract.projectRackPoint(
@@ -1315,6 +1527,8 @@ private fun DrawScope.drawFaceWireBaskets(
                 depthAlpha = tierAlpha,
                 yawDegrees = yawDegrees,
                 enableDynamicChromeSpecularSweep = enableDynamicChromeSpecularSweep,
+                thermalBudget = thermalBudget,
+                enableDualFrequencyChromeOptics = enableDualFrequencyChromeOptics,
             )
         }
 
@@ -1337,6 +1551,28 @@ private fun DrawScope.drawFaceWireBaskets(
                 )
                 if (glintAlpha > 0.02f) {
                     val center = Offset(joint.x - 0.35f, joint.y - 0.35f)
+                    if (enableDualFrequencyChromeOptics) {
+                        val warmRimAlpha = RackPaperEdgeAndChromeOpticsSpec.computeCornerWeldWarmGoldRimAlpha(
+                            glintAlpha = glintAlpha,
+                            thermalBudget = thermalBudget,
+                        )
+                        if (warmRimAlpha > 0.01f) {
+                            val warmCenter = Offset(joint.x + 0.35f, joint.y + 0.35f)
+                            val warmRadius = radius * 1.45f
+                            val warmColor = Color(RackPaperEdgeAndChromeOpticsSpec.CHROME_WARM_AMBIENT_COLOR_ARGB)
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    0.0f to warmColor.copy(alpha = warmRimAlpha),
+                                    0.55f to warmColor.copy(alpha = warmRimAlpha * 0.42f),
+                                    1.0f to Color.Transparent,
+                                    center = warmCenter,
+                                    radius = warmRadius,
+                                ),
+                                radius = warmRadius,
+                                center = warmCenter,
+                            )
+                        }
+                    }
                     val glintBrush = Brush.radialGradient(
                         0.0f to PostcardRack3DMetrics.CHROME_WELD_PEARL_HIGHLIGHT.copy(alpha = glintAlpha),
                         0.48f to PostcardRack3DMetrics.CHROME_WIRE_HIGHLIGHT.copy(alpha = glintAlpha * 0.58f),
@@ -1391,6 +1627,7 @@ private fun RackFacePrismLayer(
     onInteractiveSlotBoundsProviderChanged: ((String, (() -> Rect?)?) -> Unit)? = null,
     onLongPressVoiceCard: ((MemoryRecord) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit,
+    enablePaperEdgeAndChromeOptics: Boolean = true,
     thermalBudgetProvider: () -> RackThermalRenderBudget = { RackThermalPerformanceContract.FULL_BUDGET },
     onCompositionObserved: (() -> Unit)? = null,
 ) {
@@ -1589,6 +1826,7 @@ private fun RackFacePrismLayer(
                             tactile = tactile,
                             playingVoiceRecordId = playingVoiceRecordId,
                             reduceMotion = reduceMotion,
+                            enablePaperEdgeAndChromeOptics = enablePaperEdgeAndChromeOptics,
                             thermalBudgetProvider = thermalBudgetProvider,
                             onPulledOutSlotRectMeasured = onPulledOutSlotRectMeasured,
                             onInteractiveSlotBoundsProviderChanged = onInteractiveSlotBoundsProviderChanged,
@@ -1629,6 +1867,7 @@ private fun RackPostcardSlot(
     tactile: TactileEngine? = null,
     playingVoiceRecordId: String? = null,
     reduceMotion: Boolean = false,
+    enablePaperEdgeAndChromeOptics: Boolean = true,
     thermalBudgetProvider: () -> RackThermalRenderBudget = { RackThermalPerformanceContract.FULL_BUDGET },
     onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
     onInteractiveSlotBoundsProviderChanged: ((String, (() -> Rect?)?) -> Unit)? = null,
@@ -1975,21 +2214,55 @@ private fun RackPostcardSlot(
                         .background(Color(0xFFE6DAC7))
                         .drawWithCache {
                             val ridgePx = 0.8.dp.toPx()
+                            val seamPx = 0.55.dp.toPx()
                             val backRidgeColor = Color(0xFFA9957B).copy(alpha = 0.70f)
                             val midToneColor = Color(0xFFD4C4AE).copy(alpha = 0.45f)
+                            val boostedBackRidgeBase = Color(RackPaperEdgeAndChromeOpticsSpec.TOP_BACK_RIDGE_COLOR_ARGB)
+                            val boostedMidToneBase = Color(RackPaperEdgeAndChromeOpticsSpec.TOP_MID_TONE_COLOR_ARGB)
+                            val microShadowBase = Color(RackPaperEdgeAndChromeOpticsSpec.PAPER_EDGE_MICRO_SHADOW_COLOR_ARGB)
                             onDrawBehind {
-                                // 后棱清晰暗暖边（#A9957B @ 0.70f）
-                                drawRect(
-                                    color = backRidgeColor,
-                                    topLeft = Offset.Zero,
-                                    size = Size(size.width, ridgePx),
-                                )
-                                // 切面纤维微压暗带
-                                drawRect(
-                                    color = midToneColor,
-                                    topLeft = Offset(0f, ridgePx),
-                                    size = Size(size.width, (topBevelDepthPx - ridgePx).coerceAtLeast(0.5f)),
-                                )
+                                if (enablePaperEdgeAndChromeOptics) {
+                                    val yawDeg = relativeYawDegreesProvider()
+                                    val ridgeAlpha = RackPaperEdgeAndChromeOpticsSpec.computePaperEdgeTopBackRidgeAlpha(yawDeg)
+                                    val midAlpha = RackPaperEdgeAndChromeOpticsSpec.computePaperEdgeTopMidToneAlpha(yawDeg)
+                                    val microAlpha = RackPaperEdgeAndChromeOpticsSpec.computePaperEdgeMicroContactShadowAlpha(
+                                        yawDeg = yawDeg,
+                                        thermalBudget = thermalBudgetProvider(),
+                                    )
+                                    // 后棱暖褐卡纸棱线（0°..18° 柔和加强，白底明信片清晰可辨）
+                                    drawRect(
+                                        color = boostedBackRidgeBase.copy(alpha = ridgeAlpha),
+                                        topLeft = Offset.Zero,
+                                        size = Size(size.width, ridgePx),
+                                    )
+                                    // 切面纤维暖牛皮中带
+                                    drawRect(
+                                        color = boostedMidToneBase.copy(alpha = midAlpha),
+                                        topLeft = Offset(0f, ridgePx),
+                                        size = Size(size.width, (topBevelDepthPx - ridgePx).coerceAtLeast(0.5f)),
+                                    )
+                                    // 顶缘切面与象牙白表层前棱间的微接触暗线（受热预算门控）
+                                    if (microAlpha > 0.005f) {
+                                        drawRect(
+                                            color = microShadowBase.copy(alpha = microAlpha * 0.75f),
+                                            topLeft = Offset(0f, (topBevelDepthPx - seamPx).coerceAtLeast(ridgePx)),
+                                            size = Size(size.width, seamPx),
+                                        )
+                                    }
+                                } else {
+                                    // 后棱清晰暗暖边（#A9957B @ 0.70f）
+                                    drawRect(
+                                        color = backRidgeColor,
+                                        topLeft = Offset.Zero,
+                                        size = Size(size.width, ridgePx),
+                                    )
+                                    // 切面纤维微压暗带
+                                    drawRect(
+                                        color = midToneColor,
+                                        topLeft = Offset(0f, ridgePx),
+                                        size = Size(size.width, (topBevelDepthPx - ridgePx).coerceAtLeast(0.5f)),
+                                    )
+                                }
                             }
                         },
                 )
@@ -2030,6 +2303,18 @@ private fun RackPostcardSlot(
                                     )
                                 }) {
                                     this@drawWithContent.drawContent()
+                                    if (enablePaperEdgeAndChromeOptics) {
+                                        val deepenAlpha = RackPaperEdgeAndChromeOpticsSpec.computePaperEdgeKraftCoreDeepenAlpha(
+                                            yawDeg = yawDeg,
+                                            layerFactor = layerFactor,
+                                        )
+                                        if (deepenAlpha > 0.005f) {
+                                            drawRect(
+                                                color = Color(RackPaperEdgeAndChromeOpticsSpec.KRAFT_CORE_DEEPEN_COLOR_ARGB)
+                                                    .copy(alpha = deepenAlpha),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             .clip(cardShape)
@@ -2272,6 +2557,64 @@ private fun RackPostcardSlot(
                             .height(0.8.dp)
                             .background(Color(0xFFFFFFFF).copy(alpha = 0.80f)),
                     )
+
+                    // 白底/小角度（0°..18°）右缘与底缘 350gsm 微接触影与暖褐外棱分割（零重组 drawWithCache / onDrawBehind，受热预算门控）
+                    if (enablePaperEdgeAndChromeOptics) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .drawWithCache {
+                                    val microShadowPx = RackPaperEdgeAndChromeOpticsSpec.PAPER_EDGE_MICRO_SHADOW_WIDTH_DP.dp.toPx()
+                                    val rimPx = RackPaperEdgeAndChromeOpticsSpec.PAPER_EDGE_OUTER_RIM_STROKE_DP.dp.toPx()
+                                    val microShadowColor = Color(RackPaperEdgeAndChromeOpticsSpec.PAPER_EDGE_MICRO_SHADOW_COLOR_ARGB)
+                                    val outerRimColor = Color(RackPaperEdgeAndChromeOpticsSpec.PAPER_EDGE_OUTER_RIM_COLOR_ARGB)
+                                    onDrawBehind {
+                                        val yawDeg = relativeYawDegreesProvider()
+                                        val microAlpha = RackPaperEdgeAndChromeOpticsSpec.computePaperEdgeMicroContactShadowAlpha(
+                                            yawDeg = yawDeg,
+                                            thermalBudget = thermalBudgetProvider(),
+                                        )
+                                        if (microAlpha > 0.005f && size.width > microShadowPx && size.height > microShadowPx) {
+                                            val rightBrush = Brush.horizontalGradient(
+                                                0.0f to Color.Transparent,
+                                                1.0f to microShadowColor.copy(alpha = microAlpha),
+                                                startX = size.width - microShadowPx,
+                                                endX = size.width,
+                                            )
+                                            drawRect(
+                                                brush = rightBrush,
+                                                topLeft = Offset(size.width - microShadowPx, 0f),
+                                                size = Size(microShadowPx, size.height),
+                                            )
+                                            val bottomBrush = Brush.verticalGradient(
+                                                0.0f to Color.Transparent,
+                                                1.0f to microShadowColor.copy(alpha = microAlpha * 0.85f),
+                                                startY = size.height - microShadowPx,
+                                                endY = size.height,
+                                            )
+                                            drawRect(
+                                                brush = bottomBrush,
+                                                topLeft = Offset(0f, size.height - microShadowPx),
+                                                size = Size(size.width, microShadowPx),
+                                            )
+                                        }
+                                        val rimAlpha = RackPaperEdgeAndChromeOpticsSpec.computePaperEdgeOuterRimAlpha(yawDeg)
+                                        if (rimAlpha > 0.005f && size.width > rimPx && size.height > rimPx) {
+                                            drawRect(
+                                                color = outerRimColor.copy(alpha = rimAlpha),
+                                                topLeft = Offset(size.width - rimPx, 0f),
+                                                size = Size(rimPx, size.height),
+                                            )
+                                            drawRect(
+                                                color = outerRimColor.copy(alpha = rimAlpha * 0.90f),
+                                                topLeft = Offset(0f, size.height - rimPx),
+                                                size = Size(size.width, rimPx),
+                                            )
+                                        }
+                                    }
+                                },
+                        )
+                    }
 
                     // 连续兰伯特受光衰减微影（暖褐阴影 #5A4632，零重组绘制，消除 42° 阶跃跳变；SEVERE+ 热保帧关闭）
                     Box(
