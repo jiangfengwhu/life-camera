@@ -13,6 +13,7 @@ import android.graphics.Shader as AndroidShader
 import android.net.Uri
 import android.provider.Settings
 import android.view.OrientationEventListener
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -73,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -107,6 +109,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -242,6 +245,7 @@ private fun PicoModeTabItem(
  *   4. 共享快门 180° 3D 翻转变形（`0.05f -> 0.85f` / `0.15f -> 0.75f`，过 `0.45f` 背面翻出陶瓷白 `+` 键帽并触发卡扣触觉与音效）
  *   5. 双向丝滑收起：全屏专业相机支持顶部微胶囊下拉或底部轻上滑返回半屏 Pico Cam / 主照片墙
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun DualFormCameraHost(
     cameraMode: CameraFormMode,
@@ -278,12 +282,60 @@ fun DualFormCameraHost(
     // Pico Cam 内置两页水平滑动进度：0f = 相机，1f = 相册（收起或进入 Pro 全屏时自动复位至相机页）
     val picoPageAnim = remember { Animatable(0f) }
     var pageFlingJob by remember { mutableStateOf<Job?>(null) }
+    // R115：半屏相机抽屉存活期间只要访问过内嵌相册即保活滚动位置与选中集，关闭抽屉时统一释放
+    var hasOpenedAlbumInSession by remember { mutableStateOf(false) }
+    val latestOnCloseForBack by rememberUpdatedState(onClose)
+    val latestOnCollapseToPicoForBack by rememberUpdatedState(onCollapseToPico)
     LaunchedEffect(cameraMode) {
+        if (cameraMode == CameraFormMode.CLOSED) {
+            hasOpenedAlbumInSession = false
+        }
         if (cameraMode == CameraFormMode.CLOSED || cameraMode == CameraFormMode.PRO_FULLSCREEN) {
             pageFlingJob?.cancel()
             if (picoPageAnim.value != 0f) {
                 picoPageAnim.snapTo(0f)
             }
+        }
+    }
+    LaunchedEffect(cameraMode, picoPageAnim, proExpandAnim) {
+        if (cameraMode == CameraFormMode.CLOSED) return@LaunchedEffect
+        snapshotFlow {
+            picoPageAnim.value > DualFormBackAndLayoutContract.ALBUM_OFFSCREEN_THRESHOLD &&
+                proExpandAnim.value < DualFormBackAndLayoutContract.ALBUM_OFFSCREEN_PRO_EXPAND_THRESHOLD
+        }.collectLatest { visible ->
+            if (visible) {
+                hasOpenedAlbumInSession = true
+            }
+        }
+    }
+    // R115 分层系统返回：全屏 Pro -> 半屏 Pico 相机；半屏内嵌相册 -> 半屏 Pico 相机；半屏 Pico 相机 -> 关闭抽屉回 3D 书架
+    BackHandler(enabled = cameraMode != CameraFormMode.CLOSED) {
+        when (
+            DualFormBackAndLayoutContract.resolveBackTarget(
+                cameraMode = cameraMode,
+                picoPageProgress = picoPageAnim.value,
+                isCapturing = session.isCapturing,
+            )
+        ) {
+            DualFormBackTarget.COLLAPSE_PRO_TO_PICO -> {
+                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                latestOnCollapseToPicoForBack()
+            }
+            DualFormBackTarget.SWITCH_ALBUM_TO_CAMERA -> {
+                tactile.haptic(HapticCue.CLICK)
+                pageFlingJob?.cancel()
+                pageFlingJob = scope.launch {
+                    picoPageAnim.animateTo(
+                        0f,
+                        spring(dampingRatio = 0.82f, stiffness = 340f),
+                    )
+                }
+            }
+            DualFormBackTarget.DISMISS_CAMERA_DRAWER -> {
+                tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK)
+                latestOnCloseForBack()
+            }
+            DualFormBackTarget.NONE -> Unit
         }
     }
     LaunchedEffect(tactile, renderTier) {
@@ -2134,6 +2186,14 @@ fun DualFormCameraHost(
                 // 顶部居中极简「相机 | 相册」双模式切换胶囊（滑块位移延迟至 graphicsLayer 读值，选中态经 derivedStateOf 隔绝 60fps 重组）
                 val isCameraSelected by remember { derivedStateOf { picoPageAnim.value < 0.5f } }
                 val isPicoCameraTabInteractive by remember { derivedStateOf { picoPageAnim.value < 0.15f } }
+                val isPicoCameraOffscreen by remember {
+                    derivedStateOf {
+                        DualFormBackAndLayoutContract.isPicoCameraPageOffscreen(
+                            picoPageProgress = picoPageAnim.value,
+                            proExpandProgress = proExpandAnim.value,
+                        )
+                    }
+                }
                 val tabWidthDp = 48.dp
                 val tabGapDp = 2.dp
                 Box(
@@ -2231,6 +2291,12 @@ fun DualFormCameraHost(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(top = 22.dp, start = 10.dp)
+                        .semantics {
+                            if (isPicoCameraOffscreen) {
+                                @Suppress("DEPRECATION")
+                                invisibleToUser()
+                            }
+                        }
                         .graphicsLayer {
                             val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                             val exitP = DualFormMorphChoreography.picoControlsExitProgress(morphP)
@@ -2254,6 +2320,12 @@ fun DualFormCameraHost(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = 6.dp, end = 8.dp)
+                            .semantics {
+                                if (isPicoCameraOffscreen) {
+                                    @Suppress("DEPRECATION")
+                                    invisibleToUser()
+                                }
+                            }
                             .graphicsLayer {
                                 val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                                 val exitP = DualFormMorphChoreography.picoControlsExitProgress(morphP)
@@ -2436,6 +2508,12 @@ fun DualFormCameraHost(
                         .align(Alignment.TopCenter)
                         .padding(top = picoControlRowTopYDp)
                         .height(picoShutterDiameterDp)
+                        .semantics {
+                            if (isPicoCameraOffscreen) {
+                                @Suppress("DEPRECATION")
+                                invisibleToUser()
+                            }
+                        }
                         .graphicsLayer {
                             val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                             val pageP = picoPageAnim.value.coerceIn(-0.10f, 1.10f)
@@ -2498,11 +2576,26 @@ fun DualFormCameraHost(
                     )
                 }
 
-                // 1C-Album. 嵌入 Pico Cam 机身内的「相册」页面（左右滑与顶部切换条同步平移，derivedStateOf 隔绝 60fps 重组）
-                val isAlbumPageVisible by remember {
-                    derivedStateOf { picoPageAnim.value > 0.005f && proExpandAnim.value < 0.2f }
+                // 1C-Album. 嵌入 Pico Cam 机身内的「相册」页面（R115：半屏抽屉存活期间离屏保活滚动位置与选中集，离屏施加 invisibleToUser 语义隔离）
+                val shouldKeepAlbumMounted by remember(cameraMode, hasOpenedAlbumInSession) {
+                    derivedStateOf {
+                        DualFormBackAndLayoutContract.shouldKeepAlbumMounted(
+                            cameraMode = cameraMode,
+                            hasOpenedAlbumInSession = hasOpenedAlbumInSession,
+                            picoPageProgress = picoPageAnim.value,
+                            proExpandProgress = proExpandAnim.value,
+                        )
+                    }
                 }
-                if (isAlbumPageVisible) {
+                val isAlbumOffscreen by remember {
+                    derivedStateOf {
+                        DualFormBackAndLayoutContract.isAlbumPageOffscreen(
+                            picoPageProgress = picoPageAnim.value,
+                            proExpandProgress = proExpandAnim.value,
+                        )
+                    }
+                }
+                if (shouldKeepAlbumMounted) {
                     PicoEmbeddedAlbumPage(
                         importedSourceUris = importedSourceUris,
                         tactile = tactile,
@@ -2524,11 +2617,17 @@ fun DualFormCameraHost(
                                 end = 14.dp,
                                 bottom = navBarBottomDp + 10.dp,
                             )
+                            .semantics {
+                                if (isAlbumOffscreen) {
+                                    @Suppress("DEPRECATION")
+                                    invisibleToUser()
+                                }
+                            }
                             .graphicsLayer {
                                 val pageP = picoPageAnim.value.coerceIn(-0.10f, 1.10f)
                                 val morphP = proExpandAnim.value.coerceIn(0f, 1f)
                                 translationX = (1f - pageP) * screenWPx
-                                alpha = (1f - morphP * 4f).coerceIn(0f, 1f)
+                                alpha = if (isAlbumOffscreen) 0f else (1f - morphP * 4f).coerceIn(0f, 1f)
                             },
                     )
                 }
@@ -4310,6 +4409,12 @@ fun DualFormCameraHost(
                     alpha = (1f - pageAlphaP * (1f - morphP)).coerceIn(0f, 1f)
                 }
                 .semantics(mergeDescendants = true) {
+                    if (proExpandAnim.value < 0.5f &&
+                        picoPageAnim.value >= DualFormBackAndLayoutContract.PICO_CAMERA_OFFSCREEN_THRESHOLD
+                    ) {
+                        @Suppress("DEPRECATION")
+                        invisibleToUser()
+                    }
                     role = Role.Button
                     val shutterSemantic = AppAccessibilityLabelSpec.cameraShutterSemantics(
                         isProMode = proExpandAnim.value >= 0.5f,
@@ -5194,7 +5299,27 @@ internal fun computeDualFormLayoutMetrics(
     navBarBottomDp: Dp,
 ): DualFormLayoutMetrics {
     // ================= 1. 底部锚定零重叠 Pico Cam（1:1 蓝宝石取景窗 + 瘦身胶囊 CNC 凹槽）精准坐标 =================
-    val picoBudgetHeightDp = (screenH * 0.56f).coerceIn(330.dp, (screenH * 0.62f).coerceAtLeast(330.dp))
+    // R115：常规大屏（>= 720dp）维持既有 56% 视觉比例，紧凑屏（360×640 / 分屏）动态分配安全高度与取景器最小保护
+    val proShutterDiameterDp = (screenW * 0.40f).coerceIn(124.dp, 164.dp)
+    val proTopDeckTopPaddingDp = 10.dp
+    val proTopDeckHeightDp = 112.dp
+    val proTopDeckBottomYDp = statusBarTopDp + proTopDeckTopPaddingDp + proTopDeckHeightDp
+    val proTopDeckToViewfinderGapDp = 14.dp
+    val proViewfinderTopDp = proTopDeckBottomYDp + proTopDeckToViewfinderGapDp
+    val proBottomDeckHeightDp = proShutterDiameterDp + 6.dp
+    val proBottomDeckBottomYDp = screenH - navBarBottomDp - proTopDeckTopPaddingDp
+    val proBottomDeckTopYDp = proBottomDeckBottomYDp - proBottomDeckHeightDp
+    val proViewfinderToBottomDeckGapDp = 14.dp
+    val proAvailableBetweenDecksDp = (proBottomDeckTopYDp - proViewfinderTopDp - proViewfinderToBottomDeckGapDp).value
+
+    val compactLayoutSpec = DualFormBackAndLayoutContract.computeCompactPicoLayout(
+        screenWidthDp = screenW.value,
+        screenHeightDp = screenH.value,
+        statusBarTopDp = statusBarTopDp.value,
+        navBarBottomDp = navBarBottomDp.value,
+        proAvailableBetweenDecksDp = proAvailableBetweenDecksDp,
+    )
+    val picoBudgetHeightDp = compactLayoutSpec.picoBudgetHeightDp.dp
     val picoGeometry = PicoChassisLayoutContract.computePicoChassisGeometry(
         screenWidthDp = screenW.value,
         availableHeightDp = picoBudgetHeightDp.value,
@@ -5229,25 +5354,12 @@ internal fun computeDualFormLayoutMetrics(
 
     // ================= 2. (Not Boring) Camera 专业机身 9×16 精准坐标 =================
     val proViewfinderWidthDp = screenW * 0.863f
-    val proShutterDiameterDp = (screenW * 0.40f).coerceIn(124.dp, 164.dp)
-    val proTopDeckTopPaddingDp = 10.dp
-    val proTopDeckHeightDp = 112.dp
     val proSideColWidthDp = 60.dp
     val proPurpleWheelWidthDp = screenW * 0.405f
     val proPurpleWheelHeightDp = 90.dp
-
-    val proTopDeckBottomYDp = statusBarTopDp + proTopDeckTopPaddingDp + proTopDeckHeightDp
-    val proTopDeckToViewfinderGapDp = 14.dp
-    val proViewfinderTopDp = proTopDeckBottomYDp + proTopDeckToViewfinderGapDp
-
-    val proBottomDeckHeightDp = proShutterDiameterDp + 6.dp
-    val proBottomDeckBottomYDp = screenH - navBarBottomDp - proTopDeckTopPaddingDp
-    val proBottomDeckTopYDp = proBottomDeckBottomYDp - proBottomDeckHeightDp
     val proShutterCenterYDp = proBottomDeckBottomYDp - proBottomDeckHeightDp * 0.5f
 
-    val proViewfinderToBottomDeckGapDp = 14.dp
-    val proViewfinderMaxHeightDp = (proBottomDeckTopYDp - proViewfinderTopDp - proViewfinderToBottomDeckGapDp)
-        .coerceAtLeast(220.dp)
+    val proViewfinderMaxHeightDp = compactLayoutSpec.proViewfinderSafeMaxHeightDp.dp
     val proViewfinderHeightDp = (proViewfinderWidthDp / ViewfinderAspectContract.PRO_ASPECT_RATIO)
         .coerceAtMost(proViewfinderMaxHeightDp)
     val proViewfinderActualWidthDp = (proViewfinderHeightDp * ViewfinderAspectContract.PRO_ASPECT_RATIO)
