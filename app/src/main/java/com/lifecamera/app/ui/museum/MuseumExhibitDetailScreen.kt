@@ -2896,15 +2896,6 @@ private fun ShareCardPreviewOverlay(
                             animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
                             label = "sharePreviewCopyCaptionBgColor",
                         )
-                        val copyBorderTopColor by animateColorAsState(
-                            targetValue = if (isCaptionCopied) {
-                                Color(0xFF9DB896).copy(alpha = 0.55f)
-                            } else {
-                                Color(0xFFD8BC8E).copy(alpha = 0.30f)
-                            },
-                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
-                            label = "sharePreviewCopyCaptionBorderTopColor",
-                        )
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -2913,17 +2904,17 @@ private fun ShareCardPreviewOverlay(
                                     scaleX = copyPressScale
                                     scaleY = copyPressScale
                                 }
-                                .clip(styleTrackShape)
+                                .clip(CircleShape)
                                 .background(copyBgColor)
                                 .border(
                                     width = 0.6.dp,
                                     brush = Brush.verticalGradient(
                                         listOf(
-                                            copyBorderTopColor,
-                                            Color.White.copy(alpha = 0.10f),
+                                            Color(0xFFFFFFFF).copy(alpha = 0.22f),
+                                            Color(0xFF000000).copy(alpha = 0.36f),
                                         ),
                                     ),
-                                    shape = styleTrackShape,
+                                    shape = CircleShape,
                                 )
                                 .semantics {
                                     contentDescription = if (isCaptionCopied) "已复制配文" else "复制配文"

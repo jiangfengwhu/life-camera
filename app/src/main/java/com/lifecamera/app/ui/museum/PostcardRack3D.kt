@@ -181,6 +181,18 @@ internal object PostcardRack3DMetrics {
             .coerceAtLeast(0f)
         return (1f - 0.008f * breathSin).coerceIn(0.992f, 1f)
     }
+
+    /**
+     * 计算 3D 明信片架后排背卡随 `zDepth` 变化的空气透视连续压暗透明度（`0.10f..0.19f`）：
+     * - 越靠后（`zDepth -> -1f`）压暗越深（最高 `0.19f`），柔和融入暖阳墙氛围；
+     * - 越靠近侧面过渡（`zDepth -> 0f`）压暗越轻（最低 `0.10f`）；
+     * - 非有限浮点安全回退至基准 `0.14f`。
+     */
+    fun computeBackFacingDepthShadeAlpha(zDepth: Float): Float {
+        if (!zDepth.isFinite()) return 0.14f
+        val backDepthFraction = (-zDepth).coerceIn(0f, 1f)
+        return (0.10f + 0.09f * backDepthFraction).coerceIn(0.10f, 0.19f)
+    }
 }
 
 /**
@@ -958,6 +970,9 @@ private fun RackFacePrismLayer(
     val relativeYawDegreesProvider = remember(sideIndex, rackYawDegreesProvider) {
         { computeCurrentPose().relativeYawDeg }
     }
+    val zDepthProvider = remember(sideIndex, rackYawDegreesProvider) {
+        { computeCurrentPose().zDepth }
+    }
     val interactive by remember(sideIndex, rackInteractive) {
         derivedStateOf {
             val p = computeCurrentPose()
@@ -1099,6 +1114,7 @@ private fun RackFacePrismLayer(
                             isSideEdge = isSideEdge,
                             sideCoreOnStartEdge = sideCoreOnStartEdge,
                             relativeYawDegreesProvider = relativeYawDegreesProvider,
+                            zDepthProvider = zDepthProvider,
                             isPulledOut = isPulledOut,
                             isDeveloping = isDeveloping,
                             developProgressProvider = {
@@ -1130,6 +1146,7 @@ private fun RackPostcardSlot(
     isSideEdge: Boolean,
     sideCoreOnStartEdge: Boolean = true,
     relativeYawDegreesProvider: () -> Float = { 0f },
+    zDepthProvider: () -> Float = { -1f },
     isPulledOut: Boolean = false,
     isDeveloping: Boolean,
     developProgressProvider: () -> Float,
@@ -1223,10 +1240,14 @@ private fun RackPostcardSlot(
                             )
                         }
                     }
+                    // 随 zDepth 连续平滑衰减的后排空气透视压暗层（0.10f..0.19f，于 graphicsLayer 零重组驱动）
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xFF5C4A36).copy(alpha = 0.14f)),
+                            .graphicsLayer {
+                                alpha = PostcardRack3DMetrics.computeBackFacingDepthShadeAlpha(zDepthProvider())
+                            }
+                            .background(Color(0xFF5C4A36)),
                     )
                 }
             } else {
