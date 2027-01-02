@@ -2,6 +2,8 @@ package com.lifecamera.app.ui.museum
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -436,6 +438,24 @@ internal fun formatShareCaptionForClipboard(
     } else {
         "「$cleanStory」 #像诉"
     }
+}
+
+/**
+ * 唤起留声短片系统分享前静默携配文写入系统剪贴板（零新增按钮、零弹窗噪音）：
+ * - 复用 [formatShareCaptionForClipboard] 与「复制配文」保持 100% 一致的去 AI 味小红书配文格式；
+ * - 无故事文案时严格返回 `false`，不覆写用户现有剪贴板内容。
+ */
+internal fun copyShareCaptionSilentlyToClipboard(
+    context: Context,
+    story: String?,
+    location: String?,
+): Boolean {
+    val formattedCaption = formatShareCaptionForClipboard(story = story, location = location)
+    if (formattedCaption.isEmpty()) return false
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        ?: return false
+    clipboard.setPrimaryClip(ClipData.newPlainText("像诉配文", formattedCaption))
+    return true
 }
 
 internal const val SHARE_PREVIEW_HORIZONTAL_SWIPE_THRESHOLD_DP: Float = 56f
@@ -1267,6 +1287,13 @@ fun MuseumExhibitDetailScreen(
         if (voiceVideoExportPhase == VoiceVideoExportPhase.SAVED && existingVideo != null) {
             tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
             runCatching {
+                copyShareCaptionSilentlyToClipboard(
+                    context = context,
+                    story = storyDraft,
+                    location = locationDraft,
+                )
+            }
+            runCatching {
                 val shareIntent = VoicePostcardVideoExporter.buildShareVideoIntent(context, existingVideo)
                 context.startActivity(Intent.createChooser(shareIntent, "分享留声短片"))
             }.onFailure {
@@ -1275,7 +1302,7 @@ fun MuseumExhibitDetailScreen(
             return
         }
 
-        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
+        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.TICK, volume = 0.72f)
         voiceVideoExportPhase = VoiceVideoExportPhase.EXPORTING
         voiceVideoExportProgress = 0f
         exportedVoiceVideoFile = null
@@ -3444,6 +3471,22 @@ private fun ShareCardPreviewOverlay(
                     if (hasVoiceMemo) {
                         val isExportingVideo = voiceVideoExportPhase == VoiceVideoExportPhase.EXPORTING
                         val isSavedVideo = voiceVideoExportPhase == VoiceVideoExportPhase.SAVED
+                        val videoSavedBounceScale = remember { Animatable(1f) }
+                        LaunchedEffect(isSavedVideo) {
+                            if (isSavedVideo) {
+                                videoSavedBounceScale.snapTo(1f)
+                                videoSavedBounceScale.animateTo(
+                                    targetValue = 1.03f,
+                                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 540f),
+                                )
+                                videoSavedBounceScale.animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = spring(dampingRatio = 0.62f, stiffness = 540f),
+                                )
+                            } else {
+                                videoSavedBounceScale.snapTo(1f)
+                            }
+                        }
                         val videoTintOverlayState = animateColorAsState(
                             targetValue = when (voiceVideoExportPhase) {
                                 VoiceVideoExportPhase.SAVED -> Color(0xFF2D5A2A).copy(alpha = 0.45f)
@@ -3478,6 +3521,7 @@ private fun ShareCardPreviewOverlay(
                             tactile = tactile,
                             contentPadding = PaddingValues(horizontal = if (hasCompactThreeWayAuxRow) 10.dp else 13.dp),
                             capTintOverlayProvider = { videoTintOverlayState.value },
+                            extraScaleProvider = { videoSavedBounceScale.value },
                             capOverlayContent = if (isExportingVideo) {
                                 {
                                     // 导出态暗房压制暖琥珀微光进度底纹：纯 Box + graphicsLayer 零重组推进

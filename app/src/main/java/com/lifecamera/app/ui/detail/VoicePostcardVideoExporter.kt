@@ -74,6 +74,7 @@ data class VoicePostcardFrameParams(
     val ledPulseAlpha: Float,
     val progressFraction: Float,
     val isOutroHoldFrame: Boolean = false,
+    val isCoverFrame: Boolean = false,
 )
 
 /**
@@ -99,6 +100,9 @@ object VoicePostcardVideoSpec {
 
     /** 语音播完后的末尾静态余韵尾帧时长（0.3s，24fps 下为 7 帧）。 */
     const val OUTRO_HOLD_MS: Long = 300L
+
+    /** 封面首帧（第 0 帧，抖音/小红书/视频号默认抓取封面）暖琥珀 LED 的柔和微亮透明度。 */
+    const val COVER_FRAME_LED_ALPHA: Float = 0.85f
 
     /** 末尾余韵尾帧期间暖琥珀 LED 的柔和定格亮度。 */
     const val OUTRO_HOLD_LED_ALPHA: Float = 0.78f
@@ -191,7 +195,12 @@ object VoicePostcardVideoSpec {
         }
     }
 
-    /** 计算第 [frameIndex] 帧的完整动态渲染参数（自动区分常规帧与末尾 `0.3s` 余韵停稳帧）。 */
+    /**
+     * 计算第 [frameIndex] 帧的完整动态渲染参数：
+     * - 第 0 帧（社交平台默认封面帧）：展示真实语音总时长（避免静态封面显得“空录”）、暖琥珀柔和微亮（`COVER_FRAME_LED_ALPHA`）与自然初始卷轴角；
+     * - 第 1 帧起至末常规帧：按真实时间轴从 `00:00` 单调递增转动并伴随 LED 呼吸微光；
+     * - 末尾 `0.3s`（7 帧）余韵尾帧：卷轴停稳于终点角度、LED 定格、计时定格在总时长。
+     */
     fun computeFrameParams(
         frameIndex: Int,
         totalFrames: Int,
@@ -203,21 +212,31 @@ object VoicePostcardVideoSpec {
         val safeDuration = clampDurationMs(durationMs)
         val activeFrames = computeActiveFrames(safeDuration, fps).coerceAtMost(safeTotal)
         val isOutro = safeIndex >= activeFrames
+        val isCover = safeIndex == 0 && !isOutro
         val ptsUs = computeFramePtsUs(safeIndex, fps)
         val elapsedMs: Long
         val leftAngle: Float
         val ledAlpha: Float
-        if (isOutro) {
-            // 末尾 0.3s 余韵尾帧：卷轴柔和停稳在终点角度，LED 保持柔和定格亮度，计时定格在总时长
-            val endTimeSec = safeDuration.toFloat() / 1_000f
-            elapsedMs = safeDuration
-            leftAngle = endTimeSec * LEFT_REEL_DEG_PER_SEC
-            ledAlpha = OUTRO_HOLD_LED_ALPHA
-        } else {
-            val timeSec = ptsUs.toFloat() / 1_000_000f
-            elapsedMs = (ptsUs / 1_000L).coerceIn(0L, safeDuration)
-            leftAngle = timeSec * LEFT_REEL_DEG_PER_SEC
-            ledAlpha = computeLedPulseAlpha(timeSec)
+        when {
+            isOutro -> {
+                // 末尾 0.3s 余韵尾帧：卷轴柔和停稳在终点角度，LED 保持柔和定格亮度，计时定格在总时长
+                val endTimeSec = safeDuration.toFloat() / 1_000f
+                elapsedMs = safeDuration
+                leftAngle = endTimeSec * LEFT_REEL_DEG_PER_SEC
+                ledAlpha = OUTRO_HOLD_LED_ALPHA
+            }
+            isCover -> {
+                // 高转化首帧封面（第 0 帧）：直接呈现真实语音总时长、柔和暖琥珀微亮与自然初始卷轴角
+                elapsedMs = safeDuration
+                leftAngle = 0f
+                ledAlpha = COVER_FRAME_LED_ALPHA
+            }
+            else -> {
+                val timeSec = ptsUs.toFloat() / 1_000_000f
+                elapsedMs = (ptsUs / 1_000L).coerceIn(0L, safeDuration)
+                leftAngle = timeSec * LEFT_REEL_DEG_PER_SEC
+                ledAlpha = computeLedPulseAlpha(timeSec)
+            }
         }
         val rightAngle = computeRightReelAngleDeg(leftAngle)
         val progress = ((safeIndex + 1).toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f)
@@ -230,6 +249,7 @@ object VoicePostcardVideoSpec {
             ledPulseAlpha = ledAlpha,
             progressFraction = progress,
             isOutroHoldFrame = isOutro,
+            isCoverFrame = isCover,
         )
     }
 }
