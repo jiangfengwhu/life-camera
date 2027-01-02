@@ -566,19 +566,37 @@ internal fun PolaroidVoiceVinylBadge(
 }
 
 /**
- * Round 37 全站 4 层极致拟物 PBR 实体硬件长键材质风格（Teenage Engineering / Braun / Leica 工艺）。
+ * Round 37/38 全站 4 层极致拟物 PBR 实体硬件长键材质风格（Teenage Engineering / Braun / Leica 工艺）。
  */
 enum class PbrHardwarePillStyle(
     @DrawableRes val capRes: Int,
+    @DrawableRes val wellRes: Int = R.drawable.pbr_btn_pill_obsidian_well,
+    val defaultContentColor: Color = Color(0xFF1C1612),
 ) {
     /** 黑曜石阳极氧化拉丝铝实体长键帽 */
-    OBSIDIAN(R.drawable.pbr_btn_pill_obsidian_cap),
+    OBSIDIAN(
+        capRes = R.drawable.pbr_btn_pill_obsidian_cap,
+        defaultContentColor = Color(0xFFFBF7F0),
+    ),
 
     /** 暖象牙微哑陶瓷立体长键帽 */
-    IVORY(R.drawable.pbr_btn_pill_ivory_cap),
+    IVORY(
+        capRes = R.drawable.pbr_btn_pill_ivory_cap,
+        defaultContentColor = Color(0xFF241C16),
+    ),
 
-    /** 暖黄铜/暖赤陶黄铜车削金属立体长键帽 */
-    BRASS(R.drawable.pbr_btn_pill_brass_cap),
+    /** 暖黄铜/暖赤陶黄铜车削金属立体长键帽（锁定高对比深炭 #1C1612 字色） */
+    BRASS(
+        capRes = R.drawable.pbr_btn_pill_brass_cap,
+        defaultContentColor = Color(0xFF1C1612),
+    ),
+
+    /** 宽比例通栏暖古铜陶土阳极氧化金属长键（640×112 专属凹槽与键帽，呼应 #C25B3A 色相） */
+    TERRACOTTA_BAR(
+        capRes = R.drawable.pbr_btn_bar_terracotta_cap,
+        wellRes = R.drawable.pbr_btn_bar_terracotta_well,
+        defaultContentColor = Color(0xFFFFFDF9),
+    ),
 }
 
 /**
@@ -642,9 +660,9 @@ fun PbrHardwarePillButton(
                 onClick = onClick,
             ),
     ) {
-        // 层 ①：精密 CNC 凹槽底座 Well
+        // 层 ①：精密 CNC 凹槽底座 Well（支持宽比例通栏专属凹槽）
         Image(
-            painter = painterResource(id = R.drawable.pbr_btn_pill_obsidian_well),
+            painter = painterResource(id = style.wellRes),
             contentDescription = null,
             contentScale = ContentScale.FillBounds,
             modifier = Modifier.matchParentSize(),

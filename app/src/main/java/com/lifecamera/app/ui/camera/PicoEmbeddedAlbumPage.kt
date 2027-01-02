@@ -807,8 +807,8 @@ internal fun PicoEmbeddedAlbumPage(
                         }
                     },
                     contentDescription = if (canImport) "放入架上 $count 张" else "选择照片",
-                    style = if (canImport) PbrHardwarePillStyle.BRASS else PbrHardwarePillStyle.IVORY,
-                    height = 44.dp,
+                    style = if (canImport) PbrHardwarePillStyle.TERRACOTTA_BAR else PbrHardwarePillStyle.IVORY,
+                    height = 46.dp,
                     minWidth = 140.dp,
                     enabled = canImport,
                     tactile = tactile,
@@ -822,7 +822,7 @@ internal fun PicoEmbeddedAlbumPage(
                 ) {
                     Text(
                         text = if (canImport) "放入架上 ($count)" else "选择照片",
-                        color = if (canImport) Color(0xFF241A10) else inkMuted,
+                        color = if (canImport) Color(0xFFFFFDF9) else inkMuted,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.8.sp,

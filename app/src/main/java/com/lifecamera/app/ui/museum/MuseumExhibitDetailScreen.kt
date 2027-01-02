@@ -3345,12 +3345,12 @@ private fun ShareCardPreviewOverlay(
                     animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
                     label = "sharePreviewSavePillContentColor",
                 )
-                // 左键：暖象牙微哑陶瓷立体长键（pbr_btn_pill_obsidian_well + pbr_btn_pill_ivory_cap）
+                // 左键：暖象牙微哑陶瓷立体长键（pbr_btn_pill_obsidian_well + pbr_btn_pill_ivory_cap，52.dp 含阴影外框等效 ~44.dp 厚实键帽）
                 PbrHardwarePillButton(
                     onClick = onSaveToGallery,
                     contentDescription = if (isSavedSuccess) "已存相册" else "保存晒图卡到相册",
                     style = PbrHardwarePillStyle.IVORY,
-                    height = 48.dp,
+                    height = 52.dp,
                     minWidth = 100.dp,
                     enabled = !isSaving && !isLoading && !isSavedSuccess,
                     tactile = tactile,
@@ -3389,12 +3389,12 @@ private fun ShareCardPreviewOverlay(
                     }
                 }
 
-                // 右键：暖黄铜车削金属立体长键（pbr_btn_pill_obsidian_well + pbr_btn_pill_brass_cap）
+                // 右键：暖黄铜车削金属立体长键（52.dp 含阴影外框 + 锁定纯深炭 #1C1612 高对比字色与图标）
                 PbrHardwarePillButton(
                     onClick = onShareToFriends,
                     contentDescription = "分享晒图卡给好友",
                     style = PbrHardwarePillStyle.BRASS,
-                    height = 48.dp,
+                    height = 52.dp,
                     minWidth = 100.dp,
                     enabled = !isSharing && !isLoading,
                     tactile = tactile,
@@ -3409,12 +3409,12 @@ private fun ShareCardPreviewOverlay(
                         Icon(
                             imageVector = MuseumVectorIcons.Share,
                             contentDescription = null,
-                            tint = Color(0xFF241A10),
+                            tint = Color(0xFF1C1612),
                             modifier = Modifier.size(15.dp),
                         )
                         Text(
                             text = if (isSharing) "准备中…" else "分享给好友",
-                            color = Color(0xFF241A10),
+                            color = Color(0xFF1C1612),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = 0.4.sp,
