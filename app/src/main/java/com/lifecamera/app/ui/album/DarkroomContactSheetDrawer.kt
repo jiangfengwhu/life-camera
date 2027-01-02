@@ -67,8 +67,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -234,6 +238,126 @@ object DarkroomContactSheetTypographySpec {
     const val UNAUTHORIZED_SUBTITLE_FONT_SIZE_SP: Float = 12.5f
     const val UNAUTHORIZED_SUBTITLE_LINE_HEIGHT_SP: Float = 19f
     const val UNAUTHORIZED_CTA_FONT_SIZE_SP: Float = 13f
+}
+
+/**
+ * Round 74 暗房灯箱工业材质契约（纯 Kotlin，0 KB 新增 PBR，全部基于 `Modifier.drawWithCache` 零重组绘制）：
+ * 1. 顶栏「导入 (N)」陶土釉面实体键帽（垂直受光渐变 `#C95D48 → #B85242 → #9E4133` + `0.7.dp` 微倒角 + `1.0.dp` 暖褐接触微影）；
+ * 2. `LightboxPhotoTile` 照片区 `0.65.dp` 四边零叠暗压槽内微影（顶/左 `#2C1E12 @ 0.14f`、底/右 `#FFFDF8 @ 0.42f`）；
+ * 3. 选中态 `1.5.dp` 陶土釉面微倒角外框（`#E07855 → #C25336 → #A84228`）；
+ * 4. 选中序号章与已导入勾选章统一 `0.6.dp` 阳极氧化微倒角（顶 `#FFFFFF @ 0.30f` → 底 `#000000 @ 0.40f`）与 `0.8.dp` 暖褐接触底影（`#2B1C0E @ 0.32f`）；
+ * 5. 底部 `44×5.dp` 凹刻拉手 `0.6.dp` 垂直凹槽倒角（上沿 `#4F473E @ 0.26f` → 下沿 `#FFFDF8 @ 0.68f`）。
+ */
+object DarkroomLightboxMaterialSpec {
+    // 1. 顶栏「导入 (N)」陶土釉面实体胶囊
+    const val IMPORT_CTA_GLAZE_TOP_ARGB: Long = 0xFFC95D48L
+    const val IMPORT_CTA_GLAZE_MID_ARGB: Long = 0xFFB85242L
+    const val IMPORT_CTA_GLAZE_BOTTOM_ARGB: Long = 0xFF9E4133L
+    const val IMPORT_CTA_LOCKED_ALPHA: Float = 0.85f
+    const val IMPORT_CTA_BEVEL_WIDTH_DP: Float = 0.7f
+    const val IMPORT_CTA_BEVEL_TOP_ARGB: Long = 0xFFFFEDE0L
+    const val IMPORT_CTA_BEVEL_TOP_ALPHA: Float = 0.34f
+    const val IMPORT_CTA_BEVEL_BOTTOM_ARGB: Long = 0xFF5E2216L
+    const val IMPORT_CTA_BEVEL_BOTTOM_ALPHA: Float = 0.42f
+    const val IMPORT_CTA_CONTACT_SHADOW_OFFSET_Y_DP: Float = 1.0f
+    const val IMPORT_CTA_CONTACT_SHADOW_ARGB: Long = 0xFF2B1C0EL
+    const val IMPORT_CTA_CONTACT_SHADOW_ALPHA: Float = 0.22f
+
+    // 2. LightboxPhotoTile 照片区 0.65.dp 四边零叠暗压槽内微影
+    const val TILE_MOUNT_BEVEL_WIDTH_DP: Float = 0.65f
+    const val TILE_MOUNT_TOP_LEFT_SHADOW_ARGB: Long = 0xFF2C1E12L
+    const val TILE_MOUNT_TOP_LEFT_SHADOW_ALPHA: Float = 0.14f
+    const val TILE_MOUNT_BOTTOM_RIGHT_HIGHLIGHT_ARGB: Long = 0xFFFFFDF8L
+    const val TILE_MOUNT_BOTTOM_RIGHT_HIGHLIGHT_ALPHA: Float = 0.42f
+
+    // 3. LightboxPhotoTile 选中态 1.5.dp 陶土釉面框
+    const val TILE_SELECTED_BORDER_WIDTH_DP: Float = 1.5f
+    const val TILE_SELECTED_GLAZE_TOP_ARGB: Long = 0xFFE07855L
+    const val TILE_SELECTED_GLAZE_MID_ARGB: Long = 0xFFC25336L
+    const val TILE_SELECTED_GLAZE_BOTTOM_ARGB: Long = 0xFFA84228L
+    const val TILE_UNSELECTED_BORDER_ARGB: Long = 0xFFFDFBF7L
+
+    // 4. 选中序号章 & 已导入勾选章 0.6.dp 阳极氧化微倒角 + 0.8.dp 暖褐接触底影
+    const val BADGE_BEVEL_WIDTH_DP: Float = 0.6f
+    const val BADGE_BEVEL_TOP_ARGB: Long = 0xFFFFFFFFL
+    const val BADGE_BEVEL_TOP_ALPHA: Float = 0.30f
+    const val BADGE_BEVEL_BOTTOM_ARGB: Long = 0xFF000000L
+    const val BADGE_BEVEL_BOTTOM_ALPHA: Float = 0.40f
+    const val BADGE_CONTACT_SHADOW_OFFSET_Y_DP: Float = 0.8f
+    const val BADGE_CONTACT_SHADOW_ARGB: Long = 0xFF2B1C0EL
+    const val BADGE_CONTACT_SHADOW_ALPHA: Float = 0.32f
+    const val BADGE_CONTACT_SHADOW_RADIUS_SCALE: Float = 0.56f
+
+    // 5. 底部 44×5.dp 凹刻拉手 0.6.dp 垂直凹槽倒角
+    const val HANDLE_BEVEL_WIDTH_DP: Float = 0.6f
+    const val HANDLE_BEVEL_TOP_ARGB: Long = 0xFF4F473EL
+    const val HANDLE_BEVEL_TOP_ALPHA: Float = 0.26f
+    const val HANDLE_BEVEL_BOTTOM_ARGB: Long = 0xFFFFFDF8L
+    const val HANDLE_BEVEL_BOTTOM_ALPHA: Float = 0.68f
+
+    data class BevelEdgeRect(
+        val left: Float,
+        val top: Float,
+        val width: Float,
+        val height: Float,
+    ) {
+        val right: Float get() = left + width
+        val bottom: Float get() = top + height
+    }
+
+    data class FourEdgeBevelGeometry(
+        val top: BevelEdgeRect,
+        val left: BevelEdgeRect,
+        val bottom: BevelEdgeRect,
+        val right: BevelEdgeRect,
+    )
+
+    /**
+     * 计算四角严格退让、任意两边交集面积恒为 `0` 的四边压槽内微影矩形（单位：px）：
+     * - 顶边覆盖 `[0, W] × [0, b]`；
+     * - 左边退让顶边，覆盖 `[0, b] × [b, H]`；
+     * - 底边退让左边，覆盖 `[b, W] × [H - b, H]`；
+     * - 右边退让顶边与底边，覆盖 `[W - b, W] × [b, H - b]`。
+     */
+    fun computeFourEdgeRects(
+        widthPx: Float,
+        heightPx: Float,
+        bevelPx: Float,
+    ): FourEdgeBevelGeometry? {
+        if (!widthPx.isFinite() || !heightPx.isFinite() || !bevelPx.isFinite()) return null
+        if (widthPx <= 0f || heightPx <= 0f || bevelPx <= 0f) return null
+        val b = bevelPx.coerceAtMost(minOf(widthPx, heightPx) * 0.5f)
+        val top = BevelEdgeRect(
+            left = 0f,
+            top = 0f,
+            width = widthPx,
+            height = b,
+        )
+        val left = BevelEdgeRect(
+            left = 0f,
+            top = b,
+            width = b,
+            height = (heightPx - b).coerceAtLeast(0f),
+        )
+        val bottom = BevelEdgeRect(
+            left = b,
+            top = (heightPx - b).coerceAtLeast(0f),
+            width = (widthPx - b).coerceAtLeast(0f),
+            height = b,
+        )
+        val right = BevelEdgeRect(
+            left = (widthPx - b).coerceAtLeast(0f),
+            top = b,
+            width = b,
+            height = (heightPx - b * 2f).coerceAtLeast(0f),
+        )
+        return FourEdgeBevelGeometry(
+            top = top,
+            left = left,
+            bottom = bottom,
+            right = right,
+        )
+    }
 }
 
 /**
@@ -524,7 +648,7 @@ fun DarkroomContactSheetDrawer(
                         }
                     }
 
-                    // 右侧：选中态切换为赤陶红「导入 (N)」，点击后锁定按钮态并平滑 240ms 收起抽屉，绝不提前清空回闪
+                    // 右侧：选中态切换为陶土釉面实体胶囊「导入 (N)」，点击后锁定按钮态并平滑 240ms 收起抽屉，绝不提前清空回闪
                     val hasSelection = selectedUris.isNotEmpty() || isImportingClosing
                     val displayImportCount = if (isImportingClosing) lockedImportCount else selectedUris.size
                     if (hasSelection) {
@@ -534,10 +658,16 @@ fun DarkroomContactSheetDrawer(
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
                                 .height(32.dp)
+                                .graphicsLayer {
+                                    alpha = if (isImportingClosing) {
+                                        DarkroomLightboxMaterialSpec.IMPORT_CTA_LOCKED_ALPHA
+                                    } else {
+                                        1f
+                                    }
+                                }
+                                .darkroomImportCtaContactShadow()
                                 .clip(pillShape)
-                                .background(
-                                    if (isImportingClosing) Color(0xFFB85242).copy(alpha = 0.85f) else Color(0xFFB85242),
-                                )
+                                .darkroomImportCtaGlazeAndBevel()
                                 .clickable(enabled = !isImportingClosing) {
                                     tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.80f)
                                     val orderedChosen = selectedUris.mapNotNull { uri ->
@@ -942,7 +1072,7 @@ fun DarkroomContactSheetDrawer(
                                     1.0f to Color(0xFFFFFEFB).copy(alpha = 0.85f),
                                 ),
                             )
-                            .border(0.6.dp, Color(0xFF8A7E70).copy(alpha = 0.22f), CircleShape),
+                            .darkroomGrabHandleRecessedBevel(),
                     )
                 }
             }
@@ -1052,11 +1182,7 @@ internal fun LightboxPhotoTile(
                     else -> LightboxWarmPlaceholderBase
                 },
             )
-            .border(
-                width = 1.5.dp,
-                color = if (isChecked) Color(0xFFD06040) else Color(0xFFFDFBF7),
-                shape = LightboxTileOuterShape,
-            )
+            .darkroomTileOuterFrame(isChecked = isChecked)
             .clickable(onClick = onClick),
     ) {
         if (!isImageReady) {
@@ -1105,7 +1231,8 @@ internal fun LightboxPhotoTile(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(if (isChecked) 1.5.dp else 0.dp)
-                    .clip(LightboxTileImageShape),
+                    .clip(LightboxTileImageShape)
+                    .darkroomTileMountBevel(),
             )
         }
 
@@ -1117,9 +1244,11 @@ internal fun LightboxPhotoTile(
                     .padding(5.dp)
                     .size(DarkroomContactSheetTypographySpec.SELECTION_BADGE_SIZE_DP.dp)
                     .graphicsLayer { alpha = badgeAlphaState.value }
+                    .darkroomBadgeContactShadow()
                     .clip(CircleShape)
                     .background(Color(0xFFD06040))
-                    .border(1.2.dp, Color(0xFFFFFEFB), CircleShape),
+                    .border(1.2.dp, Color(0xFFFFFEFB), CircleShape)
+                    .darkroomBadgeAnodizedBevel(),
             ) {
                 Text(
                     text = selectionOrder.toString(),
@@ -1146,8 +1275,10 @@ internal fun LightboxPhotoTile(
                     .padding(5.dp)
                     .size(18.dp)
                     .graphicsLayer { alpha = badgeAlphaState.value }
+                    .darkroomBadgeContactShadow()
                     .clip(CircleShape)
-                    .background(Color(0xCC3A3632)),
+                    .background(Color(0xCC3A3632))
+                    .darkroomBadgeAnodizedBevel(),
             ) {
                 Icon(
                     imageVector = MuseumVectorIcons.Check,
@@ -1159,3 +1290,243 @@ internal fun LightboxPhotoTile(
         }
     }
 }
+
+/**
+ * 顶栏「导入 (N)」陶土釉面键帽底部 `1.0.dp` 暖褐接触微影（`#2B1C0E @ 0.22f`，`drawWithCache / onDrawBehind` 零重组绘制）。
+ */
+private fun Modifier.darkroomImportCtaContactShadow(): Modifier =
+    drawWithCache {
+        val offsetYPx = DarkroomLightboxMaterialSpec.IMPORT_CTA_CONTACT_SHADOW_OFFSET_Y_DP.dp.toPx()
+        val radiusPx = size.height * 0.5f
+        val shadowColor = Color(DarkroomLightboxMaterialSpec.IMPORT_CTA_CONTACT_SHADOW_ARGB)
+            .copy(alpha = DarkroomLightboxMaterialSpec.IMPORT_CTA_CONTACT_SHADOW_ALPHA)
+        onDrawBehind {
+            drawRoundRect(
+                color = shadowColor,
+                topLeft = Offset(0f, offsetYPx),
+                size = size,
+                cornerRadius = CornerRadius(radiusPx, radiusPx),
+            )
+        }
+    }
+
+/**
+ * 顶栏「导入 (N)」陶土釉面受光渐变（`#C95D48 → #B85242 → #9E4133`）+ `0.7.dp` 顶亮底暗微倒角描边（`drawWithCache / onDrawWithContent`）。
+ */
+private fun Modifier.darkroomImportCtaGlazeAndBevel(): Modifier =
+    drawWithCache {
+        val radiusPx = size.height * 0.5f
+        val glazeBrush = Brush.verticalGradient(
+            0.0f to Color(DarkroomLightboxMaterialSpec.IMPORT_CTA_GLAZE_TOP_ARGB),
+            0.52f to Color(DarkroomLightboxMaterialSpec.IMPORT_CTA_GLAZE_MID_ARGB),
+            1.0f to Color(DarkroomLightboxMaterialSpec.IMPORT_CTA_GLAZE_BOTTOM_ARGB),
+            startY = 0f,
+            endY = size.height.coerceAtLeast(1f),
+        )
+        val bevelWidthPx = DarkroomLightboxMaterialSpec.IMPORT_CTA_BEVEL_WIDTH_DP.dp.toPx()
+        val halfBevel = bevelWidthPx * 0.5f
+        val bevelBrush = Brush.verticalGradient(
+            0.0f to Color(DarkroomLightboxMaterialSpec.IMPORT_CTA_BEVEL_TOP_ARGB)
+                .copy(alpha = DarkroomLightboxMaterialSpec.IMPORT_CTA_BEVEL_TOP_ALPHA),
+            1.0f to Color(DarkroomLightboxMaterialSpec.IMPORT_CTA_BEVEL_BOTTOM_ARGB)
+                .copy(alpha = DarkroomLightboxMaterialSpec.IMPORT_CTA_BEVEL_BOTTOM_ALPHA),
+            startY = 0f,
+            endY = size.height.coerceAtLeast(1f),
+        )
+        val bevelCorner = (radiusPx - halfBevel).coerceAtLeast(0f)
+        val bevelStroke = Stroke(width = bevelWidthPx)
+        onDrawWithContent {
+            drawRoundRect(
+                brush = glazeBrush,
+                cornerRadius = CornerRadius(radiusPx, radiusPx),
+            )
+            drawContent()
+            drawRoundRect(
+                brush = bevelBrush,
+                topLeft = Offset(halfBevel, halfBevel),
+                size = Size(
+                    width = (size.width - bevelWidthPx).coerceAtLeast(0f),
+                    height = (size.height - bevelWidthPx).coerceAtLeast(0f),
+                ),
+                cornerRadius = CornerRadius(bevelCorner, bevelCorner),
+                style = bevelStroke,
+            )
+        }
+    }
+
+/**
+ * `LightboxPhotoTile` 外框：选中态采用 `1.5.dp` 陶土釉面垂直微倒角（`#E07855 → #C25336 → #A84228`），未选中态保持 `#FDFBF7`。
+ */
+private fun Modifier.darkroomTileOuterFrame(isChecked: Boolean): Modifier =
+    drawWithCache {
+        val borderWidthPx = DarkroomLightboxMaterialSpec.TILE_SELECTED_BORDER_WIDTH_DP.dp.toPx()
+        val halfBorder = borderWidthPx * 0.5f
+        val outerRadiusPx = 6.dp.toPx()
+        val insetRadiusPx = (outerRadiusPx - halfBorder).coerceAtLeast(0f)
+        val stroke = Stroke(width = borderWidthPx)
+        val checkedBrush = if (isChecked) {
+            Brush.verticalGradient(
+                0.0f to Color(DarkroomLightboxMaterialSpec.TILE_SELECTED_GLAZE_TOP_ARGB),
+                0.5f to Color(DarkroomLightboxMaterialSpec.TILE_SELECTED_GLAZE_MID_ARGB),
+                1.0f to Color(DarkroomLightboxMaterialSpec.TILE_SELECTED_GLAZE_BOTTOM_ARGB),
+                startY = 0f,
+                endY = size.height.coerceAtLeast(1f),
+            )
+        } else {
+            null
+        }
+        val unselectedColor = Color(DarkroomLightboxMaterialSpec.TILE_UNSELECTED_BORDER_ARGB)
+        onDrawWithContent {
+            drawContent()
+            val insetSize = Size(
+                width = (size.width - borderWidthPx).coerceAtLeast(0f),
+                height = (size.height - borderWidthPx).coerceAtLeast(0f),
+            )
+            if (checkedBrush != null) {
+                drawRoundRect(
+                    brush = checkedBrush,
+                    topLeft = Offset(halfBorder, halfBorder),
+                    size = insetSize,
+                    cornerRadius = CornerRadius(insetRadiusPx, insetRadiusPx),
+                    style = stroke,
+                )
+            } else {
+                drawRoundRect(
+                    color = unselectedColor,
+                    topLeft = Offset(halfBorder, halfBorder),
+                    size = insetSize,
+                    cornerRadius = CornerRadius(insetRadiusPx, insetRadiusPx),
+                    style = stroke,
+                )
+            }
+        }
+    }
+
+/**
+ * `LightboxPhotoTile` 照片区 `0.65.dp` 四边零叠暗压槽内微影（顶/左 `#2C1E12 @ 0.14f`，底/右 `#FFFDF8 @ 0.42f`）。
+ */
+private fun Modifier.darkroomTileMountBevel(): Modifier =
+    drawWithCache {
+        val bevelPx = DarkroomLightboxMaterialSpec.TILE_MOUNT_BEVEL_WIDTH_DP.dp.toPx()
+        val geometry = DarkroomLightboxMaterialSpec.computeFourEdgeRects(
+            widthPx = size.width,
+            heightPx = size.height,
+            bevelPx = bevelPx,
+        )
+        val topLeftShadowColor = Color(DarkroomLightboxMaterialSpec.TILE_MOUNT_TOP_LEFT_SHADOW_ARGB)
+            .copy(alpha = DarkroomLightboxMaterialSpec.TILE_MOUNT_TOP_LEFT_SHADOW_ALPHA)
+        val bottomRightHighlightColor = Color(DarkroomLightboxMaterialSpec.TILE_MOUNT_BOTTOM_RIGHT_HIGHLIGHT_ARGB)
+            .copy(alpha = DarkroomLightboxMaterialSpec.TILE_MOUNT_BOTTOM_RIGHT_HIGHLIGHT_ALPHA)
+        onDrawWithContent {
+            drawContent()
+            if (geometry != null) {
+                drawRect(
+                    color = topLeftShadowColor,
+                    topLeft = Offset(geometry.top.left, geometry.top.top),
+                    size = Size(geometry.top.width, geometry.top.height),
+                )
+                drawRect(
+                    color = topLeftShadowColor,
+                    topLeft = Offset(geometry.left.left, geometry.left.top),
+                    size = Size(geometry.left.width, geometry.left.height),
+                )
+                drawRect(
+                    color = bottomRightHighlightColor,
+                    topLeft = Offset(geometry.bottom.left, geometry.bottom.top),
+                    size = Size(geometry.bottom.width, geometry.bottom.height),
+                )
+                drawRect(
+                    color = bottomRightHighlightColor,
+                    topLeft = Offset(geometry.right.left, geometry.right.top),
+                    size = Size(geometry.right.width, geometry.right.height),
+                )
+            }
+        }
+    }
+
+/**
+ * 选中序号章与已导入勾选章底部 `0.8.dp` 暖褐接触底影（`#2B1C0E @ 0.32f`，`drawWithCache / onDrawBehind` 零重组绘制）。
+ */
+private fun Modifier.darkroomBadgeContactShadow(): Modifier =
+    drawWithCache {
+        val offsetYPx = DarkroomLightboxMaterialSpec.BADGE_CONTACT_SHADOW_OFFSET_Y_DP.dp.toPx()
+        val shadowRadius = (size.minDimension * DarkroomLightboxMaterialSpec.BADGE_CONTACT_SHADOW_RADIUS_SCALE)
+            .coerceAtLeast(1f)
+        val shadowCenter = Offset(size.width * 0.5f, size.height * 0.5f + offsetYPx)
+        val shadowColor = Color(DarkroomLightboxMaterialSpec.BADGE_CONTACT_SHADOW_ARGB)
+        val shadowBrush = Brush.radialGradient(
+            0.0f to shadowColor.copy(alpha = DarkroomLightboxMaterialSpec.BADGE_CONTACT_SHADOW_ALPHA),
+            0.62f to shadowColor.copy(alpha = DarkroomLightboxMaterialSpec.BADGE_CONTACT_SHADOW_ALPHA * 0.55f),
+            1.0f to Color.Transparent,
+            center = shadowCenter,
+            radius = shadowRadius,
+        )
+        onDrawBehind {
+            drawCircle(
+                brush = shadowBrush,
+                radius = shadowRadius,
+                center = shadowCenter,
+            )
+        }
+    }
+
+/**
+ * 选中序号章与已导入勾选章 `0.6.dp` 阳极氧化微倒角（顶 `#FFFFFF @ 0.30f` → 底 `#000000 @ 0.40f`）。
+ */
+private fun Modifier.darkroomBadgeAnodizedBevel(): Modifier =
+    drawWithCache {
+        val bevelWidthPx = DarkroomLightboxMaterialSpec.BADGE_BEVEL_WIDTH_DP.dp.toPx()
+        val radius = (size.minDimension * 0.5f - bevelWidthPx * 0.5f).coerceAtLeast(0f)
+        val bevelBrush = Brush.verticalGradient(
+            0.0f to Color(DarkroomLightboxMaterialSpec.BADGE_BEVEL_TOP_ARGB)
+                .copy(alpha = DarkroomLightboxMaterialSpec.BADGE_BEVEL_TOP_ALPHA),
+            1.0f to Color(DarkroomLightboxMaterialSpec.BADGE_BEVEL_BOTTOM_ARGB)
+                .copy(alpha = DarkroomLightboxMaterialSpec.BADGE_BEVEL_BOTTOM_ALPHA),
+            startY = 0f,
+            endY = size.height.coerceAtLeast(1f),
+        )
+        val stroke = Stroke(width = bevelWidthPx)
+        onDrawWithContent {
+            drawContent()
+            if (radius > 0f) {
+                drawCircle(
+                    brush = bevelBrush,
+                    radius = radius,
+                    center = Offset(size.width * 0.5f, size.height * 0.5f),
+                    style = stroke,
+                )
+            }
+        }
+    }
+
+/**
+ * 底部 `44×5.dp` 凹刻拉手 `0.6.dp` 垂直凹槽倒角（上沿 `#4F473E @ 0.26f` 凹口暗影 → 下沿 `#FFFDF8 @ 0.68f` 下唇受光）。
+ */
+private fun Modifier.darkroomGrabHandleRecessedBevel(): Modifier =
+    drawWithCache {
+        val bevelWidthPx = DarkroomLightboxMaterialSpec.HANDLE_BEVEL_WIDTH_DP.dp.toPx()
+        val halfBevel = bevelWidthPx * 0.5f
+        val cornerRadius = (size.height * 0.5f - halfBevel).coerceAtLeast(0f)
+        val bevelBrush = Brush.verticalGradient(
+            0.0f to Color(DarkroomLightboxMaterialSpec.HANDLE_BEVEL_TOP_ARGB)
+                .copy(alpha = DarkroomLightboxMaterialSpec.HANDLE_BEVEL_TOP_ALPHA),
+            1.0f to Color(DarkroomLightboxMaterialSpec.HANDLE_BEVEL_BOTTOM_ARGB)
+                .copy(alpha = DarkroomLightboxMaterialSpec.HANDLE_BEVEL_BOTTOM_ALPHA),
+            startY = 0f,
+            endY = size.height.coerceAtLeast(1f),
+        )
+        val stroke = Stroke(width = bevelWidthPx)
+        onDrawWithContent {
+            drawContent()
+            drawRoundRect(
+                brush = bevelBrush,
+                topLeft = Offset(halfBevel, halfBevel),
+                size = Size(
+                    width = (size.width - bevelWidthPx).coerceAtLeast(0f),
+                    height = (size.height - bevelWidthPx).coerceAtLeast(0f),
+                ),
+                cornerRadius = CornerRadius(cornerRadius, cornerRadius),
+                style = stroke,
+            )
+        }
+    }
