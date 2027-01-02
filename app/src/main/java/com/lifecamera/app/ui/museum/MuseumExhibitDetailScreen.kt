@@ -10,6 +10,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.Shader
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
@@ -446,7 +447,7 @@ internal fun formatShareCaptionForClipboard(
 }
 
 /**
- * 唤起留声短片系统分享前静默携配文写入系统剪贴板（零新增按钮、零弹窗噪音）：
+ * 唤起留声短片或 3:4 静态晒图卡分享/保存时静默携配文写入系统剪贴板（零新增按钮、零弹窗噪音）：
  * - 复用 [formatShareCaptionForClipboard] 与「复制配文」保持 100% 一致的去 AI 味小红书配文格式；
  * - 无故事文案时严格返回 `false`，不覆写用户现有剪贴板内容。
  */
@@ -461,6 +462,26 @@ internal fun copyShareCaptionSilentlyToClipboard(
         ?: return false
     clipboard.setPrimaryClip(ClipData.newPlainText("像诉配文", formattedCaption))
     return true
+}
+
+/**
+ * 解析 3:4 静态晒图卡成功落盘系统相册后的阳极黑曜石轻提示文案：
+ * - 已同步静默写入配文时收口为极简去 AI 味的 `"已存相册 · 配文已复制"`；
+ * - 无故事未触碰剪贴板时保持克制的 `"已存相册"`。
+ */
+internal fun resolveSavedShareCardToastMessage(captionCopied: Boolean): String {
+    return if (captionCopied) "已存相册 · 配文已复制" else "已存相册"
+}
+
+/**
+ * 构造 3:4 静态晒图卡系统分享 Intent（100% 保持 `image/jpeg` + `EXTRA_STREAM` + 临时读取权限契约）。
+ */
+internal fun buildSharePostcardIntent(uri: Uri): Intent {
+    return Intent(Intent.ACTION_SEND).apply {
+        type = "image/jpeg"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
 }
 
 internal const val SHARE_PREVIEW_HORIZONTAL_SWIPE_THRESHOLD_DP: Float = 56f
@@ -1358,6 +1379,14 @@ fun MuseumExhibitDetailScreen(
                 is com.lifecamera.app.data.PhotoExportOutcome.SavedToGallery -> {
                     // 原位多巴胺正反馈：保持预览层打开，按钮丝滑切至「✓ 已存相册」并维持 1400ms 后自动恢复，承接顺手分享双连动作
                     tactile.haptic(HapticCue.CONFIRM)
+                    val captionCopied = runCatching {
+                        copyShareCaptionSilentlyToClipboard(
+                            context = context,
+                            story = storyDraft,
+                            location = locationDraft,
+                        )
+                    }.getOrDefault(false)
+                    showToast(resolveSavedShareCardToastMessage(captionCopied))
                     isShareCardSavedSuccess = true
                     shareCardSavedResetJob?.cancel()
                     shareCardSavedResetJob = scope.launch {
@@ -1398,11 +1427,14 @@ fun MuseumExhibitDetailScreen(
                     "${context.packageName}.fileprovider",
                     cardFile,
                 )
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "image/jpeg"
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                runCatching {
+                    copyShareCaptionSilentlyToClipboard(
+                        context = context,
+                        story = storyDraft,
+                        location = locationDraft,
+                    )
                 }
+                val shareIntent = buildSharePostcardIntent(uri)
                 context.startActivity(Intent.createChooser(shareIntent, "分享明信片"))
             } else {
                 showToast("生成分享明信片失败")
