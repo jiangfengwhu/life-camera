@@ -250,6 +250,87 @@ object EditorialPostmarkSpec {
 }
 
 /**
+ * Round 60 3:4 晒图卡 350gsm 压裱内槽微影与丝绒相纸光学镀膜样式契约（纯 Kotlin 值模型，零 Android 依赖）。
+ */
+internal data class EditorialPhotoMountStyle(
+    val matteSheenAlpha: Float,
+    val matteSheenAlphaByte: Int,
+    val bevelWidthPx: Float,
+    val topLeftShadowHex: String,
+    val topLeftShadowAlpha: Float,
+    val topLeftShadowArgb: Int,
+    val bottomRightHighlightHex: String,
+    val bottomRightHighlightAlpha: Float,
+    val bottomRightHighlightArgb: Int,
+)
+
+/**
+ * Round 60 3:4 晒图卡「350gsm 压裱内槽微影 + 丝绒相纸光学镀膜」纯 Kotlin 规格契约（100% JVM 可单测）：
+ * - 复用既有 `R.drawable.pbr_photo_matte_sheen`（0 KB 新增 PBR），以克制 `0.08f` 透明度轻叠于照片画幅裁切区（`photoRect`）内；
+ * - 双皮肤独立定义 350gsm 压裱内槽 2.5px 渐变压影与反光切边，严格裁切于照片窗框内缘、绝不向外溢出：
+ *   - 暖棉纸 / 零文案徕卡画幅：顶边 + 左边内槽压影 `#2C1E12 @ 0.18f`，底边 + 右边内槽反光切边 `#FFFDF8 @ 0.42f`；
+ *   - 暗房黑胶：顶边 + 左边深压影 `#000000 @ 0.45f`，底边 + 右边暖香槟金微切边 `#DEC69E @ 0.22f`。
+ */
+internal object EditorialPhotoMountSpec {
+
+    /** 丝绒相纸光学镀膜轻叠透明度（0.08f → Paint.alpha = 20）。 */
+    const val MATTE_SHEEN_ALPHA: Float = 0.08f
+
+    /** 丝绒相纸光学镀膜对应的 Paint.alpha 字节值。 */
+    val MATTE_SHEEN_ALPHA_BYTE: Int = (MATTE_SHEEN_ALPHA * 255f).roundToInt().coerceIn(0, 255)
+
+    /** 350gsm 压裱内槽渐变微影宽度（1080×1440 画布 px）。 */
+    const val BEVEL_WIDTH_PX: Float = 2.5f
+
+    /** 暖棉纸 / 零文案徕卡画幅：顶+左内槽压影色值与透明度。 */
+    const val WARM_COTTON_TOP_LEFT_SHADOW_HEX: String = "#2C1E12"
+    const val WARM_COTTON_TOP_LEFT_SHADOW_ALPHA: Float = 0.18f
+
+    /** 暖棉纸 / 零文案徕卡画幅：底+右内槽反光切边色值与透明度。 */
+    const val WARM_COTTON_BOTTOM_RIGHT_HIGHLIGHT_HEX: String = "#FFFDF8"
+    const val WARM_COTTON_BOTTOM_RIGHT_HIGHLIGHT_ALPHA: Float = 0.42f
+
+    /** 暗房黑胶：顶+左内槽深压影色值与透明度。 */
+    const val DARKROOM_VINYL_TOP_LEFT_SHADOW_HEX: String = "#000000"
+    const val DARKROOM_VINYL_TOP_LEFT_SHADOW_ALPHA: Float = 0.45f
+
+    /** 暗房黑胶：底+右暖香槟金微切边色值与透明度。 */
+    const val DARKROOM_VINYL_BOTTOM_RIGHT_HIGHLIGHT_HEX: String = "#DEC69E"
+    const val DARKROOM_VINYL_BOTTOM_RIGHT_HIGHLIGHT_ALPHA: Float = 0.22f
+
+    /** 解析双皮肤对应的 350gsm 压裱内槽微影与丝绒镀膜样式（暖棉纸及零文案徕卡画幅共享 Warm Cotton 规格）。 */
+    fun resolveStyle(style: ShareCardStyle): EditorialPhotoMountStyle {
+        val isDarkroom = style == ShareCardStyle.DARKROOM_VINYL
+        val topLeftHex = if (isDarkroom) DARKROOM_VINYL_TOP_LEFT_SHADOW_HEX else WARM_COTTON_TOP_LEFT_SHADOW_HEX
+        val topLeftAlpha = if (isDarkroom) DARKROOM_VINYL_TOP_LEFT_SHADOW_ALPHA else WARM_COTTON_TOP_LEFT_SHADOW_ALPHA
+        val bottomRightHex = if (isDarkroom) DARKROOM_VINYL_BOTTOM_RIGHT_HIGHLIGHT_HEX else WARM_COTTON_BOTTOM_RIGHT_HIGHLIGHT_HEX
+        val bottomRightAlpha = if (isDarkroom) DARKROOM_VINYL_BOTTOM_RIGHT_HIGHLIGHT_ALPHA else WARM_COTTON_BOTTOM_RIGHT_HIGHLIGHT_ALPHA
+
+        val tlR = if (isDarkroom) 0x00 else 0x2C
+        val tlG = if (isDarkroom) 0x00 else 0x1E
+        val tlB = if (isDarkroom) 0x00 else 0x12
+        val tlA = (topLeftAlpha * 255f).roundToInt().coerceIn(0, 255)
+
+        val brR = if (isDarkroom) 0xDE else 0xFF
+        val brG = if (isDarkroom) 0xC6 else 0xFD
+        val brB = if (isDarkroom) 0x9E else 0xF8
+        val brA = (bottomRightAlpha * 255f).roundToInt().coerceIn(0, 255)
+
+        return EditorialPhotoMountStyle(
+            matteSheenAlpha = MATTE_SHEEN_ALPHA,
+            matteSheenAlphaByte = MATTE_SHEEN_ALPHA_BYTE,
+            bevelWidthPx = BEVEL_WIDTH_PX,
+            topLeftShadowHex = topLeftHex,
+            topLeftShadowAlpha = topLeftAlpha,
+            topLeftShadowArgb = (tlA shl 24) or (tlR shl 16) or (tlG shl 8) or tlB,
+            bottomRightHighlightHex = bottomRightHex,
+            bottomRightHighlightAlpha = bottomRightAlpha,
+            bottomRightHighlightArgb = (brA shl 24) or (brR shl 16) or (brG shl 8) or brB,
+        )
+    }
+}
+
+/**
  * 出版级画册装裱明信片离线高分渲染器（Leica FOTOS / Halide Mark II / Glass / MUBI 质感）：
  * - 全程运行于 [Dispatchers.Default]，关键节点均执行 `coroutineContext.ensureActive()` 与 [runSuspendCatching]，保持协程取消安全；
  * - 防 OOM：先 `inJustDecodeBounds = true` 读取尺寸，按 [EditorialShareCardContract.computeInSampleSize] 精确降采样解码原图，
@@ -1215,27 +1296,50 @@ object EditorialShareCardRenderer {
         val photoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
         canvas.drawBitmap(photoBitmap, srcRect, photoRect, photoPaint)
 
-        // 内嵌拍立得照片 0.5.dp（1080×1440 画布 1.5px）纸窗内陷微影（上沿 #2E2216 @ 0.18f → 下沿 #FFFFFF @ 0.35f，双风格通用）
-        val photoInsetRecessRect = RectF(
-            photoRect.left + 0.75f,
-            photoRect.top + 0.75f,
-            photoRect.right - 0.75f,
-            photoRect.bottom - 0.75f,
+        // R60：复用既有 R.drawable.pbr_photo_matte_sheen 丝绒镀膜（0.08f）+ 350gsm 压裱内槽微影（严格裁切于 photoRect 内缘）
+        drawPhotoMatteSheenAndMountBevel(
+            context = context,
+            canvas = canvas,
+            photoRect = photoRect,
+            style = style,
         )
-        val photoHairlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.style = Paint.Style.STROKE
-            strokeWidth = 1.5f
-            shader = LinearGradient(
+
+        // R17：暖棉纸内嵌拍立得照片 0.5.dp（1080×1440 画布 1.5px）纸窗上下沿内陷收口线（上沿 #2E2216 @ 0.18f → 下沿 #FFFFFF @ 0.35f）
+        if (!isDarkroom) {
+            val photoInsetRecessRect = RectF(
+                photoRect.left + 0.75f,
+                photoRect.top + 0.75f,
+                photoRect.right - 0.75f,
+                photoRect.bottom - 0.75f,
+            )
+            val photoHairlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.style = Paint.Style.STROKE
+                strokeWidth = 1.5f
+                shader = LinearGradient(
+                    photoInsetRecessRect.left,
+                    photoInsetRecessRect.top,
+                    photoInsetRecessRect.left,
+                    photoInsetRecessRect.bottom,
+                    Color.argb((255 * 0.18f).roundToInt(), 0x2E, 0x22, 0x16),
+                    Color.argb((255 * 0.35f).roundToInt(), 0xFF, 0xFF, 0xFF),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawLine(
                 photoInsetRecessRect.left,
                 photoInsetRecessRect.top,
+                photoInsetRecessRect.right,
+                photoInsetRecessRect.top,
+                photoHairlinePaint,
+            )
+            canvas.drawLine(
                 photoInsetRecessRect.left,
                 photoInsetRecessRect.bottom,
-                Color.argb((255 * 0.18f).roundToInt(), 0x2E, 0x22, 0x16),
-                Color.argb((255 * 0.35f).roundToInt(), 0xFF, 0xFF, 0xFF),
-                Shader.TileMode.CLAMP,
+                photoInsetRecessRect.right,
+                photoInsetRecessRect.bottom,
+                photoHairlinePaint,
             )
         }
-        canvas.drawRect(photoInsetRecessRect, photoHairlinePaint)
 
         // 3. 下半部：双面刊物编辑区
         val editorialLeft = cardLeft + 4f
@@ -1952,6 +2056,141 @@ object EditorialShareCardRenderer {
         }
 
         canvas.restore()
+    }
+
+    /**
+     * Round 60：在 3:4 导出晒图卡照片画幅裁切区（[photoRect]）内轻叠既有 `R.drawable.pbr_photo_matte_sheen`
+     * 丝绒相纸光学镀膜（`alpha = 0.08f`）与 350gsm 压裱内槽微影（Matte Mount Inner Bevel）：
+     * - 全程严格 `canvas.clipRect(photoRect)` 裁切于照片窗框内缘，绝不向外溢出遮挡外框白边、EXIF、眉标或 R51 邮戳；
+     * - 贴图解码采用 `runCatching` 安全判空并在 `finally` 中确定性 `recycle()` 防内存泄漏；
+     * - 由 [prepareDynamicShareCardBase] 统一调用，确保暖棉纸、暗房黑胶、零文案徕卡画幅与留声短片动态底图 100% 同源。
+     */
+    private fun drawPhotoMatteSheenAndMountBevel(
+        context: Context,
+        canvas: Canvas,
+        photoRect: RectF,
+        style: ShareCardStyle,
+    ) {
+        if (photoRect.width() <= 0f || photoRect.height() <= 0f) return
+        val mountStyle = EditorialPhotoMountSpec.resolveStyle(style)
+
+        canvas.save()
+        try {
+            canvas.clipRect(photoRect)
+
+            // 1. 复用既有 R.drawable.pbr_photo_matte_sheen 丝绒相纸镀膜（0 KB 增量，alpha = 0.08f）
+            val sheenBmp = runCatching {
+                BitmapFactory.decodeResource(context.resources, R.drawable.pbr_photo_matte_sheen)
+            }.getOrNull()
+            if (sheenBmp != null) {
+                try {
+                    val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
+                        alpha = mountStyle.matteSheenAlphaByte
+                    }
+                    canvas.drawBitmap(sheenBmp, null, photoRect, sheenPaint)
+                } finally {
+                    if (!sheenBmp.isRecycled) sheenBmp.recycle()
+                }
+            }
+
+            // 2. 350gsm 压裱内槽微影（Matte Mount Inner Bevel）：顶+左压影、底+右反光切边（2.5px 渐变压槽，四角无缝不脏边）
+            val bevelPx = mountStyle.bevelWidthPx.coerceAtMost(
+                minOf(photoRect.width(), photoRect.height()) * 0.25f,
+            )
+            if (bevelPx > 0f) {
+                val topLeftOuter = mountStyle.topLeftShadowArgb
+                val topLeftInner = scaleColorAlpha(topLeftOuter, 0.28f)
+                val bottomRightOuter = mountStyle.bottomRightHighlightArgb
+                val bottomRightInner = scaleColorAlpha(bottomRightOuter, 0.28f)
+
+                val topShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.FILL
+                    shader = LinearGradient(
+                        photoRect.left,
+                        photoRect.top,
+                        photoRect.left,
+                        photoRect.top + bevelPx,
+                        topLeftOuter,
+                        topLeftInner,
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(
+                    photoRect.left,
+                    photoRect.top,
+                    photoRect.right,
+                    photoRect.top + bevelPx,
+                    topShadowPaint,
+                )
+
+                val leftShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.FILL
+                    shader = LinearGradient(
+                        photoRect.left,
+                        photoRect.top,
+                        photoRect.left + bevelPx,
+                        photoRect.top,
+                        topLeftOuter,
+                        topLeftInner,
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(
+                    photoRect.left,
+                    photoRect.top + bevelPx,
+                    photoRect.left + bevelPx,
+                    photoRect.bottom,
+                    leftShadowPaint,
+                )
+
+                val bottomHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.FILL
+                    shader = LinearGradient(
+                        photoRect.left,
+                        photoRect.bottom,
+                        photoRect.left,
+                        photoRect.bottom - bevelPx,
+                        bottomRightOuter,
+                        bottomRightInner,
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(
+                    photoRect.left + bevelPx,
+                    photoRect.bottom - bevelPx,
+                    photoRect.right,
+                    photoRect.bottom,
+                    bottomHighlightPaint,
+                )
+
+                val rightHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.style = Paint.Style.FILL
+                    shader = LinearGradient(
+                        photoRect.right,
+                        photoRect.top,
+                        photoRect.right - bevelPx,
+                        photoRect.top,
+                        bottomRightOuter,
+                        bottomRightInner,
+                        Shader.TileMode.CLAMP,
+                    )
+                }
+                canvas.drawRect(
+                    photoRect.right - bevelPx,
+                    photoRect.top + bevelPx,
+                    photoRect.right,
+                    photoRect.bottom - bevelPx,
+                    rightHighlightPaint,
+                )
+            }
+        } finally {
+            canvas.restore()
+        }
+    }
+
+    private fun scaleColorAlpha(argb: Int, factor: Float): Int {
+        val a = (Color.alpha(argb) * factor).roundToInt().coerceIn(0, 255)
+        return Color.argb(a, Color.red(argb), Color.green(argb), Color.blue(argb))
     }
 
     private fun drawEditorialShareCard(
