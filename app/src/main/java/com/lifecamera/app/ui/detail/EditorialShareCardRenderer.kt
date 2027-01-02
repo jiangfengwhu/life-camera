@@ -308,6 +308,74 @@ object EditorialShareCardRenderer {
         return "%02d:%02d".format(java.util.Locale.US, mins, secs)
     }
 
+    /**
+     * 格式化留声短片逐帧递增的等宽 `tnum` 播放读数（如 `00:00` -> `00:01` -> `00:14`）。
+     */
+    fun formatMiniCassetteElapsed(elapsedMs: Long): String {
+        val safeMs = elapsedMs.coerceAtLeast(0L)
+        val totalSec = safeMs / 1000L
+        val mins = totalSec / 60L
+        val secs = totalSec % 60L
+        return "%02d:%02d".format(java.util.Locale.US, mins, secs)
+    }
+
+    /**
+     * 留声短片逐帧导出期间复用的微缩磁带 PBR 贴图与字体缓存，避免每帧重复解码资源，
+     * 导出结束或取消时通过 [close] 确定性回收全部临时 Bitmap（零 OOM）。
+     */
+    class DynamicCassetteBitmapCache internal constructor(
+        internal val shellBitmap: Bitmap?,
+        internal val reelBitmap: Bitmap?,
+        internal val glassBitmap: Bitmap?,
+        internal val monoTypeface: Typeface,
+    ) : AutoCloseable {
+        override fun close() {
+            shellBitmap?.let { if (!it.isRecycled) it.recycle() }
+            reelBitmap?.let { if (!it.isRecycled) it.recycle() }
+            glassBitmap?.let { if (!it.isRecycled) it.recycle() }
+        }
+
+        companion object {
+            fun open(context: Context): DynamicCassetteBitmapCache {
+                val res = context.resources
+                val shell = runCatching {
+                    BitmapFactory.decodeResource(res, R.drawable.pbr_cassette_strip_shell)
+                }.getOrNull()
+                val reel = runCatching {
+                    BitmapFactory.decodeResource(res, R.drawable.pbr_cassette_micro_reel)
+                }.getOrNull()
+                val glass = runCatching {
+                    BitmapFactory.decodeResource(res, R.drawable.pbr_cassette_strip_glass)
+                }.getOrNull()
+                val mono = loadTypefaceOrFallback(context, R.font.jetbrains_mono, Typeface.MONOSPACE)
+                return DynamicCassetteBitmapCache(
+                    shellBitmap = shell,
+                    reelBitmap = reel,
+                    glassBitmap = glass,
+                    monoTypeface = mono,
+                )
+            }
+        }
+    }
+
+    /**
+     * 预渲染好的 3:4 晒图卡静态底图（含底纸、照片、EXIF、日期地点、手写正文、分隔线与「— 像诉」落款，不含动态磁带条）：
+     * 供留声短片逐帧导出时高频复用，单帧只需重绘底部微缩磁带条区域。
+     */
+    class ShareCardDynamicFrameBase internal constructor(
+        val baseBitmap: Bitmap,
+        val cassetteStripRect: RectF,
+        val isDarkroom: Boolean,
+        val voiceDurationMs: Long,
+        val hasCassetteStrip: Boolean,
+    ) : AutoCloseable {
+        override fun close() {
+            if (!baseBitmap.isRecycled) {
+                baseBitmap.recycle()
+            }
+        }
+    }
+
     private const val LINE_START_FORBIDDEN_PUNCTUATION: String = "，。！？；：、…—·」』》〉）】”’,.!?;:)]}"
     private const val LINE_END_FORBIDDEN_PUNCTUATION: String = "「『《〈（【“‘([{"
 
@@ -667,6 +735,136 @@ object EditorialShareCardRenderer {
         style: ShareCardStyle = ShareCardStyle.WARM_COTTON,
         cardIndex: Int = 1,
     ): Bitmap {
+        return renderFrame(
+            context = context,
+            photoBitmap = photoBitmap,
+            story = story,
+            location = location,
+            timestampMillis = timestampMillis,
+            hasVoiceMemo = hasVoiceMemo,
+            voiceDurationMs = voiceDurationMs,
+            exifSnapshot = exifSnapshot,
+            style = style,
+            cardIndex = cardIndex,
+            reelAngleDeg = 0f,
+            ledPulseAlpha = 1f,
+            currentElapsedMs = null,
+        )
+    }
+
+    /**
+     * 渲染单帧带动态磁带参数的 3:4（1080×1440）双面编辑感晒图卡：
+     * - 当 `reelAngleDeg = 0f`、`ledPulseAlpha = 1f`、`currentElapsedMs = null` 时，输出与静态 [renderDoubleSidedEditorialBitmap] 像素级完全一致；
+     * - 支持左右双卷轴 `1.07x` 差速微旋转、暖琥珀指示灯呼吸光与实时递增的 `tnum` 时间读数。
+     */
+    fun renderFrame(
+        context: Context,
+        photoBitmap: Bitmap,
+        story: String?,
+        location: String?,
+        timestampMillis: Long,
+        hasVoiceMemo: Boolean,
+        voiceDurationMs: Long = 0L,
+        exifSnapshot: PhotoExifSnapshot? = null,
+        style: ShareCardStyle = ShareCardStyle.WARM_COTTON,
+        cardIndex: Int = 1,
+        reelAngleDeg: Float = 0f,
+        ledPulseAlpha: Float = 1f,
+        currentElapsedMs: Long? = null,
+    ): Bitmap {
+        val base = prepareDynamicShareCardBase(
+            context = context,
+            photoBitmap = photoBitmap,
+            story = story,
+            location = location,
+            timestampMillis = timestampMillis,
+            hasVoiceMemo = hasVoiceMemo,
+            voiceDurationMs = voiceDurationMs,
+            exifSnapshot = exifSnapshot,
+            style = style,
+            cardIndex = cardIndex,
+        )
+        if (base.hasCassetteStrip) {
+            val monoTypeface = loadTypefaceOrFallback(context, R.font.jetbrains_mono, Typeface.MONOSPACE)
+            drawMiniaturePbrCassetteStrip(
+                context = context,
+                canvas = Canvas(base.baseBitmap),
+                stripRect = base.cassetteStripRect,
+                isDarkroom = base.isDarkroom,
+                voiceDurationMs = base.voiceDurationMs,
+                monoTypeface = monoTypeface,
+                reelAngleDeg = reelAngleDeg,
+                ledPulseAlpha = ledPulseAlpha,
+                currentElapsedMs = currentElapsedMs,
+                cachedAssets = null,
+            )
+        }
+        return base.baseBitmap
+    }
+
+    /**
+     * 留声短片高频逐帧合成渲染：复用已预渲染的静态底图 [base] 与磁带贴图缓存 [cachedAssets]，
+     * 直接绘制到目标 [targetCanvas]（如 `MediaCodec` 输入 `Surface`），单帧仅重绘底部微缩磁带条区域。
+     */
+    fun renderFrame(
+        context: Context,
+        base: ShareCardDynamicFrameBase,
+        targetCanvas: Canvas,
+        targetWidthPx: Int = base.baseBitmap.width,
+        targetHeightPx: Int = base.baseBitmap.height,
+        reelAngleDeg: Float = 0f,
+        ledPulseAlpha: Float = 1f,
+        currentElapsedMs: Long? = null,
+        cachedAssets: DynamicCassetteBitmapCache? = null,
+    ) {
+        val baseW = base.baseBitmap.width.coerceAtLeast(1)
+        val baseH = base.baseBitmap.height.coerceAtLeast(1)
+        val safeTargetW = targetWidthPx.coerceAtLeast(1)
+        val safeTargetH = targetHeightPx.coerceAtLeast(1)
+        val scaleX = safeTargetW.toFloat() / baseW.toFloat()
+        val scaleY = safeTargetH.toFloat() / baseH.toFloat()
+
+        targetCanvas.save()
+        if (scaleX != 1f || scaleY != 1f) {
+            targetCanvas.scale(scaleX, scaleY)
+        }
+        val basePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+        targetCanvas.drawBitmap(base.baseBitmap, 0f, 0f, basePaint)
+        if (base.hasCassetteStrip) {
+            val monoTypeface = cachedAssets?.monoTypeface
+                ?: loadTypefaceOrFallback(context, R.font.jetbrains_mono, Typeface.MONOSPACE)
+            drawMiniaturePbrCassetteStrip(
+                context = context,
+                canvas = targetCanvas,
+                stripRect = base.cassetteStripRect,
+                isDarkroom = base.isDarkroom,
+                voiceDurationMs = base.voiceDurationMs,
+                monoTypeface = monoTypeface,
+                reelAngleDeg = reelAngleDeg,
+                ledPulseAlpha = ledPulseAlpha,
+                currentElapsedMs = currentElapsedMs,
+                cachedAssets = cachedAssets,
+            )
+        }
+        targetCanvas.restore()
+    }
+
+    /**
+     * 预渲染 1 张可复用的 3:4（1080×1440）晒图卡静态底图（含底纸、照片、EXIF、日期地点、手写正文、分隔线与「— 像诉」落款，不含微缩磁带条），
+     * 供留声短片逐帧导出复用，调用方须在 `finally` 中调用 [ShareCardDynamicFrameBase.close] 确定性回收。
+     */
+    fun prepareDynamicShareCardBase(
+        context: Context,
+        photoBitmap: Bitmap,
+        story: String?,
+        location: String?,
+        timestampMillis: Long,
+        hasVoiceMemo: Boolean,
+        voiceDurationMs: Long = 0L,
+        exifSnapshot: PhotoExifSnapshot? = null,
+        style: ShareCardStyle = ShareCardStyle.WARM_COTTON,
+        cardIndex: Int = 1,
+    ): ShareCardDynamicFrameBase {
         val canvasW = SHARE_CARD_3X4_WIDTH_PX
         val canvasH = SHARE_CARD_3X4_HEIGHT_PX
         val bitmap = Bitmap.createBitmap(canvasW, canvasH, Bitmap.Config.ARGB_8888)
@@ -958,22 +1156,12 @@ object EditorialShareCardRenderer {
         }
         canvas.drawLine(editorialLeft, footerRuleY, editorialRight, footerRuleY, footerHairlinePaint)
 
-        // 3C. 底部区：左侧微缩哑光黑双卷轴实体 PBR 磁带条（仅有语音时绘制，同源复用 R36 高清 PBR 资产）+ 右下克制「— 像诉」手写落款
+        // 3C. 计算底部微缩磁带条区域（动态帧渲染阶段再叠加绘制，底图保留纯净相纸背景）
         val showCassetteStrip = hasVoiceMemo || voiceDurationMs > 0L
-        if (showCassetteStrip) {
-            val stripTop = (footerBaselineY - 58f).coerceAtLeast((footerRuleY + 20f).coerceAtMost(1300f))
-            val stripHeight = 56f
-            val stripWidth = 348f
-            val stripRect = RectF(editorialLeft, stripTop, editorialLeft + stripWidth, stripTop + stripHeight)
-            drawMiniaturePbrCassetteStrip(
-                context = context,
-                canvas = canvas,
-                stripRect = stripRect,
-                isDarkroom = isDarkroom,
-                voiceDurationMs = voiceDurationMs,
-                monoTypeface = monoTypeface,
-            )
-        }
+        val stripTop = (footerBaselineY - 58f).coerceAtLeast((footerRuleY + 20f).coerceAtMost(1300f))
+        val stripHeight = 56f
+        val stripWidth = 348f
+        val stripRect = RectF(editorialLeft, stripTop, editorialLeft + stripWidth, stripTop + stripHeight)
 
         // 右下角克制手写落款「— 像诉」（R41 微增 +2f 至 30f 并加深至 0.84f，与左下微缩 PBR 磁带条达成视觉天平）
         val signaturePaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
@@ -1019,14 +1207,21 @@ object EditorialShareCardRenderer {
             canvas.drawText(ellipsizedFooterLeft, editorialLeft, footerBaselineY - 14f, footerLeftPaint)
         }
 
-        return bitmap
+        return ShareCardDynamicFrameBase(
+            baseBitmap = bitmap,
+            cassetteStripRect = stripRect,
+            isDarkroom = isDarkroom,
+            voiceDurationMs = voiceDurationMs,
+            hasCassetteStrip = showCassetteStrip,
+        )
     }
 
     /**
      * 在 3:4 导出晒图卡底栏左侧绘制与 R36/R37 背面同源的微缩哑光黑/拉丝金属双卷轴实体 PBR 磁带条：
      * - 复用 `pbr_cassette_strip_shell`、`pbr_cassette_micro_reel`、`pbr_cassette_strip_glass` 高清贴图并高保真抗锯齿绘制；
      * - 暖棉纸与暗房黑胶双皮肤分别适配融纸接触影与凹印/暖金微倒角，确保如实体压印于相纸之上；
-     * - 左侧叠印暖琥珀微光点 LED，中段烟熏亚克力观察窗内嵌双微卷轴、深氧化铁磁带丝与清晰 `tnum` 时长读数。
+     * - 左侧叠印暖琥珀微光点 LED（支持 [ledPulseAlpha] 呼吸亮度调制），中段烟熏亚克力观察窗内嵌双微卷轴
+     *   （左卷轴 [reelAngleDeg]、右卷轴 `1.07x` 差速微旋转）、深氧化铁磁带丝与清晰 `tnum` 时长/递增读数。
      */
     private fun drawMiniaturePbrCassetteStrip(
         context: Context,
@@ -1035,6 +1230,10 @@ object EditorialShareCardRenderer {
         isDarkroom: Boolean,
         voiceDurationMs: Long,
         monoTypeface: Typeface,
+        reelAngleDeg: Float = 0f,
+        ledPulseAlpha: Float = 1f,
+        currentElapsedMs: Long? = null,
+        cachedAssets: DynamicCassetteBitmapCache? = null,
     ) {
         val cornerRadius = 13f
         val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
@@ -1080,8 +1279,10 @@ object EditorialShareCardRenderer {
             )
         }
 
-        // 2. 暖枪灰/哑光黑拉丝铝磁带机身 PBR 贴图（严格回收 Bitmap，并提供安全 fallback）
-        val shellBmp = runCatching {
+        // 2. 暖枪灰/哑光黑拉丝铝磁带机身 PBR 贴图（优先复用缓存，非缓存解码严格回收 Bitmap，并提供安全 fallback）
+        val cachedShell = cachedAssets?.shellBitmap?.takeIf { !it.isRecycled }
+        val ownedShell = cachedShell == null
+        val shellBmp = cachedShell ?: runCatching {
             BitmapFactory.decodeResource(context.resources, R.drawable.pbr_cassette_strip_shell)
         }.getOrNull()
         val clipPath = Path().apply {
@@ -1100,7 +1301,9 @@ object EditorialShareCardRenderer {
                 )
                 canvas.drawBitmap(shellBmp, src, stripRect, bitmapPaint)
             } finally {
-                if (!shellBmp.isRecycled) shellBmp.recycle()
+                if (ownedShell) {
+                    if (!shellBmp.isRecycled) shellBmp.recycle()
+                }
             }
         } else {
             val fallbackShellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1118,7 +1321,8 @@ object EditorialShareCardRenderer {
             canvas.drawRoundRect(stripRect, cornerRadius, cornerRadius, fallbackShellPaint)
         }
 
-        // 3. 左侧暖琥珀微光点 LED（模拟通电留声硬件指示灯）
+        // 3. 左侧暖琥珀微光点 LED（模拟通电留声硬件指示灯，支持呼吸光 alpha 调制）
+        val safeLedAlpha = if (ledPulseAlpha.isFinite()) ledPulseAlpha.coerceIn(0f, 1f) else 1f
         val centerY = stripRect.centerY()
         val ledCx = stripRect.left + 21f
         val ledGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1128,7 +1332,7 @@ object EditorialShareCardRenderer {
                 centerY,
                 9f,
                 intArrayOf(
-                    Color.argb(158, 0xE8, 0xA8, 0x49),
+                    Color.argb((158f * safeLedAlpha).roundToInt().coerceIn(0, 255), 0xE8, 0xA8, 0x49),
                     Color.TRANSPARENT,
                 ),
                 floatArrayOf(0f, 1f),
@@ -1136,9 +1340,16 @@ object EditorialShareCardRenderer {
             )
         }
         canvas.drawCircle(ledCx, centerY, 9f, ledGlowPaint)
+        val ledCoreAlpha = (255f * (0.45f + 0.55f * safeLedAlpha)).roundToInt().coerceIn(0, 255)
+        val ledCoreBase = Color.parseColor("#F2BE68")
         val ledCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.parseColor("#F2BE68")
+            color = Color.argb(
+                ledCoreAlpha,
+                Color.red(ledCoreBase),
+                Color.green(ledCoreBase),
+                Color.blue(ledCoreBase),
+            )
         }
         canvas.drawCircle(ledCx, centerY, 2.8f, ledCorePaint)
 
@@ -1181,9 +1392,13 @@ object EditorialShareCardRenderer {
             tapeHighlightPaint,
         )
 
-        val reelBmp = runCatching {
+        val cachedReel = cachedAssets?.reelBitmap?.takeIf { !it.isRecycled }
+        val ownedReel = cachedReel == null
+        val reelBmp = cachedReel ?: runCatching {
             BitmapFactory.decodeResource(context.resources, R.drawable.pbr_cassette_micro_reel)
         }.getOrNull()
+        val safeLeftAngle = if (reelAngleDeg.isFinite()) reelAngleDeg else 0f
+        val rightReelAngle = VoicePostcardVideoSpec.computeRightReelAngleDeg(safeLeftAngle)
         if (reelBmp != null) {
             try {
                 val rInset = 5.coerceAtMost((reelBmp.width / 8).coerceAtMost(reelBmp.height / 8))
@@ -1194,15 +1409,24 @@ object EditorialShareCardRenderer {
                     (reelBmp.height - rInset).coerceAtLeast(rInset + 1),
                 )
                 val leftReelDst = RectF(leftReelCx - reelRadius, centerY - reelRadius, leftReelCx + reelRadius, centerY + reelRadius)
-                canvas.drawBitmap(reelBmp, reelSrc, leftReelDst, bitmapPaint)
+                if (safeLeftAngle != 0f) {
+                    canvas.save()
+                    canvas.rotate(safeLeftAngle, leftReelCx, centerY)
+                    canvas.drawBitmap(reelBmp, reelSrc, leftReelDst, bitmapPaint)
+                    canvas.restore()
+                } else {
+                    canvas.drawBitmap(reelBmp, reelSrc, leftReelDst, bitmapPaint)
+                }
 
                 canvas.save()
-                canvas.rotate(28f, rightReelCx, centerY)
+                canvas.rotate(rightReelAngle, rightReelCx, centerY)
                 val rightReelDst = RectF(rightReelCx - reelRadius, centerY - reelRadius, rightReelCx + reelRadius, centerY + reelRadius)
                 canvas.drawBitmap(reelBmp, reelSrc, rightReelDst, bitmapPaint)
                 canvas.restore()
             } finally {
-                if (!reelBmp.isRecycled) reelBmp.recycle()
+                if (ownedReel) {
+                    if (!reelBmp.isRecycled) reelBmp.recycle()
+                }
             }
         } else {
             val fallbackReelOuter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1220,8 +1444,12 @@ object EditorialShareCardRenderer {
             canvas.drawCircle(rightReelCx, centerY, 3.2f, fallbackReelHub)
         }
 
-        // 清晰等宽 tnum 时长读数（如 00:14）
-        val durationText = formatMiniCassetteDuration(voiceDurationMs)
+        // 清晰等宽 tnum 时长/实时播放读数（静态如 00:14，动态留声短片递增如 00:01 -> 00:14）
+        val durationText = if (currentElapsedMs != null) {
+            formatMiniCassetteElapsed(currentElapsedMs)
+        } else {
+            formatMiniCassetteDuration(voiceDurationMs)
+        }
         val durationPaint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
             color = Color.parseColor("#EDE3D5")
             textSize = 21f
@@ -1235,7 +1463,9 @@ object EditorialShareCardRenderer {
         canvas.drawText(durationText, windowRect.right - 13f, textBaselineY, durationPaint)
 
         // 38° 斜向烟熏亚克力玻璃折光 PBR 覆盖层
-        val glassBmp = runCatching {
+        val cachedGlass = cachedAssets?.glassBitmap?.takeIf { !it.isRecycled }
+        val ownedGlass = cachedGlass == null
+        val glassBmp = cachedGlass ?: runCatching {
             BitmapFactory.decodeResource(context.resources, R.drawable.pbr_cassette_strip_glass)
         }.getOrNull()
         if (glassBmp != null) {
@@ -1259,7 +1489,9 @@ object EditorialShareCardRenderer {
                 canvas.drawBitmap(glassBmp, glassSrc, windowRect, glassPaint)
                 canvas.restore()
             } finally {
-                if (!glassBmp.isRecycled) glassBmp.recycle()
+                if (ownedGlass) {
+                    if (!glassBmp.isRecycled) glassBmp.recycle()
+                }
             }
         }
 

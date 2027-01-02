@@ -136,6 +136,10 @@ import com.lifecamera.app.ui.detail.EditorialShareCardRenderer
 import com.lifecamera.app.ui.detail.PostcardFlipAndCassetteContract
 import com.lifecamera.app.ui.detail.ShareCardStyle
 import com.lifecamera.app.ui.detail.ShareCardStylePreference
+import com.lifecamera.app.ui.detail.VoicePostcardVideoExporter
+import com.lifecamera.app.ui.detail.VoiceVideoExportOutcome
+import com.lifecamera.app.ui.detail.VoiceVideoExportPhase
+import kotlin.math.roundToInt
 import com.lifecamera.app.ui.journal.PaperJournalCanvasOverlay
 import com.lifecamera.app.ui.journal.PaperJournalDocument
 import com.lifecamera.app.ui.journal.PaperJournalReadOnlyOverlay
@@ -682,6 +686,13 @@ fun MuseumExhibitDetailScreen(
     }
     var sharePreviewBitmap by remember(activeRecord.id) { mutableStateOf<Bitmap?>(null) }
     var sharePreviewRenderJob by remember(activeRecord.id) { mutableStateOf<Job?>(null) }
+    var voiceVideoExportPhase by remember(activeRecord.id) { mutableStateOf(VoiceVideoExportPhase.IDLE) }
+    var voiceVideoExportProgress by remember(activeRecord.id) { mutableFloatStateOf(0f) }
+    var exportedVoiceVideoFile by remember(activeRecord.id) { mutableStateOf<java.io.File?>(null) }
+    var voiceVideoExportJob by remember(activeRecord.id) { mutableStateOf<Job?>(null) }
+    DisposableEffect(activeRecord.id) {
+        onDispose { voiceVideoExportJob?.cancel() }
+    }
     val sharePreviewProgress = remember(activeRecord.id) { Animatable(0f) }
     var toastMessage by remember { mutableStateOf<String?>(null) }
 
@@ -1049,11 +1060,20 @@ fun MuseumExhibitDetailScreen(
         }
     }
 
+    fun resetVoiceVideoExportState() {
+        voiceVideoExportJob?.cancel()
+        voiceVideoExportJob = null
+        voiceVideoExportPhase = VoiceVideoExportPhase.IDLE
+        voiceVideoExportProgress = 0f
+        exportedVoiceVideoFile = null
+    }
+
     fun dismissShareCardPreview() {
         if (!isSharePreviewOpen || isDismissingSharePreview) return
         isDismissingSharePreview = true
         shareCardSavedResetJob?.cancel()
         isShareCardSavedSuccess = false
+        resetVoiceVideoExportState()
         scope.launch {
             try {
                 if (!motionPolicy.useInstantDeckSnap) {
@@ -1118,6 +1138,7 @@ fun MuseumExhibitDetailScreen(
         tactile.haptic(HapticCue.TICK)
         shareCardSavedResetJob?.cancel()
         isShareCardSavedSuccess = false
+        resetVoiceVideoExportState()
         selectedShareCardStyle = targetStyle
         ShareCardStylePreference.savePreferredStyle(context, targetStyle)
         loadShareCardPreviewBitmapForStyle(targetStyle)
@@ -1128,6 +1149,7 @@ fun MuseumExhibitDetailScreen(
         isDismissingSharePreview = false
         shareCardSavedResetJob?.cancel()
         isShareCardSavedSuccess = false
+        resetVoiceVideoExportState()
         autoPutBackCancelled = true
         isMoreMenuOpen = false
         if (isBackEditing) exitBackEditingAndSave()
@@ -1231,6 +1253,62 @@ fun MuseumExhibitDetailScreen(
                 context.startActivity(Intent.createChooser(shareIntent, "分享明信片"))
             } else {
                 showToast("生成分享明信片失败")
+            }
+        }
+    }
+
+    fun exportOrShareVoiceVideoNow() {
+        if (!hasVoiceMemo || voiceVideoExportPhase == VoiceVideoExportPhase.EXPORTING) return
+        val existingVideo = exportedVoiceVideoFile?.takeIf { it.isFile && it.length() > 0L }
+        if (voiceVideoExportPhase == VoiceVideoExportPhase.SAVED && existingVideo != null) {
+            tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
+            runCatching {
+                val shareIntent = VoicePostcardVideoExporter.buildShareVideoIntent(context, existingVideo)
+                context.startActivity(Intent.createChooser(shareIntent, "分享留声短片"))
+            }.onFailure {
+                showToast("无法调起系统分享")
+            }
+            return
+        }
+
+        tactile.feedback(MechanicalSound.VELVET_LATCH, HapticCue.CLICK, volume = 0.72f)
+        voiceVideoExportPhase = VoiceVideoExportPhase.EXPORTING
+        voiceVideoExportProgress = 0f
+        exportedVoiceVideoFile = null
+        val activeStyle = selectedShareCardStyle
+        voiceVideoExportJob?.cancel()
+        voiceVideoExportJob = scope.launch {
+            val outcome = VoicePostcardVideoExporter.exportVoicePostcardVideo(
+                context = context,
+                photoPath = activeRecord.photoPath,
+                recordId = activeRecord.id,
+                voiceMemoPath = activeRecord.voiceMemoPath,
+                story = storyDraft.ifBlank { null },
+                location = locationDraft.ifBlank { null },
+                timestampMillis = activeRecord.timestampMillis,
+                voiceDurationMs = totalDurationMs,
+                exifSnapshot = exifSnapshot,
+                style = activeStyle,
+                cardIndex = activeExhibitNumber,
+                onProgress = { progress ->
+                    voiceVideoExportProgress = progress.coerceIn(0f, 1f)
+                },
+            )
+            when (outcome) {
+                is VoiceVideoExportOutcome.Success -> {
+                    tactile.haptic(HapticCue.CONFIRM)
+                    exportedVoiceVideoFile = outcome.cacheFile
+                    voiceVideoExportProgress = 1f
+                    voiceVideoExportPhase = VoiceVideoExportPhase.SAVED
+                    showToast(
+                        if (outcome.savedToGallery) "留声短片已存相册，再点可分享" else "留声短片已生成，再点可分享",
+                    )
+                }
+                is VoiceVideoExportOutcome.Failed -> {
+                    voiceVideoExportPhase = VoiceVideoExportPhase.IDLE
+                    voiceVideoExportProgress = 0f
+                    showToast(outcome.userMessage)
+                }
             }
         }
     }
@@ -2390,6 +2468,9 @@ fun MuseumExhibitDetailScreen(
                 selectedStyle = selectedShareCardStyle,
                 story = storyDraft,
                 location = locationDraft,
+                hasVoiceMemo = hasVoiceMemo,
+                voiceVideoExportPhase = voiceVideoExportPhase,
+                voiceVideoExportProgress = voiceVideoExportProgress,
                 isLoading = isSharePreviewLoading,
                 isSaving = isSavingShareCard,
                 isSavedSuccess = isShareCardSavedSuccess,
@@ -2402,6 +2483,7 @@ fun MuseumExhibitDetailScreen(
                 onDismiss = { dismissShareCardPreview() },
                 onSaveToGallery = { saveShareCardToGalleryNow() },
                 onShareToFriends = { sharePostcardNow() },
+                onExportOrShareVoiceVideo = { exportOrShareVoiceVideoNow() },
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(35f),
@@ -2801,6 +2883,9 @@ private fun ShareCardPreviewOverlay(
     selectedStyle: ShareCardStyle,
     story: String = "",
     location: String = "",
+    hasVoiceMemo: Boolean = false,
+    voiceVideoExportPhase: VoiceVideoExportPhase = VoiceVideoExportPhase.IDLE,
+    voiceVideoExportProgress: Float = 0f,
     isLoading: Boolean,
     isSaving: Boolean,
     isSavedSuccess: Boolean = false,
@@ -2813,6 +2898,7 @@ private fun ShareCardPreviewOverlay(
     onDismiss: () -> Unit,
     onSaveToGallery: () -> Unit,
     onShareToFriends: () -> Unit,
+    onExportOrShareVoiceVideo: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(8.dp)
@@ -3198,10 +3284,9 @@ private fun ShareCardPreviewOverlay(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-
                 // 精密内陷金属滑槽 + 滚花拉丝金属实体拨钮滑块（pbr_toggle_track_recessed + pbr_toggle_thumb_knurled）
-                val styleTabWidthDp = 82.dp
+                val hasCompactThreeWayAuxRow = hasVoiceMemo && story.isNotBlank()
+                val styleTabWidthDp = if (hasCompactThreeWayAuxRow) 64.dp else 82.dp
                 val styleTabHeightDp = 30.dp
                 val styleTabGapDp = 2.dp
                 val tabStepPx = with(density) { (styleTabWidthDp + styleTabGapDp).toPx() }
@@ -3213,6 +3298,9 @@ private fun ShareCardPreviewOverlay(
                     ),
                     label = "shareStyleThumbProgress",
                 )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -3325,9 +3413,9 @@ private fun ShareCardPreviewOverlay(
                             contentDescription = if (isCaptionCopied) "已复制配文" else "复制配文",
                             style = PbrHardwarePillStyle.OBSIDIAN,
                             height = 38.dp,
-                            minWidth = 86.dp,
+                            minWidth = if (hasCompactThreeWayAuxRow) 66.dp else 86.dp,
                             tactile = tactile,
-                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            contentPadding = PaddingValues(horizontal = if (hasCompactThreeWayAuxRow) 10.dp else 14.dp),
                             capTintOverlayProvider = { copyTintOverlayState.value },
                             pressLabel = "sharePreviewCopyCaptionPressScale",
                         ) {
@@ -3337,10 +3425,77 @@ private fun ShareCardPreviewOverlay(
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 letterSpacing = 0.3.sp,
+                                maxLines = 1,
+                                softWrap = false,
                                 style = TextStyle(
                                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                                 ),
                             )
+                        }
+                    }
+
+                    // 有真实语音留声时，在辅助操作行优雅呈现「留声短片」MP4 微胶囊入口（无语音时 100% 不渲染）
+                    if (hasVoiceMemo) {
+                        val isExportingVideo = voiceVideoExportPhase == VoiceVideoExportPhase.EXPORTING
+                        val isSavedVideo = voiceVideoExportPhase == VoiceVideoExportPhase.SAVED
+                        val videoTintOverlayState = animateColorAsState(
+                            targetValue = when (voiceVideoExportPhase) {
+                                VoiceVideoExportPhase.SAVED -> Color(0xFF2D5A2A).copy(alpha = 0.45f)
+                                VoiceVideoExportPhase.EXPORTING -> Color(0xFF9E6E2E).copy(alpha = 0.28f)
+                                VoiceVideoExportPhase.IDLE -> Color.Transparent
+                            },
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+                            label = "sharePreviewVoiceVideoBgColor",
+                        )
+                        val exportPercent = (voiceVideoExportProgress * 100f).roundToInt().coerceIn(0, 99)
+                        val videoLabel = when (voiceVideoExportPhase) {
+                            VoiceVideoExportPhase.IDLE -> "留声短片"
+                            VoiceVideoExportPhase.EXPORTING -> "生成中 $exportPercent%"
+                            VoiceVideoExportPhase.SAVED -> "✓ 已存视频"
+                        }
+                        val videoContentDesc = when (voiceVideoExportPhase) {
+                            VoiceVideoExportPhase.IDLE -> "导出留声短片"
+                            VoiceVideoExportPhase.EXPORTING -> "正在生成留声短片"
+                            VoiceVideoExportPhase.SAVED -> "已存留声短片，轻触分享"
+                        }
+                        PbrHardwarePillButton(
+                            onClick = onExportOrShareVoiceVideo,
+                            contentDescription = videoContentDesc,
+                            style = PbrHardwarePillStyle.OBSIDIAN,
+                            height = 38.dp,
+                            minWidth = if (hasCompactThreeWayAuxRow) 82.dp else 94.dp,
+                            enabled = !isLoading && !isExportingVideo,
+                            tactile = tactile,
+                            contentPadding = PaddingValues(horizontal = if (hasCompactThreeWayAuxRow) 10.dp else 13.dp),
+                            capTintOverlayProvider = { videoTintOverlayState.value },
+                            pressLabel = "sharePreviewVoiceVideoPressScale",
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (!isSavedVideo && !isExportingVideo) {
+                                    Icon(
+                                        imageVector = MuseumVectorIcons.PlayTriangle,
+                                        contentDescription = null,
+                                        tint = Color(0xFFF0C274),
+                                        modifier = Modifier.size(10.dp),
+                                    )
+                                }
+                                Text(
+                                    text = videoLabel,
+                                    color = if (isSavedVideo) Color(0xFFE7F5E3) else Color(0xFFF3E9DC),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    letterSpacing = 0.25.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = TextStyle(
+                                        fontFeatureSettings = "tnum",
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
