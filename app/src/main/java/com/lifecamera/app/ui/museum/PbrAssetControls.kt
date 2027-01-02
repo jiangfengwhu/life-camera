@@ -40,10 +40,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -701,6 +706,69 @@ enum class PbrHardwarePillStyle(
 }
 
 /**
+ * Round 94 实体硬件按键按压光学契约（纯 Kotlin，零 Android 依赖）：
+ * - 键帽顶沿 `0.6.dp` 动态受光微倒角：静止态按 5 大材质与圆键分别给出基准微光，按压下陷后平滑收敛至 `35%`（乘子 `1f - 0.65f * p`），模拟键帽沉入 CNC 金属凹槽避开顶光；
+ * - 槽内暖暗影收紧：按压下陷时线性叠投 `#140F0A` 暖暗影（胶囊长键 `0f -> 0.09f`，圆形金属键 `0f -> 0.10f`）。
+ */
+internal object PbrHardwareKeyPressOpticsSpec {
+    const val TOP_BEVEL_WIDTH_DP: Float = 0.6f
+    const val TOP_BEVEL_PRESSED_ATTENUATION: Float = 0.65f
+    const val TOP_BEVEL_PRESSED_MIN_FACTOR: Float = 0.35f
+
+    const val OBSIDIAN_TOP_BEVEL_ARGB: Long = 0xFFFFF8EEL
+    const val OBSIDIAN_TOP_BEVEL_BASE_ALPHA: Float = 0.14f
+
+    const val IVORY_TOP_BEVEL_ARGB: Long = 0xFFFFFFFFL
+    const val IVORY_TOP_BEVEL_BASE_ALPHA: Float = 0.34f
+
+    const val BRASS_TOP_BEVEL_ARGB: Long = 0xFFFFF3D6L
+    const val BRASS_TOP_BEVEL_BASE_ALPHA: Float = 0.28f
+
+    const val TERRACOTTA_BAR_TOP_BEVEL_ARGB: Long = 0xFFFFEDE0L
+    const val TERRACOTTA_BAR_TOP_BEVEL_BASE_ALPHA: Float = 0.24f
+
+    const val ROUND_TOP_BEVEL_ARGB: Long = 0xFFFFF8EEL
+    const val ROUND_TOP_BEVEL_BASE_ALPHA: Float = 0.22f
+
+    const val RECESS_SHADOW_WARM_ARGB: Long = 0xFF140F0AL
+    const val PILL_RECESS_SHADOW_MAX_ALPHA: Float = 0.09f
+    const val ROUND_RECESS_SHADOW_MAX_ALPHA: Float = 0.10f
+
+    fun clampPressProgress(pressProgress: Float): Float =
+        if (!pressProgress.isFinite()) 0f else pressProgress.coerceIn(0f, 1f)
+
+    fun topBevelColorArgb(style: PbrHardwarePillStyle): Long = when (style) {
+        PbrHardwarePillStyle.OBSIDIAN -> OBSIDIAN_TOP_BEVEL_ARGB
+        PbrHardwarePillStyle.IVORY, PbrHardwarePillStyle.IVORY_BAR -> IVORY_TOP_BEVEL_ARGB
+        PbrHardwarePillStyle.BRASS -> BRASS_TOP_BEVEL_ARGB
+        PbrHardwarePillStyle.TERRACOTTA_BAR -> TERRACOTTA_BAR_TOP_BEVEL_ARGB
+    }
+
+    fun baseTopBevelAlpha(style: PbrHardwarePillStyle): Float = when (style) {
+        PbrHardwarePillStyle.OBSIDIAN -> OBSIDIAN_TOP_BEVEL_BASE_ALPHA
+        PbrHardwarePillStyle.IVORY, PbrHardwarePillStyle.IVORY_BAR -> IVORY_TOP_BEVEL_BASE_ALPHA
+        PbrHardwarePillStyle.BRASS -> BRASS_TOP_BEVEL_BASE_ALPHA
+        PbrHardwarePillStyle.TERRACOTTA_BAR -> TERRACOTTA_BAR_TOP_BEVEL_BASE_ALPHA
+    }
+
+    fun resolveTopBevelAlpha(style: PbrHardwarePillStyle, pressProgress: Float): Float {
+        val clampedP = clampPressProgress(pressProgress)
+        return baseTopBevelAlpha(style) * (1f - TOP_BEVEL_PRESSED_ATTENUATION * clampedP)
+    }
+
+    fun resolveRoundTopBevelAlpha(pressProgress: Float): Float {
+        val clampedP = clampPressProgress(pressProgress)
+        return ROUND_TOP_BEVEL_BASE_ALPHA * (1f - TOP_BEVEL_PRESSED_ATTENUATION * clampedP)
+    }
+
+    fun resolveRecessShadowAlpha(isRoundKey: Boolean, pressProgress: Float): Float {
+        val clampedP = clampPressProgress(pressProgress)
+        val maxAlpha = if (isRoundKey) ROUND_RECESS_SHADOW_MAX_ALPHA else PILL_RECESS_SHADOW_MAX_ALPHA
+        return maxAlpha * clampedP
+    }
+}
+
+/**
  * 4 层极致拟物 PBR 实体硬件长键（零 Compose 绘制画布、零高频重组）：
  * 1. 精密 CNC 凹槽底座（`pbr_btn_pill_obsidian_well`）；
  * 2. 立体微拱车削键帽（`pbr_btn_pill_obsidian_cap` / `pbr_btn_pill_ivory_cap` / `pbr_btn_pill_brass_cap`），
@@ -725,6 +793,7 @@ fun PbrHardwarePillButton(
     extraScaleProvider: () -> Float = { 1f },
     pressLabel: String = "pbrHardwarePillPress",
     isReducedMotion: Boolean? = null,
+    pressProgressOverrideForPreview: Float? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val resolvedReducedMotion = rememberPbrControlsReducedMotion(
@@ -786,9 +855,14 @@ fun PbrHardwarePillButton(
                 .matchParentSize()
                 .graphicsLayer {
                     val p = pressProgressState.value
-                    pbrControlsTransformProbe?.invoke(pressLabel, p)
-                    translationY = p * 1.8.dp.toPx()
-                    val s = 1f - 0.015f * p
+                    val effectiveP = if (pressProgressOverrideForPreview != null) {
+                        PbrHardwareKeyPressOpticsSpec.clampPressProgress(pressProgressOverrideForPreview)
+                    } else {
+                        p
+                    }
+                    pbrControlsTransformProbe?.invoke(pressLabel, effectiveP)
+                    translationY = effectiveP * 1.8.dp.toPx()
+                    val s = 1f - 0.015f * effectiveP
                     scaleX = s
                     scaleY = s
                 },
@@ -808,6 +882,60 @@ fun PbrHardwarePillButton(
                         val tint = capTintOverlayProvider()
                         if (tint.alpha > 0.001f) {
                             drawRect(color = tint)
+                        }
+                    }
+                    .drawWithCache {
+                        val bevelStrokePx = PbrHardwareKeyPressOpticsSpec.TOP_BEVEL_WIDTH_DP.dp.toPx()
+                        val halfStroke = bevelStrokePx * 0.5f
+                        val bevelW = (size.width - bevelStrokePx).coerceAtLeast(0f)
+                        val bevelH = (size.height - bevelStrokePx).coerceAtLeast(0f)
+                        val bevelCornerRadius = CornerRadius((bevelH * 0.5f).coerceAtLeast(0f))
+                        val bevelStroke = Stroke(width = bevelStrokePx)
+                        val bevelBaseColor = Color(PbrHardwareKeyPressOpticsSpec.topBevelColorArgb(style))
+                        val topBevelBrush = Brush.verticalGradient(
+                            0.0f to bevelBaseColor,
+                            0.38f to bevelBaseColor.copy(alpha = 0.32f),
+                            0.62f to Color.Transparent,
+                            1.0f to Color.Transparent,
+                        )
+                        val warmShadowColor = Color(PbrHardwareKeyPressOpticsSpec.RECESS_SHADOW_WARM_ARGB)
+                        val recessShadowBrush = Brush.verticalGradient(
+                            0.0f to warmShadowColor.copy(alpha = PbrHardwareKeyPressOpticsSpec.PILL_RECESS_SHADOW_MAX_ALPHA),
+                            0.55f to warmShadowColor.copy(alpha = PbrHardwareKeyPressOpticsSpec.PILL_RECESS_SHADOW_MAX_ALPHA * 0.68f),
+                            1.0f to warmShadowColor.copy(alpha = PbrHardwareKeyPressOpticsSpec.PILL_RECESS_SHADOW_MAX_ALPHA * 0.28f),
+                        )
+                        onDrawWithContent {
+                            drawContent()
+                            val p = if (pressProgressOverrideForPreview != null) {
+                                PbrHardwareKeyPressOpticsSpec.clampPressProgress(pressProgressOverrideForPreview)
+                            } else {
+                                pressProgressState.value
+                            }
+                            val recessAlpha = PbrHardwareKeyPressOpticsSpec.resolveRecessShadowAlpha(
+                                isRoundKey = false,
+                                pressProgress = p,
+                            )
+                            if (recessAlpha > 0.0005f) {
+                                drawRect(
+                                    brush = recessShadowBrush,
+                                    alpha = (recessAlpha / PbrHardwareKeyPressOpticsSpec.PILL_RECESS_SHADOW_MAX_ALPHA)
+                                        .coerceIn(0f, 1f),
+                                )
+                            }
+                            val topBevelAlpha = PbrHardwareKeyPressOpticsSpec.resolveTopBevelAlpha(
+                                style = style,
+                                pressProgress = p,
+                            )
+                            if (topBevelAlpha > 0.0005f && bevelW > 0f && bevelH > 0f) {
+                                drawRoundRect(
+                                    brush = topBevelBrush,
+                                    topLeft = Offset(halfStroke, halfStroke),
+                                    size = Size(bevelW, bevelH),
+                                    cornerRadius = bevelCornerRadius,
+                                    alpha = topBevelAlpha.coerceIn(0f, 1f),
+                                    style = bevelStroke,
+                                )
+                            }
                         }
                     },
             ) {
@@ -840,6 +968,7 @@ fun PbrHardwareRoundButton(
     tactile: TactileEngine? = null,
     pressLabel: String = "pbrHardwareRoundPress",
     isReducedMotion: Boolean? = null,
+    pressProgressOverrideForPreview: Float? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val resolvedReducedMotion = rememberPbrControlsReducedMotion(
@@ -897,9 +1026,14 @@ fun PbrHardwareRoundButton(
                 .fillMaxSize()
                 .graphicsLayer {
                     val p = pressProgressState.value
-                    pbrControlsTransformProbe?.invoke(pressLabel, p)
-                    translationY = p * 1.8.dp.toPx()
-                    val s = 1f - 0.015f * p
+                    val effectiveP = if (pressProgressOverrideForPreview != null) {
+                        PbrHardwareKeyPressOpticsSpec.clampPressProgress(pressProgressOverrideForPreview)
+                    } else {
+                        p
+                    }
+                    pbrControlsTransformProbe?.invoke(pressLabel, effectiveP)
+                    translationY = effectiveP * 1.8.dp.toPx()
+                    val s = 1f - 0.015f * effectiveP
                     scaleX = s
                     scaleY = s
                 },
@@ -909,6 +1043,62 @@ fun PbrHardwareRoundButton(
                 contentDescription = null,
                 contentScale = ContentScale.FillBounds,
                 modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize(0.704f)
+                    .graphicsLayer {
+                        translationY = (-0.6).dp.toPx()
+                    }
+                    .clip(CircleShape)
+                    .drawWithCache {
+                        val bevelStrokePx = PbrHardwareKeyPressOpticsSpec.TOP_BEVEL_WIDTH_DP.dp.toPx()
+                        val bevelRadius = ((this.size.minDimension - bevelStrokePx) * 0.5f).coerceAtLeast(0f)
+                        val bevelStroke = Stroke(width = bevelStrokePx)
+                        val bevelBaseColor = Color(PbrHardwareKeyPressOpticsSpec.ROUND_TOP_BEVEL_ARGB)
+                        val topBevelBrush = Brush.verticalGradient(
+                            0.0f to bevelBaseColor,
+                            0.38f to bevelBaseColor.copy(alpha = 0.32f),
+                            0.62f to Color.Transparent,
+                            1.0f to Color.Transparent,
+                        )
+                        val warmShadowColor = Color(PbrHardwareKeyPressOpticsSpec.RECESS_SHADOW_WARM_ARGB)
+                        val recessShadowBrush = Brush.verticalGradient(
+                            0.0f to warmShadowColor.copy(alpha = PbrHardwareKeyPressOpticsSpec.ROUND_RECESS_SHADOW_MAX_ALPHA),
+                            0.55f to warmShadowColor.copy(alpha = PbrHardwareKeyPressOpticsSpec.ROUND_RECESS_SHADOW_MAX_ALPHA * 0.68f),
+                            1.0f to warmShadowColor.copy(alpha = PbrHardwareKeyPressOpticsSpec.ROUND_RECESS_SHADOW_MAX_ALPHA * 0.28f),
+                        )
+                        onDrawWithContent {
+                            drawContent()
+                            val p = if (pressProgressOverrideForPreview != null) {
+                                PbrHardwareKeyPressOpticsSpec.clampPressProgress(pressProgressOverrideForPreview)
+                            } else {
+                                pressProgressState.value
+                            }
+                            val recessAlpha = PbrHardwareKeyPressOpticsSpec.resolveRecessShadowAlpha(
+                                isRoundKey = true,
+                                pressProgress = p,
+                            )
+                            if (recessAlpha > 0.0005f) {
+                                drawCircle(
+                                    brush = recessShadowBrush,
+                                    alpha = (recessAlpha / PbrHardwareKeyPressOpticsSpec.ROUND_RECESS_SHADOW_MAX_ALPHA)
+                                        .coerceIn(0f, 1f),
+                                )
+                            }
+                            val topBevelAlpha = PbrHardwareKeyPressOpticsSpec.resolveRoundTopBevelAlpha(
+                                pressProgress = p,
+                            )
+                            if (topBevelAlpha > 0.0005f && bevelRadius > 0f) {
+                                drawCircle(
+                                    brush = topBevelBrush,
+                                    radius = bevelRadius,
+                                    alpha = topBevelAlpha.coerceIn(0f, 1f),
+                                    style = bevelStroke,
+                                )
+                            }
+                        }
+                    },
             )
             Box(
                 contentAlignment = Alignment.Center,
