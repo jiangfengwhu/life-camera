@@ -139,6 +139,7 @@ import com.lifecamera.app.data.IdempotentResourceGuard
 import com.lifecamera.app.data.LocalAlbumPhoto
 import com.lifecamera.app.data.MemoryRecord
 import com.lifecamera.app.data.PhotoStorage
+import com.lifecamera.app.data.SelfieMirrorPolicy
 import com.lifecamera.app.data.StorageHealthLevel
 import com.lifecamera.app.data.StoragePreflightResult
 import com.lifecamera.app.data.runSuspendCatching
@@ -1277,11 +1278,31 @@ fun DualFormCameraHost(
                     filmStyle = captureFilmStyle,
                 )
             } else {
+                val shouldMirrorSingleSelfie = SelfieMirrorPolicy.shouldMirrorSingleCapture(
+                    isFrontCamera = session.useFrontCamera,
+                    isDualCapture = session.dualCameraEnabled,
+                )
                 session.takePicture(
                     context = context,
                     scope = scope,
                     onSaved = { outFile ->
-                        completeCapturedPhoto(outFile = outFile, pulseJob = pulseJob)
+                        if (shouldMirrorSingleSelfie) {
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    runSuspendCatching {
+                                        PhotoStorage.cropCapturedPhotoToAspectRatio(
+                                            file = outFile,
+                                            targetAspectRatio = targetAspectRatio,
+                                            filmStyle = null,
+                                            mirrorHorizontally = true,
+                                        )
+                                    }
+                                }
+                                completeCapturedPhoto(outFile = outFile, pulseJob = pulseJob)
+                            }
+                        } else {
+                            completeCapturedPhoto(outFile = outFile, pulseJob = pulseJob)
+                        }
                     },
                     onError = {
                         session.finishCapture()
