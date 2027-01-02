@@ -141,15 +141,13 @@ class Round22MotionAndHapticPolishContractTest {
         assertEquals(1.0f, PostcardRack3DMetrics.computeRackFaceTurnDepthScale(Float.POSITIVE_INFINITY), 1e-6f)
         assertEquals(1.0f, PostcardRack3DMetrics.computeRackFaceTurnDepthScale(Float.NEGATIVE_INFINITY), 1e-6f)
 
-        // 源码验证：RackFacePrismLayer 在 graphicsLayer 阶段零重组叠乘
+        // 源码验证：保留 computeRackFaceTurnDepthScale 纯数学函数；Round 33 起 RackFacePrismLayer 直接使用 perspScale 消除斜角缝隙
         val rackSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/PostcardRack3D.kt")
         assertTrue(
-            "RackFacePrismLayer 须在 graphicsLayer 阶段调用 computeRackFaceTurnDepthScale 并与 perspScale 叠乘",
+            "PostcardRack3DMetrics 须保留 computeRackFaceTurnDepthScale 纯函数且 RackFacePrismLayer 严格对齐 perspScale",
             rackSrc.contains("fun computeRackFaceTurnDepthScale(faceLocalAngleDeg: Float): Float") &&
-                rackSrc.contains("PostcardRack3DMetrics.computeRackFaceTurnDepthScale(pose.relativeYawDeg)") &&
-                rackSrc.contains("val finalScale = perspScale * turnDepthScale") &&
-                rackSrc.contains("scaleX = finalScale") &&
-                rackSrc.contains("scaleY = finalScale"),
+                rackSrc.contains("scaleX = perspScale") &&
+                rackSrc.contains("scaleY = perspScale"),
         )
     }
 

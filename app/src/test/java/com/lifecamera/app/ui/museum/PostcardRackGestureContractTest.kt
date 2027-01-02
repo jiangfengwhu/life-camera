@@ -260,7 +260,7 @@ class PostcardRackGestureContractTest {
             ),
         )
 
-        // 统一 3D 透视投影验证：近端 z > 0 缩放大于远端 z < 0，且微俯视下近端屏幕 y 更靠下
+        // 统一 3D 透视投影验证：近端 z > 0 缩放大于远端 z < 0；视线水平面 y = 0 严格一点透视无假斜切，底座 y > 0 自然呈现前低后高
         val nearPt = PostcardRackContract.projectRackPoint(
             point = RackPoint3D(x = 0f, y = 0f, z = 100f),
             yawDegrees = 0f,
@@ -278,7 +278,24 @@ class PostcardRackGestureContractTest {
             frontNormScale = 1f,
         )
         assertTrue("近端透视缩放必须大于远端", nearPt.scale > farPt.scale)
-        assertTrue("微俯视角下近端屏幕 y 必须低于远端", nearPt.y > farPt.y)
+        assertEquals("Round 33 归零假俯视斜切后，水平中线 y=0 处近远端屏幕 y 严格重合", nearPt.y, farPt.y, 1e-4f)
+        val nearBase = PostcardRackContract.projectRackPoint(
+            point = RackPoint3D(x = 0f, y = 100f, z = 100f),
+            yawDegrees = 0f,
+            centerX = 500f,
+            centerY = 600f,
+            cameraDistanceZ = 1200f,
+            frontNormScale = 1f,
+        )
+        val farBase = PostcardRackContract.projectRackPoint(
+            point = RackPoint3D(x = 0f, y = 100f, z = -100f),
+            yawDegrees = 0f,
+            centerX = 500f,
+            centerY = 600f,
+            cameraDistanceZ = 1200f,
+            frontNormScale = 1f,
+        )
+        assertTrue("视线下方底座（y > 0）在真 3D 透视下近端屏幕 y 必须低于远端", nearBase.y > farBase.y)
 
         val records = (1..26).map {
             MemoryRecord(

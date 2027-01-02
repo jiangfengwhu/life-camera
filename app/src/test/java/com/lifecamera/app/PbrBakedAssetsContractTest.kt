@@ -67,6 +67,10 @@ class PbrBakedAssetsContractTest {
         "pbr_cassette_body_3d.webp",
         "pbr_cassette_reel_3d.webp",
         "pbr_postcard_float_shadow.webp",
+        "pbr_postcard_edge_core.webp",
+        "pbr_postcard_front_frame.webp",
+        "pbr_photo_matte_sheen.webp",
+        "pbr_rack_base_flange.webp",
     )
 
     private fun resolveAppRoot(): File {
@@ -84,7 +88,7 @@ class PbrBakedAssetsContractTest {
         val drawableDir = File(appRoot, "src/main/res/drawable-nodpi")
         assertTrue("drawable-nodpi directory must exist at ${drawableDir.absolutePath}", drawableDir.isDirectory)
 
-        assertEquals("Expected exactly 49 baked PBR assets", 49, expectedPbrAssets.size)
+        assertEquals("Expected exactly 53 baked PBR assets", 53, expectedPbrAssets.size)
 
         var totalBytes = 0L
         expectedPbrAssets.forEach { fileName ->
@@ -278,6 +282,8 @@ class PbrBakedAssetsContractTest {
                     "pbr_cassette_body_3d.webp",
                     "pbr_cassette_reel_3d.webp",
                     "pbr_postcard_float_shadow.webp",
+                    "pbr_photo_matte_sheen.webp",
+                    "pbr_rack_base_flange.webp",
                 ]
                 failures = []
                 for name in all_four_edges:

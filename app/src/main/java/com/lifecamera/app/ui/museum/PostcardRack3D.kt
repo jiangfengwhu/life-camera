@@ -379,6 +379,22 @@ fun PostcardRack3D(
                 .fillMaxHeight(),
         )
 
+        // 3b. 底座中心拉丝镀铬微倒角法兰盘 PBR 贴图（严格锁定中心轴与方形底座十字交汇点，零 Canvas）
+        val baseFlangeCenterYPx = stageCenterY + (visibleThreeTierHeightPx * 0.5f + with(density) { 44.dp.toPx() }) * frontNormScale
+        Image(
+            painter = painterResource(id = R.drawable.pbr_rack_base_flange),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .zIndex(PostcardRackContract.Z_INDEX_CENTER_POLE + 1f)
+                .width(54.dp)
+                .height(40.dp)
+                .graphicsLayer {
+                    translationY = baseFlangeCenterYPx - size.height * 0.52f
+                },
+        )
+
         // 4. 前半底框 + 前侧垂直角丝 + 侧面外探 3D 镀铬双 U 形托篮（位于侧面明信片之前、正面明信片之后）
         Box(
             modifier = Modifier
@@ -1012,21 +1028,17 @@ private fun RackFacePrismLayer(
     val needBottomFeather by remember(hasVerticalOverflow, maxScrollPx) {
         derivedStateOf { hasVerticalOverflow && scrollOffsetPxProvider() < (maxScrollPx - 1f).coerceAtLeast(0f) }
     }
-    val viewportHeightDp = visibleHeightDp + 10.dp
-
     Box(
         contentAlignment = Alignment.TopCenter,
         modifier = Modifier
             .zIndex(zIndexOrder)
             .padding(top = rackTopOffsetDp)
-            .width(faceWidthDp + 16.dp)
-            .height(viewportHeightDp)
+            .width(faceWidthDp)
+            .height(visibleHeightDp)
             .graphicsLayer {
                 val pose = computeCurrentPose()
                 val z3d = prismRadiusPx * pose.zDepth
                 val perspScale = (cameraDistanceZPx / (cameraDistanceZPx - z3d)) * frontNormScale
-                val turnDepthScale = PostcardRack3DMetrics.computeRackFaceTurnDepthScale(pose.relativeYawDeg)
-                val finalScale = perspScale * turnDepthScale
                 val tx = prismRadiusPx * pose.horizontalSin * perspScale
                 val tyPerspective = PostcardRackContract.computeFacePerspectiveOffsetY(
                     zDepth = pose.zDepth,
@@ -1040,17 +1052,17 @@ private fun RackFacePrismLayer(
                 }
                 translationX = tx
                 translationY = tyPerspective
-                scaleX = finalScale
-                scaleY = finalScale
+                scaleX = perspScale
+                scaleY = perspScale
                 rotationY = PostcardRackContract.computeVisualRotationY(pose)
-                cameraDistance = PostcardRack3DMetrics.FACE_LAYER_CAMERA_DISTANCE
+                cameraDistance = PostcardRackContract.computeFaceLayerCameraDistance(cameraDistanceZPx, z3d)
                 alpha = faceAlpha
                 clip = false
                 if (needTopFeather || needBottomFeather) {
                     compositingStrategy = CompositingStrategy.Offscreen
                 }
             }
-            .clipToBounds()
+            .then(if (hasVerticalOverflow) Modifier.clipToBounds() else Modifier)
             .then(
                 if (needTopFeather || needBottomFeather) {
                     Modifier.drawWithContent {
@@ -1074,7 +1086,7 @@ private fun RackFacePrismLayer(
     ) {
         Box(
             modifier = Modifier
-                .width(faceWidthDp + 16.dp)
+                .width(faceWidthDp)
                 .height((cardHeightDp + tierGapDp) * tierCount + 16.dp)
                 .graphicsLayer {
                     translationY = -scrollOffsetPxProvider()
@@ -1270,7 +1282,50 @@ private fun RackPostcardSlot(
                     }
                 }
 
-                // 正面与侧面实体明信片：4.dp 暖白微米棉纸窄边 #F0E8DA + 1.5.dp 精致微圆角 + 柔和暖棕实体阴影
+                // 双层偏移挤出 350gsm+ 立体纸芯架构（Extruded Card Slab，slabDepthDp = 3.0.dp，静止右下 +0.8/+1.2dp，旋转零重组连续显露）
+                val slabDepthPx = with(LocalDensity.current) { 3.0.dp.toPx() }
+                val restSlabOffsetXPx = with(LocalDensity.current) { 0.8.dp.toPx() }
+                val restSlabOffsetYPx = with(LocalDensity.current) { 1.2.dp.toPx() }
+                listOf(1.0f, 0.5f).forEach { layerFactor ->
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .width(cardWidthDp)
+                            .height(cardHeightDp)
+                            .graphicsLayer {
+                                val yawDeg = relativeYawDegreesProvider()
+                                val edgeShiftPx = PostcardRackContract.computePostcardSlabEdgeShiftPx(
+                                    rotationYDeg = yawDeg,
+                                    slabDepthPx = slabDepthPx,
+                                )
+                                val restFactor = abs(cos(Math.toRadians(yawDeg.toDouble())).toFloat())
+                                translationX = (edgeShiftPx + restSlabOffsetXPx * restFactor) * layerFactor
+                                translationY = pressLiftDp.dp.toPx() + (restSlabOffsetYPx * restFactor) * layerFactor
+                                scaleX = pressScale
+                                scaleY = pressScale
+                            }
+                            .clip(cardShape),
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.pbr_postcard_edge_core),
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = PostcardRackContract.computePostcardSlabEdgeShadeAlpha(
+                                        relativeYawDegreesProvider(),
+                                    ) * layerFactor
+                                }
+                                .background(Color(0xFF4A3724)),
+                        )
+                    }
+                }
+
+                // 正面与侧面实体明信片：冷压 350gsm 厚棉纸 PBR 相纸框 + 1.5.dp 精致微圆角 + 柔和暖棕实体阴影
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -1293,7 +1348,6 @@ private fun RackPostcardSlot(
                             spotColor = Color(0xFF332213).copy(alpha = 0.36f),
                         )
                         .clip(cardShape)
-                        .background(PostcardRack3DMetrics.POSTCARD_PAPER_BORDER)
                         .border(
                             width = 0.75.dp,
                             brush = Brush.verticalGradient(
@@ -1326,6 +1380,13 @@ private fun RackPostcardSlot(
                             },
                         ),
                 ) {
+                    // 冷压 350gsm 厚棉纸正面相纸框 PBR 贴图（全面替换平涂纯色纸边）
+                    Image(
+                        painter = painterResource(id = R.drawable.pbr_postcard_front_frame),
+                        contentDescription = null,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1362,6 +1423,15 @@ private fun RackPostcardSlot(
                                             renderEffect = null
                                         }
                                     },
+                            )
+                            // 哈内姆勒艺术微喷丝绒相纸 38° 柔和斜向漫反射镀膜（alpha = 0.10f，立显纸面受光）
+                            Image(
+                                painter = painterResource(id = R.drawable.pbr_photo_matte_sheen),
+                                contentDescription = null,
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = 0.10f },
                             )
                         }
 

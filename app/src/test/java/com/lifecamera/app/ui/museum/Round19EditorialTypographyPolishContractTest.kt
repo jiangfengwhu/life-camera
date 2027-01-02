@@ -71,15 +71,18 @@ class Round19EditorialTypographyPolishContractTest {
     @Test
     fun detailFrontPaperFrameAddsSubtleWarmIvoryInnerHighlightBorder() {
         val detailSrc = readSource("src/main/java/com/lifecamera/app/ui/museum/MuseumExhibitDetailScreen.kt")
-        val bgIdx = detailSrc.indexOf(".background(Color(0xFFEAE1CE))")
-        assertTrue("应存在正面相纸底色 Color(0xFFEAE1CE)", bgIdx > 0)
-        val frameSnippet = detailSrc.substring(bgIdx, (bgIdx + 320).coerceAtMost(detailSrc.length))
+        val frontFnIdx = detailSrc.indexOf("private fun PostcardRackFrontCard(")
+        assertTrue("应存在 PostcardRackFrontCard 定义", frontFnIdx > 0)
+        val clipIdx = detailSrc.indexOf(".clip(cardShape)", startIndex = frontFnIdx)
+        assertTrue("应存在正面相纸外框 .clip(cardShape)", clipIdx > 0)
+        val frameSnippet = detailSrc.substring(clipIdx, (clipIdx + 1200).coerceAtMost(detailSrc.length))
         assertTrue(
-            "正面相纸外框须通过纯 Modifier.border 叠加 0.5.dp 暖象牙内亮边 Color(0xFFFFFDF9).copy(alpha = 0.55f)",
+            "正面相纸外框须接入 pbr_postcard_front_frame 并通过纯 Modifier.border 叠加 0.5.dp 暖象牙内亮边 Color(0xFFFFFDF9).copy(alpha = 0.55f)",
             frameSnippet.contains(".border(") &&
                 frameSnippet.contains("width = 0.5.dp") &&
                 frameSnippet.contains("Color(0xFFFFFDF9).copy(alpha = 0.55f)") &&
-                frameSnippet.contains("shape = cardShape"),
+                frameSnippet.contains("shape = cardShape") &&
+                frameSnippet.contains("R.drawable.pbr_postcard_front_frame"),
         )
     }
 

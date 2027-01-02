@@ -89,8 +89,11 @@ object PostcardRackContract {
     /** 旋转惯性甩动后磁吸至最近 90° 面的速度预测时间窗（秒）。 */
     const val FLING_PROJECTION_SEC: Float = 0.22f
 
-    /** 统一 3D 透视轻微俯视倾角系数（使底框前低后高，与 `docs/书架.mp4` 机位一致）。 */
-    const val RACK_PITCH_TILT_SINE: Float = 0.18f
+    /** 3 层托篮主立面与明信片严格采用水平一点透视（归零假俯视斜切，根治旋转 45° 时卡片四角斜穿铁丝篮）。 */
+    const val RACK_PITCH_TILT_SINE: Float = 0.0f
+
+    /** 仅限底座中心法兰/内圈可选使用的极轻微俯视深度系数，严禁污染 3 层托篮与卡片立面。 */
+    const val BASE_ONLY_PITCH_SINE: Float = 0.06f
 
     /**
      * 3D 旋转架稳定分层 zIndex 区间（彻底避免跨分支销毁重建导致的闪烁）：
@@ -183,6 +186,37 @@ object PostcardRackContract {
             return 0f
         }
         return zDepth * prismRadiusPx * pitchTiltSine * perspScale
+    }
+
+    /**
+     * 动态计算 `graphicsLayer.cameraDistance`（单位：72px 密度无关相机距），使其与 3D 金属骨架的
+     * `cameraDistanceZPx - z3d` 精确对齐，彻底消除写死 `11.5f` 导致的 45° 广角鱼眼歪斜。
+     */
+    fun computeFaceLayerCameraDistance(cameraDistanceZPx: Float, z3d: Float): Float {
+        if (!cameraDistanceZPx.isFinite() || !z3d.isFinite() || cameraDistanceZPx <= 0f) return 12f
+        val effectiveDistPx = (cameraDistanceZPx - z3d).coerceAtLeast(cameraDistanceZPx * 0.25f)
+        return (effectiveDistPx / 72f).coerceAtLeast(12f)
+    }
+
+    /**
+     * 计算 350gsm+ 实体明信片在 Y 轴旋转角 `rotationYDeg` 下的双层纸芯水平挤出偏移（px）：
+     * - `0° / ±180°` 返回 `0f`（静止态由 38° 主光反方向右下微偏呈现纸厚）；
+     * - `30°..90°` 随 `sin(rotationYDeg)` 连续单调展开，在 `±90°` 达到完整实体厚纸截面 `±slabDepthPx`，绝不退化为 0 厚度纸片。
+     */
+    fun computePostcardSlabEdgeShiftPx(rotationYDeg: Float, slabDepthPx: Float): Float {
+        if (!rotationYDeg.isFinite() || !slabDepthPx.isFinite() || slabDepthPx <= 0f) return 0f
+        val rad = Math.toRadians(rotationYDeg.toDouble())
+        return sin(rad).toFloat() * slabDepthPx
+    }
+
+    /**
+     * 计算 350gsm+ 实体明信片纸芯侧壁随旋转角 `rotationYDeg` 变化的迎光/背光压暗调制透明度（`0.06f..0.34f`）：
+     * - 左上 38° 主光下，当侧壁朝向背光右下侧时略加深压暗，朝向迎光左上侧时自然提亮。
+     */
+    fun computePostcardSlabEdgeShadeAlpha(rotationYDeg: Float): Float {
+        if (!rotationYDeg.isFinite()) return 0.18f
+        val sinY = sin(Math.toRadians(rotationYDeg.toDouble())).toFloat()
+        return (0.20f + 0.14f * sinY).coerceIn(0.06f, 0.34f)
     }
 
     /**
