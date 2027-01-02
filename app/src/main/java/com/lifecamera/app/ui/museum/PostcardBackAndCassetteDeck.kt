@@ -48,6 +48,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -57,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
@@ -2012,6 +2014,45 @@ private fun PostcardCassetteTapeDeck(
                     )
                 }
 
+                // 烟熏亚克力窗左内壁 18.dp LED 侧向微光漫射层（录音暖红 #D93B26 / 播放暖绿 #4CAF72，峰值 0.16f，零重组）
+                if (isRecording || isPlaying) {
+                    val baseGlowColor = Color(
+                        if (isRecording) {
+                            CassetteWindowLedGlowSpec.RECORDING_GLOW_ARGB
+                        } else {
+                            CassetteWindowLedGlowSpec.PLAYING_GLOW_ARGB
+                        },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .width(CassetteWindowLedGlowSpec.GLOW_WIDTH_DP.dp)
+                            .fillMaxHeight()
+                            .graphicsLayer {
+                                val glowState = CassetteWindowLedGlowSpec.resolve(
+                                    phase = cassettePhase,
+                                    recordingPulseFactor = recLedAlphaState.value,
+                                    useInstantDeckSnap = useInstantDeckSnap,
+                                )
+                                alpha = if (glowState.peakAlpha > 0f) {
+                                    (glowState.effectiveAlpha / glowState.peakAlpha).coerceIn(0f, 1f)
+                                } else {
+                                    0f
+                                }
+                            }
+                            .drawWithCache {
+                                val glowBrush = Brush.horizontalGradient(
+                                    0.0f to baseGlowColor.copy(alpha = CassetteWindowLedGlowSpec.PEAK_ALPHA),
+                                    0.45f to baseGlowColor.copy(alpha = CassetteWindowLedGlowSpec.PEAK_ALPHA * 0.42f),
+                                    1.0f to baseGlowColor.copy(alpha = 0f),
+                                )
+                                onDrawBehind {
+                                    drawRect(brush = glowBrush)
+                                }
+                            },
+                    )
+                }
+
                 // 38° 斜向烟熏亚克力玻璃折光 PBR 覆盖层
                 Image(
                     painter = painterResource(id = R.drawable.pbr_cassette_strip_glass),
@@ -2054,7 +2095,7 @@ private fun CassetteStripPrimaryRoundButton(
     }
     val depressed = isPressed || isRecording
     val pressOffsetYState = animateDpAsState(
-        targetValue = if (depressed) 1.5.dp else 0.dp,
+        targetValue = if (depressed) CassettePrimaryKeyRecessShadowSpec.PRESS_TRAVEL_DP.dp else 0.dp,
         animationSpec = spring(dampingRatio = 0.64f, stiffness = 700f),
         label = "strip_primary_btn_y",
     )
@@ -2062,6 +2103,11 @@ private fun CassetteStripPrimaryRoundButton(
         targetValue = if (isPressed) 0.94f else 1f,
         animationSpec = spring(dampingRatio = 0.64f, stiffness = 700f),
         label = "strip_primary_btn_scale",
+    )
+    val recessShadowProgressState: State<Float> = animateFloatAsState(
+        targetValue = if (depressed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.64f, stiffness = 700f),
+        label = "strip_primary_recess_shadow",
     )
 
     val isRecordStyle = !hasVoiceMemo || isRecording
@@ -2114,6 +2160,33 @@ private fun CassetteStripPrimaryRoundButton(
                 },
             ),
     ) {
+        // 按压下陷时凹槽内壁柔和暖暗影收紧层（经 State<Float> 延迟读取，峰值 alpha = 0.08f，零重组）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val shadowAlpha = CassettePrimaryKeyRecessShadowSpec.resolveRecessShadowAlpha(
+                        pressFraction = recessShadowProgressState.value,
+                    )
+                    alpha = if (CassettePrimaryKeyRecessShadowSpec.RECESS_SHADOW_MAX_ALPHA > 0f) {
+                        (shadowAlpha / CassettePrimaryKeyRecessShadowSpec.RECESS_SHADOW_MAX_ALPHA).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                }
+                .drawWithCache {
+                    val warmShadowColor = Color(CassettePrimaryKeyRecessShadowSpec.RECESS_SHADOW_WARM_ARGB)
+                    val innerWallShadowBrush = Brush.verticalGradient(
+                        0.0f to warmShadowColor.copy(alpha = CassettePrimaryKeyRecessShadowSpec.RECESS_SHADOW_MAX_ALPHA),
+                        0.55f to warmShadowColor.copy(alpha = CassettePrimaryKeyRecessShadowSpec.RECESS_SHADOW_MAX_ALPHA * 0.65f),
+                        1.0f to warmShadowColor.copy(alpha = CassettePrimaryKeyRecessShadowSpec.RECESS_SHADOW_MAX_ALPHA * 0.25f),
+                    )
+                    onDrawBehind {
+                        drawCircle(brush = innerWallShadowBrush)
+                    }
+                },
+        )
+
         // 34dp 立体物理圆钮（无音频/录音态为赤陶红 #C63D2D，有音频态为拉丝银）
         Box(
             contentAlignment = Alignment.Center,
@@ -2368,6 +2441,91 @@ internal fun resolveCassetteReRecordAcousticPolicy(): CassetteButtonAcousticPoli
  */
 internal fun resolveCassetteStopCoastDeltaDeg(useInstantDeckSnap: Boolean): Float =
     if (useInstantDeckSnap) 0f else CASSETTE_STOP_COAST_DEG
+
+/**
+ * 烟熏亚克力磁带窗左内壁 LED 侧向微光漫射状态（纯 Kotlin 不可变数据）：
+ * - [colorArgb]：微光色相（录音态暖红 `0xFFD93B26L`，播放态暖绿 `0xFF4CAF72L`，空闲态 `0L`）；
+ * - [widthDp]：水平漫射宽度（恒为 `18f` dp）；
+ * - [peakAlpha]：左内壁峰值透明度（恒为 `0.16f`）；
+ * - [effectiveAlpha]：结合当前脉冲系数与降动效策略后的有效峰值透明度（空闲态恒为 `0f`）；
+ * - [isVisible]：是否需要渲染微光层（空闲态恒为 `false`）。
+ */
+internal data class CassetteWindowLedGlowState(
+    val colorArgb: Long,
+    val widthDp: Float,
+    val peakAlpha: Float,
+    val effectiveAlpha: Float,
+    val isVisible: Boolean,
+)
+
+/**
+ * 46.dp 极简 PBR 细条磁带机烟熏亚克力窗内壁 LED 侧向微光漫射纯 Kotlin 契约（供 JVM 单测校验）：
+ * - 录音态：暖红 `#D93B26`，随 LED 呼吸脉冲在左内壁峰值 `0.16f` 内平滑联动，系统降动效态保持稳定 `0.16f`；
+ * - 播放态：暖绿 `#4CAF72`，稳定保持左内壁峰值 `0.16f` 向右自然衰减至 `0f`；
+ * - 空闲/暂停/异常态：有效透明度恒为 `0f`，不触发渲染。
+ */
+internal object CassetteWindowLedGlowSpec {
+    const val RECORDING_GLOW_ARGB: Long = 0xFFD93B26L
+    const val PLAYING_GLOW_ARGB: Long = 0xFF4CAF72L
+    const val GLOW_WIDTH_DP: Float = 18f
+    const val PEAK_ALPHA: Float = 0.16f
+
+    fun resolve(
+        phase: CassetteDeckPhase,
+        recordingPulseFactor: Float = 1f,
+        useInstantDeckSnap: Boolean = false,
+    ): CassetteWindowLedGlowState {
+        val safePulse = if (recordingPulseFactor.isFinite()) {
+            recordingPulseFactor.coerceIn(0f, 1f)
+        } else {
+            1f
+        }
+        return when (phase) {
+            CassetteDeckPhase.RECORDING -> {
+                val factor = if (useInstantDeckSnap) 1f else safePulse
+                val alpha = (PEAK_ALPHA * factor).coerceIn(0f, PEAK_ALPHA)
+                CassetteWindowLedGlowState(
+                    colorArgb = RECORDING_GLOW_ARGB,
+                    widthDp = GLOW_WIDTH_DP,
+                    peakAlpha = PEAK_ALPHA,
+                    effectiveAlpha = alpha,
+                    isVisible = alpha > 0f,
+                )
+            }
+            CassetteDeckPhase.PLAYING -> CassetteWindowLedGlowState(
+                colorArgb = PLAYING_GLOW_ARGB,
+                widthDp = GLOW_WIDTH_DP,
+                peakAlpha = PEAK_ALPHA,
+                effectiveAlpha = PEAK_ALPHA,
+                isVisible = true,
+            )
+            else -> CassetteWindowLedGlowState(
+                colorArgb = 0L,
+                widthDp = GLOW_WIDTH_DP,
+                peakAlpha = PEAK_ALPHA,
+                effectiveAlpha = 0f,
+                isVisible = false,
+            )
+        }
+    }
+}
+
+/**
+ * 左侧实体金属圆键按压下陷与凹槽内壁暖暗影收紧纯 Kotlin 契约（供 JVM 单测校验）：
+ * - 按压键程：`1.8.dp`；
+ * - 凹槽内壁暖暗影基色：`#140D08`，按下收紧峰值透明度 `0.08f`。
+ */
+internal object CassettePrimaryKeyRecessShadowSpec {
+    const val PRESS_TRAVEL_DP: Float = 1.8f
+    const val RECESS_SHADOW_WARM_ARGB: Long = 0xFF140D08L
+    const val RECESS_SHADOW_MAX_ALPHA: Float = 0.08f
+
+    fun resolveRecessShadowAlpha(pressFraction: Float): Float {
+        if (!pressFraction.isFinite()) return 0f
+        return (RECESS_SHADOW_MAX_ALPHA * pressFraction.coerceIn(0f, 1f))
+            .coerceIn(0f, RECESS_SHADOW_MAX_ALPHA)
+    }
+}
 
 private fun readCassetteSystemAnimatorDurationScale(context: Context): Float {
     return runCatching {
