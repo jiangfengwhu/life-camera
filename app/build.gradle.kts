@@ -52,6 +52,9 @@ android {
                 System.getProperty("captureScreenshotsDir")?.let { dir ->
                     test.systemProperty("captureScreenshotsDir", dir)
                 }
+                System.getProperty("captureRackAnglesDir")?.let { dir ->
+                    test.systemProperty("captureRackAnglesDir", dir)
+                }
             }
         }
     }

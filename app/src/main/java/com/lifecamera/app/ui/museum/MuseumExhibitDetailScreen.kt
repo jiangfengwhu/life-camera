@@ -150,6 +150,7 @@ import java.io.File
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
@@ -1854,6 +1855,76 @@ fun MuseumExhibitDetailScreen(
                         },
                 )
 
+                // 双层偏移挤出 350gsm+ 立体纸芯架构（Extruded Card Slab，slabDepthDp = 6.0.dp，静止右下 +1.4/+2.2dp，3D 翻面零重组连续显露）
+                val detailSlabDepthPx = with(density) { 6.0.dp.toPx() }
+                val detailRestSlabOffsetXPx = with(density) { 1.4.dp.toPx() }
+                val detailRestSlabOffsetYPx = with(density) { 2.2.dp.toPx() }
+                listOf(1.0f, 0.5f).forEach { layerFactor ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val p = pullOutProgress.value.coerceIn(0f, 1f)
+                                val flipRotationY = flipRotationAnim.value
+                                val flipRenderState = PostcardFlipAndCassetteContract.computeFlipRenderState(
+                                    rotationYDeg = flipRotationY,
+                                    reduceMotion = motionPolicy.useInstantDeckSnap,
+                                )
+                                val pullOutArcLiftPx = PostcardRackContract.computePutBackArcOffsetDp(
+                                    progress = p,
+                                    peakLiftDp = PutBackHandoffMath.PUT_BACK_ARC_PEAK_LIFT_DP,
+                                ).dp.toPx()
+                                val animatedScale = startScale + (1f - startScale) * p
+                                val animatedTx = startOffsetX * (1f - p)
+                                val animatedTy = startOffsetY * (1f - p) + pullOutArcLiftPx
+                                val sharePreviewCardAlpha = if (isSharePreviewOpen) {
+                                    1f - (1f - 0.12f) * sharePreviewProgress.value.coerceIn(0f, 1f)
+                                } else {
+                                    1f
+                                }
+                                val swipeDownTransform = computeDetailSwipeDownTransform(
+                                    rawDragY = detailSwipeDownOffsetY.value,
+                                    thresholdPx = swipeDownPutBackThresholdPx,
+                                )
+                                val swipeDownTy = swipeDownTransform.translationYPx * p
+                                val swipeDownScale = 1f - (1f - swipeDownTransform.scale) * p
+                                val edgeShiftPx = PostcardRackContract.computePostcardSlabEdgeShiftPx(
+                                    rotationYDeg = flipRotationY,
+                                    slabDepthPx = detailSlabDepthPx,
+                                )
+                                val restFactor = abs(cos(Math.toRadians(flipRotationY.toDouble())).toFloat())
+                                val imeLiftPx = if (isShowingBackFace) backEditImeLiftDpState.value.toPx() else 0f
+                                translationX = animatedTx + (edgeShiftPx + detailRestSlabOffsetXPx * restFactor) * layerFactor * p
+                                translationY = animatedTy + swipeDownTy - imeLiftPx + (detailRestSlabOffsetYPx * restFactor) * layerFactor * p
+                                val s = animatedScale * flipRenderState.liftScale * swipeDownScale
+                                scaleX = s
+                                scaleY = s
+                                rotationY = flipRotationY
+                                alpha = if (isSlotHandedOff) 0f else sharePreviewCardAlpha
+                                cameraDistance = 16f * density.density
+                                clip = false
+                            }
+                            .clip(RoundedCornerShape(1.5.dp)),
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.pbr_postcard_edge_core),
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = PostcardRackContract.computePostcardSlabEdgeShadeAlpha(
+                                        flipRotationAnim.value,
+                                    ) * layerFactor
+                                }
+                                .background(Color(0xFF4A3724)),
+                        )
+                    }
+                }
+
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -2323,7 +2394,6 @@ private fun PostcardRackFrontCard(
                 spotColor = Color(0xFF24170B).copy(alpha = 0.56f),
             )
             .clip(cardShape)
-            .background(Color(0xFFEAE1CE))
             .border(
                 width = 0.5.dp,
                 color = Color(0xFFFFFDF9).copy(alpha = 0.55f),
@@ -2343,14 +2413,12 @@ private fun PostcardRackFrontCard(
                 },
             ),
     ) {
-        // 与背面同源的微粒棉纸纹理（极轻叠加，呈现真实纸肌理且绝不显脏）
+        // 冷压 350gsm 厚棉纸正面相纸框 PBR 贴图（全面替换写死纯色纸边，保留细腻棉纸纤维 + 四边压纹斜面 + 内窗压痕微影）
         Image(
-            painter = painterResource(id = R.drawable.pbr_fomz_paper_surface),
+            painter = painterResource(id = R.drawable.pbr_postcard_front_frame),
             contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { alpha = 0.24f },
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier.fillMaxSize(),
         )
         Image(
             painter = painterResource(id = R.drawable.pbr_postcard_kraft_back),
@@ -2358,7 +2426,7 @@ private fun PostcardRackFrontCard(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = 0.14f },
+                .graphicsLayer { alpha = 0.06f },
         )
 
         // 左上受光微亮边 + 右下 1.dp 暗部纸芯切边（强化实体裁纸厚度）
@@ -2432,6 +2500,16 @@ private fun PostcardRackFrontCard(
                             }
                         }
                     },
+            )
+
+            // 哈内姆勒艺术微喷丝绒相纸 38° 柔和斜向漫反射镀膜（alpha = 0.10f，立显实体纸面受光）
+            Image(
+                painter = painterResource(id = R.drawable.pbr_photo_matte_sheen),
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = 0.10f },
             )
 
             if (journalDocument != null && journalDocument.hasJournalContent) {

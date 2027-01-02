@@ -78,11 +78,12 @@ class UiBeforeAfterScreenshotTest {
     @Before
     fun setUp() {
         val rawDir = System.getProperty(CAPTURE_DIR_PROPERTY)?.trim().orEmpty()
+        val rawAnglesDir = System.getProperty(CAPTURE_ANGLES_DIR_PROPERTY)?.trim().orEmpty()
         assumeTrue(
-            "未指定 -D$CAPTURE_DIR_PROPERTY，跳过 UI 对比截图抓拍以保持单测快速通过",
-            rawDir.isNotEmpty(),
+            "未指定 -D$CAPTURE_DIR_PROPERTY 或 -D$CAPTURE_ANGLES_DIR_PROPERTY，跳过 UI 对比截图抓拍以保持单测快速通过",
+            rawDir.isNotEmpty() || rawAnglesDir.isNotEmpty(),
         )
-        outputDir = File(rawDir).apply { mkdirs() }
+        outputDir = File(rawDir.ifEmpty { rawAnglesDir }).apply { mkdirs() }
         appContext = ApplicationProvider.getApplicationContext()
 
         // 使用同步主线程调度 + 软件位图配置 Coil，确保 Robolectric 原生渲染下 AsyncImage 100% 实图出帧
@@ -359,6 +360,49 @@ class UiBeforeAfterScreenshotTest {
         exportRootPng("08_share_card_no_story.png")
     }
 
+    @Test
+    fun capture_rack_angles() {
+        val rawAnglesDir = System.getProperty(CAPTURE_ANGLES_DIR_PROPERTY)?.trim().orEmpty()
+        assumeTrue("未指定 -D$CAPTURE_ANGLES_DIR_PROPERTY，跳过多角度旋转实渲", rawAnglesDir.isNotEmpty())
+        val anglesOutDir = File(rawAnglesDir).apply { mkdirs() }
+        val instantPolicy = ReducedMotionAdaptationSpec.resolveMotionPolicy(0f)
+        val yawAngles = listOf(0, 22, 45, 68, 90)
+        val activeYawState = androidx.compose.runtime.mutableIntStateOf(0)
+        composeRule.setContent {
+            val yawDeg = activeYawState.intValue
+            androidx.compose.runtime.key(yawDeg) {
+                PostcardRackSharedState.rackYawDegrees = yawDeg.toFloat()
+                LifeCameraTheme {
+                    MuseumGalleryScreen(
+                        memories = sampleMemories,
+                        currentIndex = 0,
+                        onCurrentIndexChange = {},
+                        dimAmount = 0f,
+                        tactile = tactile,
+                        onSelectExhibit = {},
+                        onTriggerPullDownCamera = {},
+                        onPullDownDragDelta = {},
+                        onPullDownDragEnd = {},
+                        onTriggerPullUpAlbum = {},
+                        onPullUpDragDelta = {},
+                        onPullUpDragEnd = {},
+                        motionPolicy = instantPolicy,
+                    )
+                }
+            }
+        }
+        for (yawDeg in yawAngles) {
+            composeRule.runOnUiThread {
+                activeYawState.intValue = yawDeg
+            }
+            composeRule.waitForIdle()
+            val prevOutDir = outputDir
+            outputDir = anglesOutDir
+            exportRootPng("rack_yaw_%02d.png".format(yawDeg))
+            outputDir = prevOutDir
+        }
+    }
+
     private fun exportRootPng(fileName: String) {
         val androidRule = composeRule as? AndroidComposeTestRule<*, *>
         val bitmap: Bitmap = if (androidRule != null) {
@@ -550,5 +594,6 @@ class UiBeforeAfterScreenshotTest {
 
     companion object {
         const val CAPTURE_DIR_PROPERTY = "captureScreenshotsDir"
+        const val CAPTURE_ANGLES_DIR_PROPERTY = "captureRackAnglesDir"
     }
 }

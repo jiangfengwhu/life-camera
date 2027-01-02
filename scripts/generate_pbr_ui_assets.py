@@ -3559,6 +3559,258 @@ def bake_postcard_float_shadow() -> Tuple[str, Image.Image]:
     return "pbr_postcard_float_shadow.webp", downsample(shadow, tw, th)
 
 
+def bake_round33_postcard_and_flange_assets() -> List[Tuple[str, Image.Image]]:
+    """
+    Round 33/100：离线 2× 超采样烘焙 4 张实体明信片 350gsm+ 立体纸芯/冷压相纸框/丝绒镀膜与底座拉丝镀铬法兰 PBR 资产（纯 Pillow 零外部依赖）：
+    1. pbr_postcard_edge_core.webp (192x280)：350gsm 暖棉纸多层纤维裁切侧壁纹理（#E2D4BC -> #BFA88A）
+    2. pbr_postcard_front_frame.webp (414x600)：冷压 350gsm 厚棉纸正面相纸框（细腻棉纸纤维 + 四边 1.5px 压纹裁切斜面 + 照片内窗 1dp 压痕微影）
+    3. pbr_photo_matte_sheen.webp (320x464)：哈内姆勒艺术微喷丝绒相纸 38° 斜向漫反射镀膜（外圈 4px 严格零 alpha）
+    4. pbr_rack_base_flange.webp (160x120)：书架底部中心拉丝镀铬微倒角法兰盘（外圈 4px 严格零 alpha）
+    """
+    results: List[Tuple[str, Image.Image]] = []
+
+    # ------------------------------------------------------------------
+    # 1. pbr_postcard_edge_core.webp (192 x 280)
+    # ------------------------------------------------------------------
+    ec_tw, ec_th = 192, 280
+    ec_w, ec_h = ec_tw * SS, ec_th * SS
+    ec_rng = random.Random(3301)
+    c_light = hex_rgb("#E2D4BC")
+    c_dark = hex_rgb("#BFA88A")
+    ec_buf = bytearray(ec_w * ec_h * 4)
+    rim = max(2, int(round(3.5 * SS)))
+    ply_x = [
+        math.sin((x / max(1, ec_w - 1)) * math.pi * 26.0) * 3.8
+        + math.sin((x / max(1, ec_w - 1)) * math.pi * 64.0 + 0.7) * 1.9
+        for x in range(ec_w)
+    ]
+    x_norm_list = [x / max(1, ec_w - 1) for x in range(ec_w)]
+    idx = 0
+    for y in range(ec_h):
+        yn = y / max(1, ec_h - 1)
+        py = math.sin(yn * math.pi * 34.0) * 2.6 + math.sin(yn * math.pi * 88.0 + 1.3) * 1.4
+        rim_y = 0.0
+        if y < rim:
+            rim_y = 16.0 * (1.0 - y / float(rim))
+        elif y >= ec_h - rim:
+            rim_y = -22.0 * ((y - (ec_h - rim) + 1) / float(rim))
+        for x in range(ec_w):
+            xn = x_norm_list[x]
+            diag = min(1.0, max(0.0, 0.55 * yn + 0.45 * xn))
+            r0 = c_light[0] + (c_dark[0] - c_light[0]) * diag
+            g0 = c_light[1] + (c_dark[1] - c_light[1]) * diag
+            b0 = c_light[2] + (c_dark[2] - c_light[2]) * diag
+            rim_x = 0.0
+            if x < rim:
+                rim_x = 11.0 * (1.0 - x / float(rim))
+            elif x >= ec_w - rim:
+                rim_x = -18.0 * ((x - (ec_w - rim) + 1) / float(rim))
+            grain = ec_rng.gauss(0.0, 3.8)
+            speck = -14.0 if ec_rng.random() > 0.988 else 0.0
+            delta = ply_x[x] + py + rim_x + rim_y + grain + speck
+            ec_buf[idx] = clamp255(r0 + delta)
+            ec_buf[idx + 1] = clamp255(g0 + delta)
+            ec_buf[idx + 2] = clamp255(b0 + delta)
+            ec_buf[idx + 3] = 255
+            idx += 4
+    ec_img = Image.frombytes("RGBA", (ec_w, ec_h), bytes(ec_buf))
+    results.append(("pbr_postcard_edge_core.webp", downsample(ec_img, ec_tw, ec_th)))
+
+    # ------------------------------------------------------------------
+    # 2. pbr_postcard_front_frame.webp (414 x 600, aspect 0.69)
+    # ------------------------------------------------------------------
+    ff_tw, ff_th = 414, 600
+    ff_w, ff_h = ff_tw * SS, ff_th * SS
+    ff_rng = random.Random(3302)
+    f_top = hex_rgb("#F5EFE4")
+    f_bot = hex_rgb("#E8DDCA")
+
+    # 生成低频冷压棉絮柔波纹理并平滑放大
+    cw, ch = ff_w // 4, ff_h // 4
+    coarse_bytes = bytes(clamp255(128.0 + ff_rng.gauss(0.0, 6.0)) for _ in range(cw * ch))
+    coarse_img = Image.frombytes("L", (cw, ch), coarse_bytes).resize((ff_w, ff_h), Image.Resampling.BICUBIC)
+    coarse_data = coarse_img.tobytes()
+
+    bev = max(2, int(round(1.8 * SS)))
+    ff_buf = bytearray(ff_w * ff_h * 4)
+    fx_list = [x / max(1, ff_w - 1) for x in range(ff_w)]
+    idx = 0
+    c_idx = 0
+    for y in range(ff_h):
+        fy = y / max(1, ff_h - 1)
+        by = 0.0
+        if y < bev:
+            by = 15.0 * (1.0 - y / float(bev)) + 2.0
+        elif y >= ff_h - bev:
+            by = -(18.0 * ((y - (ff_h - bev) + 1) / float(bev)) + 2.0)
+        for x in range(ff_w):
+            fx = fx_list[x]
+            diag = min(1.0, max(0.0, 0.48 * fx + 0.52 * fy))
+            r0 = f_top[0] + (f_bot[0] - f_top[0]) * diag
+            g0 = f_top[1] + (f_bot[1] - f_top[1]) * diag
+            b0 = f_top[2] + (f_bot[2] - f_top[2]) * diag
+            bx = 0.0
+            if x < bev:
+                bx = 12.0 * (1.0 - x / float(bev)) + 1.5
+            elif x >= ff_w - bev:
+                bx = -(15.0 * ((x - (ff_w - bev) + 1) / float(bev)) + 1.5)
+            c_delta = (coarse_data[c_idx] - 128.0) * 0.45
+            fine = ff_rng.gauss(0.0, 2.0)
+            speck = 1.0 if ff_rng.random() > 0.994 else 0.0
+            delta = bx + by + c_delta + fine
+            ff_buf[idx] = clamp255(r0 + delta - speck * 11.0)
+            ff_buf[idx + 1] = clamp255(g0 + delta - speck * 14.0)
+            ff_buf[idx + 2] = clamp255(b0 + delta - speck * 18.0)
+            ff_buf[idx + 3] = 255
+            idx += 4
+            c_idx += 1
+    ff_img = Image.frombytes("RGBA", (ff_w, ff_h), bytes(ff_buf))
+
+    # 照片内窗 1dp 压痕微影（左上内压暗边 + 右下受光微亮边）
+    inset_x = int(round(ff_w * 0.040))
+    inset_y = int(round(ff_h * 0.028))
+    deboss_layer = Image.new("RGBA", (ff_w, ff_h), (0, 0, 0, 0))
+    d_draw = ImageDraw.Draw(deboss_layer)
+    d_draw.line(
+        [(inset_x, inset_y), (ff_w - inset_x, inset_y)],
+        fill=hex_rgba("#9B866C", 74),
+        width=max(2, int(round(1.4 * SS))),
+    )
+    d_draw.line(
+        [(inset_x, inset_y), (inset_x, ff_h - inset_y)],
+        fill=hex_rgba("#9B866C", 64),
+        width=max(2, int(round(1.4 * SS))),
+    )
+    d_draw.line(
+        [(inset_x, ff_h - inset_y), (ff_w - inset_x, ff_h - inset_y)],
+        fill=hex_rgba("#FFFDF8", 110),
+        width=max(2, int(round(1.2 * SS))),
+    )
+    d_draw.line(
+        [(ff_w - inset_x, inset_y), (ff_w - inset_x, ff_h - inset_y)],
+        fill=hex_rgba("#FFFDF8", 95),
+        width=max(2, int(round(1.2 * SS))),
+    )
+    deboss_layer = deboss_layer.filter(ImageFilter.GaussianBlur(0.85 * SS))
+    ff_img = Image.alpha_composite(ff_img, deboss_layer)
+    results.append(("pbr_postcard_front_frame.webp", downsample(ff_img, ff_tw, ff_th)))
+
+    # ------------------------------------------------------------------
+    # 3. pbr_photo_matte_sheen.webp (320 x 464 RGBA, 外圈 4px 零 alpha)
+    # ------------------------------------------------------------------
+    ms_tw, ms_th = 320, 464
+    ms_w, ms_h = ms_tw * SS, ms_th * SS
+    ms_rng = random.Random(3303)
+    cos38 = math.cos(math.radians(38.0))
+    sin38 = math.sin(math.radians(38.0))
+    mx_cos = [(x / max(1, ms_w - 1)) * cos38 for x in range(ms_w)]
+    ms_buf = bytearray(ms_w * ms_h * 4)
+    idx = 0
+    for y in range(ms_h):
+        my_sin = (y / max(1, ms_h - 1)) * sin38
+        for x in range(ms_w):
+            proj = mx_cos[x] + my_sin
+            d1 = (proj - 0.42) / 0.24
+            d2 = (proj - 0.92) / 0.20
+            band1 = math.exp(-(d1 * d1))
+            band2 = 0.45 * math.exp(-(d2 * d2))
+            grain = ms_rng.gauss(0.0, 0.04)
+            sheen = min(1.0, max(0.0, 0.18 + 0.72 * band1 + 0.35 * band2 + grain))
+            ms_buf[idx] = 255
+            ms_buf[idx + 1] = 250
+            ms_buf[idx + 2] = 241
+            ms_buf[idx + 3] = clamp255(sheen * 215.0)
+            idx += 4
+    ms_img = Image.frombytes("RGBA", (ms_w, ms_h), bytes(ms_buf))
+    ms_img = apply_edge_cosine_feather_mask(
+        ms_img,
+        feather_fraction=0.06,
+        zero_guard_px=5 * SS,
+    )
+    results.append(("pbr_photo_matte_sheen.webp", downsample(ms_img, ms_tw, ms_th)))
+
+    # ------------------------------------------------------------------
+    # 4. pbr_rack_base_flange.webp (160 x 120 RGBA, 外圈 4px 零 alpha)
+    # ------------------------------------------------------------------
+    fl_tw, fl_th = 160, 120
+    fl_w, fl_h = fl_tw * SS, fl_th * SS
+    fl_cx, fl_cy = fl_w * 0.5, fl_h * 0.52
+    rx_outer, ry_outer = fl_w * 0.34, fl_h * 0.25
+    rx_inner, ry_inner = fl_w * 0.145, fl_h * 0.11
+
+    fl_shadow = Image.new("RGBA", (fl_w, fl_h), (0, 0, 0, 0))
+    ImageDraw.Draw(fl_shadow).ellipse(
+        (
+            fl_cx - rx_outer * 1.06 + 2 * SS,
+            fl_cy - ry_outer * 1.02 + 4 * SS,
+            fl_cx + rx_outer * 1.06 + 2 * SS,
+            fl_cy + ry_outer * 1.02 + 4 * SS,
+        ),
+        fill=hex_rgba("#2B2016", 115),
+    )
+    fl_shadow = fl_shadow.filter(ImageFilter.GaussianBlur(5.5 * SS))
+
+    rad38 = math.radians(38.0)
+    fl_buf = bytearray(fl_w * fl_h * 4)
+    idx = 0
+    for y in range(fl_h):
+        ny = (y - fl_cy) / ry_outer
+        for x in range(fl_w):
+            nx = (x - fl_cx) / rx_outer
+            r_ell = math.hypot(nx, ny)
+            if r_ell >= 1.05:
+                fl_buf[idx] = 0
+                fl_buf[idx + 1] = 0
+                fl_buf[idx + 2] = 0
+                fl_buf[idx + 3] = 0
+                idx += 4
+                continue
+            theta = math.atan2(ny, nx)
+            aniso = 0.5 + 0.5 * math.cos(2.0 * (theta + rad38))
+            lathe_rings = math.sin(r_ell * 36.0) * 7.5
+            light_grad = max(-1.0, min(1.0, -0.55 * nx - 0.65 * ny)) * 26.0
+            base_luma = 162.0 + aniso * 54.0 + light_grad + lathe_rings
+            bevel_mask = min(1.0, max(0.0, (r_ell - 0.84) / 0.16))
+            base_luma -= bevel_mask * (28.0 + max(0.0, ny) * 44.0)
+            collar_mask = min(1.0, max(0.0, (0.46 - r_ell) / 0.08))
+            d_collar = (r_ell - 0.44) / 0.045
+            collar_ring = math.exp(-(d_collar * d_collar))
+            base_luma += collar_mask * 12.0 + collar_ring * (18.0 - 28.0 * max(-0.5, min(1.0, ny)))
+            disc_alpha = min(1.0, max(0.0, (1.0 - r_ell) * 24.0))
+            fl_buf[idx] = clamp255(base_luma + 4.0)
+            fl_buf[idx + 1] = clamp255(base_luma + 1.0)
+            fl_buf[idx + 2] = clamp255(base_luma - 5.0)
+            fl_buf[idx + 3] = clamp255(disc_alpha * 255.0)
+            idx += 4
+    fl_disc = Image.frombytes("RGBA", (fl_w, fl_h), bytes(fl_buf))
+
+    fl_hi = Image.new("RGBA", (fl_w, fl_h), (0, 0, 0, 0))
+    ImageDraw.Draw(fl_hi).arc(
+        (fl_cx - rx_outer * 0.94, fl_cy - ry_outer * 0.94, fl_cx + rx_outer * 0.94, fl_cy + ry_outer * 0.94),
+        start=185,
+        end=345,
+        fill=hex_rgba("#FFFDF8", 175),
+        width=max(2, int(round(1.4 * SS))),
+    )
+    ImageDraw.Draw(fl_hi).ellipse(
+        (fl_cx - rx_inner, fl_cy - ry_inner, fl_cx + rx_inner, fl_cy + ry_inner),
+        outline=hex_rgba("#3B332A", 110),
+        width=max(2, int(round(1.3 * SS))),
+    )
+    fl_hi = fl_hi.filter(ImageFilter.GaussianBlur(0.6 * SS))
+
+    fl_comp = Image.alpha_composite(fl_shadow, fl_disc)
+    fl_comp = Image.alpha_composite(fl_comp, fl_hi)
+    fl_comp = apply_edge_cosine_feather_mask(
+        fl_comp,
+        feather_fraction=0.10,
+        zero_guard_px=6 * SS,
+    )
+    results.append(("pbr_rack_base_flange.webp", downsample(fl_comp, fl_tw, fl_th)))
+
+    return results
+
+
 # =============================================================================
 # 9. 可视化校验拼图生成 (/tmp/pbr_assets_preview.png)
 # =============================================================================
@@ -3611,6 +3863,7 @@ def main() -> None:
     all_assets.extend(bake_postcard_rack_assets())
     all_assets.extend(bake_cassette_3d_assets())
     all_assets.append(bake_postcard_float_shadow())
+    all_assets.extend(bake_round33_postcard_and_flange_assets())
 
     total_bytes = 0
     asset_map: dict[str, Image.Image] = {}
@@ -3650,6 +3903,8 @@ def main() -> None:
         "pbr_cassette_body_3d.webp",
         "pbr_cassette_reel_3d.webp",
         "pbr_postcard_float_shadow.webp",
+        "pbr_photo_matte_sheen.webp",
+        "pbr_rack_base_flange.webp",
     ]
     edge_failures: List[str] = []
     band = 4
