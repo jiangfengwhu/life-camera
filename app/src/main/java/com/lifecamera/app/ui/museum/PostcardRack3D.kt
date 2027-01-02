@@ -95,6 +95,7 @@ import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
 import com.lifecamera.app.data.MemoryRecord
+import com.lifecamera.app.data.PhotoRarity
 import com.lifecamera.app.shaders.PhotoDissolveRebuildShader
 import com.lifecamera.app.ui.perf.SystemThermalObserver
 import com.lifecamera.app.ui.theme.LifeFonts
@@ -502,6 +503,9 @@ fun PostcardRack3D(
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit = { _, _ -> },
     enableCenterPoleAndFlangeOpticsOverride: Boolean? = null,
     enablePaperEdgeAndChromeOpticsOverride: Boolean? = null,
+    enableRarityGyroSheenOverride: Boolean? = null,
+    tiltXProvider: (() -> Float)? = null,
+    tiltYProvider: (() -> Float)? = null,
     thermalLevelProvider: (() -> Int)? = null,
     onCompositionObserved: (() -> Unit)? = null,
 ) {
@@ -510,6 +514,7 @@ fun PostcardRack3D(
     }
     val enableCenterPoleAndFlangeOptics = enableCenterPoleAndFlangeOpticsOverride ?: true
     val enablePaperEdgeAndChromeOptics = enablePaperEdgeAndChromeOpticsOverride ?: true
+    val enableRarityGyroSheen = enableRarityGyroSheenOverride ?: true
     val context = LocalContext.current
     val internalThermalObserver = remember(context, thermalLevelProvider) {
         if (thermalLevelProvider == null) SystemThermalObserver(context) else null
@@ -704,6 +709,9 @@ fun PostcardRack3D(
                     onLongPressVoiceCard = onLongPressVoiceCard,
                     onSelectPostcard = onSelectPostcard,
                     enablePaperEdgeAndChromeOptics = enablePaperEdgeAndChromeOptics,
+                    enableRarityGyroSheen = enableRarityGyroSheen,
+                    tiltXProvider = tiltXProvider,
+                    tiltYProvider = tiltYProvider,
                     thermalBudgetProvider = effectiveThermalBudgetProvider,
                     onCompositionObserved = onCompositionObserved,
                 )
@@ -1628,6 +1636,9 @@ private fun RackFacePrismLayer(
     onLongPressVoiceCard: ((MemoryRecord) -> Unit)? = null,
     onSelectPostcard: (MemoryRecord, Rect?) -> Unit,
     enablePaperEdgeAndChromeOptics: Boolean = true,
+    enableRarityGyroSheen: Boolean = true,
+    tiltXProvider: (() -> Float)? = null,
+    tiltYProvider: (() -> Float)? = null,
     thermalBudgetProvider: () -> RackThermalRenderBudget = { RackThermalPerformanceContract.FULL_BUDGET },
     onCompositionObserved: (() -> Unit)? = null,
 ) {
@@ -1827,6 +1838,9 @@ private fun RackFacePrismLayer(
                             playingVoiceRecordId = playingVoiceRecordId,
                             reduceMotion = reduceMotion,
                             enablePaperEdgeAndChromeOptics = enablePaperEdgeAndChromeOptics,
+                            enableRarityGyroSheen = enableRarityGyroSheen,
+                            tiltXProvider = tiltXProvider,
+                            tiltYProvider = tiltYProvider,
                             thermalBudgetProvider = thermalBudgetProvider,
                             onPulledOutSlotRectMeasured = onPulledOutSlotRectMeasured,
                             onInteractiveSlotBoundsProviderChanged = onInteractiveSlotBoundsProviderChanged,
@@ -1868,6 +1882,9 @@ private fun RackPostcardSlot(
     playingVoiceRecordId: String? = null,
     reduceMotion: Boolean = false,
     enablePaperEdgeAndChromeOptics: Boolean = true,
+    enableRarityGyroSheen: Boolean = true,
+    tiltXProvider: (() -> Float)? = null,
+    tiltYProvider: (() -> Float)? = null,
     thermalBudgetProvider: () -> RackThermalRenderBudget = { RackThermalPerformanceContract.FULL_BUDGET },
     onPulledOutSlotRectMeasured: ((Rect) -> Unit)? = null,
     onInteractiveSlotBoundsProviderChanged: ((String, (() -> Rect?)?) -> Unit)? = null,
@@ -2387,13 +2404,23 @@ private fun RackPostcardSlot(
                         var isImageLoadError by remember(record.photoPath) {
                             mutableStateOf(record.photoPath.isBlank())
                         }
+                        val photoRarity = record.rating?.resolvedRarity() ?: PhotoRarity.COMMON
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clip(RoundedCornerShape(1.dp))
                                 .clipToBounds()
                                 .background(PostcardRack3DMetrics.DEVELOP_WARM_PAPER_BASE)
-                                .rackSlotMountBevel(),
+                                .rackSlotMountBevel()
+                                .rackPostcardRarityGyroSheen(
+                                    rarity = photoRarity,
+                                    relativeYawDegreesProvider = relativeYawDegreesProvider,
+                                    tiltXProvider = tiltXProvider,
+                                    tiltYProvider = tiltYProvider,
+                                    reduceMotion = reduceMotion,
+                                    enabled = enableRarityGyroSheen,
+                                    thermalBudgetProvider = thermalBudgetProvider,
+                                ),
                         ) {
                             if (record.photoPath.isNotBlank()) {
                                 AsyncImage(
@@ -2747,6 +2774,80 @@ private fun Modifier.rackSlotPerspectiveTilt(
         drawContent()
     }
 }
+
+/**
+ * 3D 书架正面明信片 7 阶稀有度 × 陀螺仪倾斜极克制相纸掠射光泽（零重组 `drawWithCache` + `onDrawWithContent`）：
+ * - 全部读取（`tiltXProvider` / `tiltYProvider` / `relativeYawDegreesProvider` / `thermalBudgetProvider`）均在绘制阶段执行；
+ * - 减弱动效态锁定静态 `0°` 无漂移；R117 `SEVERE_GUARD` 自动关闭、`MODERATE_TRIMMED` 衰减至 `0.5f`；
+ * - 峰值透明度严格封顶 `<= 0.16f`，绝不遮挡原图主体、绝不破坏 350gsm 奶油白纸品感。
+ */
+private fun Modifier.rackPostcardRarityGyroSheen(
+    rarity: PhotoRarity,
+    relativeYawDegreesProvider: () -> Float,
+    tiltXProvider: (() -> Float)?,
+    tiltYProvider: (() -> Float)?,
+    reduceMotion: Boolean,
+    enabled: Boolean,
+    thermalBudgetProvider: () -> RackThermalRenderBudget = { RackThermalPerformanceContract.FULL_BUDGET },
+): Modifier =
+    drawWithCache {
+        val profile = RarityGyroSheenContract.profileFor(rarity)
+        val primaryColor = Color(profile.primaryColorArgb)
+        val leadingColor = Color(profile.leadingEdgeColorArgb)
+        val trailingColor = Color(profile.trailingEdgeColorArgb)
+        val secondaryColor = Color(profile.secondaryColorArgb)
+        val diagonalPx = hypot(size.width, size.height).coerceAtLeast(1f)
+        onDrawWithContent {
+            drawContent()
+            if (!enabled || size.width <= 1f || size.height <= 1f) return@onDrawWithContent
+
+            val thermalTier = thermalBudgetProvider().tier
+            if (thermalTier == RackThermalRenderTier.SEVERE_GUARD) return@onDrawWithContent
+
+            val frame = RarityGyroSheenContract.computeSheenFrame(
+                rarity = rarity,
+                yawDeg = relativeYawDegreesProvider(),
+                tiltX = tiltXProvider?.invoke() ?: 0f,
+                tiltY = tiltYProvider?.invoke() ?: 0f,
+                reduceMotion = reduceMotion,
+                thermalTier = thermalTier,
+            )
+            if (!frame.enabled || frame.peakAlpha <= 0.001f) return@onDrawWithContent
+
+            val angleRad = Math.toRadians(frame.incidenceAngleDeg.toDouble())
+            val nx = cos(angleRad).toFloat()
+            val ny = sin(angleRad).toFloat()
+            val cx = size.width * frame.bandCenterX
+            val cy = size.height * frame.bandCenterY
+            val halfSpan = (diagonalPx * frame.bandWidthFraction * 0.5f).coerceAtLeast(12f)
+
+            val primaryBrush = Brush.linearGradient(
+                0.0f to Color.Transparent,
+                0.26f to leadingColor.copy(alpha = frame.peakAlpha * 0.44f),
+                0.50f to primaryColor.copy(alpha = frame.peakAlpha),
+                0.74f to trailingColor.copy(alpha = frame.peakAlpha * 0.44f),
+                1.0f to Color.Transparent,
+                start = Offset(cx - nx * halfSpan, cy - ny * halfSpan),
+                end = Offset(cx + nx * halfSpan, cy + ny * halfSpan),
+            )
+            drawRect(brush = primaryBrush)
+
+            if (frame.secondaryAlpha > 0.001f && frame.secondaryOffsetFraction > 0f) {
+                val shiftPx = diagonalPx * frame.secondaryOffsetFraction
+                val scx = cx + nx * shiftPx
+                val scy = cy + ny * shiftPx
+                val secHalfSpan = (halfSpan * 0.62f).coerceAtLeast(8f)
+                val secondaryBrush = Brush.linearGradient(
+                    0.0f to Color.Transparent,
+                    0.50f to secondaryColor.copy(alpha = frame.secondaryAlpha),
+                    1.0f to Color.Transparent,
+                    start = Offset(scx - nx * secHalfSpan, scy - ny * secHalfSpan),
+                    end = Offset(scx + nx * secHalfSpan, scy + ny * secHalfSpan),
+                )
+                drawRect(brush = secondaryBrush)
+            }
+        }
+    }
 
 /**
  * 3D 书架槽位照片 0.65.dp 四边压裱内槽微影（零重组 `drawWithCache` + `onDrawWithContent`，四角像素严格退让不叠暗）。
