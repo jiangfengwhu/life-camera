@@ -746,6 +746,7 @@ fun MuseumGalleryScreen(
                             yawSnapChannel.tryReceive(); scrollSnapChannel.tryReceive()
                             scope.launch { rackYawAnim.stop(); rackScrollAnim.stop() }
                             slotClickHandledInCurrentGesture = false
+                            rackHapticState.isUserDraggingYaw = false
                             val viewportH = size.height.toFloat().coerceAtLeast(1f)
                             val touchZone = PostcardRackGestureContract.resolveTouchZone(down.position.y / viewportH)
 
