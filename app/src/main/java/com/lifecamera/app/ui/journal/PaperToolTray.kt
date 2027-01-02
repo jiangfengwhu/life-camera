@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -46,19 +48,52 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lifecamera.app.audio.HapticCue
 import com.lifecamera.app.audio.MechanicalSound
 import com.lifecamera.app.audio.TactileEngine
+import com.lifecamera.app.ui.theme.LifeFonts
+import java.util.Locale
 
-private val TraySurfaceColor = Color(0xEB121318)
-private val TrayBorderColor = Color(0x38DCE4F2)
-private val TrayControlActiveColor = Color(0xFFF4F1EA)
-private val TrayControlHighlightColor = Color(0xFFE7C582)
-private val TrayControlDisabledColor = Color(0x558E97A8)
+private val TraySurfaceColor = Color(0xFFF6EFE4)
+private val TrayElevatedPaperColor = Color(0xFFFBF7F0)
+private val TrayBevelHighlightColor = Color(0xFFFFFFFF).copy(alpha = 0.65f)
+private val TrayBevelShadowColor = Color(0xFF8C7863).copy(alpha = 0.22f)
+private val TrayDividerColor = Color(0xFFD9CCBC).copy(alpha = 0.60f)
+private val TrayControlActiveColor = Color(0xFF2B221A)
+private val TrayControlSecondaryColor = Color(0xFF6B5D4F)
+private val TrayControlHighlightColor = Color(0xFFC25B3A)
+private val TrayControlDisabledColor = Color(0xFF8C7863).copy(alpha = 0.36f)
+private val TrayTerracottaBevelTopColor = Color(0xFFE87852)
+private val TrayTerracottaBevelBottomColor = Color(0xFFA83E20)
+private val TrayTerracottaTintColor = Color(0xFFC25B3A).copy(alpha = 0.11f)
+private val TrayPhotoAdaptiveGoldColor = Color(0xFFC79B4B)
+private val TraySwatchOutlineColor = Color(0xFF8C7863).copy(alpha = 0.28f)
+
+private val TrayPaperBevelBrush: Brush = Brush.verticalGradient(
+    colors = listOf(TrayBevelHighlightColor, TrayBevelShadowColor),
+)
+
+private val TrayTerracottaBevelBrush: Brush = Brush.verticalGradient(
+    colors = listOf(TrayTerracottaBevelTopColor, TrayTerracottaBevelBottomColor),
+)
+
+private val TrayEditorialTextStyle: TextStyle = TextStyle(
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+)
+
+private val TrayEditorialMonoTextStyle: TextStyle = TextStyle(
+    fontFamily = LifeFonts.TechMono,
+    fontFeatureSettings = "tnum",
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+)
 
 /**
  * iOS Paper（Paper by FiftyThree / WeTransfer）风格底部悬浮拟物物理笔具托盘。
@@ -91,6 +126,7 @@ fun PaperToolTray(
     layoutSpec: PaperJournalSafeAreaLayout = PaperJournalLayoutSafeAreaSpec.defaultStandardLayout(),
     undoDepth: Int = 0,
     redoDepth: Int = 0,
+    onLabelTextLayout: ((String, TextLayoutResult) -> Unit)? = null,
 ) {
     val trayExpandProgress by animateFloatAsState(
         targetValue = if (uiState.isTrayExpanded) 1f else 0f,
@@ -127,10 +163,16 @@ fun PaperToolTray(
                 scaleX = s
                 scaleY = s
             }
+            .shadow(
+                elevation = 6.dp,
+                shape = trayShape,
+                ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.16f),
+                spotColor = Color(0xFF3E2D1D).copy(alpha = 0.16f),
+            )
             .clip(trayShape)
             .background(TraySurfaceColor)
-            .border(width = 0.5.dp, color = TrayBorderColor, shape = trayShape)
-            .padding(top = 10.dp, bottom = 8.dp),
+            .border(width = 0.6.dp, brush = TrayPaperBevelBrush, shape = trayShape)
+            .padding(top = 8.dp, bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // 1. 顶部操作行：撤销 / 重做 / 清空 + 贴纸/胶带 & 文字便签 + 一键收起托盘
@@ -230,6 +272,8 @@ fun PaperToolTray(
             }
         }
 
+        TrayHairlineDivider()
+
         // 1.5 物理弹簧展开：6 枚无印极简实体贴纸与和纸胶带微选择条
         if (stickerStripProgress > 0.02f || uiState.isStickerPickerOpen) {
             Row(
@@ -249,6 +293,9 @@ fun PaperToolTray(
                     StickerPickerChip(
                         kind = kind,
                         minHeightDp = layoutSpec.stickerChipMinHeightDp,
+                        onTextLayout = onLabelTextLayout?.let { cb ->
+                            { result -> cb("sticker:${kind.name}", result) }
+                        },
                         onClick = {
                             tactile.playPaperJournalCue(PaperTactileCue.STICKER_PLACE)
                             onPickSticker(kind)
@@ -256,6 +303,7 @@ fun PaperToolTray(
                     )
                 }
             }
+            TrayHairlineDivider()
         }
 
         // 2. 照片自适应 OKLab 3 色（极细 0.5dp 暖金微环区分）+ 9 色经典无印墨水盘（共 12 色）
@@ -284,32 +332,69 @@ fun PaperToolTray(
             }
         }
 
-        // 2.5 画具行旁极克制三档笔触粗细切换（细 / 中 / 粗，热区 >= 48dp + INK_SELECT 轻触觉）
+        // 2.5 日系纸品店笔触编号标尺（tnum）+ 三档笔触粗细切换（细 / 中 / 粗，热区 >= 48dp）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.Center,
+                .padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val weightDotTint = if (uiState.activeTool.isEraser) TrayControlActiveColor else activeInkColor
-            for (preset in PaperStrokeWeightPreset.entries) {
-                StrokeWeightPresetDot(
-                    preset = preset,
-                    dotColor = weightDotTint,
-                    isSelected = uiState.strokeWeightPreset == preset,
-                    touchTargetDp = layoutSpec.weightDotTouchTargetDp,
-                    onClick = {
-                        tactile.playPaperJournalCue(PaperTactileCue.INK_SELECT)
-                        onSelectStrokeWeight(preset)
-                    },
+            val toolIndexLabel = String.format(
+                Locale.US,
+                "NO.%02d · %.1f×",
+                uiState.activeTool.ordinal + 1,
+                uiState.strokeWeightPreset.multiplier,
+            )
+            val indexChipShape = RoundedCornerShape(10.dp)
+            Box(
+                modifier = Modifier
+                    .clip(indexChipShape)
+                    .background(TrayElevatedPaperColor)
+                    .border(width = 0.6.dp, brush = TrayPaperBevelBrush, shape = indexChipShape)
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = toolIndexLabel,
+                    color = TrayControlSecondaryColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.4.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    textAlign = TextAlign.Center,
+                    style = TrayEditorialMonoTextStyle,
+                    onTextLayout = { result -> onLabelTextLayout?.invoke("index:tool_weight", result) },
                 )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val weightDotTint = if (uiState.activeTool.isEraser) TrayControlActiveColor else activeInkColor
+                for (preset in PaperStrokeWeightPreset.entries) {
+                    StrokeWeightPresetDot(
+                        preset = preset,
+                        dotColor = weightDotTint,
+                        isSelected = uiState.strokeWeightPreset == preset,
+                        touchTargetDp = layoutSpec.weightDotTouchTargetDp,
+                        onTextLayout = onLabelTextLayout?.let { cb ->
+                            { result -> cb("weight:${preset.name}", result) }
+                        },
+                        onClick = {
+                            tactile.playPaperJournalCue(PaperTactileCue.INK_SELECT)
+                            onSelectStrokeWeight(preset)
+                        },
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(2.dp))
+        TrayHairlineDivider()
 
-        // 3. 拟物物理笔具托盘（5 支精工矢量画具，选中上浮 10dp + 棘轮触觉）
+        // 3. 拟物物理笔具托盘（5 支精工矢量画具，选中上浮 10dp + 陶土红微倒角铭签 + 棘轮触觉）
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -326,6 +411,10 @@ fun PaperToolTray(
                     targetElevationDp = uiState.toolElevationDp(tool),
                     buttonWidthDp = layoutSpec.toolButtonWidthDp,
                     buttonHeightDp = layoutSpec.toolButtonHeightDp,
+                    modifier = Modifier.weight(1f),
+                    onTextLayout = onLabelTextLayout?.let { cb ->
+                        { result -> cb("tool:${tool.name}", result) }
+                    },
                     onClick = {
                         tactile.playPaperJournalCue(PaperTactileCue.TOOL_SWITCH)
                         onSelectTool(tool)
@@ -337,6 +426,17 @@ fun PaperToolTray(
 }
 
 @Composable
+private fun TrayHairlineDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 2.dp)
+            .height(0.5.dp)
+            .background(TrayDividerColor),
+    )
+}
+
+@Composable
 private fun InkSwatchDot(
     swatch: PaperInkSwatch,
     isSelected: Boolean,
@@ -345,7 +445,7 @@ private fun InkSwatchDot(
     onClick: () -> Unit,
 ) {
     val scale by animateFloatAsState(
-        targetValue = if (isSelected) 1.18f else 1.0f,
+        targetValue = if (isSelected) 1.16f else 1.0f,
         animationSpec = spring(dampingRatio = 0.68f, stiffness = 480f),
         label = "ink_swatch_scale_${swatch.id}",
     )
@@ -356,16 +456,6 @@ private fun InkSwatchDot(
         isPhotoAdaptive = isPhotoAdaptive,
         isSelected = isSelected,
     )
-    val ringWidth = when {
-        isSelected -> 2.dp
-        isPhotoAdaptive -> 0.5.dp
-        else -> 0.75.dp
-    }
-    val ringColor = when {
-        isSelected -> Color(0xFFF4F1EA)
-        isPhotoAdaptive -> TrayControlHighlightColor
-        else -> Color(0x66DCE4F2)
-    }
 
     Box(
         modifier = Modifier
@@ -392,14 +482,29 @@ private fun InkSwatchDot(
                     scaleY = scale
                 }
                 .clip(CircleShape)
-                .border(
-                    width = ringWidth,
-                    color = ringColor,
-                    shape = CircleShape,
+                .then(
+                    when {
+                        isSelected -> Modifier.border(
+                            width = 1.5.dp,
+                            brush = TrayTerracottaBevelBrush,
+                            shape = CircleShape,
+                        )
+                        isPhotoAdaptive -> Modifier.border(
+                            width = 0.75.dp,
+                            color = TrayPhotoAdaptiveGoldColor,
+                            shape = CircleShape,
+                        )
+                        else -> Modifier.border(
+                            width = 0.6.dp,
+                            brush = TrayPaperBevelBrush,
+                            shape = CircleShape,
+                        )
+                    },
                 )
-                .padding(if (isSelected) 3.dp else if (isPhotoAdaptive) 2.dp else 1.dp)
+                .padding(if (isSelected) 3.dp else if (isPhotoAdaptive) 2.dp else 1.5.dp)
                 .clip(CircleShape)
-                .background(swatchColor),
+                .background(swatchColor)
+                .border(width = 0.5.dp, color = TraySwatchOutlineColor, shape = CircleShape),
         )
     }
 }
@@ -410,10 +515,11 @@ private fun StrokeWeightPresetDot(
     dotColor: Color,
     isSelected: Boolean,
     touchTargetDp: Float,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val scale by animateFloatAsState(
-        targetValue = if (isSelected) 1.16f else 1.0f,
+        targetValue = if (isSelected) 1.05f else 1.0f,
         animationSpec = spring(dampingRatio = 0.70f, stiffness = 480f),
         label = "stroke_weight_scale_${preset.name}",
     )
@@ -422,11 +528,14 @@ private fun StrokeWeightPresetDot(
         preset = preset,
         isSelected = isSelected,
     )
+    val pillShape = RoundedCornerShape(14.dp)
+    val safeTouchTarget = touchTargetDp.coerceAtLeast(PaperJournalLayoutSafeAreaSpec.MIN_TOUCH_TARGET_DP).dp
 
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(touchTargetDp.coerceAtLeast(PaperJournalLayoutSafeAreaSpec.MIN_TOUCH_TARGET_DP).dp)
+            .widthIn(min = safeTouchTarget)
+            .height(safeTouchTarget)
             .semantics {
                 role = Role.RadioButton
                 selected = isSelected
@@ -440,36 +549,52 @@ private fun StrokeWeightPresetDot(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(24.dp)
+                .height(28.dp)
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
                 }
-                .clip(CircleShape)
+                .clip(pillShape)
+                .background(if (isSelected) TrayTerracottaTintColor else TrayElevatedPaperColor)
                 .then(
                     if (isSelected) {
                         Modifier.border(
-                            width = 1.dp,
-                            color = TrayControlActiveColor.copy(alpha = 0.88f),
-                            shape = CircleShape,
+                            width = 0.8.dp,
+                            brush = TrayTerracottaBevelBrush,
+                            shape = pillShape,
                         )
                     } else {
                         Modifier.border(
-                            width = 0.5.dp,
-                            color = TrayBorderColor,
-                            shape = CircleShape,
+                            width = 0.6.dp,
+                            brush = TrayPaperBevelBrush,
+                            shape = pillShape,
                         )
                     },
-                ),
-            contentAlignment = Alignment.Center,
+                )
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(preset.dotDiameterDp.dp)
+                    .size(preset.dotDiameterDp.coerceAtMost(11.5f).dp)
                     .clip(CircleShape)
-                    .background(if (isSelected) dotColor else TrayControlActiveColor.copy(alpha = 0.58f)),
+                    .background(if (isSelected) dotColor else TrayControlSecondaryColor.copy(alpha = 0.55f))
+                    .border(width = 0.5.dp, color = TraySwatchOutlineColor, shape = CircleShape),
+            )
+            Text(
+                text = preset.displayName,
+                color = if (isSelected) TrayControlHighlightColor else TrayControlSecondaryColor,
+                fontSize = 11.sp,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                letterSpacing = 0.4.sp,
+                maxLines = 1,
+                softWrap = false,
+                textAlign = TextAlign.Center,
+                style = TrayEditorialTextStyle,
+                onTextLayout = { result -> onTextLayout?.invoke(result) },
             )
         }
     }
@@ -483,6 +608,8 @@ private fun PhysicalBrushInstrumentItem(
     targetElevationDp: Float,
     buttonWidthDp: Float,
     buttonHeightDp: Float,
+    modifier: Modifier = Modifier,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val animatedLiftDp by animateFloatAsState(
@@ -495,12 +622,13 @@ private fun PhysicalBrushInstrumentItem(
         tool = tool,
         isSelected = isSelected,
     )
+    val labelShape = RoundedCornerShape(9.dp)
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .minimumInteractiveComponentSize()
-            .width(buttonWidthDp.coerceAtLeast(PaperJournalLayoutSafeAreaSpec.MIN_TOUCH_TARGET_DP).dp)
-            .height(buttonHeightDp.coerceAtLeast(PaperJournalLayoutSafeAreaSpec.MIN_TOUCH_TARGET_DP).dp)
+            .widthIn(min = buttonWidthDp.coerceAtLeast(PaperJournalLayoutSafeAreaSpec.MIN_TOUCH_TARGET_DP).dp)
+            .heightIn(min = (buttonHeightDp + 16f).coerceAtLeast(PaperJournalLayoutSafeAreaSpec.MIN_TOUCH_TARGET_DP).dp)
             .semantics {
                 role = Role.Tab
                 selected = isSelected
@@ -511,24 +639,63 @@ private fun PhysicalBrushInstrumentItem(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
-            ),
+            )
+            .padding(top = 12.dp, bottom = 2.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Canvas(
-            modifier = Modifier
-                .width(42.dp)
-                .height(64.dp)
-                .graphicsLayer {
-                    // 选中画具物理弹簧上浮 10dp
-                    translationY = -animatedLiftDp.dp.toPx()
-                },
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Bottom,
         ) {
-            when (tool) {
-                PaperBrushTool.FOUNTAIN_PEN -> drawFountainPenVector(inkColor, isSelected)
-                PaperBrushTool.MARKER -> drawMarkerVector(inkColor, isSelected)
-                PaperBrushTool.PENCIL -> drawPencilVector(inkColor, isSelected)
-                PaperBrushTool.WATERCOLOR -> drawWatercolorBrushVector(inkColor, isSelected)
-                PaperBrushTool.ERASER -> drawEraserVector(isSelected)
+            Canvas(
+                modifier = Modifier
+                    .width(40.dp)
+                    .height(58.dp)
+                    .graphicsLayer {
+                        // 选中画具物理弹簧上浮 10dp
+                        translationY = -animatedLiftDp.dp.toPx()
+                    },
+            ) {
+                when (tool) {
+                    PaperBrushTool.FOUNTAIN_PEN -> drawFountainPenVector(inkColor, isSelected)
+                    PaperBrushTool.MARKER -> drawMarkerVector(inkColor, isSelected)
+                    PaperBrushTool.PENCIL -> drawPencilVector(inkColor, isSelected)
+                    PaperBrushTool.WATERCOLOR -> drawWatercolorBrushVector(inkColor, isSelected)
+                    PaperBrushTool.ERASER -> drawEraserVector(isSelected)
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Box(
+                modifier = Modifier
+                    .clip(labelShape)
+                    .then(
+                        if (isSelected) {
+                            Modifier
+                                .background(TrayTerracottaTintColor)
+                                .border(
+                                    width = 0.6.dp,
+                                    brush = TrayTerracottaBevelBrush,
+                                    shape = labelShape,
+                                )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = 4.dp, vertical = 2.5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = tool.displayName,
+                    color = if (isSelected) TrayControlHighlightColor else TrayControlSecondaryColor,
+                    fontSize = 10.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    letterSpacing = 0.4.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    textAlign = TextAlign.Center,
+                    style = TrayEditorialTextStyle,
+                    onTextLayout = { result -> onTextLayout?.invoke(result) },
+                )
             }
         }
     }
@@ -860,7 +1027,24 @@ private fun TrayActionIconButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        icon(tint)
+        if (highlighted) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(TrayTerracottaTintColor)
+                    .border(
+                        width = 0.8.dp,
+                        brush = TrayTerracottaBevelBrush,
+                        shape = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                icon(tint)
+            }
+        } else {
+            icon(tint)
+        }
     }
 }
 
@@ -868,6 +1052,7 @@ private fun TrayActionIconButton(
 private fun StickerPickerChip(
     kind: JournalStickerKind,
     minHeightDp: Float,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -878,8 +1063,8 @@ private fun StickerPickerChip(
             .minimumInteractiveComponentSize()
             .height(minHeightDp.coerceAtLeast(PaperJournalLayoutSafeAreaSpec.MIN_TOUCH_TARGET_DP).dp)
             .clip(chipShape)
-            .background(Color(0xFF1D1F28))
-            .border(width = 0.5.dp, color = TrayBorderColor, shape = chipShape)
+            .background(TrayElevatedPaperColor)
+            .border(width = 0.6.dp, brush = TrayPaperBevelBrush, shape = chipShape)
             .semantics {
                 role = Role.Button
                 contentDescription = semanticLabel.contentDescription
@@ -895,14 +1080,26 @@ private fun StickerPickerChip(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Canvas(modifier = Modifier.size(22.dp)) {
-            val accent = Color(kind.defaultColorArgb)
+            val accent = when (kind) {
+                JournalStickerKind.WASHI_TAPE_WARM -> Color(0xFFD4BEA0)
+                JournalStickerKind.STAR_MARK -> TrayControlHighlightColor
+                JournalStickerKind.ARROW_DOODLE -> TrayControlActiveColor
+                else -> Color(kind.defaultColorArgb)
+            }
             when (kind) {
                 JournalStickerKind.WASHI_TAPE_WARM -> {
                     drawRoundRect(
-                        color = accent.copy(alpha = 0.85f),
+                        color = accent.copy(alpha = 0.90f),
                         topLeft = Offset(size.width * 0.06f, size.height * 0.28f),
                         size = Size(size.width * 0.88f, size.height * 0.44f),
                         cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                    )
+                    drawRoundRect(
+                        color = TraySwatchOutlineColor,
+                        topLeft = Offset(size.width * 0.06f, size.height * 0.28f),
+                        size = Size(size.width * 0.88f, size.height * 0.44f),
+                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                        style = Stroke(width = 0.7.dp.toPx()),
                     )
                 }
                 JournalStickerKind.DATE_STAMP -> {
@@ -972,10 +1169,15 @@ private fun StickerPickerChip(
         Text(
             text = kind.displayName,
             color = TrayControlActiveColor,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             fontWeight = FontWeight.Medium,
+            letterSpacing = 0.4.sp,
             maxLines = 1,
+            softWrap = false,
+            textAlign = TextAlign.Center,
             overflow = TextOverflow.Ellipsis,
+            style = TrayEditorialTextStyle,
+            onTextLayout = { result -> onTextLayout?.invoke(result) },
         )
     }
 }
