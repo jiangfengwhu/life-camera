@@ -7,7 +7,6 @@ import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -29,7 +28,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -60,7 +58,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RenderEffect
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -71,6 +68,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -82,7 +80,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -144,6 +142,9 @@ internal var dualOverlayStageTwoPulseProbe: ((Float) -> Unit)? = null
 internal var dualOverlayPipTransformProbe: ((Float, Float, Float) -> Unit)? = null
 internal var dualOverlayCapsuleRevealProbe: ((Float) -> Unit)? = null
 internal var dualOverlayCapsuleSliderProbe: ((Float) -> Unit)? = null
+internal var dualOverlayPipShadowProbe: ((Float, Float) -> Unit)? = null
+internal var dualOverlayPipOpticsProbe: ((Float, Float, Float, Float) -> Unit)? = null
+internal var dualOverlayPipSwapScaleProbe: ((Float) -> Unit)? = null
 
 private fun readDualCameraSystemAnimatorDurationScale(context: Context): Float =
     runCatching {
@@ -602,6 +603,7 @@ internal fun DualSecondaryPipWindow(
     val latestPipBounds by rememberUpdatedState(pipBounds)
     val latestTargetX by rememberUpdatedState(targetX)
     val latestTargetY by rememberUpdatedState(targetY)
+    val latestReducedMotion by rememberUpdatedState(resolvedReducedMotion)
 
     val offsetX = remember { Animatable(targetX) }
     val offsetY = remember { Animatable(targetY) }
@@ -612,29 +614,41 @@ internal fun DualSecondaryPipWindow(
     var targetTiltXDeg by remember { mutableFloatStateOf(0f) }
     var targetTiltYDeg by remember { mutableFloatStateOf(0f) }
 
-    // 5 形态连续微变形弹簧插值（宽、高、圆角归一化系数同步连续变形，零 fadeIn/fadeOut/Crossfade）
-    val animatedWidthPx by animateFloatAsState(
+    // 5 形态连续微变形弹簧插值（宽、高、圆角归一化系数升级为 State<Float> 延迟读取，减弱动效切换 snap()，零 fadeIn/fadeOut/Crossfade）
+    val animatedWidthPxState: State<Float> = animateFloatAsState(
         targetValue = targetRect.width,
-        animationSpec = spring(
-            dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
-            stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
-        ),
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
+                stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
+            )
+        },
         label = "pip_morph_width",
     )
-    val animatedHeightPx by animateFloatAsState(
+    val animatedHeightPxState: State<Float> = animateFloatAsState(
         targetValue = targetRect.height,
-        animationSpec = spring(
-            dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
-            stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
-        ),
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
+                stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
+            )
+        },
         label = "pip_morph_height",
     )
-    val animatedCornerFraction by animateFloatAsState(
+    val animatedCornerFractionState: State<Float> = animateFloatAsState(
         targetValue = targetGeometry.cornerRadiusFraction,
-        animationSpec = spring(
-            dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
-            stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
-        ),
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = DualPipPhysicsContract.MORPH_SPRING_DAMPING_RATIO,
+                stiffness = DualPipPhysicsContract.MORPH_SPRING_STIFFNESS,
+            )
+        },
         label = "pip_morph_corner",
     )
 
@@ -674,8 +688,20 @@ internal fun DualSecondaryPipWindow(
         },
         label = "pip_drag_tilt_y",
     )
+    val dragLiftProgressState: State<Float> = animateFloatAsState(
+        targetValue = if (isDragging) 1f else 0f,
+        animationSpec = if (resolvedReducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+                stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
+            )
+        },
+        label = "pip_drag_lift",
+    )
 
-    // 锚点、形态、画幅比例或容器尺寸变化时先将越界偏移安全钳位，再以临界欠阻尼物理弹簧平滑落位
+    // 锚点、形态、画幅比例或容器尺寸变化时先将越界偏移安全钳位，再以临界欠阻尼物理弹簧平滑落位（减弱动效下直接 snapTo 瞬时落位）
     LaunchedEffect(targetX, targetY, pipBounds, aspectRatio) {
         if (!isDragging) {
             val (clampedX, clampedY) = CameraOpticalFramingCraftContract.clampPipOffsetForNewAspect(
@@ -683,109 +709,107 @@ internal fun DualSecondaryPipWindow(
                 currentOffsetY = offsetY.value,
                 newBounds = pipBounds,
             )
-            if (clampedX != offsetX.value) {
-                offsetX.snapTo(clampedX)
-            }
-            if (clampedY != offsetY.value) {
-                offsetY.snapTo(clampedY)
-            }
-            launch {
-                offsetX.animateTo(
-                    targetX,
-                    spring(
-                        dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
-                        stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
-                    ),
-                )
-            }
-            launch {
-                offsetY.animateTo(
-                    targetY,
-                    spring(
-                        dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
-                        stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
-                    ),
-                )
+            if (latestReducedMotion) {
+                offsetX.snapTo(targetX)
+                offsetY.snapTo(targetY)
+            } else {
+                if (clampedX != offsetX.value) {
+                    offsetX.snapTo(clampedX)
+                }
+                if (clampedY != offsetY.value) {
+                    offsetY.snapTo(clampedY)
+                }
+                launch {
+                    offsetX.animateTo(
+                        targetX,
+                        spring(
+                            dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+                            stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
+                        ),
+                    )
+                }
+                launch {
+                    offsetY.animateTo(
+                        targetY,
+                        spring(
+                            dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+                            stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
+                        ),
+                    )
+                }
             }
         }
     }
 
-    // 主副互换时触发物理弹簧呼吸回弹（dampingRatio = 0.78f, stiffness = 420f，零淡入淡出）
+    // 主副互换时触发物理弹簧呼吸回弹（dampingRatio = 0.78f, stiffness = 420f，零淡入淡出；减弱动效下直接 snapTo(1f) 无过冲）
     LaunchedEffect(swapGeneration) {
         if (swapGeneration > 0) {
-            swapProgressAnim.snapTo(0f)
-            swapProgressAnim.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = DualCameraContract.SWAP_SPRING_DAMPING,
-                    stiffness = DualCameraContract.SWAP_SPRING_STIFFNESS,
-                ),
-            )
+            if (latestReducedMotion) {
+                swapProgressAnim.snapTo(1f)
+            } else {
+                swapProgressAnim.snapTo(0f)
+                swapProgressAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = DualCameraContract.SWAP_SPRING_DAMPING,
+                        stiffness = DualCameraContract.SWAP_SPRING_STIFFNESS,
+                    ),
+                )
+            }
         }
     }
 
-    val dynamicCornerRadiusPx = (min(animatedWidthPx, animatedHeightPx) * animatedCornerFraction).coerceAtLeast(0f)
-    val pipShape: Shape = RoundedCornerShape(size = dynamicCornerRadiusPx)
-
-    val pipWidthDp = with(density) { animatedWidthPx.coerceAtLeast(1f).toDp() }
-    val pipHeightDp = with(density) { animatedHeightPx.coerceAtLeast(1f).toDp() }
-    val pipTouchWidthDp = DualCameraOpticalBezelContract.resolvePipTouchTargetSizeDp(pipWidthDp.value).dp
-    val pipTouchHeightDp = DualCameraOpticalBezelContract.resolvePipTouchTargetSizeDp(pipHeightDp.value).dp
     val isThermalGuard = renderTier == CraftRenderTier.THERMAL_GUARD
-    val dragLiftProgress by animateFloatAsState(
-        targetValue = if (isDragging) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
-            stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
-        ),
-        label = "pip_drag_lift",
-    )
-    val latestOpticsSpec = DualCameraOpticalBezelContract.computePipFloatingOpticsSpec(
-        isDragging = isDragging,
-        velocityPxPerSec = dragVelocityPxPerSec,
-        gyroTiltX = gyroTiltXProvider(),
-        gyroTiltY = gyroTiltYProvider(),
-        isThermalGuard = isThermalGuard,
-        dragLiftProgress = dragLiftProgress,
-    )
-    val pipShadowElevationDp: Dp by animateDpAsState(
-        targetValue = (6f + 8f * dragLiftProgress).dp,
-        animationSpec = spring(
-            dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
-            stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
-        ),
-        label = "pip_unified_elevation",
-    )
 
     Box(
         modifier = modifier
             .offset { IntOffset(offsetX.value.roundToInt(), offsetY.value.roundToInt()) }
             .minimumInteractiveComponentSize()
-            .size(width = pipTouchWidthDp, height = pipTouchHeightDp)
+            .layout { measurable, constraints ->
+                val rawWidthDp = animatedWidthPxState.value.coerceAtLeast(1f).toDp().value
+                val rawHeightDp = animatedHeightPxState.value.coerceAtLeast(1f).toDp().value
+                val targetWidthPx = DualCameraOpticalBezelContract.resolvePipTouchTargetSizeDp(rawWidthDp)
+                    .dp.roundToPx()
+                    .coerceIn(constraints.minWidth, constraints.maxWidth)
+                val targetHeightPx = DualCameraOpticalBezelContract.resolvePipTouchTargetSizeDp(rawHeightDp)
+                    .dp.roundToPx()
+                    .coerceIn(constraints.minHeight, constraints.maxHeight)
+                val placeable = measurable.measure(
+                    Constraints.fixed(width = targetWidthPx, height = targetHeightPx),
+                )
+                layout(placeable.width, placeable.height) {
+                    placeable.placeRelative(0, 0)
+                }
+            }
             .onGloballyPositioned { coords ->
                 onPipBoundsInRootChanged(coords.boundsInRoot())
             }
+            // 统一合成层变换 + 单层柔和硬件阴影（静止 6dp -> 拖拽 14dp）+ 动态圆角裁切，60fps 零重组
             .graphicsLayer {
                 val swapSpec = DualSplitScreenCraftContract.evaluateSwapAnimation(swapProgressAnim.value)
                 val dragScale = dragScaleState.value
                 val tiltXDeg = animatedTiltXDegState.value
                 val tiltYDeg = animatedTiltYDegState.value
+                val lift = dragLiftProgressState.value.coerceIn(0f, 1f)
+                val cornerFraction = animatedCornerFractionState.value.coerceAtLeast(0f)
+                val cornerRadiusPx = (min(animatedWidthPxState.value, animatedHeightPxState.value) * cornerFraction)
+                    .coerceAtLeast(0f)
                 val s = dragScale * swapSpec.scaleDip
                 scaleX = s
                 scaleY = s
                 rotationX = tiltXDeg
                 rotationY = tiltYDeg
                 cameraDistance = 12f * density.density
+                val elevationPx = (6f + 8f * lift).dp.toPx()
+                shadowElevation = elevationPx
+                ambientShadowColor = Color.Black.copy(alpha = 0.36f + 0.08f * lift)
+                spotShadowColor = Color.Black.copy(alpha = 0.40f + 0.08f * lift)
+                this.shape = RoundedCornerShape(size = cornerRadiusPx)
+                clip = true
                 dualOverlayPipTransformProbe?.invoke(dragScale, tiltXDeg, tiltYDeg)
+                dualOverlayPipShadowProbe?.invoke(elevationPx, lift)
+                dualOverlayPipSwapScaleProbe?.invoke(swapSpec.scaleDip)
             }
-            // 单层柔和硬件阴影（静止 6dp -> 拖拽 14dp），彻底消除叠加假阴影产生的硬边发黑外圈
-            .shadow(
-                elevation = pipShadowElevationDp,
-                shape = pipShape,
-                ambientColor = Color.Black.copy(alpha = 0.36f + 0.08f * dragLiftProgress),
-                spotColor = Color.Black.copy(alpha = 0.40f + 0.08f * dragLiftProgress),
-            )
-            .clip(pipShape)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = DualPipPhysicsContract.buildPipAccessibilityDescription(
@@ -913,25 +937,30 @@ internal fun DualSecondaryPipWindow(
                         onAnchorCommitted(predictedCorner.toPipAnchor())
                         tactile.playMagneticCornerSnap()
                         scope.launch {
-                            launch {
-                                offsetX.animateTo(
-                                    targetValue = snapX,
-                                    animationSpec = spring(
-                                        dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
-                                        stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
-                                    ),
-                                    initialVelocity = clampedVx * 0.35f,
-                                )
-                            }
-                            launch {
-                                offsetY.animateTo(
-                                    targetValue = snapY,
-                                    animationSpec = spring(
-                                        dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
-                                        stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
-                                    ),
-                                    initialVelocity = clampedVy * 0.35f,
-                                )
+                            if (latestReducedMotion) {
+                                offsetX.snapTo(snapX)
+                                offsetY.snapTo(snapY)
+                            } else {
+                                launch {
+                                    offsetX.animateTo(
+                                        targetValue = snapX,
+                                        animationSpec = spring(
+                                            dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+                                            stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
+                                        ),
+                                        initialVelocity = clampedVx * 0.35f,
+                                    )
+                                }
+                                launch {
+                                    offsetY.animateTo(
+                                        targetValue = snapY,
+                                        animationSpec = spring(
+                                            dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+                                            stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
+                                        ),
+                                        initialVelocity = clampedVy * 0.35f,
+                                    )
+                                }
                             }
                         }
                     },
@@ -942,23 +971,28 @@ internal fun DualSecondaryPipWindow(
                         targetTiltXDeg = 0f
                         targetTiltYDeg = 0f
                         scope.launch {
-                            launch {
-                                offsetX.animateTo(
-                                    targetValue = latestTargetX,
-                                    animationSpec = spring(
-                                        dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
-                                        stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
-                                    ),
-                                )
-                            }
-                            launch {
-                                offsetY.animateTo(
-                                    targetValue = latestTargetY,
-                                    animationSpec = spring(
-                                        dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
-                                        stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
-                                    ),
-                                )
+                            if (latestReducedMotion) {
+                                offsetX.snapTo(latestTargetX)
+                                offsetY.snapTo(latestTargetY)
+                            } else {
+                                launch {
+                                    offsetX.animateTo(
+                                        targetValue = latestTargetX,
+                                        animationSpec = spring(
+                                            dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+                                            stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
+                                        ),
+                                    )
+                                }
+                                launch {
+                                    offsetY.animateTo(
+                                        targetValue = latestTargetY,
+                                        animationSpec = spring(
+                                            dampingRatio = DualPipPhysicsContract.SNAP_SPRING_DAMPING_RATIO,
+                                            stiffness = DualPipPhysicsContract.SNAP_SPRING_STIFFNESS,
+                                        ),
+                                    )
+                                }
                             }
                         }
                     },
@@ -1020,14 +1054,24 @@ internal fun DualSecondaryPipWindow(
                         (size.width - outerInset * 2f).coerceAtLeast(1f),
                         (size.height - outerInset * 2f).coerceAtLeast(1f),
                     )
-                    onDrawBehind {
+                    onDrawWithContent {
+                        drawContent()
+                        val effectiveGyroTiltX = if (latestReducedMotion) 0f else gyroTiltXProvider()
+                        val effectiveGyroTiltY = if (latestReducedMotion) 0f else gyroTiltYProvider()
+                        val lift = dragLiftProgressState.value.coerceIn(0f, 1f)
                         val optics = DualCameraOpticalBezelContract.computePipFloatingOpticsSpec(
                             isDragging = isDragging,
                             velocityPxPerSec = dragVelocityPxPerSec,
-                            gyroTiltX = gyroTiltXProvider(),
-                            gyroTiltY = gyroTiltYProvider(),
+                            gyroTiltX = effectiveGyroTiltX,
+                            gyroTiltY = effectiveGyroTiltY,
                             isThermalGuard = isThermalGuard,
-                            dragLiftProgress = dragLiftProgress,
+                            dragLiftProgress = lift,
+                        )
+                        dualOverlayPipOpticsProbe?.invoke(
+                            optics.opticalGrazingSheenAlpha,
+                            optics.sheenCenterOffsetX,
+                            optics.sheenCenterOffsetY,
+                            optics.bezelHighlightAlpha,
                         )
                         // 1. 极克制光学镜面掠射微光（严格 <= 0.07f，陀螺仪微偏移，THERMAL_GUARD 自动静态化）
                         val sheenAlpha = optics.opticalGrazingSheenAlpha.coerceIn(
@@ -1046,7 +1090,8 @@ internal fun DualSecondaryPipWindow(
                         }
 
                         // 2. 内层 1.0dp 深暗精密装配缝
-                        val cornerPx = dynamicCornerRadiusPx.coerceAtLeast(0f)
+                        val cornerPx = (min(animatedWidthPxState.value, animatedHeightPxState.value) * animatedCornerFractionState.value)
+                            .coerceAtLeast(0f)
                         val innerCorner = (cornerPx - innerInset).coerceAtLeast(0f)
                         drawRoundRect(
                             color = innerSeamColor,
