@@ -88,6 +88,8 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1059,7 +1061,7 @@ fun MuseumGalleryScreen(
                 .zIndex(15f),
         )
 
-        // 4. 空架冷启动态行动卡片：同源暖棉纸 0.6.dp 顶亮底暗微倒角 + 暖棕轻浮投影 + 两段式按压反馈（State<Float> 零重组缩放 + TICK -> CLICK 触觉）
+        // 4. 空架冷启动态三层日系「NO.00 索引签」行动卡片：同源暖棉纸 0.6.dp 顶亮底暗微倒角 + 暖棕轻浮投影 + 两段式按压反馈（State<Float> 零重组缩放 + TICK -> CLICK 触觉）
         if (memories.isEmpty()) {
             val emptyCardShape = RoundedCornerShape(16.dp)
             val emptyCardInteractionSource = remember { MutableInteractionSource() }
@@ -1078,7 +1080,7 @@ fun MuseumGalleryScreen(
             )
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.5.dp),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBarBottomDp + 34.dp, start = 24.dp, end = 24.dp)
@@ -1118,24 +1120,46 @@ fun MuseumGalleryScreen(
                             onTriggerPullDownCamera()
                         },
                     )
-                    .padding(horizontal = 20.dp, vertical = 11.dp),
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
             ) {
+                Text(
+                    text = "POST CARD · NO.00",
+                    color = Color(0xFF766959),
+                    fontSize = 9.5.sp,
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 1.8.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    style = TextStyle(
+                        fontFeatureSettings = "tnum",
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                )
                 Text(
                     text = "还没有明信片",
                     color = Color(0xFF241C16),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 16.sp,
+                    fontFamily = LifeFonts.Handwriting,
+                    fontWeight = FontWeight.Normal,
                     letterSpacing = 0.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
                     style = TextStyle(
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
                 )
                 Text(
-                    text = "轻点拍下第一张，或从相册挑选",
-                    color = Color(0xFFB65236).copy(alpha = 0.92f),
+                    text = "轻点快门 · 或左滑挑片",
+                    color = Color(0xFFC25B3A),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 0.3.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
                     style = TextStyle(
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                     ),
