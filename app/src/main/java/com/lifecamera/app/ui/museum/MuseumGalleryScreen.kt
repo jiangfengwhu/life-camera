@@ -935,22 +935,58 @@ fun MuseumGalleryScreen(
                 .zIndex(15f),
         )
 
-        // 4. 空架冷启动态提示：置于极浅半透明暖白胶囊（#F4ECE0 82% alpha），支持轻点直接呼出相机
+        // 4. 空架冷启动态行动卡片：同源暖棉纸 0.6.dp 顶亮底暗微倒角 + 暖棕轻浮投影 + 两段式按压反馈（State<Float> 零重组缩放 + TICK -> CLICK 触觉）
         if (memories.isEmpty()) {
+            val emptyCardShape = RoundedCornerShape(16.dp)
+            val emptyCardInteractionSource = remember { MutableInteractionSource() }
+            val isEmptyCardPressed by emptyCardInteractionSource.collectIsPressedAsState()
+            var wasEmptyCardPressed by remember { mutableStateOf(false) }
+            LaunchedEffect(isEmptyCardPressed) {
+                if (isEmptyCardPressed && !wasEmptyCardPressed) {
+                    tactile.haptic(HapticCue.TICK)
+                }
+                wasEmptyCardPressed = isEmptyCardPressed
+            }
+            val emptyCardPressScaleState = animateFloatAsState(
+                targetValue = if (isEmptyCardPressed) 0.96f else 1f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
+                label = "emptyRackCardPressScale",
+            )
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = navBarBottomDp + 34.dp, start = 24.dp, end = 24.dp)
                     .zIndex(16f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFFF4ECE0).copy(alpha = 0.82f))
+                    .graphicsLayer {
+                        val emptyCardPressScale = emptyCardPressScaleState.value
+                        scaleX = emptyCardPressScale
+                        scaleY = emptyCardPressScale
+                    }
+                    .shadow(
+                        elevation = 8.dp,
+                        shape = emptyCardShape,
+                        ambientColor = Color(0xFF3E2D1D).copy(alpha = 0.18f),
+                        spotColor = Color(0xFF2B1C10).copy(alpha = 0.24f),
+                    )
+                    .clip(emptyCardShape)
+                    .background(Color(0xFFF4ECE0).copy(alpha = 0.88f))
+                    .border(
+                        width = 0.6.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color(0xFFFFFDF9).copy(alpha = 0.82f),
+                                Color(0xFF9C856B).copy(alpha = 0.34f),
+                            ),
+                        ),
+                        shape = emptyCardShape,
+                    )
                     .semantics {
                         contentDescription = "还没有明信片，轻点打开相机拍摄"
                     }
                     .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
+                        interactionSource = emptyCardInteractionSource,
                         indication = null,
                         role = Role.Button,
                         onClick = {
@@ -958,18 +994,27 @@ fun MuseumGalleryScreen(
                             onTriggerPullDownCamera()
                         },
                     )
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 20.dp, vertical = 11.dp),
             ) {
                 Text(
                     text = "还没有明信片",
-                    color = Color(0xFF2B221A),
-                    fontSize = 12.5.sp,
+                    color = Color(0xFF241C16),
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.5.sp,
+                    style = TextStyle(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                 )
                 Text(
-                    text = "轻点或底部上滑拍照，放上第一张回忆",
-                    color = Color(0xFF5A4838).copy(alpha = 0.86f),
-                    fontSize = 11.sp,
+                    text = "轻点拍下第一张，或从相册挑选",
+                    color = Color(0xFFB65236).copy(alpha = 0.92f),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.3.sp,
+                    style = TextStyle(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
                 )
             }
         }

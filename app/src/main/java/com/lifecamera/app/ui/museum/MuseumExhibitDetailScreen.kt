@@ -69,6 +69,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -339,6 +340,35 @@ internal fun formatShareCaptionForClipboard(
         "「$cleanStory」 · $cleanLocation #像诉"
     } else {
         "「$cleanStory」 #像诉"
+    }
+}
+
+internal const val SHARE_PREVIEW_HORIZONTAL_SWIPE_THRESHOLD_DP: Float = 56f
+internal const val SHARE_PREVIEW_HORIZONTAL_DOMINANCE_RATIO: Float = 1.35f
+
+/**
+ * 判定 3:4 晒图预览卡片左右轻滑是否触发「暖棉纸 ↔ 暗房黑胶」零延迟皮肤切换：
+ * - 非有限输入或非正阈值/主导比直接拦截返回 `null`；
+ * - 须同时满足横向位移 `|totalDragX| > thresholdPx` 且横向主导 `|totalDragX| > |totalDragY| * dominanceRatio`；
+ * - 向左或向右轻滑均在 `WARM_COTTON ↔ DARKROOM_VINYL` 间双向切换，有效拦截斜向与短距误触。
+ */
+internal fun resolveSharePreviewHorizontalSwipeTargetStyle(
+    totalDragX: Float,
+    totalDragY: Float,
+    thresholdPx: Float,
+    currentStyle: ShareCardStyle,
+    dominanceRatio: Float = SHARE_PREVIEW_HORIZONTAL_DOMINANCE_RATIO,
+): ShareCardStyle? {
+    if (!totalDragX.isFinite() || !totalDragY.isFinite() || !thresholdPx.isFinite() || !dominanceRatio.isFinite()) {
+        return null
+    }
+    if (thresholdPx <= 0f || dominanceRatio <= 0f) return null
+    val absX = abs(totalDragX)
+    val absY = abs(totalDragY)
+    if (absX <= thresholdPx || absX <= absY * dominanceRatio) return null
+    return when (currentStyle) {
+        ShareCardStyle.WARM_COTTON -> ShareCardStyle.DARKROOM_VINYL
+        ShareCardStyle.DARKROOM_VINYL -> ShareCardStyle.WARM_COTTON
     }
 }
 
@@ -2590,6 +2620,11 @@ private fun ShareCardPreviewOverlay(
     val density = LocalDensity.current
     val clipboardManager = LocalClipboardManager.current
     val dismissDragThresholdPx = with(density) { 110.dp.toPx() }
+    val horizontalSwipeThresholdPx = with(density) {
+        SHARE_PREVIEW_HORIZONTAL_SWIPE_THRESHOLD_DP.dp.toPx()
+    }
+    val latestSelectedStyle by rememberUpdatedState(selectedStyle)
+    val latestOnSelectStyle by rememberUpdatedState(onSelectStyle)
     val cardDragOffsetY = remember { Animatable(0f) }
     var isCaptionCopied by remember { mutableStateOf(false) }
     var captionCopiedResetJob by remember { mutableStateOf<Job?>(null) }
@@ -2612,7 +2647,7 @@ private fun ShareCardPreviewOverlay(
     }
 
     Box(modifier = modifier) {
-        // 外层暗幕背景：在 graphicsLayer 阶段直接联动 cardDragOffsetY.value（零重组），下拉收起时背景明信片架丝滑透出
+        // 外层暗幕背景：在 graphicsLayer 阶段直接联动 cardDragOffsetY.value（零重组），点击空白暗幕触发 HapticCue.TICK 单手极速收起且严禁穿透到底层明信片
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2621,10 +2656,16 @@ private fun ShareCardPreviewOverlay(
                         (1f - (cardDragOffsetY.value.coerceAtLeast(0f) / 700f).coerceIn(0f, 0.45f))
                 }
                 .background(Color(0xFF1A1410).copy(alpha = 0.86f))
+                .semantics {
+                    contentDescription = "轻触暗幕空白区收起晒图预览"
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = onDismiss,
+                    onClick = {
+                        tactile.haptic(HapticCue.TICK)
+                        onDismiss()
+                    },
                 ),
         )
 
@@ -2779,6 +2820,58 @@ private fun ShareCardPreviewOverlay(
                                     dragSnapChannel.close()
                                 }
                             }
+                        }
+                        .pointerInput(horizontalSwipeThresholdPx) {
+                            var dragStartPos = Offset.Zero
+                            var totalDragX = 0f
+                            var totalDragY = 0f
+                            var hasSwitchedInGesture = false
+                            detectHorizontalDragGestures(
+                                onDragStart = { startOffset ->
+                                    dragStartPos = startOffset
+                                    totalDragX = 0f
+                                    totalDragY = 0f
+                                    hasSwitchedInGesture = false
+                                },
+                                onHorizontalDrag = { change, _ ->
+                                    change.consume()
+                                    totalDragX = change.position.x - dragStartPos.x
+                                    totalDragY = change.position.y - dragStartPos.y
+                                    if (!hasSwitchedInGesture) {
+                                        val targetStyle = resolveSharePreviewHorizontalSwipeTargetStyle(
+                                            totalDragX = totalDragX,
+                                            totalDragY = totalDragY,
+                                            thresholdPx = horizontalSwipeThresholdPx,
+                                            currentStyle = latestSelectedStyle,
+                                        )
+                                        if (targetStyle != null) {
+                                            hasSwitchedInGesture = true
+                                            latestOnSelectStyle(targetStyle)
+                                        }
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (!hasSwitchedInGesture) {
+                                        val targetStyle = resolveSharePreviewHorizontalSwipeTargetStyle(
+                                            totalDragX = totalDragX,
+                                            totalDragY = totalDragY,
+                                            thresholdPx = horizontalSwipeThresholdPx,
+                                            currentStyle = latestSelectedStyle,
+                                        )
+                                        if (targetStyle != null) {
+                                            latestOnSelectStyle(targetStyle)
+                                        }
+                                    }
+                                    totalDragX = 0f
+                                    totalDragY = 0f
+                                    hasSwitchedInGesture = false
+                                },
+                                onDragCancel = {
+                                    totalDragX = 0f
+                                    totalDragY = 0f
+                                    hasSwitchedInGesture = false
+                                },
+                            )
                         },
                 ) {
                     // 内层 3:4 成片卡片：在绘制图层阶段执行跟手 translationY、下拉阻尼缩放与风格切换微压弹
