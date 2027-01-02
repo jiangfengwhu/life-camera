@@ -6,13 +6,22 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -30,7 +40,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -46,6 +60,7 @@ import com.lifecamera.app.ui.journal.PaperJournalDocument
 import com.lifecamera.app.ui.journal.PaperJournalReadOnlyOverlay
 import com.lifecamera.app.ui.motion.SharedElementTransitionContract
 import com.lifecamera.app.ui.perf.CraftRenderTier
+import com.lifecamera.app.ui.theme.LifeFonts
 import java.io.File
 
 /**
@@ -319,7 +334,10 @@ fun MuseumArtworkFrame(
             )
         }
 
-        // 第 2 层：UV 精准对齐的真实照片 + 像素针显影 + 手账只读层
+        // 第 2 层：UV 精准对齐的真实照片 + 像素针显影 + 坏图档案风降级占位 + 手账只读层
+        var isImageLoadError by remember(record?.photoPath) {
+            mutableStateOf(record == null || record.photoPath.isBlank())
+        }
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -343,6 +361,8 @@ fun MuseumArtworkFrame(
                     model = request,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    onSuccess = { isImageLoadError = false },
+                    onError = { isImageLoadError = true },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -361,6 +381,12 @@ fun MuseumArtworkFrame(
                                 renderEffect = null
                             }
                         },
+                )
+            }
+
+            if (isImageLoadError) {
+                MuseumArtworkBrokenPhotoPlaceholder(
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
 
@@ -401,3 +427,102 @@ fun MuseumArtworkFrame(
         }
     }
 }
+
+/**
+ * 3D 实体相卡画框坏图 / 空图温和纸品店档案风降级占位（零绘制画布、正常有图态不参与组合）：
+ * 暖棉纸柔光底色 + 0.65.dp 内框细线 + 圆形档案印章微框 + 「底片暂未归档 / 原图文件缺失或已损坏 / ARCHIVE」。
+ */
+@Composable
+private fun MuseumArtworkBrokenPhotoPlaceholder(
+    modifier: Modifier = Modifier,
+) {
+    val innerBorderShape = RoundedCornerShape(4.dp)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFF4EDE1),
+                        Color(0xFFE9DFCE),
+                    ),
+                ),
+            )
+            .semantics(mergeDescendants = true) {
+                contentDescription = "底片暂未归档，原图文件缺失或已损坏"
+            },
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp)
+                .border(
+                    width = 0.65.dp,
+                    color = Color(0xFF9E8D78).copy(alpha = 0.28f),
+                    shape = innerBorderShape,
+                ),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                modifier = Modifier.padding(horizontal = 16.dp),
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFE5DAC8).copy(alpha = 0.68f))
+                        .border(
+                            width = 0.6.dp,
+                            color = Color(0xFF9E8D78).copy(alpha = 0.34f),
+                            shape = CircleShape,
+                        ),
+                ) {
+                    Icon(
+                        imageVector = MuseumVectorIcons.FrameMaterial,
+                        contentDescription = null,
+                        tint = Color(0xFF6E5E4C).copy(alpha = 0.84f),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Text(
+                    text = "底片暂未归档",
+                    color = Color(0xFF5D4F40),
+                    fontSize = 13.5.sp,
+                    fontFamily = LifeFonts.DisplaySerif,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.8.sp,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "原图文件缺失或已损坏",
+                    color = Color(0xFF8A7A67),
+                    fontSize = 11.sp,
+                    fontFamily = LifeFonts.DisplaySerif,
+                    fontWeight = FontWeight.Normal,
+                    letterSpacing = 0.4.sp,
+                    maxLines = 1,
+                )
+                Box(
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .width(26.dp)
+                        .height(0.6.dp)
+                        .background(Color(0xFF9E8D78).copy(alpha = 0.36f)),
+                )
+                Text(
+                    text = "ARCHIVE",
+                    color = Color(0xFF9A8A76).copy(alpha = 0.82f),
+                    fontSize = 8.5.sp,
+                    fontFamily = LifeFonts.TechMono,
+                    fontWeight = FontWeight.Normal,
+                    letterSpacing = 1.8.sp,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
