@@ -33,7 +33,9 @@ import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * 晒图预览浮层「留声短片」导出阶段状态（供 UI 微胶囊实时展示进度与一键分享态）。
@@ -83,8 +85,8 @@ data class VoicePostcardFrameParams(
  * - 帧率：`24 fps`，码率 `4.0 Mbps`（3.5~4.5 Mbps 区间），关键帧间隔 `1s`；
  * - 时长安全夹紧：`[3000ms, 60000ms]`，确保超短留声在各大短视频平台均 100% 兼容并支持正常循环；
  * - 末尾 `0.3s`（`OUTRO_HOLD_MS = 300L`，约 7 帧）静态余韵尾帧：卷轴停稳于终点角度、暖琥珀 LED 保持柔和定格亮度、计时定格在总时长，让循环播放首尾丝滑无截断感；
- * - 双卷轴真实差速旋转：左卷轴匀速 `120°/s`，右卷轴 `1.07x` 差速微旋转并保留 `28°` 初始机械错位角；
- * - 暖琥珀指示灯呼吸微光：平滑余弦呼吸于 `[0.52f, 1.0f]` 区间内。
+ * - 双卷轴真实差速与马达惯性启停：起步 `0.25s` 平滑加速至 `120°/s`，收尾 `0.25s` 惯性减速滑行并衔接余韵尾帧，右卷轴 `1.07x` 差速微旋转并保留 `28°` 初始机械错位角；
+ * - 暖琥珀指示灯呼吸微光：平滑余弦呼吸于 `[0.52f, 1.0f]` 区间内，收尾 `0.25s` 平滑收敛至 `OUTRO_HOLD_LED_ALPHA`。
  */
 object VoicePostcardVideoSpec {
 
@@ -107,8 +109,14 @@ object VoicePostcardVideoSpec {
     /** 末尾余韵尾帧期间暖琥珀 LED 的柔和定格亮度。 */
     const val OUTRO_HOLD_LED_ALPHA: Float = 0.78f
 
-    /** 左卷轴匀速旋转角速度（度/秒，每 3 秒优雅旋转一整圈）。 */
+    /** 左卷轴额定匀速旋转角速度（度/秒，每 3 秒优雅旋转一整圈）。 */
     const val LEFT_REEL_DEG_PER_SEC: Float = 120f
+
+    /** 实体磁带机马达启动平滑加速时长（秒，从 0°/s 缓升至额定角速度）。 */
+    const val MOTOR_SPIN_UP_SEC: Float = 0.25f
+
+    /** 实体磁带机马达收尾惯性减速滑行时长（秒，从额定角速度缓降至 0°/s 衔接尾帧）。 */
+    const val MOTOR_COAST_DOWN_SEC: Float = 0.25f
 
     /** 右卷轴相对左卷轴的物理差速倍率（1.07x）。 */
     const val RIGHT_REEL_SPEED_MULTIPLIER: Float = 1.07f
@@ -166,6 +174,48 @@ object VoicePostcardVideoSpec {
         return (safeIdx * 1_000_000L) / safeFps
     }
 
+    /**
+     * 按实体磁带机马达启停惯性速度包络 `ω(t)` 的解析积分，计算 [timeSec] 时刻左卷轴累积旋转角度（度）：
+     * - 起步 `t ∈ [0, tUp]`：`ω(t) = 0.5 * ωMax * (1 - cos(π * t / tUp))`，解析积分严格单调递增且零瞬跳；
+     * - 中段 `t ∈ (tUp, tCoastStart]`：恒定额定角速度 `ωMax = LEFT_REEL_DEG_PER_SEC`；
+     * - 收尾 `t ∈ (tCoastStart, T]`：`ω(t) = 0.5 * ωMax * (1 + cos(π * s / tDown))`，平滑滑行至 `0°/s`；
+     * - 若常规播放段较短，`tUp` 与 `tDown` 自动对称夹紧至不超过 `0.5 * T`，保证曲线永不越界、永不倒转。
+     */
+    fun computeLeftReelAngleDeg(timeSec: Float, activeDurationSec: Float): Float {
+        if (!activeDurationSec.isFinite() || activeDurationSec <= 0f) return 0f
+        if (timeSec.isNaN() || timeSec <= 0f) return 0f
+
+        val totalSec = activeDurationSec.toDouble()
+        val omegaMax = LEFT_REEL_DEG_PER_SEC.toDouble()
+        val halfTotal = totalSec * 0.5
+        val spinUpSec = min(MOTOR_SPIN_UP_SEC.toDouble(), halfTotal)
+        val coastDownSec = min(MOTOR_COAST_DOWN_SEC.toDouble(), halfTotal)
+        val coastStartSec = totalSec - coastDownSec
+        val t = if (timeSec.isInfinite()) totalSec else timeSec.toDouble().coerceIn(0.0, totalSec)
+
+        val angleDeg = when {
+            spinUpSec > 0.0 && t <= spinUpSec -> {
+                0.5 * omegaMax * (t - (spinUpSec / PI) * sin(PI * t / spinUpSec))
+            }
+            t <= coastStartSec -> {
+                val spinUpAngle = 0.5 * omegaMax * spinUpSec
+                spinUpAngle + omegaMax * (t - spinUpSec)
+            }
+            else -> {
+                val spinUpAngle = 0.5 * omegaMax * spinUpSec
+                val cruiseAngle = omegaMax * (coastStartSec - spinUpSec)
+                val s = (t - coastStartSec).coerceIn(0.0, coastDownSec)
+                val coastAngle = if (coastDownSec > 0.0) {
+                    0.5 * omegaMax * (s + (coastDownSec / PI) * sin(PI * s / coastDownSec))
+                } else {
+                    0.0
+                }
+                spinUpAngle + cruiseAngle + coastAngle
+            }
+        }
+        return if (angleDeg.isFinite()) angleDeg.coerceAtLeast(0.0).toFloat() else 0f
+    }
+
     /** 计算左卷轴旋转角度（度）对应的右卷轴 `1.07x` 差速旋转角度（度）。 */
     fun computeRightReelAngleDeg(leftReelAngleDeg: Float): Float {
         return RIGHT_REEL_BASE_OFFSET_DEG + leftReelAngleDeg * RIGHT_REEL_SPEED_MULTIPLIER
@@ -177,6 +227,31 @@ object VoicePostcardVideoSpec {
         // 余弦波形：t = 0s 时为 1.0f（与静态首帧一致），随后平滑呼吸起伏
         val wave = (0.5 + 0.5 * cos(2.0 * PI * LED_PULSE_HZ * safeSec.toDouble())).toFloat()
         return (LED_MIN_ALPHA + (LED_MAX_ALPHA - LED_MIN_ALPHA) * wave)
+            .coerceIn(LED_MIN_ALPHA, LED_MAX_ALPHA)
+    }
+
+    /**
+     * 计算常规播放段 [timeSec] 时刻的暖琥珀 LED 透明度：
+     * - 常规与加速巡航段保持平滑余弦呼吸；
+     * - 进入收尾 `MOTOR_COAST_DOWN_SEC`（夹紧至不超过 `0.5 * activeDurationSec`）滑行窗后，
+     *   按余弦缓动权重平滑收敛至 [OUTRO_HOLD_LED_ALPHA]，消除进入余韵尾帧时的亮度跳变。
+     */
+    fun computeActiveLedPulseAlpha(timeSec: Float, activeDurationSec: Float): Float {
+        if (!activeDurationSec.isFinite() || activeDurationSec <= 0f) return OUTRO_HOLD_LED_ALPHA
+        if (timeSec.isNaN() || timeSec <= 0f) return computeLedPulseAlpha(0f)
+        if (timeSec.isInfinite() || timeSec >= activeDurationSec) return OUTRO_HOLD_LED_ALPHA
+
+        val totalSec = activeDurationSec.toDouble()
+        val coastDownSec = min(MOTOR_COAST_DOWN_SEC.toDouble(), totalSec * 0.5)
+        val coastStartSec = totalSec - coastDownSec
+        val t = timeSec.toDouble()
+        val basePulse = computeLedPulseAlpha(timeSec)
+        if (coastDownSec <= 0.0 || t <= coastStartSec) {
+            return basePulse
+        }
+        val u = ((t - coastStartSec) / coastDownSec).coerceIn(0.0, 1.0)
+        val blend = (0.5 * (1.0 - cos(PI * u))).toFloat()
+        return ((1f - blend) * basePulse + blend * OUTRO_HOLD_LED_ALPHA)
             .coerceIn(LED_MIN_ALPHA, LED_MAX_ALPHA)
     }
 
@@ -214,15 +289,15 @@ object VoicePostcardVideoSpec {
         val isOutro = safeIndex >= activeFrames
         val isCover = safeIndex == 0 && !isOutro
         val ptsUs = computeFramePtsUs(safeIndex, fps)
+        val activeDurationSec = safeDuration.toFloat() / 1_000f
         val elapsedMs: Long
         val leftAngle: Float
         val ledAlpha: Float
         when {
             isOutro -> {
-                // 末尾 0.3s 余韵尾帧：卷轴柔和停稳在终点角度，LED 保持柔和定格亮度，计时定格在总时长
-                val endTimeSec = safeDuration.toFloat() / 1_000f
+                // 末尾 0.3s 余韵尾帧：卷轴柔和停稳在减速终点角度，LED 保持柔和定格亮度，计时定格在总时长
                 elapsedMs = safeDuration
-                leftAngle = endTimeSec * LEFT_REEL_DEG_PER_SEC
+                leftAngle = computeLeftReelAngleDeg(activeDurationSec, activeDurationSec)
                 ledAlpha = OUTRO_HOLD_LED_ALPHA
             }
             isCover -> {
@@ -234,8 +309,8 @@ object VoicePostcardVideoSpec {
             else -> {
                 val timeSec = ptsUs.toFloat() / 1_000_000f
                 elapsedMs = (ptsUs / 1_000L).coerceIn(0L, safeDuration)
-                leftAngle = timeSec * LEFT_REEL_DEG_PER_SEC
-                ledAlpha = computeLedPulseAlpha(timeSec)
+                leftAngle = computeLeftReelAngleDeg(timeSec, activeDurationSec)
+                ledAlpha = computeActiveLedPulseAlpha(timeSec, activeDurationSec)
             }
         }
         val rightAngle = computeRightReelAngleDeg(leftAngle)
